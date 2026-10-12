@@ -12,7 +12,7 @@ const CAP_KEYS = [
   "integration_review_iterations",
 ] as const
 
-const MODEL_KEYS = ["developer", "reviewer", "architect"] as const
+const MODEL_KEYS = ["developer", "reviewer", "architect", "author"] as const
 
 const TOP_KEYS = [
   "base_branch",

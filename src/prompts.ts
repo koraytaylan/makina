@@ -126,6 +126,82 @@ ${files.map((f) => `- ${f}`).join("\n")}
 Resolve the conflict markers by editing the files to the correct merged content. Do NOT run git commands; the host completes the merge once the files are resolved. Reply with the files you resolved.`
 }
 
+// ---------------------------------------------------------------------------
+// Plan authoring (standalone: the protocol lives here, not in an agent file).
+
+/** Session-scoped rules for the plan-authoring session. */
+export const AUTHOR_RULES = [
+  { action: "edit", resource: "*", effect: "deny" },
+  { action: "edit", resource: "docs/plans/**", effect: "allow" },
+  { action: "subagent", resource: "*", effect: "deny" },
+  { action: "subagent", resource: "explore", effect: "allow" },
+  { action: "subagent", resource: "general", effect: "allow" },
+  { action: "shell", resource: "git push *", effect: "deny" },
+]
+
+/** The per-pass critic mandate the authoring session relays to an explore subagent. */
+export function criticMandate(pass: "outline" | "architecture" | "packets" | "closure", material: string): string {
+  const shared = `You are a read-only plan critic for a Makina plan authoring pass. You judge, you never write. You may read anything and run searches. Reply with numbered findings (rule broken + what would satisfy it), in severity order — or exactly "FINDINGS: none". Findings must be actionable defects, not taste.`
+  const mandates = {
+    outline: `Pass under review: the outline. Does the cut answer the objective? Is every task one independently failing proof (two observations that can fail without each other are two tasks)? Is fan-out split into parallel tasks, and depends_on used only where the later task cannot compile or prove itself without the earlier? Do two non-chore tasks claim the same file? Is anything needed missing, or anything unneeded present?`,
+    architecture: `Pass under review: the architecture declarations. All three present (## Invariants, ## State, ## Untrusted inputs), each a table or a stated 'None — <reason>'? Every guards pattern searched against the whole repository, and every consumer site owned by a task? Every INV id cited by the task whose Done when proves it? State scopes, teardown, and late/concurrent updates answered? Every untrusted input's resource bounded per call, per request, and per process — a bound a loop of calls cannot defeat?`,
+    packets: `Pass under review: the task packets. Each task a closed intern packet a junior engineer finishes from the document alone in 15-30 minutes, with every file, function, type, and command named? More than six numbered steps is too coarse. touches exhaustive, including companion files a new module needs? Each Done when falsifiable, in-repo (a file, test, or command), exactly one, citing its INV ids?`,
+    closure: `Pass under review: closure, across tasks. Collision guards naming every existing source; two collections from one input unable to disagree; fail-closed invariants proven at every construction site; written data surviving the next lifecycle boundary; 'absent' distinguishing not-applicable from unavailable; new data in a shared structure inheriting every reader; stricter shared parsers proven compatible with existing inputs; untrusted-input tasks carrying adversarial proofs; every documented claim proven by a named test or command.`,
+  }
+  return `${shared}\n\n${mandates[pass]}\n\n${material}`
+}
+
+export interface AuthorPacketInput {
+  root: string
+  objective: string
+  /** Existing plan directory names under docs/plans/, e.g. ["0001-add-math-module"]. */
+  existingPlans: string[]
+  nextNumber: string
+}
+
+export function authorPacket(input: AuthorPacketInput): string {
+  const existing = input.existingPlans.length > 0 ? input.existingPlans.join(", ") : "none yet"
+  return `You are authoring a Makina-style plan for the makina factory. Work only inside ${input.root} — your permissions allow edits under docs/plans/ only, and every other edit is denied. You may spawn read-only \`explore\` subagents for research and criticism, and \`general\` for multi-step research.
+
+# Objective
+
+${input.objective}
+
+# Layout you publish
+
+\`\`\`text
+docs/plans/NNNN-slug/
+├── SCOPE.md            what this plan does, one page
+├── ARCHITECTURE.md     the three declarations (below)
+├── STATUS.md           the plan's status board
+└── tasks/WWSS-task-id.md
+\`\`\`
+
+Existing plans: ${existing}. Your plan number is ${input.nextNumber} — publish under docs/plans/${input.nextNumber}-<ascii-slug>/. Each task file has closed YAML frontmatter — id, title, four-digit workstream, kind (task or chore), depends_on, gated: false (never set gated: true), touches, status: todo, merged_as: "" — then an exact title, ordered **Steps:**, and exactly one falsifiable \`- **Done when:**\` criterion naming an in-repo observation (a file, test, or command). The filename is WWSS-<id>.md and its id must match the frontmatter.
+
+# Preflight
+
+Read the repo's AGENTS.md / CONTRIBUTING.md and note the quality-gate commands — task Done whens must name commands the repo actually has. Use explore subagents to map the code the objective touches and the conventions. List what you found before writing.
+
+# The four passes
+
+Work the passes in order. After each pass, spawn a fresh \`explore\` subagent as the plan critic and fix its findings before the next pass; a pass is done when its critic answers FINDINGS: none.
+
+**1. Outline** — slug, title, scope, workstreams, and per task its WWSS sequence, id, title, workstream, kind, and a one-line proof (the future Done when). Every task is one independently failing proof; split fan-out into parallel tasks (depends_on: []); sequence with depends_on only when the later task cannot compile or prove itself without the earlier. One owner per file: two non-chore tasks never list the same non-lockfile path. Give the critic the outline and the objective.
+
+**2. Architecture** — ARCHITECTURE.md with the three declarations, each an H2 section holding a Markdown table or 'None — <reason>': ## Invariants (| id | invariant | guards | enforced at |, ids INV-1, INV-2, ...; guards lists the code patterns that build or read what the invariant protects — grep the repository for every matching site; every site must be owned by a task); ## State (every new piece of mutable state: scope, writers, readers, create/replace/destroy, what a late or concurrent update does); ## Untrusted inputs (every input source the plan does not control, and each resource it can consume, bounded per call, per request, and per process). Every INV id must be cited by the task whose Done when proves it. Give the critic the architecture and your consumer inventory.
+
+**3. Packets** — write the real files: SCOPE.md, STATUS.md, and every tasks/WWSS-<id>.md with full frontmatter, closed-packet Steps: (every file, function, type, and command named), exhaustive touches (companion files included), and the Done when citing its INV ids. Intern grain: a junior engineer finishes a task from the document alone in 15-30 minutes; more than six numbered steps is too coarse; kind: chore only for deletions and sweeps.
+
+**4. Closure** — call the makina_validate_plan tool with your plan directory (path: the plan directory, root: ${input.root}); it returns every independent issue at once — layout, frontmatter, DAG, declarations, invariant closure, grain. Fix them all; repeat until ok: true. Then spawn one last explore critic on the whole draft; fix its findings; re-validate. Only a clean validator AND a clean critic publish.
+
+# Publish
+
+1. STATUS.md starts as a small board: run state Not started, tasks 0/N.
+2. Stage and commit only the plan directory: git add docs/plans/${input.nextNumber}-<slug> && git commit -m "chore: author plan ${input.nextNumber}-<slug>".
+3. Reply with your report and nothing else after it: the plan directory, one line per task (id, title, Done when), the waves (which tasks are parallel), the invariant list, and the validator's final result. Then: "Run it with /makina-implement ${input.nextNumber}."`
+}
+
 export function integrationPacket(input: {
   plan: Plan
   root: string

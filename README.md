@@ -9,9 +9,11 @@ factory state machine.
 
 | command | what it does |
 | --- | --- |
-| `/makina-plan <objective>` | Switches the session to the `makina-plan` agent: four authoring passes (outline → architecture → packets → closure), a fresh `makina-critic` subagent per pass, `explore` subagents for repo inventory, host validation via the `makina_validate_plan` tool until the plan would publish, then the plan is committed under `docs/plans/`. |
+| `/makina-plan <objective>` | Authors a plan in a standalone child session: the full four-pass protocol (outline → architecture → packets → closure) rides in the prompt, edits are permission-scoped to `docs/plans/**` by session rules, critics run as fresh read-only `explore` subagents with the mandate in their prompt, and the session iterates against the `makina_validate_plan` tool until the plan would publish. |
 | `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory. `/implement-plan` is an alias. |
 | `/makina-config` | Opens an interactive popup with this repo's factory settings — per-role models, base branch, land strategy, concurrency — and applies your answers through the validated `makina_config` tool. |
+
+No agent files are installed anywhere: everything ships in the plugin.
 
 `/makina-config` presents the popup through the session's `question` tool
 (the TUI's native form): the command embeds the current settings and the
@@ -56,18 +58,10 @@ export { default } from "file:///home/you/Workspace/makina/opencode-makina/index
 EOF
 ```
 
-The two agents are shipped in this repository and must be discoverable
-(plugins cannot register agents); symlink them:
-
-```sh
-ln -s ~/Workspace/makina/opencode-makina/agents/makina-plan.md   ~/.config/opencode/agents/
-ln -s ~/Workspace/makina/opencode-makina/agents/makina-critic.md ~/.config/opencode/agents/
-```
-
-(The project keeps its own `node_modules`; the `file://` import resolves
-through the real path. Note: a `plugins` entry inside `opencode.json(c)` with
-a local directory path is ignored by the V2 config loader — use the loader
-file instead.)
+That is the entire install. (The project keeps its own `node_modules`; the
+`file://` import resolves through the real path. Note: a `plugins` entry
+inside `opencode.json(c)` with a local directory path is ignored by the V2
+config loader — use the loader file instead.)
 
 ## Factory config
 
@@ -90,24 +84,23 @@ gate arrays, and empty gate names/commands fail closed, exactly as in Makina.
 | `[models] developer` | unset | model for develop and conflict-resolution sessions |
 | `[models] reviewer` | unset | model for packet reviews and the reviewer edit pass |
 | `[models] architect` | unset | model for the integration review and the integration fix pass |
+| `[models] author` | unset | model for the `/makina-plan` authoring session |
 
 ## Models per role
 
-Three roles, exactly Makina's taxonomy. In the repo's `.makina/factory.toml`:
+Four roles. In the repo's `.makina/factory.toml`:
 
 ```toml
 [models]
-developer = "anthropic/claude-haiku-5.5"   # packet implementers + conflict resolution
-reviewer   = "ollama-cloud/glm-5.3"         # packet reviews + the reviewer edit pass
+author    = "anthropic/claude-haiku-5.5"        # /makina-plan authoring session
+developer = "anthropic/claude-haiku-5.5"        # packet implementers + conflict resolution
+reviewer   = "ollama-cloud/glm-5.3"             # packet reviews + the reviewer edit pass
 architect  = "anthropic/claude-haiku-5.5#high"  # integration review + fix pass
 ```
 
 Model ids are `provider/model` with an optional `#variant`; `opencode models`
 lists what is available. A role left unset inherits the session's default
-model. On the authoring side, pin models in the agents' frontmatter — add
-`model: provider/model` to `agents/makina-plan.md` or
-`agents/makina-critic.md` (subagents use their configured model, or inherit
-the parent session's when none is set).
+model.
 
 ## Semantics carried over from Makina
 

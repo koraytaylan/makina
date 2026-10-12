@@ -52,6 +52,8 @@ export interface FactoryModels {
   reviewer?: string
   /** Model for the integration review and the integration fix pass. */
   architect?: string
+  /** Model for the /makina-plan authoring session. */
+  author?: string
 }
 
 export interface FactoryConfig {

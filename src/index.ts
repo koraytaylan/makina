@@ -5,6 +5,7 @@ import { parseFactoryConfig } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { runFactory } from "./factory.ts"
+import { runPlanAuthor } from "./author.ts"
 import { LockHeldError } from "./checkpoint.ts"
 import type { SessionApi } from "./sessions.ts"
 
@@ -39,9 +40,6 @@ export default Plugin.define({
   async setup(ctx) {
     const log = (message: string) => console.log("[makina]", message)
     const api = ctx.session as unknown as SessionApi
-    const rawSession = ctx.session as unknown as {
-      switchAgent(input: { sessionID: string; agent: string }): Promise<void>
-    }
     const permission = {
       rules: (input: { sessionID: string; permissions: Array<{ action: string; resource: string; effect: string }> }) =>
         (ctx.permission as unknown as { rules: (i: typeof input) => Promise<unknown> }).rules(input),
@@ -218,10 +216,10 @@ export default Plugin.define({
         execute: implement,
       })
 
-      // ---- /makina-plan: author a new plan --------------------------------
+      // ---- /makina-plan: author a new plan (standalone child session) -----
       editor.add({
         name: "makina-plan",
-        description: "Author a new Makina-style plan for an objective — four passes (outline, architecture, packets, closure), an independent critic per pass, host validation, published under docs/plans/",
+        description: "Author a new Makina-style plan for an objective — four passes (outline, architecture, packets, closure), an independent read-only critic per pass, host validation, published under docs/plans/",
         execute: async ({ sessionID, prompt, delivery }: { sessionID: string; prompt: { text?: string }; delivery?: "steer" | "queue" }) => {
           const mode = delivery ?? "steer"
           const objective = (prompt.text ?? "").trim().replace(/^\/?makina-plan\s+/i, "").trim()
@@ -230,15 +228,15 @@ export default Plugin.define({
             return
           }
           try {
-            await rawSession.switchAgent({ sessionID, agent: "makina-plan" })
-            await reply(
-              sessionID,
-              `Author a new plan for this objective, following the makina-plan protocol from your system instructions exactly:\n\n${objective}`,
-              mode,
-            )
+            const root = await sessionDirectory(sessionID)
+            const configText = await readFile(join(root, ".makina", "factory.toml"), "utf8").catch(() => "")
+            const config = parseFactoryConfig(configText)
+            const report = await runPlanAuthor({ api, permission, root, invokingSessionID: sessionID, objective, model: config.models.author, log })
+            log(`plan authoring finished: ${report.split("\n")[0]}`)
+            await reply(sessionID, `Makina plan authoring report:\n\n${report}`, mode)
           } catch (error) {
             log(`plan command failed: ${String(error)}`)
-            await reply(sessionID, `Makina plan authoring failed to start: ${String((error as Error)?.message ?? error)} — is the makina-plan agent installed?`, mode)
+            await reply(sessionID, `Makina plan authoring failed: ${String((error as Error)?.message ?? error)}`, mode)
           }
         },
       })
