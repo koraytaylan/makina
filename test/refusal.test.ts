@@ -74,6 +74,7 @@ describe("non-repository refusals", () => {
   test("/makina-plan refuses before spawning the authoring session", async () => {
     const root = await plainDir()
     const api = guardApi()
+    const notes: string[] = []
     await expect(
       runPlanAuthor({
         api,
@@ -81,10 +82,11 @@ describe("non-repository refusals", () => {
         root,
         invokingSessionID: "parent",
         objective: "do a thing",
-        log: () => {},
+        note: (text) => notes.push(text),
       }),
     ).rejects.toThrow(`refused: ${root} is not a git repository`)
     expect(api.touched).toEqual([])
+    expect(notes).toEqual([])
   })
 
   test("plan loading still works for reading, and a plan dir in a non-repo is inert for the factory", async () => {

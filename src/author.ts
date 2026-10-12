@@ -12,7 +12,8 @@ export interface AuthorDeps {
   objective: string
   /** `provider/model` for the authoring session; unset → inherit the default. */
   model?: string
-  log: (message: string) => void
+  /** User-visible progress: a synthetic note in the invoking chat plus the server log. */
+  note: (message: string) => void
 }
 
 /** Existing plan directory names under docs/plans/. */
@@ -39,7 +40,7 @@ export function nextPlanNumber(plans: string[]): string {
  * subagents the child spawns per the protocol. Returns the author's report.
  */
 export async function runPlanAuthor(deps: AuthorDeps): Promise<string> {
-  const { api, permission, root, invokingSessionID, objective, log } = deps
+  const { api, permission, root, invokingSessionID, objective, note } = deps
   if (!(await isGitRepo(root))) {
     throw new Error(
       `refused: ${root} is not a git repository — /makina-plan authors plans that /makina-implement lands inside git; run it inside a git repository`,
@@ -56,7 +57,9 @@ export async function runPlanAuthor(deps: AuthorDeps): Promise<string> {
     permissions: AUTHOR_RULES,
     model: deps.model,
   })
-  log(`authoring session ${sessionID} spawned for plan ${number} (edits scoped to docs/plans/)`)
+  note(
+    `plan ${number}: authoring session ${sessionID} spawned — "${objective}" (four passes, an independent critic each; edits scoped to docs/plans/) — the report arrives here when the plan publishes`,
+  )
 
   const report = await promptAndExtract(
     api,

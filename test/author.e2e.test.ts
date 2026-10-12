@@ -153,6 +153,7 @@ describe("standalone plan authoring (mock model)", () => {
     })
     api.bindRoot(root)
 
+    const notes: string[] = []
     const report = await runPlanAuthor({
       api,
       permission: { rules: async () => undefined },
@@ -160,10 +161,15 @@ describe("standalone plan authoring (mock model)", () => {
       invokingSessionID: "parent-1",
       objective: "add integer math functions with a unit suite",
       model: "test/author-model",
-      log: () => {},
+      note: (text) => notes.push(text),
     })
     expect(report).toContain("0004-add-math-functions")
     expect(report).toContain("/makina-implement 0004")
+
+    // The invoking chat is told about the spawn before any model work starts.
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toContain("plan 0004: authoring session author-1 spawned")
+    expect(notes[0]).toContain("add integer math functions with a unit suite")
 
     // What the host did before any "model" work:
     const plans = await existingPlans(root)

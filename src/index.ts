@@ -59,6 +59,11 @@ export default Plugin.define({
     const reply = async (sessionID: string, text: string, delivery: "steer" | "queue") => {
       await api.prompt({ sessionID, text, delivery })
     }
+    /** Progress a user should see: a synthetic note in the session's chat, plus the server log. */
+    const noteTo = (sessionID: string, text: string) => {
+      if (api.synthetic) void api.synthetic({ sessionID, text }).catch(() => {})
+      log(text)
+    }
 
     // ---- Host validation tool: the plan author iterates against this -----
     await ctx.tool.transform((editor) => {
@@ -196,10 +201,7 @@ export default Plugin.define({
           const plan = await loadPlan(planDir)
           plan.relPath = relative(root, planDir)
           log(`run: plan ${plan.relPath} in ${root} (base ${config.baseBranch}, concurrency ${config.concurrency}, ${config.gates.length} gate(s))`)
-          const note = (text: string) => {
-            if (api.synthetic) void api.synthetic({ sessionID, text }).catch(() => {})
-            log(text)
-          }
+          const note = (text: string) => noteTo(sessionID, text)
           const report = await runFactory({ api, permission, root, plan, config, invokingSessionID: sessionID, log, note })
           log(`done: ${report.split("\n")[0]}`)
           await reply(sessionID, `Makina factory report for ${plan.relPath}:\n\n${report}`, mode)
@@ -234,7 +236,7 @@ export default Plugin.define({
             const root = await sessionDirectory(sessionID)
             const configText = await readFile(join(root, ".makina", "factory.toml"), "utf8").catch(() => "")
             const config = parseFactoryConfig(configText)
-            const report = await runPlanAuthor({ api, permission, root, invokingSessionID: sessionID, objective, model: config.models.author, log })
+            const report = await runPlanAuthor({ api, permission, root, invokingSessionID: sessionID, objective, model: config.models.author, note: (text) => noteTo(sessionID, text) })
             log(`plan authoring finished: ${report.split("\n")[0]}`)
             await reply(sessionID, `Makina plan authoring report:\n\n${report}`, mode)
           } catch (error) {

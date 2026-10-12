@@ -9,7 +9,7 @@ factory state machine.
 
 | command | what it does |
 | --- | --- |
-| `/makina-plan <objective>` | Authors a plan in a standalone child session: the full four-pass protocol (outline → architecture → packets → closure) rides in the prompt, edits are permission-scoped to `docs/plans/**` by session rules, critics run as fresh read-only `explore` subagents with the mandate in their prompt, and the session iterates against the `makina_validate_plan` tool until the plan would publish. |
+| `/makina-plan <objective>` | Authors a plan in a standalone child session: the full four-pass protocol (outline → architecture → packets → closure) rides in the prompt, edits are permission-scoped to `docs/plans/**` by session rules, critics run as fresh read-only `explore` subagents with the mandate in their prompt, and the session iterates against the `makina_validate_plan` tool until the plan would publish. The invoking chat is never left guessing: a synthetic note announces the spawned authoring session, and the author's report is delivered when the plan publishes. |
 | `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory. |
 | `/makina-config` | **TUI only**: opens OpenCode's own searchable picker — native `select` dialogs with search, live model inventory with variants and pricing, applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
 
