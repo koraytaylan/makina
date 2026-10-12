@@ -23,16 +23,20 @@ stage on the next run, and `failed` tasks are retried with a fresh budget.
 
 ## Install
 
-Add the plugin path to `~/.config/opencode/opencode.jsonc`:
+Global plugin discovery loads direct `.ts` files from
+`~/.config/opencode/plugins/`. Since this project lives outside that
+directory, add a one-line loader file there:
 
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": [
-    { "package": "/home/you/Workspace/makina/opencode-makina" }
-  ]
-}
+```sh
+cat > ~/.config/opencode/plugins/opencode-makina.ts <<'EOF'
+export { default } from "file:///home/you/Workspace/makina/opencode-makina/index.ts"
+EOF
 ```
+
+(The project keeps its own `node_modules`; the `file://` import resolves
+through the real path. Note: a `plugins` entry inside `opencode.json(c)` with
+a local directory path is ignored by the V2 config loader — use the loader
+file instead.)
 
 ## Use
 
