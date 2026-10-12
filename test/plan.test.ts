@@ -20,13 +20,10 @@ const regexPattern13 = /status must be one of/u
 const regexPattern14 = /status must be/u
 const regexPattern15 = /unknown task 'nope'/u
 
-let dir = ""
+const dirs: string[] = []
 
 afterEach(async () => {
-  if (dir) {
-    await rm(dir, { recursive: true, force: true })
-  }
-  dir = ""
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
 const TASK = (name: string, id: string, overrides: Record<string, string> = {}) => {
@@ -55,7 +52,8 @@ async function makePlan(
   tasks: Array<{ name: string; frontmatter: string; body: string }>,
   extra?: { architecture?: string; plan?: string },
 ): Promise<string> {
-  dir = join(tmpdir(), `makina-plan-test-${crypto.randomUUID()}`)
+  const dir = join(tmpdir(), `makina-plan-test-${crypto.randomUUID()}`)
+  dirs.push(dir)
   const planDir = join(dir, "docs", "plans", "0001-test")
   await mkdir(join(planDir, "tasks"), { recursive: true })
   await writeFile(join(planDir, "PLAN.md"), extra?.plan ?? "# scope\n")

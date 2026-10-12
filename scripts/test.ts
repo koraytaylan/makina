@@ -1,9 +1,10 @@
 import process from "node:process"
+import { fileURLToPath } from "node:url"
 
 const COVERAGE_THRESHOLD_PERCENT = 80
 
 const result = Bun.spawnSync(["bun", "test", "--coverage"], {
-  cwd: new URL("..", import.meta.url).pathname,
+  cwd: fileURLToPath(new URL("..", import.meta.url)),
   stdout: "pipe",
   stderr: "pipe",
 })
