@@ -11,19 +11,17 @@ factory state machine.
 | --- | --- |
 | `/makina-plan <objective>` | Authors a plan in a standalone child session: the full four-pass protocol (outline → architecture → packets → closure) rides in the prompt, edits are permission-scoped to `docs/plans/**` by session rules, critics run as fresh read-only `explore` subagents with the mandate in their prompt, and the session iterates against the `makina_validate_plan` tool until the plan would publish. |
 | `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory. |
-| `/makina-config` | Opens an interactive popup with this repo's factory settings — per-role models, base branch, land strategy, concurrency — and applies your answers through the validated `makina_config` tool. |
+| `/makina-config` | **TUI only**: opens OpenCode's own searchable picker — native `select` dialogs with search, live model inventory with variants and pricing, applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
 
 No agent files are installed anywhere: everything ships in the plugin.
 
-`/makina-config` presents the popup through the session's `question` tool
-(the TUI's native form): the command embeds the current settings and the
-available models, the session agent asks one question per setting (current
-value, "unset — inherit the default model", or a free-form `provider/model`
-id), and every change is applied by the host tool — `makina_config set`
-edits `.makina/factory.toml` preserving comments and untouched sections,
-and writes only when the result passes the same fail-closed validation the
-factory uses. Any session can also change settings conversationally: ask the
-agent to call `makina_config` with `action: "get"` or `"set"`.
+`/makina-config` runs from the plugin's TUI entry (`src/tui.ts`, loaded via
+`tui.ts` beside `index.ts`): base branch and concurrency prompts, a land
+strategy select, and per role a **searchable model picker** built from the
+live inventory (id, name, variants, pricing in every option), followed by a
+variant select when the chosen model has variants. Every write passes the
+same fail-closed validation the factory uses. Escape anywhere cancels with
+nothing written.
 
 ## Use
 
@@ -58,15 +56,22 @@ Global plugin discovery loads direct `.ts` files from
 directory, add a one-line loader file there:
 
 ```sh
-cat > ~/.config/opencode/plugins/opencode-makina.ts <<'EOF'
+mkdir -p ~/.config/opencode/plugins/makina
+cat > ~/.config/opencode/plugins/makina/index.ts <<'EOF'
+// Server entry: factory + tools + commands.
 export { default } from "file:///home/you/Workspace/makina/opencode-makina/index.ts"
+EOF
+cat > ~/.config/opencode/plugins/makina/tui.ts <<'EOF'
+// TUI entry: the native /makina-config picker.
+export { default } from "file:///home/you/Workspace/makina/opencode-makina/src/tui.ts"
 EOF
 ```
 
-That is the entire install. (The project keeps its own `node_modules`; the
-`file://` import resolves through the real path. Note: a `plugins` entry
-inside `opencode.json(c)` with a local directory path is ignored by the V2
-config loader — use the loader file instead.)
+That is the entire install: `index.ts` serves the factory and commands,
+`tui.ts` serves the `/makina-config` picker. (The project keeps its own
+`node_modules`; the `file://` imports resolve through the real path. Note: a
+`plugins` entry inside `opencode.json(c)` with a local directory path is
+ignored by the V2 config loader — use the loader directory instead.)
 
 ## Factory config
 

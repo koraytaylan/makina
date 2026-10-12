@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "type": "module",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./tui": "./src/tui.ts"
   },
   "scripts": {
     "test": "bun test"

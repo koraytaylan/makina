@@ -243,56 +243,7 @@ export default Plugin.define({
           }
         },
       })
-      // ---- /makina-config: interactive settings popup ----------------------
-      editor.add({
-        name: "makina-config",
-        description: "Show and change this repo's makina factory settings (per-role models, base branch, land strategy, concurrency) in an interactive popup",
-        execute: async ({ sessionID, prompt, delivery }: { sessionID: string; prompt: { text?: string }; delivery?: "steer" | "queue" }) => {
-          const mode = delivery ?? "steer"
-          try {
-            const root = await sessionDirectory(sessionID)
-            if (!(await isGitRepo(root))) {
-              await reply(
-                sessionID,
-                `Makina config refused: ${root} is not a git repository — the factory settings live in a repository's .makina/factory.toml and the factory itself runs only inside git repositories. Start a session inside a git repository and run /makina-config there.`,
-                mode,
-              )
-              return
-            }
-            const text = await readFile(join(root, ".makina", "factory.toml"), "utf8").catch(() => "")
-            let settings: unknown
-            let settingsError: string | undefined
-            try {
-              settings = parseFactoryConfig(text)
-            } catch (error) {
-              settings = null
-              settingsError = (error as Error).message
-            }
-            await reply(
-              sessionID,
-              [
-                `Show the makina factory settings for this repository and let me change them, with the question tool.`,
-                ``,
-                settingsError
-                  ? `The current factory.toml is INVALID: ${settingsError} — offer to fix it with the makina_config tool (action set) and ask me what it should say.`
-                  : `Current settings:\n${JSON.stringify(settings, null, 2)}`,
-                ``,
-                `Run a cascading picker:`,
-                `1. ONE question call with: base branch (free-form), land strategy (squash or merge), concurrency (integer >= 1), and which role models to change — a multiple-choice question over developer, reviewer, and architect with a "none" option.`,
-                `2. For each chosen role, keep cascading with further question calls built from LIVE inventory data you fetch with the opencode models tool: provider (options = the available providers), then model (options = that provider's models — many carry variants; list them in the option descriptions), then variant (only when the chosen model lists variants — offer them plus "default" to omit the variant).`,
-                `3. Apply exactly my choices with the makina_config tool (action set, root: ${root}; an empty string for a role unsets it), then read the settings back (action get) and show me the result. Model ids apply as provider/model, with a chosen variant as provider/model#variant.`,
-                ``,
-                `If the question tool is unavailable, print the settings and ask in plain text.`,
-              ].join("\n"),
-              mode,
-            )
-          } catch (error) {
-            log(`config command failed: ${String(error)}`)
-            await reply(sessionID, `Makina config failed: ${String((error as Error)?.message ?? error)}`, mode)
-          }
-        },
-      })
     })
-    log("loaded: /makina-plan, /makina-implement, /makina-config, makina_validate_plan, makina_config")
+    log("loaded: /makina-plan, /makina-implement, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)")
   },
 })
