@@ -1,0 +1,7 @@
+# OpenTUI/solid toolchain for the TUI plugin's JSX:
+# compiles .tsx with babel-preset-solid (fine-grained reactivity) and runs
+# solid-js against the universal reactive runtime instead of the server stub.
+preload = ["@opentui/solid/preload"]
+
+[test]
+preload = ["@opentui/solid/preload"]

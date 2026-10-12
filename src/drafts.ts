@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { homedir } from "node:os"
-import { basename, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { mkdir, readdir } from "node:fs/promises"
 
 /**
@@ -39,4 +39,44 @@ export async function listDrafts(root: string): Promise<string[]> {
   } catch {
     return []
   }
+}
+
+/** Match a draft argument (number, name, or path) to a staged draft name. */
+export function matchDraftName(drafts: string[], arg: string, staging: string): string | undefined {
+  if (drafts.includes(arg)) return arg
+  // A path argument pointing inside the staging area.
+  for (const base of [resolve(staging, arg), resolve(arg)]) {
+    if (dirname(base) === staging && drafts.includes(basename(base))) return basename(base)
+  }
+  if (/^\d+$/.test(arg)) {
+    const padded = arg.padStart(4, "0")
+    return drafts.find((name) => name.startsWith(`${arg}-`) || name.startsWith(`${padded}-`))
+  }
+  return undefined
+}
+
+/** Review order of draft files: plan documents first, then task packets, then anything else. */
+const PLAN_DOCS = ["SCOPE.md", "ARCHITECTURE.md", "STATUS.md"]
+
+export function planDocOrder(paths: string[]): string[] {
+  const rank = (path: string): number => {
+    const doc = PLAN_DOCS.indexOf(path)
+    if (doc >= 0) return doc
+    return path.startsWith("tasks/") ? 10 : 20
+  }
+  return [...paths].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+}
+
+/** Every file of a draft directory, as review-ordered relative POSIX paths. */
+export async function collectDraftFiles(draftDir: string): Promise<string[]> {
+  const found: string[] = []
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`
+      if (entry.isDirectory()) await walk(join(dir, entry.name), rel)
+      else found.push(rel)
+    }
+  }
+  await walk(draftDir, "")
+  return planDocOrder(found)
 }

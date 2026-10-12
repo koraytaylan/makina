@@ -1,8 +1,8 @@
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { basename, dirname, join, resolve } from "node:path"
+import { dirname, join } from "node:path"
 import { isGitRepo, gitOk, revParse } from "./git.ts"
 import { authorPacket, authorRules } from "./prompts.ts"
-import { draftsDir, ensureDraftsDir, listDrafts } from "./drafts.ts"
+import { draftsDir, ensureDraftsDir, listDrafts, matchDraftName } from "./drafts.ts"
 import { validatePlan } from "./plan.ts"
 import { promptAndExtract, spawnSession, type SessionApi } from "./sessions.ts"
 
@@ -83,20 +83,6 @@ export interface ApproveDeps {
   log: (message: string) => void
 }
 
-/** Match an approval argument (number, name, or path) to a staged draft name. */
-function matchDraft(drafts: string[], arg: string, staging: string): string | undefined {
-  if (drafts.includes(arg)) return arg
-  // A path argument pointing inside the staging area.
-  for (const base of [resolve(staging, arg), resolve(arg)]) {
-    if (dirname(base) === staging && drafts.includes(basename(base))) return basename(base)
-  }
-  if (/^\d+$/.test(arg)) {
-    const padded = arg.padStart(4, "0")
-    return drafts.find((name) => name.startsWith(`${arg}-`) || name.startsWith(`${padded}-`))
-  }
-  return undefined
-}
-
 /** Replace every occurrence of the old plan name in the plan's markdown files. */
 async function rewritePlanName(dir: string, from: string, to: string): Promise<void> {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -136,7 +122,7 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
     }
     name = drafts[0]
   } else {
-    const match = matchDraft(drafts, arg, staging)
+    const match = matchDraftName(drafts, arg, staging)
     if (!match) {
       return `no staged draft matches '${arg}'. Staged drafts:\n${drafts.map((draft) => `- ${draft}`).join("\n")}`
     }

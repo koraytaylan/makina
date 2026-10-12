@@ -211,7 +211,8 @@ describe("standalone plan authoring (mock model)", () => {
     expect(api.saw.prompt).toContain("add integer math functions with a unit suite")
     expect(api.saw.prompt).toContain("0003-existing-thing")
     expect(api.saw.prompt).toContain("makina_validate_plan")
-    expect(api.saw.prompt).toContain("Approve it with /makina-plan-approve 0004")
+    expect(api.saw.prompt).toContain("/makina-plan-review 0004")
+    expect(api.saw.prompt).toContain("/makina-plan-approve 0004")
     expect(api.saw.prompt).not.toContain("git commit")
 
     // The session rules keep the repository read-only: every edit denied except

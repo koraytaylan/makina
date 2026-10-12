@@ -1,0 +1,108 @@
+/**
+ * Headless render test for the plan review page: the real OpenTUI test
+ * renderer drives the component — the sidebar lists the draft's files in
+ * review order, the content pane shows the selected file, and arrow keys
+ * move the selection. The test renderer renders on demand, so waits poll
+ * with real timers while the component's async file loads land.
+ * No OpenCode host, no model calls.
+ */
+import { afterEach, describe, expect, test } from "bun:test"
+import { mkdir, rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
+import { testRender } from "@opentui/solid"
+import type { TestRendererSetup } from "@opentui/core/testing"
+import { PlanReview, type ReviewTheme } from "../src/tuiPlan.tsx"
+
+const theme: ReviewTheme = {
+  fg: "#e6e6e6",
+  fgMuted: "#8a8a8a",
+  accent: "#57a3ff",
+  bg: "#111111",
+  bgRaised: "#1a1a1a",
+  bgSelected: "#2a2a2a",
+}
+
+let dirs: string[] = []
+let setups: TestRendererSetup[] = []
+
+afterEach(async () => {
+  for (const setup of setups.splice(0)) await setup.dispose().catch(() => {})
+  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+})
+
+async function fixture(): Promise<string> {
+  const dir = join(tmpdir(), `makina-review-${Math.random().toString(36).slice(2)}`)
+  dirs.push(dir)
+  await mkdir(join(dir, "tasks"), { recursive: true })
+  await writeFile(join(dir, "STATUS.md"), "# Status marker\n")
+  await writeFile(join(dir, "SCOPE.md"), "# Scope marker\n")
+  await writeFile(join(dir, "ARCHITECTURE.md"), "# Architecture marker\n")
+  await writeFile(join(dir, "tasks", "0101-first.md"), "# First task marker\n")
+  return dir
+}
+
+async function open(dir: string, onBack: () => void = () => {}): Promise<TestRendererSetup> {
+  const setup = await testRender(
+    () => <PlanReview draft="0004-x" draftDir={dir} theme={theme} onBack={onBack} />,
+    { width: 100, height: 24 },
+  )
+  setups.push(setup)
+  return setup
+}
+
+/** Poll rendered frames on the on-demand test renderer until the predicate holds. */
+async function waitFrame(setup: TestRendererSetup, predicate: (frame: string) => boolean, timeoutMs = 5_000): Promise<string> {
+  const deadline = Date.now() + timeoutMs
+  let frame = ""
+  for (;;) {
+    await setup.renderOnce()
+    frame = setup.captureCharFrame()
+    if (predicate(frame)) return frame
+    if (Date.now() > deadline) throw new Error(`timed out waiting for a frame; last frame:\n${frame}`)
+    await new Promise((resolve) => setTimeout(resolve, 15))
+  }
+}
+
+describe("plan review page (headless render)", () => {
+  test("shows the draft files in the sidebar and the selected file's content", async () => {
+    const dir = await fixture()
+    const setup = await open(dir)
+    const frame = await waitFrame(setup, (candidate) => candidate.includes("SCOPE.md") && candidate.includes("Scope marker"))
+
+    expect(frame).toContain("makina plan review")
+    expect(frame).toContain("0004-x")
+    expect(frame).toContain("esc back")
+    // Sidebar order: plan documents first, then task packets.
+    expect(frame.indexOf("SCOPE.md")).toBeLessThan(frame.indexOf("ARCHITECTURE.md"))
+    expect(frame.indexOf("ARCHITECTURE.md")).toBeLessThan(frame.indexOf("STATUS.md"))
+    expect(frame.indexOf("STATUS.md")).toBeLessThan(frame.indexOf("tasks/0101-first.md"))
+  }, 30_000)
+
+  test("arrow keys move the sidebar selection and swap the content pane", async () => {
+    const dir = await fixture()
+    const setup = await open(dir)
+    await waitFrame(setup, (frame) => frame.includes("Scope marker"))
+
+    setup.mockInput.pressKey("ARROW_DOWN")
+    await waitFrame(setup, (frame) => frame.includes("Architecture marker"))
+
+    setup.mockInput.pressKey("ARROW_DOWN")
+    await waitFrame(setup, (frame) => frame.includes("Status marker"))
+
+    setup.mockInput.pressKey("ARROW_DOWN")
+    await waitFrame(setup, (frame) => frame.includes("First task marker"))
+
+    // Wrap-around comes back to the first file.
+    setup.mockInput.pressKey("ARROW_DOWN")
+    await waitFrame(setup, (frame) => frame.includes("Scope marker"))
+  }, 30_000)
+
+  test("a missing draft directory renders the error instead of files", async () => {
+    const dir = join(tmpdir(), `makina-review-missing-${Math.random().toString(36).slice(2)}`)
+    const setup = await open(dir)
+    const frame = await waitFrame(setup, (candidate) => candidate.includes("ENOENT"))
+    expect(frame).not.toContain("The draft has no files yet.")
+    expect(frame).not.toContain("SCOPE.md")
+  }, 30_000)
+})

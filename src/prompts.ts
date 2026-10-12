@@ -224,7 +224,7 @@ Work the passes in order. After each pass, spawn a fresh \`explore\` subagent as
 
 1. STATUS.md starts as a small board: run state Not started, tasks 0/N.
 2. The draft stays in ${draftDir}. Do NOT run git commands and do NOT write anything inside ${input.root} — a human reviews the draft and approves it with /makina-plan-approve; only approval copies it into docs/plans/ and commits it.
-3. Reply with your report and nothing else after it: the draft directory, one line per task (id, title, Done when), the waves (which tasks are parallel), the invariant list, and the validator's final result. Then: "Approve it with /makina-plan-approve ${input.nextNumber}."`
+3. Reply with your report and nothing else after it: the draft directory, one line per task (id, title, Done when), the waves (which tasks are parallel), the invariant list, and the validator's final result. Then: "Review it with /makina-plan-review ${input.nextNumber} in the TUI, and approve it with /makina-plan-approve ${input.nextNumber}."`
 }
 
 export function integrationPacket(input: {

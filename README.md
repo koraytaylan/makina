@@ -3,6 +3,7 @@
 A plugin for [OpenCode](https://opencode.ai/v2/) that implements Makina's
 plan pipeline in the host, not the prompt: `/makina-plan` authors a plan
 under the authoring contract as a draft staged outside the repository,
+`/makina-plan-review` shows the staged draft as a full TUI page,
 `/makina-plan-approve` publishes the approved draft under `docs/plans/`
 (the only step that writes files or commits), and `/makina-implement`
 executes it with the factory state machine.
@@ -13,6 +14,7 @@ executes it with the factory state machine.
 | --- | --- |
 | `/makina-plan <objective>` | Authors a plan in a standalone child session: the full four-pass protocol (outline → architecture → packets → closure) rides in the prompt, critics run as fresh read-only `explore` subagents with the mandate in their prompt, and the session iterates against the `makina_validate_plan` tool until the plan would publish. The draft is staged **outside the repository** (`~/.local/state/makina/drafts/<repo>-<hash>/`, or `$MAKINA_DRAFTS_DIR`): session permission rules deny every edit and every git write inside the repository, so no files and no commits are created there — only the staging area is writable. The invoking chat is never left guessing: a synthetic note announces the spawned authoring session, and the author's report is delivered when the draft is complete. |
 | `/makina-plan-approve <N or name>` | Approves a staged draft: validates it fail-closed against the authoring contract (nothing publishes on any issue), copies it into `docs/plans/` (renumbering when its number was taken since drafting), commits only the plan directory, and consumes the draft. With no argument, approves the only staged draft or lists the staged ones. This is the only step of plan authoring that writes files or commits in the repository. |
+| `/makina-plan-review <N or name>` | **TUI only**: opens the plan review page — a full-page route showing a staged draft with its files in a left sidebar (plan documents first, then task packets) and the selected file's content in a scrollable main area. `↑↓` select a file / scroll content, `tab` switch pane, `r` reload the draft (it may still be growing while the author works), `esc` go back. Read-only: approval stays `/makina-plan-approve`. |
 | `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory. |
 | `/makina-config` | **TUI only**: opens OpenCode's own searchable picker — native `select` dialogs with search, live model inventory with variants and pricing, applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
 
@@ -26,6 +28,12 @@ variant select when the chosen model has variants. Every write passes the
 same fail-closed validation the factory uses. Escape anywhere cancels with
 nothing written.
 
+`/makina-plan-review` runs from the same TUI entry: it registers a
+full-page plugin route (`ui.router`) rendered with OpenTUI/solid JSX
+(`src/tuiPlan.tsx`) — the staged draft's files in a left sidebar, the
+selected file's content in a scrollable main area, bound to `tab` (switch
+pane), `r` (reload), and `escape` (back).
+
 ## Use
 
 All commands require the session's directory to be a git repository: they
@@ -35,6 +43,7 @@ git repository.
 
 ```text
 /makina-plan add a retry budget to the HTTP client   # drafts, staging outside the repo
+/makina-plan-review 12                               # TUI page: draft files + content, read-only
 /makina-plan-approve 12                              # publishes docs/plans/0012-... and commits
 /makina-implement docs/plans/0012-retry-budget
 /makina-implement 12
@@ -43,8 +52,9 @@ git repository.
 Until a draft is approved, `/makina-plan` creates no files and no commits in
 the repository whatsoever: the draft lives in the staging area
 (`~/.local/state/makina/drafts/<repo>-<hash>/NNNN-slug/`, override the base
-with `MAKINA_DRAFTS_DIR`), where you can read and review it. Only
-`/makina-plan-approve` writes into the repository, and it validates
+with `MAKINA_DRAFTS_DIR`), where you can read and review it — in the TUI,
+`/makina-plan-review` renders it as a full page (file sidebar + content).
+Only `/makina-plan-approve` writes into the repository, and it validates
 fail-closed before it does.
 
 The plan directory follows the Makina authoring contract
@@ -154,6 +164,11 @@ bun install
 bun test        # unit tests + mock-model end-to-end runs of the full FSM (no model calls)
 bunx tsc --noEmit
 ```
+
+`bunfig.toml` preloads `@opentui/solid/preload`, so Bun compiles the TUI's
+JSX (`.tsx`) with `babel-preset-solid` and runs `solid-js` against the
+reactive runtime instead of its server stub; the review page is tested
+headlessly with OpenTUI's test renderer (`test/tuiPlan.render.test.tsx`).
 
 ## Not implemented (yet)
 
