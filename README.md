@@ -10,7 +10,7 @@ factory state machine.
 | command | what it does |
 | --- | --- |
 | `/makina-plan <objective>` | Authors a plan in a standalone child session: the full four-pass protocol (outline → architecture → packets → closure) rides in the prompt, edits are permission-scoped to `docs/plans/**` by session rules, critics run as fresh read-only `explore` subagents with the mandate in their prompt, and the session iterates against the `makina_validate_plan` tool until the plan would publish. |
-| `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory. `/implement-plan` is an alias. |
+| `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory. |
 | `/makina-config` | Opens an interactive popup with this repo's factory settings — per-role models, base branch, land strategy, concurrency — and applies your answers through the validated `makina_config` tool. |
 
 No agent files are installed anywhere: everything ships in the plugin.

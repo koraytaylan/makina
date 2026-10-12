@@ -174,7 +174,7 @@ export default Plugin.define({
       const implement = async ({ sessionID, prompt, delivery }: { sessionID: string; prompt: { text?: string }; delivery?: "steer" | "queue" }) => {
         const mode = delivery ?? "steer"
         let raw = (prompt.text ?? "").trim()
-        raw = raw.replace(/^\/?(?:makina-implement|implement-plan)\s+/i, "").trim()
+        raw = raw.replace(/^\/?makina-implement\s+/i, "").trim()
         if (raw === "") {
           await reply(sessionID, "Usage: /makina-implement <plan-dir> — e.g. /makina-implement docs/plans/0001-add-math-module, or /makina-implement 1", mode)
           return
@@ -207,12 +207,6 @@ export default Plugin.define({
       editor.add({
         name: "makina-implement",
         description: "Execute a Makina-style plan directory end to end (factory: develop → gate → review → land per task, then integration review and plan landing)",
-        execute: implement,
-      })
-
-      editor.add({
-        name: "implement-plan",
-        description: "Alias of /makina-implement",
         execute: implement,
       })
 
@@ -294,6 +288,6 @@ export default Plugin.define({
         },
       })
     })
-    log("loaded: /makina-plan, /makina-implement (alias /implement-plan), /makina-config, makina_validate_plan, makina_config")
+    log("loaded: /makina-plan, /makina-implement, /makina-config, makina_validate_plan, makina_config")
   },
 })

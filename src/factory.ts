@@ -199,7 +199,7 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
       return (
         `failed: task(s) ${failed.join(", ")} exhausted their caps` +
         (blocked.length ? `; task(s) ${blocked.join(", ")} were blocked by them` : "") +
-        ` — the plan branch ${planBranch} keeps every landed task; rerun /implement-plan to retry the failed ones`
+        ` — the plan branch ${planBranch} keeps every landed task; rerun /makina-implement to retry the failed ones`
       )
     }
 
@@ -210,7 +210,7 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
     if (!integration.ok) {
       checkpoint.phase = "failed"
       await saveCheckpoint(root, checkpoint)
-      return `failed: integration review did not close (${integration.detail}) — the plan branch ${planBranch} is not landed; every task stays landed; rerun /implement-plan to restart only this stage`
+      return `failed: integration review did not close (${integration.detail}) — the plan branch ${planBranch} is not landed; every task stays landed; rerun /makina-implement to restart only this stage`
     }
 
     // ---- Roll-up, landing, purge ------------------------------------------
