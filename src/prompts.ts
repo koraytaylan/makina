@@ -62,10 +62,9 @@ export interface PacketInput {
   instructions: InstructionFiles
 }
 
-export function developPacket(input: PacketInput): string {
-  return `You are the factory developer for exactly one task of plan ${input.plan.slug}, working right here in this conversation. Work in the task worktree: ${input.worktree} — run every command from there; the session's own directory is the repository root, not your checkout.
-
-${instructionBlock(input.instructions, input.root)}
+/** The task body and rules shared by both developer packet variants. */
+function developBody(input: PacketInput): string {
+  return `${instructionBlock(input.instructions, input.root)}
 
 # Task ${input.task.file} — ${input.task.title}
 
@@ -78,19 +77,27 @@ ${input.task.body.trim()}
 - Reply with: files changed, what you did, and the Done when command with its actual output.`
 }
 
-export function reviewPacket(input: {
+export function developPacket(input: PacketInput): string {
+  return `You are the factory developer for exactly one task of plan ${input.plan.slug}, working right here in this conversation. Work in the task worktree: ${input.worktree} — run every command from there; the session's own directory is the repository root, not your checkout.
+
+${developBody(input)}`
+}
+
+/** The developer packet for a host-spawned subagent whose working directory is the worktree itself. */
+export function developBriefPacket(input: PacketInput): string {
+  return `You are the factory developer for exactly one task of plan ${input.plan.slug}, running as an isolated subagent. Your working directory is the task worktree: ${input.worktree} — run every command from there.
+
+${developBody(input)}`
+}
+
+/** The review material shared by both reviewer packet variants. */
+function reviewCore(input: {
   task: Task
   diff: string
   instructions: InstructionFiles
   root: string
 }): string {
-  return `You are the factory review stage for one task packet, running right here in this conversation. The review must be independent: spawn a fresh read-only \`explore\` subagent and give it everything below the brief line as its prompt — a fresh reviewer with clean context every round, never your own judgment of your own work — then reply with ONLY the fenced json verdict block it returns, no other text.
-
------ reviewer brief -----
-
-You are the factory reviewer for one task packet. Judge, do not build: modify nothing. Work in the task worktree: ${input.root} — run every command from there; the session's own directory is the repository root, not your checkout.
-
-${instructionBlock(input.instructions, input.root)}
+  return `${instructionBlock(input.instructions, input.root)}
 
 # Task ${input.task.file} — ${input.task.title}
 Done when (run it verbatim): ${input.task.doneWhen}
@@ -106,6 +113,33 @@ Reply with ONLY a fenced json block, no other text:
 \`\`\`json
 {"verdict": "ACCEPT" | "REJECT", "findings": [{"title": "...", "severity": "blocker|major|minor", "file": "path:line", "note": "evidence", "fix": "what would close it"}]}
 \`\`\``
+}
+
+/** The reviewer packet for a host-spawned read-only subagent on the configured reviewer model. */
+export function reviewBriefPacket(input: {
+  task: Task
+  diff: string
+  instructions: InstructionFiles
+  root: string
+}): string {
+  return `You are the factory reviewer for one task packet, running as an isolated subagent. Judge, do not build: you cannot modify the working tree (edit is denied); you may read anything and run commands. Your working directory is the task worktree: ${input.root}.
+
+${reviewCore(input)}`
+}
+
+export function reviewPacket(input: {
+  task: Task
+  diff: string
+  instructions: InstructionFiles
+  root: string
+}): string {
+  return `You are the factory review stage for one task packet, running right here in this conversation. The review must be independent: spawn a fresh read-only \`explore\` subagent and give it everything below the brief line as its prompt — a fresh reviewer with clean context every round, never your own judgment of your own work — then reply with ONLY the fenced json verdict block it returns, no other text.
+
+----- reviewer brief -----
+
+You are the factory reviewer for one task packet. Judge, do not build: modify nothing. Work in the task worktree: ${input.root} — run every command from there; the session's own directory is the repository root, not your checkout.
+
+${reviewCore(input)}`
 }
 
 export function verdictRetryPacket(): string {
@@ -199,9 +233,9 @@ Work the passes in order. After each pass, spawn a fresh \`explore\` subagent as
 3. Reply with your report and nothing else after it: the draft directory, one line per task (id, title, Done when), the waves (which tasks are parallel), the invariant list, and the validator's final result. Then: "Review it with /makina-plan-review ${input.nextNumber} in the TUI, and approve it with /makina-plan-approve ${input.nextNumber}."`
 }
 
-export function integrationPacket(input: {
+/** The integration review material shared by both packet variants. */
+function integrationCore(input: {
   plan: Plan
-  root: string
   worktree: string
   base: string
   head: string
@@ -211,13 +245,7 @@ export function integrationPacket(input: {
   const doneWhens = input.plan.tasks
     .map((task) => `- ${task.file} (${task.id}): ${task.doneWhen}`)
     .join("\n")
-  return `You are the factory integration review for plan ${input.plan.slug}, running right here in this conversation. The review must be independent: spawn a fresh read-only \`explore\` subagent and give it everything below the brief line as its prompt — a fresh reviewer with clean context — then reply with ONLY the fenced json verdict block it returns, no other text.
-
------ integration reviewer brief -----
-
-You are the integration reviewer for plan ${input.plan.slug}. Judge, do not build: modify nothing. Work in this checkout: ${input.worktree} — run every command from there.
-
-${instructionBlock(input.instructions, input.root)}
+  return `${instructionBlock(input.instructions, input.worktree)}
 
 # Plan documents (read them)
 - ${join(input.worktree, input.plan.relPath, "SCOPE.md")}
@@ -239,6 +267,39 @@ Reply with ONLY a fenced json block:
 \`\`\`json
 {"verdict": "ACCEPT" | "REJECT", "findings": [{"title": "...", "severity": "blocker|major|minor", "file": "path:line", "note": "evidence", "fix": "what would close it"}]}
 \`\`\``
+}
+
+/** The integration reviewer packet for a host-spawned subagent on the configured architect model. */
+export function integrationBriefPacket(input: {
+  plan: Plan
+  root: string
+  worktree: string
+  base: string
+  head: string
+  instructions: InstructionFiles
+  gatesOutput: string
+}): string {
+  return `You are the integration reviewer for plan ${input.plan.slug}, running as an isolated subagent. Judge, do not build: you cannot modify the working tree. Your working directory is the plan-branch checkout: ${input.worktree}.
+
+${integrationCore(input)}`
+}
+
+export function integrationPacket(input: {
+  plan: Plan
+  root: string
+  worktree: string
+  base: string
+  head: string
+  instructions: InstructionFiles
+  gatesOutput: string
+}): string {
+  return `You are the factory integration review for plan ${input.plan.slug}, running right here in this conversation. The review must be independent: spawn a fresh read-only \`explore\` subagent and give it everything below the brief line as its prompt — a fresh reviewer with clean context — then reply with ONLY the fenced json verdict block it returns, no other text.
+
+----- integration reviewer brief -----
+
+You are the integration reviewer for plan ${input.plan.slug}. Judge, do not build: modify nothing. Work in this checkout: ${input.worktree} — run every command from there.
+
+${integrationCore(input)}`
 }
 
 export function integrationFixPacket(findings: Finding[], round: number, worktree: string): string {

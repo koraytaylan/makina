@@ -45,6 +45,27 @@ export interface Gate {
   command: string
 }
 
+/**
+ * Per-role subagent models from `.makina/factory.toml [models]`, as
+ * `provider/model[#variant]` ids. A role left unset keeps its work turns in
+ * the invoking session's conversation.
+ */
+export interface FactoryModels {
+  /**
+   * Explicit opt-in for role subagent sessions. A role session runs outside
+   * the invoking conversation and spends tokens without in-thread visibility,
+   * so any configured role refuses to load until this is `true`. Leave the
+   * roles unset to keep every work turn visible in the invoking conversation.
+   */
+  spawn?: boolean
+  /** Developer subagents: develop turns, gate feedback, conflict resolution. */
+  developer?: string
+  /** Reviewer subagents: review rounds and the reviewer edit pass. */
+  reviewer?: string
+  /** Integration review and integration fix subagents. */
+  architect?: string
+}
+
 export interface FactoryConfig {
   baseBranch: string
   landStrategy: "squash" | "merge"
@@ -57,6 +78,7 @@ export interface FactoryConfig {
   planCriticIterations: number
   integrationReviewIterations: number
   gates: Gate[]
+  models: FactoryModels
 }
 
 /** Volatile run state under `.makina/factory/<slug>/state.json` (gitignored). */

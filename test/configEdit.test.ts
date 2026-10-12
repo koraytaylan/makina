@@ -46,12 +46,18 @@ describe("factory.toml editing", () => {
     expect(() => editedConfig(WITH_EVERYTHING, { concurrency: 4 })).not.toThrow()
   })
 
-  test("editedConfig tolerates an obsolete [models] section and preserves it", () => {
-    const withModels = `${WITH_EVERYTHING}\n[models]\ndeveloper = "a/b"\n`
+  test("editedConfig tolerates a valid opt-in [models] section and preserves it", () => {
+    const withModels = `${WITH_EVERYTHING}\n[models]\nspawn = true\ndeveloper = "a/b"\n`
     const edited = editedConfig(withModels, { concurrency: 4 })
     expect(edited.config.concurrency).toBe(4)
+    expect(edited.config.models.developer).toBe("a/b")
     expect(edited.text).toContain("[models]")
     expect(edited.text).toContain('developer = "a/b"')
+  })
+
+  test("editedConfig refuses a [models] section whose roles lack the spawn opt-in", () => {
+    const withModels = `${WITH_EVERYTHING}\n[models]\ndeveloper = "a/b"\n`
+    expect(() => editedConfig(withModels, { concurrency: 4 })).toThrow(ConfigEditError)
   })
 
   test("empty text with no values is untouched", () => {

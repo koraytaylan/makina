@@ -15,6 +15,7 @@ describe("factory.toml parsing", () => {
     expect(config.planCriticIterations).toBe(3)
     expect(config.integrationReviewIterations).toBe(3)
     expect(config.gates).toEqual([{ name: "true", command: "true" }])
+    expect(config.models).toEqual({})
   })
 
   test("full config parses", () => {
@@ -76,9 +77,41 @@ command = "cargo clippy"
     expect(() => parseFactoryConfig("not [ valid toml")).toThrow(/not valid TOML/)
   })
 
-  test("[models] is an obsolete section — ignored, not an error", () => {
-    const config = parseFactoryConfig('[models]\ndeveloper = "a/b"\nreviewer = "c/d"')
-    expect(config.baseBranch).toBe("develop")
-    expect(config.concurrency).toBe(1)
+  test("[models] configures the per-role subagent models when opted in with spawn = true", () => {
+    const config = parseFactoryConfig(`
+[models]
+spawn = true
+developer = "ollama-cloud/deepseek-v4.1-flash#high"
+reviewer = "ollama-cloud/deepseek-v4.1-flash#high"
+architect = "ollama-cloud/glm-5.3-flash#max"
+`)
+    expect(config.models.spawn).toBe(true)
+    expect(config.models.developer).toBe("ollama-cloud/deepseek-v4.1-flash#high")
+    expect(config.models.reviewer).toBe("ollama-cloud/deepseek-v4.1-flash#high")
+    expect(config.models.architect).toBe("ollama-cloud/glm-5.3-flash#max")
+  })
+
+  test("[models] is optional — no roles means no subagent sessions, no spawn needed", () => {
+    expect(parseFactoryConfig("").models).toEqual({})
+    expect(parseFactoryConfig("[models]\nspawn = false\n").models).toEqual({ spawn: false })
+  })
+
+  test("[models] roles refuse to load without the explicit spawn = true opt-in", () => {
+    expect(() => parseFactoryConfig('[models]\nreviewer = "test/rev"\n')).toThrow(/require spawn = true/)
+    expect(() =>
+      parseFactoryConfig(`
+[models]
+developer = "ollama-cloud/deepseek-v4.1-flash#high"
+reviewer = "ollama-cloud/deepseek-v4.1-flash#high"
+architect = "ollama-cloud/glm-5.3-flash#max"
+`),
+    ).toThrow(/require spawn = true/)
+  })
+
+  test("[models] fails closed on bad values, ignores unknown roles", () => {
+    expect(() => parseFactoryConfig("models = 5")).toThrow(/models must be a table/)
+    expect(() => parseFactoryConfig('[models]\ndeveloper = "no-slash"')).toThrow(/models\.developer/)
+    expect(() => parseFactoryConfig('[models]\ndeveloper = 5')).toThrow(/models\.developer/)
+    expect(parseFactoryConfig('[models]\nplanner = "test/p"').models).toEqual({ spawn: false })
   })
 })

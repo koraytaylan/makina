@@ -1,19 +1,24 @@
 /** Session helpers for the in-thread factory and commands. */
 
 export interface SessionApi {
+  create(input?: Record<string, unknown>): Promise<{ id: string }>
   get(input: { sessionID: string }): Promise<Record<string, unknown>>
+  remove(input: { sessionID: string }): Promise<void>
   prompt(input: Record<string, unknown>): Promise<unknown>
   wait(input: { sessionID: string }): Promise<unknown>
   context(input: { sessionID: string }): Promise<readonly unknown[]>
 }
 
 /**
- * The chat-side contract of every makina command: the invoking session IS the
- * worker — plan authoring and every factory turn (develop, review relay,
- * fixes, integration) evolve in its conversation, visible and steerable. The
- * only message the host still injects on its own behalf is the framed final
- * report, relayed once the work is done; per-step progress needs no notes,
- * because every step is already a turn in that same conversation.
+ * The chat-side contract of every makina command: the invoking session is the
+ * orchestrator — plan authoring and factory control evolve in its
+ * conversation, visible and steerable. Factory roles configured in
+ * `.makina/factory.toml [models]` delegate their work turns to subagents the
+ * host spawns on the configured models (spawnSession below); roles left unset
+ * stay in the conversation as prompts. The only message the host still injects
+ * on its own behalf is the framed final report, relayed once the work is done;
+ * per-step progress needs no notes, because every in-thread step is already
+ * a turn in that same conversation.
  */
 
 /** Frame stamped on final reports the invoking agent relays to the user. */
@@ -83,6 +88,46 @@ export function extractReplyAfter(messages: readonly unknown[], promptText: stri
     }
   }
   return undefined
+}
+
+/** Parse a `provider/model` (optional `#variant`) id into a session Model.Ref. */
+export function parseModelRef(model: string): { providerID: string; id: string; variant?: string } {
+  const [providerID, rest] = model.split("/", 2)
+  const [id, variant] = rest.split("#", 2)
+  return variant ? { providerID, id, variant } : { providerID, id }
+}
+
+export interface SpawnOptions {
+  parentID: string
+  title: string
+  directory: string
+  agent: string
+  permissions: Array<{ action: string; resource: string; effect: string }>
+  /**
+   * `provider/model` id (optional `#variant`). Required: a model-less child
+   * session is resolved by the host to an arbitrary catalog default the
+   * caller never chose, so every spawn must carry an explicit model — the
+   * role's `factory.toml` value.
+   */
+  model: string
+}
+
+/** Spawn a role subagent session on the configured model. */
+export async function spawnSession(api: SessionApi, options: SpawnOptions): Promise<string> {
+  if (typeof options.model !== "string" || options.model.trim() === "") {
+    throw new Error(
+      "refused: spawning a model-less child session — pass the role's configured model (a model-less session runs on an arbitrary catalog default)",
+    )
+  }
+  const session = await api.create({
+    parentID: options.parentID,
+    title: options.title,
+    agent: options.agent,
+    location: { directory: options.directory },
+    permissions: options.permissions,
+    model: parseModelRef(options.model),
+  })
+  return session.id
 }
 
 export interface PromptOptions {

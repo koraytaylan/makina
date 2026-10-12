@@ -7,8 +7,11 @@ under the authoring contract as a draft staged outside the repository,
 `/makina-plan-approve` publishes the approved draft under `docs/plans/`
 (the only step that writes files or commits), and `/makina-implement`
 executes it with the factory state machine. Both authoring and the factory
-run **in the invoking session's conversation** — nothing hides in child
-sessions, and subagents are spawned from the main thread as needed.
+orchestration run **in the invoking session's conversation** — and the
+factory delegates each role's work turns to subagents spawned from that same
+main thread, running the per-role models configured in
+`.makina/factory.toml [models]` (a role left unset keeps its turns in the
+conversation).
 
 ## Commands
 
@@ -17,7 +20,7 @@ sessions, and subagents are spawned from the main thread as needed.
 | `/makina-plan <objective>` | Authors a plan **right here in this conversation**: the command hands the full four-pass protocol (outline → architecture → packets → closure) to the invoking session as a prompt, so the authoring evolves in the main thread, visible and steerable — the objective is never shipped off to a hidden session. Critics and research run as fresh read-only `explore` subagents the main thread spawns per the protocol, and the author iterates against the `makina_validate_plan` tool until the plan would publish. The draft is staged **outside the repository** (`~/.local/state/makina/drafts/<repo>-<hash>/`, or `$MAKINA_DRAFTS_DIR`): the protocol forbids every repository write and every git write command, so no files and no commits are created there until `/makina-plan-approve` — and approval validates fail-closed before publishing anything. |
 | `/makina-plan-approve <N or name>` | Approves a staged draft: validates it fail-closed against the authoring contract (nothing publishes on any issue), copies it into `docs/plans/` (renumbering when its number was taken since drafting), commits only the plan directory, and consumes the draft. With no argument, approves the only staged draft or lists the staged ones. This is the only step of plan authoring that writes files or commits in the repository. |
 | `/makina-plan-review <N or name>` | **TUI only**: opens the plan review page — a full-page route showing a staged draft with its files in a left sidebar (plan documents first, then task packets) and the selected file's content in a scrollable main area. `↑↓` select a file / scroll content, `tab` switch pane, `r` reload the draft (it may still be growing while the author works), `esc` go back. Read-only: approval stays `/makina-plan-approve`. |
-| `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory — and the run evolves **right here in this conversation**: every factory turn (develop, gate briefings, conflict resolution, fix passes, integration) is a prompt the invoking session answers, so the user watches each task being built and can steer mid-flight. Worktrees, task branches, gates, landing, roll-ups, caps, and the lock stay host-owned; reviews keep their independence because each round is judged by a fresh read-only `explore` subagent the main thread spawns and whose verdict — and only its verdict — is relayed. One conversation answers one prompt at a time, so turns serialize even with `concurrency` > 1 (worktree and landing work still parallelize). The chat receives the final report when the run finishes; per-task state is visible in the Makina dashboard and the server log. |
+| `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory — and the run evolves **right here in this conversation**: every factory turn is a prompt the invoking session answers — the user watches each task being built and can steer mid-flight — unless the role's model is configured in `[models]`, in which case the turn runs in a subagent the main thread spawns on that model. Worktrees, task branches, gates, landing, roll-ups, caps, and the lock stay host-owned; reviews keep their independence because each round is judged by a fresh read-only reviewer — a host-spawned subagent on `[models]`.reviewer when configured, else a read-only `explore` subagent the main thread spawns and whose verdict — and only its verdict — is relayed. Turns in the invoking conversation serialize (one conversation answers one prompt at a time); role subagents run their own conversations, so with `concurrency` > 1 they work in parallel while worktree and landing work still serialize. The chat receives the final report when the run finishes; per-task state is visible in the Makina dashboard and the server log. |
 | `/makina-config` | **TUI only**: a short guided editor — base branch prompt, land strategy select, concurrency prompt — applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
 
 No agent files are installed anywhere: everything ships in the plugin.
@@ -113,21 +116,32 @@ fail closed, exactly as in Makina.
 | `caps.plan_critic_iterations` | `3` | accepted (authoring concern) |
 | `caps.integration_review_iterations` | `3` | fix-pass rounds over the plan branch |
 | `[[gates]]` | one `true`/`true` | run in the worktree after develop |
+| `models.developer` | — | subagent model for develop, gate feedback, and conflict resolution; unset → the invoking session works |
+| `models.reviewer` | — | subagent model for review rounds and the reviewer edit pass; unset → a relayed `explore` review in the conversation |
+| `models.architect` | — | subagent model for the integration review and fix pass; unset → a relayed `explore` review in the conversation |
 
-There are no per-role model settings anymore: the factory spawns no child
-sessions, so every turn runs in the invoking session, on the model that
-session already runs (see *Model*).
+Per-role models: `[models]` names a `provider/model[#variant]` id per role —
+the factory spawns that role's subagents on it from the main thread, so
+orchestration stays in the conversation while the role's work turns delegate.
+A role left unset keeps today's behavior: its turns are prompts the invoking
+session answers, on the model that session already runs (see *Model*).
+Subagents are never spawned model-less.
 
 ## Model
 
-The invoking session's model is the pipeline's model: `/makina-plan` authors
-and `/makina-implement` develops, reviews, fixes, and integrates in that
-conversation. Reviews keep their independence structurally — each round is a
-fresh read-only `explore` subagent spawned from the main thread — not by
-pinning a different model. Sessions the Makina dashboard creates (run
-sessions and the Makina tab) are pinned to the TUI's selected model, and the
-dashboard refuses to create a run session when no model is selected, because
-a model-less session is resolved by the host to an arbitrary catalog default
+The invoking session's model is the pipeline's default: `/makina-plan` authors
+in that conversation, and `/makina-implement` runs every factory turn there —
+develop, reviews, fixes, integration — for each role left unset in `[models]`.
+A role configured there (developer, reviewer, architect) runs in
+host-spawned subagents on that model instead: orchestration stays in the
+main thread, the role's work turns delegate. Reviews keep their independence
+structurally either way — each round is a fresh read-only reviewer (a
+host-spawned subagent on the configured reviewer model, or a read-only
+`explore` subagent spawned from the main thread) — never the author judging
+their own work. Sessions the Makina dashboard creates (run sessions and the
+Makina tab) are pinned to the TUI's selected model, and the dashboard
+refuses to create a run session when no model is selected, because a
+model-less session is resolved by the host to an arbitrary catalog default
 (the newest model in the inventory, which changes as new models are released
 and may not even be callable).
 
@@ -138,11 +152,14 @@ and may not even be callable).
 - **Isolation**: each task gets a worktree under `.makina/factory/`
   (gitignored, ensured at preflight); every packet forbids git write commands
   — the host owns the branches and does the committing; reviews run as fresh
-  read-only `explore` subagents that judge but never build.
+  read-only subagents that judge but never build — host-spawned on
+  `[models]`.reviewer when configured, else `explore` subagents the
+  conversation spawns.
 - **Gates and review**: the host runs the `[[gates]]`; a fresh reviewer each
-  round runs the Done when verbatim and answers a verdict object the invoking
-  session relays; malformed verdict JSON gets one free retry; review-cap
-  exhaustion grants one reviewer edit pass.
+  round runs the Done when verbatim and answers a verdict object the host
+  reads directly (role subagent) or the invoking session relays (in-thread);
+  malformed verdict JSON gets one free retry; review-cap exhaustion grants
+  one reviewer edit pass.
 - **Conflict replay**: a landing that conflicts with the plan branch is
   replayed into the task worktree and sent back to the implementer; the merge
   budget refills rather than failing the task.

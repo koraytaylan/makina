@@ -20,23 +20,50 @@ import {
 import { withFrontmatter } from "./plan.ts"
 import {
   collectInstructionFiles,
+  developBriefPacket,
   developFeedbackPacket,
   developPacket,
+  integrationBriefPacket,
   integrationFixPacket,
   integrationPacket,
   resolveConflictPacket,
+  reviewBriefPacket,
   reviewPacket,
   reviewerFixPacket,
   verdictRetryPacket,
 } from "./prompts.ts"
 import { recordPlanRun, recordRollupRow } from "./status.ts"
-import { promptAndExtract, type SessionApi } from "./sessions.ts"
+import { promptAndExtract, spawnSession, type SessionApi } from "./sessions.ts"
 import { parseVerdict } from "./verdict.ts"
 
 const GATE_TIMEOUT_MS = 15 * 60 * 1000
 const MERGE_CAP = 3
 const MERGE_REFILLS = 3
 const MERGE_TOTAL_CAP = MERGE_CAP * MERGE_REFILLS
+
+/** Role subagents never spawn their own subagents and never touch git history: the host owns branches and commits. */
+const DEVELOPER_RULES = [
+  { action: "subagent", resource: "*", effect: "deny" },
+  { action: "shell", resource: "git add*", effect: "deny" },
+  { action: "shell", resource: "git commit*", effect: "deny" },
+  { action: "shell", resource: "git stash*", effect: "deny" },
+  { action: "shell", resource: "git push*", effect: "deny" },
+  { action: "shell", resource: "git rebase*", effect: "deny" },
+  { action: "shell", resource: "git reset*", effect: "deny" },
+  { action: "shell", resource: "git checkout*", effect: "deny" },
+  { action: "shell", resource: "git switch*", effect: "deny" },
+  { action: "shell", resource: "git merge*", effect: "deny" },
+  { action: "shell", resource: "git branch*", effect: "deny" },
+  { action: "shell", resource: "git worktree*", effect: "deny" },
+  { action: "shell", resource: "git cherry-pick*", effect: "deny" },
+  { action: "shell", resource: "git revert*", effect: "deny" },
+]
+
+/** Reviewers judge but never build: edit denied on top of the developer denials. */
+const REVIEWER_RULES = [{ action: "edit", resource: "*", effect: "deny" }, ...DEVELOPER_RULES]
+
+/** Edit pass: edit granted, git writes still denied. */
+const EDIT_PASS_RULES = [...DEVELOPER_RULES]
 
 export interface FactoryDeps {
   api: SessionApi
@@ -54,6 +81,8 @@ export interface FactoryDeps {
  * factory submits a packet, waits for the reply that answers it, and returns
  * the text. Turns never overlap — one conversation answers one prompt at a
  * time — so waits and extraction stay aligned even with concurrency > 1.
+ * Role turns delegated to a configured `[models]` subagent bypass this chain:
+ * they run in their own conversations and may overlap.
  */
 type Ask = (packet: string) => Promise<string>
 
@@ -172,12 +201,14 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
     }
 
     // ---- Model turns: serialized through the invoking conversation --------
-    // Every factory turn — develop, review relay, fix, conflict resolution,
-    // integration — is a prompt the invoking session answers in this same
-    // conversation, so the run evolves where the user watches and can steer.
-    // One conversation answers one prompt at a time: the chain submits a
-    // packet only after the previous reply landed, keeping waits and
-    // extraction aligned for every worker.
+    // Every in-thread factory turn — develop, review relay, fix, conflict
+    // resolution, integration — is a prompt the invoking session answers in
+    // this same conversation, so the run evolves where the user watches and
+    // can steer. One conversation answers one prompt at a time: the chain
+    // submits a packet only after the previous reply landed, keeping waits
+    // and extraction aligned for every worker. Turns delegated to a
+    // configured [models] role subagent bypass the chain: they run in their
+    // own conversations and may overlap.
     let turnChain: Promise<unknown> = Promise.resolve()
     const ask: Ask = (packet) => {
       const turn = () => promptAndExtract(api, invokingSessionID, packet, { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs, delivery: deps.delivery })
@@ -292,13 +323,24 @@ async function runTask(
   statuses: Map<string, string>,
   serialized: <T>(fn: () => Promise<T>) => Promise<T>,
 ): Promise<TaskOutcome> {
-  const { root, plan, config, log } = deps
+  const { api, root, plan, config, invokingSessionID, log } = deps
   const tstate = taskState(checkpoint, task.id)
   const worktree = tstate.worktree || join(slugDir(root, plan.slug), "wt", task.id)
   const taskBranch = tstate.branch || `makina/${plan.slug}/${task.id}`
   tstate.worktree = worktree
   tstate.branch = taskBranch
   await saveCheckpoint(root, checkpoint)
+
+  // The developer subagent for this task: spawned lazily on the first develop
+  // turn when models.developer is configured, reused across feedback turns,
+  // and removed when the task ends.
+  let developerSessionID: string | undefined
+  const removeDeveloper = async (): Promise<void> => {
+    if (!developerSessionID) return
+    const id = developerSessionID
+    developerSessionID = undefined
+    await api.remove({ sessionID: id }).catch(() => {})
+  }
 
   const fail = async (detail: string): Promise<TaskOutcome> => {
     statuses.set(task.id, "failed")
@@ -307,6 +349,7 @@ async function runTask(
     tstate.stage = "failed"
     await saveCheckpoint(root, checkpoint)
     log(`task ${task.id}: failed — ${detail.split("\n")[0]}`)
+    await removeDeveloper()
     return { task, ok: false, detail }
   }
 
@@ -337,19 +380,38 @@ async function runTask(
     log(`task ${task.id}: retrying with a fresh budget`)
   }
 
-  // Develop: one turn per prompt in the invoking conversation (resumes send
-  // the full packet again; the stable worktree keeps the prior work).
+  // Develop: one turn per prompt — in a developer subagent on
+  // models.developer when configured, else in the invoking conversation
+  // (resumes send the full packet again; the stable worktree keeps the prior
+  // work).
+  const devModel = config.models.developer
   const instructions = await collectInstructionFiles(worktree, task.touches)
-  const packet = developPacket({ plan, task, worktree, root, instructions })
+  const packet = devModel
+    ? developBriefPacket({ plan, task, worktree, root, instructions })
+    : developPacket({ plan, task, worktree, root, instructions })
   let developed = false
   const develop = async (prompt: string): Promise<void> => {
     if (!developed) {
       developed = true
-      log(`task ${task.id}: developing in the invoking session — ${task.title}`)
+      log(`task ${task.id}: developing ${devModel ? `in a developer subagent on ${devModel}` : "in the invoking session"} — ${task.title}`)
     }
     tstate.stage = "develop"
     await saveCheckpoint(root, checkpoint)
-    await ask(prompt)
+    if (devModel) {
+      if (!developerSessionID) {
+        developerSessionID = await spawnSession(api, {
+          parentID: invokingSessionID,
+          title: `[makina/${plan.slug}] develop ${task.id}`,
+          directory: worktree,
+          agent: "build",
+          permissions: DEVELOPER_RULES,
+          model: devModel,
+        })
+      }
+      await promptAndExtract(api, developerSessionID, prompt, { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs })
+    } else {
+      await ask(prompt)
+    }
   }
 
   const resumedMidReview = task.status === "in_review"
@@ -377,8 +439,9 @@ async function runTask(
       continue
     }
 
-    // ---- Review (a fresh read-only subagent each round, relayed by the
-    // invoking session for its verdict) ----
+    // ---- Review: a fresh read-only reviewer each round — a host-spawned
+    // subagent on models.reviewer when configured, else a read-only explore
+    // review relayed by the invoking session ----
     await writeTaskStatus(worktree, plan, task, { status: "in_review" })
     if (!(await statusClean(worktree))) {
       await commitAll(worktree, `chore: submit task ${task.id} for review`)
@@ -387,16 +450,38 @@ async function runTask(
     await saveCheckpoint(root, checkpoint)
     const diffBase = await mergeBase(worktree, checkpoint.planBranch, "HEAD")
     const diff = await diffOmittingLockfiles(worktree, diffBase, "HEAD")
-    log(`task ${task.id}: review round ${tstate.reviewAttempts + 1} — a fresh read-only subagent judges the diff`)
-    let reviewText = await ask(reviewPacket({ task, diff, instructions, root: worktree }))
+    const revModel = config.models.reviewer
+    log(`task ${task.id}: review round ${tstate.reviewAttempts + 1} — a fresh read-only subagent${revModel ? ` on ${revModel}` : ""} judges the diff`)
+    let reviewText: string
+    let reviewerSessionID: string | undefined
+    if (revModel) {
+      reviewerSessionID = await spawnSession(api, {
+        parentID: invokingSessionID,
+        title: `[makina/${plan.slug}] review ${task.id}`,
+        directory: worktree,
+        agent: "build",
+        permissions: REVIEWER_RULES,
+        model: revModel,
+      })
+      reviewText = await promptAndExtract(api, reviewerSessionID, reviewBriefPacket({ task, diff, instructions, root: worktree }), {
+        retries: config.agentRetries,
+        backoffMs: config.agentRetryBackoffMs,
+      })
+    } else {
+      reviewText = await ask(reviewPacket({ task, diff, instructions, root: worktree }))
+    }
     let verdict = parseVerdict(reviewText)
     if (!verdict) {
       // Malformed verdict JSON: one retry without consuming the review cap.
-      reviewText = await ask(verdictRetryPacket())
+      reviewText = reviewerSessionID
+        ? await promptAndExtract(api, reviewerSessionID, verdictRetryPacket(), { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs })
+        : await ask(verdictRetryPacket())
       verdict = parseVerdict(reviewText)
     }
+    if (reviewerSessionID) await api.remove({ sessionID: reviewerSessionID }).catch(() => {})
 
     if (verdict && verdict.verdict === "ACCEPT") {
+      await removeDeveloper()
       const landed = await landTask(deps, ask, checkpoint, task, serialized)
       if (!landed) return fail("landing exhausted its merge budget")
       statuses.set(task.id, "done")
@@ -415,13 +500,27 @@ async function runTask(
     tstate.reviewAttempts++
     await saveCheckpoint(root, checkpoint)
     if (tstate.reviewAttempts >= config.reviewerIterations) {
-      log(`task ${task.id}: review cap exhausted, running one reviewer edit pass`)
-      await ask(reviewerFixPacket(findings, worktree))
+      log(`task ${task.id}: review cap exhausted, running one reviewer edit pass${revModel ? ` in a subagent on ${revModel}` : ""}`)
+      if (revModel) {
+        const fixerSessionID = await spawnSession(api, {
+          parentID: invokingSessionID,
+          title: `[makina/${plan.slug}] fix ${task.id}`,
+          directory: worktree,
+          agent: "build",
+          permissions: EDIT_PASS_RULES,
+          model: revModel,
+        })
+        await promptAndExtract(api, fixerSessionID, reviewerFixPacket(findings, worktree), { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs })
+        await api.remove({ sessionID: fixerSessionID }).catch(() => {})
+      } else {
+        await ask(reviewerFixPacket(findings, worktree))
+      }
       if (!(await statusClean(worktree))) {
         await commitAll(worktree, `chore: apply review fixes for ${task.id}`)
       }
       const regates = await Promise.all(config.gates.map(async (gate) => (await runShell(worktree, gate.command)).code === 0))
       if (regates.every(Boolean)) {
+        await removeDeveloper()
         const landed = await landTask(deps, ask, checkpoint, task, serialized)
         if (!landed) return fail("landing exhausted its merge budget")
         statuses.set(task.id, "done")
@@ -451,7 +550,7 @@ async function landTask(
   task: Task,
   serialized: <T>(fn: () => Promise<T>) => Promise<T>,
 ): Promise<string | undefined> {
-  const { root, plan, log } = deps
+  const { api, root, plan, config, invokingSessionID, log } = deps
   const integrationWorktree = checkpoint.integrationWorktree
   const taskBranch = checkpoint.tasks[task.id].branch
   const worktree = checkpoint.tasks[task.id].worktree
@@ -484,15 +583,30 @@ async function landTask(
     log(`task ${task.id}: plan-branch landing conflicted, replaying into the task worktree`)
     const replay = await mergeBranch(worktree, checkpoint.planBranch, `chore: merge plan head into ${task.id}`)
     if (replay.code === 0 && replay.conflicts.length === 0) continue
-    log(`task ${task.id}: resolving the conflicted files in the invoking session`)
-    await ask(resolveConflictPacket(replay.conflicts, worktree))
+    log(`task ${task.id}: resolving the conflicted files ${config.models.developer ? `in a developer subagent on ${config.models.developer}` : "in the invoking session"}`)
+    const resolverPacket = resolveConflictPacket(replay.conflicts, worktree)
+    if (config.models.developer) {
+      const resolverSessionID = await spawnSession(api, {
+        parentID: invokingSessionID,
+        title: `[makina/${plan.slug}] resolve ${task.id}`,
+        directory: worktree,
+        agent: "build",
+        permissions: DEVELOPER_RULES,
+        model: config.models.developer,
+      })
+      await promptAndExtract(api, resolverSessionID, resolverPacket, { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs })
+      await api.remove({ sessionID: resolverSessionID }).catch(() => {})
+    } else {
+      await ask(resolverPacket)
+    }
     if ((await unresolvedPaths(worktree)).length > 0) continue
     await commitAll(worktree, `chore: resolve plan-branch conflicts for ${task.id}`)
   }
 }
 
 async function integrationReview(deps: FactoryDeps, ask: Ask, checkpoint: Checkpoint, integrationWorktree: string): Promise<{ ok: boolean; detail: string }> {
-  const { plan, config, log } = deps
+  const { api, plan, config, invokingSessionID, log } = deps
+  const archModel = config.models.architect
   for (let round = 1; round <= config.integrationReviewIterations; round++) {
     const gateResults: string[] = []
     let gatesOk = true
@@ -509,15 +623,33 @@ async function integrationReview(deps: FactoryDeps, ask: Ask, checkpoint: Checkp
 
     const head = await revParse(integrationWorktree, "HEAD")
     const instructions = await collectInstructionFiles(integrationWorktree, plan.tasks.flatMap((task) => task.touches))
-    log(`Factory ${plan.slug}: integration review round ${round} — a fresh read-only subagent judges ${checkpoint.base.slice(0, 10)}..${head.slice(0, 10)}`)
-    const text = await ask(
-      integrationPacket({ plan, root: integrationWorktree, worktree: integrationWorktree, base: checkpoint.base, head, instructions, gatesOutput: gateResults.join("\n") }),
-    )
+    log(`Factory ${plan.slug}: integration review round ${round} — a fresh read-only subagent${archModel ? ` on ${archModel}` : ""} judges ${checkpoint.base.slice(0, 10)}..${head.slice(0, 10)}`)
+    const packet = archModel
+      ? integrationBriefPacket({ plan, root: integrationWorktree, worktree: integrationWorktree, base: checkpoint.base, head, instructions, gatesOutput: gateResults.join("\n") })
+      : integrationPacket({ plan, root: integrationWorktree, worktree: integrationWorktree, base: checkpoint.base, head, instructions, gatesOutput: gateResults.join("\n") })
+    let text: string
+    let reviewerSessionID: string | undefined
+    if (archModel) {
+      reviewerSessionID = await spawnSession(api, {
+        parentID: invokingSessionID,
+        title: `[makina/${plan.slug}] integration round ${round}`,
+        directory: integrationWorktree,
+        agent: "build",
+        permissions: REVIEWER_RULES,
+        model: archModel,
+      })
+      text = await promptAndExtract(api, reviewerSessionID, packet, { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs })
+    } else {
+      text = await ask(packet)
+    }
     let verdict = parseVerdict(text)
     if (!verdict) {
-      const retryText = await ask(verdictRetryPacket()).catch(() => "")
+      const retryText = reviewerSessionID
+        ? await promptAndExtract(api, reviewerSessionID, verdictRetryPacket(), { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs }).catch(() => "")
+        : await ask(verdictRetryPacket()).catch(() => "")
       verdict = parseVerdict(retryText)
     }
+    if (reviewerSessionID) await api.remove({ sessionID: reviewerSessionID }).catch(() => {})
     if (verdict && verdict.verdict === "ACCEPT") {
       log(`integration round ${round}: ACCEPT`)
       return { ok: true, detail: String(round) }
@@ -530,9 +662,24 @@ async function integrationReview(deps: FactoryDeps, ask: Ask, checkpoint: Checkp
 }
 
 async function integrationFix(deps: FactoryDeps, ask: Ask, integrationWorktree: string, findings: Finding[], round: number): Promise<void> {
-  const { plan, config, log } = deps
-  log(`Factory ${plan.slug}: integration fix pass (round ${round}) in the invoking session`)
-  await ask(integrationFixPacket(findings, round, integrationWorktree))
+  const { api, plan, config, invokingSessionID, log } = deps
+  const archModel = config.models.architect
+  log(`Factory ${plan.slug}: integration fix pass (round ${round}) ${archModel ? `in a subagent on ${archModel}` : "in the invoking session"}`)
+  const packet = integrationFixPacket(findings, round, integrationWorktree)
+  if (archModel) {
+    const fixerSessionID = await spawnSession(api, {
+      parentID: invokingSessionID,
+      title: `[makina/${plan.slug}] integration fix round ${round}`,
+      directory: integrationWorktree,
+      agent: "build",
+      permissions: EDIT_PASS_RULES,
+      model: archModel,
+    })
+    await promptAndExtract(api, fixerSessionID, packet, { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs })
+    await api.remove({ sessionID: fixerSessionID }).catch(() => {})
+  } else {
+    await ask(packet)
+  }
   if (!(await statusClean(integrationWorktree))) {
     await commitAll(integrationWorktree, `chore: address integration round ${round} findings`)
   }

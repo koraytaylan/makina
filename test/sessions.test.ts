@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { extractReplyAfter, notifier, promptAndExtract, REPORT_FRAME, type SessionApi } from "../src/sessions.ts"
+import { extractReplyAfter, notifier, parseModelRef, promptAndExtract, spawnSession, REPORT_FRAME, type SessionApi } from "../src/sessions.ts"
 
 const conversation = (messages: Array<[string, string]>): unknown[] =>
   messages.map(([type, text], index) => ({ type, id: `msg-${index}`, content: [{ type: "text", text }] }))
@@ -128,5 +128,46 @@ describe("promptAndExtract", () => {
     const api = new Fake()
     await promptAndExtract(api, "s1", "do a thing", { retries: 1, backoffMs: 1, delivery: "queue" })
     expect(api.prompts[0]).toMatchObject({ sessionID: "s1", text: "do a thing", delivery: "queue" })
+  })
+})
+
+describe("model id parsing", () => {
+  test("parses provider/model", () => {
+    expect(parseModelRef("anthropic/claude-haiku-5.5")).toEqual({
+      providerID: "anthropic",
+      id: "claude-haiku-5.5",
+    })
+  })
+
+  test("parses provider/model#variant", () => {
+    expect(parseModelRef("anthropic/claude-haiku-5.5#high")).toEqual({
+      providerID: "anthropic",
+      id: "claude-haiku-5.5",
+      variant: "high",
+    })
+  })
+})
+
+describe("spawnSession", () => {
+  test("spawns a child session with the parsed model ref", async () => {
+    let created: Record<string, unknown> | undefined
+    const api = { create: async (input?: Record<string, unknown>) => { created = input; return { id: "child-1" } } } as unknown as SessionApi
+    const id = await spawnSession(api, { parentID: "s1", title: "dev", directory: "/wt", agent: "build", permissions: [], model: "test/m#high" })
+    expect(id).toBe("child-1")
+    expect(created).toMatchObject({
+      parentID: "s1",
+      title: "dev",
+      agent: "build",
+      location: { directory: "/wt" },
+      permissions: [],
+      model: { providerID: "test", id: "m", variant: "high" },
+    })
+  })
+
+  test("refuses to spawn a model-less child session", async () => {
+    const api = { create: async () => ({ id: "x" }) } as unknown as SessionApi
+    await expect(
+      spawnSession(api, { parentID: "s1", title: "dev", directory: "/wt", agent: "build", permissions: [], model: "" }),
+    ).rejects.toThrow(/model-less/)
   })
 })

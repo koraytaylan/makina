@@ -12,10 +12,13 @@ const CAP_KEYS = [
   "integration_review_iterations",
 ] as const
 
+/** Roles that may carry a configured subagent model in `[models]`. */
+const MODEL_KEYS = ["developer", "reviewer", "architect"] as const
+
 /**
  * Parse `.makina/factory.toml` text into a validated config. Unknown keys —
- * obsolete keys left over from an older schema, e.g. `[models]` — are ignored
- * so existing config files survive schema changes; known keys fail closed.
+ * obsolete keys left over from an older schema — are ignored so existing
+ * config files survive schema changes; known keys fail closed.
  */
 export function parseFactoryConfig(text: string): FactoryConfig {
   let raw: Record<string, unknown>
@@ -37,6 +40,7 @@ export function parseFactoryConfig(text: string): FactoryConfig {
     planCriticIterations: 3,
     integrationReviewIterations: 3,
     gates: [{ name: "true", command: "true" }],
+    models: {},
   }
 
   const baseBranch = raw.base_branch
@@ -110,6 +114,37 @@ export function parseFactoryConfig(text: string): FactoryConfig {
       }
       return { name, command }
     })
+  }
+
+  const models = raw.models
+  if (models !== undefined) {
+    if (typeof models !== "object" || models === null || Array.isArray(models)) {
+      throw new ConfigError("factory.toml: models must be a table")
+    }
+    const spawn = (models as Record<string, unknown>).spawn
+    if (spawn !== undefined && typeof spawn !== "boolean") {
+      throw new ConfigError("factory.toml: models.spawn must be a boolean")
+    }
+    let roleConfigured = false
+    for (const role of MODEL_KEYS) {
+      const value = (models as Record<string, unknown>)[role]
+      if (value === undefined) continue
+      if (typeof value !== "string" || !/^[a-z0-9._-]+\/[a-z0-9._-]+(#.+)?$/i.test(value)) {
+        throw new ConfigError(`factory.toml: models.${role} must be a 'provider/model' id (optional '#variant')`)
+      }
+      config.models[role] = value
+      roleConfigured = true
+    }
+    // Role subagent sessions spend tokens outside the invoking conversation,
+    // invisible to the user, so they are opt-in: a configured role refuses to
+    // load until `spawn = true` acknowledges that spend.
+    if (roleConfigured && spawn !== true) {
+      throw new ConfigError(
+        "factory.toml: [models] roles require spawn = true — role subagent sessions run outside this conversation and spend tokens invisibly; leave the roles unset to keep every turn visible here, or opt in explicitly with `spawn = true`",
+      )
+    }
+    config.models.spawn = spawn === true
+    // Unknown roles inside [models] are ignored, like any obsolete key.
   }
 
   return config

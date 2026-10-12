@@ -1,12 +1,14 @@
 /**
  * Mock-model end-to-end tests for the factory FSM. The SessionApi seam is
- * faked with a scripted conversation: the invoking session IS the worker, so
- * every packet — develop, review relay, fixes, integration — lands in that
- * one conversation, and replies are dispatched by packet content. Every
- * host-side behavior — git repo, worktrees, gates, frontmatter, merges,
- * landing, roll-up, purge — runs for real. No model calls, no OpenCode
- * server, no runtimes beyond bun itself: the proof commands are
- * `bun run checks/verify-*.ts` scripts shipped in the fixture repo.
+ * faked with scripted conversations: with no [models] configured, every
+ * packet — develop, review relay, fixes, integration — lands in the invoking
+ * session's conversation; with [models] configured, the factory spawns
+ * per-role subagent sessions and the packets land there instead. Replies are
+ * dispatched by packet content. Every host-side behavior — git repo,
+ * worktrees, gates, frontmatter, merges, landing, roll-up, purge — runs for
+ * real. No model calls, no OpenCode server, no runtimes beyond bun itself:
+ * the proof commands are `bun run checks/verify-*.ts` scripts shipped in the
+ * fixture repo.
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, rm, stat, writeFile } from "node:fs/promises"
@@ -113,6 +115,14 @@ const TASK_0102_INDEPENDENT = TASK_0102.replace("depends_on: [add-math-functions
 const PLAN_ARCHITECTURE =
   "# Architecture\n\n## Invariants\n\n| id | invariant | guards | enforced at |\n|---|---|---|---|\n| INV-1 | mathmod functions return correct integers | `export function add(`, `export function multiply(` | checks/verify-mathmod.ts |\n| INV-2 | mathops negate returns the negation | `export function negate(` | checks/verify-mathops.ts |\n\n## State\n\nNone — nothing.\n\n## Untrusted inputs\n\nNone — nothing.\n"
 
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** All three roles configured: every work turn delegates to a role subagent. */
+const MODELS_ALL = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\ndeveloper = "test/dev-model"\nreviewer = "test/rev-model"\narchitect = "test/arch-model"\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n`
+
+/** One role configured: the reviewer delegates, the rest stay in the conversation. */
+const MODELS_REVIEWER_ONLY = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\nreviewer = "test/rev-model"\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n`
+
 type Kind = "develop" | "review" | "fix" | "resolve" | "integration" | "integrationFix"
 
 /** Everything a scripted handler learns about the packet it answers. */
@@ -136,72 +146,111 @@ interface Script {
   integrationFix?: ScriptHandler
 }
 
+/** One scripted conversation: the invoking session or a spawned role subagent. */
+interface FakeSession {
+  id: string
+  title: string
+  directory: string
+  turns: Array<{ role: "user" | "assistant"; text: string }>
+  prompts: string[]
+  counts: Map<string, number>
+  lastKind: Kind
+  lastTask: string
+  inFlight: number
+}
+
 class FakeApi implements SessionApi {
-  /** The whole conversation: user packets and the replies that answer them. */
-  readonly turns: Array<{ role: "user" | "assistant"; text: string }> = []
-  /** Every packet submitted, in order — including the final report relay. */
+  /** Every packet submitted, in order, across every session. */
   readonly prompts: string[] = []
-  /** Session creations the factory must never perform. */
+  /** Session creations: title, model, directory, permissions. */
   readonly created: Array<Record<string, unknown>> = []
-  /** Overlap detector: prompts submitted concurrently would exceed 1. */
-  inFlight = 0
+  /** Session IDs the factory removed. */
+  readonly removed: string[] = []
+  /** Overlap detector: no conversation may answer two prompts at once. */
   maxInFlight = 0
+  /** Role subagents run their own conversations — they may overlap. */
+  maxConcurrentSessions = 0
 
-  private counts = new Map<string, number>()
-  private lastKind: Kind = "develop"
-  private lastTask = ""
+  private sessions = new Map<string, FakeSession>()
 
-  constructor(private script: Script) {}
+  constructor(private script: Script) {
+    this.session("fake-parent", "invoking session", "")
+  }
+
+  private session(id: string, title: string, directory: string): FakeSession {
+    const record: FakeSession = { id, title, directory, turns: [], prompts: [], counts: new Map(), lastKind: "develop", lastTask: "", inFlight: 0 }
+    this.sessions.set(id, record)
+    return record
+  }
+
+  /** The packets one session received — e.g. what the invoking chat saw. */
+  promptsOf(sessionID: string): string[] {
+    return this.sessions.get(sessionID)?.prompts ?? []
+  }
 
   async create(input?: Record<string, unknown>): Promise<{ id: string }> {
-    this.created.push(input ?? {})
-    return { id: "must-not-be-used" }
+    const record = input ?? {}
+    const id = `child-${this.created.length + 1}`
+    this.created.push(record)
+    const location = record.location as { directory?: string } | undefined
+    this.session(id, String(record.title ?? ""), location?.directory ?? "")
+    return { id }
+  }
+
+  async remove(input: { sessionID: string }): Promise<void> {
+    this.removed.push(input.sessionID)
+    this.sessions.delete(input.sessionID)
   }
 
   async get(): Promise<Record<string, unknown>> {
     return { id: "fake-parent" }
   }
 
-  private dispatch(prompt: string): { kind: Kind; handler: ScriptHandler | undefined; task: string } {
-    if (prompt.includes("Integration review round")) return { kind: "integrationFix", handler: this.script.integrationFix, task: "" }
-    if (prompt.includes("You are the factory integration review")) return { kind: "integration", handler: this.script.integration, task: "" }
-    if (prompt.includes("one edit pass")) return { kind: "fix", handler: this.script.fix, task: "" }
-    if (prompt.includes("Resolve the conflict markers")) return { kind: "resolve", handler: this.script.resolve, task: "" }
-    if (prompt.includes("factory review stage")) return { kind: "review", handler: this.script.review, task: "" }
-    if (prompt.includes("You are the factory developer") || prompt.includes("The prior attempt did not pass")) {
-      return { kind: "develop", handler: this.script.develop, task: "" }
-    }
-    // The verdict retry answers whichever review asked for it.
+  private dispatch(session: FakeSession, prompt: string): { kind: Kind; handler: ScriptHandler | undefined } {
+    // The verdict retry answers whichever review asked for it in this session.
     if (prompt.includes("was not a valid verdict")) {
-      return this.lastKind === "integration"
-        ? { kind: "integration", handler: this.script.integration, task: "" }
-        : { kind: "review", handler: this.script.review, task: "" }
+      return { kind: session.lastKind, handler: this.script[session.lastKind] }
     }
-    return { kind: "develop", handler: undefined, task: "" }
+    if (prompt.includes("Integration review round")) return { kind: "integrationFix", handler: this.script.integrationFix }
+    if (prompt.includes("You are the factory integration review") || prompt.includes("You are the integration reviewer")) {
+      return { kind: "integration", handler: this.script.integration }
+    }
+    if (prompt.includes("one edit pass")) return { kind: "fix", handler: this.script.fix }
+    if (prompt.includes("Resolve the conflict markers")) return { kind: "resolve", handler: this.script.resolve }
+    if (prompt.includes("factory review stage") || prompt.includes("You are the factory reviewer")) {
+      return { kind: "review", handler: this.script.review }
+    }
+    if (prompt.includes("You are the factory developer") || prompt.includes("The prior attempt did not pass")) {
+      return { kind: "develop", handler: this.script.develop }
+    }
+    return { kind: "develop", handler: undefined }
   }
 
   async prompt(input: Record<string, unknown>): Promise<unknown> {
-    expect(String(input.sessionID)).toBe("fake-parent")
-    this.inFlight++
-    this.maxInFlight = Math.max(this.maxInFlight, this.inFlight)
+    const session = this.sessions.get(String(input.sessionID))
+    if (!session) throw new Error(`prompt to unknown session: ${String(input.sessionID)}`)
+    session.inFlight++
+    this.maxInFlight = Math.max(this.maxInFlight, session.inFlight)
+    this.maxConcurrentSessions = Math.max(this.maxConcurrentSessions, [...this.sessions.values()].filter((s) => s.inFlight > 0).length)
     try {
       const text = String(input.text ?? "")
       this.prompts.push(text)
-      this.turns.push({ role: "user", text })
-      let { kind, handler, task } = this.dispatch(text)
-      task = /# Task (010\d-\S+)/.exec(text)?.[1] ?? this.lastTask
+      session.prompts.push(text)
+      session.turns.push({ role: "user", text })
+      const { kind, handler } = this.dispatch(session, text)
+      const task = /# Task (010\d-\S+)/.exec(text)?.[1] ?? session.lastTask
       if (!text.includes("was not a valid verdict")) {
-        this.lastKind = kind
-        this.lastTask = task
+        session.lastKind = kind
+        session.lastTask = task
       }
       const key = `${kind}:${task}`
-      const ordinal = (this.counts.get(key) ?? 0) + 1
-      this.counts.set(key, ordinal)
+      const ordinal = (session.counts.get(key) ?? 0) + 1
+      session.counts.set(key, ordinal)
       const reply = (await handler?.({ kind, prompt: text, task, ordinal })) ?? "OK"
-      this.turns.push({ role: "assistant", text: reply })
+      session.turns.push({ role: "assistant", text: reply })
       return {}
     } finally {
-      this.inFlight--
+      session.inFlight--
     }
   }
 
@@ -209,8 +258,10 @@ class FakeApi implements SessionApi {
     return undefined
   }
 
-  async context(): Promise<readonly unknown[]> {
-    return this.turns.map((turn, index) => ({
+  async context(input: { sessionID: string }): Promise<readonly unknown[]> {
+    const session = this.sessions.get(input.sessionID)
+    if (!session) throw new Error(`context of unknown session: ${input.sessionID}`)
+    return session.turns.map((turn, index) => ({
       type: turn.role,
       id: `msg-${index}`,
       content: [{ type: "text", text: turn.text }],
@@ -459,5 +510,88 @@ describe("factory FSM (mock model, in-thread)", () => {
     expect(gate.code).toBe(0)
     const mathops = await sh(h.root, "bun run checks/verify-mathops.ts")
     expect(mathops.code).toBe(0)
+  }, 180_000)
+
+  test("per-role models: work turns run in role subagents on the configured models", async () => {
+    const h = await harness("models", "bun run checks/verify-mathmod.ts", { develop: DEVELOP, review: ACCEPT, integration: ACCEPT }, { configText: MODELS_ALL })
+    const report = await h.run()
+
+    expect(report).toStartWith("completed: plan 0001-add-math-module — 2/2 task(s) landed")
+    // One developer and one reviewer subagent per task, plus the integration reviewer.
+    expect(h.api.created).toHaveLength(5)
+    const modelsFor = (title: string) => h.api.created.filter((entry) => String(entry.title).includes(title)).map((entry) => entry.model)
+    expect(modelsFor("] develop")).toEqual([
+      { providerID: "test", id: "dev-model" },
+      { providerID: "test", id: "dev-model" },
+    ])
+    expect(modelsFor("] review")).toEqual([
+      { providerID: "test", id: "rev-model" },
+      { providerID: "test", id: "rev-model" },
+    ])
+    expect(modelsFor("] integration round")).toEqual([{ providerID: "test", id: "arch-model" }])
+    // The subagents are parented to the invoking session and work in the task worktree.
+    const dev = h.api.created.find((entry) => String(entry.title).includes("develop add-math-functions"))
+    expect(dev).toMatchObject({ parentID: "fake-parent", agent: "build" })
+    expect(String((dev?.location as { directory?: string } | undefined)?.directory)).toContain(join(".makina", "factory", "0001-add-math-module", "wt", "add-math-functions"))
+    // The subagents received the brief packets, not the conversation wrappers.
+    expect(h.api.prompts.some((text) => text.includes("running as an isolated subagent"))).toBe(true)
+    expect(h.api.prompts.some((text) => text.includes("spawn a fresh read-only `explore` subagent"))).toBe(false)
+    // Orchestration only: the invoking conversation received no packets.
+    expect(h.api.promptsOf("fake-parent")).toEqual([])
+    // Every subagent was removed.
+    expect(h.api.removed).toHaveLength(5)
+    const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
+    expect(gate.code).toBe(0)
+    const state = JSON.parse(await Bun.file(join(h.root, ".makina", "factory", "0001-add-math-module", "state.json")).text())
+    expect(state.phase).toBe("landed")
+  }, 180_000)
+
+  test("one role configured: that role delegates, the others stay in the conversation", async () => {
+    const h = await harness("partial-models", "bun run checks/verify-mathmod.ts", { develop: DEVELOP, review: ACCEPT, integration: ACCEPT }, { configText: MODELS_REVIEWER_ONLY })
+    const report = await h.run()
+
+    expect(report).toStartWith("completed:")
+    // Only reviewer subagents spawn, on the reviewer model.
+    expect(h.api.created).toHaveLength(2)
+    expect(h.api.created.map((entry) => entry.model)).toEqual([
+      { providerID: "test", id: "rev-model" },
+      { providerID: "test", id: "rev-model" },
+    ])
+    expect(h.api.removed).toHaveLength(2)
+    // Develop and integration stayed in the invoking conversation; review did not.
+    const invoking = h.api.promptsOf("fake-parent")
+    expect(invoking.filter((text) => text.includes("You are the factory developer"))).toHaveLength(2)
+    expect(invoking.filter((text) => text.includes("factory review stage"))).toHaveLength(0)
+    expect(invoking.filter((text) => text.includes("You are the factory integration review"))).toHaveLength(1)
+    const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
+    expect(gate.code).toBe(0)
+  }, 180_000)
+
+  test("role subagents work in parallel; no conversation overlaps", async () => {
+    const h = await harness(
+      "parallel-models",
+      "true",
+      {
+        develop: async ({ prompt }) => {
+          await sleep(150)
+          return devWork(prompt)
+        },
+        review: ACCEPT,
+        integration: ACCEPT,
+      },
+      {
+        independent: true,
+        configText: `base_branch = "main"\nconcurrency = 2\n\n[models]\nspawn = true\ndeveloper = "test/dev-model"\nreviewer = "test/rev-model"\narchitect = "test/arch-model"\n`,
+      },
+    )
+    const report = await h.run()
+
+    expect(report).toStartWith("completed:")
+    // Two subagents were in flight at the same time...
+    expect(h.api.maxConcurrentSessions).toBeGreaterThanOrEqual(2)
+    // ...but no single conversation ever answered two prompts at once.
+    expect(h.api.maxInFlight).toBe(1)
+    const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
+    expect(gate.code).toBe(0)
   }, 180_000)
 })
