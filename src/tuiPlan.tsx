@@ -152,13 +152,13 @@ export function registerPlanReview(context: TuiContext): () => void {
   const unregister = context.ui.router.register({
     name: "makina-plan-review",
     render: ({ data }) => {
-      const info = (data ?? {}) as { root?: string; draft?: string; returnTo?: Destination }
+      const info = (data ?? {}) as { root?: string; draft?: string; planDir?: string; returnTo?: Destination }
       const root = info.root ?? context.location?.directory ?? context.data.location.default().directory
       const draft = info.draft ?? ""
       return (
         <PlanReview
           draft={draft}
-          draftDir={join(draftsDir(root), draft)}
+          draftDir={info.planDir ?? join(draftsDir(root), draft)}
           theme={reviewTheme(context.theme)}
           context={context}
           onBack={() => context.ui.router.navigate(info.returnTo ?? { type: "home" })}

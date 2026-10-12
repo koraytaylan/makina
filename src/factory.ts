@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { readFile, writeFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import type { Checkpoint, FactoryConfig, Finding, Plan, Task, Verdict } from "./types.ts"
-import { acquireLock, ensureGitignore, loadCheckpoint, saveCheckpoint, slugDir, taskState } from "./checkpoint.ts"
+import { acquireLock, clearStopRequest, ensureGitignore, loadCheckpoint, saveCheckpoint, slugDir, stopRequested, taskState } from "./checkpoint.ts"
 import {
   branchExists,
   commitAll,
@@ -122,6 +122,7 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
 
   const release = await acquireLock(root, slug)
   try {
+    await clearStopRequest(root, slug)
     const base = await revParse(root, config.baseBranch)
     const checkpoint: Checkpoint = (await loadCheckpoint(root, slug)) ?? {
       slug,
@@ -133,11 +134,13 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
       integrationWorktree,
       startedAt: Date.now(),
       updatedAt: Date.now(),
+      invokingSessionID,
       tasks: {},
     }
     checkpoint.baseBranch = config.baseBranch
     checkpoint.planBranch = planBranch
     checkpoint.integrationWorktree = integrationWorktree
+    checkpoint.invokingSessionID = invokingSessionID
     checkpoint.phase = "running"
     await saveCheckpoint(root, checkpoint)
 
@@ -155,7 +158,10 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
     }
 
     // ---- Task pool --------------------------------------------------------
-    const statuses = new Map(plan.tasks.map((task) => [task.id, task.status]))
+    const statuses = new Map<string, string>(plan.tasks.map((task) => [task.id, task.status === "failed" ? "todo" : task.status]))
+    for (const task of plan.tasks) {
+      if (checkpoint.tasks[task.id]?.stage === "done") statuses.set(task.id, "done")
+    }
     const runnable = plan.tasks.filter((task) => !task.gated)
     const skipped = plan.tasks.filter((task) => task.gated).map((task) => task.id)
     const failed: string[] = []
@@ -182,10 +188,12 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
 
     const worker = async (): Promise<void> => {
       for (;;) {
+        if (await stopRequested(root, slug)) return
         const task = queue.find(ready)
         if (!task) return
         queue.splice(queue.indexOf(task), 1)
-        const outcome = await runTask(deps, checkpoint, task, statuses, serialized)
+        const retryTask = task.status === "failed" || checkpoint.tasks[task.id]?.stage === "failed" ? { ...task, status: "failed" as const } : task
+        const outcome = await runTask(deps, checkpoint, retryTask, statuses, serialized)
         outcomes.push(outcome)
         if (!outcome.ok) failed.push(task.id)
         const landedCount = runnable.filter((t) => statuses.get(t.id) === "done").length
@@ -195,6 +203,15 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
     }
 
     await Promise.all(Array.from({ length: Math.max(1, config.concurrency) }, () => worker()))
+
+    if (await stopRequested(root, slug)) {
+      checkpoint.phase = "stopped"
+      await saveCheckpoint(root, checkpoint)
+      const landedCount = runnable.filter((task) => statuses.get(task.id) === "done").length
+      const message = `stopped safely: ${landedCount}/${runnable.length} task(s) landed; in-flight tasks finished before stopping, and the plan branch ${planBranch} is preserved — resume with /makina-implement ${slug}`
+      note(`factory ${slug}: stop completed at a safe task boundary (${landedCount}/${runnable.length} landed)`)
+      return message
+    }
 
     if (failed.length > 0) {
       checkpoint.phase = "failed"
@@ -208,9 +225,19 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
     }
 
     // ---- Integration review ----------------------------------------------
+    if (await stopRequested(root, slug)) {
+      checkpoint.phase = "stopped"
+      await saveCheckpoint(root, checkpoint)
+      return `stopped safely before integration review; the plan branch ${planBranch} is preserved — resume with /makina-implement ${slug}`
+    }
     checkpoint.phase = "integrating"
     await saveCheckpoint(root, checkpoint)
     const integration = await integrationReview(deps, checkpoint, integrationWorktree)
+    if (await stopRequested(root, slug)) {
+      checkpoint.phase = "stopped"
+      await saveCheckpoint(root, checkpoint)
+      return `stopped safely after integration review; the plan branch ${planBranch} is preserved — resume with /makina-implement ${slug}`
+    }
     if (!integration.ok) {
       checkpoint.phase = "failed"
       await saveCheckpoint(root, checkpoint)

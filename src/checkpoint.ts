@@ -14,6 +14,27 @@ export function slugDir(root: string, slug: string): string {
   return join(factoryDir(root), slug)
 }
 
+export function stopRequestPath(root: string, slug: string): string {
+  return join(slugDir(root, slug), "stop.requested")
+}
+
+/** Ask an active run to stop before it schedules more tasks. */
+export async function requestStop(root: string, slug: string): Promise<void> {
+  await stat(join(slugDir(root, slug), "run.lock")).catch(() => {
+    throw new Error(`no active Makina run for ${slug}`)
+  })
+  await mkdir(slugDir(root, slug), { recursive: true })
+  await writeFile(stopRequestPath(root, slug), `${Date.now()}\n`)
+}
+
+export async function stopRequested(root: string, slug: string): Promise<boolean> {
+  return stat(stopRequestPath(root, slug)).then(() => true, () => false)
+}
+
+export async function clearStopRequest(root: string, slug: string): Promise<void> {
+  await rm(stopRequestPath(root, slug), { force: true })
+}
+
 /**
  * Ensure the repository's `.gitignore` covers `.makina/factory/`.
  * Returns true when a line was appended (the caller commits it on the base

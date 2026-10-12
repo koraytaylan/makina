@@ -1,0 +1,67 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import { mkdir, rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
+import { loadDashboardPlans } from "../src/dashboard.ts"
+import { requestStop } from "../src/checkpoint.ts"
+import { repoKey } from "../src/drafts.ts"
+
+let root = ""
+let draftsBase = ""
+const oldDraftsDir = process.env.MAKINA_DRAFTS_DIR
+
+afterEach(async () => {
+  if (root) await rm(root, { recursive: true, force: true })
+  if (draftsBase) await rm(draftsBase, { recursive: true, force: true })
+  root = ""
+  draftsBase = ""
+  if (oldDraftsDir === undefined) delete process.env.MAKINA_DRAFTS_DIR
+  else process.env.MAKINA_DRAFTS_DIR = oldDraftsDir
+})
+
+describe("Makina dashboard data", () => {
+  test("lists published and staged plans with task and execution status", async () => {
+    root = join(tmpdir(), `makina-dashboard-${crypto.randomUUID()}`)
+    draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
+    process.env.MAKINA_DRAFTS_DIR = draftsBase
+    const published = join(root, "docs", "plans", "0001-add-widget")
+    const staged = join(draftsBase, repoKey(root), "0011-new-widget")
+    await mkdir(join(published, "tasks"), { recursive: true })
+    await mkdir(join(staged, "tasks"), { recursive: true })
+    await mkdir(join(root, ".makina", "factory", "0001-add-widget"), { recursive: true })
+    await writeFile(join(published, "STATUS.md"), "# Plan 0001 — Add widget\n- **Status:** In progress.\n- **Progress:** 1/2 tasks.\n- **Outcome:** Pending.\n")
+    await writeFile(join(published, "SCOPE.md"), "# Scope\nBuild the widget.\n")
+    await writeFile(join(published, "tasks", "0101-widget.md"), "---\nid: widget\ntitle: Build widget\nstatus: in_progress\n---\n")
+    await writeFile(join(staged, "STATUS.md"), "# Plan 0011 — New widget\n")
+    await writeFile(join(staged, "tasks", "0101-new.md"), "---\nid: new-widget\ntitle: Draft widget\nstatus: todo\n---\n")
+    await writeFile(join(root, ".makina", "factory", "0001-add-widget", "state.json"), JSON.stringify({
+      slug: "0001-add-widget",
+      phase: "running",
+      invokingSessionID: "run-session",
+      tasks: { widget: { stage: "develop" } },
+    }))
+    await writeFile(join(root, ".makina", "factory", "0001-add-widget", "run.lock"), "active\n")
+
+    const plans = await loadDashboardPlans(root, (sessionID) => sessionID === "run-session")
+    expect(plans.map((plan) => plan.slug)).toEqual(["0011-new-widget", "0001-add-widget"])
+    expect(plans[0]?.staged).toBe(true)
+    expect(plans[1]).toMatchObject({
+      title: "Add widget",
+      status: "In progress",
+      progress: "1/2 tasks",
+      scope: "# Scope\nBuild the widget.\n",
+      execution: "running",
+      tasks: [{ id: "widget", title: "Build widget", status: "in_progress", stage: "develop" }],
+    })
+  })
+
+  test("requests a safe stop only when a run lock exists", async () => {
+    root = join(tmpdir(), `makina-dashboard-stop-${crypto.randomUUID()}`)
+    await expect(requestStop(root, "0001-plan")).rejects.toThrow("no active Makina run")
+    const runDir = join(root, ".makina", "factory", "0001-plan")
+    await mkdir(runDir, { recursive: true })
+    await writeFile(join(runDir, "run.lock"), "active\n")
+    await requestStop(root, "0001-plan")
+    expect(await Bun.file(join(runDir, "stop.requested")).exists()).toBe(true)
+  })
+})

@@ -93,11 +93,13 @@ export interface Checkpoint {
   planDir: string
   baseBranch: string
   base: string
-  phase: "registered" | "running" | "integrating" | "landed" | "failed"
+  phase: "registered" | "running" | "stopping" | "stopped" | "integrating" | "landed" | "failed"
   planBranch: string
   integrationWorktree: string
   startedAt: number
   updatedAt: number
+  /** Session that launched /makina-implement; reused by dashboard resume. */
+  invokingSessionID?: string
   tasks: Record<string, TaskCheckpoint>
 }
 
