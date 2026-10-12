@@ -332,7 +332,7 @@ class FakeApi implements SessionApi {
 async function buildRepo(
   name: string,
   gateCommand: string,
-  options: { independent?: boolean } = {},
+  options: { independent?: boolean; fanout?: boolean } = {},
 ): Promise<string> {
   const root = join(tmpdir(), `makina-e2e-${name}-${crypto.randomUUID()}`)
   roots.push(root)
@@ -362,6 +362,16 @@ async function buildRepo(
     join(planDir, "tasks", "0102-add-negate-function.md"),
     options.independent ? TASK_0102_INDEPENDENT : TASK_0102,
   )
+  if (options.fanout) {
+    await writeFile(
+      join(planDir, "tasks", "0103-other.md"),
+      TASK_0102.replaceAll("add-negate-function", "other").replaceAll("mathops", "other"),
+    )
+    await writeFile(
+      join(root, "checks/verify-other.ts"),
+      VERIFY_MATHOPS.replaceAll("mathops", "other"),
+    )
+  }
   await sh(
     root,
     "git init -q -b main && git config user.email t@e.invalid && git config user.name test && git add -A && git commit -qm 'chore: test repo with mathmod plan'",
@@ -384,11 +394,13 @@ async function harness(
   options: {
     configText?: string
     independent?: boolean
+    fanout?: boolean
     modelExists?: FactoryDeps["modelExists"]
   } = {},
 ): Promise<Harness> {
   const root = await buildRepo(name, gateCommand, {
     independent: options.independent,
+    fanout: options.fanout,
   })
   if (options.configText !== undefined) {
     await writeFile(join(root, ".makina", "factory.toml"), options.configText)
@@ -437,6 +449,11 @@ async function devWork(prompt: string): Promise<string> {
     await writeFile(join(worktree, "src", "mathops.ts"), MATHOPS_TS)
     const check = await sh(worktree, "bun run checks/verify-mathops.ts")
     return `Implemented. Ran the Done when: exit ${check.code}. Files changed: src/mathops.ts.`
+  }
+  if (prompt.includes("# Task 0103-other")) {
+    await writeFile(join(worktree, "src/other.ts"), MATHOPS_TS)
+    const check = await sh(worktree, "bun run checks/verify-other.ts")
+    return `Implemented other. Done when: exit ${check.code}.`
   }
   return "Implemented."
 }
@@ -1092,6 +1109,52 @@ test("safe stops preserve landed tasks and resume the remaining work", async () 
   expect(
     h.api.prompts.filter((prompt) => prompt.includes("You are the factory developer")),
   ).toHaveLength(2)
+})
+
+test("idle workers remain available when a dependency unlocks parallel tasks", async () => {
+  const h = await harness(
+    "fanout",
+    "true",
+    {
+      develop: async ({ prompt }) => {
+        await sleep(CANCELLATION_POLL_INTERVAL_MS)
+        return devWork(prompt)
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    },
+    { fanout: true, configText: MODELS_ALL.replace("concurrency = 1", "concurrency = 2") },
+  )
+  expect(await h.run()).toStartWith("completed:")
+  expect(h.api.maxConcurrentSessions).toBeGreaterThanOrEqual(2)
+  expect((await sh(h.root, "bun run checks/verify-other.ts")).code).toBe(0)
+})
+
+test("integration fixer failures clean up the session and persist a failed phase", async () => {
+  const h = await harness(
+    "integration-fixer-error",
+    "true",
+    {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: () => verdictReply("REJECT"),
+      integrationFix: () => {
+        throw new Error("fixer unavailable")
+      },
+    },
+    { configText: MODELS_ALL },
+  )
+  h.config.agentRetries = 1
+  h.config.agentRetryBackoffMs = 1
+  await expect(h.run()).rejects.toThrow("fixer unavailable")
+  expect(h.api.removed).toHaveLength(h.api.created.length)
+  const state = await Bun.file(
+    join(h.root, ".makina/factory/0001-add-math-module/state.json"),
+  ).json()
+  expect(state.phase).toBe("failed")
+  expect(await pathExists(join(h.root, ".makina/factory/0001-add-math-module/run.lock"))).toBe(
+    false,
+  )
 })
 
 test(

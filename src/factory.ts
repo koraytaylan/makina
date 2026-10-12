@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process"
 import { readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
@@ -44,6 +43,7 @@ import {
   reviewPacket,
   verdictRetryPacket,
 } from "./prompts.ts"
+import { runShell } from "./runShell.ts"
 import { parseModelRef, promptAndExtract, type SessionApi, spawnSession } from "./sessions.ts"
 import {
   planStatusError,
@@ -55,12 +55,7 @@ import {
 import type { Checkpoint, FactoryConfig, Finding, Plan, Task, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
 
-const GATE_TIMEOUT_MINUTES = 15
-const MILLISECONDS_PER_MINUTE = 60_000
 const MAX_GATE_OUTPUT_LINES = 40
-const MAX_EXEC_BUFFER_BYTES = 67_108_864
-const TIMED_OUT_EXIT_CODE = 124
-const GATE_TIMEOUT_MS = GATE_TIMEOUT_MINUTES * MILLISECONDS_PER_MINUTE
 const MERGE_CAP = 3
 const MERGE_REFILLS = 3
 const MERGE_TOTAL_CAP = MERGE_CAP * MERGE_REFILLS
@@ -155,6 +150,8 @@ interface TaskPoolState {
   skipped: string[]
   failed: string[]
   queue: Task[]
+  active: number
+  wakeups: Array<() => void>
 }
 
 interface FactoryExecutionState extends TaskPoolState {
@@ -178,28 +175,6 @@ interface TaskRunContext {
   developerSessionId?: string
   developed: boolean
   instructions: InstructionFiles
-}
-
-function runShell(
-  workdir: string,
-  command: string,
-  timeoutMs = GATE_TIMEOUT_MS,
-): Promise<{ code: number; output: string }> {
-  return new Promise((resolve) => {
-    execFile(
-      "/bin/bash",
-      ["-c", command],
-      { cwd: workdir, timeout: timeoutMs, maxBuffer: MAX_EXEC_BUFFER_BYTES },
-      (error, stdout, stderr) => {
-        const code = error
-          ? typeof (error as { code?: number }).code === "number"
-            ? ((error as { code: number }).code as number)
-            : TIMED_OUT_EXIT_CODE
-          : 0
-        resolve({ code, output: `${stdout}\n${stderr}`.trim() })
-      },
-    )
-  })
 }
 
 function pathPresent(path: string): Promise<boolean> {
@@ -1006,7 +981,7 @@ function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolState {
   const runnable = plan.tasks.filter((task) => !task.gated)
   const skipped = plan.tasks.filter((task) => task.gated).map((task) => task.id)
   const queue = runnable.filter((task) => statuses.get(task.id) !== "done")
-  return { statuses, runnable, skipped, failed: [], queue }
+  return { statuses, runnable, skipped, failed: [], queue, active: 0, wakeups: [] }
 }
 
 function createTurnSchedulers(deps: FactoryDeps): {
@@ -1045,8 +1020,9 @@ async function runTaskWorkers(
   },
 ): Promise<void> {
   const { config } = deps
-  const workers = Array.from({ length: Math.max(1, config.concurrency) }, () =>
-    runTaskWorker(deps, context),
+  const workers = Array.from(
+    { length: Math.min(config.concurrency, context.pool.queue.length) },
+    () => runTaskWorker(deps, context),
   )
   const results = await Promise.allSettled(workers)
   const failures = results.filter((result) => result.status === "rejected")
@@ -1078,10 +1054,29 @@ async function runTaskWorker(
     }
     const task = pool.queue.find((candidate) => taskIsReady(candidate, pool.statuses))
     if (!task) {
-      return
+      if (pool.active === 0) return
+      await waitForTaskCompletion(pool)
+      continue
     }
     pool.queue.splice(pool.queue.indexOf(task), 1)
-    await executeQueuedTask(deps, { pool, checkpoint, ask, serialized, task })
+    pool.active += 1
+    await executePoolTask(deps, { pool, checkpoint, ask, serialized, task })
+  }
+}
+
+function waitForTaskCompletion(pool: TaskPoolState): Promise<void> {
+  return new Promise((resolve) => pool.wakeups.push(resolve))
+}
+
+async function executePoolTask(
+  deps: FactoryDeps,
+  context: Parameters<typeof executeQueuedTask>[1],
+): Promise<void> {
+  try {
+    await executeQueuedTask(deps, context)
+  } finally {
+    context.pool.active -= 1
+    for (const wake of context.pool.wakeups.splice(0)) wake()
   }
 }
 
