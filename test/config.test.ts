@@ -1,25 +1,48 @@
 import { describe, expect, test } from "bun:test"
 import { parseFactoryConfig } from "../src/config.ts"
 
-describe("factory.toml parsing", () => {
-  test("absent file is the documented defaults", () => {
-    const config = parseFactoryConfig("")
-    expect(config.baseBranch).toBe("develop")
-    expect(config.landStrategy).toBe("squash")
-    expect(config.concurrency).toBe(1)
-    expect(config.taskGrain).toBe("intern")
-    expect(config.gateIterations).toBe(5)
-    expect(config.reviewerIterations).toBe(3)
-    expect(config.agentRetries).toBe(3)
-    expect(config.agentRetryBackoffMs).toBe(500)
-    expect(config.planCriticIterations).toBe(3)
-    expect(config.integrationReviewIterations).toBe(3)
-    expect(config.gates).toEqual([{ name: "true", command: "true" }])
-    expect(config.models).toEqual({})
-  })
+const regexPattern1 = /agent_retry_backoff_ms/u
+const regexPattern2 = /base_branch/u
+const regexPattern3 = /concurrency/u
+const regexPattern4 = /gate_iterations/u
+const regexPattern5 = /gates/u
+const regexPattern6 = /land_strategy/u
+const regexPattern7 = /models must be a table/u
+const regexPattern8 = /models\.developer/u
+const regexPattern9 = /non-empty command/u
+const regexPattern10 = /non-empty name/u
+const regexPattern11 = /not valid TOML/u
+const regexPattern12 = /require spawn = true/u
+const regexPattern13 = /reviewer_iterations/u
+const regexPattern14 = /task_grain/u
 
-  test("full config parses", () => {
-    const config = parseFactoryConfig(`
+const EXPECTED_DEFAULT_GATE_ITERATIONS = 5
+const EXPECTED_DEFAULT_REVIEWER_ITERATIONS = 3
+const EXPECTED_DEFAULT_AGENT_RETRIES = 3
+const EXPECTED_DEFAULT_BACKOFF_MS = 500
+const EXPECTED_DEFAULT_PLAN_CRITIC_ITERATIONS = 3
+const EXPECTED_DEFAULT_INTEGRATION_ITERATIONS = 3
+const EXPECTED_PARSED_CONCURRENCY = 4
+const EXPECTED_ALTERNATE_CONCURRENCY = 3
+
+test("absent file is the documented defaults", () => {
+  const config = parseFactoryConfig("")
+  expect(config.baseBranch).toBe("develop")
+  expect(config.landStrategy).toBe("squash")
+  expect(config.concurrency).toBe(1)
+  expect(config.taskGrain).toBe("intern")
+  expect(config.gateIterations).toBe(EXPECTED_DEFAULT_GATE_ITERATIONS)
+  expect(config.reviewerIterations).toBe(EXPECTED_DEFAULT_REVIEWER_ITERATIONS)
+  expect(config.agentRetries).toBe(EXPECTED_DEFAULT_AGENT_RETRIES)
+  expect(config.agentRetryBackoffMs).toBe(EXPECTED_DEFAULT_BACKOFF_MS)
+  expect(config.planCriticIterations).toBe(EXPECTED_DEFAULT_PLAN_CRITIC_ITERATIONS)
+  expect(config.integrationReviewIterations).toBe(EXPECTED_DEFAULT_INTEGRATION_ITERATIONS)
+  expect(config.gates).toEqual([{ name: "true", command: "true" }])
+  expect(config.models).toEqual({})
+})
+
+test("full config parses", () => {
+  const config = parseFactoryConfig(`
 base_branch = "main"
 land_strategy = "merge"
 concurrency = 4
@@ -37,81 +60,87 @@ command = "cargo test --workspace"
 name = "clippy"
 command = "cargo clippy"
 `)
-    expect(config.baseBranch).toBe("main")
-    expect(config.landStrategy).toBe("merge")
-    expect(config.concurrency).toBe(4)
-    expect(config.taskGrain).toBe("coarse")
-    expect(config.gateIterations).toBe(2)
-    expect(config.reviewerIterations).toBe(1)
-    expect(config.gates).toHaveLength(2)
-    expect(config.gates[0]).toEqual({ name: "unit", command: "cargo test --workspace" })
+  expect(config.baseBranch).toBe("main")
+  expect(config.landStrategy).toBe("merge")
+  expect(config.concurrency).toBe(EXPECTED_PARSED_CONCURRENCY)
+  expect(config.taskGrain).toBe("coarse")
+  expect(config.gateIterations).toBe(2)
+  expect(config.reviewerIterations).toBe(1)
+  expect(config.gates).toHaveLength(2)
+  expect(config.gates[0]).toEqual({
+    name: "unit",
+    command: "cargo test --workspace",
   })
+})
 
-  test("ignores unknown keys — obsolete keys survive schema changes", () => {
-    const config = parseFactoryConfig("obsolete_key = 1\nconcurrency = 3")
-    expect(config.concurrency).toBe(3)
-    const caps = parseFactoryConfig("[caps]\nnope = 1\ngate_iterations = 2")
-    expect(caps.gateIterations).toBe(2)
-    expect(caps.reviewerIterations).toBe(3)
-  })
+test("ignores unknown keys — obsolete keys survive schema changes", () => {
+  const config = parseFactoryConfig("obsolete_key = 1\nconcurrency = 3")
+  expect(config.concurrency).toBe(EXPECTED_ALTERNATE_CONCURRENCY)
+  const caps = parseFactoryConfig("[caps]\nnope = 1\ngate_iterations = 2")
+  expect(caps.gateIterations).toBe(2)
+  expect(caps.reviewerIterations).toBe(EXPECTED_DEFAULT_REVIEWER_ITERATIONS)
+})
 
-  test("fails closed on invalid values", () => {
-    expect(() => parseFactoryConfig("concurrency = 0")).toThrow(/concurrency/)
-    expect(() => parseFactoryConfig("concurrency = -1")).toThrow(/concurrency/)
-    expect(() => parseFactoryConfig("land_strategy = \"rebase\"")).toThrow(/land_strategy/)
-    expect(() => parseFactoryConfig("task_grain = \"tiny\"")).toThrow(/task_grain/)
-    expect(() => parseFactoryConfig("base_branch = \"\"")).toThrow(/base_branch/)
-    expect(() => parseFactoryConfig("[caps]\ngate_iterations = 0")).toThrow(/gate_iterations/)
-    expect(() => parseFactoryConfig("[caps]\nreviewer_iterations = 0")).toThrow(/reviewer_iterations/)
-    expect(() => parseFactoryConfig("[caps]\nagent_retry_backoff_ms = 0")).toThrow(/agent_retry_backoff_ms/)
-  })
+test("fails closed on invalid values", () => {
+  expect(() => parseFactoryConfig("concurrency = 0")).toThrow(regexPattern3)
+  expect(() => parseFactoryConfig("concurrency = -1")).toThrow(regexPattern3)
+  expect(() => parseFactoryConfig('land_strategy = "rebase"')).toThrow(regexPattern6)
+  expect(() => parseFactoryConfig('task_grain = "tiny"')).toThrow(regexPattern14)
+  expect(() => parseFactoryConfig('base_branch = ""')).toThrow(regexPattern2)
+  expect(() => parseFactoryConfig("[caps]\ngate_iterations = 0")).toThrow(regexPattern4)
+  expect(() => parseFactoryConfig("[caps]\nreviewer_iterations = 0")).toThrow(regexPattern13)
+  expect(() => parseFactoryConfig("[caps]\nagent_retry_backoff_ms = 0")).toThrow(regexPattern1)
+})
 
-  test("fails closed on bad gates", () => {
-    expect(() => parseFactoryConfig("gates = []")).toThrow(/gates/)
-    expect(() => parseFactoryConfig("[[gates]]\ncommand = \"true\"")).toThrow(/non-empty name/)
-    expect(() => parseFactoryConfig("[[gates]]\nname = \"a\"")).toThrow(/non-empty command/)
-    expect(() => parseFactoryConfig("[[gates]]\nname = \"\"\ncommand = \"true\"")).toThrow(/non-empty name/)
-  })
+test("fails closed on bad gates", () => {
+  expect(() => parseFactoryConfig("gates = []")).toThrow(regexPattern5)
+  expect(() => parseFactoryConfig("[[gates]]")).toThrow(regexPattern10)
+  expect(() => parseFactoryConfig('[[gates]]\nname = "a"')).toThrow(regexPattern9)
+  expect(() => parseFactoryConfig('[[gates]]\nname = ""\ncommand = "true"')).toThrow(regexPattern10)
+})
 
-  test("fails closed on invalid TOML", () => {
-    expect(() => parseFactoryConfig("not [ valid toml")).toThrow(/not valid TOML/)
-  })
+test("fails closed on invalid TOML", () => {
+  expect(() => parseFactoryConfig("not [ valid toml")).toThrow(regexPattern11)
+})
 
-  test("[models] configures the per-role subagent models when opted in with spawn = true", () => {
-    const config = parseFactoryConfig(`
+test("[models] configures the per-role subagent models when opted in with spawn = true", () => {
+  const config = parseFactoryConfig(`
 [models]
 spawn = true
 developer = "ollama-cloud/deepseek-v4.1-flash#high"
 reviewer = "ollama-cloud/deepseek-v4.1-flash#high"
 architect = "ollama-cloud/glm-5.3-flash#max"
 `)
-    expect(config.models.spawn).toBe(true)
-    expect(config.models.developer).toBe("ollama-cloud/deepseek-v4.1-flash#high")
-    expect(config.models.reviewer).toBe("ollama-cloud/deepseek-v4.1-flash#high")
-    expect(config.models.architect).toBe("ollama-cloud/glm-5.3-flash#max")
-  })
+  expect(config.models.spawn).toBe(true)
+  expect(config.models.developer).toBe("ollama-cloud/deepseek-v4.1-flash#high")
+  expect(config.models.reviewer).toBe("ollama-cloud/deepseek-v4.1-flash#high")
+  expect(config.models.architect).toBe("ollama-cloud/glm-5.3-flash#max")
+})
 
-  test("[models] is optional — no roles means no subagent sessions, no spawn needed", () => {
-    expect(parseFactoryConfig("").models).toEqual({})
-    expect(parseFactoryConfig("[models]\nspawn = false\n").models).toEqual({ spawn: false })
+test("[models] is optional — no roles means no subagent sessions, no spawn needed", () => {
+  expect(parseFactoryConfig("").models).toEqual({})
+  expect(parseFactoryConfig(`[models]\nspawn = ${String(false)}\n`).models).toEqual({
+    spawn: false,
   })
+})
 
-  test("[models] roles refuse to load without the explicit spawn = true opt-in", () => {
-    expect(() => parseFactoryConfig('[models]\nreviewer = "test/rev"\n')).toThrow(/require spawn = true/)
-    expect(() =>
-      parseFactoryConfig(`
+test("[models] roles refuse to load without the explicit spawn = true opt-in", () => {
+  expect(() => parseFactoryConfig('[models]\nreviewer = "test/rev"\n')).toThrow(regexPattern12)
+  expect(() =>
+    parseFactoryConfig(`
 [models]
 developer = "ollama-cloud/deepseek-v4.1-flash#high"
 reviewer = "ollama-cloud/deepseek-v4.1-flash#high"
 architect = "ollama-cloud/glm-5.3-flash#max"
 `),
-    ).toThrow(/require spawn = true/)
-  })
+  ).toThrow(regexPattern12)
+})
 
-  test("[models] fails closed on bad values, ignores unknown roles", () => {
-    expect(() => parseFactoryConfig("models = 5")).toThrow(/models must be a table/)
-    expect(() => parseFactoryConfig('[models]\ndeveloper = "no-slash"')).toThrow(/models\.developer/)
-    expect(() => parseFactoryConfig('[models]\ndeveloper = 5')).toThrow(/models\.developer/)
-    expect(parseFactoryConfig('[models]\nplanner = "test/p"').models).toEqual({ spawn: false })
+test("[models] fails closed on bad values, ignores unknown roles", () => {
+  expect(() => parseFactoryConfig("models = 5")).toThrow(regexPattern7)
+  expect(() => parseFactoryConfig('[models]\ndeveloper = "no-slash"')).toThrow(regexPattern8)
+  expect(() => parseFactoryConfig("[models]\ndeveloper = 5")).toThrow(regexPattern8)
+  expect(parseFactoryConfig('[models]\nplanner = "test/p"').models).toEqual({
+    spawn: false,
   })
 })

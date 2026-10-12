@@ -1,58 +1,95 @@
 import type { Finding, Verdict } from "./types.ts"
 
+interface JsonScanState {
+  depth: number
+  start: number
+  inString: boolean
+  escaped: boolean
+}
+
+function scanStringCharacter(state: JsonScanState, character: string): void {
+  if (state.escaped) {
+    state.escaped = false
+  } else if (character === "\\") {
+    state.escaped = true
+  } else if (character === '"') {
+    state.inString = false
+  }
+}
+
+function scanBraceCharacter(
+  state: JsonScanState,
+  character: string,
+  index: number,
+  spans: [number, number][],
+): void {
+  if (character === "{") {
+    if (state.depth === 0) {
+      state.start = index
+    }
+    state.depth += 1
+  } else if (character === "}") {
+    state.depth -= 1
+    if (state.depth === 0 && state.start >= 0) {
+      spans.push([state.start, index + 1])
+      state.start = -1
+    }
+  }
+}
+
 /** Every balanced top-level `{...}` span in `text`, in order. */
 function jsonSpans(text: string): [number, number][] {
   const spans: [number, number][] = []
-  let depth = 0
-  let start = -1
-  let inString = false
-  let escaped = false
+  const state: JsonScanState = { depth: 0, start: -1, inString: false, escaped: false }
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i]
-    if (inString) {
-      if (escaped) escaped = false
-      else if (ch === "\\") escaped = true
-      else if (ch === '"') inString = false
+    const character = text[i]
+    if (state.inString) {
+      scanStringCharacter(state, character)
       continue
     }
-    if (ch === '"') {
-      inString = true
-      continue
-    }
-    if (ch === "{") {
-      if (depth === 0) start = i
-      depth++
-    } else if (ch === "}") {
-      depth--
-      if (depth === 0 && start >= 0) {
-        spans.push([start, i + 1])
-        start = -1
-      }
+    if (character === '"') {
+      state.inString = true
+    } else {
+      scanBraceCharacter(state, character, i, spans)
     }
   }
   return spans
 }
 
+function parseFinding(item: unknown): Finding {
+  const value = typeof item === "object" && item !== null ? item : {}
+  const finding = value as Record<string, unknown>
+  let severity: Verdict["findings"][number]["severity"]
+  if (
+    finding.severity === "blocker" ||
+    finding.severity === "major" ||
+    finding.severity === "minor"
+  ) {
+    severity = finding.severity
+  }
+  return {
+    title: String(finding.title ?? "untitled finding"),
+    severity,
+    file: typeof finding.file === "string" ? finding.file : undefined,
+    note: typeof finding.note === "string" ? finding.note : undefined,
+    fix: typeof finding.fix === "string" ? finding.fix : undefined,
+  }
+}
+
 function coerce(raw: unknown): Verdict | null {
-  if (typeof raw !== "object" || raw === null) return null
+  if (typeof raw !== "object" || raw === null) {
+    return null
+  }
   const record = raw as Record<string, unknown>
   const verdict = record.verdict
-  if (verdict !== "ACCEPT" && verdict !== "REJECT") return null
+  if (verdict !== "ACCEPT" && verdict !== "REJECT") {
+    return null
+  }
   const findingsRaw = record.findings
-  const findings: Finding[] = Array.isArray(findingsRaw)
-    ? findingsRaw.map((item) => {
-        const finding = (typeof item === "object" && item !== null ? item : {}) as Record<string, unknown>
-        const severity: Verdict["findings"][number]["severity"] =
-          finding.severity === "blocker" || finding.severity === "major" || finding.severity === "minor" ? finding.severity : undefined
-        return {
-          title: String(finding.title ?? "untitled finding"),
-          severity,
-          file: typeof finding.file === "string" ? finding.file : undefined,
-          note: typeof finding.note === "string" ? finding.note : undefined,
-          fix: typeof finding.fix === "string" ? finding.fix : undefined,
-        }
-      })
-    : []
+  let findings: Finding[] = []
+  if (Array.isArray(findingsRaw)) {
+    findings = findingsRaw.map(parseFinding)
+  }
   return { verdict, findings }
 }
 
@@ -68,7 +105,9 @@ export function parseVerdict(text: string): Verdict | null {
     const slice = text.slice(spans[i][0], spans[i][1])
     try {
       const verdict = coerce(JSON.parse(slice))
-      if (verdict) return verdict
+      if (verdict) {
+        return verdict
+      }
     } catch {
       // not valid JSON — keep looking at earlier spans
     }

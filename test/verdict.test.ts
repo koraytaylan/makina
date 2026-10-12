@@ -1,21 +1,23 @@
 import { describe, expect, test } from "bun:test"
 import { parseVerdict } from "../src/verdict.ts"
 
+const fencedVerdict = (payload: unknown): string => `\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``
+
 describe("verdict parsing", () => {
   test("parses a plain fenced verdict", () => {
-    const verdict = parseVerdict('```json\n{"verdict": "ACCEPT", "findings": []}\n```')
+    const verdict = parseVerdict(fencedVerdict({ verdict: "ACCEPT", findings: [] }))
     expect(verdict).toEqual({ verdict: "ACCEPT", findings: [] })
   })
 
   test("takes the last valid block when prose contains earlier JSON", () => {
-    const text = 'I ran the Done when. The command printed `{"ok": true}`. My verdict:\n\n```json\n{"verdict": "REJECT", "findings": [{"title": "wrong", "severity": "blocker", "file": "src/a.rs:12"}]}\n```'
+    const text = `I ran the Done when. The command printed \`${JSON.stringify({ ok: true })}\`. My verdict:\n\n${fencedVerdict({ verdict: "REJECT", findings: [{ title: "wrong", severity: "blocker", file: "src/a.rs:12" }] })}`
     const verdict = parseVerdict(text)
     expect(verdict?.verdict).toBe("REJECT")
     expect(verdict?.findings[0].severity).toBe("blocker")
   })
 
   test("skips a malformed final block and uses an earlier valid one", () => {
-    const text = 'verdict:\n\n```json\n{"verdict": "ACCEPT", "findings": []}\n```\n\nthen a broken { block with trailing text'
+    const text = `verdict:\n\n${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\n\nthen a broken { block with trailing text`
     const verdict = parseVerdict(text)
     expect(verdict?.verdict).toBe("ACCEPT")
   })

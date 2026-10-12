@@ -1,0 +1,48 @@
+import { readdir } from "node:fs/promises"
+import { join, resolve } from "node:path"
+import { decimalArgumentPattern } from "./patterns.ts"
+
+const PLAN_NUMBER_WIDTH = 4
+
+/** Resolve a plan path, slug, or decimal number to a plan directory. */
+export async function resolvePlanDir(root: string, arg: string): Promise<string> {
+  const direct = resolve(root, arg)
+  const directMatch = await tryDirectory(direct)
+  if (directMatch) {
+    return directMatch
+  }
+  const planMatch = await tryDirectory(join(root, "docs", "plans", arg))
+  if (planMatch) {
+    return planMatch
+  }
+  const numbered = await numberedPlan(root, arg)
+  if (numbered) {
+    return numbered
+  }
+  throw new Error(`plan directory not found: '${arg}' (looked for ${direct} and docs/plans/${arg})`)
+}
+
+function tryDirectory(path: string): Promise<string | undefined> {
+  return readdir(path).then(
+    () => path,
+    () => undefined,
+  )
+}
+
+async function numberedPlan(root: string, arg: string): Promise<string | undefined> {
+  if (!decimalArgumentPattern.test(arg)) {
+    return
+  }
+  const plansDir = join(root, "docs", "plans")
+  const entries = await readdir(plansDir).catch(() => [])
+  const match = entries
+    .sort((left, right) => left.localeCompare(right))
+    .find(
+      (entry) =>
+        entry.startsWith(`${arg}-`) || entry.startsWith(`${arg.padStart(PLAN_NUMBER_WIDTH, "0")}-`),
+    )
+  if (!match) {
+    return
+  }
+  return join(plansDir, match)
+}

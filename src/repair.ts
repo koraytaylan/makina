@@ -1,12 +1,18 @@
-import { readdir, readFile, writeFile } from "node:fs/promises"
+import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { branchExists, gitOk, statusClean } from "./git.ts"
+import {
+  frontmatterHeaderPattern,
+  planDirectoryPattern,
+  repairStatusPattern,
+  taskFilenamePattern,
+} from "./patterns.ts"
 import { normalizePlanStatus, normalizeTaskStatus } from "./plan.ts"
 import {
   assessPlanCompletion,
+  ROLLUP_COMPLETE,
   readPlanStatusMarker,
   recordRollupRow,
-  ROLLUP_COMPLETE,
   writeStatusMarker,
 } from "./status.ts"
 import type { PlanStatus, TaskKind, TaskStatus } from "./types.ts"
@@ -68,14 +74,18 @@ export interface RepairReport {
 /** Read one task packet's host-owned frontmatter fields. */
 async function readTaskKind(path: string): Promise<PlanTaskStatus | undefined> {
   const text = await readFile(path, "utf8").catch(() => "")
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
-  if (!match) return undefined
+  const match = frontmatterHeaderPattern.exec(text)
+  if (!match) {
+    return undefined
+  }
   const field = (name: string): string | undefined => {
-    const found = new RegExp(`^${name}:\\s*(.+)$`, "m").exec(match[1])
-    return found?.[1]?.trim().replace(/^["']|["']$/g, "")
+    const found = new RegExp(`^${name}:\\s*(.+)$`, "mu").exec(match[1])
+    return found?.[1]?.trim().replace(/^["']|["']$/gu, "")
   }
   const id = field("id")
-  if (!id) return undefined
+  if (!id) {
+    return undefined
+  }
   return {
     id,
     status: normalizeTaskStatus(field("status")) ?? "unknown",
@@ -89,29 +99,33 @@ async function readTaskKind(path: string): Promise<PlanTaskStatus | undefined> {
 export async function assessPlan(root: string, slug: string): Promise<PlanAssessment | undefined> {
   const dir = join(root, "docs", "plans", slug)
   const entries = await readdir(dir).catch(() => undefined)
-  if (!entries) return undefined
+  if (!entries) {
+    return undefined
+  }
 
   let planStatus: PlanStatus = "todo"
   if (entries.includes("PLAN.md")) {
     const text = await readFile(join(dir, "PLAN.md"), "utf8")
-    const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
+    const match = frontmatterHeaderPattern.exec(text)
     if (match) {
-      const found = /^status:\s*(.+)$/m.exec(match[1])
+      const found = repairStatusPattern.exec(match[1])
       planStatus = (found && normalizePlanStatus(found[1].trim())) || "todo"
     }
   }
 
   const taskFiles = entries.includes("tasks")
-    ? (await readdir(join(dir, "tasks")).catch(() => [] as string[])).filter((name) => /^\d{4}-.*\.md$/.test(name)).sort()
+    ? (await readdir(join(dir, "tasks")).catch(() => [] as string[]))
+        .filter((name) => taskFilenamePattern.test(name))
+        .sort()
     : []
-  const tasks: PlanTaskStatus[] = []
-  for (const name of taskFiles) {
-    const task = await readTaskKind(join(dir, "tasks", name))
-    if (task) tasks.push(task)
-  }
+  const tasks = (
+    await Promise.all(taskFiles.map((name) => readTaskKind(join(dir, "tasks", name))))
+  ).filter((task): task is PlanTaskStatus => task !== undefined)
 
   const runnable = tasks.filter((task) => !task.gated)
-  const done = runnable.filter((task) => task.status === "done" && task.merged_as.trim() !== "").length
+  const done = runnable.filter(
+    (task) => task.status === "done" && task.merged_as.trim() !== "",
+  ).length
   const allTasksDone = runnable.length > 0 && done === runnable.length
   const statusMarker = await readPlanStatusMarker(dir)
   const assessment = await assessPlanCompletion(root, slug)
@@ -127,16 +141,20 @@ export async function assessPlan(root: string, slug: string): Promise<PlanAssess
     done,
     allTasksDone,
     aligned: allTasksDone
-      ? planStatus === "completed" && statusMarker === "completed" && assessment.rollup === "completed"
+      ? planStatus === "completed" &&
+        statusMarker === "completed" &&
+        assessment.rollup === "completed"
       : statusMarker !== "completed" && assessment.rollup !== "completed",
   }
 }
 
 /** Every published plan slug under docs/plans/ that carries a tasks/ directory. */
 export async function publishedPlans(root: string): Promise<string[]> {
-  const entries = await readdir(join(root, "docs", "plans"), { withFileTypes: true }).catch(() => [])
+  const entries = await readdir(join(root, "docs", "plans"), {
+    withFileTypes: true,
+  }).catch(() => [])
   return entries
-    .filter((entry) => entry.isDirectory() && /^\d{4}-/.test(entry.name))
+    .filter((entry) => entry.isDirectory() && planDirectoryPattern.test(entry.name))
     .map((entry) => entry.name)
     .sort()
 }
@@ -156,45 +174,83 @@ export async function scanPlanRepairs(root: string): Promise<RepairReport> {
   const repaired: PlanRepair[] = []
   const flagged: string[] = []
 
-  for (const slug of slugs) {
-    const assessment = await assessPlan(root, slug)
-    if (!assessment) continue
-
-    const incompleteTasks = assessment.runnable - assessment.done
-    if (assessment.planStatus === "completed" || assessment.statusMarker === "completed" || assessment.rollup === "completed") {
-      if (!assessment.allTasksDone) {
-        flagged.push(`${slug}: recorded as completed but ${incompleteTasks} runnable task(s) are not done — left untouched for a human`)
-        continue
-      }
-    }
-    if (assessment.aligned) {
-      healthy.push(slug)
-      continue
-    }
-    if (!assessment.allTasksDone) {
-      if (assessment.statusMarker === "completed" || assessment.rollup === "completed") {
-        flagged.push(`${slug}: task records and status records disagree — left untouched for a human`)
-      } else {
-        healthy.push(slug)
-      }
-      continue
-    }
-
-    const changes: string[] = []
-    if (assessment.planStatus !== "completed") changes.push(`PLAN.md status: ${assessment.planStatus} → completed`)
-    if (assessment.statusMarker !== "completed") changes.push(`STATUS.md status: ${assessment.statusMarker ?? "none"} → completed`)
-    if (assessment.rollup !== "completed") changes.push(`roll-up row: ${assessment.rollup ?? "absent"} → complete (${assessment.done}/${assessment.runnable})`)
-    repaired.push({ slug, changes })
+  const assessments = await Promise.all(slugs.map((slug) => assessPlan(root, slug)))
+  for (const [index, assessment] of assessments.entries()) {
+    const slug = slugs[index]
+    classifyAssessment(slug, assessment, { healthy, repaired, flagged })
   }
 
   return { healthy, repaired, flagged }
+}
+
+function classifyAssessment(
+  slug: string,
+  assessment: PlanAssessment | undefined,
+  report: Pick<RepairReport, "healthy" | "repaired" | "flagged">,
+): void {
+  if (!assessment) {
+    return
+  }
+  const completedRecord =
+    assessment.planStatus === "completed" ||
+    assessment.statusMarker === "completed" ||
+    assessment.rollup === "completed"
+  if (completedRecord && !assessment.allTasksDone) {
+    report.flagged.push(
+      `${slug}: recorded as completed but ${assessment.runnable - assessment.done} runnable task(s) are not done — left untouched for a human`,
+    )
+    return
+  }
+  if (assessment.aligned) {
+    report.healthy.push(slug)
+    return
+  }
+  if (!assessment.allTasksDone) {
+    classifyIncompletePlan(slug, assessment, report)
+    return
+  }
+  report.repaired.push({ slug, changes: proposedChanges(assessment) })
+}
+
+function classifyIncompletePlan(
+  slug: string,
+  assessment: PlanAssessment,
+  report: Pick<RepairReport, "healthy" | "flagged">,
+): void {
+  if (assessment.statusMarker === "completed" || assessment.rollup === "completed") {
+    report.flagged.push(
+      `${slug}: task records and status records disagree — left untouched for a human`,
+    )
+  } else {
+    report.healthy.push(slug)
+  }
+}
+
+function proposedChanges(assessment: PlanAssessment): string[] {
+  const changes: string[] = []
+  if (assessment.planStatus !== "completed") {
+    changes.push(`PLAN.md status: ${assessment.planStatus} → completed`)
+  }
+  if (assessment.statusMarker !== "completed") {
+    changes.push(`STATUS.md status: ${assessment.statusMarker ?? "none"} → completed`)
+  }
+  if (assessment.rollup !== "completed") {
+    changes.push(
+      `roll-up row: ${assessment.rollup ?? "absent"} → complete (${assessment.done}/${assessment.runnable})`,
+    )
+  }
+  return changes
 }
 
 /** A fresh `repair/<date>` branch name, suffixed when the day's branch exists. */
 async function freshRepairBranch(root: string): Promise<string> {
   const base = `repair/${new Date().toISOString().slice(0, 10)}`
   let branch = base
-  for (let i = 2; await branchExists(root, branch); i++) branch = `${base}-${i}`
+  // Branch-name probing is inherently sequential: each next name depends on the prior result.
+  // biome-ignore lint/performance/noAwaitInLoops: The next candidate depends on whether this branch exists.
+  for (let i = 2; await branchExists(root, branch); i++) {
+    branch = `${base}-${i}`
+  }
   return branch
 }
 
@@ -210,31 +266,20 @@ export async function applyPlanRepairs(
   log: (message: string) => void,
   mode: "direct" | "branch",
 ): Promise<RepairReport> {
-  const report: RepairReport = { healthy: scan.healthy, repaired: [...scan.repaired], flagged: [...scan.flagged] }
-  if (report.repaired.length === 0) return report
+  const report: RepairReport = {
+    healthy: scan.healthy,
+    repaired: [...scan.repaired],
+    flagged: [...scan.flagged],
+  }
+  if (report.repaired.length === 0) {
+    return report
+  }
   if (!(await statusClean(root))) {
     report.flagged.push("working tree is not clean — commit or stash before /makina-repair writes")
     return report
   }
 
-  const touched = new Set<string>(["docs/plans/STATUS.md"])
-  for (const repair of report.repaired) {
-    const dir = join(root, "docs", "plans", repair.slug)
-    await writeStatusMarker(join(dir, "PLAN.md"), "completed")
-    await writeStatusMarker(join(dir, "STATUS.md"), "completed")
-    touched.add(`docs/plans/${repair.slug}/PLAN.md`)
-    touched.add(`docs/plans/${repair.slug}/STATUS.md`)
-    const assessment = await assessPlan(root, repair.slug)
-    await recordRollupRow(root, repair.slug, ROLLUP_COMPLETE, `${assessment?.done ?? 0}/${assessment?.runnable ?? 0}`)
-  }
-
-  // The board is only touched when it exists; dropping it from the add list
-  // when it does not keeps `git add` from failing on an untracked path.
-  const present = new Set<string>()
-  for (const path of touched) {
-    const found = await readFile(join(root, path)).then(() => true, () => false)
-    if (found) present.add(path)
-  }
+  const present = await writeRepairs(root, report.repaired)
 
   if (mode === "branch") {
     const branch = await freshRepairBranch(root)
@@ -242,8 +287,52 @@ export async function applyPlanRepairs(
     report.branch = branch
   }
   await gitOk(root, ["add", "--", ...present])
-  await gitOk(root, ["commit", "-m", `chore: repair plan status records\n\nPlans: ${report.repaired.map((r) => r.slug).join(", ")}`])
+  await gitOk(root, [
+    "commit",
+    "-m",
+    `chore: repair plan status records\n\nPlans: ${report.repaired.map((r) => r.slug).join(", ")}`,
+  ])
   report.commit = (await gitOk(root, ["rev-parse", "HEAD"])).trim()
-  log(`repair: committed ${report.repaired.length} plan(s)${report.branch ? ` on new branch ${report.branch}` : " on the current branch"} as ${report.commit.slice(0, 10)}`)
+  log(
+    `repair: committed ${report.repaired.length} plan(s)${report.branch ? ` on new branch ${report.branch}` : " on the current branch"} as ${report.commit.slice(0, 10)}`,
+  )
   return report
+}
+
+async function writeRepairs(root: string, repairs: PlanRepair[]): Promise<Set<string>> {
+  const touched = new Set<string>(["docs/plans/STATUS.md"])
+  // Plan status and roll-up writes share the same board and must remain ordered.
+  for (const repair of repairs) {
+    // biome-ignore lint/performance/noAwaitInLoops: The roll-up board is shared and each row mutation must complete in order.
+    await writeOneRepair(root, repair, touched)
+  }
+  const paths = [...touched]
+  const existence = await Promise.all(
+    paths.map((path) =>
+      readFile(join(root, path)).then(
+        () => true,
+        () => false,
+      ),
+    ),
+  )
+  return new Set(paths.filter((_path, index) => existence[index]))
+}
+
+async function writeOneRepair(
+  root: string,
+  repair: PlanRepair,
+  touched: Set<string>,
+): Promise<void> {
+  const dir = join(root, "docs", "plans", repair.slug)
+  await writeStatusMarker(join(dir, "PLAN.md"), "completed")
+  await writeStatusMarker(join(dir, "STATUS.md"), "completed")
+  touched.add(`docs/plans/${repair.slug}/PLAN.md`)
+  touched.add(`docs/plans/${repair.slug}/STATUS.md`)
+  const assessment = await assessPlan(root, repair.slug)
+  await recordRollupRow(
+    root,
+    repair.slug,
+    ROLLUP_COMPLETE,
+    `${assessment?.done ?? 0}/${assessment?.runnable ?? 0}`,
+  )
 }

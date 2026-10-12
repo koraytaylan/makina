@@ -1,4 +1,5 @@
 import { parse } from "smol-toml"
+import { modelReferencePattern } from "./patterns.ts"
 import type { FactoryConfig } from "./types.ts"
 
 export class ConfigError extends Error {}
@@ -21,14 +22,17 @@ const MODEL_KEYS = ["developer", "reviewer", "architect"] as const
  * config files survive schema changes; known keys fail closed.
  */
 export function parseFactoryConfig(text: string): FactoryConfig {
-  let raw: Record<string, unknown>
-  try {
-    raw = parse(text) as Record<string, unknown>
-  } catch (error) {
-    throw new ConfigError(`factory.toml is not valid TOML: ${(error as Error).message}`)
-  }
+  const raw = parseToml(text)
+  const config = initialConfig()
+  applyBasicSettings(raw, config)
+  applyCaps(raw.caps, config)
+  applyGates(raw.gates, config)
+  applyModels(raw.models, config)
+  return config
+}
 
-  const config: FactoryConfig = {
+function initialConfig(): FactoryConfig {
+  return {
     baseBranch: "develop",
     landStrategy: "squash",
     concurrency: 1,
@@ -42,112 +46,147 @@ export function parseFactoryConfig(text: string): FactoryConfig {
     gates: [{ name: "true", command: "true" }],
     models: {},
   }
+}
 
-  const baseBranch = raw.base_branch
+function parseToml(text: string): Record<string, unknown> {
+  try {
+    return parse(text) as Record<string, unknown>
+  } catch (error) {
+    throw new ConfigError(`factory.toml is not valid TOML: ${(error as Error).message}`)
+  }
+}
+
+function applyBasicSettings(raw: Record<string, unknown>, config: FactoryConfig): void {
+  applyBaseBranch(raw.base_branch, config)
+  applyLandStrategy(raw.land_strategy, config)
+  applyConcurrency(raw.concurrency, config)
+  applyTaskGrain(raw.task_grain, config)
+}
+
+function applyBaseBranch(value: unknown, config: FactoryConfig): void {
+  const baseBranch = value
   if (baseBranch !== undefined && typeof baseBranch !== "string") {
     throw new ConfigError("factory.toml: base_branch must be a string")
   }
   if (typeof baseBranch === "string") {
-    if (baseBranch.trim() === "") throw new ConfigError("factory.toml: base_branch must not be empty")
+    if (baseBranch.trim() === "") {
+      throw new ConfigError("factory.toml: base_branch must not be empty")
+    }
     config.baseBranch = baseBranch
   }
+}
 
-  const landStrategy = raw.land_strategy
+function applyLandStrategy(value: unknown, config: FactoryConfig): void {
+  const landStrategy = value
   if (landStrategy !== undefined && landStrategy !== "squash" && landStrategy !== "merge") {
     throw new ConfigError("factory.toml: land_strategy must be 'squash' or 'merge'")
   }
-  if (landStrategy === "squash" || landStrategy === "merge") config.landStrategy = landStrategy
-
-  const concurrency = raw.concurrency
-  if (concurrency !== undefined) {
-    if (typeof concurrency !== "number" || !Number.isInteger(concurrency) || concurrency < 1) {
-      throw new ConfigError("factory.toml: concurrency must be an integer >= 1")
-    }
-    config.concurrency = concurrency
+  if (landStrategy === "squash" || landStrategy === "merge") {
+    config.landStrategy = landStrategy
   }
+}
 
-  const taskGrain = raw.task_grain
-  if (taskGrain !== undefined && taskGrain !== "intern" && taskGrain !== "standard" && taskGrain !== "coarse") {
+function applyConcurrency(value: unknown, config: FactoryConfig): void {
+  if (value === undefined) {
+    return
+  }
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+    throw new ConfigError("factory.toml: concurrency must be an integer >= 1")
+  }
+  config.concurrency = value
+}
+
+function applyTaskGrain(value: unknown, config: FactoryConfig): void {
+  if (value !== undefined && value !== "intern" && value !== "standard" && value !== "coarse") {
     throw new ConfigError("factory.toml: task_grain must be 'intern', 'standard', or 'coarse'")
   }
-  if (taskGrain === "intern" || taskGrain === "standard" || taskGrain === "coarse") {
-    config.taskGrain = taskGrain
+  if (value === "intern" || value === "standard" || value === "coarse") {
+    config.taskGrain = value
   }
+}
 
-  const caps = raw.caps
-  if (caps !== undefined) {
-    if (typeof caps !== "object" || caps === null || Array.isArray(caps)) {
-      throw new ConfigError("factory.toml: caps must be a table")
-    }
-    const apply = (tomlKey: (typeof CAP_KEYS)[number], target: keyof FactoryConfig) => {
-      const value = (caps as Record<string, unknown>)[tomlKey]
-      if (value === undefined) return
-      if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
-        throw new ConfigError(`factory.toml: caps.${tomlKey} must be an integer >= 1`)
-      }
-      ;(config as unknown as Record<string, number>)[target] = value
-    }
-    apply("gate_iterations", "gateIterations")
-    apply("reviewer_iterations", "reviewerIterations")
-    apply("agent_retries", "agentRetries")
-    apply("agent_retry_backoff_ms", "agentRetryBackoffMs")
-    apply("plan_critic_iterations", "planCriticIterations")
-    apply("integration_review_iterations", "integrationReviewIterations")
+function applyCaps(value: unknown, config: FactoryConfig): void {
+  if (value === undefined) {
+    return
   }
-
-  const gates = raw.gates
-  if (gates !== undefined) {
-    if (!Array.isArray(gates) || gates.length === 0) {
-      throw new ConfigError("factory.toml: [[gates]] must be a non-empty array")
-    }
-    config.gates = gates.map((gate, index) => {
-      if (typeof gate !== "object" || gate === null) {
-        throw new ConfigError(`factory.toml: gates[${index}] must be a table`)
-      }
-      const name = (gate as Record<string, unknown>).name
-      const command = (gate as Record<string, unknown>).command
-      if (typeof name !== "string" || name.trim() === "") {
-        throw new ConfigError(`factory.toml: gates[${index}] needs a non-empty name`)
-      }
-      if (typeof command !== "string" || command.trim() === "") {
-        throw new ConfigError(`factory.toml: gates[${index}] needs a non-empty command`)
-      }
-      return { name, command }
-    })
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new ConfigError("factory.toml: caps must be a table")
   }
+  const caps = value as Record<string, unknown>
+  const apply = (tomlKey: (typeof CAP_KEYS)[number], target: keyof FactoryConfig): void => {
+    const cap = caps[tomlKey]
+    if (cap === undefined) {
+      return
+    }
+    if (typeof cap !== "number" || !Number.isInteger(cap) || cap < 1) {
+      throw new ConfigError(`factory.toml: caps.${tomlKey} must be an integer >= 1`)
+    }
+    ;(config as unknown as Record<string, number>)[target] = cap
+  }
+  apply("gate_iterations", "gateIterations")
+  apply("reviewer_iterations", "reviewerIterations")
+  apply("agent_retries", "agentRetries")
+  apply("agent_retry_backoff_ms", "agentRetryBackoffMs")
+  apply("plan_critic_iterations", "planCriticIterations")
+  apply("integration_review_iterations", "integrationReviewIterations")
+}
 
-  const models = raw.models
-  if (models !== undefined) {
-    if (typeof models !== "object" || models === null || Array.isArray(models)) {
-      throw new ConfigError("factory.toml: models must be a table")
+function parseGate(gate: unknown, index: number): FactoryConfig["gates"][number] {
+  if (typeof gate !== "object" || gate === null) {
+    throw new ConfigError(`factory.toml: gates[${index}] must be a table`)
+  }
+  const { name, command } = gate as Record<string, unknown>
+  if (typeof name !== "string" || name.trim() === "") {
+    throw new ConfigError(`factory.toml: gates[${index}] needs a non-empty name`)
+  }
+  if (typeof command !== "string" || command.trim() === "") {
+    throw new ConfigError(`factory.toml: gates[${index}] needs a non-empty command`)
+  }
+  return { name, command }
+}
+
+function applyGates(value: unknown, config: FactoryConfig): void {
+  if (value === undefined) {
+    return
+  }
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new ConfigError("factory.toml: [[gates]] must be a non-empty array")
+  }
+  config.gates = value.map(parseGate)
+}
+
+function applyModels(value: unknown, config: FactoryConfig): void {
+  if (value === undefined) {
+    return
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new ConfigError("factory.toml: models must be a table")
+  }
+  const models = value as Record<string, unknown>
+  const spawn = models.spawn
+  if (spawn !== undefined && typeof spawn !== "boolean") {
+    throw new ConfigError("factory.toml: models.spawn must be a boolean")
+  }
+  let roleConfigured = false
+  for (const role of MODEL_KEYS) {
+    const model = models[role]
+    if (model === undefined) {
+      continue
     }
-    const spawn = (models as Record<string, unknown>).spawn
-    if (spawn !== undefined && typeof spawn !== "boolean") {
-      throw new ConfigError("factory.toml: models.spawn must be a boolean")
-    }
-    let roleConfigured = false
-    for (const role of MODEL_KEYS) {
-      const value = (models as Record<string, unknown>)[role]
-      if (value === undefined) continue
-      if (typeof value !== "string" || !/^[a-z0-9._-]+\/[a-z0-9._-]+(#.+)?$/i.test(value)) {
-        throw new ConfigError(`factory.toml: models.${role} must be a 'provider/model' id (optional '#variant')`)
-      }
-      config.models[role] = value
-      roleConfigured = true
-    }
-    // Role subagent sessions spend tokens outside the invoking conversation,
-    // invisible to the user, so they are opt-in: a configured role refuses to
-    // load until `spawn = true` acknowledges that spend.
-    if (roleConfigured && spawn !== true) {
+    if (typeof model !== "string" || !modelReferencePattern.test(model)) {
       throw new ConfigError(
-        "factory.toml: [models] roles require spawn = true — role subagent sessions run outside this conversation and spend tokens invisibly; leave the roles unset to keep every turn visible here, or opt in explicitly with `spawn = true`",
+        `factory.toml: models.${role} must be a 'provider/model' id (optional '#variant')`,
       )
     }
-    config.models.spawn = spawn === true
-    // Unknown roles inside [models] are ignored, like any obsolete key.
+    config.models[role] = model
+    roleConfigured = true
   }
-
-  return config
+  if (roleConfigured && spawn !== true) {
+    throw new ConfigError(
+      "factory.toml: [models] roles require spawn = true — role subagent sessions run outside this conversation and spend tokens invisibly; leave the roles unset to keep every turn visible here, or opt in explicitly with `spawn = true`",
+    )
+  }
+  config.models.spawn = spawn === true
 }
 
 export function defaultFactoryConfig(): FactoryConfig {

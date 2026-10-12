@@ -1,19 +1,40 @@
-import { createSignal, onCleanup, onMount, Show } from "solid-js"
-import { join } from "node:path"
-import type { RGBA, SyntaxStyle } from "@opentui/core"
-import { generateSyntax } from "@opencode/theme/tui"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { generateSyntax } from "@opencode/theme/tui"
+import type { RGBA, SyntaxStyle } from "@opentui/core"
+import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { requestStop } from "./checkpoint.ts"
-import { loadDashboardPlans, type DashboardPlan } from "./dashboard.ts"
+import { type DashboardPlan, loadDashboardPlans } from "./dashboard.ts"
+import { errorMessage } from "./errorMessage.ts"
+import { ignoreRejection } from "./noop.ts"
 
-type PlanTreeItem = { kind: "plan"; planIndex: number }
-type FileTreeItem = { kind: "file"; planIndex: number; fileIndex: number }
+const SIDEBAR_MAX_WIDTH = 52
+const SIDEBAR_MIN_WIDTH = 28
+const SIDEBAR_WIDTH_RATIO = 0.34
+const SIDEBAR_LABEL_MIN_WIDTH = 12
+const SIDEBAR_LABEL_PADDING = 5
+const DASHBOARD_REFRESH_INTERVAL_MS = 2000
+
+interface PlanTreeItem {
+  kind: "plan"
+  planIndex: number
+}
+interface FileTreeItem {
+  kind: "file"
+  planIndex: number
+  fileIndex: number
+}
 type TreeItem = PlanTreeItem | FileTreeItem
 
 function flattenTree(plans: DashboardPlan[], expanded: string[]): TreeItem[] {
   return plans.flatMap((plan, planIndex) => [
     { kind: "plan" as const, planIndex },
-    ...(expanded.includes(plan.slug) ? plan.files.map((_, fileIndex) => ({ kind: "file" as const, planIndex, fileIndex })) : []),
+    ...(expanded.includes(plan.slug)
+      ? plan.files.map((_, fileIndex) => ({
+          kind: "file" as const,
+          planIndex,
+          fileIndex,
+        }))
+      : []),
   ])
 }
 
@@ -40,7 +61,9 @@ function dashboardTheme(context: TuiContext): DashboardTheme {
 function executionLabel(plan: DashboardPlan): string {
   const phase = plan.checkpoint?.phase
   if (plan.execution === "running" || plan.execution === "stop requested") {
-    const task = Object.entries(plan.checkpoint?.tasks ?? {}).find(([, state]) => state.stage !== "done" && state.stage !== "failed")
+    const task = Object.entries(plan.checkpoint?.tasks ?? {}).find(
+      ([, state]) => state.stage !== "done" && state.stage !== "failed",
+    )
     return `${plan.execution}${phase ? ` · ${phase}` : ""}${task ? ` · ${task[0]} (${task[1].stage})` : ""}`
   }
   return plan.execution
@@ -57,12 +80,20 @@ function compactLabel(value: string, limit = 26): string {
  * session is resolved by the host to an arbitrary catalog default the user
  * never chose.
  */
-function selectedModelRef(context: TuiContext): { providerID: string; id: string; variant?: string } | undefined {
+function selectedModelRef(
+  context: TuiContext,
+): { providerID: string; id: string; variant?: string } | undefined {
   const current = context.ui.model.current()
-  if (!current || !current.providerID || !current.modelID) return undefined
+  if (!(current?.providerID && current.modelID)) {
+    return undefined
+  }
   return current.variant === undefined
     ? { providerID: current.providerID, id: current.modelID }
-    : { providerID: current.providerID, id: current.modelID, variant: current.variant }
+    : {
+        providerID: current.providerID,
+        id: current.modelID,
+        variant: current.variant,
+      }
 }
 
 export interface MakinaDashboardProps {
@@ -74,40 +105,142 @@ export interface MakinaDashboardProps {
 }
 
 export function MakinaDashboard(props: MakinaDashboardProps) {
+  const state = createDashboardSignals()
+  const { theme, syntaxStyle } = dashboardPresentation(props.context)
+  const reload = dashboardReloader(props, state)
+  refreshDashboardPeriodically(reload)
+  const selection = dashboardSelection(state)
+  const actions = dashboardActions({ props, state, selection, reload })
+  setupDashboardKeymap({ props, ...selection, ...actions, ...state })
+  return renderDashboardLayout({ props, state, theme, syntaxStyle, selection })
+}
+
+function dashboardReloader(
+  props: MakinaDashboardProps,
+  state: ReturnType<typeof createDashboardSignals>,
+): () => Promise<void> {
+  return () =>
+    reloadDashboard({
+      props,
+      expanded: state.expanded(),
+      setPlans: state.setPlans,
+      setSelected: state.setSelected,
+      setError: state.setError,
+      setLoading: state.setLoading,
+    })
+}
+
+function dashboardActions(options: {
+  props: MakinaDashboardProps
+  state: ReturnType<typeof createDashboardSignals>
+  selection: ReturnType<typeof dashboardSelection>
+  reload: () => Promise<void>
+}) {
+  const { props, state, selection, reload } = options
+  return {
+    reload,
+    expandSelected: () =>
+      expandDashboardSelection(
+        selection.activeItem(),
+        state.plans(),
+        state.expanded(),
+        state.setExpanded,
+      ),
+    collapseSelected: () =>
+      collapseDashboardSelection({
+        item: selection.activeItem(),
+        plans: state.plans(),
+        expanded: state.expanded(),
+        treeItems: selection.treeItems(),
+        setSelected: state.setSelected,
+        setExpanded: state.setExpanded,
+        onClose: props.onClose,
+      }),
+    startOrResume: (plan: DashboardPlan) => startDashboardRun({ props, plan, reload }),
+    stop: (plan: DashboardPlan) => requestDashboardStop({ props, plan, reload }),
+  }
+}
+
+function renderDashboardLayout(options: {
+  props: MakinaDashboardProps
+  state: ReturnType<typeof createDashboardSignals>
+  theme: DashboardTheme
+  syntaxStyle: SyntaxStyle
+  selection: ReturnType<typeof dashboardSelection>
+}) {
+  const { props, state, theme, syntaxStyle, selection } = options
+  return (
+    <DashboardLayout
+      options={{
+        props,
+        theme,
+        syntaxStyle,
+        plans: state.plans,
+        treeItems: selection.treeItems,
+        expanded: state.expanded,
+        selected: state.selected,
+        focusedPane: state.focusedPane,
+        setSelected: state.setSelected,
+        sidebarLabelLimit: () => dashboardLabelLimit(props.panelWidth),
+        detail: createDashboardDetail({
+          current: selection.current,
+          currentFile: selection.currentFile,
+          loading: state.loading,
+          error: state.error,
+        }),
+      }}
+    />
+  )
+}
+
+function createDashboardSignals() {
   const [plans, setPlans] = createSignal<DashboardPlan[]>([])
   const [selected, setSelected] = createSignal(0)
   const [expanded, setExpanded] = createSignal<string[]>([])
   const [focusedPane, setFocusedPane] = createSignal<"plans" | "details">("plans")
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal("")
-  const theme = dashboardTheme(props.context)
-  // The OpenCode theme package types target its pinned OpenTUI minor; the host
-  // and this plugin share the same runtime SyntaxStyle instance.
-  const syntaxStyle = generateSyntax(props.context.theme) as unknown as SyntaxStyle
-  const sidebarLabelLimit = (): number => {
-    const sidebarWidth = Math.min(52, Math.max(28, Math.floor(props.panelWidth * 0.34)))
-    return Math.max(12, sidebarWidth - 5)
+  return {
+    plans,
+    setPlans,
+    selected,
+    setSelected,
+    expanded,
+    setExpanded,
+    focusedPane,
+    setFocusedPane,
+    loading,
+    setLoading,
+    error,
+    setError,
   }
+}
 
-  const reload = async (): Promise<void> => {
-    try {
-      const found = await loadDashboardPlans(props.root, (sessionID) => props.context.data.session.status(sessionID) === "running")
-      setPlans(found)
-      setSelected((index) => Math.min(index, Math.max(0, flattenTree(found, expanded()).length - 1)))
-      setError("")
-    } catch (cause) {
-      setError(String((cause as Error)?.message ?? cause))
-    } finally {
-      setLoading(false)
-    }
+function dashboardPresentation(context: TuiContext): {
+  theme: DashboardTheme
+  syntaxStyle: SyntaxStyle
+} {
+  // The host and plugin share the same SyntaxStyle despite the theme package's pinned minor.
+  return {
+    theme: dashboardTheme(context),
+    syntaxStyle: generateSyntax(context.theme) as unknown as SyntaxStyle,
   }
+}
 
+function refreshDashboardPeriodically(reload: () => Promise<void>): void {
   onMount(() => {
-    void reload()
-    const timer = setInterval(() => void reload(), 2_000)
+    ignoreRejection(reload())
+    const timer = setInterval(() => ignoreRejection(reload()), DASHBOARD_REFRESH_INTERVAL_MS)
     onCleanup(() => clearInterval(timer))
   })
+}
 
+function dashboardSelection(options: {
+  plans: () => DashboardPlan[]
+  expanded: () => string[]
+  selected: () => number
+}) {
+  const { plans, expanded, selected } = options
   const treeItems = (): TreeItem[] => flattenTree(plans(), expanded())
   const activeItem = (): TreeItem | undefined => treeItems()[selected()]
   const current = (): DashboardPlan | undefined => {
@@ -118,187 +251,508 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
     const item = activeItem()
     return item?.kind === "file" ? plans()[item.planIndex]?.files[item.fileIndex] : undefined
   }
-  const expandSelected = (): void => {
-    const item = activeItem()
-    if (!item || item.kind !== "plan") return
-    const slug = plans()[item.planIndex]?.slug
-    if (slug && !expanded().includes(slug)) setExpanded((items) => [...items, slug])
-  }
-  const collapseSelected = (): void => {
-    const item = activeItem()
-    if (!item) {
-      props.onClose()
-      return
-    }
-    const plan = plans()[item.planIndex]
-    if (!plan) {
-      props.onClose()
-      return
-    }
-    if (!expanded().includes(plan.slug)) {
-      props.onClose()
-      return
-    }
-    if (item.kind === "file") {
-      const parentIndex = treeItems().findIndex((row) => row.kind === "plan" && row.planIndex === item.planIndex)
-      if (parentIndex >= 0) setSelected(parentIndex)
-    }
-    setExpanded((items) => items.filter((slug) => slug !== plan.slug))
-  }
+  return { treeItems, activeItem, current, currentFile }
+}
 
-  const startOrResume = async (plan: DashboardPlan): Promise<void> => {
-    if (plan.staged) {
-      await props.context.ui.toast.show({ title: "Draft not runnable", message: "Approve the staged proposal before running it.", variant: "info" })
-      return
-    }
-    if (plan.execution === "running" || plan.execution === "stop requested") {
-      await props.context.ui.toast.show({ message: `${plan.slug} is already running.`, variant: "info" })
-      return
-    }
-    try {
-      let sessionID: string | undefined = plan.checkpoint?.invokingSessionID
-      if (!sessionID || !props.context.data.session.get(sessionID)) {
-        const model = selectedModelRef(props.context)
-        if (!model) {
-          await props.context.ui.toast.show({
-            title: "Select a model first",
-            message: "Makina refuses to create a run session without a selected model — the run session is where the factory's turns evolve, and a model-less session runs on an arbitrary catalog default.",
-            variant: "error",
-            duration: 8000,
-          })
-          return
-        }
-        const created = await props.context.client.session.create({
-          parentID: props.sessionID,
-          title: `[makina] run ${plan.slug}`,
-          location: { directory: props.root },
-          model,
-        })
-        sessionID = created.id
-      }
-      if (!sessionID) throw new Error("OpenCode did not return a session ID")
-      await props.context.client.session.command({
-        sessionID,
-        name: "makina-implement",
-        text: plan.slug,
-        delivery: props.context.data.session.status(sessionID) === "running" ? "queue" : "steer",
-      })
-      if (props.context.ui.tabs.enabled()) props.context.ui.tabs.focus(sessionID)
-      await props.context.ui.toast.show({ title: "Makina run started", message: `${plan.slug} is running in its session; the dashboard will update as checkpoints change.`, variant: "success" })
-      await reload()
-    } catch (cause) {
-      await props.context.ui.toast.show({ title: "Could not start Makina run", message: String((cause as Error)?.message ?? cause), variant: "error" })
+function setupDashboardKeymap(
+  options: Omit<DashboardKeyOptions, "context"> & { props: MakinaDashboardProps },
+): void {
+  registerDashboardKeys({ ...options, context: options.props.context })
+}
+
+async function reloadDashboard(options: {
+  props: MakinaDashboardProps
+  expanded: string[]
+  setPlans: (plans: DashboardPlan[]) => unknown
+  setSelected: (value: number | ((previous: number) => number)) => unknown
+  setError: (message: string) => unknown
+  setLoading: (loading: boolean) => unknown
+}): Promise<void> {
+  const { props, expanded, setPlans, setSelected, setError, setLoading } = options
+  try {
+    const plans = await loadDashboardPlans(
+      props.root,
+      (sessionId) => props.context.data.session.status(sessionId) === "running",
+    )
+    setPlans(plans)
+    setSelected((index) => Math.min(index, Math.max(0, flattenTree(plans, expanded).length - 1)))
+    setError("")
+  } catch (cause) {
+    setError(errorMessage(cause))
+  } finally {
+    setLoading(false)
+  }
+}
+
+function expandDashboardSelection(
+  item: TreeItem | undefined,
+  plans: DashboardPlan[],
+  expanded: string[],
+  setExpanded: (value: string[] | ((previous: string[]) => string[])) => unknown,
+): void {
+  if (item?.kind !== "plan") {
+    return
+  }
+  const slug = plans[item.planIndex]?.slug
+  if (slug && !expanded.includes(slug)) {
+    setExpanded((items) => [...items, slug])
+  }
+}
+
+function dashboardLabelLimit(panelWidth: number): number {
+  const sidebarWidth = Math.min(
+    SIDEBAR_MAX_WIDTH,
+    Math.max(SIDEBAR_MIN_WIDTH, Math.floor(panelWidth * SIDEBAR_WIDTH_RATIO)),
+  )
+  return Math.max(SIDEBAR_LABEL_MIN_WIDTH, sidebarWidth - SIDEBAR_LABEL_PADDING)
+}
+
+function collapseDashboardSelection(options: {
+  item: TreeItem | undefined
+  plans: DashboardPlan[]
+  expanded: string[]
+  treeItems: TreeItem[]
+  setSelected: (value: number | ((previous: number) => number)) => unknown
+  setExpanded: (value: string[] | ((previous: string[]) => string[])) => unknown
+  onClose: () => void
+}): void {
+  const { item, plans, expanded, treeItems, setSelected, setExpanded, onClose } = options
+  if (!item) {
+    onClose()
+    return
+  }
+  const plan = plans[item.planIndex]
+  if (!plan) {
+    onClose()
+    return
+  }
+  if (!expanded.includes(plan.slug)) {
+    onClose()
+    return
+  }
+  if (item.kind === "file") {
+    const parent = treeItems.find((row) => row.kind === "plan" && row.planIndex === item.planIndex)
+    if (parent) {
+      setSelected(treeItems.indexOf(parent))
     }
   }
+  setExpanded((items) => items.filter((slug) => slug !== plan.slug))
+}
 
-  const stop = async (plan: DashboardPlan): Promise<void> => {
-    if (plan.execution !== "running") return
-    const confirmed = await props.context.ui.dialog.confirm({
-      title: `Stop ${plan.slug}?`,
-      message: "Makina will finish tasks already in flight, preserve landed work, and stop before scheduling more tasks; resume later from this checkpoint.",
-      label: { confirm: "Request safe stop", cancel: "Keep running" },
+function dashboardDetail(options: {
+  plan: DashboardPlan | undefined
+  file: DashboardPlan["files"][number] | undefined
+  loading: boolean
+  error: string
+}): string {
+  const { plan, file, loading, error } = options
+  if (!plan) {
+    return loading
+      ? "Loading Makina plans…"
+      : error || "No plans found. Use /makina-plan to draft a proposal."
+  }
+  if (file) {
+    return `# ${file.path}\n\n${file.content || "_This file is empty._"}`
+  }
+  const scope = plan.scope.trim() || "No PLAN.md available."
+  return [
+    `# ${plan.title}`,
+    `**Plan:** ${plan.slug}`,
+    `**Status:** ${plan.status}`,
+    `**Execution:** ${executionLabel(plan)}`,
+    `**Progress:** ${plan.progress}`,
+    plan.outcome === "—" ? "" : `**Outcome:** ${plan.outcome}`,
+    "",
+    "## Tasks",
+    plan.tasks.length > 0
+      ? plan.tasks
+          .map(
+            (task) =>
+              `- **${task.status}** — ${task.id}: ${task.title}${task.stage ? ` (${task.stage})` : ""}`,
+          )
+          .join("\n")
+      : "No task packets found.",
+    "",
+    "## Scope",
+    scope,
+  ]
+    .filter(Boolean)
+    .join("\n")
+}
+
+function createDashboardDetail(options: {
+  current: () => DashboardPlan | undefined
+  currentFile: () => DashboardPlan["files"][number] | undefined
+  loading: () => boolean
+  error: () => string
+}): () => string {
+  return () =>
+    dashboardDetail({
+      plan: options.current(),
+      file: options.currentFile(),
+      loading: options.loading(),
+      error: options.error(),
     })
-    if (!confirmed) return
-    try {
-      await requestStop(props.root, plan.slug)
-      await reload()
-      await props.context.ui.toast.show({ title: "Stop requested", message: `${plan.slug} will stop at a safe task boundary.`, variant: "info" })
-    } catch (cause) {
-      await props.context.ui.toast.show({ title: "Could not request stop", message: String((cause as Error)?.message ?? cause), variant: "error" })
-    }
-  }
+}
 
-  props.context.keymap.layer(() => ({
-    mode: "global",
-    commands: [
-      { id: "makina.dashboard.refresh", title: "Refresh Makina dashboard", bind: "r", run: () => { void reload() } },
-      { id: "makina.dashboard.run", title: "Run or resume selected plan", bind: "i", enabled: () => current() !== undefined, run: () => { const plan = current(); if (plan) void startOrResume(plan) } },
-      { id: "makina.dashboard.stop", title: "Request safe stop", bind: "s", enabled: () => current()?.execution === "running", run: () => { const plan = current(); if (plan) void stop(plan) } },
-      { id: "makina.dashboard.pane", title: "Switch dashboard pane", bind: "tab", run: () => setFocusedPane((value) => value === "plans" ? "details" : "plans") },
-      { id: "makina.dashboard.plan.previous", title: "Previous plan or file", bind: "up", enabled: () => focusedPane() === "plans" && treeItems().length > 0, run: () => setSelected((index) => (index + treeItems().length - 1) % treeItems().length) },
-      { id: "makina.dashboard.plan.next", title: "Next plan or file", bind: "down", enabled: () => focusedPane() === "plans" && treeItems().length > 0, run: () => setSelected((index) => (index + 1) % treeItems().length) },
-      { id: "makina.dashboard.tree.expand.right", title: "Expand selected plan", bind: "right", enabled: () => focusedPane() === "plans" && activeItem()?.kind === "plan", run: expandSelected },
-      { id: "makina.dashboard.tree.expand.enter", title: "Expand selected plan", bind: "enter", enabled: () => focusedPane() === "plans" && activeItem()?.kind === "plan", run: expandSelected },
-      { id: "makina.dashboard.tree.collapse", title: "Collapse plan or close Makina", bind: "left", run: collapseSelected },
-      { id: "makina.dashboard.close.escape", title: "Close Makina dashboard", bind: "escape", run: props.onClose },
-      { id: "makina.dashboard.close.q", title: "Close Makina dashboard", bind: "q", run: props.onClose },
-    ],
-  }))
+interface DashboardLayoutOptions {
+  props: MakinaDashboardProps
+  theme: DashboardTheme
+  syntaxStyle: SyntaxStyle
+  plans: () => DashboardPlan[]
+  treeItems: () => TreeItem[]
+  expanded: () => string[]
+  selected: () => number
+  focusedPane: () => "plans" | "details"
+  setSelected: (value: number | ((previous: number) => number)) => unknown
+  sidebarLabelLimit: () => number
+  detail: () => string
+}
 
-  const detail = (): string => {
-    const plan = current()
-    if (!plan) return loading() ? "Loading Makina plans…" : error() || "No plans found. Use /makina-plan to draft a proposal."
-    const file = currentFile()
-    if (file) return `# ${file.path}\n\n${file.content || "_This file is empty._"}`
-    const scope = plan.scope.trim() || "No PLAN.md available."
-    return [
-      `# ${plan.title}`,
-      `**Plan:** ${plan.slug}`,
-      `**Status:** ${plan.status}`,
-      `**Execution:** ${executionLabel(plan)}`,
-      `**Progress:** ${plan.progress}`,
-      plan.outcome !== "—" ? `**Outcome:** ${plan.outcome}` : "",
-      "",
-      "## Tasks",
-      plan.tasks.length
-        ? plan.tasks.map((task) => `- **${task.status}** — ${task.id}: ${task.title}${task.stage ? ` (${task.stage})` : ""}`).join("\n")
-        : "No task packets found.",
-      "",
-      "## Scope",
-      scope,
-    ].filter(Boolean).join("\n")
-  }
-
+function DashboardLayout({ options }: { options: DashboardLayoutOptions }) {
+  const { props, theme } = options
   return (
     <box flexDirection="column" width="100%" height="100%" backgroundColor={theme.background}>
-      <box flexDirection="row" paddingX={1} height={1}>
-        <text fg={theme.accent}>Makina</text>
-        <text fg={theme.muted} truncate={true}>{`  ${props.context.ui.format.path(props.root)}  ·  ${plans().length} plan(s)`}</text>
-      </box>
+      <DashboardHeader options={options} />
       <box flexDirection="row" flexGrow={1} minHeight={1}>
-        <box width="34%" minWidth={28} maxWidth={52} backgroundColor={theme.raised}>
-          <select
-            height="100%"
-            options={treeItems().map((item) => {
-              if (item.kind === "file") {
-                const file = plans()[item.planIndex]?.files[item.fileIndex]
-                return { name: compactLabel(`  ${file?.path ?? "unknown file"}`, sidebarLabelLimit()), description: file?.path.startsWith("tasks/") ? "Task packet" : "Plan document" }
-              }
-              const plan = plans()[item.planIndex]!
-              const marker = expanded().includes(plan.slug) ? "▾" : "▸"
-              return {
-                name: compactLabel(`${marker} ${plan.slug}`, sidebarLabelLimit()),
-                description: compactLabel(`${plan.staged ? "DRAFT" : plan.status} · ${executionLabel(plan)}`, sidebarLabelLimit()),
-              }
-            })}
-            focused={false}
-            selectedIndex={selected()}
-            backgroundColor={theme.raised}
-            textColor={theme.muted}
-            selectedBackgroundColor={theme.selected}
-            selectedTextColor={theme.fg}
-            descriptionColor={theme.muted}
-            showDescription={true}
-            showScrollIndicator={true}
-            wrapSelection={true}
-            onChange={(index: number) => setSelected(index)}
-          />
-        </box>
-        <scrollbox flexGrow={1} focused={focusedPane() === "details"} stickyStart="top" paddingLeft={2} paddingRight={1}>
-          <markdown content={detail()} syntaxStyle={syntaxStyle} fg={theme.fg} width="100%" />
-        </scrollbox>
+        <DashboardPlanTree options={options} />
+        <DashboardDetailPane options={options} />
       </box>
-      <box height={1} paddingX={1}>
-        <text fg={theme.muted}>↑↓ navigate · →/enter expand · ← collapse/close · tab details · i run/resume · s stop · r refresh · esc/q close</text>
-      </box>
+      <DashboardFooter theme={theme} />
     </box>
   )
+}
+
+function DashboardHeader({ options }: { options: DashboardLayoutOptions }) {
+  const { props, theme, plans } = options
+  return (
+    <box flexDirection="row" paddingX={1} height={1}>
+      <text fg={theme.accent}>Makina</text>
+      <text fg={theme.muted} truncate={true}>
+        {`  ${props.context.ui.format.path(props.root)}  ·  ${plans().length} plan(s)`}
+      </text>
+    </box>
+  )
+}
+
+function DashboardPlanTree({ options }: { options: DashboardLayoutOptions }) {
+  const { plans, treeItems, expanded, selected, setSelected, sidebarLabelLimit, theme } = options
+  return (
+    <box width="34%" minWidth={28} maxWidth={52} backgroundColor={theme.raised}>
+      <select
+        height="100%"
+        options={dashboardTreeOptions(treeItems(), plans(), expanded(), sidebarLabelLimit)}
+        focused={false}
+        selectedIndex={selected()}
+        backgroundColor={theme.raised}
+        textColor={theme.muted}
+        selectedBackgroundColor={theme.selected}
+        selectedTextColor={theme.fg}
+        descriptionColor={theme.muted}
+        showDescription={true}
+        showScrollIndicator={true}
+        wrapSelection={true}
+        onChange={(index: number) => setSelected(index)}
+      />
+    </box>
+  )
+}
+
+function dashboardTreeOptions(
+  items: TreeItem[],
+  plans: DashboardPlan[],
+  expanded: string[],
+  labelLimit: () => number,
+): Array<{ name: string; description: string }> {
+  return items.map((item) => {
+    if (item.kind === "file") {
+      const file = plans[item.planIndex]?.files[item.fileIndex]
+      return {
+        name: compactLabel(`  ${file?.path ?? "unknown file"}`, labelLimit()),
+        description: file?.path.startsWith("tasks/") ? "Task packet" : "Plan document",
+      }
+    }
+    const plan = plans[item.planIndex]!
+    const marker = expanded.includes(plan.slug) ? "▾" : "▸"
+    return {
+      name: compactLabel(`${marker} ${plan.slug}`, labelLimit()),
+      description: compactLabel(
+        `${plan.staged ? "DRAFT" : plan.status} · ${executionLabel(plan)}`,
+        labelLimit(),
+      ),
+    }
+  })
+}
+
+function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
+  const { theme, syntaxStyle, focusedPane, detail } = options
+  return (
+    <scrollbox
+      flexGrow={1}
+      focused={focusedPane() === "details"}
+      stickyStart="top"
+      paddingLeft={2}
+      paddingRight={1}
+    >
+      <markdown content={detail()} syntaxStyle={syntaxStyle} fg={theme.fg} width="100%" />
+    </scrollbox>
+  )
+}
+
+function DashboardFooter({ theme }: { theme: DashboardTheme }) {
+  return (
+    <box height={1} paddingX={1}>
+      <text fg={theme.muted}>
+        ↑↓ navigate · →/enter expand · ← collapse/close · tab details · i run/resume · s stop · r
+        refresh · esc/q close
+      </text>
+    </box>
+  )
+}
+
+interface DashboardKeyOptions {
+  context: TuiContext
+  props: MakinaDashboardProps
+  current: () => DashboardPlan | undefined
+  activeItem: () => TreeItem | undefined
+  treeItems: () => TreeItem[]
+  reload: () => Promise<void>
+  startOrResume: (plan: DashboardPlan) => Promise<void>
+  stop: (plan: DashboardPlan) => Promise<void>
+  expandSelected: () => void
+  collapseSelected: () => void
+  focusedPane: () => "plans" | "details"
+  setFocusedPane: (
+    value: "plans" | "details" | ((previous: "plans" | "details") => "plans" | "details"),
+  ) => unknown
+  setSelected: (value: number | ((previous: number) => number)) => unknown
+}
+
+function registerDashboardKeys(options: DashboardKeyOptions): void {
+  const { context } = options
+  context.keymap.layer(() => ({
+    mode: "global",
+    commands: [...dashboardRunCommands(options), ...dashboardNavigationCommands(options)],
+  }))
+}
+
+function dashboardRunCommands(options: DashboardKeyOptions) {
+  const { current, reload, startOrResume, stop } = options
+  return [
+    {
+      id: "makina.dashboard.refresh",
+      title: "Refresh Makina dashboard",
+      bind: "r",
+      run: () => ignoreRejection(reload()),
+    },
+    {
+      id: "makina.dashboard.run",
+      title: "Run or resume selected plan",
+      bind: "i",
+      enabled: () => current() !== undefined,
+      run: () => {
+        const plan = current()
+        if (plan) ignoreRejection(startOrResume(plan))
+      },
+    },
+    {
+      id: "makina.dashboard.stop",
+      title: "Request safe stop",
+      bind: "s",
+      enabled: () => current()?.execution === "running",
+      run: () => {
+        const plan = current()
+        if (plan) ignoreRejection(stop(plan))
+      },
+    },
+  ]
+}
+
+function dashboardNavigationCommands(options: DashboardKeyOptions) {
+  const { props, activeItem, treeItems, expandSelected, collapseSelected } = options
+  const { focusedPane, setFocusedPane, setSelected } = options
+  return [
+    {
+      id: "makina.dashboard.pane",
+      title: "Switch dashboard pane",
+      bind: "tab",
+      run: () => setFocusedPane((value) => (value === "plans" ? "details" : "plans")),
+    },
+    {
+      id: "makina.dashboard.plan.previous",
+      title: "Previous plan or file",
+      bind: "up",
+      enabled: () => focusedPane() === "plans" && treeItems().length > 0,
+      run: () => setSelected((index) => (index + treeItems().length - 1) % treeItems().length),
+    },
+    {
+      id: "makina.dashboard.plan.next",
+      title: "Next plan or file",
+      bind: "down",
+      enabled: () => focusedPane() === "plans" && treeItems().length > 0,
+      run: () => setSelected((index) => (index + 1) % treeItems().length),
+    },
+    {
+      id: "makina.dashboard.tree.expand.right",
+      title: "Expand selected plan",
+      bind: "right",
+      enabled: () => focusedPane() === "plans" && activeItem()?.kind === "plan",
+      run: expandSelected,
+    },
+    {
+      id: "makina.dashboard.tree.expand.enter",
+      title: "Expand selected plan",
+      bind: "enter",
+      enabled: () => focusedPane() === "plans" && activeItem()?.kind === "plan",
+      run: expandSelected,
+    },
+    {
+      id: "makina.dashboard.tree.collapse",
+      title: "Collapse plan or close Makina",
+      bind: "left",
+      run: collapseSelected,
+    },
+    {
+      id: "makina.dashboard.close.escape",
+      title: "Close Makina dashboard",
+      bind: "escape",
+      run: props.onClose,
+    },
+    {
+      id: "makina.dashboard.close.q",
+      title: "Close Makina dashboard",
+      bind: "q",
+      run: props.onClose,
+    },
+  ]
+}
+
+async function startDashboardRun(options: {
+  props: MakinaDashboardProps
+  plan: DashboardPlan
+  reload: () => Promise<void>
+}): Promise<void> {
+  const { props, plan, reload } = options
+  if (await refuseRun(props, plan)) {
+    return
+  }
+  try {
+    const sessionId = await runSessionId(props, plan)
+    if (!sessionId) {
+      return
+    }
+    await props.context.client.session.command({
+      sessionID: sessionId,
+      name: "makina-implement",
+      text: plan.slug,
+      delivery: props.context.data.session.status(sessionId) === "running" ? "queue" : "steer",
+    })
+    if (props.context.ui.tabs.enabled()) {
+      props.context.ui.tabs.focus(sessionId)
+    }
+    await props.context.ui.toast.show({
+      title: "Makina run started",
+      message: `${plan.slug} is running in its session; the dashboard will update as checkpoints change.`,
+      variant: "success",
+    })
+    await reload()
+  } catch (cause) {
+    await props.context.ui.toast.show({
+      title: "Could not start Makina run",
+      message: errorMessage(cause),
+      variant: "error",
+    })
+  }
+}
+
+async function refuseRun(props: MakinaDashboardProps, plan: DashboardPlan): Promise<boolean> {
+  if (plan.staged) {
+    await props.context.ui.toast.show({
+      title: "Draft not runnable",
+      message: "Approve the staged proposal before running it.",
+      variant: "info",
+    })
+    return true
+  }
+  if (plan.execution === "running" || plan.execution === "stop requested") {
+    await props.context.ui.toast.show({
+      message: `${plan.slug} is already running.`,
+      variant: "info",
+    })
+    return true
+  }
+  return false
+}
+
+async function runSessionId(
+  props: MakinaDashboardProps,
+  plan: DashboardPlan,
+): Promise<string | undefined> {
+  const oldId = plan.checkpoint?.invokingSessionID
+  if (oldId && props.context.data.session.get(oldId)) {
+    return oldId
+  }
+  const model = selectedModelRef(props.context)
+  if (!model) {
+    await props.context.ui.toast.show({
+      title: "Select a model first",
+      message:
+        "Makina refuses to create a run session without a selected model — the run session is where the factory's turns evolve, and a model-less session runs on an arbitrary catalog default.",
+      variant: "error",
+      duration: 8000,
+    })
+    return undefined
+  }
+  const created = await props.context.client.session.create({
+    parentID: props.sessionID,
+    title: `[makina] run ${plan.slug}`,
+    location: { directory: props.root },
+    model,
+  })
+  return created.id
+}
+
+async function requestDashboardStop(options: {
+  props: MakinaDashboardProps
+  plan: DashboardPlan
+  reload: () => Promise<void>
+}): Promise<void> {
+  const { props, plan, reload } = options
+  if (plan.execution !== "running") {
+    return
+  }
+  const confirmed = await props.context.ui.dialog.confirm({
+    title: `Stop ${plan.slug}?`,
+    message:
+      "Makina finishes in-flight tasks, preserves landed work, then stops at a safe boundary.",
+    label: { confirm: "Request safe stop", cancel: "Keep running" },
+  })
+  if (!confirmed) {
+    return
+  }
+  try {
+    await requestStop(props.root, plan.slug)
+    await reload()
+    await props.context.ui.toast.show({
+      title: "Stop requested",
+      message: `${plan.slug} will stop at a safe task boundary.`,
+      variant: "info",
+    })
+  } catch (cause) {
+    await props.context.ui.toast.show({
+      title: "Could not request stop",
+      message: errorMessage(cause),
+      variant: "error",
+    })
+  }
 }
 
 /** Register the /makina dashboard route and command. */
 export function registerMakinaDashboard(context: TuiContext): () => void {
   const panelName = "makina-dashboard"
-  const [dashboardSessions, saveDashboardSessions] = context.storage.store<{ byRoot: Record<string, string> }>("makina.dashboard.sessions.v1", {
+  const [dashboardSessions, saveDashboardSessions] = context.storage.store<{
+    byRoot: Record<string, string>
+  }>("makina.dashboard.sessions.v1", {
     initial: { byRoot: {} },
   })
   const unregister = context.ui.slot({
@@ -311,7 +765,9 @@ export function registerMakinaDashboard(context: TuiContext): () => void {
           panelWidth={panel.width}
           onClose={() => {
             panel.close()
-            if (context.ui.tabs.enabled()) context.ui.tabs.close(panel.sessionID)
+            if (context.ui.tabs.enabled()) {
+              context.ui.tabs.close(panel.sessionID)
+            }
           }}
           context={context}
         />
@@ -320,14 +776,20 @@ export function registerMakinaDashboard(context: TuiContext): () => void {
   })
   context.keymap.layer(() => ({
     mode: "global",
-    commands: [{
-      id: "makina.dashboard.open",
-      title: "Open Makina dashboard",
-      group: "Makina",
-      palette: true,
-      slash: { name: "makina" },
-      run: () => { void openDashboardTab(context, panelName, dashboardSessions, saveDashboardSessions) },
-    }],
+    commands: [
+      {
+        id: "makina.dashboard.open",
+        title: "Open Makina dashboard",
+        group: "Makina",
+        palette: true,
+        slash: { name: "makina" },
+        run: () => {
+          ignoreRejection(
+            openDashboardTab(context, panelName, dashboardSessions, saveDashboardSessions),
+          )
+        },
+      },
+    ],
   }))
   return unregister
 }
@@ -336,38 +798,28 @@ async function openDashboardTab(
   context: TuiContext,
   panelName: string,
   dashboardSessions: { byRoot: Record<string, string> },
-  saveDashboardSessions: (mutation: (draft: { byRoot: Record<string, string> }) => void) => Promise<void>,
+  saveDashboardSessions: (
+    mutation: (draft: { byRoot: Record<string, string> }) => void,
+  ) => Promise<void>,
 ): Promise<void> {
   const location = context.location ?? context.data.location.default()
-  let session = context.data.session.list().find((candidate) =>
-    !candidate.parentID &&
-    candidate.location.directory === location.directory &&
-    candidate.metadata?.["makina.dashboard"] === true,
-  )
+  let session = findActiveDashboardSession(context, location.directory)
   if (!session) {
-    const storedID = dashboardSessions.byRoot[location.directory]
-    if (storedID) {
-      session = await context.client.session.get({ sessionID: storedID }).catch(() => undefined)
-      if (session?.location.directory !== location.directory || session?.metadata?.["makina.dashboard"] !== true) session = undefined
-    }
+    session = await findStoredDashboardSession(
+      context,
+      location.directory,
+      dashboardSessions.byRoot[location.directory],
+    )
   }
   if (!session) {
-    try {
-      const model = selectedModelRef(context)
-      session = await context.client.session.create({
-        title: "Makina",
-        location,
-        metadata: { "makina.dashboard": true },
-        // Pin the tab session to the user's selected model too — a model-less
-        // session would relay anything typed into it on an arbitrary default.
-        ...(model ? { model } : {}),
-      })
-    } catch (cause) {
-      await context.ui.toast.show({ title: "Could not open Makina", message: String((cause as Error)?.message ?? cause), variant: "error" })
+    session = await createDashboardSession(context, location)
+    if (!session) {
       return
     }
   }
-  await saveDashboardSessions((draft) => { draft.byRoot[location.directory] = session.id })
+  await saveDashboardSessions((draft) => {
+    draft.byRoot[location.directory] = session.id
+  })
 
   if (context.ui.tabs.enabled()) {
     context.ui.tabs.open(session.id)
@@ -376,9 +828,67 @@ async function openDashboardTab(
     context.ui.router.navigate({ type: "session", sessionID: session.id })
   }
 
+  await showDashboardPanel(context, panelName, session.id)
+}
+
+function findActiveDashboardSession(context: TuiContext, directory: string) {
+  return context.data.session
+    .list()
+    .find(
+      (candidate) =>
+        !candidate.parentID &&
+        candidate.location.directory === directory &&
+        candidate.metadata?.["makina.dashboard"] === true,
+    )
+}
+
+async function findStoredDashboardSession(
+  context: TuiContext,
+  directory: string,
+  storedId: string | undefined,
+) {
+  if (!storedId) {
+    return
+  }
+  const session = await context.client.session.get({ sessionID: storedId }).catch(() => undefined)
+  return session?.location.directory === directory &&
+    session.metadata?.["makina.dashboard"] === true
+    ? session
+    : undefined
+}
+
+async function createDashboardSession(context: TuiContext, location: { directory: string }) {
+  try {
+    const model = selectedModelRef(context)
+    return await context.client.session.create({
+      title: "Makina",
+      location,
+      metadata: { "makina.dashboard": true },
+      ...(model ? { model } : {}),
+    })
+  } catch (cause) {
+    await context.ui.toast.show({
+      title: "Could not open Makina",
+      message: errorMessage(cause),
+      variant: "error",
+    })
+  }
+}
+
+async function showDashboardPanel(
+  context: TuiContext,
+  panelName: string,
+  sessionId: string,
+): Promise<void> {
   const activePanel = context.ui.panel.current()
-  if (activePanel?.name === panelName && activePanel.sessionID === session.id) return
+  if (activePanel?.name === panelName && activePanel.sessionID === sessionId) {
+    return
+  }
   if (!context.ui.panel.open(panelName, { presentation: "fullscreen" })) {
-    await context.ui.toast.show({ title: "Could not open Makina", message: "The session panel is unavailable in this view.", variant: "warning" })
+    await context.ui.toast.show({
+      title: "Could not open Makina",
+      message: "The session panel is unavailable in this view.",
+      variant: "warning",
+    })
   }
 }

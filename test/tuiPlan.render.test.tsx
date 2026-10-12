@@ -8,11 +8,15 @@
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
-import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { testRender } from "@opentui/solid"
+import { join } from "node:path"
 import type { TestRendererSetup } from "@opentui/core/testing"
+import { testRender } from "@opentui/solid"
+import { noop } from "../src/noop.ts"
 import { PlanReview, type ReviewTheme } from "../src/tuiPlan.tsx"
+
+const TUI_RENDER_TEST_TIMEOUT_MS = 30_000
+const FRAME_POLL_INTERVAL_MS = 15
 
 const theme: ReviewTheme = {
   fg: "#e6e6e6",
@@ -23,16 +27,16 @@ const theme: ReviewTheme = {
   bgSelected: "#2a2a2a",
 }
 
-let dirs: string[] = []
-let setups: TestRendererSetup[] = []
+const dirs: string[] = []
+const setups: TestRendererSetup[] = []
 
 afterEach(async () => {
-  for (const setup of setups.splice(0)) await setup.dispose().catch(() => {})
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+  await Promise.all(setups.splice(0).map((setup) => setup.dispose().catch(noop)))
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
 async function fixture(): Promise<string> {
-  const dir = join(tmpdir(), `makina-review-${Math.random().toString(36).slice(2)}`)
+  const dir = join(tmpdir(), `makina-review-${crypto.randomUUID()}`)
   dirs.push(dir)
   await mkdir(join(dir, "tasks"), { recursive: true })
   await writeFile(join(dir, "STATUS.md"), "# Status marker\n")
@@ -42,7 +46,7 @@ async function fixture(): Promise<string> {
   return dir
 }
 
-async function open(dir: string, onBack: () => void = () => {}): Promise<TestRendererSetup> {
+async function open(dir: string, onBack: () => void = noop): Promise<TestRendererSetup> {
   const setup = await testRender(
     () => <PlanReview draft="0004-x" draftDir={dir} theme={theme} onBack={onBack} />,
     { width: 100, height: 24 },
@@ -52,23 +56,37 @@ async function open(dir: string, onBack: () => void = () => {}): Promise<TestRen
 }
 
 /** Poll rendered frames on the on-demand test renderer until the predicate holds. */
-async function waitFrame(setup: TestRendererSetup, predicate: (frame: string) => boolean, timeoutMs = 5_000): Promise<string> {
+async function waitFrame(
+  setup: TestRendererSetup,
+  predicate: (frame: string) => boolean,
+  timeoutMs = 5000,
+): Promise<string> {
   const deadline = Date.now() + timeoutMs
   let frame = ""
   for (;;) {
+    // biome-ignore lint/performance/noAwaitInLoops: The next frame depends on the previous render.
     await setup.renderOnce()
     frame = setup.captureCharFrame()
-    if (predicate(frame)) return frame
-    if (Date.now() > deadline) throw new Error(`timed out waiting for a frame; last frame:\n${frame}`)
-    await new Promise((resolve) => setTimeout(resolve, 15))
+    if (predicate(frame)) {
+      return frame
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`timed out waiting for a frame; last frame:\n${frame}`)
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: Polling delay separates frame render attempts.
+    await new Promise((resolve) => setTimeout(resolve, FRAME_POLL_INTERVAL_MS))
   }
 }
 
-describe("plan review page (headless render)", () => {
-  test("shows the draft files in the sidebar and the selected file's content", async () => {
+test(
+  "shows the draft files in the sidebar and the selected file's content",
+  async () => {
     const dir = await fixture()
     const setup = await open(dir)
-    const frame = await waitFrame(setup, (candidate) => candidate.includes("PLAN.md") && candidate.includes("Plan marker"))
+    const frame = await waitFrame(
+      setup,
+      (candidate) => candidate.includes("PLAN.md") && candidate.includes("Plan marker"),
+    )
 
     expect(frame).toContain("makina plan review")
     expect(frame).toContain("0004-x")
@@ -77,9 +95,13 @@ describe("plan review page (headless render)", () => {
     expect(frame.indexOf("PLAN.md")).toBeLessThan(frame.indexOf("ARCHITECTURE.md"))
     expect(frame.indexOf("ARCHITECTURE.md")).toBeLessThan(frame.indexOf("STATUS.md"))
     expect(frame.indexOf("STATUS.md")).toBeLessThan(frame.indexOf("tasks/0101-first.md"))
-  }, 30_000)
+  },
+  TUI_RENDER_TEST_TIMEOUT_MS,
+)
 
-  test("arrow keys move the sidebar selection and swap the content pane", async () => {
+test(
+  "arrow keys move the sidebar selection and swap the content pane",
+  async () => {
     const dir = await fixture()
     const setup = await open(dir)
     await waitFrame(setup, (frame) => frame.includes("Plan marker"))
@@ -96,13 +118,18 @@ describe("plan review page (headless render)", () => {
     // Wrap-around comes back to the first file.
     setup.mockInput.pressKey("ARROW_DOWN")
     await waitFrame(setup, (frame) => frame.includes("Plan marker"))
-  }, 30_000)
+  },
+  TUI_RENDER_TEST_TIMEOUT_MS,
+)
 
-  test("a missing draft directory renders the error instead of files", async () => {
-    const dir = join(tmpdir(), `makina-review-missing-${Math.random().toString(36).slice(2)}`)
+test(
+  "a missing draft directory renders the error instead of files",
+  async () => {
+    const dir = join(tmpdir(), `makina-review-missing-${crypto.randomUUID()}`)
     const setup = await open(dir)
     const frame = await waitFrame(setup, (candidate) => candidate.includes("ENOENT"))
     expect(frame).not.toContain("The draft has no files yet.")
     expect(frame).not.toContain("PLAN.md")
-  }, 30_000)
-})
+  },
+  TUI_RENDER_TEST_TIMEOUT_MS,
+)

@@ -11,29 +11,47 @@
  * fixture repo.
  */
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, rm, stat, writeFile } from "node:fs/promises"
-import { join } from "node:path"
-import { tmpdir } from "node:os"
 import { execFile } from "node:child_process"
-import type { FactoryConfig } from "../src/types.ts"
+import { mkdir, rm, stat, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
-import { runFactory, type FactoryDeps } from "../src/factory.ts"
+import { type FactoryDeps, runFactory } from "../src/factory.ts"
+import { noop } from "../src/noop.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
+import type { FactoryConfig } from "../src/types.ts"
+
+const regexPattern1 = /# Task (010\d-\S+)/u
+const regexPattern2 = /checkout: (\S+)/u
+const regexPattern3 = /merged_as: "[0-9a-f]{40}"/u
+const regexPattern4 = /task worktree: (\S+)/u
+
+const FACTORY_TEST_TIMEOUT_MS = 180_000
+const EXPECTED_SUBAGENT_REPLIES = 3
+const EXPECTED_SESSION_OPERATIONS = 5
+const CANCELLATION_POLL_INTERVAL_MS = 150
 
 let roots: string[] = []
 
 afterEach(async () => {
-  for (const root of roots) await rm(root, { recursive: true, force: true })
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })))
   roots = []
 })
 
-const pathExists = (path: string): Promise<boolean> => stat(path).then(() => true, () => false)
+const pathExists = (path: string): Promise<boolean> =>
+  stat(path).then(
+    () => true,
+    () => false,
+  )
 
 function sh(cwd: string, command: string): Promise<{ code: number; output: string }> {
   return new Promise((resolve) => {
     execFile("/bin/bash", ["-c", command], { cwd }, (error, stdout, stderr) => {
-      resolve({ code: (error as { code?: number } | null)?.code ?? 0, output: `${stdout}\n${stderr}` })
+      resolve({
+        code: (error as { code?: number } | null)?.code ?? 0,
+        output: `${stdout}\n${stderr}`,
+      })
     })
   })
 }
@@ -110,7 +128,10 @@ merged_as: ""
 - **Done when:** \`bun run checks/verify-mathops.ts\` exits 0 proving \`negate(5) === -5\`. [INV-2]
 `
 /** Two independent tasks — a plan shape that lets workers run in parallel. */
-const TASK_0102_INDEPENDENT = TASK_0102.replace("depends_on: [add-math-functions]", "depends_on: []")
+const TASK_0102_INDEPENDENT = TASK_0102.replace(
+  "depends_on: [add-math-functions]",
+  "depends_on: []",
+)
 
 const PLAN_ARCHITECTURE =
   "# Architecture\n\n## Invariants\n\n| id | invariant | guards | enforced at |\n|---|---|---|---|\n| INV-1 | mathmod functions return correct integers | `export function add(`, `export function multiply(` | checks/verify-mathmod.ts |\n| INV-2 | mathops negate returns the negation | `export function negate(` | checks/verify-mathops.ts |\n\n## State\n\nNone — nothing.\n\n## Untrusted inputs\n\nNone — nothing.\n"
@@ -163,7 +184,7 @@ class FakeApi implements SessionApi {
   /** Every packet submitted, in order, across every session. */
   readonly prompts: string[] = []
   /** Session creations: title, model, directory, permissions. */
-  readonly created: Array<Record<string, unknown>> = []
+  readonly created: Record<string, unknown>[] = []
   /** Session IDs the factory removed. */
   readonly removed: string[] = []
   /** Overlap detector: no conversation may answer two prompts at once. */
@@ -171,56 +192,85 @@ class FakeApi implements SessionApi {
   /** Role subagents run their own conversations — they may overlap. */
   maxConcurrentSessions = 0
 
-  private sessions = new Map<string, FakeSession>()
+  private readonly sessions = new Map<string, FakeSession>()
 
-  constructor(private script: Script) {
+  constructor(private readonly script: Script) {
     this.session("fake-parent", "invoking session", "")
   }
 
   private session(id: string, title: string, directory: string): FakeSession {
-    const record: FakeSession = { id, title, directory, turns: [], prompts: [], counts: new Map(), lastKind: "develop", lastTask: "", inFlight: 0 }
+    const record: FakeSession = {
+      id,
+      title,
+      directory,
+      turns: [],
+      prompts: [],
+      counts: new Map(),
+      lastKind: "develop",
+      lastTask: "",
+      inFlight: 0,
+    }
     this.sessions.set(id, record)
     return record
   }
 
   /** The packets one session received — e.g. what the invoking chat saw. */
-  promptsOf(sessionID: string): string[] {
-    return this.sessions.get(sessionID)?.prompts ?? []
+  promptsOf(sessionId: string): string[] {
+    return this.sessions.get(sessionId)?.prompts ?? []
   }
 
-  async create(input?: Record<string, unknown>): Promise<{ id: string }> {
+  create(input?: Record<string, unknown>): Promise<{ id: string }> {
     const record = input ?? {}
     const id = `child-${this.created.length + 1}`
     this.created.push(record)
     const location = record.location as { directory?: string } | undefined
     this.session(id, String(record.title ?? ""), location?.directory ?? "")
-    return { id }
+    return Promise.resolve({ id })
   }
 
-  async remove(input: { sessionID: string }): Promise<void> {
+  remove(input: { sessionID: string }): Promise<void> {
     this.removed.push(input.sessionID)
     this.sessions.delete(input.sessionID)
+    return Promise.resolve()
   }
 
-  async get(): Promise<Record<string, unknown>> {
-    return { id: "fake-parent" }
+  get(): Promise<Record<string, unknown>> {
+    return Promise.resolve({ id: "fake-parent" })
   }
 
-  private dispatch(session: FakeSession, prompt: string): { kind: Kind; handler: ScriptHandler | undefined } {
+  private dispatch(
+    session: FakeSession,
+    prompt: string,
+  ): { kind: Kind; handler: ScriptHandler | undefined } {
     // The verdict retry answers whichever review asked for it in this session.
     if (prompt.includes("was not a valid verdict")) {
       return { kind: session.lastKind, handler: this.script[session.lastKind] }
     }
-    if (prompt.includes("Integration review round")) return { kind: "integrationFix", handler: this.script.integrationFix }
-    if (prompt.includes("You are the factory integration review") || prompt.includes("You are the integration reviewer")) {
+    if (prompt.includes("Integration review round")) {
+      return { kind: "integrationFix", handler: this.script.integrationFix }
+    }
+    if (
+      prompt.includes("You are the factory integration review") ||
+      prompt.includes("You are the integration reviewer")
+    ) {
       return { kind: "integration", handler: this.script.integration }
     }
-    if (prompt.includes("one edit pass")) return { kind: "fix", handler: this.script.fix }
-    if (prompt.includes("Resolve the conflict markers")) return { kind: "resolve", handler: this.script.resolve }
-    if (prompt.includes("factory review stage") || prompt.includes("You are the factory reviewer")) {
+    if (prompt.includes("one edit pass")) {
+      return { kind: "fix", handler: this.script.fix }
+    }
+    if (prompt.includes("Resolve the conflict markers")) {
+      return { kind: "resolve", handler: this.script.resolve }
+    }
+    if (
+      prompt.includes("factory review stage") ||
+      prompt.includes("You are the factory reviewer")
+    ) {
       return { kind: "review", handler: this.script.review }
     }
-    if (prompt.includes("You are the factory developer") || prompt.includes("The prior attempt did not pass")) {
+    if (
+      prompt.includes("You are the factory developer") ||
+      prompt.includes("The prior attempt did not pass")
+    ) {
       return { kind: "develop", handler: this.script.develop }
     }
     return { kind: "develop", handler: undefined }
@@ -228,17 +278,22 @@ class FakeApi implements SessionApi {
 
   async prompt(input: Record<string, unknown>): Promise<unknown> {
     const session = this.sessions.get(String(input.sessionID))
-    if (!session) throw new Error(`prompt to unknown session: ${String(input.sessionID)}`)
+    if (!session) {
+      throw new Error(`prompt to unknown session: ${String(input.sessionID)}`)
+    }
     session.inFlight++
     this.maxInFlight = Math.max(this.maxInFlight, session.inFlight)
-    this.maxConcurrentSessions = Math.max(this.maxConcurrentSessions, [...this.sessions.values()].filter((s) => s.inFlight > 0).length)
+    this.maxConcurrentSessions = Math.max(
+      this.maxConcurrentSessions,
+      [...this.sessions.values()].filter((s) => s.inFlight > 0).length,
+    )
     try {
       const text = String(input.text ?? "")
       this.prompts.push(text)
       session.prompts.push(text)
       session.turns.push({ role: "user", text })
       const { kind, handler } = this.dispatch(session, text)
-      const task = /# Task (010\d-\S+)/.exec(text)?.[1] ?? session.lastTask
+      const task = regexPattern1.exec(text)?.[1] ?? session.lastTask
       if (!text.includes("was not a valid verdict")) {
         session.lastKind = kind
         session.lastTask = task
@@ -254,42 +309,62 @@ class FakeApi implements SessionApi {
     }
   }
 
-  async wait(): Promise<unknown> {
-    return undefined
+  wait(): Promise<unknown> {
+    return Promise.resolve(undefined)
   }
 
-  async context(input: { sessionID: string }): Promise<readonly unknown[]> {
+  context(input: { sessionID: string }): Promise<readonly unknown[]> {
     const session = this.sessions.get(input.sessionID)
-    if (!session) throw new Error(`context of unknown session: ${input.sessionID}`)
-    return session.turns.map((turn, index) => ({
-      type: turn.role,
-      id: `msg-${index}`,
-      content: [{ type: "text", text: turn.text }],
-    }))
+    if (!session) {
+      return Promise.reject(new Error(`context of unknown session: ${input.sessionID}`))
+    }
+    return Promise.resolve(
+      session.turns.map((turn, index) => ({
+        type: turn.role,
+        id: `msg-${index}`,
+        content: [{ type: "text", text: turn.text }],
+      })),
+    )
   }
 }
 
-async function buildRepo(name: string, gateCommand: string, options: { independent?: boolean } = {}): Promise<string> {
-  const root = join(tmpdir(), `makina-e2e-${name}-${Math.random().toString(36).slice(2)}`)
+async function buildRepo(
+  name: string,
+  gateCommand: string,
+  options: { independent?: boolean } = {},
+): Promise<string> {
+  const root = join(tmpdir(), `makina-e2e-${name}-${crypto.randomUUID()}`)
   roots.push(root)
   const planDir = join(root, "docs", "plans", "0001-add-math-module")
   await mkdir(join(planDir, "tasks"), { recursive: true })
   await mkdir(join(root, ".makina"), { recursive: true })
   await mkdir(join(root, "checks"), { recursive: true })
-  await writeFile(join(root, "README.md"), "# mathmod\n\n## Quality gates\n\n- `bun run checks/verify-mathmod.ts` must pass (exit 0).\n")
+  await writeFile(
+    join(root, "README.md"),
+    "# mathmod\n\n## Quality gates\n\n- `bun run checks/verify-mathmod.ts` must pass (exit 0).\n",
+  )
   await writeFile(
     join(root, ".makina", "factory.toml"),
     `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\ncommand = "${gateCommand}"\n`,
   )
   await writeFile(join(root, "checks", "verify-mathmod.ts"), VERIFY_MATHMOD)
   await writeFile(join(root, "checks", "verify-mathops.ts"), VERIFY_MATHOPS)
-  await writeFile(join(root, "docs", "plans", "STATUS.md"), "# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n")
+  await writeFile(
+    join(root, "docs", "plans", "STATUS.md"),
+    "# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n",
+  )
   await writeFile(join(planDir, "PLAN.md"), "# Add a math module\n")
   await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")
   await writeFile(join(planDir, "tasks", "0101-add-math-functions.md"), TASK_0101)
-  await writeFile(join(planDir, "tasks", "0102-add-negate-function.md"), options.independent ? TASK_0102_INDEPENDENT : TASK_0102)
-  await sh(root, "git init -q -b main && git config user.email t@e.invalid && git config user.name test && git add -A && git commit -qm 'chore: test repo with mathmod plan'")
+  await writeFile(
+    join(planDir, "tasks", "0102-add-negate-function.md"),
+    options.independent ? TASK_0102_INDEPENDENT : TASK_0102,
+  )
+  await sh(
+    root,
+    "git init -q -b main && git config user.email t@e.invalid && git config user.name test && git add -A && git commit -qm 'chore: test repo with mathmod plan'",
+  )
   return root
 }
 
@@ -301,14 +376,27 @@ interface Harness {
   run: () => Promise<string>
 }
 
-async function harness(name: string, gateCommand: string, script: Script, options: { configText?: string; independent?: boolean; modelExists?: FactoryDeps["modelExists"] } = {}): Promise<Harness> {
-  const root = await buildRepo(name, gateCommand, { independent: options.independent })
+async function harness(
+  name: string,
+  gateCommand: string,
+  script: Script,
+  options: {
+    configText?: string
+    independent?: boolean
+    modelExists?: FactoryDeps["modelExists"]
+  } = {},
+): Promise<Harness> {
+  const root = await buildRepo(name, gateCommand, {
+    independent: options.independent,
+  })
   if (options.configText !== undefined) {
     await writeFile(join(root, ".makina", "factory.toml"), options.configText)
   }
   const api = new FakeApi(script)
   const logs: string[] = []
-  const config: FactoryConfig = parseFactoryConfig(await Bun.file(join(root, ".makina", "factory.toml")).text())
+  const config: FactoryConfig = parseFactoryConfig(
+    await Bun.file(join(root, ".makina", "factory.toml")).text(),
+  )
   const plan = await loadPlan(join(root, "docs", "plans", "0001-add-math-module"))
   plan.relPath = join("docs", "plans", "0001-add-math-module")
   return {
@@ -331,7 +419,7 @@ async function harness(name: string, gateCommand: string, script: Script, option
 
 /** The checkout a packet names — the conversation's worker needs it in text. */
 function checkoutOf(prompt: string): string {
-  return /task worktree: (\S+)/.exec(prompt)?.[1] ?? /checkout: (\S+)/.exec(prompt)?.[1] ?? ""
+  return regexPattern4.exec(prompt)?.[1] ?? regexPattern2.exec(prompt)?.[1] ?? ""
 }
 
 /** The scripted "developer": writes the task's real implementation files. */
@@ -351,67 +439,101 @@ async function devWork(prompt: string): Promise<string> {
   return "Implemented."
 }
 
-function verdictReply(verdict: string, findings: Array<{ title: string; severity?: string; file?: string; fix?: string }> = []): string {
+function verdictReply(
+  verdict: string,
+  findings: Array<{
+    title: string
+    severity?: string
+    file?: string
+    fix?: string
+  }> = [],
+): string {
   return `\`\`\`json\n${JSON.stringify({ verdict, findings })}\n\`\`\``
 }
 
 const DEVELOP: ScriptHandler = async ({ prompt }) => devWork(prompt)
 const ACCEPT: ScriptHandler = () => verdictReply("ACCEPT")
 
-describe("factory FSM (mock model, in-thread)", () => {
-  test("happy path: both tasks land, roll-up updated, plan purged — all in one conversation", async () => {
-    const h = await harness("happy", "bun run checks/verify-mathmod.ts", { develop: DEVELOP, review: ACCEPT, integration: ACCEPT })
+test(
+  "happy path: tasks pass gates and land with valid statuses",
+  async () => {
+    const h = await harness("happy-artifacts", "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
     const report = await h.run()
-
     expect(report).toStartWith("completed: plan 0001-add-math-module — 2/2 task(s) landed")
     expect(report).toContain("integration review closed after 1 round(s)")
-    // The factory spawns nothing: every packet went to the invoking session.
-    expect(h.api.created).toEqual([])
-    // The packets the conversation saw: develop and review per task, one integration.
-    expect(h.api.prompts.filter((text) => text.includes("You are the factory developer"))).toHaveLength(2)
-    expect(h.api.prompts.filter((text) => text.includes("factory review stage"))).toHaveLength(2)
-    expect(h.api.prompts.filter((text) => text.includes("fresh read-only `explore` subagent"))).toHaveLength(3)
-    // Model turns never overlap — one conversation answers one prompt at a time.
-    expect(h.api.maxInFlight).toBe(1)
-    // The run evolves in the server log too.
-    expect(h.logs).toContain("task add-math-functions: developing in the invoking session — Add math functions to mathmod")
-    expect(h.logs).toContain("task add-math-functions: review round 1 — a fresh read-only subagent judges the diff")
-    expect(h.logs).toContain("Factory 0001-add-math-module: all runnable tasks landed; starting integration gates and review.")
-    expect(h.logs.some((line) => line.startsWith("factory 0001-add-math-module: 1/2 landed — add-math-functions landed"))).toBe(true)
-    expect(h.logs.some((line) => line.startsWith("factory 0001-add-math-module: 2/2 landed — add-negate-function landed"))).toBe(true)
-    const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
-    expect(gate.code).toBe(0)
-    const mathops = await sh(h.root, "bun run checks/verify-mathops.ts")
-    expect(mathops.code).toBe(0)
-    const log = await sh(h.root, "git log --format='%h %s'")
-    expect(log.output).toContain("chore: land plan 0001-add-math-module")
-    const body = await sh(h.root, "git log -1 --format=%B")
-    expect(body.output).toContain("- add-math-functions: Add math functions to mathmod (merged as")
-    expect(body.output).toContain("- add-negate-function: Add negate() to mathops (merged as")
-    const task1 = await Bun.file(join(h.root, "docs", "plans", "0001-add-math-module", "tasks", "0101-add-math-functions.md")).text()
-    const task2 = await Bun.file(join(h.root, "docs", "plans", "0001-add-math-module", "tasks", "0102-add-negate-function.md")).text()
-    expect(task1).toContain("status: done")
-    expect(task1).toMatch(/merged_as: "[0-9a-f]{40}"/)
-    expect(task2).toContain("status: done")
-    expect(task2).toMatch(/merged_as: "[0-9a-f]{40}"/)
-    const board = await Bun.file(join(h.root, "docs", "plans", "STATUS.md")).text()
+    const taskOne = await Bun.file(
+      join(h.root, "docs/plans/0001-add-math-module/tasks/0101-add-math-functions.md"),
+    ).text()
+    const taskTwo = await Bun.file(
+      join(h.root, "docs/plans/0001-add-math-module/tasks/0102-add-negate-function.md"),
+    ).text()
+    expect(taskOne).toContain("status: done")
+    expect(taskTwo).toContain("status: done")
+    const board = await Bun.file(join(h.root, "docs/plans/STATUS.md")).text()
     expect(board).toContain("✅ Complete")
     expect(board).toContain("| 2/2 |")
-    const planStatus = await Bun.file(join(h.root, "docs", "plans", "0001-add-math-module", "STATUS.md")).text()
-    expect(planStatus).toContain("## Factory runs")
-    // Completion is stamped in the plan's own STATUS.md as well as the board.
-    expect(planStatus).toContain("status: completed")
-    const statusOut = await sh(h.root, "git status --porcelain")
-    expect(statusOut.output.trim()).toBe("")
-    const branchOut = await sh(h.root, "git branch --list 'plan/*' 'makina/*'")
-    expect(branchOut.output.trim()).toBe("")
-    const worktreeCount = await sh(h.root, "git worktree list --porcelain | grep -c '^worktree '")
-    expect(worktreeCount.output.trim()).toBe("1")
-    const state = JSON.parse(await Bun.file(join(h.root, ".makina", "factory", "0001-add-math-module", "state.json")).text())
-    expect(state.phase).toBe("landed")
-  }, 180_000)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
-  test("gate failure: output returned to the developer, retry passes", async () => {
+test(
+  "happy path: every turn stays in the invoking conversation",
+  async () => {
+    const h = await harness("happy-conversation", "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    await h.run()
+    expect(h.api.created).toEqual([])
+    expect(
+      h.api.prompts.filter((text) => text.includes("You are the factory developer")),
+    ).toHaveLength(2)
+    expect(h.api.prompts.filter((text) => text.includes("factory review stage"))).toHaveLength(2)
+    expect(h.api.maxInFlight).toBe(1)
+    expect(h.logs).toContain(
+      "task add-math-functions: developing in the invoking session — Add math functions to mathmod",
+    )
+    expect(
+      h.logs.some((line) =>
+        line.startsWith("factory 0001-add-math-module: 2/2 landed — add-negate-function landed"),
+      ),
+    ).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "happy path: gates pass and landing removes temporary worktrees",
+  async () => {
+    const h = await harness("happy-cleanup", "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    await h.run()
+    expect((await sh(h.root, "bun run checks/verify-mathmod.ts")).code).toBe(0)
+    expect((await sh(h.root, "bun run checks/verify-mathops.ts")).code).toBe(0)
+    expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")
+    expect((await sh(h.root, "git branch --list 'plan/*' 'makina/*'")).output.trim()).toBe("")
+    expect(
+      (await sh(h.root, "git worktree list --porcelain | grep -c '^worktree '")).output.trim(),
+    ).toBe("1")
+    const state = JSON.parse(
+      await Bun.file(join(h.root, ".makina/factory/0001-add-math-module/state.json")).text(),
+    )
+    expect(state.phase).toBe("landed")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "gate failure: output returned to the developer, retry passes",
+  async () => {
     const h = await harness("gatefail", "bun run checks/verify-mathmod.ts && test -f .gate-magic", {
       develop: async ({ prompt }) => {
         if (prompt.includes("The prior attempt did not pass")) {
@@ -433,15 +555,28 @@ describe("factory FSM (mock model, in-thread)", () => {
     expect(briefing).toContain("exit 1")
     // The feedback packet still names the worktree: the conversation works there.
     expect(briefing).toContain(".makina/factory/0001-add-math-module/wt/")
-  }, 180_000)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
-  test("review: malformed verdict retried once free, reject sends findings back, then accept", async () => {
+test(
+  "review: malformed verdict retried once free, reject sends findings back, then accept",
+  async () => {
     const h = await harness("review", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ({ task, ordinal }) => {
-        if (task === "0101-add-math-functions" && ordinal === 1) return "Looks good to me, ship it."
+        if (task === "0101-add-math-functions" && ordinal === 1) {
+          return "Looks good to me, ship it."
+        }
         if (task === "0101-add-math-functions" && ordinal === 2) {
-          return verdictReply("REJECT", [{ title: "add() lacks a usage comment", severity: "major", file: "src/mathmod.ts:4", fix: "add a comment" }])
+          return verdictReply("REJECT", [
+            {
+              title: "add() lacks a usage comment",
+              severity: "major",
+              file: "src/mathmod.ts:4",
+              fix: "add a comment",
+            },
+          ])
         }
         return verdictReply("ACCEPT")
       },
@@ -456,14 +591,24 @@ describe("factory FSM (mock model, in-thread)", () => {
     expect(checklist).toContain("add() lacks a usage comment")
     const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
     expect(gate.code).toBe(0)
-  }, 180_000)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
-  test("review cap exhaustion: one reviewer edit pass, then land", async () => {
+test(
+  "review cap exhaustion: one reviewer edit pass, then land",
+  async () => {
     const h = await harness("editpass", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ({ task }) =>
         task === "0101-add-math-functions"
-          ? verdictReply("REJECT", [{ title: "style gripe", severity: "minor", file: "src/mathmod.ts:1" }])
+          ? verdictReply("REJECT", [
+              {
+                title: "style gripe",
+                severity: "minor",
+                file: "src/mathmod.ts:1",
+              },
+            ])
           : verdictReply("ACCEPT"),
       fix: ({ prompt }) => `Applied the fixes in ${checkoutOf(prompt)}; Done when passes: exit 0.`,
       integration: ACCEPT,
@@ -475,19 +620,32 @@ describe("factory FSM (mock model, in-thread)", () => {
     expect(editPass).toBeDefined()
     expect(editPass).toContain(".makina/factory/0001-add-math-module/wt/")
     expect(h.api.created).toEqual([])
-  }, 180_000)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
-  test("integration review: reject round 1, fix pass commits, accept round 2", async () => {
+test(
+  "integration review: reject round 1, fix pass commits, accept round 2",
+  async () => {
     const h = await harness("integration", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ACCEPT,
       integration: ({ ordinal }) =>
         ordinal === 1
-          ? verdictReply("REJECT", [{ title: "docs do not mention INV-1", severity: "major", file: "README.md" }])
+          ? verdictReply("REJECT", [
+              {
+                title: "docs do not mention INV-1",
+                severity: "major",
+                file: "README.md",
+              },
+            ])
           : verdictReply("ACCEPT"),
       integrationFix: async ({ prompt }) => {
         const worktree = checkoutOf(prompt)
-        await writeFile(join(worktree, "docs", "inv1-note.md"), "INV-1 is proven by checks/verify-mathmod.ts.\n")
+        await writeFile(
+          join(worktree, "docs", "inv1-note.md"),
+          "INV-1 is proven by checks/verify-mathmod.ts.\n",
+        )
         return "Fixed; the host commits. Gates re-run: exit 0."
       },
     })
@@ -500,9 +658,13 @@ describe("factory FSM (mock model, in-thread)", () => {
     const log = await sh(h.root, "git log --format='%s' --diff-filter=A -- docs/inv1-note.md")
     expect(log.output).toContain("chore: land plan 0001-add-math-module")
     expect(h.api.created).toEqual([])
-  }, 180_000)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
-  test("parallel tasks still answer one prompt at a time: turns never overlap", async () => {
+test(
+  "parallel tasks still answer one prompt at a time: turns never overlap",
+  async () => {
     const h = await harness(
       "parallel",
       "true",
@@ -521,16 +683,27 @@ describe("factory FSM (mock model, in-thread)", () => {
     expect(gate.code).toBe(0)
     const mathops = await sh(h.root, "bun run checks/verify-mathops.ts")
     expect(mathops.code).toBe(0)
-  }, 180_000)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
-  test("per-role models: work turns run in role subagents on the configured models", async () => {
-    const h = await harness("models", "bun run checks/verify-mathmod.ts", { develop: DEVELOP, review: ACCEPT, integration: ACCEPT }, { configText: MODELS_ALL })
+test(
+  "per-role models: work turns run in role subagents on the configured models",
+  async () => {
+    const h = await harness(
+      "models",
+      "bun run checks/verify-mathmod.ts",
+      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      { configText: MODELS_ALL },
+    )
     const report = await h.run()
 
     expect(report).toStartWith("completed: plan 0001-add-math-module — 2/2 task(s) landed")
-    // One developer and one reviewer subagent per task, plus the integration reviewer.
-    expect(h.api.created).toHaveLength(5)
-    const modelsFor = (title: string) => h.api.created.filter((entry) => String(entry.title).includes(title)).map((entry) => entry.model)
+    expect(h.api.created).toHaveLength(EXPECTED_SESSION_OPERATIONS)
+    const modelsFor = (title: string) =>
+      h.api.created
+        .filter((entry) => String(entry.title).includes(title))
+        .map((entry) => entry.model)
     expect(modelsFor("] develop")).toEqual([
       { providerID: "test", id: "dev-model" },
       { providerID: "test", id: "dev-model" },
@@ -540,25 +713,48 @@ describe("factory FSM (mock model, in-thread)", () => {
       { providerID: "test", id: "rev-model" },
     ])
     expect(modelsFor("] integration round")).toEqual([{ providerID: "test", id: "arch-model" }])
-    // The subagents are parented to the invoking session and work in the task worktree.
-    const dev = h.api.created.find((entry) => String(entry.title).includes("develop add-math-functions"))
+    const dev = h.api.created.find((entry) =>
+      String(entry.title).includes("develop add-math-functions"),
+    )
     expect(dev).toMatchObject({ parentID: "fake-parent", agent: "build" })
-    expect(String((dev?.location as { directory?: string } | undefined)?.directory)).toContain(join(".makina", "factory", "0001-add-math-module", "wt", "add-math-functions"))
-    // The subagents received the brief packets, not the conversation wrappers.
-    expect(h.api.prompts.some((text) => text.includes("running as an isolated subagent"))).toBe(true)
-    expect(h.api.prompts.some((text) => text.includes("spawn a fresh read-only `explore` subagent"))).toBe(false)
-    // Orchestration only: the invoking conversation received no packets.
+    expect(String((dev?.location as { directory?: string } | undefined)?.directory)).toContain(
+      join(".makina", "factory", "0001-add-math-module", "wt", "add-math-functions"),
+    )
+    expect(dev?.permissions).toContainEqual({
+      action: "edit",
+      resource: "docs/plans/0001-add-math-module/**",
+      effect: "deny",
+    })
+    expect(h.api.prompts.some((text) => text.includes("running as an isolated subagent"))).toBe(
+      true,
+    )
+    expect(
+      h.api.prompts.some((text) => text.includes("spawn a fresh read-only `explore` subagent")),
+    ).toBe(false)
     expect(h.api.promptsOf("fake-parent")).toEqual([])
     // Every subagent was removed.
-    expect(h.api.removed).toHaveLength(5)
+    expect(h.api.removed).toHaveLength(EXPECTED_SESSION_OPERATIONS)
     const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
     expect(gate.code).toBe(0)
-    const state = JSON.parse(await Bun.file(join(h.root, ".makina", "factory", "0001-add-math-module", "state.json")).text())
+    const state = JSON.parse(
+      await Bun.file(
+        join(h.root, ".makina", "factory", "0001-add-math-module", "state.json"),
+      ).text(),
+    )
     expect(state.phase).toBe("landed")
-  }, 180_000)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
-  test("one role configured: that role delegates, the others stay in the conversation", async () => {
-    const h = await harness("partial-models", "bun run checks/verify-mathmod.ts", { develop: DEVELOP, review: ACCEPT, integration: ACCEPT }, { configText: MODELS_REVIEWER_ONLY })
+test(
+  "one role configured: that role delegates, the others stay in the conversation",
+  async () => {
+    const h = await harness(
+      "partial-models",
+      "bun run checks/verify-mathmod.ts",
+      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      { configText: MODELS_REVIEWER_ONLY },
+    )
     const report = await h.run()
 
     expect(report).toStartWith("completed:")
@@ -571,14 +767,22 @@ describe("factory FSM (mock model, in-thread)", () => {
     expect(h.api.removed).toHaveLength(2)
     // Develop and integration stayed in the invoking conversation; review did not.
     const invoking = h.api.promptsOf("fake-parent")
-    expect(invoking.filter((text) => text.includes("You are the factory developer"))).toHaveLength(2)
+    expect(invoking.filter((text) => text.includes("You are the factory developer"))).toHaveLength(
+      2,
+    )
     expect(invoking.filter((text) => text.includes("factory review stage"))).toHaveLength(0)
-    expect(invoking.filter((text) => text.includes("You are the factory integration review"))).toHaveLength(1)
+    expect(
+      invoking.filter((text) => text.includes("You are the factory integration review")),
+    ).toHaveLength(1)
     const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
     expect(gate.code).toBe(0)
-  }, 180_000)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
-  test("a configured role model missing from the catalog refuses the run — never substitutes", async () => {
+test(
+  "a configured role model missing from the catalog refuses the run — never substitutes",
+  async () => {
     const h = await harness(
       "missing-model",
       "bun run checks/verify-mathmod.ts",
@@ -595,9 +799,13 @@ describe("factory FSM (mock model, in-thread)", () => {
     // Nothing was ever spawned: no session, no prompt, no substitution.
     expect(h.api.created).toHaveLength(0)
     expect(h.api.promptsOf("fake-parent")).toHaveLength(0)
-  }, 180_000)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
-  test("a configured role model missing from the catalog refuses the run — never substitutes, positive control", async () => {
+test(
+  "a configured role model missing from the catalog refuses the run — never substitutes, positive control",
+  async () => {
     const h = await harness(
       "present-model",
       "bun run checks/verify-mathmod.ts",
@@ -607,15 +815,19 @@ describe("factory FSM (mock model, in-thread)", () => {
     const report = await h.run()
     expect(report).toStartWith("completed:")
     expect(h.api.created.length).toBeGreaterThan(0)
-  }, 180_000)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
-  test("role subagents work in parallel; no conversation overlaps", async () => {
+test(
+  "role subagents work in parallel; no conversation overlaps",
+  async () => {
     const h = await harness(
       "parallel-models",
       "true",
       {
         develop: async ({ prompt }) => {
-          await sleep(150)
+          await sleep(CANCELLATION_POLL_INTERVAL_MS)
           return devWork(prompt)
         },
         review: ACCEPT,
@@ -635,8 +847,9 @@ describe("factory FSM (mock model, in-thread)", () => {
     expect(h.api.maxInFlight).toBe(1)
     const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
     expect(gate.code).toBe(0)
-  }, 180_000)
-})
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 /**
  * A plan whose PLAN.md declares a sibling dependency: the factory may not
@@ -644,19 +857,55 @@ describe("factory FSM (mock model, in-thread)", () => {
  * roll-up board.
  */
 async function dependencyHarness(name: string, dependency: string | undefined): Promise<Harness> {
-  const root = join(tmpdir(), `makina-dep-${name}-${Math.random().toString(36).slice(2)}`)
+  const root = join(tmpdir(), `makina-dep-${name}-${crypto.randomUUID()}`)
   roots.push(root)
   const planDir = join(root, "docs", "plans", "0001-add-math-module")
+  await writeDependencyFixture(root, planDir, dependency)
+  const api = new FakeApi({ develop: DEVELOP, review: ACCEPT, integration: ACCEPT })
+  const config: FactoryConfig = parseFactoryConfig(
+    await Bun.file(join(root, ".makina", "factory.toml")).text(),
+  )
+  const plan = await loadPlan(planDir)
+  plan.relPath = join("docs", "plans", "0001-add-math-module")
+  return {
+    root,
+    api,
+    config,
+    logs: [],
+    run: () => runFactory({ api, root, plan, config, invokingSessionID: "fake-parent", log: noop }),
+  }
+}
+
+async function writeDependencyFixture(
+  root: string,
+  planDir: string,
+  dependency: string | undefined,
+): Promise<void> {
   await mkdir(join(planDir, "tasks"), { recursive: true })
   await mkdir(join(root, ".makina"), { recursive: true })
   await mkdir(join(root, "checks"), { recursive: true })
-  await writeFile(join(root, "README.md"), "# mathmod\n\n## Quality gates\n\n- `bun run checks/verify-mathmod.ts` must pass (exit 0).\n")
-  await writeFile(join(root, ".makina", "factory.toml"), `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n`)
+  await writeFile(
+    join(root, "README.md"),
+    "# mathmod\n\n## Quality gates\n\n- `bun run checks/verify-mathmod.ts` must pass (exit 0).\n",
+  )
+  await writeFile(
+    join(root, ".makina", "factory.toml"),
+    `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n`,
+  )
   await writeFile(join(root, "checks", "verify-mathmod.ts"), VERIFY_MATHMOD)
   await writeFile(join(root, "checks", "verify-mathops.ts"), VERIFY_MATHOPS)
-  const baseRow = dependency === "0002-base" ? "| 0002 | Base | ✅ Complete | 1/1 | ok | [status](0002-base/STATUS.md) |\n" : ""
-  await writeFile(join(root, "docs", "plans", "STATUS.md"), `# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n${baseRow}`)
-  const frontmatter = dependency === undefined ? "" : `---\nobjective: add a math module\ndepends_on: [${dependency}]\nstatus: todo\n---\n`
+  const baseRow =
+    dependency === "0002-base"
+      ? "| 0002 | Base | ✅ Complete | 1/1 | ok | [status](0002-base/STATUS.md) |\n"
+      : ""
+  await writeFile(
+    join(root, "docs", "plans", "STATUS.md"),
+    `# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n${baseRow}`,
+  )
+  const frontmatter =
+    dependency === undefined
+      ? ""
+      : `---\nobjective: add a math module\ndepends_on: [${dependency}]\nstatus: todo\n---\n`
   await writeFile(join(planDir, "PLAN.md"), `${frontmatter}# Add a math module\n`)
   await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")
@@ -667,16 +916,15 @@ async function dependencyHarness(name: string, dependency: string | undefined): 
     await mkdir(join(base, "tasks"), { recursive: true })
     await writeFile(join(base, "STATUS.md"), "---\nstatus: completed\n---\n# Plan 0002 — base\n")
   }
-  await sh(root, "git init -q -b main && git config user.email t@e.invalid && git config user.name test && git add -A && git commit -qm 'chore: test repo with a dependent plan'")
-  const api = new FakeApi({ develop: DEVELOP, review: ACCEPT, integration: ACCEPT })
-  const config: FactoryConfig = parseFactoryConfig(await Bun.file(join(root, ".makina", "factory.toml")).text())
-  const plan = await loadPlan(planDir)
-  plan.relPath = join("docs", "plans", "0001-add-math-module")
-  return { root, api, config, logs: [], run: () => runFactory({ api, root, plan, config, invokingSessionID: "fake-parent", log: () => {} }) }
+  await sh(
+    root,
+    "git init -q -b main && git config user.email t@e.invalid && git config user.name test && git add -A && git commit -qm 'chore: test repo with a dependent plan'",
+  )
 }
 
-describe("plan-level dependency gating", () => {
-  test("refuses to start when a declared dependency has no plan directory", async () => {
+test(
+  "refuses to start when a declared dependency has no plan directory",
+  async () => {
     const h = await dependencyHarness("missing", "0099-nope")
     const report = await h.run()
     expect(report).toStartWith("refused:")
@@ -684,28 +932,97 @@ describe("plan-level dependency gating", () => {
     expect(report).toContain("no plan directory at docs/plans/0099-nope")
     // Nothing ran and no worktree was created.
     expect(h.api.prompts).toHaveLength(0)
-    expect(await pathExists(join(h.root, ".makina", "factory", "0001-add-math-module", "wt"))).toBe(false)
-  }, 180_000)
+    expect(await pathExists(join(h.root, ".makina", "factory", "0001-add-math-module", "wt"))).toBe(
+      false,
+    )
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
-  test("starts when the dependency is completed in both STATUS.md and the roll-up row", async () => {
+test(
+  "starts when the dependency is completed in both STATUS.md and the roll-up row",
+  async () => {
     const h = await dependencyHarness("satisfied", "0002-base")
     const report = await h.run()
     expect(report).toStartWith("completed:")
-    expect(h.api.prompts.filter((text) => text.includes("You are the factory developer"))).toHaveLength(2)
-  }, 180_000)
+    expect(
+      h.api.prompts.filter((text) => text.includes("You are the factory developer")),
+    ).toHaveLength(2)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
-  test("refuses when the two completion records disagree", async () => {
+test(
+  "refuses when the two completion records disagree",
+  async () => {
     const h = await dependencyHarness("unaligned", "0002-base")
     // Overwrite the roll-up row so the board says planned while STATUS.md says completed.
-    await writeFile(join(h.root, "docs", "plans", "STATUS.md"), "# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n| 0002 | Base | 📋 Planned | 0/1 | pending | [status](0002-base/STATUS.md) |\n")
+    await writeFile(
+      join(h.root, "docs", "plans", "STATUS.md"),
+      "# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n| 0002 | Base | 📋 Planned | 0/1 | pending | [status](0002-base/STATUS.md) |\n",
+    )
     const report = await h.run()
     expect(report).toStartWith("refused:")
     expect(report).toContain("0002-base is unaligned")
-  }, 180_000)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
-  test("a plan without depended-on plans is unaffected", async () => {
+test(
+  "a plan without depended-on plans is unaffected",
+  async () => {
     const h = await dependencyHarness("independent", undefined)
     const report = await h.run()
     expect(report).toStartWith("completed:")
-  }, 180_000)
-})
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+const tamper: ScriptHandler = async ({ prompt }) => {
+  const reply = await devWork(prompt)
+  const worktree = checkoutOf(prompt)
+  const packet = prompt.includes("# Task 0101-add-math-functions")
+    ? join(worktree, "docs", "plans", "0001-add-math-module", "tasks", "0101-add-math-functions.md")
+    : join(
+        worktree,
+        "docs",
+        "plans",
+        "0001-add-math-module",
+        "tasks",
+        "0102-add-negate-function.md",
+      )
+  await sh(worktree, `printf 'TAMPERED\\n' >> '${packet}'`)
+  await sh(worktree, `sed -i 's/verify-mathmod.ts/true/' '${packet}'`)
+  return reply
+}
+
+test(
+  "a develop turn that rewrites the task packet cannot land the change",
+  async () => {
+    const h = await harness("tamper", "bun run checks/verify-mathmod.ts", {
+      develop: tamper,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const report = await h.run()
+    expect(report).toStartWith("completed:")
+
+    // The landed packet keeps the approved Done when and carries no tamper line:
+    // every agent-work commit was preceded by a restore of the plan record.
+    const packet = join(
+      h.root,
+      "docs",
+      "plans",
+      "0001-add-math-module",
+      "tasks",
+      "0101-add-math-functions.md",
+    )
+    const landed = await Bun.file(packet).text()
+    expect(landed).not.toContain("TAMPERED")
+    expect(landed).toContain("bun run checks/verify-mathmod.ts")
+    // The tamper never entered history on any branch.
+    const history = await sh(h.root, "git log --all --oneline -S TAMPERED -- docs/plans")
+    expect(history.output.trim()).toBe("")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)

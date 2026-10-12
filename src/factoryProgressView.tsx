@@ -1,6 +1,3 @@
-// biome-ignore-all lint/correctness/useQwikValidLexicalScope: This component uses Solid, not Qwik.
-// biome-ignore-all lint/suspicious/noUnknownAttribute: OpenTUI supplies custom JSX intrinsics and props.
-
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import type { RGBA } from "@opentui/core"
 import { createSignal, onCleanup, onMount, Show } from "solid-js"

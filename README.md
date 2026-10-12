@@ -178,6 +178,14 @@ and may not even be callable).
   read-only subagents that judge but never build — host-spawned on
   `[models]`.reviewer when configured, else `explore` subagents the
   conversation spawns.
+- **Plan-record integrity**: during a run no role subagent may edit the plan
+  record — `PLAN.md`, `ARCHITECTURE.md`, `STATUS.md`, or a task packet (the
+  edit denials). An in-thread turn can still reach those files through the
+  shell, so the host also restores the plan directory to its committed state
+  before every commit that follows an agent turn, and before landing refuses a
+  plan branch whose record changed beyond the host-written `status` and
+  `merged_as` fields — a half-done task cannot quietly delete the work it did
+  not finish.
 - **Gates and review**: the host runs the `[[gates]]`; a fresh reviewer each
   round runs the Done when verbatim and answers a verdict object the host
   reads directly (role subagent) or the invoking session relays (in-thread);
@@ -202,7 +210,10 @@ and may not even be callable).
 
 ```sh
 bun install
-bun test        # unit tests + mock-model end-to-end runs of the full FSM (no model calls)
+bun run test    # tests + mock-model runs; requires 80% aggregate line/function coverage
+bun run check   # Biome formatting and lint checks
+bun run lint    # Biome lint checks only
+bun run format  # Apply Biome formatting
 bunx tsc --noEmit
 ```
 

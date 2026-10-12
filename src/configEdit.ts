@@ -1,5 +1,6 @@
-import type { FactoryConfig } from "./types.ts"
 import { parseFactoryConfig } from "./config.ts"
+import { tomlTableHeaderPattern } from "./patterns.ts"
+import type { FactoryConfig } from "./types.ts"
 
 export class ConfigEditError extends Error {}
 
@@ -9,17 +10,32 @@ export interface ConfigValues {
   concurrency?: number
 }
 
-const SCALARS: Array<{ key: string; pick: (values: ConfigValues) => string | undefined }> = [
-  { key: "base_branch", pick: (values) => (values.base_branch !== undefined ? quote(values.base_branch) : undefined) },
-  { key: "land_strategy", pick: (values) => (values.land_strategy !== undefined ? quote(values.land_strategy) : undefined) },
-  { key: "concurrency", pick: (values) => (values.concurrency !== undefined ? String(values.concurrency) : undefined) },
+const SCALARS: Array<{
+  key: string
+  pick: (values: ConfigValues) => string | undefined
+}> = [
+  {
+    key: "base_branch",
+    pick: (values) => (values.base_branch === undefined ? undefined : quote(values.base_branch)),
+  },
+  {
+    key: "land_strategy",
+    pick: (values) =>
+      values.land_strategy === undefined ? undefined : quote(values.land_strategy),
+  },
+  {
+    key: "concurrency",
+    pick: (values) => (values.concurrency === undefined ? undefined : String(values.concurrency)),
+  },
 ]
 
-const quote = (value: string) => `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`
+const quote = (value: string) => `"${value.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"')}"`
 
 function tableBoundary(lines: string[]): number {
   for (let i = 0; i < lines.length; i++) {
-    if (/^\s*\[/.test(lines[i])) return i
+    if (tomlTableHeaderPattern.test(lines[i])) {
+      return i
+    }
   }
   return lines.length
 }
@@ -46,19 +62,26 @@ export function applyConfigValues(text: string, values: ConfigValues): string {
   let next = text
   for (const scalar of SCALARS) {
     const value = scalar.pick(values)
-    if (value !== undefined) next = setTopLevelKey(next, scalar.key, value)
+    if (value !== undefined) {
+      next = setTopLevelKey(next, scalar.key, value)
+    }
   }
   return next
 }
 
 /** Apply values and validate the result fail-closed; returns the new text. */
-export function editedConfig(text: string, values: ConfigValues): { text: string; config: FactoryConfig } {
+export function editedConfig(
+  text: string,
+  values: ConfigValues,
+): { text: string; config: FactoryConfig } {
   const next = applyConfigValues(text, values)
   let config: FactoryConfig
   try {
     config = parseFactoryConfig(next)
   } catch (error) {
-    throw new ConfigEditError(`refusing to write settings that fail validation: ${(error as Error).message}`)
+    throw new ConfigEditError(
+      `refusing to write settings that fail validation: ${(error as Error).message}`,
+    )
   }
   return { text: next, config }
 }

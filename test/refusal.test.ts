@@ -5,24 +5,31 @@
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, rm } from "node:fs/promises"
-import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { runFactory } from "../src/factory.ts"
+import { join } from "node:path"
 import { approvePlan, startPlanAuthor } from "../src/author.ts"
 import { parseFactoryConfig } from "../src/config.ts"
+import { runFactory } from "../src/factory.ts"
+import { noop } from "../src/noop.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
+
+const regexPattern1 = /missing|not found/u
 
 let dir = ""
 
 afterEach(async () => {
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) {
+    await rm(dir, { recursive: true, force: true })
+  }
   dir = ""
 })
 
 async function plainDir(): Promise<string> {
-  dir = join(tmpdir(), `makina-refusal-${Math.random().toString(36).slice(2)}`)
-  await mkdir(join(dir, "docs", "plans", "0001-x", "tasks"), { recursive: true })
+  dir = join(tmpdir(), `makina-refusal-${crypto.randomUUID()}`)
+  await mkdir(join(dir, "docs", "plans", "0001-x", "tasks"), {
+    recursive: true,
+  })
   return dir
 }
 
@@ -64,7 +71,7 @@ describe("non-repository refusals", () => {
       },
       config,
       invokingSessionID: "parent",
-      log: () => {},
+      log: noop,
     })
     expect(report).toStartWith(`refused: ${root} is not a git repository`)
     expect(report).toContain("git repositories only")
@@ -79,7 +86,7 @@ describe("non-repository refusals", () => {
         root,
         invokingSessionID: "parent",
         objective: "do a thing",
-        log: () => {},
+        log: noop,
       }),
     ).rejects.toThrow(`refused: ${root} is not a git repository`)
     expect(api.touched).toEqual([])
@@ -87,12 +94,14 @@ describe("non-repository refusals", () => {
 
   test("/makina-plan-approve refuses before touching drafts or the directory", async () => {
     const root = await plainDir()
-    await expect(approvePlan({ root, arg: "", log: () => {} })).rejects.toThrow(`refused: ${root} is not a git repository`)
+    await expect(approvePlan({ root, arg: "", log: noop })).rejects.toThrow(
+      `refused: ${root} is not a git repository`,
+    )
   })
 
   test("plan loading still works for reading, and a plan dir in a non-repo is inert for the factory", async () => {
     const root = await plainDir()
     // validatePlan-level loading is pure file access; it does not refuse.
-    await expect(loadPlan(join(root, "docs", "plans", "0001-x"))).rejects.toThrow(/missing|not found/)
+    await expect(loadPlan(join(root, "docs", "plans", "0001-x"))).rejects.toThrow(regexPattern1)
   })
 })

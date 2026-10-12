@@ -27,9 +27,11 @@ bunx tsc --noEmit
 
 `bun run check` runs Biome's formatter and linter. The project enables Biome's
 full lint-rule preset at error severity, including complexity rules, and
-explicitly rejects magic numbers. OpenTUI's custom JSX attributes and Bun's
-supported Node.js APIs have narrow, documented exceptions in the Biome config
-or at their use sites; do not add broad suppressions to make checks pass.
+explicitly rejects magic numbers. The runtime-target rules that prohibit Node.js
+and Bun built-ins are inapplicable to this Bun-hosted plugin and its Bun test
+suite; those two rules alone are scoped out in Biome configuration. Do not add
+inline suppressions or broaden these exceptions. Framework-specific Qwik rules
+are outside the project’s Solid/OpenTUI domain.
 
 `bun run test` runs the complete Bun test suite and requires at least 80%
 aggregate line and function coverage. Add meaningful assertions for new

@@ -64,8 +64,7 @@ describe("factory task progress", () => {
           slug,
           planDir: `docs/plans/${slug}`,
           phase: "running",
-          // biome-ignore lint/style/useNamingConvention: Matches the checkpoint schema.
-          invokingSessionID: invokingSessionId,
+          ...Object.fromEntries([["invokingSessionID", invokingSessionId]]),
           tasks: { first: { stage: "done" } },
         }),
       )

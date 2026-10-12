@@ -1,19 +1,26 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { assessPlanCompletion, planStatusError, readPlanStatusMarker, readRollupStatus, recordPlanRun, recordRollupRow } from "../src/status.ts"
+import { join } from "node:path"
 import { ensureGitignore } from "../src/checkpoint.ts"
+import {
+  assessPlanCompletion,
+  planStatusError,
+  readPlanStatusMarker,
+  recordPlanRun,
+  recordRollupRow,
+} from "../src/status.ts"
 
-let base = ""
+let bases: string[] = []
 
 afterEach(async () => {
-  if (base) await rm(base, { recursive: true, force: true })
-  base = ""
+  await Promise.all(bases.map((base) => rm(base, { recursive: true, force: true })))
+  bases = []
 })
 
 async function scratch(): Promise<string> {
-  base = join(tmpdir(), `makina-status-test-${Math.random().toString(36).slice(2)}`)
+  const base = join(tmpdir(), `makina-status-test-${crypto.randomUUID()}`)
+  bases.push(base)
   await mkdir(base, { recursive: true })
   return base
 }
@@ -30,7 +37,7 @@ describe("plan STATUS.md run records", () => {
     await recordPlanRun(planDir, "rerun completed")
     const text2 = await readFile(join(planDir, "STATUS.md"), "utf8")
     expect(text2).toContain("rerun completed")
-    expect(text2.match(/## Factory runs/g)).toHaveLength(1)
+    expect(text2.match(/## Factory runs/gu)).toHaveLength(1)
   })
 })
 
@@ -56,7 +63,10 @@ describe("roll-up board row update", () => {
     expect(await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")).toBe(false)
     const plansDir = join(root, "docs", "plans")
     await mkdir(plansDir, { recursive: true })
-    await writeFile(join(plansDir, "STATUS.md"), "# board\n\n| 0002 | other | 📋 Planned | 0/1 | x | y |\n")
+    await writeFile(
+      join(plansDir, "STATUS.md"),
+      "# board\n\n| 0002 | other | 📋 Planned | 0/1 | x | y |\n",
+    )
     // A board without a row for this plan gains one, so the two records align.
     expect(await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")).toBe(true)
     const text = await readFile(join(plansDir, "STATUS.md"), "utf8")
@@ -64,60 +74,61 @@ describe("roll-up board row update", () => {
   })
 })
 
-describe("plan-level completion and dependency gating", () => {
-  async function publishPlan(root: string, slug: string, statusText: string): Promise<void> {
-    const dir = join(root, "docs", "plans", slug)
-    await mkdir(join(dir, "tasks"), { recursive: true })
-    await writeFile(join(dir, "STATUS.md"), statusText)
-  }
+async function publishPlan(root: string, slug: string, statusText: string): Promise<void> {
+  const dir = join(root, "docs", "plans", slug)
+  await mkdir(join(dir, "tasks"), { recursive: true })
+  await writeFile(join(dir, "STATUS.md"), statusText)
+}
 
-  async function board(root: string, row: string): Promise<void> {
-    const plansDir = join(root, "docs", "plans")
-    await mkdir(plansDir, { recursive: true })
-    await writeFile(join(plansDir, "STATUS.md"), `# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n${row}\n`)
-  }
+async function board(root: string, row: string): Promise<void> {
+  const plansDir = join(root, "docs", "plans")
+  await mkdir(plansDir, { recursive: true })
+  await writeFile(
+    join(plansDir, "STATUS.md"),
+    `# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n${row}\n`,
+  )
+}
 
-  test("reads the plan's own STATUS.md marker from frontmatter and from a bullet", async () => {
-    const root = await scratch()
-    const dir = join(root, "docs", "plans", "0001-a")
-    await mkdir(dir, { recursive: true })
-    await writeFile(join(dir, "STATUS.md"), "---\nstatus: completed\n---\n# Plan 0001\n")
-    expect(await readPlanStatusMarker(dir)).toBe("completed")
-    await writeFile(join(dir, "STATUS.md"), "# Plan 0001\n- **Status:** In progress.\n")
-    expect(await readPlanStatusMarker(dir)).toBe("in_progress")
-  })
+test("reads the plan's own STATUS.md marker from frontmatter and from a bullet", async () => {
+  const root = await scratch()
+  const dir = join(root, "docs", "plans", "0001-a")
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, "STATUS.md"), "---\nstatus: completed\n---\n# Plan 0001\n")
+  expect(await readPlanStatusMarker(dir)).toBe("completed")
+  await writeFile(join(dir, "STATUS.md"), "# Plan 0001\n- **Status:** In progress.\n")
+  expect(await readPlanStatusMarker(dir)).toBe("in_progress")
+})
 
-  test("a plan is complete only when STATUS.md and the roll-up row agree", async () => {
-    const root = await scratch()
-    await publishPlan(root, "0001-a", "---\nstatus: completed\n---\n")
-    await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
-    const aligned = await assessPlanCompletion(root, "0001-a")
-    expect(aligned.completed).toBe(true)
-    expect(aligned.rollup).toBe("completed")
+test("a plan is complete only when STATUS.md and the roll-up row agree", async () => {
+  const root = await scratch()
+  await publishPlan(root, "0001-a", "---\nstatus: completed\n---\n")
+  await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
+  const aligned = await assessPlanCompletion(root, "0001-a")
+  expect(aligned.completed).toBe(true)
+  expect(aligned.rollup).toBe("completed")
 
-    // Unaligned: STATUS.md complete, board still planned.
-    await board(root, "| 0001 | A | 📋 Planned | 0/1 | pending | [status](0001-a/STATUS.md) |")
-    const unaligned = await assessPlanCompletion(root, "0001-a")
-    expect(unaligned.completed).toBe(false)
-    expect(unaligned.detail).toContain("unaligned")
-  })
+  // Unaligned: STATUS.md complete, board still planned.
+  await board(root, "| 0001 | A | 📋 Planned | 0/1 | pending | [status](0001-a/STATUS.md) |")
+  const unaligned = await assessPlanCompletion(root, "0001-a")
+  expect(unaligned.completed).toBe(false)
+  expect(unaligned.detail).toContain("unaligned")
+})
 
-  test("planStatusError refuses on a missing dependency and on an incomplete one", async () => {
-    const root = await scratch()
-    await publishPlan(root, "0001-a", "---\nstatus: completed\n---\n")
-    await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
+test("planStatusError refuses on a missing dependency and on an incomplete one", async () => {
+  const root = await scratch()
+  await publishPlan(root, "0001-a", "---\nstatus: completed\n---\n")
+  await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
 
-    const missing = await planStatusError(root, "0002-b", ["nope"])
-    expect(missing).toContain("depends on nope")
-    expect(missing).toContain("no plan directory at docs/plans/nope")
+  const missing = await planStatusError(root, "0002-b", ["nope"])
+  expect(missing).toContain("depends on nope")
+  expect(missing).toContain("no plan directory at docs/plans/nope")
 
-    await publishPlan(root, "0003-c", "---\nstatus: in_progress\n---\n")
-    const incomplete = await planStatusError(root, "0002-b", ["0003-c"])
-    expect(incomplete).toContain("cannot start yet")
+  await publishPlan(root, "0003-c", "---\nstatus: in_progress\n---\n")
+  const incomplete = await planStatusError(root, "0002-b", ["0003-c"])
+  expect(incomplete).toContain("cannot start yet")
 
-    // Positive control: every dependency completed in both records.
-    expect(await planStatusError(root, "0002-b", ["0001-a"])).toBeUndefined()
-  })
+  // Positive control: every dependency completed in both records.
+  expect(await planStatusError(root, "0002-b", ["0001-a"])).toBeUndefined()
 })
 
 describe("gitignore coverage", () => {
@@ -131,10 +142,12 @@ describe("gitignore coverage", () => {
   })
 
   test("respects existing coverage in several spellings", async () => {
-    for (const rule of ["/.makina", ".makina", "/.makina/factory/", ".makina/factory"]) {
-      const root = await scratch()
-      await writeFile(join(root, ".gitignore"), `${rule}\n`)
-      expect(await ensureGitignore(root)).toBe(false)
-    }
+    await Promise.all(
+      ["/.makina", ".makina", "/.makina/factory/", ".makina/factory"].map(async (rule) => {
+        const root = await scratch()
+        await writeFile(join(root, ".gitignore"), `${rule}\n`)
+        expect(await ensureGitignore(root)).toBe(false)
+      }),
+    )
   })
 })

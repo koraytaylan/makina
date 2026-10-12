@@ -4,15 +4,28 @@
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
-import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { collectDraftFiles, draftsBase, draftsDir, listDrafts, matchDraftName, planDocOrder, repoKey } from "../src/drafts.ts"
+import { join } from "node:path"
+import process from "node:process"
+import {
+  collectDraftFiles,
+  draftsBase,
+  draftsDir,
+  listDrafts,
+  matchDraftName,
+  planDocOrder,
+  repoKey,
+} from "../src/drafts.ts"
+
+const regexPattern1 = /^b-[0-9a-f]{8}$/u
 
 let base = ""
 
 afterEach(async () => {
   delete process.env.MAKINA_DRAFTS_DIR
-  if (base) await rm(base, { recursive: true, force: true })
+  if (base) {
+    await rm(base, { recursive: true, force: true })
+  }
   base = ""
 })
 
@@ -30,11 +43,11 @@ describe("draft staging layout", () => {
     // Stable per root, distinct across roots.
     expect(draftsDir("/home/me/Workspace/my repo")).toBe(dir)
     expect(draftsDir("/home/me/Workspace/other")).not.toBe(dir)
-    expect(repoKey("/a/b")).toMatch(/^b-[0-9a-f]{8}$/)
+    expect(repoKey("/a/b")).toMatch(regexPattern1)
   })
 
   test("listDrafts returns staged NNNN-slug names, sorted", async () => {
-    base = join(tmpdir(), `makina-drafts-list-${Math.random().toString(36).slice(2)}`)
+    base = join(tmpdir(), `makina-drafts-list-${crypto.randomUUID()}`)
     process.env.MAKINA_DRAFTS_DIR = base
     const root = "/repo/list-check"
     const staging = draftsDir(root)
@@ -73,12 +86,26 @@ describe("draft argument matching", () => {
 describe("review ordering", () => {
   test("planDocOrder puts plan documents first, then task packets, then the rest", () => {
     expect(
-      planDocOrder(["tasks/0102-b.md", "notes.md", "STATUS.md", "tasks/0101-a.md", "PLAN.md", "ARCHITECTURE.md"]),
-    ).toEqual(["PLAN.md", "ARCHITECTURE.md", "STATUS.md", "tasks/0101-a.md", "tasks/0102-b.md", "notes.md"])
+      planDocOrder([
+        "tasks/0102-b.md",
+        "notes.md",
+        "STATUS.md",
+        "tasks/0101-a.md",
+        "PLAN.md",
+        "ARCHITECTURE.md",
+      ]),
+    ).toEqual([
+      "PLAN.md",
+      "ARCHITECTURE.md",
+      "STATUS.md",
+      "tasks/0101-a.md",
+      "tasks/0102-b.md",
+      "notes.md",
+    ])
   })
 
   test("collectDraftFiles walks a draft directory into review-ordered relative paths", async () => {
-    base = join(tmpdir(), `makina-draft-files-${Math.random().toString(36).slice(2)}`)
+    base = join(tmpdir(), `makina-draft-files-${crypto.randomUUID()}`)
     const dir = join(base, "0004-x")
     await mkdir(join(dir, "tasks"), { recursive: true })
     await writeFile(join(dir, "STATUS.md"), "# status\n")

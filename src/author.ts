@@ -1,10 +1,16 @@
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { isGitRepo, gitOk, revParse } from "./git.ts"
-import { authorPacket } from "./prompts.ts"
 import { draftsDir, ensureDraftsDir, listDrafts, matchDraftName } from "./drafts.ts"
+import { gitOk, isGitRepo, revParse } from "./git.ts"
+import { planDirectoryPattern } from "./patterns.ts"
 import { validatePlan } from "./plan.ts"
+import { authorPacket } from "./prompts.ts"
 import type { SessionApi } from "./sessions.ts"
+
+const PLAN_NUMBER_WIDTH = 4
+const PLAN_NUMBER_PREFIX_LENGTH = 4
+const PLAN_NAME_SEPARATOR_LENGTH = 5
+const DECIMAL_RADIX = 10
 
 export interface AuthorDeps {
   api: SessionApi
@@ -20,7 +26,7 @@ export interface AuthorDeps {
 export async function existingPlans(root: string): Promise<string[]> {
   const plansDir = join(root, "docs", "plans")
   try {
-    return (await readdir(plansDir)).filter((entry) => /^\d{4}-/.test(entry)).sort()
+    return (await readdir(plansDir)).filter((entry) => planDirectoryPattern.test(entry)).sort()
   } catch {
     return []
   }
@@ -28,9 +34,11 @@ export async function existingPlans(root: string): Promise<string[]> {
 
 /** The next free four-digit plan number for a repository. */
 export function nextPlanNumber(plans: string[]): string {
-  const numbers = plans.map((name) => Number.parseInt(name.slice(0, 4), 10)).filter((n) => Number.isFinite(n))
+  const numbers = plans
+    .map((name) => Number.parseInt(name.slice(0, PLAN_NUMBER_PREFIX_LENGTH), DECIMAL_RADIX))
+    .filter((n) => Number.isFinite(n))
   const next = (numbers.length > 0 ? Math.max(...numbers) : 0) + 1
-  return String(next).padStart(4, "0")
+  return String(next).padStart(PLAN_NUMBER_WIDTH, "0")
 }
 
 /**
@@ -57,10 +65,19 @@ export async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
 
   await api.prompt({
     sessionID: invokingSessionID,
-    text: authorPacket({ root, objective, existingPlans: published, stagedDrafts: staged, nextNumber: number, draftsDir: staging }),
+    text: authorPacket({
+      root,
+      objective,
+      existingPlans: published,
+      stagedDrafts: staged,
+      nextNumber: number,
+      draftsDir: staging,
+    }),
     delivery: deps.delivery ?? "steer",
   })
-  log(`plan ${number}: authoring protocol handed to the invoking session — the draft will be staged in ${staging} outside the repository; nothing is written or committed until /makina-plan-approve`)
+  log(
+    `plan ${number}: authoring protocol handed to the invoking session — the draft will be staged in ${staging} outside the repository; nothing is written or committed until /makina-plan-approve`,
+  )
 }
 
 export interface ApproveDeps {
@@ -72,16 +89,22 @@ export interface ApproveDeps {
 
 /** Replace every occurrence of the old plan name in the plan's markdown files. */
 async function rewritePlanName(dir: string, from: string, to: string): Promise<void> {
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name)
-    if (entry.isDirectory()) {
-      await rewritePlanName(path, from, to)
-      continue
-    }
-    if (!entry.name.endsWith(".md")) continue
-    const text = await readFile(path, "utf8")
-    if (text.includes(from)) await writeFile(path, text.split(from).join(to))
-  }
+  await Promise.all(
+    (await readdir(dir, { withFileTypes: true })).map(async (entry) => {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        await rewritePlanName(path, from, to)
+        return
+      }
+      if (!entry.name.endsWith(".md")) {
+        return
+      }
+      const text = await readFile(path, "utf8")
+      if (text.includes(from)) {
+        await writeFile(path, text.split(from).join(to))
+      }
+    }),
+  )
 }
 
 /**
@@ -99,22 +122,11 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   }
   const staging = draftsDir(root)
   const drafts = await listDrafts(root)
-  if (drafts.length === 0) {
-    return `nothing to approve: no staged plan drafts for this repository (${staging}) — author one with /makina-plan <objective>`
+  const selection = selectDraft(drafts, arg, staging)
+  if (typeof selection !== "string") {
+    return selection.message
   }
-  let name: string
-  if (arg === "") {
-    if (drafts.length > 1) {
-      return `several drafts are staged — approve one by number or name:\n${drafts.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-plan-approve <N | name>`
-    }
-    name = drafts[0]
-  } else {
-    const match = matchDraftName(drafts, arg, staging)
-    if (!match) {
-      return `no staged draft matches '${arg}'. Staged drafts:\n${drafts.map((draft) => `- ${draft}`).join("\n")}`
-    }
-    name = match
-  }
+  const name = selection
 
   const draftPath = join(staging, name)
   const { plan, issues } = await validatePlan(draftPath)
@@ -122,17 +134,14 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
     return `refused: draft ${name} does not satisfy the authoring contract — nothing was written to the repository:\n${issues.map((issue) => `- ${issue}`).join("\n")}`
   }
 
-  const published = await existingPlans(root)
-  let publishAs = name
-  if (published.some((existing) => existing.slice(0, 4) === name.slice(0, 4))) {
-    publishAs = `${nextPlanNumber(published)}-${name.slice(5)}`
-    log(`draft ${name}'s number is taken by a published plan — publishing as ${publishAs}`)
-  }
+  const publishAs = await publicationName(root, name, log)
   const rel = join("docs", "plans", publishAs)
   const dest = join(root, rel)
   await mkdir(dirname(dest), { recursive: true })
   await cp(draftPath, dest, { recursive: true })
-  if (publishAs !== name) await rewritePlanName(dest, name, publishAs)
+  if (publishAs !== name) {
+    await rewritePlanName(dest, name, publishAs)
+  }
   await gitOk(root, ["add", "--", rel])
   await gitOk(root, ["commit", "-m", `chore: author plan ${publishAs}`, "--", rel])
   const oid = await revParse(root, "HEAD")
@@ -141,10 +150,52 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
 
   return [
     `approved: plan ${publishAs} published at ${rel} and committed as ${oid.slice(0, 10)}`,
-    ...(publishAs !== name ? [`(renumbered from draft ${name} — the number was taken by a published plan)`] : []),
+    ...(publishAs === name
+      ? []
+      : [`(renumbered from draft ${name} — the number was taken by a published plan)`]),
     "",
     ...plan.tasks.map((task) => `- ${task.id}: ${task.title}`),
     "",
     "Approval only publishes and commits the plan; implementation was not started.",
   ].join("\n")
+}
+
+function selectDraft(drafts: string[], arg: string, staging: string): string | { message: string } {
+  if (drafts.length === 0) {
+    return {
+      message: `nothing to approve: no staged plan drafts for this repository (${staging}) — author one with /makina-plan <objective>`,
+    }
+  }
+  if (arg === "") {
+    if (drafts.length > 1) {
+      return {
+        message: `several drafts are staged — approve one by number or name:\n${drafts.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-plan-approve <N | name>`,
+      }
+    }
+    return drafts[0]
+  }
+  const match = matchDraftName(drafts, arg, staging)
+  return (
+    match ?? {
+      message: `no staged draft matches '${arg}'. Staged drafts:\n${drafts.map((draft) => `- ${draft}`).join("\n")}`,
+    }
+  )
+}
+
+async function publicationName(
+  root: string,
+  name: string,
+  log: (message: string) => void,
+): Promise<string> {
+  const published = await existingPlans(root)
+  const numberIsTaken = published.some(
+    (existing) =>
+      existing.slice(0, PLAN_NUMBER_PREFIX_LENGTH) === name.slice(0, PLAN_NUMBER_PREFIX_LENGTH),
+  )
+  if (!numberIsTaken) {
+    return name
+  }
+  const publishAs = `${nextPlanNumber(published)}-${name.slice(PLAN_NAME_SEPARATOR_LENGTH)}`
+  log(`draft ${name}'s number is taken by a published plan — publishing as ${publishAs}`)
+  return publishAs
 }

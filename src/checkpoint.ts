@@ -1,8 +1,14 @@
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import process from "node:process"
+import { noop } from "./noop.ts"
+import { trailingNewlinesPattern } from "./patterns.ts"
 import type { Checkpoint, TaskCheckpoint } from "./types.ts"
 
-const LOCK_STALE_MS = 30 * 60 * 1000
+const LOCK_STALE_MINUTES = 30
+const MILLISECONDS_PER_MINUTE = 60_000
+const MILLISECONDS_PER_SECOND = 1000
+const LOCK_STALE_MS = LOCK_STALE_MINUTES * MILLISECONDS_PER_MINUTE
 
 export class LockHeldError extends Error {}
 
@@ -27,8 +33,11 @@ export async function requestStop(root: string, slug: string): Promise<void> {
   await writeFile(stopRequestPath(root, slug), `${Date.now()}\n`)
 }
 
-export async function stopRequested(root: string, slug: string): Promise<boolean> {
-  return stat(stopRequestPath(root, slug)).then(() => true, () => false)
+export function stopRequested(root: string, slug: string): Promise<boolean> {
+  return stat(stopRequestPath(root, slug)).then(
+    () => true,
+    () => false,
+  )
 }
 
 export async function clearStopRequest(root: string, slug: string): Promise<void> {
@@ -48,14 +57,23 @@ export async function ensureGitignore(root: string): Promise<boolean> {
   } catch {
     text = ""
   }
-  const covers = text
-    .split("\n")
-    .some((line) => {
-      const rule = line.trim()
-      return rule === "/.makina" || rule === ".makina" || rule === "/.makina/factory" || rule === ".makina/factory" || rule === "/.makina/factory/" || rule === ".makina/factory/"
-    })
-  if (covers) return false
-  const next = (text === "" ? "" : text.replace(/\n*$/, "\n")) + "\n# Makina factory state\n/.makina/factory/\n"
+  const covers = text.split("\n").some((line) => {
+    const rule = line.trim()
+    return (
+      rule === "/.makina" ||
+      rule === ".makina" ||
+      rule === "/.makina/factory" ||
+      rule === ".makina/factory" ||
+      rule === "/.makina/factory/" ||
+      rule === ".makina/factory/"
+    )
+  })
+  if (covers) {
+    return false
+  }
+  const next =
+    (text === "" ? "" : text.replace(trailingNewlinesPattern, "\n")) +
+    "\n# Makina factory state\n/.makina/factory/\n"
   await writeFile(path, next)
   return true
 }
@@ -74,11 +92,15 @@ export async function saveCheckpoint(root: string, checkpoint: Checkpoint): Prom
   const dir = slugDir(root, checkpoint.slug)
   await mkdir(dir, { recursive: true })
   checkpoint.updatedAt = Date.now()
-  await writeFile(join(dir, "state.json"), JSON.stringify(checkpoint, null, 2) + "\n")
+  await writeFile(join(dir, "state.json"), `${JSON.stringify(checkpoint, null, 2)}\n`)
 }
 
-export function taskState(checkpoint: Checkpoint, taskID: string): TaskCheckpoint {
-  return (checkpoint.tasks[taskID] ??= {
+export function taskState(checkpoint: Checkpoint, taskId: string): TaskCheckpoint {
+  const existing = checkpoint.tasks[taskId]
+  if (existing) {
+    return existing
+  }
+  const state: TaskCheckpoint = {
     stage: "registered",
     transientRetries: 0,
     gateAttempts: 0,
@@ -86,7 +108,9 @@ export function taskState(checkpoint: Checkpoint, taskID: string): TaskCheckpoin
     mergeAttempts: 0,
     worktree: "",
     branch: "",
-  })
+  }
+  checkpoint.tasks[taskId] = state
+  return state
 }
 
 /** Acquire the run lock, refusing when a live run already holds it. */
@@ -99,17 +123,21 @@ export async function acquireLock(root: string, slug: string): Promise<() => Pro
     const age = Date.now() - info.mtimeMs
     if (age < LOCK_STALE_MS) {
       throw new LockHeldError(
-        `a makina run appears active for plan '${slug}' (lock age ${Math.round(age / 1000)}s); if it crashed, remove ${lockPath}`,
+        `a makina run appears active for plan '${slug}' (lock age ${Math.round(age / MILLISECONDS_PER_SECOND)}s); if it crashed, remove ${lockPath}`,
       )
     }
   } catch (error) {
-    if (error instanceof LockHeldError) throw error
+    if (error instanceof LockHeldError) {
+      throw error
+    }
   }
-  await writeFile(lockPath, JSON.stringify({ pid: process.pid, at: Date.now() }) + "\n")
+  await writeFile(lockPath, `${JSON.stringify({ pid: process.pid, at: Date.now() })}\n`)
   let released = false
   return async () => {
-    if (released) return
+    if (released) {
+      return
+    }
     released = true
-    await rm(lockPath, { force: true }).catch(() => {})
+    await rm(lockPath, { force: true }).catch(noop)
   }
 }

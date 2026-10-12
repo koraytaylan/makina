@@ -2,12 +2,7 @@
 
 export type TaskKind = "task" | "chore"
 
-export type TaskStatus =
-  | "todo"
-  | "in_progress"
-  | "in_review"
-  | "done"
-  | "failed"
+export type TaskStatus = "todo" | "in_progress" | "in_review" | "done" | "failed"
 
 export interface Task {
   /** Filename stem, e.g. `0101-add-add-function`. */

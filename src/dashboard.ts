@@ -1,8 +1,15 @@
-import { readFile, readdir, stat } from "node:fs/promises"
+import { readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { parse as parseYaml } from "yaml"
-import { collectDraftFiles, draftsDir } from "./drafts.ts"
 import { loadCheckpoint, slugDir } from "./checkpoint.ts"
+import { collectDraftFiles, draftsDir } from "./drafts.ts"
+import {
+  frontmatterHeaderPattern,
+  markdownExtensionPattern,
+  planDirectoryPattern,
+  planTitlePattern,
+  trailingPeriodPattern,
+} from "./patterns.ts"
 import { normalizeTaskStatus } from "./plan.ts"
 import type { Checkpoint, TaskStatus } from "./types.ts"
 
@@ -29,10 +36,19 @@ export interface DashboardPlan {
   files: DashboardFile[]
   staged: boolean
   checkpoint?: Checkpoint
-  execution: "running" | "stop requested" | "stopped" | "failed" | "complete" | "not started" | "interrupted"
+  execution:
+    | "running"
+    | "stop requested"
+    | "stopped"
+    | "failed"
+    | "complete"
+    | "not started"
+    | "interrupted"
 }
 
-const STOP_STALE_MS = 30 * 60 * 1000
+const STOP_STALE_MINUTES = 30
+const MILLISECONDS_PER_MINUTE = 60_000
+const STOP_STALE_MS = STOP_STALE_MINUTES * MILLISECONDS_PER_MINUTE
 
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
@@ -42,9 +58,13 @@ function taskStatus(value: unknown): TaskStatus | "unknown" {
   return normalizeTaskStatus(value) ?? "unknown"
 }
 
-async function readTask(path: string, file: string, checkpoint?: Checkpoint): Promise<DashboardTask> {
+async function readTask(
+  path: string,
+  file: string,
+  checkpoint?: Checkpoint,
+): Promise<DashboardTask> {
   const text = await readFile(path, "utf8").catch(() => "")
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
+  const match = frontmatterHeaderPattern.exec(text)
   let frontmatter: Record<string, unknown> = {}
   if (match) {
     try {
@@ -53,7 +73,8 @@ async function readTask(path: string, file: string, checkpoint?: Checkpoint): Pr
       // Keep malformed/historical packets visible in the dashboard.
     }
   }
-  const id = typeof frontmatter.id === "string" ? frontmatter.id : file.replace(/\.md$/, "")
+  const id =
+    typeof frontmatter.id === "string" ? frontmatter.id : file.replace(markdownExtensionPattern, "")
   const runStage = checkpoint?.tasks[id]?.stage
   return {
     id,
@@ -63,47 +84,44 @@ async function readTask(path: string, file: string, checkpoint?: Checkpoint): Pr
   }
 }
 
-async function lockIsLive(root: string, slug: string, checkpoint: Checkpoint | undefined, sessionIsRunning?: (sessionID: string) => boolean): Promise<boolean> {
+async function lockIsLive(
+  root: string,
+  slug: string,
+  checkpoint: Checkpoint | undefined,
+  sessionIsRunning?: (sessionId: string) => boolean,
+): Promise<boolean> {
   const path = join(slugDir(root, slug), "run.lock")
   try {
     const info = await stat(path)
-    if (checkpoint?.invokingSessionID && sessionIsRunning?.(checkpoint.invokingSessionID)) return true
+    if (checkpoint?.invokingSessionID && sessionIsRunning?.(checkpoint.invokingSessionID)) {
+      return true
+    }
     return Date.now() - info.mtimeMs < STOP_STALE_MS
   } catch {
     return false
   }
 }
 
-async function readPlan(root: string, slug: string, staged: boolean, sessionIsRunning?: (sessionID: string) => boolean): Promise<DashboardPlan> {
+async function readPlan(
+  root: string,
+  slug: string,
+  staged: boolean,
+  sessionIsRunning?: (sessionId: string) => boolean,
+): Promise<DashboardPlan> {
   const dir = join(staged ? draftsDir(root) : join(root, "docs", "plans"), slug)
   const statusText = await readFile(join(dir, "STATUS.md"), "utf8").catch(() => "")
   const scope = await readFile(join(dir, "PLAN.md"), "utf8").catch(() => "")
-  const heading = statusText.match(/^# Plan \d{4} — (.*?)(?: — [^\n]*)?$/m)
-  const field = (name: string): string => {
-    const match = statusText.match(new RegExp(`^- \\*\\*${name}:\\*\\*\\s*(.+)$`, "m"))
-    return match?.[1]?.trim().replace(/\.$/, "") ?? "—"
-  }
+  const heading = statusText.match(planTitlePattern)
   const checkpoint = staged ? undefined : await loadCheckpoint(root, slug)
-  const tasksDir = join(dir, "tasks")
-  const taskFiles = await readdir(tasksDir).catch(() => [] as string[])
-  const tasks = await Promise.all(
-    taskFiles.filter((file) => file.endsWith(".md")).sort().map((file) => readTask(join(tasksDir, file), file, checkpoint)),
-  )
-  const files = await Promise.all(
-    (await collectDraftFiles(dir).catch(() => []))
-      .filter((file) => file.toLowerCase().endsWith(".md"))
-      .map(async (file) => ({ path: file, content: await readFile(join(dir, file), "utf8").catch(() => "") })),
-  )
-  const live = !staged && await lockIsLive(root, slug, checkpoint, sessionIsRunning)
-  const stopPending = !staged && await stat(join(slugDir(root, slug), "stop.requested")).then(() => true, () => false)
-  let execution: DashboardPlan["execution"] = staged ? "not started" : checkpoint?.phase === "landed" ? "complete" : checkpoint?.phase === "failed" ? "failed" : checkpoint?.phase === "stopped" ? "stopped" : checkpoint ? "interrupted" : "not started"
-  if (live) execution = stopPending ? "stop requested" : "running"
+  const [tasks, files] = await Promise.all([readPlanTasks(dir, checkpoint), readPlanFiles(dir)])
+  const live = !staged && (await lockIsLive(root, slug, checkpoint, sessionIsRunning))
+  const execution = await planExecutionState({ root, slug, staged, checkpoint, live })
   return {
     slug,
     title: heading?.[1]?.trim() || slug,
-    status: staged ? "Draft — staged" : field("Status"),
-    progress: field("Progress"),
-    outcome: field("Outcome"),
+    status: staged ? "Draft — staged" : statusField(statusText, "Status"),
+    progress: statusField(statusText, "Progress"),
+    outcome: statusField(statusText, "Outcome"),
     scope,
     tasks,
     files,
@@ -113,21 +131,92 @@ async function readPlan(root: string, slug: string, staged: boolean, sessionIsRu
   }
 }
 
+async function planExecutionState(options: {
+  root: string
+  slug: string
+  staged: boolean
+  checkpoint: Checkpoint | undefined
+  live: boolean
+}): Promise<DashboardPlan["execution"]> {
+  const { root, slug, staged, checkpoint, live } = options
+  if (staged) {
+    return "not started"
+  }
+  if (live) {
+    return (await stopPending(root, slug)) ? "stop requested" : "running"
+  }
+  if (checkpoint?.phase === "landed") {
+    return "complete"
+  }
+  if (checkpoint?.phase === "failed") {
+    return "failed"
+  }
+  if (checkpoint?.phase === "stopped") {
+    return "stopped"
+  }
+  return checkpoint ? "interrupted" : "not started"
+}
+
+function stopPending(root: string, slug: string): Promise<boolean> {
+  return stat(join(slugDir(root, slug), "stop.requested")).then(
+    () => true,
+    () => false,
+  )
+}
+
+function statusField(statusText: string, name: string): string {
+  const match = statusText.match(new RegExp(`^- \\*\\*${name}:\\*\\*\\s*(.+)$`, "mu"))
+  return match?.[1]?.trim().replace(trailingPeriodPattern, "") ?? "—"
+}
+
+async function readPlanTasks(
+  dir: string,
+  checkpoint: Checkpoint | undefined,
+): Promise<DashboardTask[]> {
+  const tasksDir = join(dir, "tasks")
+  const taskFiles = await readdir(tasksDir).catch(() => [] as string[])
+  return Promise.all(
+    taskFiles
+      .filter((file) => file.endsWith(".md"))
+      .sort((left, right) => left.localeCompare(right))
+      .map((file) => readTask(join(tasksDir, file), file, checkpoint)),
+  )
+}
+
+async function readPlanFiles(dir: string): Promise<DashboardFile[]> {
+  const paths = (await collectDraftFiles(dir).catch(() => [])).filter((file) =>
+    file.toLowerCase().endsWith(".md"),
+  )
+  return Promise.all(
+    paths.map(async (path) => ({
+      path,
+      content: await readFile(join(dir, path), "utf8").catch(() => ""),
+    })),
+  )
+}
+
 /** Load published plans and staged proposals without requiring every historical plan to validate. */
 export async function loadDashboardPlans(
   root: string,
-  sessionIsRunning?: (sessionID: string) => boolean,
+  sessionIsRunning?: (sessionId: string) => boolean,
 ): Promise<DashboardPlan[]> {
   const plansRoot = join(root, "docs", "plans")
   const published = await readdir(plansRoot, { withFileTypes: true })
-    .then((entries) => entries.filter((entry) => entry.isDirectory() && /^\d{4}-/.test(entry.name)).map((entry) => entry.name))
+    .then((entries) =>
+      entries
+        .filter((entry) => entry.isDirectory() && planDirectoryPattern.test(entry.name))
+        .map((entry) => entry.name),
+    )
     .catch(() => [] as string[])
   const staged = await readdir(draftsDir(root))
-    .then((entries) => entries.filter((entry) => /^\d{4}-/.test(entry)))
+    .then((entries) => entries.filter((entry) => planDirectoryPattern.test(entry)))
     .catch(() => [] as string[])
   const plans = await Promise.all([
     ...published.map((slug) => readPlan(root, slug, false, sessionIsRunning)),
     ...staged.map((slug) => readPlan(root, slug, true, sessionIsRunning)),
   ])
-  return plans.sort((left, right) => right.slug.localeCompare(left.slug) || Number(left.staged) - Number(right.staged))
+  return plans.sort(
+    (left, right) =>
+      right.slug.localeCompare(left.slug) || Number(left.staged) - Number(right.staged),
+  )
 }

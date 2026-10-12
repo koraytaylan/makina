@@ -1,5 +1,5 @@
-import { dirname, join, relative } from "node:path"
 import { access } from "node:fs/promises"
+import { dirname, join, relative } from "node:path"
 import type { Finding, Plan, Task } from "./types.ts"
 
 export interface InstructionFiles {
@@ -9,34 +9,55 @@ export interface InstructionFiles {
   readmes: string[]
 }
 
-const exists = (path: string) => access(path).then(() => true, () => false)
+const exists = (path: string) =>
+  access(path).then(
+    () => true,
+    () => false,
+  )
 
 /**
  * Collect the instruction files on the ancestor path of the given repository
  * files, per the factory contract: AGENTS.md / CONTRIBUTING.md are read by the
  * workers; README.md files are named only.
  */
-export async function collectInstructionFiles(root: string, paths: string[]): Promise<InstructionFiles> {
+export async function collectInstructionFiles(
+  root: string,
+  paths: string[],
+): Promise<InstructionFiles> {
   const agreements = new Set<string>()
   const readmes = new Set<string>()
   const dirs = new Set<string>([root])
   for (const path of paths) {
     let dir = join(root, dirname(path))
-    while (true) {
+    while (dir !== root) {
       dirs.add(dir)
-      if (dir === root) break
       const parent = dirname(dir)
-      if (parent === dir) break
+      if (parent === dir) {
+        break
+      }
       dir = parent
     }
+    dirs.add(dir)
   }
-  for (const dir of dirs) {
-    for (const name of ["AGENTS.md", "CONTRIBUTING.md"]) {
-      const path = join(dir, name)
-      if (await exists(path)) agreements.add(path)
+  const candidates = [...dirs].flatMap((dir) => [
+    ...["AGENTS.md", "CONTRIBUTING.md"].map((name) => ({
+      path: join(dir, name),
+      kind: "agreement" as const,
+    })),
+    ...(dir === root ? [] : [{ path: join(dir, "README.md"), kind: "readme" as const }]),
+  ])
+  const found = await Promise.all(
+    candidates.map(async (candidate) => ({ ...candidate, exists: await exists(candidate.path) })),
+  )
+  for (const file of found) {
+    if (!file.exists) {
+      continue
     }
-    const readme = join(dir, "README.md")
-    if (dir !== root && (await exists(readme))) readmes.add(readme)
+    if (file.kind === "agreement") {
+      agreements.add(file.path)
+    } else {
+      readmes.add(file.path)
+    }
   }
   return { agreements: [...agreements].sort(), readmes: [...readmes].sort() }
 }
@@ -45,11 +66,15 @@ export function instructionBlock(files: InstructionFiles, root: string): string 
   const show = (path: string) => relative(root, path) || path
   const lines: string[] = []
   if (files.agreements.length > 0) {
-    lines.push(`Read and obey these instruction files (absolute paths):`)
-    for (const path of files.agreements) lines.push(`- ${path}`)
+    lines.push("Read and obey these instruction files (absolute paths):")
+    for (const path of files.agreements) {
+      lines.push(`- ${path}`)
+    }
   }
   if (files.readmes.length > 0) {
-    lines.push(`These README.md files exist on the path (named for reference, do not read unless needed): ${files.readmes.map(show).join(", ")}`)
+    lines.push(
+      `These README.md files exist on the path (named for reference, do not read unless needed): ${files.readmes.map(show).join(", ")}`,
+    )
   }
   return lines.join("\n")
 }
@@ -165,12 +190,17 @@ Resolve the conflict markers by editing those files under the task worktree to t
 // Plan authoring (in-thread: the protocol lives here, not in an agent file).
 
 /** The per-pass critic mandate the authoring agent relays to an explore subagent. */
-export function criticMandate(pass: "outline" | "architecture" | "packets" | "closure", material: string): string {
+export function criticMandate(
+  pass: "outline" | "architecture" | "packets" | "closure",
+  material: string,
+): string {
   const shared = `You are a read-only plan critic for a Makina plan authoring pass. You judge, you never write. You may read anything and run searches. Reply with numbered findings (rule broken + what would satisfy it), in severity order — or exactly "FINDINGS: none". Findings must be actionable defects, not taste.`
   const mandates = {
-    outline: `Pass under review: the outline. Does the cut answer the objective? Is every task one independently failing proof (two observations that can fail without each other are two tasks)? Is fan-out split into parallel tasks, and depends_on used only where the later task cannot compile or prove itself without the earlier? Do two non-chore tasks claim the same file? Is anything needed missing, or anything unneeded present?`,
+    outline:
+      "Pass under review: the outline. Does the cut answer the objective? Is every task one independently failing proof (two observations that can fail without each other are two tasks)? Is fan-out split into parallel tasks, and depends_on used only where the later task cannot compile or prove itself without the earlier? Do two non-chore tasks claim the same file? Is anything needed missing, or anything unneeded present?",
     architecture: `Pass under review: the architecture declarations. All three present (## Invariants, ## State, ## Untrusted inputs), each a table or a stated 'None — <reason>'? Every guards pattern searched against the whole repository, and every consumer site owned by a task? Every INV id cited by the task whose Done when proves it? State scopes, teardown, and late/concurrent updates answered? Every untrusted input's resource bounded per call, per request, and per process — a bound a loop of calls cannot defeat?`,
-    packets: `Pass under review: the task packets. Each task a closed intern packet a junior engineer finishes from the document alone in 15-30 minutes, with every file, function, type, and command named? More than six numbered steps is too coarse. touches exhaustive, including companion files a new module needs? Each Done when falsifiable, in-repo (a file, test, or command), exactly one, citing its INV ids?`,
+    packets:
+      "Pass under review: the task packets. Each task a closed intern packet a junior engineer finishes from the document alone in 15-30 minutes, with every file, function, type, and command named? More than six numbered steps is too coarse. touches exhaustive, including companion files a new module needs? Each Done when falsifiable, in-repo (a file, test, or command), exactly one, citing its INV ids?",
     closure: `Pass under review: closure, across tasks. Collision guards naming every existing source; two collections from one input unable to disagree; fail-closed invariants proven at every construction site; written data surviving the next lifecycle boundary; 'absent' distinguishing not-applicable from unavailable; new data in a shared structure inheriting every reader; stricter shared parsers proven compatible with existing inputs; untrusted-input tasks carrying adversarial proofs; every documented claim proven by a named test or command.`,
   }
   return `${shared}\n\n${mandates[pass]}\n\n${material}`
@@ -190,7 +220,10 @@ export interface AuthorPacketInput {
 
 export function authorPacket(input: AuthorPacketInput): string {
   const existing = input.existingPlans.length > 0 ? input.existingPlans.join(", ") : "none yet"
-  const staged = input.stagedDrafts.length > 0 ? ` Drafts already staged for approval: ${input.stagedDrafts.join(", ")}.` : ""
+  const staged =
+    input.stagedDrafts.length > 0
+      ? ` Drafts already staged for approval: ${input.stagedDrafts.join(", ")}.`
+      : ""
   const draftDir = join(input.draftsDir, `${input.nextNumber}-<ascii-slug>`)
   return `You are authoring a Makina-style plan for the makina factory, right here in this conversation. Work every pass in the main thread — the user watches it evolve and can steer mid-flight — and spawn subagents from here for research and criticism. The repository you plan for is ${input.root}: read and search anything inside it, but keep it untouched — write no file inside it and run no git command that writes; nothing may create files or commits in the repository until /makina-plan-approve publishes the draft. Your draft is staged outside it, in ${input.draftsDir}; write the draft there only. You may spawn read-only \`explore\` subagents for research and criticism, and \`general\` for multi-step research.
 
@@ -304,7 +337,10 @@ ${integrationCore(input)}`
 
 export function integrationFixPacket(findings: Finding[], round: number, worktree: string): string {
   const list = findings
-    .map((f) => `- [${f.severity ?? "major"}] ${f.title}${f.file ? ` (${f.file})` : ""}${f.fix ? ` — fix: ${f.fix}` : ""}${f.note ? ` — note: ${f.note}` : ""}`)
+    .map(
+      (f) =>
+        `- [${f.severity ?? "major"}] ${f.title}${f.file ? ` (${f.file})` : ""}${f.fix ? ` — fix: ${f.fix}` : ""}${f.note ? ` — note: ${f.note}` : ""}`,
+    )
     .join("\n")
   return `Integration review round ${round} rejected the plan branch with these findings. Fix each one in the checkout: ${worktree} — then report the files changed and re-run the relevant gates yourself:
 
@@ -315,7 +351,10 @@ Do NOT run git commands that write; the host commits.`
 
 export function reviewerFixPacket(findings: Finding[], worktree: string): string {
   const list = findings
-    .map((f) => `- [${f.severity ?? "major"}] ${f.title}${f.file ? ` (${f.file})` : ""}${f.fix ? ` — fix: ${f.fix}` : ""}${f.note ? ` — note: ${f.note}` : ""}`)
+    .map(
+      (f) =>
+        `- [${f.severity ?? "major"}] ${f.title}${f.file ? ` (${f.file})` : ""}${f.fix ? ` — fix: ${f.fix}` : ""}${f.note ? ` — note: ${f.note}` : ""}`,
+    )
     .join("\n")
   return `The review retry cap is exhausted. You have one edit pass: apply these fixes yourself now in the task worktree: ${worktree} — then report the files changed and the Done when command with its output:
 

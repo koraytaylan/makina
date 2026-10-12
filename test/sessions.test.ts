@@ -1,8 +1,27 @@
 import { describe, expect, test } from "bun:test"
-import { extractReplyAfter, notifier, parseModelRef, promptAndExtract, spawnSession, REPORT_FRAME, type SessionApi } from "../src/sessions.ts"
+import { noop } from "../src/noop.ts"
+import {
+  extractReplyAfter,
+  notifier,
+  parseModelRef,
+  promptAndExtract,
+  REPORT_FRAME,
+  type SessionApi,
+  spawnSession,
+} from "../src/sessions.ts"
 
-const conversation = (messages: Array<[string, string]>): unknown[] =>
-  messages.map(([type, text], index) => ({ type, id: `msg-${index}`, content: [{ type: "text", text }] }))
+const regexPattern1 = /model-less/u
+const regexPattern2 = /transient retries/u
+
+const EXPECTED_PROMPTS_PER_RETRY_FLOW = 3
+const TRANSIENT_FAILURE_EXHAUSTION_COUNT = 99
+
+const conversation = (messages: [string, string][]): unknown[] =>
+  messages.map(([type, text], index) => ({
+    type,
+    id: `msg-${index}`,
+    content: [{ type: "text", text }],
+  }))
 
 describe("reply extraction", () => {
   const prompt = "the packet text"
@@ -55,87 +74,121 @@ describe("invoking-chat notifier", () => {
   test("report frames the final report as a prompt with the requested delivery", async () => {
     let prompted: Record<string, unknown> | undefined
     const logged: string[] = []
-    const api = { prompt: async (input: Record<string, unknown>) => { prompted = input } }
-    await notifier(api, "session-1", (message) => logged.push(message)).report("Makina factory report:\n\ndone", "queue")
+    const api = {
+      prompt: (input: Record<string, unknown>) =>
+        Promise.resolve().then(() => {
+          prompted = input
+        }),
+    }
+    await notifier(api, "session-1", (message) => logged.push(message)).report(
+      "Makina factory report:\n\ndone",
+      "queue",
+    )
 
-    expect(prompted).toMatchObject({ sessionID: "session-1", delivery: "queue" })
+    expect(prompted).toMatchObject({
+      sessionID: "session-1",
+      delivery: "queue",
+    })
     expect(String(prompted?.text)).toStartWith(REPORT_FRAME)
     expect(String(prompted?.text)).toContain("Makina factory report:\n\ndone")
   })
 
   test("report defaults to steer delivery", async () => {
     let prompted: Record<string, unknown> | undefined
-    await notifier({ prompt: async (input: Record<string, unknown>) => { prompted = input } }, "session-1", () => {}).report("done")
+    await notifier(
+      {
+        prompt: (input: Record<string, unknown>) =>
+          Promise.resolve().then(() => {
+            prompted = input
+          }),
+      },
+      "session-1",
+      noop,
+    ).report("done")
     expect(prompted).toMatchObject({ delivery: "steer" })
   })
 })
 
-describe("promptAndExtract", () => {
-  /** Simulates the invoking session: every prompt lands as a user message,
-   *  gets its reply, and a user interjection with its own reply follows. */
-  class Fake implements SessionApi {
-    turns: Array<[string, string]> = []
-    prompts: Array<Record<string, unknown>> = []
-    failNext = 0
+/** Simulates the invoking session: every prompt lands as a user message,
+ *  gets its reply, and a user interjection with its own reply follows. */
+class Fake implements SessionApi {
+  turns: [string, string][] = []
+  prompts: Record<string, unknown>[] = []
+  failNext = 0
 
-    async create(): Promise<{ id: string }> {
-      throw new Error("unexpected create")
-    }
-
-    async remove(): Promise<void> {
-      throw new Error("unexpected remove")
-    }
-
-    async get(): Promise<Record<string, unknown>> {
-      return {}
-    }
-
-    async prompt(input: Record<string, unknown>): Promise<unknown> {
-      this.prompts.push(input)
-      if (this.failNext > 0) {
-        this.failNext--
-        throw new Error("model hiccup")
-      }
-      this.turns.push(["user", String(input.text ?? "")])
-      this.turns.push(["assistant", `reply to: ${String(input.text ?? "")}`])
-      this.turns.push(["user", "hey, an interjection"])
-      this.turns.push(["assistant", "Noted."])
-      return {}
-    }
-
-    async wait(): Promise<unknown> {
-      return undefined
-    }
-
-    async context(): Promise<readonly unknown[]> {
-      return conversation(this.turns)
-    }
+  create(): Promise<{ id: string }> {
+    return Promise.reject(new Error("unexpected create"))
   }
 
-  test("returns the reply that answers the submitted prompt, ignoring the later interjection", async () => {
-    const api = new Fake()
-    const reply = await promptAndExtract(api, "s1", "do a thing", { retries: 1, backoffMs: 1 })
-    expect(reply).toBe("reply to: do a thing")
-  })
+  remove(): Promise<void> {
+    return Promise.reject(new Error("unexpected remove"))
+  }
 
-  test("retries transient failures with backoff and then succeeds", async () => {
-    const api = new Fake()
-    api.failNext = 2
-    const reply = await promptAndExtract(api, "s1", "do a thing", { retries: 3, backoffMs: 1 })
-    expect(reply).toBe("reply to: do a thing")
-    expect(api.prompts).toHaveLength(3)
-  })
+  get(): Promise<Record<string, unknown>> {
+    return Promise.resolve({})
+  }
 
-  test("gives up after exhausting retries", async () => {
-    const api = new Fake()
-    api.failNext = 99
-    await expect(promptAndExtract(api, "s1", "do a thing", { retries: 2, backoffMs: 1 })).rejects.toThrow(/transient retries/)
-  })
+  prompt(input: Record<string, unknown>): Promise<unknown> {
+    this.prompts.push(input)
+    if (this.failNext > 0) {
+      this.failNext--
+      return Promise.reject(new Error("model hiccup"))
+    }
+    this.turns.push(["user", String(input.text ?? "")])
+    this.turns.push(["assistant", `reply to: ${String(input.text ?? "")}`])
+    this.turns.push(["user", "hey, an interjection"])
+    this.turns.push(["assistant", "Noted."])
+    return Promise.resolve({})
+  }
 
-  test("stamps the delivery on every prompt when one is given", async () => {
-    const api = new Fake()
-    await promptAndExtract(api, "s1", "do a thing", { retries: 1, backoffMs: 1, delivery: "queue" })
-    expect(api.prompts[0]).toMatchObject({ sessionID: "s1", text: "do a thing", delivery: "queue" })
+  wait(): Promise<unknown> {
+    return Promise.resolve(undefined)
+  }
+
+  context(): Promise<readonly unknown[]> {
+    return Promise.resolve(conversation(this.turns))
+  }
+}
+
+test("returns the reply that answers the submitted prompt, ignoring the later interjection", async () => {
+  const api = new Fake()
+  const reply = await promptAndExtract(api, "s1", "do a thing", {
+    retries: 1,
+    backoffMs: 1,
+  })
+  expect(reply).toBe("reply to: do a thing")
+})
+
+test("retries transient failures with backoff and then succeeds", async () => {
+  const api = new Fake()
+  api.failNext = 2
+  const reply = await promptAndExtract(api, "s1", "do a thing", {
+    retries: 3,
+    backoffMs: 1,
+  })
+  expect(reply).toBe("reply to: do a thing")
+  expect(api.prompts).toHaveLength(EXPECTED_PROMPTS_PER_RETRY_FLOW)
+})
+
+test("gives up after exhausting retries", async () => {
+  const api = new Fake()
+  api.failNext = TRANSIENT_FAILURE_EXHAUSTION_COUNT
+  await expect(
+    promptAndExtract(api, "s1", "do a thing", { retries: 2, backoffMs: 1 }),
+  ).rejects.toThrow(regexPattern2)
+})
+
+test("stamps the delivery on every prompt when one is given", async () => {
+  const api = new Fake()
+  await promptAndExtract(api, "s1", "do a thing", {
+    retries: 1,
+    backoffMs: 1,
+    delivery: "queue",
+  })
+  expect(api.prompts[0]).toMatchObject({
+    sessionID: "s1",
+    text: "do a thing",
+    delivery: "queue",
   })
 })
 
@@ -159,8 +212,21 @@ describe("model id parsing", () => {
 describe("spawnSession", () => {
   test("spawns a child session with the parsed model ref", async () => {
     let created: Record<string, unknown> | undefined
-    const api = { create: async (input?: Record<string, unknown>) => { created = input; return { id: "child-1" } } } as unknown as SessionApi
-    const id = await spawnSession(api, { parentID: "s1", title: "dev", directory: "/wt", agent: "build", permissions: [], model: "test/m#high" })
+    const api = {
+      create: (input?: Record<string, unknown>) =>
+        Promise.resolve().then(() => {
+          created = input
+          return { id: "child-1" }
+        }),
+    } as unknown as SessionApi
+    const id = await spawnSession(api, {
+      parentID: "s1",
+      title: "dev",
+      directory: "/wt",
+      agent: "build",
+      permissions: [],
+      model: "test/m#high",
+    })
     expect(id).toBe("child-1")
     expect(created).toMatchObject({
       parentID: "s1",
@@ -175,7 +241,14 @@ describe("spawnSession", () => {
   test("refuses to spawn a model-less child session", async () => {
     const api = { create: async () => ({ id: "x" }) } as unknown as SessionApi
     await expect(
-      spawnSession(api, { parentID: "s1", title: "dev", directory: "/wt", agent: "build", permissions: [], model: "" }),
-    ).rejects.toThrow(/model-less/)
+      spawnSession(api, {
+        parentID: "s1",
+        title: "dev",
+        directory: "/wt",
+        agent: "build",
+        permissions: [],
+        model: "",
+      }),
+    ).rejects.toThrow(regexPattern1)
   })
 })

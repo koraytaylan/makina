@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto"
+import { mkdir, readdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
-import { mkdir, readdir } from "node:fs/promises"
+import process from "node:process"
+import { decimalArgumentPattern, planDirectoryPattern } from "./patterns.ts"
+
+const REPOSITORY_HASH_LENGTH = 8
+const PLAN_NUMBER_WIDTH = 4
+const TASK_PACKET_SORT_ORDER = 10
+const OTHER_FILE_SORT_ORDER = 20
 
 /**
  * Draft staging lives outside every repository: /makina-plan authors plans
@@ -9,15 +16,20 @@ import { mkdir, readdir } from "node:fs/promises"
  * /makina-plan-approve publishes the draft under docs/plans/.
  */
 export function draftsBase(): string {
-  if (process.env.MAKINA_DRAFTS_DIR) return resolve(process.env.MAKINA_DRAFTS_DIR)
+  if (process.env.MAKINA_DRAFTS_DIR) {
+    return resolve(process.env.MAKINA_DRAFTS_DIR)
+  }
   const state = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state")
   return join(state, "makina", "drafts")
 }
 
 /** Per-repository staging key: a readable name plus a hash of the root path. */
 export function repoKey(root: string): string {
-  const hash = createHash("sha1").update(resolve(root)).digest("hex").slice(0, 8)
-  const name = basename(resolve(root)).replace(/[^a-zA-Z0-9._-]+/g, "-") || "repo"
+  const hash = createHash("sha1")
+    .update(resolve(root))
+    .digest("hex")
+    .slice(0, REPOSITORY_HASH_LENGTH)
+  const name = basename(resolve(root)).replace(/[^a-zA-Z0-9._-]+/gu, "-") || "repo"
   return `${name}-${hash}`
 }
 
@@ -35,7 +47,9 @@ export async function ensureDraftsDir(root: string): Promise<string> {
 /** Staged draft names (NNNN-slug) for a repository, sorted. */
 export async function listDrafts(root: string): Promise<string[]> {
   try {
-    return (await readdir(draftsDir(root))).filter((entry) => /^\d{4}-/.test(entry)).sort()
+    return (await readdir(draftsDir(root)))
+      .filter((entry) => planDirectoryPattern.test(entry))
+      .sort()
   } catch {
     return []
   }
@@ -43,13 +57,17 @@ export async function listDrafts(root: string): Promise<string[]> {
 
 /** Match a draft argument (number, name, or path) to a staged draft name. */
 export function matchDraftName(drafts: string[], arg: string, staging: string): string | undefined {
-  if (drafts.includes(arg)) return arg
+  if (drafts.includes(arg)) {
+    return arg
+  }
   // A path argument pointing inside the staging area.
   for (const base of [resolve(staging, arg), resolve(arg)]) {
-    if (dirname(base) === staging && drafts.includes(basename(base))) return basename(base)
+    if (dirname(base) === staging && drafts.includes(basename(base))) {
+      return basename(base)
+    }
   }
-  if (/^\d+$/.test(arg)) {
-    const padded = arg.padStart(4, "0")
+  if (decimalArgumentPattern.test(arg)) {
+    const padded = arg.padStart(PLAN_NUMBER_WIDTH, "0")
     return drafts.find((name) => name.startsWith(`${arg}-`) || name.startsWith(`${padded}-`))
   }
   return undefined
@@ -61,8 +79,10 @@ const PLAN_DOCS = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
 export function planDocOrder(paths: string[]): string[] {
   const rank = (path: string): number => {
     const doc = PLAN_DOCS.indexOf(path)
-    if (doc >= 0) return doc
-    return path.startsWith("tasks/") ? 10 : 20
+    if (doc >= 0) {
+      return doc
+    }
+    return path.startsWith("tasks/") ? TASK_PACKET_SORT_ORDER : OTHER_FILE_SORT_ORDER
   }
   return [...paths].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
 }
@@ -71,11 +91,16 @@ export function planDocOrder(paths: string[]): string[] {
 export async function collectDraftFiles(draftDir: string): Promise<string[]> {
   const found: string[] = []
   const walk = async (dir: string, prefix: string): Promise<void> => {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`
-      if (entry.isDirectory()) await walk(join(dir, entry.name), rel)
-      else found.push(rel)
-    }
+    await Promise.all(
+      (await readdir(dir, { withFileTypes: true })).map(async (entry) => {
+        const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`
+        if (entry.isDirectory()) {
+          await walk(join(dir, entry.name), rel)
+        } else {
+          found.push(rel)
+        }
+      }),
+    )
   }
   await walk(draftDir, "")
   return planDocOrder(found)
