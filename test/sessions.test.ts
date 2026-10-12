@@ -1,135 +1,132 @@
 import { describe, expect, test } from "bun:test"
-import { invokingModelRef, NOTE_FRAME, notifier, parseModelRef, REPORT_FRAME, resolveRoleModels, spawnSession } from "../src/sessions.ts"
+import { extractReplyAfter, notifier, promptAndExtract, REPORT_FRAME, type SessionApi } from "../src/sessions.ts"
 
-describe("model id parsing", () => {
-  test("parses provider/model", () => {
-    expect(parseModelRef("anthropic/claude-haiku-5.5")).toEqual({
-      providerID: "anthropic",
-      id: "claude-haiku-5.5",
-    })
+const conversation = (messages: Array<[string, string]>): unknown[] =>
+  messages.map(([type, text], index) => ({ type, id: `msg-${index}`, content: [{ type: "text", text }] }))
+
+describe("reply extraction", () => {
+  const prompt = "the packet text"
+
+  test("returns the assistant reply that follows the submitted prompt", () => {
+    const messages = conversation([
+      ["user", "something earlier"],
+      ["assistant", "an earlier reply"],
+      ["user", prompt],
+      ["assistant", "the answer to the packet"],
+    ])
+    expect(extractReplyAfter(messages, prompt)?.text).toBe("the answer to the packet")
   })
 
-  test("parses provider/model#variant", () => {
-    expect(parseModelRef("anthropic/claude-haiku-5.5#high")).toEqual({
-      providerID: "anthropic",
-      id: "claude-haiku-5.5",
-      variant: "high",
-    })
-  })
-})
-
-describe("invoking session model", () => {
-  test("reads the session info's model as provider/model[#variant]", () => {
-    expect(invokingModelRef({ model: { providerID: "ollama-cloud", id: "glm-5.3", variant: "max" } })).toBe("ollama-cloud/glm-5.3#max")
-    expect(invokingModelRef({ model: { providerID: "anthropic", id: "claude-haiku-5.5" } })).toBe("anthropic/claude-haiku-5.5")
+  test("a user interjection after the reply does not hijack the extraction", () => {
+    const messages = conversation([
+      ["user", prompt],
+      ["assistant", "the answer to the packet"],
+      ["user", "hey, also keep an eye on style"],
+      ["assistant", "Noted — the factory keeps going."],
+    ])
+    expect(extractReplyAfter(messages, prompt)?.text).toBe("the answer to the packet")
   })
 
-  test("returns undefined for a model-less session info", () => {
-    expect(invokingModelRef({ id: "ses_1", title: "no model" })).toBeUndefined()
-    expect(invokingModelRef({ model: undefined })).toBeUndefined()
+  test("a retry of the same packet uses the latest submission", () => {
+    const messages = conversation([
+      ["user", prompt],
+      ["assistant", "interrupted mid-turn"],
+      ["user", prompt],
+      ["assistant", "the retry answer"],
+    ])
+    expect(extractReplyAfter(messages, prompt)?.text).toBe("the retry answer")
   })
 
-  test("fails closed on a malformed model field", () => {
-    expect(invokingModelRef({ model: { id: "glm-5.3" } })).toBeUndefined()
-    expect(invokingModelRef({ model: { providerID: "ollama-cloud" } })).toBeUndefined()
-    expect(invokingModelRef({ model: { providerID: "", id: "glm-5.3" } })).toBeUndefined()
-    expect(invokingModelRef({ model: "ollama-cloud/glm-5.3" })).toBeUndefined()
-  })
-})
-
-describe("role model resolution", () => {
-  test("factory.toml roles win; unset roles fall back to the invoking session's model", () => {
-    const { models, missing } = resolveRoleModels(
-      { developer: "a/dev", reviewer: undefined, architect: undefined },
-      "fallback/model",
-    )
-    expect(models).toEqual({ developer: "a/dev", reviewer: "fallback/model", architect: "fallback/model" })
-    expect(missing).toEqual([])
+  test("falls back to the last assistant message when the prompt is not in the context", () => {
+    const messages = conversation([
+      ["user", "a reshaped prompt the host rewrote"],
+      ["assistant", "the only reply"],
+    ])
+    expect(extractReplyAfter(messages, prompt)?.text).toBe("the only reply")
   })
 
-  test("a role with neither config nor fallback is named in missing", () => {
-    expect(resolveRoleModels({ developer: "a/dev" }, undefined)).toEqual({
-      models: undefined,
-      missing: ["reviewer", "architect"],
-    })
-    expect(resolveRoleModels({}, "fallback/model").missing).toEqual([])
-  })
-})
-
-describe("model-less spawn refusal", () => {
-  const base = {
-    parentID: "p",
-    title: "t",
-    directory: "/d",
-    agent: "build",
-    permissions: [] as Array<{ action: string; resource: string; effect: string }>,
-  }
-
-  test("every child session is created with its model", async () => {
-    let created: Record<string, unknown> | undefined
-    const api = {
-      create: async (input?: Record<string, unknown>) => {
-        created = input
-        return { id: "s" }
-      },
-    } as unknown as Parameters<typeof spawnSession>[0]
-    const id = await spawnSession(api, { ...base, model: "a/b#high" })
-    expect(id).toBe("s")
-    expect(created!.model).toEqual({ providerID: "a", id: "b", variant: "high" })
-  })
-
-  test("an empty or absent model is refused before the api is touched", async () => {
-    let touched = false
-    const api = {
-      create: async () => {
-        touched = true
-        throw new Error("must not be reached")
-      },
-    } as unknown as Parameters<typeof spawnSession>[0]
-    await expect(spawnSession(api, { ...base, model: "" } as never)).rejects.toThrow(/model-less child session/)
-    await expect(spawnSession(api, { ...base } as never)).rejects.toThrow(/model-less child session/)
-    expect(touched).toBe(false)
+  test("returns undefined when no assistant reply follows the prompt", () => {
+    const messages = conversation([["user", prompt]])
+    expect(extractReplyAfter(messages, prompt)).toBeUndefined()
   })
 })
 
 describe("invoking-chat notifier", () => {
-  test("note frames the status line as synthetic and logs it", async () => {
-    let synthetic: Record<string, unknown> | undefined
-    const logged: string[] = []
-    const api = {
-      prompt: async () => ({}),
-      synthetic: async (input: Record<string, unknown>) => {
-        synthetic = input
-      },
-    }
-    notifier(api, "session-1", (message) => logged.push(message)).note("plan 0004: authoring session author-1 started")
-    await new Promise((resolve) => setTimeout(resolve, 0)) // the synthetic call is fire-and-forget
-
-    expect(synthetic).toMatchObject({ sessionID: "session-1" })
-    expect(String(synthetic?.text)).toStartWith(NOTE_FRAME)
-    expect(String(synthetic?.text)).toContain("plan 0004: authoring session author-1 started")
-    expect(logged).toEqual(["plan 0004: authoring session author-1 started"])
-  })
-
-  test("note stays in the log when the host has no synthetic api", async () => {
-    const logged: string[] = []
-    notifier({ prompt: async () => ({}) }, "session-1", (message) => logged.push(message)).note("factory started")
-    await new Promise((resolve) => setTimeout(resolve, 0))
-
-    expect(logged).toEqual(["factory started"])
-  })
-
-  test("report relays through a framed prompt", async () => {
+  test("report frames the final report as a prompt with the requested delivery", async () => {
     let prompted: Record<string, unknown> | undefined
-    const api = {
-      prompt: async (input: Record<string, unknown>) => {
-        prompted = input
-      },
-    }
-    await notifier(api, "session-1", () => {}).report("Makina plan authoring report:\n\napproved", "queue")
+    const logged: string[] = []
+    const api = { prompt: async (input: Record<string, unknown>) => { prompted = input } }
+    await notifier(api, "session-1", (message) => logged.push(message)).report("Makina factory report:\n\ndone", "queue")
 
     expect(prompted).toMatchObject({ sessionID: "session-1", delivery: "queue" })
     expect(String(prompted?.text)).toStartWith(REPORT_FRAME)
-    expect(String(prompted?.text)).toContain("Makina plan authoring report:\n\napproved")
+    expect(String(prompted?.text)).toContain("Makina factory report:\n\ndone")
+  })
+
+  test("report defaults to steer delivery", async () => {
+    let prompted: Record<string, unknown> | undefined
+    await notifier({ prompt: async (input: Record<string, unknown>) => { prompted = input } }, "session-1", () => {}).report("done")
+    expect(prompted).toMatchObject({ delivery: "steer" })
+  })
+})
+
+describe("promptAndExtract", () => {
+  /** Simulates the invoking session: every prompt lands as a user message,
+   *  gets its reply, and a user interjection with its own reply follows. */
+  class Fake implements SessionApi {
+    turns: Array<[string, string]> = []
+    prompts: Array<Record<string, unknown>> = []
+    failNext = 0
+
+    async get(): Promise<Record<string, unknown>> {
+      return {}
+    }
+
+    async prompt(input: Record<string, unknown>): Promise<unknown> {
+      this.prompts.push(input)
+      if (this.failNext > 0) {
+        this.failNext--
+        throw new Error("model hiccup")
+      }
+      this.turns.push(["user", String(input.text ?? "")])
+      this.turns.push(["assistant", `reply to: ${String(input.text ?? "")}`])
+      this.turns.push(["user", "hey, an interjection"])
+      this.turns.push(["assistant", "Noted."])
+      return {}
+    }
+
+    async wait(): Promise<unknown> {
+      return undefined
+    }
+
+    async context(): Promise<readonly unknown[]> {
+      return conversation(this.turns)
+    }
+  }
+
+  test("returns the reply that answers the submitted prompt, ignoring the later interjection", async () => {
+    const api = new Fake()
+    const reply = await promptAndExtract(api, "s1", "do a thing", { retries: 1, backoffMs: 1 })
+    expect(reply).toBe("reply to: do a thing")
+  })
+
+  test("retries transient failures with backoff and then succeeds", async () => {
+    const api = new Fake()
+    api.failNext = 2
+    const reply = await promptAndExtract(api, "s1", "do a thing", { retries: 3, backoffMs: 1 })
+    expect(reply).toBe("reply to: do a thing")
+    expect(api.prompts).toHaveLength(3)
+  })
+
+  test("gives up after exhausting retries", async () => {
+    const api = new Fake()
+    api.failNext = 99
+    await expect(promptAndExtract(api, "s1", "do a thing", { retries: 2, backoffMs: 1 })).rejects.toThrow(/transient retries/)
+  })
+
+  test("stamps the delivery on every prompt when one is given", async () => {
+    const api = new Fake()
+    await promptAndExtract(api, "s1", "do a thing", { retries: 1, backoffMs: 1, delivery: "queue" })
+    expect(api.prompts[0]).toMatchObject({ sessionID: "s1", text: "do a thing", delivery: "queue" })
   })
 })

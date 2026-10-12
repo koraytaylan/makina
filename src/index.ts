@@ -8,7 +8,7 @@ import { loadPlan, validatePlan } from "./plan.ts"
 import { runFactory } from "./factory.ts"
 import { approvePlan, startPlanAuthor } from "./author.ts"
 import { LockHeldError } from "./checkpoint.ts"
-import { invokingModelRef, notifier, type SessionApi } from "./sessions.ts"
+import { notifier, type SessionApi } from "./sessions.ts"
 
 /** Resolve a plan argument (`docs/plans/0001-slug`, `0001-slug`, or `3`) to a plan directory. */
 export async function resolvePlanDir(root: string, arg: string): Promise<string> {
@@ -52,14 +52,6 @@ export default Plugin.define({
       if (info.directory?.directory) return info.directory.directory
       throw new Error("cannot determine the session's repository directory")
     }
-    /**
-     * The invoking session's active model as a `provider/model[#variant]` id —
-     * the fallback for factory roles left unset in factory.toml. Model-less
-     * child sessions are never spawned: the host resolves them to an
-     * arbitrary catalog default the caller never chose.
-     */
-    const sessionModel = async (sessionID: string): Promise<string | undefined> =>
-      invokingModelRef((await api.get({ sessionID })) as Record<string, unknown>)
 
     // ---- Host validation tool: the plan author iterates against this -----
     await ctx.tool.transform((editor) => {
@@ -107,7 +99,7 @@ export default Plugin.define({
       editor.add({
         name: "config",
         description:
-          "Read or change this repository's makina factory settings (.makina/factory.toml). action=get returns the parsed config (or its validation error); action=set applies only the provided values — base_branch, land_strategy, concurrency, and the per-role models developer/reviewer/architect (provider/model ids, an empty string unsets a role) — validates the result fail-closed, and writes the file only when it parses.",
+          "Read or change this repository's makina factory settings (.makina/factory.toml). action=get returns the parsed config (or its validation error); action=set applies only the provided values — base_branch, land_strategy, and concurrency — validates the result fail-closed, and writes the file only when it parses.",
         input: {
           type: "object",
           properties: {
@@ -119,9 +111,6 @@ export default Plugin.define({
                 base_branch: { type: "string" },
                 land_strategy: { type: "string", enum: ["squash", "merge"] },
                 concurrency: { type: "integer", minimum: 1 },
-                developer: { type: "string", description: "provider/model id for the developer role; empty string unsets" },
-                reviewer: { type: "string", description: "provider/model id for the reviewer role; empty string unsets" },
-                architect: { type: "string", description: "provider/model id for the architect role; empty string unsets" },
               },
               additionalProperties: false,
             },
@@ -160,7 +149,7 @@ export default Plugin.define({
             }
           }
           const values: Record<string, unknown> = input.values ?? {}
-          const allowed = new Set(["base_branch", "land_strategy", "concurrency", "developer", "reviewer", "architect"])
+          const allowed = new Set(["base_branch", "land_strategy", "concurrency"])
           for (const key of Object.keys(values)) {
             if (!allowed.has(key)) {
               return { content: JSON.stringify({ ok: false, error: `unknown setting '${key}'` }) }
@@ -198,7 +187,7 @@ export default Plugin.define({
           plan.relPath = relative(root, planDir)
           log(`run: plan ${plan.relPath} in ${root} (base ${config.baseBranch}, concurrency ${config.concurrency}, ${config.gates.length} gate(s))`)
           const notify = notifier(api, sessionID, log)
-          const report = await runFactory({ api, root, plan, config, invokingModel: await sessionModel(sessionID), invokingSessionID: sessionID, log, note: notify.note })
+          const report = await runFactory({ api, root, plan, config, invokingSessionID: sessionID, delivery: mode, log })
           log(`done: ${report.split("\n")[0]}`)
           await notify.report(`Makina factory report for ${plan.relPath}:\n\n${report}`, mode)
         } catch (error) {
@@ -213,7 +202,7 @@ export default Plugin.define({
 
       editor.add({
         name: "makina-implement",
-        description: "Execute a Makina-style plan directory end to end (factory: develop → gate → review → land per task, then integration review and plan landing)",
+        description: "Execute a Makina-style plan directory end to end, with every factory turn evolving in this conversation — develop → gate → review → land per task (worktrees, gates, fresh read-only reviewer subagents), then integration review and plan landing; the host owns git, status, caps, and the lock",
         execute: implement,
       })
 

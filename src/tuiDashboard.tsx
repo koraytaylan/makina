@@ -162,7 +162,7 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
         if (!model) {
           await props.context.ui.toast.show({
             title: "Select a model first",
-            message: "Makina refuses to create a run session without a selected model — unset factory roles would have nothing to inherit, and a model-less session runs on an arbitrary catalog default.",
+            message: "Makina refuses to create a run session without a selected model — the run session is where the factory's turns evolve, and a model-less session runs on an arbitrary catalog default.",
             variant: "error",
             duration: 8000,
           })

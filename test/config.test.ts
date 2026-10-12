@@ -73,23 +73,7 @@ command = "cargo clippy"
     expect(() => parseFactoryConfig("not [ valid toml")).toThrow(/not valid TOML/)
   })
 
-  test("parses per-role models", () => {
-    const config = parseFactoryConfig(`
-[models]
-developer = "anthropic/claude-haiku-5.5"
-reviewer = "ollama-cloud/glm-5.3"
-architect = "anthropic/claude-haiku-5.5#high"
-`)
-    expect(config.models.developer).toBe("anthropic/claude-haiku-5.5")
-    expect(config.models.reviewer).toBe("ollama-cloud/glm-5.3")
-    expect(config.models.architect).toBe("anthropic/claude-haiku-5.5#high")
-    expect(parseFactoryConfig("").models).toEqual({})
-  })
-
-  test("models fail closed on bad keys and shapes", () => {
-    expect(() => parseFactoryConfig("[models]\nnope = \"a/b\"")).toThrow(/unknown models key/)
-    expect(() => parseFactoryConfig("[models]\ndeveloper = \"nonsense\"")).toThrow(/provider\/model/)
-    expect(() => parseFactoryConfig("[models]\ndeveloper = 5")).toThrow(/provider\/model/)
-    expect(() => parseFactoryConfig("[models]\ndeveloper = \"a/b\"\nreviewer = \"c/d\"\narchitect = \"e/f#high\"")).not.toThrow()
+  test("[models] is no longer a known section — roles died with child sessions", () => {
+    expect(() => parseFactoryConfig('[models]\ndeveloper = "a/b"')).toThrow(/unknown key 'models'/)
   })
 })

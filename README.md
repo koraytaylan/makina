@@ -6,7 +6,9 @@ under the authoring contract as a draft staged outside the repository,
 `/makina-plan-review` shows the staged draft as a full TUI page,
 `/makina-plan-approve` publishes the approved draft under `docs/plans/`
 (the only step that writes files or commits), and `/makina-implement`
-executes it with the factory state machine.
+executes it with the factory state machine. Both authoring and the factory
+run **in the invoking session's conversation** — nothing hides in child
+sessions, and subagents are spawned from the main thread as needed.
 
 ## Commands
 
@@ -15,18 +17,15 @@ executes it with the factory state machine.
 | `/makina-plan <objective>` | Authors a plan **right here in this conversation**: the command hands the full four-pass protocol (outline → architecture → packets → closure) to the invoking session as a prompt, so the authoring evolves in the main thread, visible and steerable — the objective is never shipped off to a hidden session. Critics and research run as fresh read-only `explore` subagents the main thread spawns per the protocol, and the author iterates against the `makina_validate_plan` tool until the plan would publish. The draft is staged **outside the repository** (`~/.local/state/makina/drafts/<repo>-<hash>/`, or `$MAKINA_DRAFTS_DIR`): the protocol forbids every repository write and every git write command, so no files and no commits are created there until `/makina-plan-approve` — and approval validates fail-closed before publishing anything. |
 | `/makina-plan-approve <N or name>` | Approves a staged draft: validates it fail-closed against the authoring contract (nothing publishes on any issue), copies it into `docs/plans/` (renumbering when its number was taken since drafting), commits only the plan directory, and consumes the draft. With no argument, approves the only staged draft or lists the staged ones. This is the only step of plan authoring that writes files or commits in the repository. |
 | `/makina-plan-review <N or name>` | **TUI only**: opens the plan review page — a full-page route showing a staged draft with its files in a left sidebar (plan documents first, then task packets) and the selected file's content in a scrollable main area. `↑↓` select a file / scroll content, `tab` switch pane, `r` reload the draft (it may still be growing while the author works), `esc` go back. Read-only: approval stays `/makina-plan-approve`. |
-| `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory: develop → gates → review → land per task (worktrees, task branches, per-task reviewer verdicts), then integration review and the plan landing. The invoking chat receives exactly one framed start note and the final report; per-task progress is visible in the Makina dashboard and the server log, never as chat messages. |
-| `/makina-config` | **TUI only**: opens OpenCode's own searchable picker — native `select` dialogs with search, live model inventory with variants and pricing, applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
+| `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory — and the run evolves **right here in this conversation**: every factory turn (develop, gate briefings, conflict resolution, fix passes, integration) is a prompt the invoking session answers, so the user watches each task being built and can steer mid-flight. Worktrees, task branches, gates, landing, roll-ups, caps, and the lock stay host-owned; reviews keep their independence because each round is judged by a fresh read-only `explore` subagent the main thread spawns and whose verdict — and only its verdict — is relayed. One conversation answers one prompt at a time, so turns serialize even with `concurrency` > 1 (worktree and landing work still parallelize). The chat receives the final report when the run finishes; per-task state is visible in the Makina dashboard and the server log. |
+| `/makina-config` | **TUI only**: a short guided editor — base branch prompt, land strategy select, concurrency prompt — applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
 
 No agent files are installed anywhere: everything ships in the plugin.
 
 `/makina-config` runs from the plugin's TUI entry (`src/tui.ts`, loaded via
-`tui.ts` beside `index.ts`): base branch and concurrency prompts, a land
-strategy select, and per role a **searchable model picker** built from the
-live inventory (id, name, variants, pricing in every option), followed by a
-variant select when the chosen model has variants. Every write passes the
-same fail-closed validation the factory uses. Escape anywhere cancels with
-nothing written.
+`tui.ts` beside `index.ts`): a base branch prompt, a land strategy select,
+and a concurrency prompt, applied through the same fail-closed validation
+the factory uses. Escape anywhere cancels with nothing written.
 
 `/makina-plan-review` runs from the same TUI entry: it registers a
 full-page plugin route (`ui.router`) rendered with OpenTUI/solid JSX
@@ -112,48 +111,36 @@ gate arrays, and empty gate names/commands fail closed, exactly as in Makina.
 | `caps.plan_critic_iterations` | `3` | accepted (authoring concern) |
 | `caps.integration_review_iterations` | `3` | fix-pass rounds over the plan branch |
 | `[[gates]]` | one `true`/`true` | run in the worktree after develop |
-| `[models] developer` | unset | model for develop and conflict-resolution sessions |
-| `[models] reviewer` | unset | model for packet reviews and the reviewer edit pass |
-| `[models] architect` | unset | model for the integration review and the integration fix pass |
 
-A role left unset inherits the invoking session's active model; when that
-cannot be determined the command refuses to start (see *Models per role*).
-Plan authoring has no role of its own: `/makina-plan` runs in the invoking
-session, on the model that session already runs.
+There are no per-role model settings anymore: the factory spawns no child
+sessions, so every turn runs in the invoking session, on the model that
+session already runs (see *Model*).
 
-## Models per role
+## Model
 
-Three roles. In the repo's `.makina/factory.toml`:
-
-```toml
-[models]
-developer = "anthropic/claude-haiku-5.5"        # packet implementers + conflict resolution
-reviewer   = "ollama-cloud/glm-5.3"             # packet reviews + the reviewer edit pass
-architect  = "anthropic/claude-haiku-5.5#high"  # integration review + fix pass
-```
-
-Model ids are `provider/model` with an optional `#variant`; `opencode models`
-lists what is available. A role left unset inherits the invoking session's
-active model — the model that session actually runs on. When even that cannot
-be determined (a model-less invoking session), the command refuses to start
-rather than spawning child sessions the host would silently run on an
-arbitrary catalog default (the newest model in the inventory, which changes as
-new models are released and may not even be callable). Sessions the Makina
-dashboard creates (run sessions and the Makina tab) are pinned to the TUI's
-selected model, and the dashboard refuses to create a run session when no
-model is selected.
+The invoking session's model is the pipeline's model: `/makina-plan` authors
+and `/makina-implement` develops, reviews, fixes, and integrates in that
+conversation. Reviews keep their independence structurally — each round is a
+fresh read-only `explore` subagent spawned from the main thread — not by
+pinning a different model. Sessions the Makina dashboard creates (run
+sessions and the Makina tab) are pinned to the TUI's selected model, and the
+dashboard refuses to create a run session when no model is selected, because
+a model-less session is resolved by the host to an arbitrary catalog default
+(the newest model in the inventory, which changes as new models are released
+and may not even be callable).
 
 ## Semantics carried over from Makina
 
 - **Host-owned lifecycle**: task status, landing OIDs, and the roll-up are
-  written by the factory, never by the workers.
+  written by the factory, never by the conversation.
 - **Isolation**: each task gets a worktree under `.makina/factory/`
-  (gitignored, ensured at preflight); developers cannot run git write
-  commands; reviewers cannot edit at all (session permission rules).
+  (gitignored, ensured at preflight); every packet forbids git write commands
+  — the host owns the branches and does the committing; reviews run as fresh
+  read-only `explore` subagents that judge but never build.
 - **Gates and review**: the host runs the `[[gates]]`; a fresh reviewer each
-  round runs the Done when verbatim and answers a verdict object; malformed
-  verdict JSON gets one free retry; review-cap exhaustion grants one
-  reviewer edit pass.
+  round runs the Done when verbatim and answers a verdict object the invoking
+  session relays; malformed verdict JSON gets one free retry; review-cap
+  exhaustion grants one reviewer edit pass.
 - **Conflict replay**: a landing that conflicts with the plan branch is
   replayed into the task worktree and sent back to the implementer; the merge
   budget refills rather than failing the task.
@@ -184,8 +171,8 @@ headlessly with OpenTUI's test renderer (`test/tuiPlan.render.test.tsx`).
 
 - `task_grain` and `plan_critic_iterations` enforcement (authoring-time
   concerns of the full Makina host).
-- Developer-session resume across server restarts: resumed tasks spawn a
-  fresh developer session with the full packet (the stable task worktree
-  keeps the prior work).
-- TUI streaming: progress goes to the session title, synthetic session notes,
-  and the server log.
+- Factory resume across server restarts: a restarted server means rerunning
+  `/makina-implement`, which resends the full packet for any unfinished task
+  into the invoking session (the stable task worktree keeps the prior work).
+- TUI streaming: progress goes to the server log and the Makina dashboard;
+  the conversation itself now shows every turn as it happens.

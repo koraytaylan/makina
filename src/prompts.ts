@@ -59,13 +59,11 @@ export interface PacketInput {
   task: Task
   worktree: string
   root: string
-  gates: { name: string; command: string }[]
   instructions: InstructionFiles
-  briefing?: string
 }
 
 export function developPacket(input: PacketInput): string {
-  return `You are the factory developer for exactly one task of plan ${input.plan.slug}. Work in this repository checkout: ${input.worktree}
+  return `You are the factory developer for exactly one task of plan ${input.plan.slug}, working right here in this conversation. Work in the task worktree: ${input.worktree} — run every command from there; the session's own directory is the repository root, not your checkout.
 
 ${instructionBlock(input.instructions, input.root)}
 
@@ -75,9 +73,9 @@ ${input.task.body.trim()}
 
 # Rules
 - The \`touches\` list is a hint, not a limit; stay within the task's intent.
-- Make the Done when pass. Run it yourself before reporting.
-- Do NOT run any git command that writes (add, commit, stash, branch, checkout, merge, rebase, reset, worktree) — they are denied; the host commits.
-- Reply with: files changed, what you did, and the Done when command with its actual output.${input.briefing ? `\n\n# Prior attempt feedback\n${input.briefing}` : ""}`
+- Make the Done when pass. Run it yourself from the worktree before reporting.
+- Do NOT run any git command that writes (add, commit, stash, branch, checkout, merge, rebase, reset, worktree) — the host owns the task branch and does the committing.
+- Reply with: files changed, what you did, and the Done when command with its actual output.`
 }
 
 export function reviewPacket(input: {
@@ -85,9 +83,12 @@ export function reviewPacket(input: {
   diff: string
   instructions: InstructionFiles
   root: string
-  briefing?: string
 }): string {
-  return `You are the factory reviewer for one task packet. Judge, do not build: you cannot modify the working tree (edit is denied). You may read anything and run commands.
+  return `You are the factory review stage for one task packet, running right here in this conversation. The review must be independent: spawn a fresh read-only \`explore\` subagent and give it everything below the brief line as its prompt — a fresh reviewer with clean context every round, never your own judgment of your own work — then reply with ONLY the fenced json verdict block it returns, no other text.
+
+----- reviewer brief -----
+
+You are the factory reviewer for one task packet. Judge, do not build: modify nothing. Work in the task worktree: ${input.root} — run every command from there; the session's own directory is the repository root, not your checkout.
 
 ${instructionBlock(input.instructions, input.root)}
 
@@ -104,26 +105,26 @@ Verify: the change is what the packet asked, instruction conventions hold, no co
 Reply with ONLY a fenced json block, no other text:
 \`\`\`json
 {"verdict": "ACCEPT" | "REJECT", "findings": [{"title": "...", "severity": "blocker|major|minor", "file": "path:line", "note": "evidence", "fix": "what would close it"}]}
-\`\`\`${input.briefing ? `\n\n# Prior review feedback to consider\n${input.briefing}` : ""}`
+\`\`\``
 }
 
 export function verdictRetryPacket(): string {
   return `Your reply was not a valid verdict object. Reply with ONLY the fenced json block in the shape {"verdict": "ACCEPT" | "REJECT", "findings": [...]}. No prose before or after.`
 }
 
-export function developFeedbackPacket(feedback: string): string {
-  return `The prior attempt did not pass. Fix it and report again.
+export function developFeedbackPacket(feedback: string, worktree: string): string {
+  return `The prior attempt did not pass. Fix it in the task worktree: ${worktree} — and report again.
 
 ${feedback}
 
-Run the Done when again yourself and include its output.`
+Run the Done when again yourself, from that worktree, and include its output.`
 }
 
-export function resolveConflictPacket(files: string[]): string {
-  return `Landing this task onto the plan branch conflicted in these files:
+export function resolveConflictPacket(files: string[], worktree: string): string {
+  return `Landing this task onto the plan branch conflicted in these files under the task worktree: ${worktree} — paths relative to it:
 ${files.map((f) => `- ${f}`).join("\n")}
 
-Resolve the conflict markers by editing the files to the correct merged content. Do NOT run git commands; the host completes the merge once the files are resolved. Reply with the files you resolved.`
+Resolve the conflict markers by editing those files under the task worktree to the correct merged content. Do NOT run git commands; the host completes the merge once the files are resolved. Reply with the files you resolved.`
 }
 
 // ---------------------------------------------------------------------------
@@ -210,7 +211,11 @@ export function integrationPacket(input: {
   const doneWhens = input.plan.tasks
     .map((task) => `- ${task.file} (${task.id}): ${task.doneWhen}`)
     .join("\n")
-  return `You are the integration reviewer for plan ${input.plan.slug}. Judge, do not build: you cannot modify the working tree. Work in this checkout: ${input.worktree}
+  return `You are the factory integration review for plan ${input.plan.slug}, running right here in this conversation. The review must be independent: spawn a fresh read-only \`explore\` subagent and give it everything below the brief line as its prompt — a fresh reviewer with clean context — then reply with ONLY the fenced json verdict block it returns, no other text.
+
+----- integration reviewer brief -----
+
+You are the integration reviewer for plan ${input.plan.slug}. Judge, do not build: modify nothing. Work in this checkout: ${input.worktree} — run every command from there.
 
 ${instructionBlock(input.instructions, input.root)}
 
@@ -236,22 +241,22 @@ Reply with ONLY a fenced json block:
 \`\`\``
 }
 
-export function integrationFixPacket(findings: Finding[], round: number): string {
+export function integrationFixPacket(findings: Finding[], round: number, worktree: string): string {
   const list = findings
     .map((f) => `- [${f.severity ?? "major"}] ${f.title}${f.file ? ` (${f.file})` : ""}${f.fix ? ` — fix: ${f.fix}` : ""}${f.note ? ` — note: ${f.note}` : ""}`)
     .join("\n")
-  return `Integration review round ${round} rejected the plan branch with these findings. Fix each one, then report the files changed and re-run the relevant gates yourself:
+  return `Integration review round ${round} rejected the plan branch with these findings. Fix each one in the checkout: ${worktree} — then report the files changed and re-run the relevant gates yourself:
 
 ${list}
 
 Do NOT run git commands that write; the host commits.`
 }
 
-export function reviewerFixPacket(findings: Finding[]): string {
+export function reviewerFixPacket(findings: Finding[], worktree: string): string {
   const list = findings
     .map((f) => `- [${f.severity ?? "major"}] ${f.title}${f.file ? ` (${f.file})` : ""}${f.fix ? ` — fix: ${f.fix}` : ""}${f.note ? ` — note: ${f.note}` : ""}`)
     .join("\n")
-  return `The review retry cap is exhausted. You have one edit pass: apply these fixes yourself now (the host has granted edit for this pass only), then report the files changed and the Done when command with its output:
+  return `The review retry cap is exhausted. You have one edit pass: apply these fixes yourself now in the task worktree: ${worktree} — then report the files changed and the Done when command with its output:
 
 ${list}`
 }

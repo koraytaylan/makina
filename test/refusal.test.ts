@@ -1,7 +1,7 @@
 /**
  * Refusals outside a git repository: every entry point must fail fast with a
- * clear message, before any child session exists (no model spend) and before
- * any raw git error escapes.
+ * clear message, before any session turn is submitted (no model spend) and
+ * before any raw git error escapes.
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, rm } from "node:fs/promises"
@@ -35,13 +35,10 @@ function guardApi(): SessionApi & { touched: string[] } {
   }
   const api: SessionApi & { touched: string[] } = {
     touched,
-    create: async () => fail("create"),
     get: async () => fail("get"),
-    remove: async () => fail("remove"),
     prompt: async () => fail("prompt"),
     wait: async () => fail("wait"),
     context: async () => fail("context"),
-    update: async () => fail("update"),
   }
   return api
 }
@@ -64,7 +61,6 @@ describe("non-repository refusals", () => {
       config,
       invokingSessionID: "parent",
       log: () => {},
-      note: () => {},
     })
     expect(report).toStartWith(`refused: ${root} is not a git repository`)
     expect(report).toContain("git repositories only")

@@ -11,9 +11,6 @@ concurrency = 2
 [caps]
 gate_iterations = 4
 
-[models]
-developer = "test/dev"
-
 [[gates]]
 name = "unit"
 command = "cargo test"
@@ -32,7 +29,6 @@ describe("factory.toml editing", () => {
     const config = parseFactoryConfig(next)
     expect(config.baseBranch).toBe("main")
     expect(config.concurrency).toBe(8)
-    expect(config.models.developer).toBe("test/dev")
   })
 
   test("inserts missing top-level keys before the first table", () => {
@@ -44,26 +40,14 @@ describe("factory.toml editing", () => {
     expect(next.indexOf('base_branch = "main"')).toBeLessThan(next.indexOf("[caps]"))
   })
 
-  test("creates the [models] section when absent and replaces role values when present", () => {
-    const created = applyConfigValues("", { developer: "a/b", architect: "c/d#high" })
-    expect(parseFactoryConfig(created).models).toEqual({ developer: "a/b", architect: "c/d#high" })
-
-    const replaced = applyConfigValues(WITH_EVERYTHING, { developer: "x/y", reviewer: "z/w" })
-    const config = parseFactoryConfig(replaced)
-    expect(config.models).toEqual({ developer: "x/y", reviewer: "z/w" })
-  })
-
-  test("an empty role string unsets the model", () => {
-    const next = applyConfigValues(WITH_EVERYTHING, { developer: "" })
-    expect(parseFactoryConfig(next).models).toEqual({})
-    expect(next).toContain("[models]")
-  })
-
   test("editedConfig refuses values that would fail validation", () => {
     expect(() => editedConfig(WITH_EVERYTHING, { concurrency: 0 })).toThrow(ConfigEditError)
     expect(() => editedConfig(WITH_EVERYTHING, { land_strategy: "rebase" })).toThrow(ConfigEditError)
-    expect(() => editedConfig(WITH_EVERYTHING, { developer: "not-a-model" })).toThrow(ConfigEditError)
-    expect(() => editedConfig(WITH_EVERYTHING, { reviewer: "ok/model" })).not.toThrow()
+    expect(() => editedConfig(WITH_EVERYTHING, { concurrency: 4 })).not.toThrow()
+  })
+
+  test("editedConfig refuses to write over a config holding an obsolete [models] section", () => {
+    expect(() => editedConfig(`${WITH_EVERYTHING}\n[models]\ndeveloper = "a/b"\n`, { concurrency: 4 })).toThrow(ConfigEditError)
   })
 
   test("empty text with no values is untouched", () => {
