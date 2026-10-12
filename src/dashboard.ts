@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { parse as parseYaml } from "yaml"
 import { collectDraftFiles, draftsDir } from "./drafts.ts"
 import { loadCheckpoint, slugDir } from "./checkpoint.ts"
+import { normalizeTaskStatus } from "./plan.ts"
 import type { Checkpoint, TaskStatus } from "./types.ts"
 
 export interface DashboardTask {
@@ -38,9 +39,7 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 function taskStatus(value: unknown): TaskStatus | "unknown" {
-  return value === "todo" || value === "in_progress" || value === "in_review" || value === "done" || value === "failed"
-    ? value
-    : "unknown"
+  return normalizeTaskStatus(value) ?? "unknown"
 }
 
 async function readTask(path: string, file: string, checkpoint?: Checkpoint): Promise<DashboardTask> {

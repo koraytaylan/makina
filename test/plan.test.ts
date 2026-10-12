@@ -58,6 +58,12 @@ describe("plan loading", () => {
     expect(plan.tasks[1].dependsOn).toEqual(["a"])
   })
 
+  test("treats planned as the canonical todo status", async () => {
+    const planDir = await makePlan([TASK("0101-a.md", "a", { status: "planned" })])
+    const plan = await loadPlan(planDir)
+    expect(plan.tasks[0].status).toBe("todo")
+  })
+
   test("refuses missing layout documents", async () => {
     const planDir = await makePlan([TASK("0101-a.md", "a")])
     await rm(join(planDir, "SCOPE.md"))

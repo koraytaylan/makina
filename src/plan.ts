@@ -17,6 +17,12 @@ const LOCKFILE_PATHS = new Set([
   "pnpm-lock.yaml",
 ])
 
+/** Normalize the common authoring synonym to the factory's canonical status. */
+export function normalizeTaskStatus(value: unknown): TaskStatus | undefined {
+  const status = value === "planned" ? "todo" : value
+  return STATUSES.includes(status as TaskStatus) ? (status as TaskStatus) : undefined
+}
+
 export interface PlanValidation {
   plan?: Plan
   /** Every independent authoring issue, not just the first. */
@@ -186,7 +192,8 @@ async function parseTask(path: string, name: string): Promise<TaskResult> {
     issues.push(where("frontmatter needs a four-digit workstream"))
   }
   if (!KINDS.includes(meta.kind as TaskKind)) issues.push(where("kind must be 'task' or 'chore'"))
-  if (!STATUSES.includes(meta.status as TaskStatus)) {
+  const status = normalizeTaskStatus(meta.status)
+  if (!status) {
     issues.push(where(`status must be one of ${STATUSES.join(", ")}`))
   }
   const dependsOn = meta.depends_on ?? []
@@ -199,7 +206,7 @@ async function parseTask(path: string, name: string): Promise<TaskResult> {
     issues.push(where("touches must be a list of repository-relative paths"))
   }
   const mergedAs = typeof meta.merged_as === "string" ? meta.merged_as : ""
-  if (meta.status === "done" && mergedAs.trim() === "") {
+  if (status === "done" && mergedAs.trim() === "") {
     issues.push(where("status 'done' requires merged_as to record the landing commit"))
   }
 
@@ -223,7 +230,7 @@ async function parseTask(path: string, name: string): Promise<TaskResult> {
     dependsOn: dependsOn as string[],
     gated: meta.gated as boolean,
     touches: touches as string[],
-    status: meta.status as TaskStatus,
+    status: status!,
     mergedAs,
     body,
     doneWhen,

@@ -33,7 +33,7 @@ describe("Makina dashboard data", () => {
     await writeFile(join(published, "SCOPE.md"), "# Scope\nBuild the widget.\n")
     await writeFile(join(published, "tasks", "0101-widget.md"), "---\nid: widget\ntitle: Build widget\nstatus: in_progress\n---\n")
     await writeFile(join(staged, "STATUS.md"), "# Plan 0011 — New widget\n")
-    await writeFile(join(staged, "tasks", "0101-new.md"), "---\nid: new-widget\ntitle: Draft widget\nstatus: todo\n---\n")
+    await writeFile(join(staged, "tasks", "0101-new.md"), "---\nid: new-widget\ntitle: Draft widget\nstatus: planned\n---\n")
     await writeFile(join(root, ".makina", "factory", "0001-add-widget", "state.json"), JSON.stringify({
       slug: "0001-add-widget",
       phase: "running",
@@ -45,6 +45,7 @@ describe("Makina dashboard data", () => {
     const plans = await loadDashboardPlans(root, (sessionID) => sessionID === "run-session")
     expect(plans.map((plan) => plan.slug)).toEqual(["0011-new-widget", "0001-add-widget"])
     expect(plans[0]?.staged).toBe(true)
+    expect(plans[0]?.tasks).toEqual([{ id: "new-widget", title: "Draft widget", status: "todo" }])
     expect(plans[1]).toMatchObject({
       title: "Add widget",
       status: "In progress",
