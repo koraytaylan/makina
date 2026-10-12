@@ -206,6 +206,9 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
 /** Register the /makina dashboard route and command. */
 export function registerMakinaDashboard(context: TuiContext): () => void {
   const panelName = "makina-dashboard"
+  const [dashboardSessions, saveDashboardSessions] = context.storage.store<{ byRoot: Record<string, string> }>("makina.dashboard.sessions.v1", {
+    initial: { byRoot: {} },
+  })
   const unregister = context.ui.slot({
     append: "session.panel",
     render: (panel) => (
@@ -213,7 +216,10 @@ export function registerMakinaDashboard(context: TuiContext): () => void {
         <MakinaDashboard
           root={context.location?.directory ?? context.data.location.default().directory}
           sessionID={panel.sessionID}
-          onClose={panel.close}
+          onClose={() => {
+            panel.close()
+            if (context.ui.tabs.enabled()) context.ui.tabs.close(panel.sessionID)
+          }}
           context={context}
         />
       </Show>
@@ -227,22 +233,55 @@ export function registerMakinaDashboard(context: TuiContext): () => void {
       group: "Makina",
       palette: true,
       slash: { name: "makina" },
-      run: () => {
-        const current = context.ui.router.current()
-        if (current.type !== "session") {
-          void context.ui.toast.show({ title: "Open Makina in a session", message: "Open a chat session first, then run /makina to show the dashboard beside it.", variant: "info" })
-          return
-        }
-        const activePanel = context.ui.panel.current()
-        if (activePanel?.name === panelName && activePanel.sessionID !== current.sessionID && context.ui.tabs.enabled()) {
-          context.ui.tabs.focus(activePanel.sessionID)
-          return
-        }
-        if (!context.ui.panel.open(panelName, { presentation: "panel" })) {
-          void context.ui.toast.show({ title: "Could not open Makina", message: "The session panel is unavailable in this view.", variant: "warning" })
-        }
-      },
+      run: () => { void openDashboardTab(context, panelName, dashboardSessions, saveDashboardSessions) },
     }],
   }))
   return unregister
+}
+
+async function openDashboardTab(
+  context: TuiContext,
+  panelName: string,
+  dashboardSessions: { byRoot: Record<string, string> },
+  saveDashboardSessions: (mutation: (draft: { byRoot: Record<string, string> }) => void) => Promise<void>,
+): Promise<void> {
+  const location = context.location ?? context.data.location.default()
+  let session = context.data.session.list().find((candidate) =>
+    !candidate.parentID &&
+    candidate.location.directory === location.directory &&
+    candidate.metadata?.["makina.dashboard"] === true,
+  )
+  if (!session) {
+    const storedID = dashboardSessions.byRoot[location.directory]
+    if (storedID) {
+      session = await context.client.session.get({ sessionID: storedID }).catch(() => undefined)
+      if (session?.location.directory !== location.directory || session?.metadata?.["makina.dashboard"] !== true) session = undefined
+    }
+  }
+  if (!session) {
+    try {
+      session = await context.client.session.create({
+        title: "Makina",
+        location,
+        metadata: { "makina.dashboard": true },
+      })
+    } catch (cause) {
+      await context.ui.toast.show({ title: "Could not open Makina", message: String((cause as Error)?.message ?? cause), variant: "error" })
+      return
+    }
+  }
+  await saveDashboardSessions((draft) => { draft.byRoot[location.directory] = session.id })
+
+  if (context.ui.tabs.enabled()) {
+    context.ui.tabs.open(session.id)
+    context.ui.tabs.focus(session.id)
+  } else {
+    context.ui.router.navigate({ type: "session", sessionID: session.id })
+  }
+
+  const activePanel = context.ui.panel.current()
+  if (activePanel?.name === panelName && activePanel.sessionID === session.id) return
+  if (!context.ui.panel.open(panelName, { presentation: "fullscreen" })) {
+    await context.ui.toast.show({ title: "Could not open Makina", message: "The session panel is unavailable in this view.", variant: "warning" })
+  }
 }
