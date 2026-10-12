@@ -1,7 +1,7 @@
 import { readFile, readdir, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { parse as parseYaml } from "yaml"
-import { draftsDir } from "./drafts.ts"
+import { collectDraftFiles, draftsDir } from "./drafts.ts"
 import { loadCheckpoint, slugDir } from "./checkpoint.ts"
 import type { Checkpoint, TaskStatus } from "./types.ts"
 
@@ -12,6 +12,11 @@ export interface DashboardTask {
   stage?: string
 }
 
+export interface DashboardFile {
+  path: string
+  content: string
+}
+
 export interface DashboardPlan {
   slug: string
   title: string
@@ -20,6 +25,7 @@ export interface DashboardPlan {
   outcome: string
   scope: string
   tasks: DashboardTask[]
+  files: DashboardFile[]
   staged: boolean
   checkpoint?: Checkpoint
   execution: "running" | "stop requested" | "stopped" | "failed" | "complete" | "not started" | "interrupted"
@@ -84,6 +90,11 @@ async function readPlan(root: string, slug: string, staged: boolean, sessionIsRu
   const tasks = await Promise.all(
     taskFiles.filter((file) => file.endsWith(".md")).sort().map((file) => readTask(join(tasksDir, file), file, checkpoint)),
   )
+  const files = await Promise.all(
+    (await collectDraftFiles(dir).catch(() => []))
+      .filter((file) => file.toLowerCase().endsWith(".md"))
+      .map(async (file) => ({ path: file, content: await readFile(join(dir, file), "utf8").catch(() => "") })),
+  )
   const live = !staged && await lockIsLive(root, slug, checkpoint, sessionIsRunning)
   const stopPending = !staged && await stat(join(slugDir(root, slug), "stop.requested")).then(() => true, () => false)
   let execution: DashboardPlan["execution"] = staged ? "not started" : checkpoint?.phase === "landed" ? "complete" : checkpoint?.phase === "failed" ? "failed" : checkpoint?.phase === "stopped" ? "stopped" : checkpoint ? "interrupted" : "not started"
@@ -96,6 +107,7 @@ async function readPlan(root: string, slug: string, staged: boolean, sessionIsRu
     outcome: field("Outcome"),
     scope,
     tasks,
+    files,
     staged,
     checkpoint,
     execution,

@@ -52,6 +52,11 @@ describe("Makina dashboard data", () => {
       scope: "# Scope\nBuild the widget.\n",
       execution: "running",
       tasks: [{ id: "widget", title: "Build widget", status: "in_progress", stage: "develop" }],
+      files: [
+        { path: "SCOPE.md", content: "# Scope\nBuild the widget.\n" },
+        { path: "STATUS.md", content: "# Plan 0001 — Add widget\n- **Status:** In progress.\n- **Progress:** 1/2 tasks.\n- **Outcome:** Pending.\n" },
+        { path: "tasks/0101-widget.md", content: "---\nid: widget\ntitle: Build widget\nstatus: in_progress\n---\n" },
+      ],
     })
   })
 

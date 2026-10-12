@@ -5,7 +5,17 @@ import { generateSyntax } from "@opencode/theme/tui"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { requestStop } from "./checkpoint.ts"
 import { loadDashboardPlans, type DashboardPlan } from "./dashboard.ts"
-import { draftsDir } from "./drafts.ts"
+
+type PlanTreeItem = { kind: "plan"; planIndex: number }
+type FileTreeItem = { kind: "file"; planIndex: number; fileIndex: number }
+type TreeItem = PlanTreeItem | FileTreeItem
+
+function flattenTree(plans: DashboardPlan[], expanded: string[]): TreeItem[] {
+  return plans.flatMap((plan, planIndex) => [
+    { kind: "plan" as const, planIndex },
+    ...(expanded.includes(plan.slug) ? plan.files.map((_, fileIndex) => ({ kind: "file" as const, planIndex, fileIndex })) : []),
+  ])
+}
 
 interface DashboardTheme {
   fg: RGBA | string
@@ -51,6 +61,7 @@ export interface MakinaDashboardProps {
 export function MakinaDashboard(props: MakinaDashboardProps) {
   const [plans, setPlans] = createSignal<DashboardPlan[]>([])
   const [selected, setSelected] = createSignal(0)
+  const [expanded, setExpanded] = createSignal<string[]>([])
   const [focusedPane, setFocusedPane] = createSignal<"plans" | "details">("plans")
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal("")
@@ -63,7 +74,7 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
     try {
       const found = await loadDashboardPlans(props.root, (sessionID) => props.context.data.session.status(sessionID) === "running")
       setPlans(found)
-      setSelected((index) => Math.min(index, Math.max(0, found.length - 1)))
+      setSelected((index) => Math.min(index, Math.max(0, flattenTree(found, expanded()).length - 1)))
       setError("")
     } catch (cause) {
       setError(String((cause as Error)?.message ?? cause))
@@ -78,14 +89,32 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
     onCleanup(() => clearInterval(timer))
   })
 
-  const current = (): DashboardPlan | undefined => plans()[selected()]
-
-  const openReview = (plan: DashboardPlan): void => {
-    props.context.ui.router.navigate({
-      type: "plugin",
-      name: "makina-plan-review",
-      data: { root: props.root, draft: plan.slug, planDir: plan.staged ? join(draftsDir(props.root), plan.slug) : join(props.root, "docs", "plans", plan.slug), returnTo: props.context.ui.router.current() },
-    })
+  const treeItems = (): TreeItem[] => flattenTree(plans(), expanded())
+  const activeItem = (): TreeItem | undefined => treeItems()[selected()]
+  const current = (): DashboardPlan | undefined => {
+    const item = activeItem()
+    return item ? plans()[item.planIndex] : undefined
+  }
+  const currentFile = () => {
+    const item = activeItem()
+    return item?.kind === "file" ? plans()[item.planIndex]?.files[item.fileIndex] : undefined
+  }
+  const expandSelected = (): void => {
+    const item = activeItem()
+    if (!item || item.kind !== "plan") return
+    const slug = plans()[item.planIndex]?.slug
+    if (slug && !expanded().includes(slug)) setExpanded((items) => [...items, slug])
+  }
+  const collapseSelected = (): void => {
+    const item = activeItem()
+    if (!item) return
+    const plan = plans()[item.planIndex]
+    if (!plan) return
+    if (item.kind === "file") {
+      const parentIndex = treeItems().findIndex((row) => row.kind === "plan" && row.planIndex === item.planIndex)
+      if (parentIndex >= 0) setSelected(parentIndex)
+    }
+    setExpanded((items) => items.filter((slug) => slug !== plan.slug))
   }
 
   const startOrResume = async (plan: DashboardPlan): Promise<void> => {
@@ -145,10 +174,12 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
       { id: "makina.dashboard.refresh", title: "Refresh Makina dashboard", bind: "r", run: () => { void reload() } },
       { id: "makina.dashboard.run", title: "Run or resume selected plan", bind: "i", enabled: () => current() !== undefined, run: () => { const plan = current(); if (plan) void startOrResume(plan) } },
       { id: "makina.dashboard.stop", title: "Request safe stop", bind: "s", enabled: () => current()?.execution === "running", run: () => { const plan = current(); if (plan) void stop(plan) } },
-      { id: "makina.dashboard.review", title: "Review selected plan files", bind: "v", enabled: () => current() !== undefined, run: () => { const plan = current(); if (plan) openReview(plan) } },
       { id: "makina.dashboard.pane", title: "Switch dashboard pane", bind: "tab", run: () => setFocusedPane((value) => value === "plans" ? "details" : "plans") },
-      { id: "makina.dashboard.plan.previous", title: "Previous plan", bind: "up", enabled: () => focusedPane() === "plans" && plans().length > 0, run: () => setSelected((index) => (index + plans().length - 1) % plans().length) },
-      { id: "makina.dashboard.plan.next", title: "Next plan", bind: "down", enabled: () => focusedPane() === "plans" && plans().length > 0, run: () => setSelected((index) => (index + 1) % plans().length) },
+      { id: "makina.dashboard.plan.previous", title: "Previous plan or file", bind: "up", enabled: () => focusedPane() === "plans" && treeItems().length > 0, run: () => setSelected((index) => (index + treeItems().length - 1) % treeItems().length) },
+      { id: "makina.dashboard.plan.next", title: "Next plan or file", bind: "down", enabled: () => focusedPane() === "plans" && treeItems().length > 0, run: () => setSelected((index) => (index + 1) % treeItems().length) },
+      { id: "makina.dashboard.tree.expand.right", title: "Expand selected plan", bind: "right", enabled: () => focusedPane() === "plans" && activeItem()?.kind === "plan", run: expandSelected },
+      { id: "makina.dashboard.tree.expand.enter", title: "Expand selected plan", bind: "enter", enabled: () => focusedPane() === "plans" && activeItem()?.kind === "plan", run: expandSelected },
+      { id: "makina.dashboard.tree.collapse", title: "Collapse selected plan", bind: "left", enabled: () => focusedPane() === "plans" && activeItem() !== undefined, run: collapseSelected },
       { id: "makina.dashboard.close.escape", title: "Close Makina dashboard", bind: "escape", run: props.onClose },
       { id: "makina.dashboard.close.q", title: "Close Makina dashboard", bind: "q", run: props.onClose },
     ],
@@ -157,6 +188,8 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
   const detail = (): string => {
     const plan = current()
     if (!plan) return loading() ? "Loading Makina plans…" : error() || "No plans found. Use /makina-plan to draft a proposal."
+    const file = currentFile()
+    if (file) return `# ${file.path}\n\n${file.content || "_This file is empty._"}`
     const scope = plan.scope.trim() || "No SCOPE.md available."
     return [
       `# ${plan.title}`,
@@ -186,10 +219,18 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
         <box width="34%" minWidth={28} maxWidth={52} backgroundColor={theme.raised}>
           <select
             height="100%"
-            options={plans().map((plan) => ({
-              name: compactLabel(plan.slug, 24),
-              description: compactLabel(`${plan.staged ? "DRAFT" : plan.status} · ${executionLabel(plan)}`, 26),
-            }))}
+            options={treeItems().map((item) => {
+              if (item.kind === "file") {
+                const file = plans()[item.planIndex]?.files[item.fileIndex]
+                return { name: compactLabel(`  ${file?.path ?? "unknown file"}`, 24), description: file?.path.startsWith("tasks/") ? "Task packet" : "Plan document" }
+              }
+              const plan = plans()[item.planIndex]!
+              const marker = expanded().includes(plan.slug) ? "▾" : "▸"
+              return {
+                name: compactLabel(`${marker} ${plan.slug}`, 24),
+                description: compactLabel(`${plan.staged ? "DRAFT" : plan.status} · ${executionLabel(plan)}`, 26),
+              }
+            })}
             focused={false}
             selectedIndex={selected()}
             backgroundColor={theme.raised}
@@ -208,7 +249,7 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
         </scrollbox>
       </box>
       <box height={1} paddingX={1}>
-        <text fg={theme.muted}>↑↓ plan · tab pane · i run/resume · s safe stop · v view files · r refresh · esc/q close</text>
+        <text fg={theme.muted}>↑↓ navigate · →/enter expand · ← collapse · tab details · i run/resume · s stop · r refresh · esc/q close</text>
       </box>
     </box>
   )
