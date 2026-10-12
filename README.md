@@ -56,6 +56,7 @@ git repository.
 /makina-plan-approve 12                              # publishes docs/plans/0012-... and commits
 /makina-implement docs/plans/0012-retry-budget
 /makina-implement 12
+/makina-repair                                        # TUI: reconcile every plan's status records, then ask direct-commit or a new branch
 ```
 
 Until a draft is approved, `/makina-plan` creates no files and no commits in
