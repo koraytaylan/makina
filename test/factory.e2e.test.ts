@@ -132,6 +132,7 @@ class FakeApi implements SessionApi {
   private sessions = new Map<string, FakeSession>()
   private counter = 0
   readonly sent: Array<{ title: string; prompt: string }> = []
+  readonly created: Array<{ title: string; model: unknown }> = []
 
   constructor(private script: Script) {}
 
@@ -139,14 +140,16 @@ class FakeApi implements SessionApi {
     const id = `fake-${++this.counter}`
     const record = input ?? {}
     const location = record.location as { directory?: string } | undefined
+    const title = String(record.title ?? "")
     this.sessions.set(id, {
       id,
-      title: String(record.title ?? ""),
+      title,
       directory: location?.directory ?? "",
       promptCount: 0,
       prompts: [],
       replies: [],
     })
+    this.created.push({ title, model: record.model })
     return { id }
   }
 
@@ -210,7 +213,7 @@ async function buildRepo(name: string, gateCommand: string): Promise<string> {
   await writeFile(join(root, "README.md"), "# mathmod\n\n## Quality gates\n\n- `bun run checks/verify-mathmod.ts` must pass (exit 0).\n")
   await writeFile(
     join(root, ".makina", "factory.toml"),
-    `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\ncommand = "${gateCommand}"\n`,
+    `base_branch = "main"\nconcurrency = 1\n\n[models]\ndeveloper = "test/dev-model"\nreviewer = "test/rev-model"\narchitect = "test/arch-model"\n\n[[gates]]\nname = "unit"\ncommand = "${gateCommand}"\n`,
   )
   await writeFile(join(root, "checks", "verify-mathmod.ts"), VERIFY_MATHMOD)
   await writeFile(join(root, "checks", "verify-mathops.ts"), VERIFY_MATHOPS)
@@ -317,6 +320,16 @@ describe("factory FSM (mock model)", () => {
     expect(worktreeCount.output.trim()).toBe("1")
     const state = JSON.parse(await Bun.file(join(h.root, ".makina", "factory", "0001-add-math-module", "state.json")).text())
     expect(state.phase).toBe("landed")
+    const modelsFor = (fragment: string) => h.api.created.filter((entry) => entry.title.includes(fragment)).map((entry) => entry.model)
+    expect(modelsFor("] develop")).toEqual([
+      { providerID: "test", id: "dev-model" },
+      { providerID: "test", id: "dev-model" },
+    ])
+    expect(modelsFor("] review")).toEqual([
+      { providerID: "test", id: "rev-model" },
+      { providerID: "test", id: "rev-model" },
+    ])
+    expect(modelsFor("] integration round")).toEqual([{ providerID: "test", id: "arch-model" }])
   }, 180_000)
 
   test("gate failure: output returned to the developer, retry passes", async () => {
@@ -377,6 +390,9 @@ describe("factory FSM (mock model)", () => {
 
     expect(report).toStartWith("completed:")
     expect(h.api.sent.some((entry) => entry.prompt.includes("one edit pass"))).toBe(true)
+    expect(h.api.created.filter((entry) => entry.title.includes("] fix")).map((entry) => entry.model)).toEqual([
+      { providerID: "test", id: "rev-model" },
+    ])
   }, 180_000)
 
   test("integration review: reject round 1, fix pass commits, accept round 2", async () => {
@@ -396,6 +412,9 @@ describe("factory FSM (mock model)", () => {
 
     expect(report).toStartWith("completed:")
     expect(report).toContain("integration review closed after 2 round(s)")
+    expect(h.api.created.filter((entry) => entry.title.includes("integration fix")).map((entry) => entry.model)).toEqual([
+      { providerID: "test", id: "arch-model" },
+    ])
     const note = await Bun.file(join(h.root, "docs", "inv1-note.md")).text()
     expect(note).toContain("INV-1")
     const log = await sh(h.root, "git log --format='%s' --diff-filter=A -- docs/inv1-note.md")

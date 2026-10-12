@@ -76,6 +76,27 @@ gate arrays, and empty gate names/commands fail closed, exactly as in Makina.
 | `caps.plan_critic_iterations` | `3` | accepted (authoring concern) |
 | `caps.integration_review_iterations` | `3` | fix-pass rounds over the plan branch |
 | `[[gates]]` | one `true`/`true` | run in the worktree after develop |
+| `[models] developer` | unset | model for develop and conflict-resolution sessions |
+| `[models] reviewer` | unset | model for packet reviews and the reviewer edit pass |
+| `[models] architect` | unset | model for the integration review and the integration fix pass |
+
+## Models per role
+
+Three roles, exactly Makina's taxonomy. In the repo's `.makina/factory.toml`:
+
+```toml
+[models]
+developer = "anthropic/claude-haiku-5.5"   # packet implementers + conflict resolution
+reviewer   = "ollama-cloud/glm-5.3"         # packet reviews + the reviewer edit pass
+architect  = "anthropic/claude-haiku-5.5#high"  # integration review + fix pass
+```
+
+Model ids are `provider/model` with an optional `#variant`; `opencode models`
+lists what is available. A role left unset inherits the session's default
+model. On the authoring side, pin models in the agents' frontmatter — add
+`model: provider/model` to `agents/makina-plan.md` or
+`agents/makina-critic.md` (subagents use their configured model, or inherit
+the parent session's when none is set).
 
 ## Semantics carried over from Makina
 

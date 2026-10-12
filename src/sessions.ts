@@ -38,12 +38,21 @@ export function extractAssistantText(messages: readonly unknown[]): { id: string
   return undefined
 }
 
+/** Parse a `provider/model` (optional `#variant`) id into a session Model.Ref. */
+export function parseModelRef(model: string): { providerID: string; id: string; variant?: string } {
+  const [providerID, rest] = model.split("/", 2)
+  const [id, variant] = rest.split("#", 2)
+  return variant ? { providerID, id, variant } : { providerID, id }
+}
+
 export interface SpawnOptions {
   parentID: string
   title: string
   directory: string
   agent: string
   permissions: Array<{ action: string; resource: string; effect: string }>
+  /** `provider/model` id (optional `#variant`); omitted → inherit the default. */
+  model?: string
 }
 
 export async function spawnSession(api: SessionApi, options: SpawnOptions): Promise<string> {
@@ -53,6 +62,7 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
     agent: options.agent,
     location: { directory: options.directory },
     permissions: options.permissions,
+    ...(options.model ? { model: parseModelRef(options.model) } : {}),
   })
   return session.id
 }

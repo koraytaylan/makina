@@ -45,6 +45,15 @@ export interface Gate {
   command: string
 }
 
+export interface FactoryModels {
+  /** Model for develop and conflict-resolution sessions, `provider/model`. */
+  developer?: string
+  /** Model for packet review sessions and the reviewer edit pass. */
+  reviewer?: string
+  /** Model for the integration review and the integration fix pass. */
+  architect?: string
+}
+
 export interface FactoryConfig {
   baseBranch: string
   landStrategy: "squash" | "merge"
@@ -57,6 +66,7 @@ export interface FactoryConfig {
   planCriticIterations: number
   integrationReviewIterations: number
   gates: Gate[]
+  models: FactoryModels
 }
 
 /** Volatile run state under `.makina/factory/<slug>/state.json` (gitignored). */

@@ -318,6 +318,7 @@ async function runTask(
         directory: worktree,
         agent: "build",
         permissions: DEVELOPER_RULES,
+        model: config.models.developer,
       })
     }
     tstate.stage = "develop"
@@ -365,6 +366,7 @@ async function runTask(
       directory: worktree,
       agent: "build",
       permissions: REVIEWER_RULES,
+      model: config.models.reviewer,
     })
     let verdict: Verdict | null
     let reviewText = await promptAndExtract(api, reviewerSessionID, reviewPacket({ task, diff, instructions, root: worktree }), {
@@ -407,6 +409,7 @@ async function runTask(
         directory: worktree,
         agent: "build",
         permissions: EDIT_PASS_RULES,
+        model: config.models.reviewer,
       })
       await promptAndExtract(api, fixerSessionID, reviewerFixPacket(findings), { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs })
       await api.remove({ sessionID: fixerSessionID }).catch(() => {})
@@ -483,6 +486,7 @@ async function landTask(
       directory: worktree,
       agent: "build",
       permissions: DEVELOPER_RULES,
+      model: deps.config.models.developer,
     })
     await promptAndExtract(api, resolverSessionID, resolveConflictPacket(replay.conflicts), { retries: deps.config.agentRetries, backoffMs: deps.config.agentRetryBackoffMs })
     await api.remove({ sessionID: resolverSessionID }).catch(() => {})
@@ -515,6 +519,7 @@ async function integrationReview(deps: FactoryDeps, checkpoint: Checkpoint, inte
       directory: integrationWorktree,
       agent: "build",
       permissions: REVIEWER_RULES,
+      model: config.models.architect,
     })
     const text = await promptAndExtract(
       api,
@@ -547,6 +552,7 @@ async function integrationFix(deps: FactoryDeps, integrationWorktree: string, fi
     directory: integrationWorktree,
     agent: "build",
     permissions: EDIT_PASS_RULES,
+    model: config.models.architect,
   })
   await promptAndExtract(api, fixerSessionID, integrationFixPacket(findings, round), { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs })
   await api.remove({ sessionID: fixerSessionID }).catch(() => {})

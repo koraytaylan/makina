@@ -12,6 +12,8 @@ const CAP_KEYS = [
   "integration_review_iterations",
 ] as const
 
+const MODEL_KEYS = ["developer", "reviewer", "architect"] as const
+
 const TOP_KEYS = [
   "base_branch",
   "land_strategy",
@@ -19,6 +21,7 @@ const TOP_KEYS = [
   "task_grain",
   "caps",
   "gates",
+  "models",
 ] as const
 
 /** Parse `.makina/factory.toml` text into a validated config, failing closed. */
@@ -48,6 +51,7 @@ export function parseFactoryConfig(text: string): FactoryConfig {
     planCriticIterations: 3,
     integrationReviewIterations: 3,
     gates: [{ name: "true", command: "true" }],
+    models: {},
   }
 
   const baseBranch = raw.base_branch
@@ -126,6 +130,26 @@ export function parseFactoryConfig(text: string): FactoryConfig {
       }
       return { name, command }
     })
+  }
+
+  const models = raw.models
+  if (models !== undefined) {
+    if (typeof models !== "object" || models === null || Array.isArray(models)) {
+      throw new ConfigError("factory.toml: models must be a table")
+    }
+    for (const key of Object.keys(models as Record<string, unknown>)) {
+      if (!MODEL_KEYS.includes(key as (typeof MODEL_KEYS)[number])) {
+        throw new ConfigError(`factory.toml: unknown models key '${key}' (roles: developer, reviewer, architect)`)
+      }
+    }
+    for (const role of MODEL_KEYS) {
+      const value = (models as Record<string, unknown>)[role]
+      if (value === undefined) continue
+      if (typeof value !== "string" || !/^[a-z0-9._-]+\/[a-z0-9._-]+(#.+)?$/i.test(value)) {
+        throw new ConfigError(`factory.toml: models.${role} must be a 'provider/model' id (optional '#variant')`)
+      }
+      config.models[role] = value
+    }
   }
 
   return config
