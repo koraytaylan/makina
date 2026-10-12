@@ -35,7 +35,9 @@ function guardApi(): SessionApi & { touched: string[] } {
   }
   const api: SessionApi & { touched: string[] } = {
     touched,
+    create: async () => fail("create"),
     get: async () => fail("get"),
+    remove: async () => fail("remove"),
     prompt: async () => fail("prompt"),
     wait: async () => fail("wait"),
     context: async () => fail("context"),

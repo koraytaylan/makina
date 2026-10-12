@@ -78,6 +78,14 @@ describe("promptAndExtract", () => {
     prompts: Array<Record<string, unknown>> = []
     failNext = 0
 
+    async create(): Promise<{ id: string }> {
+      throw new Error("unexpected create")
+    }
+
+    async remove(): Promise<void> {
+      throw new Error("unexpected remove")
+    }
+
     async get(): Promise<Record<string, unknown>> {
       return {}
     }
