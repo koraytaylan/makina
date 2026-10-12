@@ -70,6 +70,29 @@ describe("reply extraction", () => {
   })
 })
 
+describe("multi-step reply extraction", () => {
+  const prompt = "the packet text"
+  test("returns the final answer after tool-driven continuations", () => {
+    const messages = conversation([
+      ["user", prompt],
+      ["assistant", "I will inspect the files."],
+      ["assistant", "the final verdict"],
+      ["user", "an interjection"],
+      ["assistant", "an unrelated reply"],
+    ])
+    expect(extractReplyAfter(messages, prompt)?.text).toBe("the final verdict")
+  })
+
+  test("admission IDs match transformed prompts without reusing old answers", () => {
+    const messages = conversation([
+      ["user", "rewritten by a prompt hook"],
+      ["assistant", "the final verdict"],
+    ])
+    expect(extractReplyAfter(messages, prompt, "msg-0")?.text).toBe("the final verdict")
+    expect(extractReplyAfter(messages, prompt, "missing-id")).toBeUndefined()
+  })
+})
+
 describe("invoking-chat notifier", () => {
   test("report frames the final report as a prompt with the requested delivery", async () => {
     let prompted: Record<string, unknown> | undefined
@@ -176,6 +199,15 @@ test("gives up after exhausting retries", async () => {
   await expect(
     promptAndExtract(api, "s1", "do a thing", { retries: 2, backoffMs: 1 }),
   ).rejects.toThrow(regexPattern2)
+})
+
+test("a session that produced no new answer cannot reuse an earlier acceptance", async () => {
+  const api = new Fake()
+  api.turns = [["assistant", '{"verdict":"ACCEPT","findings":[]}']]
+  api.prompt = () => Promise.resolve({})
+  await expect(
+    promptAndExtract(api, "s1", "new packet", { retries: 1, backoffMs: 1 }),
+  ).rejects.toThrow("no assistant reply")
 })
 
 test("stamps the delivery on every prompt when one is given", async () => {

@@ -1,16 +1,16 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { join, relative, resolve } from "node:path"
+import { mkdir, writeFile } from "node:fs/promises"
+import { isAbsolute, join, relative, resolve } from "node:path"
 import process from "node:process"
 import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolEditor } from "@opencode/plugin/promise/tool"
 import { approvePlan, startPlanAuthor } from "./author.ts"
 import { LockHeldError } from "./checkpoint.ts"
-import { parseFactoryConfig } from "./config.ts"
+import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { runFactory } from "./factory.ts"
-import { isGitRepo } from "./git.ts"
+import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreMessage } from "./noop.ts"
 import {
   approveCommandPrefixPattern,
@@ -123,7 +123,7 @@ async function configTool(
   const root = input.root as string
   const action = input.action as "get" | "set"
   const path = join(root, ".makina", "factory.toml")
-  const text = await readFile(path, "utf8").catch(() => "")
+  const text = await readFactoryConfigText(root)
   if (action === "get") {
     return readConfigTool(text)
   }
@@ -146,6 +146,13 @@ function validateConfigInput(input: {
   }
   if (typeof input.root !== "string") {
     return "root (repository root) is required"
+  }
+  if (!isAbsolute(input.root)) return "root must be an absolute repository path"
+  if (
+    input.values !== undefined &&
+    (typeof input.values !== "object" || input.values === null || Array.isArray(input.values))
+  ) {
+    return "values must be an object"
   }
 }
 
@@ -256,7 +263,7 @@ async function prepareFactoryRun(options: {
   const { context, api, log, sessionId, raw, mode } = options
   const root = await sessionDirectory(api, sessionId)
   const planDir = await resolvePlanDir(root, raw)
-  const configText = await readFile(join(root, ".makina", "factory.toml"), "utf8").catch(() => "")
+  const configText = await readFactoryConfigText(root)
   const config = parseFactoryConfig(configText)
   const plan = await loadPlan(planDir)
   plan.relPath = relative(root, planDir)
@@ -390,14 +397,10 @@ async function sessionDirectory(api: SessionApi, sessionId: string): Promise<str
     location?: { directory?: string } | string
     directory?: { directory?: string }
   }
-  if (typeof info.location === "string") {
-    return info.location
-  }
-  if (info.location?.directory) {
-    return info.location.directory
-  }
-  if (info.directory?.directory) {
-    return info.directory.directory
-  }
-  throw new Error("cannot determine the session's repository directory")
+  const directory =
+    typeof info.location === "string"
+      ? info.location
+      : (info.location?.directory ?? info.directory?.directory)
+  if (!directory) throw new Error("cannot determine the session's repository directory")
+  return repositoryRoot(directory)
 }

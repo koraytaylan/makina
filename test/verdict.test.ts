@@ -39,4 +39,23 @@ describe("verdict parsing", () => {
   test("missing severity defaults to undefined, findings non-array to empty", () => {
     expect(parseVerdict('{"verdict": "ACCEPT"}')?.findings).toEqual([])
   })
+
+  test("malformed findings and acceptance with unresolved findings fail closed", () => {
+    expect(parseVerdict('{"verdict":"ACCEPT","findings":"invalid"}')).toBeNull()
+    expect(parseVerdict('{"verdict":"REJECT","findings":[null]}')).toBeNull()
+    expect(parseVerdict('{"verdict":"ACCEPT","findings":[{"title":"still broken"}]}')).toBeNull()
+    expect(
+      parseVerdict(
+        `${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\n{"verdict":"REJECT","findings":"invalid"}`,
+      ),
+    ).toBeNull()
+  })
+
+  test("prose quotes and unmatched closing braces do not hide a valid verdict", () => {
+    expect(
+      parseVerdict(
+        `The command printed } and an unmatched " quote.\n${fencedVerdict({ verdict: "ACCEPT", findings: [] })}`,
+      )?.verdict,
+    ).toBe("ACCEPT")
+  })
 })

@@ -93,15 +93,22 @@ never their existence, and approval is not gated on them.
 
 ## Install
 
-Global plugin discovery loads direct `.ts` files from
-`~/.config/opencode/plugins/`. Since this project lives outside that
-directory, add a one-line loader file there:
+Load this checkout by adding its absolute directory to the `plugins` array in
+your global `~/.config/opencode/opencode.json(c)` (preserving other settings):
+
+```jsonc
+{
+  "plugins": ["/home/you/Workspace/makina/opencode-makina"]
+}
+```
+
+Alternatively, add a loader directory under `~/.config/opencode/plugins/`:
 
 ```sh
 mkdir -p ~/.config/opencode/plugins/makina
 cat > ~/.config/opencode/plugins/makina/index.ts <<'EOF'
 // Server entry: factory + tools + commands.
-export { default } from "file:///home/you/Workspace/makina/opencode-makina/index.ts"
+export { default } from "file:///home/you/Workspace/makina/opencode-makina/src/index.ts"
 EOF
 cat > ~/.config/opencode/plugins/makina/tui.ts <<'EOF'
 // TUI entry: the native /makina-config picker.
@@ -109,16 +116,14 @@ export { default } from "file:///home/you/Workspace/makina/opencode-makina/src/t
 EOF
 ```
 
-That is the entire install: `index.ts` serves the factory and commands,
+That is the entire install: `src/index.ts` serves the factory and commands,
 `tui.ts` serves the `/makina-config` picker. (The project keeps its own
-`node_modules`; the `file://` imports resolve through the real path. Note: a
-`plugins` entry inside `opencode.json(c)` with a local directory path is
-ignored by the V2 config loader — use the loader directory instead.)
+`node_modules`; the `file://` imports resolve through the real path.)
 
 ## Factory config
 
 `.makina/factory.toml` (absent → defaults); unknown keys — obsolete keys left
-by an older schema, e.g. `[models]` — are ignored so existing files survive
+by an older schema — are ignored so existing files survive
 schema changes; zero caps, empty gate arrays, and empty gate names/commands
 fail closed, exactly as in Makina.
 
@@ -135,11 +140,13 @@ fail closed, exactly as in Makina.
 | `caps.plan_critic_iterations` | `3` | accepted (authoring concern) |
 | `caps.integration_review_iterations` | `3` | fix-pass rounds over the plan branch |
 | `[[gates]]` | one `true`/`true` | run in the worktree after develop |
+| `models.spawn` | `false` | explicit opt-in required before configuring any role model |
 | `models.developer` | — | subagent model for develop, gate feedback, and conflict resolution; unset → the invoking session works |
 | `models.reviewer` | — | subagent model for review rounds and the reviewer edit pass; unset → a relayed `explore` review in the conversation |
 | `models.architect` | — | subagent model for the integration review and fix pass; unset → a relayed `explore` review in the conversation |
 
-Per-role models: `[models]` names a `provider/model[#variant]` id per role —
+Per-role models: `[models]` requires `spawn = true` and names a
+`provider/model[#variant]` id per role (model IDs may include `/`) —
 the factory spawns that role's subagents on it from the main thread, so
 orchestration stays in the conversation while the role's work turns delegate.
 A role left unset keeps today's behavior: its turns are prompts the invoking
@@ -204,7 +211,8 @@ and may not even be callable).
   `squash`/`merge` onto the base branch; the integration worktree and plan
   branch are purged.
 - **Lock**: a run lock under `.makina/factory/<slug>/` refuses concurrent
-  runs and goes stale after 30 minutes.
+  runs; after 30 minutes a dead owner's lock can be reclaimed, but a live
+  owner's lock never expires solely because the run is long.
 
 ## Development
 

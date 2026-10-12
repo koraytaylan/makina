@@ -55,6 +55,12 @@ export async function isGitRepo(cwd: string): Promise<boolean> {
   return result.code === 0 && result.stdout.trim() === "true"
 }
 
+/** Resolve an invoking directory to its checkout root, refusing non-repositories. */
+export async function repositoryRoot(cwd: string): Promise<string> {
+  if (!(await isGitRepo(cwd))) throw new Error(`refused: ${cwd} is not a git repository`)
+  return (await gitOk(cwd, ["rev-parse", "--show-toplevel"])).trim()
+}
+
 export async function statusClean(cwd: string): Promise<boolean> {
   const out = await gitOk(cwd, ["status", "--porcelain"])
   return out.trim() === ""

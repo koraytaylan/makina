@@ -228,6 +228,11 @@ test("malformed task packets cannot disappear from a repair assessment", async (
   await writeFile(join(root, "docs/plans/0001-a/tasks/0102-b.md"), "broken packet\n")
   const scan = await scanPlanRepairs(root)
   expect(scan.repaired).toEqual([])
+  await writeFile(
+    join(root, "docs/plans/0001-a/tasks/0102-b.md"),
+    "---\nstatus: done\nmerged_as: abc\n---\n",
+  )
+  expect((await scanPlanRepairs(root)).repaired).toEqual([])
 })
 
 test("stale scans cannot mark newly unfinished tasks completed", async () => {

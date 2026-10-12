@@ -53,6 +53,8 @@ interface Message {
   id?: string
   type?: string
   content?: Array<{ type?: string; text?: string }>
+  finish?: string
+  error?: unknown
 }
 
 function messageText(message: Message): string {
@@ -68,6 +70,7 @@ export function extractAssistantText(
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i] as Message
     if (message.type === "assistant" && message.id) {
+      if (message.error || message.finish === "tool-calls") return undefined
       return { id: message.id, text: messageText(message) }
     }
   }
@@ -76,34 +79,31 @@ export function extractAssistantText(
 
 /**
  * The assistant reply that answers `promptText`: the first assistant message
- * after the last user message carrying exactly that text. The invoking session
+ * after the last user message carrying exactly that text (or its admission ID). The invoking session
  * is the worker, so the user can interject mid-run — their message and its
  * reply land between factory turns — and the last assistant message alone
- * would then be the wrong one. Falls back to the last assistant message when
+ * would then be the wrong one. Tool-call continuations are skipped in favor of
+ * the final assistant response before the next user message. Falls back to the last assistant message when
  * the prompt is not found in the context (hosts that reshape injected text).
  */
 export function extractReplyAfter(
   messages: readonly unknown[],
   promptText: string,
+  promptId?: string,
 ): { id: string; text: string } | undefined {
-  let at = -1
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i] as Message
-    if (message.type === "user" && messageText(message) === promptText) {
-      at = i
-      break
-    }
-  }
+  const at = messages.findLastIndex((raw) => {
+    const message = raw as Message
+    return (
+      message.type === "user" &&
+      (promptId ? message.id === promptId : messageText(message) === promptText)
+    )
+  })
   if (at === -1) {
-    return extractAssistantText(messages)
+    return promptId ? undefined : extractAssistantText(messages)
   }
-  for (let i = at + 1; i < messages.length; i++) {
-    const message = messages[i] as Message
-    if (message.type === "assistant" && message.id) {
-      return { id: message.id, text: messageText(message) }
-    }
-  }
-  return undefined
+  const following = messages.slice(at + 1)
+  const nextUser = following.findIndex((raw) => (raw as Message).type === "user")
+  return extractAssistantText(nextUser === -1 ? following : following.slice(0, nextUser))
 }
 
 /** Parse a `provider/model` (optional `#variant`) id into a session Model.Ref. */
@@ -182,15 +182,17 @@ export async function promptAndExtract(
       await sleep(options.backoffMs * 2 ** (attempt - 1))
     }
     try {
+      const before = await api.context({ sessionID: sessionId })
+      const previousIds = new Set(before.map((message) => (message as Message).id))
       const input: Record<string, unknown> = { sessionID: sessionId, text }
       if (options.delivery) {
         input.delivery = options.delivery
       }
-      await api.prompt(input)
+      const admitted = (await api.prompt(input)) as { id?: string } | undefined
       await api.wait({ sessionID: sessionId })
       const messages = await api.context({ sessionID: sessionId })
-      const reply = extractReplyAfter(messages, text)
-      if (!reply) {
+      const reply = extractReplyAfter(messages, text, admitted?.id)
+      if (!reply || previousIds.has(reply.id) || reply.text.trim() === "") {
         throw new TransientError("session produced no assistant reply")
       }
       return reply.text

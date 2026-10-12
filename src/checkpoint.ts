@@ -53,7 +53,8 @@ export async function ensureGitignore(root: string): Promise<boolean> {
   let text = ""
   try {
     text = await readFile(path, "utf8")
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
     text = ""
   }
   const covers = text.split("\n").some((line) => {

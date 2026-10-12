@@ -28,7 +28,7 @@ function scanBraceCharacter(
       state.start = index
     }
     state.depth += 1
-  } else if (character === "}") {
+  } else if (character === "}" && state.depth > 0) {
     state.depth -= 1
     if (state.depth === 0 && state.start >= 0) {
       spans.push([state.start, index + 1])
@@ -47,7 +47,7 @@ function jsonSpans(text: string): [number, number][] {
       scanStringCharacter(state, character)
       continue
     }
-    if (character === '"') {
+    if (character === '"' && state.depth > 0) {
       state.inString = true
     } else {
       scanBraceCharacter(state, character, i, spans)
@@ -56,9 +56,10 @@ function jsonSpans(text: string): [number, number][] {
   return spans
 }
 
-function parseFinding(item: unknown): Finding {
+function parseFinding(item: unknown): Finding | null {
   const value = typeof item === "object" && item !== null ? item : {}
   const finding = value as Record<string, unknown>
+  if (typeof finding.title !== "string" || finding.title.trim() === "") return null
   let severity: Verdict["findings"][number]["severity"]
   if (
     finding.severity === "blocker" ||
@@ -68,7 +69,7 @@ function parseFinding(item: unknown): Finding {
     severity = finding.severity
   }
   return {
-    title: String(finding.title ?? "untitled finding"),
+    title: finding.title,
     severity,
     file: typeof finding.file === "string" ? finding.file : undefined,
     note: typeof finding.note === "string" ? finding.note : undefined,
@@ -86,10 +87,14 @@ function coerce(raw: unknown): Verdict | null {
     return null
   }
   const findingsRaw = record.findings
+  if (findingsRaw !== undefined && !Array.isArray(findingsRaw)) return null
   let findings: Finding[] = []
   if (Array.isArray(findingsRaw)) {
-    findings = findingsRaw.map(parseFinding)
+    const parsed = findingsRaw.map(parseFinding)
+    if (parsed.some((finding) => finding === null)) return null
+    findings = parsed as Finding[]
   }
+  if (verdict === "ACCEPT" && findings.length > 0) return null
   return { verdict, findings }
 }
 
@@ -104,10 +109,12 @@ export function parseVerdict(text: string): Verdict | null {
   for (let i = spans.length - 1; i >= 0; i--) {
     const slice = text.slice(spans[i][0], spans[i][1])
     try {
-      const verdict = coerce(JSON.parse(slice))
+      const raw: unknown = JSON.parse(slice)
+      const verdict = coerce(raw)
       if (verdict) {
         return verdict
       }
+      if (typeof raw === "object" && raw !== null && "verdict" in raw) return null
     } catch {
       // not valid JSON — keep looking at earlier spans
     }

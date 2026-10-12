@@ -50,7 +50,8 @@ export async function recordPlanRun(planDir: string, line: string): Promise<void
   let text = ""
   try {
     text = await readFile(path, "utf8")
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
     text = "# Plan status\n"
   }
   const heading = "## Factory runs"
@@ -65,17 +66,16 @@ export async function recordPlanRun(planDir: string, line: string): Promise<void
 
 /** Set a `status:` field in a Markdown file's frontmatter, adding the block when absent. */
 export async function writeStatusMarker(path: string, status: string): Promise<void> {
-  const text = await readFile(path, "utf8").catch(() => undefined)
+  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+  })
   if (text === undefined) {
     return
   }
-  try {
-    await writeFile(path, withFrontmatter(text, { status }))
-  } catch {
-    // No frontmatter block to update — prepend one so the record is always
-    // writable and the two completion records can stay aligned.
-    await writeFile(path, `---\nstatus: ${status}\n---\n${text}`)
-  }
+  const updated = frontmatterHeaderPattern.test(text)
+    ? withFrontmatter(text, { status })
+    : `---\nstatus: ${status}\n---\n${text}`
+  await writeFile(path, updated)
 }
 
 /** The status recorded in a plan's own STATUS.md (frontmatter, then bullet). */
@@ -135,10 +135,10 @@ export async function recordRollupRow(
   const number = slug.split("-")[0]
   // Read once per invocation: appending must see the row a prior plan added.
   await mkdir(join(root, "docs", "plans"), { recursive: true })
-  const text = await readFile(path, "utf8").catch(
-    () =>
-      "# Plans\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n",
-  )
+  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+    return "# Plans\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n"
+  })
   const lines = text.split("\n")
   let rowUpdated = false
   for (let i = 0; i < lines.length; i++) {

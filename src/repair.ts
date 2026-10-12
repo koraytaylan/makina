@@ -85,11 +85,12 @@ async function readTaskKind(path: string): Promise<PlanTaskStatus> {
   } catch {
     // Malformed packets still count as unfinished; never omit them from completion.
   }
+  const id = typeof meta.id === "string" && meta.id.trim() !== "" ? meta.id : undefined
   return {
-    id: typeof meta.id === "string" ? meta.id : path,
-    status: normalizeTaskStatus(meta.status) ?? "unknown",
+    id: id ?? path,
+    status: id ? (normalizeTaskStatus(meta.status) ?? "unknown") : "unknown",
     kind: meta.kind === "chore" ? "chore" : "task",
-    gated: meta.gated === true,
+    gated: id !== undefined && meta.gated === true,
     merged_as: typeof meta.merged_as === "string" ? meta.merged_as : "",
   }
 }

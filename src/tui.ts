@@ -4,14 +4,14 @@
  * the same fail-closed config validation the factory uses. Zero model spend.
  */
 
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Plugin } from "@opencode/plugin/tui"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { parseFactoryConfig } from "./config.ts"
+import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { isGitRepo } from "./git.ts"
+import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreRejection, noop } from "./noop.ts"
 import { applyPlanRepairs, type RepairReport, scanPlanRepairs } from "./repair.ts"
 import { registerMakinaDashboard } from "./tuiDashboard.tsx"
@@ -82,11 +82,12 @@ export default Plugin.define({
 })
 
 async function runConfig(context: TuiContext): Promise<void> {
-  const root = (context.location ?? context.data.location.default()).directory
-  if (!(await isGitRepo(root))) {
-    showRefusedToast(context, root)
+  const directory = (context.location ?? context.data.location.default()).directory
+  if (!(await isGitRepo(directory))) {
+    showRefusedToast(context, directory)
     return
   }
+  const root = await repositoryRoot(directory)
   const loaded = await loadSettings(context, root)
   if (!loaded) {
     return
@@ -137,7 +138,7 @@ async function loadSettings(
   context: TuiContext,
   root: string,
 ): Promise<{ text: string; config: FactoryConfig } | undefined> {
-  const text = await readFile(join(root, ".makina", "factory.toml"), "utf8").catch(() => "")
+  const text = await readFactoryConfigText(root)
   try {
     return { text, config: parseFactoryConfig(text) }
   } catch (error) {
@@ -205,8 +206,8 @@ async function promptConcurrency(
     if (raw.trim() === "") {
       break
     }
-    const parsed = Number.parseInt(raw.trim(), 10)
-    if (Number.isInteger(parsed) && parsed >= 1) {
+    const parsed = Number(raw.trim())
+    if (Number.isSafeInteger(parsed) && parsed >= 1) {
       concurrency = parsed
       break
     }
@@ -334,7 +335,8 @@ async function runRepair(context: TuiContext): Promise<void> {
     return
   }
 
-  const scan = await scanPlanRepairs(root)
+  const repository = await repositoryRoot(root)
+  const scan = await scanPlanRepairs(repository)
   if (scan.repaired.length === 0) {
     await context.ui.dialog.alert({
       title: "Makina repair",
@@ -362,7 +364,7 @@ async function runRepair(context: TuiContext): Promise<void> {
     return
   }
 
-  const report = await applyPlanRepairs(root, scan, noop, mode)
+  const report = await applyPlanRepairs(repository, scan, noop, mode)
   await context.ui.dialog.alert({
     title: "Makina repair",
     message: repairMessage(report),

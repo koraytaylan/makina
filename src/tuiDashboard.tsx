@@ -1,10 +1,11 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { generateSyntax } from "@opencode/theme/tui"
-import type { RGBA, SyntaxStyle } from "@opentui/core"
+import { type CliRenderer, type RGBA, SyntaxStyle } from "@opentui/core"
+import { useRenderer } from "@opentui/solid"
 import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { requestStop } from "./checkpoint.ts"
 import { type DashboardPlan, loadDashboardPlans } from "./dashboard.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
 
 const SIDEBAR_MAX_WIDTH = 52
@@ -105,8 +106,9 @@ export interface MakinaDashboardProps {
 }
 
 export function MakinaDashboard(props: MakinaDashboardProps) {
+  const renderer = useRenderer()
   const state = createDashboardSignals()
-  const { theme, syntaxStyle } = dashboardPresentation(props.context)
+  const { theme, syntaxStyle } = dashboardPresentation(props.context, renderer)
   const reload = dashboardReloader(props, state)
   refreshDashboardPeriodically(reload)
   const selection = dashboardSelection(state)
@@ -216,15 +218,51 @@ function createDashboardSignals() {
   }
 }
 
-function dashboardPresentation(context: TuiContext): {
+function dashboardPresentation(
+  context: TuiContext,
+  renderer: CliRenderer,
+): {
   theme: DashboardTheme
   syntaxStyle: SyntaxStyle
 } {
-  // The host and plugin share the same SyntaxStyle despite the theme package's pinned minor.
   return {
     theme: dashboardTheme(context),
-    syntaxStyle: generateSyntax(context.theme) as unknown as SyntaxStyle,
+    syntaxStyle: dashboardSyntax(context, renderer),
   }
+}
+
+function dashboardSyntax(context: TuiContext, renderer: CliRenderer): SyntaxStyle {
+  const { markdown, syntax, text } = context.theme
+  // Construct styles with the same OpenTUI runtime that renders this component;
+  // importing the theme generator also loads its separately pinned core runtime.
+  const style = SyntaxStyle.fromTheme(
+    [
+      { scope: ["default"], style: { foreground: text.base } },
+      { scope: ["markup.heading"], style: { foreground: markdown.heading, bold: true } },
+      {
+        scope: ["markup.bold", "markup.strong"],
+        style: { foreground: markdown.strong, bold: true },
+      },
+      { scope: ["markup.italic"], style: { foreground: markdown.emphasis, italic: true } },
+      {
+        scope: ["markup.raw", "markup.raw.block", "markup.raw.inline"],
+        style: { foreground: markdown.code },
+      },
+      {
+        scope: ["markup.link", "markup.link.url"],
+        style: { foreground: markdown.link, underline: true },
+      },
+      { scope: ["markup.list"], style: { foreground: markdown.listItem } },
+      { scope: ["markup.quote"], style: { foreground: markdown.blockQuote, italic: true } },
+      ...Object.entries(syntax).map(([scope, foreground]) => ({
+        scope: [scope],
+        style: { foreground },
+      })),
+    ],
+    renderer.nativeScene,
+  )
+  onCleanup(() => style.destroy())
+  return style
 }
 
 function refreshDashboardPeriodically(reload: () => Promise<void>): void {
@@ -760,7 +798,11 @@ export function registerMakinaDashboard(context: TuiContext): () => void {
     render: (panel) => (
       <Show when={panel.name === panelName}>
         <MakinaDashboard
-          root={context.location?.directory ?? context.data.location.default().directory}
+          root={
+            context.data.session.get(panel.sessionID)?.location.directory ??
+            context.location?.directory ??
+            context.data.location.default().directory
+          }
           sessionID={panel.sessionID}
           panelWidth={panel.width}
           onClose={() => {
@@ -802,7 +844,13 @@ async function openDashboardTab(
     mutation: (draft: { byRoot: Record<string, string> }) => void,
   ) => Promise<void>,
 ): Promise<void> {
-  const location = context.location ?? context.data.location.default()
+  const invoking = context.location ?? context.data.location.default()
+  const location = {
+    ...invoking,
+    directory: (await isGitRepo(invoking.directory))
+      ? await repositoryRoot(invoking.directory)
+      : invoking.directory,
+  }
   let session = findActiveDashboardSession(context, location.directory)
   if (!session) {
     session = await findStoredDashboardSession(
@@ -860,11 +908,19 @@ async function findStoredDashboardSession(
 async function createDashboardSession(context: TuiContext, location: { directory: string }) {
   try {
     const model = selectedModelRef(context)
+    if (!model) {
+      await context.ui.toast.show({
+        title: "Select a model first",
+        message: "Makina refuses to create a dashboard session without a selected model.",
+        variant: "error",
+      })
+      return
+    }
     return await context.client.session.create({
       title: "Makina",
       location,
       metadata: { "makina.dashboard": true },
-      ...(model ? { model } : {}),
+      model,
     })
   } catch (cause) {
     await context.ui.toast.show({

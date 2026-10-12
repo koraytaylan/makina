@@ -138,8 +138,12 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   const rel = join("docs", "plans", publishAs)
   const dest = join(root, rel)
   await copyDraft(root, draftPath, dest)
+  const copiedIssue = await copiedDraftIssue(dest, publishAs)
+  if (copiedIssue) return copiedIssue
   if (publishAs !== name) {
     await rewritePlanName(dest, name, publishAs)
+    const rewrittenIssue = await copiedDraftIssue(dest, publishAs)
+    if (rewrittenIssue) return rewrittenIssue
   }
   await gitOk(root, ["add", "--", rel])
   await gitOk(root, ["commit", "-m", `chore: author plan ${publishAs}`, "--", rel])
@@ -157,6 +161,13 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
     "",
     "Approval only publishes and commits the plan; implementation was not started.",
   ].join("\n")
+}
+
+async function copiedDraftIssue(dest: string, name: string): Promise<string | undefined> {
+  const { plan, issues } = await validatePlan(dest)
+  if (plan) return undefined
+  await rm(dest, { recursive: true, force: true })
+  return `refused: copied draft ${name} failed validation — nothing was committed: ${issues.join("; ")}`
 }
 
 async function copyDraft(root: string, draftPath: string, dest: string): Promise<void> {

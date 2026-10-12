@@ -13,6 +13,7 @@ import type { RGBA } from "@opentui/core"
 import { createSignal } from "solid-js"
 import { collectDraftFiles, draftsDir, listDrafts, matchDraftName } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
 
 export interface ReviewTheme {
@@ -308,7 +309,7 @@ export function registerPlanReview(context: TuiContext): () => void {
 
 async function openReview(context: TuiContext, input: string): Promise<void> {
   const location = context.location ?? context.data.location.default()
-  const root = location.directory
+  const root = await repositoryRoot(location.directory)
   const drafts = await listDrafts(root)
   if (drafts.length === 0) {
     context.ui.toast.show({

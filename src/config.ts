@@ -1,8 +1,20 @@
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
 import { parse } from "smol-toml"
 import { modelReferencePattern } from "./patterns.ts"
 import type { FactoryConfig } from "./types.ts"
 
 export class ConfigError extends Error {}
+
+/** Only a missing config uses defaults; unreadable files must never be treated as empty. */
+export function readFactoryConfigText(root: string): Promise<string> {
+  return readFile(join(root, ".makina", "factory.toml"), "utf8").catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+      return ""
+    },
+  )
+}
 
 const CAP_KEYS = [
   "gate_iterations",
@@ -90,7 +102,7 @@ function applyConcurrency(value: unknown, config: FactoryConfig): void {
   if (value === undefined) {
     return
   }
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
     throw new ConfigError("factory.toml: concurrency must be an integer >= 1")
   }
   config.concurrency = value
@@ -118,7 +130,7 @@ function applyCaps(value: unknown, config: FactoryConfig): void {
     if (cap === undefined) {
       return
     }
-    if (typeof cap !== "number" || !Number.isInteger(cap) || cap < 1) {
+    if (typeof cap !== "number" || !Number.isSafeInteger(cap) || cap < 1) {
       throw new ConfigError(`factory.toml: caps.${tomlKey} must be an integer >= 1`)
     }
     ;(config as unknown as Record<string, number>)[target] = cap
