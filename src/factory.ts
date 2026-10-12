@@ -225,7 +225,7 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
       await gitOk(root, ["merge", "--squash", planBranch])
       const taskLines = plan.tasks
         .filter((task) => !task.gated && statuses.get(task.id) === "done")
-        .map((task) => `- ${task.id}: ${task.title}`)
+        .map((task) => `- ${task.id}: ${task.title}${checkpoint.tasks[task.id]?.landingOid ? ` (merged as ${checkpoint.tasks[task.id].landingOid})` : ""}`)
         .join("\n")
       await commitAll(
         root,
@@ -351,8 +351,8 @@ async function runTask(
     }
 
     // ---- Review (a fresh reviewer each round, memoryless) ----
-    if (task.status !== "in_review") {
-      await writeTaskStatus(worktree, plan, task, { status: "in_review" })
+    await writeTaskStatus(worktree, plan, task, { status: "in_review" })
+    if (!(await statusClean(worktree))) {
       await commitAll(worktree, `chore: submit task ${task.id} for review`)
     }
     tstate.stage = "review"
@@ -410,6 +410,9 @@ async function runTask(
       })
       await promptAndExtract(api, fixerSessionID, reviewerFixPacket(findings), { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs })
       await api.remove({ sessionID: fixerSessionID }).catch(() => {})
+      if (!(await statusClean(worktree))) {
+        await commitAll(worktree, `chore: apply review fixes for ${task.id}`)
+      }
       const regates = await Promise.all(config.gates.map(async (gate) => (await runShell(worktree, gate.command)).code === 0))
       if (regates.every(Boolean)) {
         const landed = await landTask(deps, checkpoint, task, serialized)
@@ -547,5 +550,7 @@ async function integrationFix(deps: FactoryDeps, integrationWorktree: string, fi
   })
   await promptAndExtract(api, fixerSessionID, integrationFixPacket(findings, round), { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs })
   await api.remove({ sessionID: fixerSessionID }).catch(() => {})
-  await commitAll(integrationWorktree, `chore: address integration round ${round} findings`)
+  if (!(await statusClean(integrationWorktree))) {
+    await commitAll(integrationWorktree, `chore: address integration round ${round} findings`)
+  }
 }

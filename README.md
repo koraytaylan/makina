@@ -100,7 +100,7 @@ gate arrays, and empty gate names/commands fail closed, exactly as in Makina.
 
 ```sh
 bun install
-bun test        # unit tests for config/plan/verdict/status/checkpoint
+bun test        # unit tests + mock-model end-to-end runs of the full FSM (no model calls)
 bunx tsc --noEmit
 ```
 
