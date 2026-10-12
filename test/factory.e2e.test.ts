@@ -1,9 +1,7 @@
 /**
  * Mock-model end-to-end tests for the factory FSM. The SessionApi seam is
- * faked with scripted conversations: with no [models] configured, every
- * packet — develop, review relay, fixes, integration — lands in the invoking
- * session's conversation; with [models] configured, the factory spawns
- * per-role subagent sessions and the packets land there instead. Replies are
+ * faked with scripted conversations: every role packet lands in an isolated
+ * child on its override or the main chat's explicitly selected model. Replies are
  * dispatched by packet content. Every host-side behavior — git repo,
  * worktrees, gates, frontmatter, merges, landing, roll-up, purge — runs for
  * real. No model calls, no OpenCode server, no runtimes beyond bun itself:
@@ -188,6 +186,10 @@ class FakeApi implements SessionApi {
   readonly created: Record<string, unknown>[] = []
   /** Session IDs the factory removed. */
   readonly removed: string[] = []
+  readonly interrupted: string[] = []
+  readonly activity: Record<string, unknown>[] = []
+  parentModel: unknown = { providerID: "test", id: "parent-model", variant: "high" }
+  private readonly counts = new Map<string, number>()
   /** Overlap detector: no conversation may answer two prompts at once. */
   maxInFlight = 0
   /** Role subagents run their own conversations — they may overlap. */
@@ -224,8 +226,9 @@ class FakeApi implements SessionApi {
     const record = input ?? {}
     const id = `child-${this.created.length + 1}`
     this.created.push(record)
-    const location = record.location as { directory?: string } | undefined
-    this.session(id, String(record.title ?? ""), location?.directory ?? "")
+    // V2 links children at their parent's location, ignoring create.location.
+    const parent = this.sessions.get(String(record.parentID))
+    this.session(id, String(record.title ?? ""), parent?.directory ?? "")
     return Promise.resolve({ id })
   }
 
@@ -235,8 +238,30 @@ class FakeApi implements SessionApi {
     return Promise.resolve()
   }
 
-  get(): Promise<Record<string, unknown>> {
-    return Promise.resolve({ id: "fake-parent" })
+  get(input: { sessionID: string }): Promise<Record<string, unknown>> {
+    const session = this.sessions.get(input.sessionID)
+    return Promise.resolve({
+      id: input.sessionID,
+      model: this.parentModel,
+      location: { directory: session?.directory ?? "" },
+    })
+  }
+
+  move(input: { sessionID: string; directory: string }): Promise<unknown> {
+    const session = this.sessions.get(input.sessionID)
+    if (!session) return Promise.reject(new Error("unknown child"))
+    session.directory = input.directory
+    return Promise.resolve(undefined)
+  }
+
+  synthetic(input: Record<string, unknown>): Promise<unknown> {
+    this.activity.push(input)
+    return Promise.resolve({})
+  }
+
+  interrupt(input: { sessionID: string }): Promise<unknown> {
+    this.interrupted.push(input.sessionID)
+    return Promise.resolve(undefined)
   }
 
   private dispatch(
@@ -300,8 +325,8 @@ class FakeApi implements SessionApi {
         session.lastTask = task
       }
       const key = `${kind}:${task}`
-      const ordinal = (session.counts.get(key) ?? 0) + 1
-      session.counts.set(key, ordinal)
+      const ordinal = (this.counts.get(key) ?? 0) + 1
+      this.counts.set(key, ordinal)
       const reply = (await handler?.({ kind, prompt: text, task, ordinal })) ?? "OK"
       session.turns.push({ role: "assistant", text: reply })
       return {}
@@ -500,7 +525,7 @@ test(
 )
 
 test(
-  "happy path: every turn stays in the invoking conversation",
+  "default roles inherit the selected model while the main chat only orchestrates",
   async () => {
     const h = await harness("happy-conversation", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
@@ -508,14 +533,27 @@ test(
       integration: ACCEPT,
     })
     await h.run()
-    expect(h.api.created).toEqual([])
+    expect(h.api.created).toHaveLength(EXPECTED_SESSION_OPERATIONS)
+    expect(h.api.created.every((entry) => entry.parentID === "fake-parent")).toBe(true)
+    expect(
+      h.api.created.every(
+        (entry) => JSON.stringify(entry.model) === JSON.stringify(h.api.parentModel),
+      ),
+    ).toBe(true)
+    expect(h.api.promptsOf("fake-parent")).toEqual([])
+    expect(
+      h.api.activity.every((entry) => entry.sessionID === "fake-parent" && entry.resume === false),
+    ).toBe(true)
+    expect(h.api.activity.some((entry) => String(entry.text).includes("landed as"))).toBe(true)
     expect(
       h.api.prompts.filter((text) => text.includes("You are the factory developer")),
     ).toHaveLength(2)
-    expect(h.api.prompts.filter((text) => text.includes("factory review stage"))).toHaveLength(2)
+    expect(
+      h.api.prompts.filter((text) => text.includes("You are the factory reviewer")),
+    ).toHaveLength(2)
     expect(h.api.maxInFlight).toBe(1)
     expect(h.logs).toContain(
-      "task add-math-functions: developing in the invoking session — Add math functions to mathmod",
+      "task add-math-functions: developing in a developer subagent on test/parent-model#high — Add math functions to mathmod",
     )
     expect(
       h.logs.some((line) =>
@@ -615,12 +653,13 @@ test(
 )
 
 test(
-  "review cap exhaustion: one reviewer edit pass, then land",
+  "review cap exhaustion: one reviewer edit pass requires fresh acceptance before landing",
   async () => {
+    let fixed = false
     const h = await harness("editpass", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ({ task }) =>
-        task === "0101-add-math-functions"
+        task === "0101-add-math-functions" && !fixed
           ? verdictReply("REJECT", [
               {
                 title: "style gripe",
@@ -629,7 +668,10 @@ test(
               },
             ])
           : verdictReply("ACCEPT"),
-      fix: ({ prompt }) => `Applied the fixes in ${checkoutOf(prompt)}; Done when passes: exit 0.`,
+      fix: ({ prompt }) => {
+        fixed = true
+        return `Applied the fixes in ${checkoutOf(prompt)}; Done when passes: exit 0.`
+      },
       integration: ACCEPT,
     })
     const report = await h.run()
@@ -638,7 +680,7 @@ test(
     const editPass = h.api.prompts.find((text) => text.includes("one edit pass"))
     expect(editPass).toBeDefined()
     expect(editPass).toContain(".makina/factory/0001-add-math-module/wt/")
-    expect(h.api.created).toEqual([])
+    expect(h.api.promptsOf("fake-parent")).toEqual([])
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -676,13 +718,13 @@ test(
     expect(note).toContain("INV-1")
     const log = await sh(h.root, "git log --format='%s' --diff-filter=A -- docs/inv1-note.md")
     expect(log.output).toContain("chore: land plan 0001-add-math-module")
-    expect(h.api.created).toEqual([])
+    expect(h.api.promptsOf("fake-parent")).toEqual([])
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
 
 test(
-  "parallel tasks still answer one prompt at a time: turns never overlap",
+  "default task children run independently without overlapping turns in one session",
   async () => {
     const h = await harness(
       "parallel",
@@ -697,7 +739,8 @@ test(
 
     expect(report).toStartWith("completed:")
     expect(h.api.maxInFlight).toBe(1)
-    expect(h.api.created).toEqual([])
+    expect(h.api.created).toHaveLength(EXPECTED_SESSION_OPERATIONS)
+    expect(h.api.promptsOf("fake-parent")).toEqual([])
     const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
     expect(gate.code).toBe(0)
     const mathops = await sh(h.root, "bun run checks/verify-mathops.ts")
@@ -751,8 +794,9 @@ test(
       h.api.prompts.some((text) => text.includes("spawn a fresh read-only `explore` subagent")),
     ).toBe(false)
     expect(h.api.promptsOf("fake-parent")).toEqual([])
-    // Every subagent was removed.
-    expect(h.api.removed).toHaveLength(EXPECTED_SESSION_OPERATIONS)
+    // Every child is stopped and its transcript retained for inspection.
+    expect(h.api.interrupted).toHaveLength(EXPECTED_SESSION_OPERATIONS)
+    expect(h.api.removed).toEqual([])
     const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
     expect(gate.code).toBe(0)
     const state = JSON.parse(
@@ -766,7 +810,7 @@ test(
 )
 
 test(
-  "one role configured: that role delegates, the others stay in the conversation",
+  "one role override: other roles still delegate on the selected parent model",
   async () => {
     const h = await harness(
       "partial-models",
@@ -777,22 +821,22 @@ test(
     const report = await h.run()
 
     expect(report).toStartWith("completed:")
-    // Only reviewer subagents spawn, on the reviewer model.
-    expect(h.api.created).toHaveLength(2)
-    expect(h.api.created.map((entry) => entry.model)).toEqual([
+    expect(h.api.created).toHaveLength(EXPECTED_SESSION_OPERATIONS)
+    expect(
+      h.api.created
+        .filter((entry) => String(entry.title).includes("] review"))
+        .map((entry) => entry.model),
+    ).toEqual([
       { providerID: "test", id: "rev-model" },
       { providerID: "test", id: "rev-model" },
     ])
-    expect(h.api.removed).toHaveLength(2)
-    // Develop and integration stayed in the invoking conversation; review did not.
-    const invoking = h.api.promptsOf("fake-parent")
-    expect(invoking.filter((text) => text.includes("You are the factory developer"))).toHaveLength(
-      2,
-    )
-    expect(invoking.filter((text) => text.includes("factory review stage"))).toHaveLength(0)
     expect(
-      invoking.filter((text) => text.includes("You are the factory integration review")),
-    ).toHaveLength(1)
+      h.api.created
+        .filter((entry) => !String(entry.title).includes("] review"))
+        .every((entry) => JSON.stringify(entry.model) === JSON.stringify(h.api.parentModel)),
+    ).toBe(true)
+    expect(h.api.interrupted).toHaveLength(EXPECTED_SESSION_OPERATIONS)
+    expect(h.api.promptsOf("fake-parent")).toEqual([])
     const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
     expect(gate.code).toBe(0)
   },
@@ -821,6 +865,60 @@ test(
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
+
+test("an unset role without a selected parent model refuses before Git writes or spawning", async () => {
+  const h = await harness("no-selection", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  h.api.parentModel = undefined
+  const before = (await sh(h.root, "git rev-parse HEAD")).output
+  await expect(h.run()).rejects.toThrow("select a model")
+  expect(h.api.created).toEqual([])
+  expect((await sh(h.root, "git rev-parse HEAD")).output).toBe(before)
+  expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")
+})
+
+test("a reviewer edit pass cannot approve itself even when gates pass", async () => {
+  const h = await harness("edit-without-acceptance", "true", {
+    develop: DEVELOP,
+    review: () => verdictReply("REJECT", [{ title: "proof incomplete", severity: "major" }]),
+    fix: () => "Fixed; gates pass.",
+    integration: ACCEPT,
+  })
+  const report = await h.run()
+  expect(report).toStartWith("failed:")
+  expect(h.logs.some((entry) => entry.includes("did not receive independent acceptance"))).toBe(
+    true,
+  )
+  expect(
+    h.api.created.filter((entry) => String(entry.title).includes("] review")).length,
+  ).toBeGreaterThan(h.config.reviewerIterations)
+  expect(h.api.promptsOf("fake-parent")).toEqual([])
+  expect((await sh(h.root, "git branch --list 'plan/*'")).output).toContain(
+    "plan/0001-add-math-module",
+  )
+})
+
+test("a rejected landing milestone cannot invalidate an already-landed task", async () => {
+  const h = await harness("landing-notification-error", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  h.api.synthetic = (input) => {
+    if (String(input.text).includes("landed as"))
+      return Promise.reject(new Error("activity transport unavailable"))
+    h.api.activity.push(input)
+    return Promise.resolve({})
+  }
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  expect(report).toContain("Activity delivery warning(s): Error: activity transport unavailable")
+  expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")
+  expect(h.api.promptsOf("fake-parent")).toEqual([])
+})
 
 test(
   "a configured role model missing from the catalog refuses the run — never substitutes, positive control",
@@ -1062,7 +1160,7 @@ test("parallel conflicts are replayed and staged by the host without losing task
   expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")
 })
 
-test("failed developer sessions are removed and retry budgets reset", async () => {
+test("failed developer sessions are stopped and retained while retry budgets reset", async () => {
   const state = { broken: true }
   const isBroken = (): boolean => state.broken
   const h = await harness(
@@ -1083,10 +1181,10 @@ test("failed developer sessions are removed and retry budgets reset", async () =
   h.config.agentRetries = 1
   h.config.agentRetryBackoffMs = 1
   expect(await h.run()).toStartWith("failed:")
-  expect(h.api.removed).toHaveLength(h.api.created.length)
+  expect(h.api.interrupted).toHaveLength(h.api.created.length)
   state.broken = false
   expect(await h.run()).toStartWith("completed:")
-  expect(h.api.removed).toHaveLength(h.api.created.length)
+  expect(h.api.interrupted).toHaveLength(h.api.created.length)
 })
 
 test("safe stops preserve landed tasks and resume the remaining work", async () => {
@@ -1147,7 +1245,7 @@ test("integration fixer failures clean up the session and persist a failed phase
   h.config.agentRetries = 1
   h.config.agentRetryBackoffMs = 1
   await expect(h.run()).rejects.toThrow("fixer unavailable")
-  expect(h.api.removed).toHaveLength(h.api.created.length)
+  expect(h.api.interrupted).toHaveLength(h.api.created.length)
   const state = await Bun.file(
     join(h.root, ".makina/factory/0001-add-math-module/state.json"),
   ).json()

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { parseFactoryConfig } from "../src/config.ts"
 
 const regexPattern1 = /agent_retry_backoff_ms/u
@@ -12,7 +12,6 @@ const regexPattern8 = /models\.developer/u
 const regexPattern9 = /non-empty command/u
 const regexPattern10 = /non-empty name/u
 const regexPattern11 = /not valid TOML/u
-const regexPattern12 = /require spawn = true/u
 const regexPattern13 = /reviewer_iterations/u
 const regexPattern14 = /task_grain/u
 
@@ -117,23 +116,19 @@ architect = "ollama-cloud/glm-5.3-flash#max"
   expect(config.models.architect).toBe("ollama-cloud/glm-5.3-flash#max")
 })
 
-test("[models] is optional — no roles means no subagent sessions, no spawn needed", () => {
+test("[models] is optional and the legacy spawn key remains compatible", () => {
   expect(parseFactoryConfig("").models).toEqual({})
   expect(parseFactoryConfig(`[models]\nspawn = ${String(false)}\n`).models).toEqual({
     spawn: false,
   })
 })
 
-test("[models] roles refuse to load without the explicit spawn = true opt-in", () => {
-  expect(() => parseFactoryConfig('[models]\nreviewer = "test/rev"\n')).toThrow(regexPattern12)
-  expect(() =>
-    parseFactoryConfig(`
-[models]
-developer = "ollama-cloud/deepseek-v4.1-flash#high"
-reviewer = "ollama-cloud/deepseek-v4.1-flash#high"
-architect = "ollama-cloud/glm-5.3-flash#max"
-`),
-  ).toThrow(regexPattern12)
+test("[models] role overrides do not require a separate spawn opt-in", () => {
+  expect(parseFactoryConfig('[models]\nreviewer = "test/rev"\n').models.reviewer).toBe("test/rev")
+  expect(
+    parseFactoryConfig(`[models]\nspawn = ${String(false)}\ndeveloper = "test/dev"\n`).models
+      .developer,
+  ).toBe("test/dev")
 })
 
 test("[models] fails closed on bad values, ignores unknown roles", () => {

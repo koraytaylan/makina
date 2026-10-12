@@ -64,9 +64,11 @@ describe("factory.toml editing", () => {
     expect(edited.text).toContain('developer = "a/b"')
   })
 
-  test("editedConfig refuses a [models] section whose roles lack the spawn opt-in", () => {
+  test("editedConfig preserves role overrides without a separate spawn opt-in", () => {
     const withModels = `${WITH_EVERYTHING}\n[models]\ndeveloper = "a/b"\n`
-    expect(() => editedConfig(withModels, { concurrency: 4 })).toThrow(ConfigEditError)
+    const edited = editedConfig(withModels, { concurrency: 4 })
+    expect(edited.config.models.developer).toBe("a/b")
+    expect(edited.config.concurrency).toBe(EXPECTED_VALIDATED_CONCURRENCY)
   })
 
   test("empty text with no values is untouched", () => {

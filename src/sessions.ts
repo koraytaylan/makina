@@ -1,32 +1,63 @@
-/** Session helpers for the in-thread factory and commands. */
+/** Session helpers for orchestrator-owned commands and isolated factory roles. */
 import { modelReferencePattern } from "./patterns.ts"
 
 /** Host session capabilities used by commands and factory roles; no transport is assumed. */
 export interface SessionApi {
   /** Create a session with host-defined location, model, parent, and permissions. */
-  create: (input?: Record<string, unknown>) => Promise<{ id: string }>
+  create: (
+    input?: Record<string, unknown>,
+    options?: { signal?: AbortSignal },
+  ) => Promise<{ id: string }>
   /** Read session metadata, including the location used to resolve its repository. */
-  get: (input: { sessionID: string }) => Promise<Record<string, unknown>>
+  get: (
+    input: { sessionID: string },
+    options?: { signal?: AbortSignal },
+  ) => Promise<Record<string, unknown>>
+  /** Linked children inherit the parent location; move them before admitting work. */
+  move?: (
+    input: { sessionID: string; directory: string; delivery?: "steer" | "queue" },
+    options?: { signal?: AbortSignal },
+  ) => Promise<unknown>
   /** Delete a role session after its work has finished. */
-  remove: (input: { sessionID: string }) => Promise<void>
+  remove: (input: { sessionID: string }, options?: { signal?: AbortSignal }) => Promise<void>
   /** Admit a prompt; callers must wait separately for the assistant's completed turn. */
-  prompt: (input: Record<string, unknown>) => Promise<unknown>
+  prompt: (
+    input: { sessionID: string; text: string; id?: string; delivery?: "steer" | "queue" },
+    options?: { signal?: AbortSignal },
+  ) => Promise<unknown>
   /** Wait for the session's current turn to finish before extracting a reply. */
-  wait: (input: { sessionID: string }) => Promise<unknown>
+  wait: (input: { sessionID: string }, options?: { signal?: AbortSignal }) => Promise<unknown>
   /** Read conversation messages in chronological order for prompt-aligned extraction. */
-  context: (input: { sessionID: string }) => Promise<readonly unknown[]>
+  context: (
+    input: { sessionID: string },
+    options?: { signal?: AbortSignal },
+  ) => Promise<readonly unknown[]>
+  /** Record a visible milestone without waking the orchestrator's model loop. */
+  synthetic?: (
+    input: {
+      sessionID: string
+      text: string
+      description?: string
+      metadata?: Record<string, string | number | boolean | null>
+      delivery?: "steer" | "queue"
+      resume?: boolean
+    },
+    options?: { signal?: AbortSignal },
+  ) => Promise<unknown>
+  /** Stop timed-out execution while retaining its transcript for inspection. */
+  interrupt?: (
+    input: { sessionID: string; resume: boolean },
+    options?: { signal?: AbortSignal },
+  ) => Promise<unknown>
 }
 
 /**
  * The chat-side contract of every makina command: the invoking session is the
  * orchestrator — plan authoring and factory control evolve in its
- * conversation, visible and steerable. Factory roles configured in
- * `.makina/factory.toml [models]` delegate their work turns to subagents the
- * host spawns on the configured models (spawnSession below); roles left unset
- * stay in the conversation as prompts. The only message the host still injects
- * on its own behalf is the framed final report, relayed once the work is done;
- * per-step progress needs no notes, because every in-thread step is already
- * a turn in that same conversation.
+ * conversation, visible and steerable; implementation work always runs in
+ * role children pinned to a model override or the orchestrator's selection.
+ * Synthetic milestones do not wake the orchestrator, and completed children
+ * retain their transcripts; only the final report requests a relay turn.
  */
 
 /** Frame stamped on final reports the invoking agent relays to the user. */
@@ -44,20 +75,99 @@ export function notifier(
   api: Pick<SessionApi, "prompt">,
   sessionId: string,
   _log: (message: string) => void,
+  timeoutMs = HOST_REQUEST_TIMEOUT_MS,
 ): Notifier {
   return {
     report: async (text, delivery = "steer") => {
-      await api.prompt({
-        sessionID: sessionId,
-        text: `${REPORT_FRAME}\n\n${text}`,
-        delivery,
-      })
+      await boundedTurn(
+        (signal) =>
+          api.prompt(
+            {
+              sessionID: sessionId,
+              text: `${REPORT_FRAME}\n\n${text}`,
+              delivery,
+            },
+            { signal },
+          ),
+        timeoutMs,
+      )
     },
   }
 }
 
 /** A session turn exhausted its retries without producing a usable assistant reply. */
 export class TransientError extends Error {}
+
+const TURN_TIMEOUT_MS = 900_000
+const HOST_REQUEST_TIMEOUT_MS = 30_000
+const MAX_ACTIVITY_WARNINGS = 5
+const activityWarnings = new WeakMap<SessionApi, Map<string, Set<string>>>()
+
+/** Consume bounded, deduplicated delivery diagnostics without changing execution outcomes. */
+export function takeActivityWarnings(api: SessionApi, parentId: string): string[] {
+  const sessions = activityWarnings.get(api)
+  const warnings = [...(sessions?.get(parentId) ?? [])]
+  sessions?.delete(parentId)
+  return warnings
+}
+
+function recordActivityWarning(api: SessionApi, parentId: string, error: unknown): void {
+  const sessions = activityWarnings.get(api) ?? new Map<string, Set<string>>()
+  const warnings = sessions.get(parentId) ?? new Set<string>()
+  if (warnings.size < MAX_ACTIVITY_WARNINGS) warnings.add(String(error))
+  sessions.set(parentId, warnings)
+  activityWarnings.set(api, sessions)
+}
+
+/** Read the selected parent model without ever falling back to a catalog default. */
+export async function selectedSessionModel(api: SessionApi, sessionId: string): Promise<string> {
+  const info = await boundedTurn(
+    (signal) => api.get({ sessionID: sessionId }, { signal }),
+    HOST_REQUEST_TIMEOUT_MS,
+  )
+  const model = info.model as { providerID?: unknown; id?: unknown; variant?: unknown } | undefined
+  if (
+    typeof model?.providerID !== "string" ||
+    typeof model.id !== "string" ||
+    (model.variant !== undefined && typeof model.variant !== "string")
+  ) {
+    throw new Error(
+      "refused: select a model in the main chat before implementing; unset roles inherit that selection",
+    )
+  }
+  const reference = `${model.providerID}/${model.id}${model.variant ? `#${model.variant}` : ""}`
+  parseModelRef(reference)
+  return reference
+}
+
+/** Publish an informational role milestone without interrupting user conversation. */
+export async function roleMilestone(
+  api: SessionApi,
+  parentId: string,
+  text: string,
+  metadata: Record<string, string | number | boolean | null> = {},
+): Promise<void> {
+  if (!api.synthetic) return
+  try {
+    await boundedTurn(
+      (signal) =>
+        api.synthetic?.(
+          {
+            sessionID: parentId,
+            text: `[makina activity — informational only; the host owns execution]\n${text}`,
+            description: "Makina role activity",
+            metadata: { source: "makina", ...metadata },
+            delivery: "queue",
+            resume: false,
+          },
+          { signal },
+        ) ?? Promise.resolve(undefined),
+      HOST_REQUEST_TIMEOUT_MS,
+    )
+  } catch (error) {
+    recordActivityWarning(api, parentId, error)
+  }
+}
 
 /** Minimal host message shape needed to correlate admitted prompts and completed replies. */
 interface Message {
@@ -160,15 +270,93 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
       "refused: spawning a model-less child session — pass the role's configured model (a model-less session runs on an arbitrary catalog default)",
     )
   }
-  const session = await api.create({
-    parentID: options.parentID,
-    title: options.title,
-    agent: options.agent,
-    location: { directory: options.directory },
-    permissions: options.permissions,
-    model: parseModelRef(options.model),
-  })
+  if (!api.move) throw new Error("refused: host cannot move role children into their worktrees")
+  if (!api.interrupt) throw new Error("refused: host cannot cancel role child execution")
+  const session = await boundedTurn(
+    (signal) =>
+      api.create(
+        {
+          parentID: options.parentID,
+          title: options.title,
+          agent: options.agent,
+          location: { directory: options.directory },
+          permissions: options.permissions,
+          model: parseModelRef(options.model),
+        },
+        { signal },
+      ),
+    HOST_REQUEST_TIMEOUT_MS,
+  )
+  try {
+    await boundedTurn(async (signal) => {
+      await api.move?.(
+        { sessionID: session.id, directory: options.directory, delivery: "steer" },
+        { signal },
+      )
+      await api.wait({ sessionID: session.id }, { signal })
+      const child = await api.get({ sessionID: session.id }, { signal })
+      const location = child.location as { directory?: string } | string | undefined
+      const directory = typeof location === "string" ? location : location?.directory
+      if (directory !== options.directory)
+        throw new Error(`refused: role child ${session.id} did not move to ${options.directory}`)
+    }, HOST_REQUEST_TIMEOUT_MS)
+    await roleMilestone(
+      api,
+      options.parentID,
+      `${options.title} started on ${options.model} (${session.id}).`,
+      {
+        childSessionID: session.id,
+        model: options.model,
+        stage: "started",
+      },
+    )
+  } catch (error) {
+    await boundedTurn(
+      (signal) => api.remove({ sessionID: session.id }, { signal }),
+      HOST_REQUEST_TIMEOUT_MS,
+    )
+    throw error
+  }
   return session.id
+}
+
+/** Stop a child and retain its inspectable transcript before announcing its completion. */
+export async function finishRoleSession(
+  api: SessionApi,
+  parentId: string,
+  sessionId: string,
+  timeoutMs = HOST_REQUEST_TIMEOUT_MS,
+): Promise<void> {
+  await interruptRole(api, sessionId, timeoutMs)
+  await roleMilestone(
+    api,
+    parentId,
+    `Role session ${sessionId} finished; its transcript is retained for inspection.`,
+    {
+      childSessionID: sessionId,
+      stage: "finished",
+    },
+  )
+}
+
+async function interruptRole(api: SessionApi, sessionId: string, timeoutMs: number): Promise<void> {
+  if (!api.interrupt)
+    throw new TransientError(
+      `cannot confirm interruption of role session ${sessionId}: host cancellation is unavailable`,
+    )
+  try {
+    await boundedTurn(
+      (signal) =>
+        api.interrupt?.({ sessionID: sessionId, resume: false }, { signal }) ??
+        Promise.resolve(undefined),
+      timeoutMs,
+    )
+  } catch (error) {
+    throw new TransientError(
+      `cannot confirm interruption of role session ${sessionId}: ${String(error)}`,
+      { cause: error },
+    )
+  }
 }
 
 /** Retry and delivery policy for a prompt; retries count attempts after the initial submission. */
@@ -178,6 +366,30 @@ export interface PromptOptions {
   backoffMs: number
   /** Delivery stamped on the prompt — the command's own delivery. */
   delivery?: "steer" | "queue"
+  /** Deadline for one admitted turn, including completion and extraction. */
+  timeoutMs?: number
+}
+
+/** Bound an entire admitted turn, clearing the timer on every outcome. */
+async function boundedTurn<T>(
+  work: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const controller = new AbortController()
+  try {
+    return await Promise.race([
+      work(controller.signal),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new TransientError("session turn timed out"))
+          controller.abort()
+        }, timeoutMs)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /**
@@ -186,41 +398,107 @@ export interface PromptOptions {
  * Failed turns or unusable replies retry with doubling backoff.
  * @throws {TransientError} When the initial attempt and all retries fail.
  */
-export async function promptAndExtract(
+export function promptAndExtract(
   api: SessionApi,
   sessionId: string,
   text: string,
   options: PromptOptions,
 ): Promise<string> {
-  let lastError: unknown
-  // Each retry must await the previous prompt before submitting the next one.
-  for (let attempt = 0; attempt <= options.retries; attempt++) {
-    if (attempt > 0) {
-      // biome-ignore lint/performance/noAwaitInLoops: Backoff is part of ordered retry scheduling.
-      await sleep(options.backoffMs * 2 ** (attempt - 1))
-    }
-    try {
-      const before = await api.context({ sessionID: sessionId })
-      const previousIds = new Set(before.map((message) => (message as Message).id))
-      const input: Record<string, unknown> = { sessionID: sessionId, text }
-      if (options.delivery) {
-        input.delivery = options.delivery
-      }
-      const admitted = (await api.prompt(input)) as { id?: string } | undefined
-      await api.wait({ sessionID: sessionId })
-      const messages = await api.context({ sessionID: sessionId })
-      const reply = extractReplyAfter(messages, text, admitted?.id)
-      if (!reply || previousIds.has(reply.id) || reply.text.trim() === "") {
-        throw new TransientError("session produced no assistant reply")
-      }
-      return reply.text
-    } catch (error) {
-      lastError = error
-    }
-  }
-  throw new TransientError(
-    `session failed after ${options.retries} transient retries: ${String(lastError)}`,
-  )
+  return promptAttempt({
+    api,
+    sessionId,
+    text,
+    options,
+    state: {
+      admissionId: `msg_${crypto.randomUUID()}`,
+      submitted: false,
+      baselineCaptured: false,
+      previousIds: new Set(),
+      deadline: Date.now() + (options.timeoutMs ?? TURN_TIMEOUT_MS),
+    },
+  })
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+interface TurnContext {
+  api: SessionApi
+  sessionId: string
+  text: string
+  options: PromptOptions
+  state: {
+    admissionId: string
+    admitted?: { id?: string }
+    submitted: boolean
+    baselineCaptured: boolean
+    previousIds: Set<string | undefined>
+    deadline: number
+  }
+}
+
+/** Retry transport work in order while retaining one admission key and one absolute deadline. */
+async function promptAttempt(context: TurnContext, attempt = 0): Promise<string> {
+  const { api, sessionId, text, options, state } = context
+  try {
+    const remaining = state.deadline - Date.now()
+    if (remaining <= 0) throw new TransientError("session turn timed out")
+    const messages = await boundedTurn(
+      (signal) => readTurnMessages(context, attempt, signal),
+      remaining,
+    )
+    const reply = extractReplyAfter(messages, text, state.admitted?.id)
+    if (!reply || state.previousIds.has(reply.id) || reply.text.trim() === "") {
+      throw new TransientError("session produced no assistant reply")
+    }
+    return reply.text
+  } catch (error) {
+    if (error instanceof TransientError && error.message === "session turn timed out") {
+      await interruptRole(api, sessionId, options.timeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
+      throw error
+    }
+    if (attempt < options.retries) return promptAttempt(context, attempt + 1)
+    throw new TransientError(
+      `session failed after ${options.retries} transient retries: ${String(error)}`,
+      { cause: error },
+    )
+  }
+}
+
+async function readTurnMessages(
+  context: TurnContext,
+  attempt: number,
+  signal: AbortSignal,
+): Promise<readonly unknown[]> {
+  const { api, sessionId, text, options, state } = context
+  if (attempt > 0) await sleep(options.backoffMs * 2 ** (attempt - 1), signal)
+  if (!state.baselineCaptured) {
+    const before = await api.context({ sessionID: sessionId }, { signal })
+    for (const message of before) state.previousIds.add((message as Message).id)
+    state.baselineCaptured = true
+  }
+  if (!state.submitted) {
+    const input: Parameters<SessionApi["prompt"]>[0] = {
+      sessionID: sessionId,
+      id: state.admissionId,
+      text,
+    }
+    if (options.delivery) input.delivery = options.delivery
+    state.admitted = (await api.prompt(input, { signal })) as { id?: string } | undefined
+    state.submitted = true
+  }
+  await api.wait({ sessionID: sessionId }, { signal })
+  return api.context({ sessionID: sessionId }, { signal })
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted()
+    const abort = () => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort)
+      resolve()
+    }, ms)
+    signal.addEventListener("abort", abort, { once: true })
+  })
+}

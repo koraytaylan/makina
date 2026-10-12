@@ -105,13 +105,6 @@ ${input.task.body.trim()}
 - Reply with: files changed, what you did, and the Done when command with its actual output.`
 }
 
-/** Direct the invoking-session developer to the task worktree while reserving Git writes to the host. */
-export function developPacket(input: PacketInput): string {
-  return `You are the factory developer for exactly one task of plan ${input.plan.slug}, working right here in this conversation. Work in the task worktree: ${input.worktree} — run every command from there; the session's own directory is the repository root, not your checkout.
-
-${developBody(input)}`
-}
-
 /** The developer packet for a host-spawned subagent whose working directory is the worktree itself. */
 export function developBriefPacket(input: PacketInput): string {
   return `You are the factory developer for exactly one task of plan ${input.plan.slug}, running as an isolated subagent. Your working directory is the task worktree: ${input.worktree} — run every command from there.
@@ -130,6 +123,9 @@ function reviewCore(input: {
 
 # Task ${input.task.file} — ${input.task.title}
 Done when (run it verbatim): ${input.task.doneWhen}
+
+# Approved task packet
+${input.task.body.trim()}
 
 # Diff under review
 \`\`\`diff
@@ -152,22 +148,6 @@ export function reviewBriefPacket(input: {
   root: string
 }): string {
   return `You are the factory reviewer for one task packet, running as an isolated subagent. Judge, do not build: you cannot modify the working tree (edit is denied); you may read anything and run commands. Your working directory is the task worktree: ${input.root}.
-
-${reviewCore(input)}`
-}
-
-/** Ask the invoking session to relay a fresh read-only reviewer verdict, not judge its own work. */
-export function reviewPacket(input: {
-  task: Task
-  diff: string
-  instructions: InstructionFiles
-  root: string
-}): string {
-  return `You are the factory review stage for one task packet, running right here in this conversation. The review must be independent: spawn a fresh read-only \`explore\` subagent and give it everything below the brief line as its prompt — a fresh reviewer with clean context every round, never your own judgment of your own work — then reply with ONLY the fenced json verdict block it returns, no other text.
-
------ reviewer brief -----
-
-You are the factory reviewer for one task packet. Judge, do not build: modify nothing. Work in the task worktree: ${input.root} — run every command from there; the session's own directory is the repository root, not your checkout.
 
 ${reviewCore(input)}`
 }
@@ -286,6 +266,7 @@ function integrationCore(input: {
   gatesOutput: string
 }): string {
   const doneWhens = input.plan.tasks
+    .filter((task) => !task.gated)
     .map((task) => `- ${task.file} (${task.id}): ${task.doneWhen}`)
     .join("\n")
   return `${instructionBlock(input.instructions, input.worktree)}
@@ -327,25 +308,6 @@ export function integrationBriefPacket(input: {
 ${integrationCore(input)}`
 }
 
-/** Request independent integration review of the full plan range through the invoking session. */
-export function integrationPacket(input: {
-  plan: Plan
-  root: string
-  worktree: string
-  base: string
-  head: string
-  instructions: InstructionFiles
-  gatesOutput: string
-}): string {
-  return `You are the factory integration review for plan ${input.plan.slug}, running right here in this conversation. The review must be independent: spawn a fresh read-only \`explore\` subagent and give it everything below the brief line as its prompt — a fresh reviewer with clean context — then reply with ONLY the fenced json verdict block it returns, no other text.
-
------ integration reviewer brief -----
-
-You are the integration reviewer for plan ${input.plan.slug}. Judge, do not build: modify nothing. Work in this checkout: ${input.worktree} — run every command from there.
-
-${integrationCore(input)}`
-}
-
 /** Turn integration findings into an edit-only fix pass followed by relevant gate execution. */
 export function integrationFixPacket(findings: Finding[], round: number, worktree: string): string {
   const list = findings
@@ -371,5 +333,7 @@ export function reviewerFixPacket(findings: Finding[], worktree: string): string
     .join("\n")
   return `The review retry cap is exhausted. You have one edit pass: apply these fixes yourself now in the task worktree: ${worktree} — then report the files changed and the Done when command with its output:
 
-${list}`
+${list}
+
+Do NOT run git commands that write; the host commits and requests a fresh independent review before landing.`
 }

@@ -2,12 +2,16 @@ import { describe, expect, test } from "bun:test"
 import { noop } from "../src/noop.ts"
 import {
   extractReplyAfter,
+  finishRoleSession,
   notifier,
   parseModelRef,
   promptAndExtract,
   REPORT_FRAME,
+  roleMilestone,
   type SessionApi,
+  selectedSessionModel,
   spawnSession,
+  takeActivityWarnings,
 } from "../src/sessions.ts"
 
 const regexPattern1 = /model-less/u
@@ -15,6 +19,10 @@ const regexPattern2 = /transient retries/u
 
 const EXPECTED_PROMPTS_PER_RETRY_FLOW = 3
 const TRANSIENT_FAILURE_EXHAUSTION_COUNT = 99
+const SHORT_TURN_TIMEOUT_MS = 20
+const RETRY_DEADLINE_MS = 60
+const FIRST_WAIT_FAILURE_DELAY_MS = 35
+const DEADLINE_BACKOFF_MS = 40
 
 const conversation = (messages: [string, string][]): unknown[] =>
   messages.map(([type, text], index) => ({
@@ -132,6 +140,20 @@ describe("invoking-chat notifier", () => {
   })
 })
 
+test("a stalled final report admission is bounded and aborts its request", async () => {
+  let signal: AbortSignal | undefined
+  const api = {
+    prompt: (_input: unknown, options?: { signal?: AbortSignal }) => {
+      signal = options?.signal
+      return new Promise(() => undefined)
+    },
+  }
+  await expect(
+    notifier(api, "parent", noop, SHORT_TURN_TIMEOUT_MS).report("completed"),
+  ).rejects.toThrow("timed out")
+  expect(signal?.aborted).toBe(true)
+})
+
 /** Simulates the invoking session: every prompt lands as a user message,
  *  gets its reply, and a user interjection with its own reply follows. */
 class Fake implements SessionApi {
@@ -210,6 +232,160 @@ test("a session that produced no new answer cannot reuse an earlier acceptance",
   ).rejects.toThrow("no assistant reply")
 })
 
+test("completion retries do not resubmit already-admitted editing work", async () => {
+  const api = new Fake()
+  let waits = 0
+  api.wait = () => {
+    waits++
+    return waits === 1
+      ? Promise.reject(new Error("wait transport failed"))
+      : Promise.resolve(undefined)
+  }
+  expect(await promptAndExtract(api, "s1", "edit once", { retries: 1, backoffMs: 1 })).toBe(
+    "reply to: edit once",
+  )
+  expect(api.prompts).toHaveLength(1)
+  expect(waits).toBe(2)
+})
+
+test("a transient baseline context read retries before any editing work is admitted", async () => {
+  const api = new Fake()
+  const context = api.context.bind(api)
+  let reads = 0
+  api.context = () => {
+    reads++
+    return reads === 1 ? Promise.reject(new Error("context transport failed")) : context()
+  }
+  expect(await promptAndExtract(api, "s1", "work", { retries: 1, backoffMs: 1 })).toBe(
+    "reply to: work",
+  )
+  expect(api.prompts).toHaveLength(1)
+})
+
+test("ambiguous admission retries reuse one idempotency key", async () => {
+  const api = new Fake()
+  api.failNext = 1
+  await promptAndExtract(api, "s1", "edit once", { retries: 1, backoffMs: 1 })
+  expect(api.prompts[0]?.id).toBe(api.prompts[1]?.id)
+})
+
+test("a hung child turn aborts its request and is interrupted without resubmission", async () => {
+  const api = new Fake()
+  let signal: AbortSignal | undefined
+  const interrupted: string[] = []
+  const sessionApi: SessionApi = api
+  sessionApi.wait = (_input, options) => {
+    signal = options?.signal
+    return new Promise(() => undefined)
+  }
+  sessionApi.interrupt = ({ sessionID }) => {
+    interrupted.push(sessionID)
+    return Promise.resolve(undefined)
+  }
+  await expect(
+    promptAndExtract(api, "child-1", "work", {
+      retries: 1,
+      backoffMs: 1,
+      timeoutMs: SHORT_TURN_TIMEOUT_MS,
+    }),
+  ).rejects.toThrow("timed out")
+  expect(signal?.aborted).toBe(true)
+  expect(interrupted).toEqual(["child-1"])
+  expect(api.prompts).toHaveLength(1)
+})
+
+test("role milestones do not prompt or wake the main chat", async () => {
+  const messages: Record<string, unknown>[] = []
+  const api = {
+    synthetic: (input: Record<string, unknown>) => {
+      messages.push(input)
+      return Promise.resolve(undefined)
+    },
+  } as unknown as SessionApi
+  await roleMilestone(api, "parent", "review started", { childSessionID: "child" })
+  expect(messages[0]).toMatchObject({
+    sessionID: "parent",
+    resume: false,
+    delivery: "queue",
+    metadata: { childSessionID: "child", source: "makina" },
+  })
+})
+
+test("activity delivery errors are deduplicated and reported without changing execution", async () => {
+  const api = {
+    synthetic: () => Promise.reject(new Error("delivery failed")),
+  } as unknown as SessionApi
+  await roleMilestone(api, "parent", "started")
+  await roleMilestone(api, "parent", "finished")
+  expect(takeActivityWarnings(api, "parent")).toEqual(["Error: delivery failed"])
+  expect(takeActivityWarnings(api, "parent")).toEqual([])
+})
+
+test("a stalled interrupt is bounded and explicitly reports unconfirmed cancellation", async () => {
+  const api = new Fake()
+  const sessionApi: SessionApi = api
+  sessionApi.interrupt = () => new Promise(() => undefined)
+  await expect(finishRoleSession(api, "parent", "child", SHORT_TURN_TIMEOUT_MS)).rejects.toThrow(
+    "cannot confirm interruption",
+  )
+})
+
+test("one absolute turn deadline includes completion retries and their backoff", async () => {
+  const api = new Fake()
+  const sessionApi: SessionApi = api
+  let waits = 0
+  const interrupted: string[] = []
+  sessionApi.wait = () => {
+    waits++
+    return new Promise((_resolve, reject) =>
+      setTimeout(() => reject(new Error("temporary wait failure")), FIRST_WAIT_FAILURE_DELAY_MS),
+    )
+  }
+  sessionApi.interrupt = ({ sessionID }) => {
+    interrupted.push(sessionID)
+    return Promise.resolve(undefined)
+  }
+  await expect(
+    promptAndExtract(api, "child", "work", {
+      retries: 2,
+      backoffMs: DEADLINE_BACKOFF_MS,
+      timeoutMs: RETRY_DEADLINE_MS,
+    }),
+  ).rejects.toThrow("timed out")
+  expect(api.prompts).toHaveLength(1)
+  expect(waits).toBe(1)
+  expect(interrupted).toEqual(["child"])
+})
+
+test("unavailable cancellation cannot masquerade as successful timeout cleanup", async () => {
+  const api = new Fake()
+  await expect(finishRoleSession(api, "parent", "child")).rejects.toThrow(
+    "host cancellation is unavailable",
+  )
+})
+
+test("selected parent models preserve variants and refuse missing selection", async () => {
+  const api = new Fake()
+  api.get = async () => ({ model: { providerID: "openrouter", id: "org/model", variant: "high" } })
+  expect(await selectedSessionModel(api, "parent")).toBe("openrouter/org/model#high")
+  api.get = async () => ({})
+  await expect(selectedSessionModel(api, "parent")).rejects.toThrow("select a model")
+})
+
+test("finished children are stopped and retained, and interruption errors are not swallowed", async () => {
+  const api = new Fake()
+  const sessionApi: SessionApi = api
+  const interrupted: string[] = []
+  sessionApi.interrupt = ({ sessionID }) => {
+    interrupted.push(sessionID)
+    return Promise.resolve(undefined)
+  }
+  await finishRoleSession(api, "parent", "child")
+  expect(interrupted).toEqual(["child"])
+  sessionApi.interrupt = () => Promise.reject(new Error("cannot stop child"))
+  await expect(finishRoleSession(api, "parent", "child")).rejects.toThrow("cannot stop child")
+})
+
 test("stamps the delivery on every prompt when one is given", async () => {
   const api = new Fake()
   await promptAndExtract(api, "s1", "do a thing", {
@@ -248,46 +424,89 @@ describe("model id parsing", () => {
   })
 })
 
-describe("spawnSession", () => {
-  test("spawns a child session with the parsed model ref", async () => {
-    let created: Record<string, unknown> | undefined
-    const api = {
-      create: (input?: Record<string, unknown>) =>
-        Promise.resolve().then(() => {
-          created = input
-          return { id: "child-1" }
-        }),
-    } as unknown as SessionApi
-    const id = await spawnSession(api, {
+test("spawns a child session with the parsed model ref", async () => {
+  let created: Record<string, unknown> | undefined
+  let directory = "/parent"
+  const operations: string[] = []
+  const api = {
+    create: (input?: Record<string, unknown>) =>
+      Promise.resolve().then(() => {
+        created = input
+        operations.push("create")
+        return { id: "child-1" }
+      }),
+    move: (input: { directory: string }) => {
+      operations.push("move")
+      directory = input.directory
+      return Promise.resolve(undefined)
+    },
+    wait: () => {
+      operations.push("wait")
+      return Promise.resolve(undefined)
+    },
+    get: () => {
+      operations.push("get")
+      return Promise.resolve({ location: { directory } })
+    },
+    interrupt: () => Promise.resolve(undefined),
+  } as unknown as SessionApi
+  const id = await spawnSession(api, {
+    parentID: "s1",
+    title: "dev",
+    directory: "/wt",
+    agent: "build",
+    permissions: [],
+    model: "test/m#high",
+  })
+  expect(id).toBe("child-1")
+  expect(operations).toEqual(["create", "move", "wait", "get"])
+  expect(directory).toBe("/wt")
+  expect(created).toMatchObject({
+    parentID: "s1",
+    title: "dev",
+    agent: "build",
+    location: { directory: "/wt" },
+    permissions: [],
+    model: { providerID: "test", id: "m", variant: "high" },
+  })
+})
+
+test("refuses a child whose host did not apply its worktree move", async () => {
+  const removed: string[] = []
+  const api = {
+    create: () => Promise.resolve({ id: "child" }),
+    move: () => Promise.resolve(undefined),
+    wait: () => Promise.resolve(undefined),
+    get: () => Promise.resolve({ location: { directory: "/parent" } }),
+    interrupt: () => Promise.resolve(undefined),
+    remove: ({ sessionID }: { sessionID: string }) => {
+      removed.push(sessionID)
+      return Promise.resolve(undefined)
+    },
+  } as unknown as SessionApi
+  await expect(
+    spawnSession(api, {
+      parentID: "parent",
+      title: "dev",
+      directory: "/wt",
+      agent: "build",
+      permissions: [],
+      model: "test/m",
+    }),
+  ).rejects.toThrow("did not move")
+  expect(removed).toEqual(["child"])
+})
+
+test("refuses to spawn a model-less child session", async () => {
+  const api = { create: async () => ({ id: "x" }) } as unknown as SessionApi
+  await expect(
+    spawnSession(api, {
       parentID: "s1",
       title: "dev",
       directory: "/wt",
       agent: "build",
       permissions: [],
-      model: "test/m#high",
-    })
-    expect(id).toBe("child-1")
-    expect(created).toMatchObject({
-      parentID: "s1",
-      title: "dev",
-      agent: "build",
-      location: { directory: "/wt" },
-      permissions: [],
-      model: { providerID: "test", id: "m", variant: "high" },
-    })
-  })
-
-  test("refuses to spawn a model-less child session", async () => {
-    const api = { create: async () => ({ id: "x" }) } as unknown as SessionApi
-    await expect(
-      spawnSession(api, {
-        parentID: "s1",
-        title: "dev",
-        directory: "/wt",
-        agent: "build",
-        permissions: [],
-        model: "",
-      }),
-    ).rejects.toThrow(regexPattern1)
-  })
+      model: "",
+    }),
+  ).rejects.toThrow(regexPattern1)
 })

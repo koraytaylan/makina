@@ -180,7 +180,6 @@ function applyModels(value: unknown, config: FactoryConfig): void {
   if (spawn !== undefined && typeof spawn !== "boolean") {
     throw new ConfigError("factory.toml: models.spawn must be a boolean")
   }
-  let roleConfigured = false
   for (const role of MODEL_KEYS) {
     const model = models[role]
     if (model === undefined) {
@@ -192,13 +191,8 @@ function applyModels(value: unknown, config: FactoryConfig): void {
       )
     }
     config.models[role] = model
-    roleConfigured = true
   }
-  if (roleConfigured && spawn !== true) {
-    throw new ConfigError(
-      "factory.toml: [models] roles require spawn = true — role subagent sessions run outside this conversation and spend tokens invisibly; leave the roles unset to keep every turn visible here, or opt in explicitly with `spawn = true`",
-    )
-  }
+  // Retain the legacy key for compatibility; implementation roles always delegate.
   config.models.spawn = spawn === true
 }
 

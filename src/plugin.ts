@@ -19,14 +19,14 @@ import {
 } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
-import { notifier, type SessionApi } from "./sessions.ts"
+import { notifier, roleMilestone, type SessionApi, takeActivityWarnings } from "./sessions.ts"
 
 type CommandMode = "steer" | "queue"
 type Log = (message: string) => void
 
 /** Install the server-side tools and commands exposed by the Makina plugin. */
 export async function setupMakina(context: PluginContext): Promise<void> {
-  const api = context.session as unknown as SessionApi
+  const api: SessionApi = context.session
   const log = ignoreMessage as Log
   await registerServerTools(context, log)
   await registerCommands(context, api, log)
@@ -214,7 +214,7 @@ function addImplementCommand(
   editor.add({
     name: "makina-implement",
     description:
-      "Execute a Makina-style plan directory end to end, with every factory turn evolving in this conversation — develop → gate → review → land per task, then integration review and plan landing.",
+      "Orchestrate a Makina plan end to end: developer, reviewer, and architect subagents do the work while this chat receives activity and the final report.",
     execute: (input) => implementCommand(context, api, log, input),
   })
 }
@@ -236,6 +236,7 @@ async function implementCommand(
     )
     return
   }
+  let report: string
   try {
     const run = await prepareFactoryRun({
       context,
@@ -245,11 +246,28 @@ async function implementCommand(
       raw,
       mode,
     })
-    const report = await runFactory(run.dependencies)
-    log(`done: ${report.split("\n")[0]}`)
-    await notify.report(`Makina factory report for ${run.planPath}:\n\n${report}`, mode)
+    const outcome = await runFactory(run.dependencies)
+    log(`done: ${outcome.split("\n")[0]}`)
+    report = `Makina factory report for ${run.planPath}:\n\n${outcome}`
   } catch (error) {
     await reportFactoryFailure({ api, log, sessionId: input.sessionID, mode, error })
+    return
+  }
+  try {
+    await notify.report(report, mode)
+  } catch (error) {
+    // Delivery cannot turn a successful landing into a reported factory failure.
+    await roleMilestone(
+      api,
+      input.sessionID,
+      `${report}\n\nFinal-report relay unavailable: ${errorMessage(error)}`,
+      { stage: "report", deliveryFailed: true },
+    )
+    const warnings = takeActivityWarnings(api, input.sessionID)
+    if (!api.synthetic || warnings.length > 0)
+      throw new Error(`${report}\n\nFinal-report delivery failed: ${errorMessage(error)}`, {
+        cause: error,
+      })
   }
 }
 
@@ -288,7 +306,11 @@ async function prepareFactoryRun(options: {
       modelExists: async (ref, directory) => {
         const output = await context.model.list({ location: { directory } }).catch(() => undefined)
         return (output?.data ?? []).some(
-          (model) => model.providerID === ref.providerID && model.id === ref.id,
+          (model) =>
+            model.enabled &&
+            model.providerID === ref.providerID &&
+            model.id === ref.id &&
+            (!ref.variant || model.variants.some((variant) => variant.id === ref.variant)),
         )
       },
     },

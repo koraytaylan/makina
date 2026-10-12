@@ -60,16 +60,11 @@ export interface Gate {
 
 /**
  * Per-role subagent models from `.makina/factory.toml [models]`, as
- * `provider/model[#variant]` ids. A role left unset keeps its work turns in
- * the invoking session's conversation.
+ * `provider/model[#variant]` ids; unset roles inherit the invoking session's
+ * selected model, but still execute in isolated child sessions.
  */
 export interface FactoryModels {
-  /**
-   * Explicit opt-in for role subagent sessions. A role session runs outside
-   * the invoking conversation and spends tokens without in-thread visibility,
-   * so any configured role refuses to load until this is `true`. Leave the
-   * roles unset to keep every work turn visible in the invoking conversation.
-   */
+  /** Legacy compatibility setting; role delegation is always enabled. */
   spawn?: boolean
   /** Developer subagents: develop turns, gate feedback, conflict resolution. */
   developer?: string
@@ -79,7 +74,7 @@ export interface FactoryModels {
   architect?: string
 }
 
-/** Validated factory settings with defaults applied and explicit opt-in for role sessions. */
+/** Validated factory settings with defaults applied and optional role model overrides. */
 export interface FactoryConfig {
   baseBranch: string
   landStrategy: "squash" | "merge"
