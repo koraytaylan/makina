@@ -117,6 +117,9 @@ gate arrays, and empty gate names/commands fail closed, exactly as in Makina.
 | `[models] architect` | unset | model for the integration review and the integration fix pass |
 | `[models] author` | unset | model for the `/makina-plan` authoring session |
 
+A role left unset inherits the invoking session's active model; when that
+cannot be determined the command refuses to start (see *Models per role*).
+
 ## Models per role
 
 Four roles. In the repo's `.makina/factory.toml`:
@@ -130,8 +133,15 @@ architect  = "anthropic/claude-haiku-5.5#high"  # integration review + fix pass
 ```
 
 Model ids are `provider/model` with an optional `#variant`; `opencode models`
-lists what is available. A role left unset inherits the session's default
-model.
+lists what is available. A role left unset inherits the invoking session's
+active model — the model that session actually runs on. When even that cannot
+be determined (a model-less invoking session), the command refuses to start
+rather than spawning child sessions the host would silently run on an
+arbitrary catalog default (the newest model in the inventory, which changes as
+new models are released and may not even be callable). The same rule applies to
+the `author` role and `/makina-plan`. Sessions the Makina dashboard creates
+(run sessions and the Makina tab) are pinned to the TUI's selected model, and
+the dashboard refuses to create a run session when no model is selected.
 
 ## Semantics carried over from Makina
 

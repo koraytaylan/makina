@@ -125,7 +125,7 @@ async function runConfig(context: TuiContext): Promise<void> {
           value: role,
           description: config.models[role as keyof typeof config.models]
             ? `${description} — current ${config.models[role as keyof typeof config.models]}`
-            : `${description} — unset`,
+            : `${description} — unset (inherits the invoking session's model)`,
           category: "change a role",
         })),
         { title: "done — apply settings", value: "done", description: "Write the changes to .makina/factory.toml", category: "finish" },

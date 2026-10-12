@@ -257,9 +257,47 @@ describe("standalone plan authoring (mock model)", () => {
       root,
       invokingSessionID: "parent-1",
       objective: "a second plan",
+      invokingModel: "test/inherited-model",
       note: () => {},
     })
     expect(report).toBe("draft complete")
+    // The author role is unset in factory.toml, so the authoring session
+    // inherits the invoking session's model — never spawned model-less.
+    expect(api.saw.create.model).toEqual({ providerID: "test", id: "inherited-model" })
+  }, 60_000)
+
+  test("the config's author model wins over the invoking session's model", async () => {
+    stagingFor()
+    const root = await buildRepo("role-wins")
+    const api = new FakeApi(async () => "draft complete")
+    api.bindRoot(root)
+    await runPlanAuthor({
+      api,
+      root,
+      invokingSessionID: "parent-1",
+      objective: "anything",
+      model: "test/author-model",
+      invokingModel: "test/inherited-model",
+      note: () => {},
+    })
+    expect(api.saw.create.model).toEqual({ providerID: "test", id: "author-model" })
+  }, 60_000)
+
+  test("authoring refuses when no model exists at all", async () => {
+    stagingFor()
+    const root = await buildRepo("no-model")
+    const api = new FakeApi()
+    api.bindRoot(root)
+    await expect(
+      runPlanAuthor({
+        api,
+        root,
+        invokingSessionID: "parent-1",
+        objective: "anything",
+        note: () => {},
+      }),
+    ).rejects.toThrow(/refused: no model for the author role/)
+    expect(api.saw.create).toEqual({})
   }, 60_000)
 })
 

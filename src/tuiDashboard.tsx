@@ -51,6 +51,20 @@ function compactLabel(value: string, limit = 26): string {
   return chars.length <= limit ? value : `${chars.slice(0, limit - 1).join("")}…`
 }
 
+/**
+ * The TUI's selected model as a session-create model ref, or undefined when
+ * nothing is selected. Sessions makina creates are pinned to it: a model-less
+ * session is resolved by the host to an arbitrary catalog default the user
+ * never chose.
+ */
+function selectedModelRef(context: TuiContext): { providerID: string; id: string; variant?: string } | undefined {
+  const current = context.ui.model.current()
+  if (!current || !current.providerID || !current.modelID) return undefined
+  return current.variant === undefined
+    ? { providerID: current.providerID, id: current.modelID }
+    : { providerID: current.providerID, id: current.modelID, variant: current.variant }
+}
+
 export interface MakinaDashboardProps {
   root: string
   sessionID: string
@@ -144,10 +158,21 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
     try {
       let sessionID: string | undefined = plan.checkpoint?.invokingSessionID
       if (!sessionID || !props.context.data.session.get(sessionID)) {
+        const model = selectedModelRef(props.context)
+        if (!model) {
+          await props.context.ui.toast.show({
+            title: "Select a model first",
+            message: "Makina refuses to create a run session without a selected model — unset factory roles would have nothing to inherit, and a model-less session runs on an arbitrary catalog default.",
+            variant: "error",
+            duration: 8000,
+          })
+          return
+        }
         const created = await props.context.client.session.create({
           parentID: props.sessionID,
           title: `[makina] run ${plan.slug}`,
           location: { directory: props.root },
+          model,
         })
         sessionID = created.id
       }
@@ -328,10 +353,14 @@ async function openDashboardTab(
   }
   if (!session) {
     try {
+      const model = selectedModelRef(context)
       session = await context.client.session.create({
         title: "Makina",
         location,
         metadata: { "makina.dashboard": true },
+        // Pin the tab session to the user's selected model too — a model-less
+        // session would relay anything typed into it on an arbitrary default.
+        ...(model ? { model } : {}),
       })
     } catch (cause) {
       await context.ui.toast.show({ title: "Could not open Makina", message: String((cause as Error)?.message ?? cause), variant: "error" })

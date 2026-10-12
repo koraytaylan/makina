@@ -11,8 +11,15 @@ export interface AuthorDeps {
   root: string
   invokingSessionID: string
   objective: string
-  /** `provider/model` for the authoring session; unset → inherit the default. */
+  /** `provider/model` for the authoring session — the config's author role. */
   model?: string
+  /**
+   * The invoking session's active model as a `provider/model[#variant]` id —
+   * the fallback when the author role is unset in `factory.toml`. When
+   * neither exists, authoring refuses rather than spawning a model-less
+   * session (the host would run it on an arbitrary catalog default).
+   */
+  invokingModel?: string
   /** One-way status line into the invoking chat (framed by the caller). */
   note: (message: string) => void
 }
@@ -49,6 +56,14 @@ export async function runPlanAuthor(deps: AuthorDeps): Promise<string> {
       `refused: ${root} is not a git repository — /makina-plan authors plans that /makina-plan-approve publishes and /makina-implement lands inside git; run it inside a git repository`,
     )
   }
+  const model = deps.model ?? deps.invokingModel
+  if (model === undefined) {
+    throw new Error(
+      "refused: no model for the author role — set [models] author in .makina/factory.toml (via /makina-config or the makina_config tool), " +
+        "or select a model in the invoking session for the authoring session to inherit; " +
+        "the authoring session is never spawned model-less, because the host would otherwise run it on an arbitrary catalog default",
+    )
+  }
   const published = await existingPlans(root)
   const staged = await listDrafts(root)
   const number = nextPlanNumber([...published, ...staged])
@@ -60,7 +75,7 @@ export async function runPlanAuthor(deps: AuthorDeps): Promise<string> {
     directory: root,
     agent: "build",
     permissions: authorRules(staging),
-    model: deps.model,
+    model,
   })
   note(
     `plan ${number}: authoring session ${sessionID} started for "${objective}" — the draft is staged in ${staging} outside the repository, and nothing is written or committed in the repository until /makina-plan-approve. ` +

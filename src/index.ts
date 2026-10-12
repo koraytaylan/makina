@@ -8,7 +8,7 @@ import { loadPlan, validatePlan } from "./plan.ts"
 import { runFactory } from "./factory.ts"
 import { approvePlan, runPlanAuthor } from "./author.ts"
 import { LockHeldError } from "./checkpoint.ts"
-import { notifier, type SessionApi } from "./sessions.ts"
+import { invokingModelRef, notifier, type SessionApi } from "./sessions.ts"
 
 /** Resolve a plan argument (`docs/plans/0001-slug`, `0001-slug`, or `3`) to a plan directory. */
 export async function resolvePlanDir(root: string, arg: string): Promise<string> {
@@ -52,6 +52,14 @@ export default Plugin.define({
       if (info.directory?.directory) return info.directory.directory
       throw new Error("cannot determine the session's repository directory")
     }
+    /**
+     * The invoking session's active model as a `provider/model[#variant]` id —
+     * the fallback for factory roles left unset in factory.toml. Model-less
+     * child sessions are never spawned: the host resolves them to an
+     * arbitrary catalog default the caller never chose.
+     */
+    const sessionModel = async (sessionID: string): Promise<string | undefined> =>
+      invokingModelRef((await api.get({ sessionID })) as Record<string, unknown>)
 
     // ---- Host validation tool: the plan author iterates against this -----
     await ctx.tool.transform((editor) => {
@@ -190,7 +198,7 @@ export default Plugin.define({
           plan.relPath = relative(root, planDir)
           log(`run: plan ${plan.relPath} in ${root} (base ${config.baseBranch}, concurrency ${config.concurrency}, ${config.gates.length} gate(s))`)
           const notify = notifier(api, sessionID, log)
-          const report = await runFactory({ api, root, plan, config, invokingSessionID: sessionID, log, note: notify.note })
+          const report = await runFactory({ api, root, plan, config, invokingModel: await sessionModel(sessionID), invokingSessionID: sessionID, log, note: notify.note })
           log(`done: ${report.split("\n")[0]}`)
           await notify.report(`Makina factory report for ${plan.relPath}:\n\n${report}`, mode)
         } catch (error) {
@@ -231,6 +239,7 @@ export default Plugin.define({
               invokingSessionID: sessionID,
               objective,
               model: config.models.author,
+              invokingModel: await sessionModel(sessionID),
               note: notify.note,
             })
             log(`plan authoring finished: ${report.split("\n")[0]}`)

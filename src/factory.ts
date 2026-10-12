@@ -30,7 +30,7 @@ import {
   verdictRetryPacket,
 } from "./prompts.ts"
 import { recordPlanRun, recordRollupRow } from "./status.ts"
-import { promptAndExtract, spawnSession, type SessionApi } from "./sessions.ts"
+import { promptAndExtract, resolveRoleModels, spawnSession, type ResolvedModels, type SessionApi } from "./sessions.ts"
 import { parseVerdict } from "./verdict.ts"
 
 const GATE_TIMEOUT_MS = 15 * 60 * 1000
@@ -65,10 +65,22 @@ export interface FactoryDeps {
   root: string
   plan: Plan
   config: FactoryConfig
+  /**
+   * The invoking session's active model as a `provider/model[#variant]` id —
+   * the fallback for roles left unset in `factory.toml`. When a role has
+   * neither, the factory refuses rather than spawning a model-less child
+   * session (the host would run it on an arbitrary catalog default).
+   */
+  invokingModel?: string
   invokingSessionID: string
   log: (message: string) => void
   /** One-way status line into the invoking chat (framed by the caller). */
   note: (message: string) => void
+}
+
+/** FactoryDeps plus the models resolved for every role — never model-less. */
+interface Run extends FactoryDeps {
+  models: ResolvedModels
 }
 
 interface TaskOutcome {
@@ -108,6 +120,15 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
   if (!(await isGitRepo(root))) {
     return `refused: ${root} is not a git repository — the makina factory works inside git repositories only (it creates per-task worktrees, branches, and landings)`
   }
+  const { models, missing } = resolveRoleModels(config.models, deps.invokingModel)
+  if (models === undefined) {
+    return (
+      `refused: no model for the ${missing.join(", ")} role(s) — set each role's model in .makina/factory.toml ([models], via /makina-config or the makina_config tool), ` +
+      "or select a model in the invoking session so unset roles can inherit it; " +
+      "child sessions are never spawned model-less, because the host would otherwise run them on an arbitrary catalog default"
+    )
+  }
+  const run: Run = { ...deps, models }
   const branch = await currentBranch(root)
   if (branch !== config.baseBranch) {
     return `refused: the repository is on '${branch}' but base_branch is '${config.baseBranch}' — check out the base branch first`
@@ -196,7 +217,7 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
         if (!task) return
         queue.splice(queue.indexOf(task), 1)
         const retryTask = task.status === "failed" || checkpoint.tasks[task.id]?.stage === "failed" ? { ...task, status: "failed" as const } : task
-        const outcome = await runTask(deps, checkpoint, retryTask, statuses, serialized)
+        const outcome = await runTask(run, checkpoint, retryTask, statuses, serialized)
         if (!outcome.ok) failed.push(task.id)
         const landedCount = runnable.filter((t) => statuses.get(t.id) === "done").length
         log(`factory ${slug}: ${landedCount}/${runnable.length} landed — ${task.id} ${outcome.ok ? "landed" : `failed: ${outcome.detail}`}`)
@@ -234,7 +255,7 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
     checkpoint.phase = "integrating"
     await saveCheckpoint(root, checkpoint)
     log(`Factory ${slug}: all runnable tasks landed; starting integration gates and review.`)
-    const integration = await integrationReview(deps, checkpoint, integrationWorktree)
+    const integration = await integrationReview(run, checkpoint, integrationWorktree)
     if (await stopRequested(root, slug)) {
       checkpoint.phase = "stopped"
       await saveCheckpoint(root, checkpoint)
@@ -288,13 +309,13 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
 
 /** One task through develop → gates → review → land, honoring the caps. */
 async function runTask(
-  deps: FactoryDeps,
+  deps: Run,
   checkpoint: Checkpoint,
   task: Task,
   statuses: Map<string, string>,
   serialized: <T>(fn: () => Promise<T>) => Promise<T>,
 ): Promise<TaskOutcome> {
-  const { api, root, plan, config, invokingSessionID, log } = deps
+  const { api, root, plan, config, invokingSessionID, log, models } = deps
   const tstate = taskState(checkpoint, task.id)
   const worktree = tstate.worktree || join(slugDir(root, plan.slug), "wt", task.id)
   const taskBranch = tstate.branch || `makina/${plan.slug}/${task.id}`
@@ -352,7 +373,7 @@ async function runTask(
         directory: worktree,
         agent: "build",
         permissions: DEVELOPER_RULES,
-        model: config.models.developer,
+        model: models.developer,
       })
       log(`Factory ${plan.slug}: developer subagent started for task ${task.id} — ${task.title}.`)
     }
@@ -401,7 +422,7 @@ async function runTask(
       directory: worktree,
       agent: "build",
       permissions: REVIEWER_RULES,
-      model: config.models.reviewer,
+      model: models.reviewer,
     })
     log(`Factory ${plan.slug}: reviewer subagent started for task ${task.id}.`)
     let verdict: Verdict | null
@@ -445,7 +466,7 @@ async function runTask(
         directory: worktree,
         agent: "build",
         permissions: EDIT_PASS_RULES,
-        model: config.models.reviewer,
+        model: models.reviewer,
       })
       log(`Factory ${plan.slug}: reviewer-fix subagent started for task ${task.id}.`)
       await promptAndExtract(api, fixerSessionID, reviewerFixPacket(findings), { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs })
@@ -478,12 +499,12 @@ async function runTask(
 
 /** Merge the task branch into the plan branch; replay conflicts into the task worktree. */
 async function landTask(
-  deps: FactoryDeps,
+  deps: Run,
   checkpoint: Checkpoint,
   task: Task,
   serialized: <T>(fn: () => Promise<T>) => Promise<T>,
 ): Promise<string | undefined> {
-  const { api, root, plan, invokingSessionID, log } = deps
+  const { api, root, plan, invokingSessionID, log, models } = deps
   const integrationWorktree = checkpoint.integrationWorktree
   const taskBranch = checkpoint.tasks[task.id].branch
   const worktree = checkpoint.tasks[task.id].worktree
@@ -523,7 +544,7 @@ async function landTask(
       directory: worktree,
       agent: "build",
       permissions: DEVELOPER_RULES,
-      model: deps.config.models.developer,
+      model: models.developer,
     })
     log(`Factory ${plan.slug}: conflict-resolution subagent started for task ${task.id}.`)
     await promptAndExtract(api, resolverSessionID, resolveConflictPacket(replay.conflicts), { retries: deps.config.agentRetries, backoffMs: deps.config.agentRetryBackoffMs })
@@ -533,8 +554,8 @@ async function landTask(
   }
 }
 
-async function integrationReview(deps: FactoryDeps, checkpoint: Checkpoint, integrationWorktree: string): Promise<{ ok: boolean; detail: string }> {
-  const { api, plan, config, invokingSessionID, log } = deps
+async function integrationReview(deps: Run, checkpoint: Checkpoint, integrationWorktree: string): Promise<{ ok: boolean; detail: string }> {
+  const { api, plan, config, invokingSessionID, log, models } = deps
   for (let round = 1; round <= config.integrationReviewIterations; round++) {
     const gateResults: string[] = []
     let gatesOk = true
@@ -557,7 +578,7 @@ async function integrationReview(deps: FactoryDeps, checkpoint: Checkpoint, inte
       directory: integrationWorktree,
       agent: "build",
       permissions: REVIEWER_RULES,
-      model: config.models.architect,
+      model: models.architect,
     })
     log(`Factory ${plan.slug}: integration reviewer subagent started (round ${round}).`)
     const text = await promptAndExtract(
@@ -583,15 +604,15 @@ async function integrationReview(deps: FactoryDeps, checkpoint: Checkpoint, inte
   return { ok: false, detail: `caps exhausted at ${config.integrationReviewIterations} rounds` }
 }
 
-async function integrationFix(deps: FactoryDeps, integrationWorktree: string, findings: Finding[], round: number): Promise<void> {
-  const { api, plan, config, invokingSessionID, log } = deps
+async function integrationFix(deps: Run, integrationWorktree: string, findings: Finding[], round: number): Promise<void> {
+  const { api, plan, config, invokingSessionID, log, models } = deps
   const fixerSessionID = await spawnSession(api, {
     parentID: invokingSessionID,
     title: `[makina/${plan.slug}] integration fix round ${round}`,
     directory: integrationWorktree,
     agent: "build",
     permissions: EDIT_PASS_RULES,
-    model: config.models.architect,
+    model: models.architect,
   })
   log(`Factory ${plan.slug}: integration-fix subagent started (round ${round}).`)
   await promptAndExtract(api, fixerSessionID, integrationFixPacket(findings, round), { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs })

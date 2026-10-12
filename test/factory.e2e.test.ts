@@ -239,8 +239,16 @@ interface Harness {
   run: () => Promise<string>
 }
 
-async function harness(name: string, gateCommand: string, script: Script): Promise<Harness> {
+async function harness(
+  name: string,
+  gateCommand: string,
+  script: Script,
+  options: { configText?: string; invokingModel?: string } = {},
+): Promise<Harness> {
   const root = await buildRepo(name, gateCommand)
+  if (options.configText !== undefined) {
+    await writeFile(join(root, ".makina", "factory.toml"), options.configText)
+  }
   const api = new FakeApi(script)
   const notes: string[] = []
   const logs: string[] = []
@@ -259,6 +267,7 @@ async function harness(name: string, gateCommand: string, script: Script): Promi
         root,
         plan,
         config,
+        invokingModel: options.invokingModel,
         invokingSessionID: "fake-parent",
         log: (text) => logs.push(text),
         note: (text) => notes.push(text),
@@ -435,5 +444,47 @@ describe("factory FSM (mock model)", () => {
     expect(note).toContain("INV-1")
     const log = await sh(h.root, "git log --format='%s' --diff-filter=A -- docs/inv1-note.md")
     expect(log.output).toContain("chore: land plan 0001-add-math-module")
+  }, 180_000)
+
+  test("unset roles inherit the invoking session's model — no session is ever model-less", async () => {
+    const h = await harness(
+      "fallback",
+      "bun run checks/verify-mathmod.ts",
+      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      {
+        configText: `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n`,
+        invokingModel: "test/inherited-model",
+      },
+    )
+    const report = await h.run()
+
+    expect(report).toStartWith("completed:")
+    expect(h.api.created.length).toBeGreaterThan(0)
+    // Every spawned session — develop, review, integration — carries the
+    // invoking session's model, because the host would otherwise resolve a
+    // model-less session to an arbitrary catalog default.
+    for (const entry of h.api.created) {
+      expect(entry.model).toEqual({ providerID: "test", id: "inherited-model" })
+    }
+  }, 180_000)
+
+  test("refuses to run when a role has neither a config model nor an invoking model", async () => {
+    const h = await harness(
+      "nomodel",
+      "bun run checks/verify-mathmod.ts",
+      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      { configText: `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n` },
+    )
+    const report = await h.run()
+
+    expect(report).toStartWith("refused: no model for the developer, reviewer, architect role(s)")
+    expect(report).toContain("select a model in the invoking session")
+    expect(report).toContain("arbitrary catalog default")
+    // No session was spawned, no note was sent, and nothing landed.
+    expect(h.api.created).toEqual([])
+    expect(h.notes).toEqual([])
+    expect(h.logs.filter((line) => line.includes("subagent started"))).toEqual([])
+    const log = await sh(h.root, "git log --oneline")
+    expect(log.output.trim().split("\n")).toHaveLength(1)
   }, 180_000)
 })

@@ -1,5 +1,7 @@
 /** Child-session helpers for the factory: spawn, prompt, wait, extract, notify. */
 
+import type { FactoryModels } from "./types.ts"
+
 export interface SessionApi {
   create(input?: Record<string, unknown>): Promise<{ id: string }>
   get(input: { sessionID: string }): Promise<Record<string, unknown>>
@@ -88,24 +90,80 @@ export function parseModelRef(model: string): { providerID: string; id: string; 
   return variant ? { providerID, id, variant } : { providerID, id }
 }
 
+/**
+ * The models resolved for the factory roles, as `provider/model[#variant]`
+ * ids — every role present, never model-less.
+ */
+export interface ResolvedModels {
+  developer: string
+  reviewer: string
+  architect: string
+}
+
+/** Roles every factory run needs a model for. */
+export const FACTORY_ROLES = ["developer", "reviewer", "architect"] as const
+
+/**
+ * Resolve the three factory role models: the role's `factory.toml` value, else
+ * the invoking session's active model as the fallback. `missing` names the
+ * roles with neither; the caller must refuse when it is non-empty.
+ */
+export function resolveRoleModels(
+  models: FactoryModels,
+  fallback: string | undefined,
+): { models: ResolvedModels | undefined; missing: string[] } {
+  const resolved: Partial<ResolvedModels> = {}
+  const missing: string[] = []
+  for (const role of FACTORY_ROLES) {
+    const id = models[role] ?? fallback
+    if (id === undefined) missing.push(role)
+    else resolved[role] = id
+  }
+  if (missing.length > 0) return { models: undefined, missing }
+  return { models: resolved as ResolvedModels, missing }
+}
+
+/**
+ * The model a session info carries, as a `provider/model[#variant]` id —
+ * undefined when the session is model-less (the host would later resolve an
+ * arbitrary catalog default for it).
+ */
+export function invokingModelRef(info: Record<string, unknown>): string | undefined {
+  const model = info.model as { providerID?: unknown; id?: unknown; variant?: unknown } | undefined
+  if (typeof model !== "object" || model === null) return undefined
+  const { providerID, id, variant } = model
+  if (typeof providerID !== "string" || providerID === "" || typeof id !== "string" || id === "") return undefined
+  return `${providerID}/${id}${typeof variant === "string" && variant !== "" ? `#${variant}` : ""}`
+}
+
 export interface SpawnOptions {
   parentID: string
   title: string
   directory: string
   agent: string
   permissions: Array<{ action: string; resource: string; effect: string }>
-  /** `provider/model` id (optional `#variant`); omitted → inherit the default. */
-  model?: string
+  /**
+   * `provider/model` id (optional `#variant`). Required: a model-less child
+   * session is resolved by the host to an arbitrary catalog default the
+   * caller never chose, so every spawn must carry an explicit model — the
+   * role's `factory.toml` value or the invoking session's active model.
+   */
+  model: string
 }
 
 export async function spawnSession(api: SessionApi, options: SpawnOptions): Promise<string> {
+  if (typeof options.model !== "string" || options.model.trim() === "") {
+    throw new Error(
+      "refused: spawning a model-less child session — pass the role's model or the invoking session's model (a model-less session runs on an arbitrary catalog default)",
+    )
+  }
   const session = await api.create({
     parentID: options.parentID,
     title: options.title,
     agent: options.agent,
     location: { directory: options.directory },
     permissions: options.permissions,
-    ...(options.model ? { model: parseModelRef(options.model) } : {}),
+    model: parseModelRef(options.model),
   })
   return session.id
 }
