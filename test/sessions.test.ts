@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { parseModelRef, relaySessionText } from "../src/sessions.ts"
+import { parseModelRef, relaySessionText, sendSessionNotice } from "../src/sessions.ts"
 
 describe("model id parsing", () => {
   test("parses provider/model", () => {
@@ -35,5 +35,19 @@ describe("worker progress relay", () => {
     stop()
 
     expect(received).toEqual(["visible update"])
+  })
+})
+
+describe("session notices", () => {
+  test("uses a synthetic message instead of scheduling another model turn", async () => {
+    let synthetic: Record<string, unknown> | undefined
+    let prompted = false
+    await sendSessionNotice({
+      synthetic: async (input) => { synthetic = input },
+      prompt: async () => { prompted = true },
+    }, "session-1", "Approval complete")
+
+    expect(synthetic).toEqual({ sessionID: "session-1", text: "Approval complete" })
+    expect(prompted).toBe(false)
   })
 })

@@ -16,6 +16,20 @@ export interface SessionApi {
   switchAgent?(input: Record<string, unknown>): Promise<void>
 }
 
+/** Add a visible status message without starting another model turn when supported. */
+export async function sendSessionNotice(
+  api: Pick<SessionApi, "prompt" | "synthetic">,
+  sessionID: string,
+  text: string,
+  delivery: "steer" | "queue" = "steer",
+): Promise<void> {
+  if (api.synthetic) {
+    await api.synthetic({ sessionID, text })
+    return
+  }
+  await api.prompt({ sessionID, text: `Makina status notice — no follow-up action is requested.\n\n${text}`, delivery })
+}
+
 export interface SessionTextEventSource {
   subscribe(options?: { signal?: AbortSignal }): AsyncIterable<unknown>
 }

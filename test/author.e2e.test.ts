@@ -281,7 +281,8 @@ describe("plan approval", () => {
     const report = await approvePlan({ root, arg: "0004", log: () => {} })
     expect(report).toContain("approved: plan 0004-add-math-functions published at docs/plans/0004-add-math-functions")
     expect(report).toContain("- add-math-functions: Add math functions to mathmod")
-    expect(report).toContain("Run it with /makina-implement 0004")
+    expect(report).toContain("implementation was not started")
+    expect(report).not.toContain("Run it with")
 
     // The published plan validates, the draft is consumed, and the repository is clean.
     const { issues } = await validatePlan(join(root, "docs", "plans", "0004-add-math-functions"))
@@ -347,7 +348,8 @@ describe("plan approval", () => {
     const report = await approvePlan({ root, arg: "0004", log: () => {} })
     expect(report).toContain("approved: plan 0005-add-math-functions published at docs/plans/0005-add-math-functions")
     expect(report).toContain("renumbered from draft 0004-add-math-functions")
-    expect(report).toContain("Run it with /makina-implement 0005")
+    expect(report).toContain("implementation was not started")
+    expect(report).not.toContain("Run it with")
 
     // Name references inside the plan were rewritten.
     const { issues } = await validatePlan(join(root, "docs", "plans", "0005-add-math-functions"))

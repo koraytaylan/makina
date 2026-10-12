@@ -164,6 +164,6 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
     "",
     ...plan.tasks.map((task) => `- ${task.id}: ${task.title}`),
     "",
-    `Run it with /makina-implement ${publishAs.slice(0, 4)}.`,
+    "Approval only publishes and commits the plan; implementation was not started.",
   ].join("\n")
 }

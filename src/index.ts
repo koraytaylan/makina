@@ -8,7 +8,7 @@ import { loadPlan, validatePlan } from "./plan.ts"
 import { runFactory } from "./factory.ts"
 import { approvePlan, runPlanAuthor } from "./author.ts"
 import { LockHeldError } from "./checkpoint.ts"
-import { relaySessionText, type SessionApi } from "./sessions.ts"
+import { relaySessionText, sendSessionNotice, type SessionApi } from "./sessions.ts"
 
 /** Resolve a plan argument (`docs/plans/0001-slug`, `0001-slug`, or `3`) to a plan directory. */
 export async function resolvePlanDir(root: string, arg: string): Promise<string> {
@@ -270,10 +270,10 @@ export default Plugin.define({
             const root = await sessionDirectory(sessionID)
             const report = await approvePlan({ root, arg, log })
             log(`plan approval finished: ${report.split("\n")[0]}`)
-            await reply(sessionID, report, mode)
+            await sendSessionNotice(api, sessionID, report, mode)
           } catch (error) {
             log(`plan approval failed: ${String(error)}`)
-            await reply(sessionID, `Makina plan approval failed: ${String((error as Error)?.message ?? error)}`, mode)
+            await sendSessionNotice(api, sessionID, `Makina plan approval failed: ${String((error as Error)?.message ?? error)}`, mode)
           }
         },
       })
