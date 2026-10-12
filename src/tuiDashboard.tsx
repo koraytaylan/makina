@@ -54,6 +54,7 @@ function compactLabel(value: string, limit = 26): string {
 export interface MakinaDashboardProps {
   root: string
   sessionID: string
+  panelWidth: number
   onClose: () => void
   context: TuiContext
 }
@@ -69,6 +70,10 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
   // The OpenCode theme package types target its pinned OpenTUI minor; the host
   // and this plugin share the same runtime SyntaxStyle instance.
   const syntaxStyle = generateSyntax(props.context.theme) as unknown as SyntaxStyle
+  const sidebarLabelLimit = (): number => {
+    const sidebarWidth = Math.min(52, Math.max(28, Math.floor(props.panelWidth * 0.34)))
+    return Math.max(12, sidebarWidth - 5)
+  }
 
   const reload = async (): Promise<void> => {
     try {
@@ -232,13 +237,13 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
             options={treeItems().map((item) => {
               if (item.kind === "file") {
                 const file = plans()[item.planIndex]?.files[item.fileIndex]
-                return { name: compactLabel(`  ${file?.path ?? "unknown file"}`, 24), description: file?.path.startsWith("tasks/") ? "Task packet" : "Plan document" }
+                return { name: compactLabel(`  ${file?.path ?? "unknown file"}`, sidebarLabelLimit()), description: file?.path.startsWith("tasks/") ? "Task packet" : "Plan document" }
               }
               const plan = plans()[item.planIndex]!
               const marker = expanded().includes(plan.slug) ? "▾" : "▸"
               return {
-                name: compactLabel(`${marker} ${plan.slug}`, 24),
-                description: compactLabel(`${plan.staged ? "DRAFT" : plan.status} · ${executionLabel(plan)}`, 26),
+                name: compactLabel(`${marker} ${plan.slug}`, sidebarLabelLimit()),
+                description: compactLabel(`${plan.staged ? "DRAFT" : plan.status} · ${executionLabel(plan)}`, sidebarLabelLimit()),
               }
             })}
             focused={false}
@@ -278,6 +283,7 @@ export function registerMakinaDashboard(context: TuiContext): () => void {
         <MakinaDashboard
           root={context.location?.directory ?? context.data.location.default().directory}
           sessionID={panel.sessionID}
+          panelWidth={panel.width}
           onClose={() => {
             panel.close()
             if (context.ui.tabs.enabled()) context.ui.tabs.close(panel.sessionID)
