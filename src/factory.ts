@@ -171,6 +171,9 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
     }
 
     const queue = [...runnable.filter((task) => statuses.get(task.id) !== "done" && statuses.get(task.id) !== "failed")]
+    if (queue.length === 0) {
+      return `nothing to run: every task of ${slug} is already done or gated — a plan that would dispatch nothing is refused`
+    }
     const outcomes: TaskOutcome[] = []
 
     const worker = async (): Promise<void> => {
