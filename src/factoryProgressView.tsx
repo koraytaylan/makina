@@ -1,40 +1,47 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import type { RGBA } from "@opentui/core"
-import { createSignal, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createSignal, onCleanup, Show } from "solid-js"
 import type { FactoryProgress as FactoryProgressInfo } from "./factoryProgress.ts"
 import { loadFactoryProgress, renderTaskProgress } from "./factoryProgress.ts"
 
 const REFRESH_INTERVAL_MS = 1000
 
-/** Poll session-owned run progress, hiding unavailable state and clearing the timer on teardown. */
+/** Poll local session-owned state without letting overlapping or obsolete reads replace the display. */
 function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   const [progress, setProgress] = createSignal<Awaited<ReturnType<typeof loadFactoryProgress>>>()
-  let loading = false
+  let generation = 0
 
-  const refresh = async (): Promise<void> => {
-    if (!props.sessionId || loading) {
-      setProgress(undefined)
-      return
-    }
-    loading = true
-    try {
-      const session = props.context.data.session.get(props.sessionId)
-      const root =
-        session?.location.directory ??
-        props.context.location?.directory ??
-        props.context.data.location.default().directory
-      setProgress(await loadFactoryProgress(root, props.sessionId))
-    } catch {
-      setProgress(undefined)
-    } finally {
-      loading = false
-    }
-  }
+  createEffect(() => {
+    const current = ++generation
+    const sessionId = props.sessionId
+    const session = sessionId ? props.context.data.session.get(sessionId) : undefined
+    const root =
+      session?.location.directory ??
+      props.context.location?.directory ??
+      props.context.data.location.default().directory
+    let disposed = false
+    let loading = false
+    setProgress(undefined)
+    if (!sessionId) return
 
-  onMount(() => {
+    const refresh = async (): Promise<void> => {
+      if (loading || disposed) return
+      loading = true
+      try {
+        const next = await loadFactoryProgress(root, sessionId)
+        if (!disposed && current === generation) setProgress(next)
+      } catch {
+        if (!disposed && current === generation) setProgress(undefined)
+      } finally {
+        loading = false
+      }
+    }
     refresh().catch(() => undefined)
     const timer = setInterval(() => refresh().catch(() => undefined), REFRESH_INTERVAL_MS)
-    onCleanup(() => clearInterval(timer))
+    onCleanup(() => {
+      disposed = true
+      clearInterval(timer)
+    })
   })
 
   return (
@@ -46,7 +53,7 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   )
 }
 
-/** Render task counts with an integration-stage label when the run has reached final review. */
+/** Render task counts with a lifecycle label for integration, stop, and terminal states. */
 function TaskProgressBar(props: { progress: FactoryProgressInfo; accent: RGBA | string }) {
   return (
     <box paddingX={1}>
@@ -58,10 +65,16 @@ function TaskProgressBar(props: { progress: FactoryProgressInfo; accent: RGBA | 
 function progressLabel(
   progress: NonNullable<Awaited<ReturnType<typeof loadFactoryProgress>>>,
 ): string {
-  let stage = ""
-  if (progress.phase === "integrating") {
-    stage = " · integration review"
+  const labels: Record<FactoryProgressInfo["phase"], string> = {
+    running: "",
+    integrating: " · integration review",
+    stopping: " · stopping",
+    stopped: " · stopped",
+    failed: " · failed",
+    landed: " · landed",
+    interrupted: " · interrupted",
   }
+  const stage = labels[progress.phase]
   return `Makina ${renderTaskProgress(progress)}${stage}`
 }
 

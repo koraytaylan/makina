@@ -11,7 +11,7 @@ import {
   trailingPeriodPattern,
 } from "./patterns.ts"
 import { normalizeTaskStatus } from "./plan.ts"
-import type { Checkpoint, TaskStatus } from "./types.ts"
+import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
 
 /** Tolerant task display record; unknown status keeps malformed or historical packets visible. */
 export interface DashboardTask {
@@ -40,6 +40,8 @@ export interface DashboardPlan {
   /** True for an external draft that must be approved before it can run. */
   staged: boolean
   checkpoint?: Checkpoint
+  /** Invalid runtime state is isolated to this plan rather than hiding every plan. */
+  checkpointError?: string
   /** Runtime label inferred from locks and checkpoints, independent of document status text. */
   execution:
     | "running"
@@ -57,6 +59,16 @@ function record(value: unknown): Record<string, unknown> {
 
 function taskStatus(value: unknown): TaskStatus | "unknown" {
   return normalizeTaskStatus(value) ?? "unknown"
+}
+
+const stageStatus: Record<TaskCheckpoint["stage"], TaskStatus> = {
+  registered: "todo",
+  develop: "in_progress",
+  gate: "in_progress",
+  review: "in_review",
+  land: "in_review",
+  done: "done",
+  failed: "failed",
 }
 
 async function readTask(
@@ -77,16 +89,17 @@ async function readTask(
   const id =
     typeof frontmatter.id === "string" ? frontmatter.id : file.replace(markdownExtensionPattern, "")
   const runStage = checkpoint?.tasks[id]?.stage
+  const publishedStatus = taskStatus(frontmatter.status)
   return {
     id,
     title: typeof frontmatter.title === "string" ? frontmatter.title : file,
-    status: taskStatus(frontmatter.status),
+    status: publishedStatus === "done" || !runStage ? publishedStatus : stageStatus[runStage],
     ...(runStage ? { stage: runStage } : {}),
   }
 }
 
 /** Treat a running invoking session as live when its lock exists; otherwise probe the lock owner. */
-async function lockIsLive(
+export async function lockIsLive(
   root: string,
   slug: string,
   checkpoint: Checkpoint | undefined,
@@ -98,7 +111,7 @@ async function lockIsLive(
     if (checkpoint?.invokingSessionID && sessionIsRunning?.(checkpoint.invokingSessionID)) {
       return true
     }
-    return runLockIsLive(root, slug)
+    return await runLockIsLive(root, slug)
   } catch {
     return false
   }
@@ -114,21 +127,32 @@ async function readPlan(
   const statusText = await readFile(join(dir, "STATUS.md"), "utf8").catch(() => "")
   const scope = await readFile(join(dir, "PLAN.md"), "utf8").catch(() => "")
   const heading = statusText.match(planTitlePattern)
-  const checkpoint = staged ? undefined : await loadCheckpoint(root, slug)
+  let checkpointError: string | undefined
+  const checkpoint = staged
+    ? undefined
+    : await loadCheckpoint(root, slug).catch((error: unknown) => {
+        checkpointError = String(error)
+        return undefined
+      })
   const [tasks, files] = await Promise.all([readPlanTasks(dir, checkpoint), readPlanFiles(dir)])
   const live = !staged && (await lockIsLive(root, slug, checkpoint, sessionIsRunning))
-  const execution = await planExecutionState({ root, slug, staged, checkpoint, live })
+  const execution = checkpointError
+    ? "failed"
+    : await planExecutionState({ root, slug, staged, checkpoint, live })
   return {
     slug,
     title: heading?.[1]?.trim() || slug,
     status: staged ? "Draft — staged" : statusField(statusText, "Status"),
-    progress: statusField(statusText, "Progress"),
+    progress: checkpoint
+      ? `${tasks.filter((task) => task.status === "done").length}/${tasks.length} tasks`
+      : statusField(statusText, "Progress"),
     outcome: statusField(statusText, "Outcome"),
     scope,
     tasks,
     files,
     staged,
     checkpoint,
+    ...(checkpointError ? { checkpointError } : {}),
     execution,
   }
 }
@@ -145,7 +169,9 @@ async function planExecutionState(options: {
     return "not started"
   }
   if (live) {
-    return (await stopPending(root, slug)) ? "stop requested" : "running"
+    return checkpoint?.phase === "stopping" || (await stopPending(root, slug))
+      ? "stop requested"
+      : "running"
   }
   if (checkpoint?.phase === "landed") {
     return "complete"

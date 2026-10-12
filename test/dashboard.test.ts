@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -93,7 +93,7 @@ test("lists published and staged plans with task and execution status", async ()
   expect(plans[1]).toMatchObject({
     title: "Add widget",
     status: "In progress",
-    progress: "1/2 tasks",
+    progress: "0/1 tasks",
     scope: "# Plan\nBuild the widget.\n",
     execution: "running",
     tasks: [
@@ -117,6 +117,93 @@ test("lists published and staged plans with task and execution status", async ()
       },
     ],
   })
+})
+
+test.each([
+  ["registered", "todo"],
+  ["develop", "in_progress"],
+  ["gate", "in_progress"],
+  ["review", "in_review"],
+  ["land", "in_review"],
+  ["done", "done"],
+  ["failed", "failed"],
+])("projects checkpoint stage %s over published task status", async (stage, status) => {
+  root = join(tmpdir(), `makina-dashboard-stage-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
+  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  const published = join(root, "docs", "plans", "0001-add-widget")
+  await writeDashboardFixtures(published, join(draftsBase, repoKey(root), "0011-new-widget"), root)
+  await writeFile(
+    join(published, "tasks", "0101-widget.md"),
+    "---\nid: widget\ntitle: Build widget\nstatus: todo\n---\n",
+  )
+  const path = join(root, ".makina", "factory", "0001-add-widget", "state.json")
+  const checkpoint = await Bun.file(path).json()
+  checkpoint.tasks.widget.stage = stage
+  await writeFile(path, JSON.stringify(checkpoint))
+
+  const plan = (await loadDashboardPlans(root)).find((value) => !value.staged)
+  expect(plan?.tasks[0]).toMatchObject({ status, stage })
+  expect(plan?.progress).toBe(`${stage === "done" ? 1 : 0}/1 tasks`)
+})
+
+test.each(["{broken", '{"tasks":{"widget":{"stage":"unknown"}}}'])(
+  "isolates malformed checkpoint %s without hiding other plans",
+  async (state) => {
+    root = join(tmpdir(), `makina-dashboard-invalid-${crypto.randomUUID()}`)
+    draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
+    process.env.MAKINA_DRAFTS_DIR = draftsBase
+    await writeDashboardFixtures(
+      join(root, "docs", "plans", "0001-add-widget"),
+      join(draftsBase, repoKey(root), "0011-new-widget"),
+      root,
+    )
+    await writeFile(join(root, ".makina", "factory", "0001-add-widget", "state.json"), state)
+
+    const plans = await loadDashboardPlans(root)
+    expect(plans).toHaveLength(2)
+    expect(plans[0]?.execution).toBe("not started")
+    expect(plans[1]).toMatchObject({ execution: "failed", progress: "1/2 tasks" })
+    expect(plans[1]?.checkpoint).toBeUndefined()
+    expect(plans[1]?.checkpointError).toContain("invalid factory checkpoint")
+    expect(plans[1]?.tasks[0]?.status).toBe("in_progress")
+  },
+)
+
+test("shows a stopping checkpoint as stop requested while its lock is live", async () => {
+  root = join(tmpdir(), `makina-dashboard-stopping-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
+  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  await writeDashboardFixtures(
+    join(root, "docs", "plans", "0001-add-widget"),
+    join(draftsBase, repoKey(root), "0011-new-widget"),
+    root,
+  )
+  const path = join(root, ".makina", "factory", "0001-add-widget", "state.json")
+  const checkpoint = await Bun.file(path).json()
+  checkpoint.phase = "stopping"
+  await writeFile(path, JSON.stringify(checkpoint))
+  expect((await loadDashboardPlans(root))[1]?.execution).toBe("stop requested")
+})
+
+test("preserves previously published completion when a checkpoint task is only registered", async () => {
+  root = join(tmpdir(), `makina-dashboard-completed-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
+  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  const published = join(root, "docs", "plans", "0001-add-widget")
+  await writeDashboardFixtures(published, join(draftsBase, repoKey(root), "0011-new-widget"), root)
+  await writeFile(
+    join(published, "tasks", "0101-widget.md"),
+    "---\nid: widget\ntitle: Build widget\nstatus: done\n---\n",
+  )
+  const path = join(root, ".makina", "factory", "0001-add-widget", "state.json")
+  const checkpoint = await Bun.file(path).json()
+  checkpoint.tasks.widget.stage = "registered"
+  await writeFile(path, JSON.stringify(checkpoint))
+
+  const plan = (await loadDashboardPlans(root)).find((value) => !value.staged)
+  expect(plan?.tasks[0]).toMatchObject({ status: "done", stage: "registered" })
+  expect(plan?.progress).toBe("1/1 tasks")
 })
 
 test("requests a safe stop only when a run lock exists", async () => {

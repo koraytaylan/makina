@@ -1,8 +1,9 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
-import { loadCheckpoint } from "./checkpoint.ts"
+import { loadCheckpoint, stopRequested } from "./checkpoint.ts"
+import { lockIsLive } from "./dashboard.ts"
 import { loadPlan } from "./plan.ts"
-import type { Task } from "./types.ts"
+import type { Checkpoint, Task } from "./types.ts"
 
 /** Completion counts for non-gated tasks, combining packet status with checkpoint state. */
 export interface TaskProgress {
@@ -10,10 +11,10 @@ export interface TaskProgress {
   total: number
 }
 
-/** Session-owned run progress shown only during task execution or integration. */
+/** Most recent session-owned local run, including terminal and interrupted state. */
 export interface FactoryProgress extends TaskProgress {
   slug: string
-  phase: "running" | "integrating"
+  phase: Exclude<Checkpoint["phase"], "registered"> | "interrupted"
 }
 
 /** Count runnable tasks complete, including landed work from an earlier run. */
@@ -30,7 +31,27 @@ export function taskProgress(
   }
 }
 
-/** Find the active factory run owned by a session and load its task counts. */
+async function progressPhase(
+  root: string,
+  checkpoint: Checkpoint,
+): Promise<FactoryProgress["phase"]> {
+  if (await lockIsLive(root, checkpoint.slug, checkpoint)) {
+    if (checkpoint.phase === "stopping" || (await stopRequested(root, checkpoint.slug))) {
+      return "stopping"
+    }
+    return checkpoint.phase === "integrating" ? "integrating" : "running"
+  }
+  if (
+    checkpoint.phase === "stopped" ||
+    checkpoint.phase === "failed" ||
+    checkpoint.phase === "landed"
+  ) {
+    return checkpoint.phase
+  }
+  return "interrupted"
+}
+
+/** Select the newest session-owned checkpoint deterministically and verify local run liveness. */
 export async function loadFactoryProgress(
   root: string,
   sessionId: string,
@@ -38,30 +59,27 @@ export async function loadFactoryProgress(
   const entries = await readdir(join(root, ".makina", "factory"), {
     withFileTypes: true,
   }).catch(() => [])
-  const matches = await Promise.all(
+  const checkpoints = await Promise.all(
     entries
       .filter((entry) => entry.isDirectory())
-      .map(async (entry): Promise<FactoryProgress | undefined> => {
-        const checkpoint = await loadCheckpoint(root, entry.name)
-        if (
-          !checkpoint ||
-          checkpoint.invokingSessionID !== sessionId ||
-          (checkpoint.phase !== "running" && checkpoint.phase !== "integrating")
-        ) {
-          return undefined
-        }
-        const plan = await loadPlan(join(root, checkpoint.planDir)).catch(() => undefined)
-        if (!plan) {
-          return undefined
-        }
-        return {
-          ...taskProgress(plan.tasks, checkpoint.tasks),
-          slug: checkpoint.slug,
-          phase: checkpoint.phase,
-        }
-      }),
+      .map((entry) => loadCheckpoint(root, entry.name).catch(() => undefined)),
   )
-  return matches.find((progress) => progress !== undefined)
+  const checkpoint = checkpoints
+    .filter((value): value is Checkpoint => value?.invokingSessionID === sessionId)
+    .sort(
+      (left, right) =>
+        right.startedAt - left.startedAt ||
+        right.updatedAt - left.updatedAt ||
+        right.slug.localeCompare(left.slug),
+    )[0]
+  if (!checkpoint) return undefined
+  const plan = await loadPlan(join(root, checkpoint.planDir)).catch(() => undefined)
+  if (!plan) return undefined
+  return {
+    ...taskProgress(plan.tasks, checkpoint.tasks),
+    slug: checkpoint.slug,
+    phase: await progressPhase(root, checkpoint),
+  }
 }
 
 /** Render a fixed-width bar and task counts, clamping completion to the non-negative total. */
