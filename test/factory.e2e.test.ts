@@ -234,12 +234,14 @@ interface Harness {
   root: string
   api: FakeApi
   config: FactoryConfig
+  notes: string[]
   run: () => Promise<string>
 }
 
 async function harness(name: string, gateCommand: string, script: Script): Promise<Harness> {
   const root = await buildRepo(name, gateCommand)
   const api = new FakeApi(script)
+  const notes: string[] = []
   const config: FactoryConfig = parseFactoryConfig(await Bun.file(join(root, ".makina", "factory.toml")).text())
   const plan = await loadPlan(join(root, "docs", "plans", "0001-add-math-module"))
   plan.relPath = join("docs", "plans", "0001-add-math-module")
@@ -247,6 +249,7 @@ async function harness(name: string, gateCommand: string, script: Script): Promi
     root,
     api,
     config,
+    notes,
     run: () =>
       runFactory({
         api,
@@ -256,7 +259,7 @@ async function harness(name: string, gateCommand: string, script: Script): Promi
         config,
         invokingSessionID: "fake-parent",
         log: () => {},
-        note: () => {},
+        note: (text) => notes.push(text),
       }),
   }
 }
@@ -292,6 +295,11 @@ describe("factory FSM (mock model)", () => {
 
     expect(report).toStartWith("completed: plan 0001-add-math-module — 2/2 task(s) landed")
     expect(report).toContain("integration review closed after 1 round(s)")
+    expect(h.notes).toContain("Factory 0001-add-math-module started: preparing its integration worktree and 2 runnable task(s).")
+    expect(h.notes).toContain("Factory 0001-add-math-module: developer subagent started for task add-math-functions — Add math functions to mathmod.")
+    expect(h.notes).toContain("Factory 0001-add-math-module: reviewer subagent started for task add-math-functions.")
+    expect(h.notes).toContain("Factory 0001-add-math-module: all runnable tasks landed; starting integration gates and review.")
+    expect(h.notes).toContain("Factory 0001-add-math-module: integration reviewer subagent started (round 1).")
     const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
     expect(gate.code).toBe(0)
     const mathops = await sh(h.root, "bun run checks/verify-mathops.ts")

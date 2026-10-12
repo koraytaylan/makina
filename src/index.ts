@@ -202,6 +202,7 @@ export default Plugin.define({
           plan.relPath = relative(root, planDir)
           log(`run: plan ${plan.relPath} in ${root} (base ${config.baseBranch}, concurrency ${config.concurrency}, ${config.gates.length} gate(s))`)
           const note = (text: string) => noteTo(sessionID, text)
+          note(`Makina loaded plan ${plan.slug}: ${plan.tasks.length} task(s), base branch ${config.baseBranch}, concurrency ${config.concurrency}, and ${config.gates.length} gate(s); starting the factory.`)
           const report = await runFactory({ api, permission, root, plan, config, invokingSessionID: sessionID, log, note })
           log(`done: ${report.split("\n")[0]}`)
           await reply(sessionID, `Makina factory report for ${plan.relPath}:\n\n${report}`, mode)
