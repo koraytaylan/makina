@@ -95,8 +95,10 @@ ignored by the V2 config loader — use the loader directory instead.)
 
 ## Factory config
 
-`.makina/factory.toml` (absent → defaults); unknown keys, zero caps, empty
-gate arrays, and empty gate names/commands fail closed, exactly as in Makina.
+`.makina/factory.toml` (absent → defaults); unknown keys — obsolete keys left
+by an older schema, e.g. `[models]` — are ignored so existing files survive
+schema changes; zero caps, empty gate arrays, and empty gate names/commands
+fail closed, exactly as in Makina.
 
 | key | default | notes |
 | --- | --- | --- |

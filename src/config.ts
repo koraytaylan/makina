@@ -12,28 +12,17 @@ const CAP_KEYS = [
   "integration_review_iterations",
 ] as const
 
-const TOP_KEYS = [
-  "base_branch",
-  "land_strategy",
-  "concurrency",
-  "task_grain",
-  "caps",
-  "gates",
-] as const
-
-/** Parse `.makina/factory.toml` text into a validated config, failing closed. */
+/**
+ * Parse `.makina/factory.toml` text into a validated config. Unknown keys —
+ * obsolete keys left over from an older schema, e.g. `[models]` — are ignored
+ * so existing config files survive schema changes; known keys fail closed.
+ */
 export function parseFactoryConfig(text: string): FactoryConfig {
   let raw: Record<string, unknown>
   try {
     raw = parse(text) as Record<string, unknown>
   } catch (error) {
     throw new ConfigError(`factory.toml is not valid TOML: ${(error as Error).message}`)
-  }
-
-  for (const key of Object.keys(raw)) {
-    if (!TOP_KEYS.includes(key as (typeof TOP_KEYS)[number])) {
-      throw new ConfigError(`factory.toml: unknown key '${key}'`)
-    }
   }
 
   const config: FactoryConfig = {
@@ -85,11 +74,6 @@ export function parseFactoryConfig(text: string): FactoryConfig {
   if (caps !== undefined) {
     if (typeof caps !== "object" || caps === null || Array.isArray(caps)) {
       throw new ConfigError("factory.toml: caps must be a table")
-    }
-    for (const key of Object.keys(caps as Record<string, unknown>)) {
-      if (!CAP_KEYS.includes(key as (typeof CAP_KEYS)[number])) {
-        throw new ConfigError(`factory.toml: unknown caps key '${key}'`)
-      }
     }
     const apply = (tomlKey: (typeof CAP_KEYS)[number], target: keyof FactoryConfig) => {
       const value = (caps as Record<string, unknown>)[tomlKey]

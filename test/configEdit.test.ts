@@ -46,8 +46,12 @@ describe("factory.toml editing", () => {
     expect(() => editedConfig(WITH_EVERYTHING, { concurrency: 4 })).not.toThrow()
   })
 
-  test("editedConfig refuses to write over a config holding an obsolete [models] section", () => {
-    expect(() => editedConfig(`${WITH_EVERYTHING}\n[models]\ndeveloper = "a/b"\n`, { concurrency: 4 })).toThrow(ConfigEditError)
+  test("editedConfig tolerates an obsolete [models] section and preserves it", () => {
+    const withModels = `${WITH_EVERYTHING}\n[models]\ndeveloper = "a/b"\n`
+    const edited = editedConfig(withModels, { concurrency: 4 })
+    expect(edited.config.concurrency).toBe(4)
+    expect(edited.text).toContain("[models]")
+    expect(edited.text).toContain('developer = "a/b"')
   })
 
   test("empty text with no values is untouched", () => {

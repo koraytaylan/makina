@@ -46,9 +46,12 @@ command = "cargo clippy"
     expect(config.gates[0]).toEqual({ name: "unit", command: "cargo test --workspace" })
   })
 
-  test("fails closed on unknown keys", () => {
-    expect(() => parseFactoryConfig("unknown_key = 1")).toThrow(/unknown key/)
-    expect(() => parseFactoryConfig("[caps]\nnope = 1")).toThrow(/unknown caps key/)
+  test("ignores unknown keys — obsolete keys survive schema changes", () => {
+    const config = parseFactoryConfig("obsolete_key = 1\nconcurrency = 3")
+    expect(config.concurrency).toBe(3)
+    const caps = parseFactoryConfig("[caps]\nnope = 1\ngate_iterations = 2")
+    expect(caps.gateIterations).toBe(2)
+    expect(caps.reviewerIterations).toBe(3)
   })
 
   test("fails closed on invalid values", () => {
@@ -73,7 +76,9 @@ command = "cargo clippy"
     expect(() => parseFactoryConfig("not [ valid toml")).toThrow(/not valid TOML/)
   })
 
-  test("[models] is no longer a known section — roles died with child sessions", () => {
-    expect(() => parseFactoryConfig('[models]\ndeveloper = "a/b"')).toThrow(/unknown key 'models'/)
+  test("[models] is an obsolete section — ignored, not an error", () => {
+    const config = parseFactoryConfig('[models]\ndeveloper = "a/b"\nreviewer = "c/d"')
+    expect(config.baseBranch).toBe("develop")
+    expect(config.concurrency).toBe(1)
   })
 })
