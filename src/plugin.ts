@@ -62,6 +62,7 @@ function addValidatePlanTool(editor: ToolEditor): void {
   })
 }
 
+/** Resolve a draft path and encode validation issues, including filesystem errors, as tool content. */
 async function validatePlanTool(rawInput: unknown): Promise<{ content: string }> {
   const input = (rawInput ?? {}) as { path?: unknown; root?: unknown }
   if (typeof input.path !== "string") {
@@ -106,6 +107,7 @@ function addConfigTool(editor: ToolEditor, context: PluginContext, log: Log): vo
   })
 }
 
+/** Read validated defaults or edit repository settings; writes require an absolute Git checkout path. */
 async function configTool(
   context: PluginContext,
   log: Log,
@@ -164,6 +166,7 @@ function readConfigTool(text: string): { content: string } {
   }
 }
 
+/** Reject unknown editor keys and invalid settings before writing TOML; never create a commit. */
 async function writeConfigTool(options: {
   log: Log
   root: string
@@ -216,6 +219,7 @@ function addImplementCommand(
   })
 }
 
+/** Execute the selected plan and relay one framed outcome using the command's original delivery mode. */
 async function implementCommand(
   context: PluginContext,
   api: SessionApi,
@@ -249,6 +253,7 @@ async function implementCommand(
   }
 }
 
+/** Bind validated plan/config inputs to the invoking repository and a fail-closed model lookup. */
 async function prepareFactoryRun(options: {
   context: PluginContext
   api: SessionApi
@@ -323,6 +328,7 @@ function addPlanCommand(
   })
 }
 
+/** Hand authoring to the invoking conversation without publishing or implementing its draft. */
 async function authorCommand(
   _context: PluginContext,
   api: SessionApi,
@@ -370,6 +376,7 @@ function addApprovalCommand(
   })
 }
 
+/** Publish the explicitly selected draft and relay its outcome; implementation remains separate. */
 async function approvalCommand(
   _context: PluginContext,
   api: SessionApi,
@@ -392,6 +399,7 @@ async function approvalCommand(
   }
 }
 
+/** Resolve supported host location shapes to a checkout root; missing metadata refuses the command. */
 async function sessionDirectory(api: SessionApi, sessionId: string): Promise<string> {
   const info = (await api.get({ sessionID: sessionId })) as {
     location?: { directory?: string } | string

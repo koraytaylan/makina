@@ -39,6 +39,7 @@ export function draftsDir(root: string): string {
   return join(draftsBase(), repoKey(root))
 }
 
+/** Create staging only after its real existing ancestor is proven outside a Git checkout. */
 export async function ensureDraftsDir(root: string): Promise<string> {
   const dir = draftsDir(root)
   const ancestor = await existingAncestor(dir)
@@ -91,6 +92,7 @@ export function matchDraftName(drafts: string[], arg: string, staging: string): 
 /** Review order of draft files: plan documents first, then task packets, then anything else. */
 const PLAN_DOCS = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
 
+/** Return a sorted copy with plan documents before task packets and other files. */
 export function planDocOrder(paths: string[]): string[] {
   const rank = (path: string): number => {
     const doc = PLAN_DOCS.indexOf(path)

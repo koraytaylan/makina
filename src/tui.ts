@@ -22,8 +22,10 @@ const MAX_CONCURRENCY_PROMPTS = 3
 import { registerPlanReview } from "./tuiPlan.tsx"
 import { registerFactoryProgress } from "./tuiProgress.ts"
 
+/** TUI entrypoint for guided settings, status repair, draft review, and factory dashboards. */
 export default Plugin.define({
   id: "makina.cli",
+  /** Install UI integrations and return cleanup for the registered review route and render slots. */
   setup(context) {
     const unregisterReview = registerPlanReview(context)
     const unregisterDashboard = registerMakinaDashboard(context)
@@ -81,6 +83,7 @@ export default Plugin.define({
   },
 })
 
+/** Edit only confirmed settings in a Git checkout, validating the full result without model calls. */
 async function runConfig(context: TuiContext): Promise<void> {
   const directory = (context.location ?? context.data.location.default()).directory
   if (!(await isGitRepo(directory))) {

@@ -1,5 +1,6 @@
 import type { Finding, Verdict } from "./types.ts"
 
+/** Brace scanner state that excludes escaped quotes and braces inside JSON strings. */
 interface JsonScanState {
   depth: number
   start: number
@@ -100,9 +101,9 @@ function coerce(raw: unknown): Verdict | null {
 
 /**
  * Parse a review verdict out of a session reply. The last JSON block that has
- * the verdict shape wins, so a code fence earlier in the reply (e.g. an
- * example `{...}` the reviewer quoted) does not poison the verdict.
- * Returns null when no valid verdict is present.
+ * a verdict key is authoritative, so an earlier quoted example cannot override
+ * a malformed final decision; unrelated JSON objects are skipped.
+ * Returns null for an invalid authoritative verdict or when no valid verdict is present.
  */
 export function parseVerdict(text: string): Verdict | null {
   const spans = jsonSpans(text)

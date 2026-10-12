@@ -10,6 +10,7 @@ import {
 } from "./patterns.ts"
 import type { Plan, PlanStatus, Task, TaskKind, TaskStatus } from "./types.ts"
 
+/** A plan document or task packet fails the factory's executable-input contract. */
 export class PlanError extends Error {}
 
 const FILE_PATTERN = /^(\d{4})-([a-z0-9-]+)\.md$/u
@@ -51,6 +52,7 @@ export function normalizePlanStatus(value: unknown): PlanStatus | undefined {
   return PLAN_STATUSES.includes(status as PlanStatus) ? (status as PlanStatus) : undefined
 }
 
+/** Parsed plan-level metadata plus diagnostics; fallback values do not imply validity. */
 interface PlanDocument {
   status: PlanStatus
   dependsOn: string[]
@@ -101,6 +103,7 @@ export async function parsePlanDocument(path: string): Promise<PlanDocument> {
   }
 }
 
+/** Validation result with a usable plan only when no independent authoring issues remain. */
 export interface PlanValidation {
   plan?: Plan
   /** Every independent authoring issue, not just the first. */
@@ -384,6 +387,7 @@ export async function loadPlan(planDir: string): Promise<Plan> {
   return plan
 }
 
+/** Task parsing result retaining all detected authoring issues alongside any recoverable packet. */
 interface TaskResult {
   task?: Task
   issues: string[]
@@ -552,7 +556,11 @@ function validateTaskBody(
   return { doneWhen, issues }
 }
 
-/** Update a task file's frontmatter fields in place. */
+/**
+ * Return Markdown with trusted top-level frontmatter keys replaced or appended.
+ * Values are already-serialized YAML scalars; the body is preserved and no file is written.
+ * @throws {PlanError} When the text has no opening frontmatter block.
+ */
 export function withFrontmatter(text: string, updates: Record<string, string>): string {
   const match = frontmatterHeaderPattern.exec(text)
   if (!match) {

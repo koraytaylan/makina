@@ -26,6 +26,7 @@ import type { PlanStatus, TaskKind, TaskStatus } from "./types.ts"
  * records that drift — this pass re-derives them from the tasks on disk.
  */
 
+/** Host-owned task fields used for repair; malformed metadata counts as unfinished work. */
 export interface PlanTaskStatus {
   id: string
   status: TaskStatus | "unknown"
@@ -34,6 +35,7 @@ export interface PlanTaskStatus {
   merged_as: string
 }
 
+/** Read-only comparison of task completion against the plan's three persisted status records. */
 export interface PlanAssessment {
   slug: string
   number: string
@@ -49,16 +51,18 @@ export interface PlanAssessment {
   done: number
   /** True when every runnable task is done and carried a merged_as OID. */
   allTasksDone: boolean
-  /** True when both records already agree on the status the tasks imply. */
+  /** Done tasks require all three records to agree; otherwise neither status board may say completed. */
   aligned: boolean
 }
 
+/** Eligible plan and human-readable status changes proposed by a scan or applied by repair. */
 export interface PlanRepair {
   slug: string
   /** Human-readable account of what was written. */
   changes: string[]
 }
 
+/** Audit result, optionally enriched with the commit created when eligible repairs are applied. */
 export interface RepairReport {
   /** Plans whose records matched the tasks; nothing was written for them. */
   healthy: string[]
@@ -146,7 +150,7 @@ export async function assessPlan(root: string, slug: string): Promise<PlanAssess
   }
 }
 
-/** Every published plan slug under docs/plans/ that carries a tasks/ directory. */
+/** Sorted published directory names matching the plan naming convention under docs/plans/. */
 export async function publishedPlans(root: string): Promise<string[]> {
   const entries = await readdir(join(root, "docs", "plans"), {
     withFileTypes: true,
@@ -160,7 +164,7 @@ export async function publishedPlans(root: string): Promise<string[]> {
 /**
  * Audit every published plan and return the repairs its task packets imply,
  * without writing anything. A plan is complete when every non-gated task is
- * done and carried a merged_as OID; its two status records must then both say
+ * done and carried a merged_as OID; all three plan status records must then say
  * completed. A plan whose records say complete while runnable tasks remain is
  * flagged for a human, never guessed at.
  *

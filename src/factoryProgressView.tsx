@@ -6,6 +6,7 @@ import { loadFactoryProgress, renderTaskProgress } from "./factoryProgress.ts"
 
 const REFRESH_INTERVAL_MS = 1000
 
+/** Poll session-owned run progress, hiding unavailable state and clearing the timer on teardown. */
 function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   const [progress, setProgress] = createSignal<Awaited<ReturnType<typeof loadFactoryProgress>>>()
   let loading = false
@@ -45,6 +46,7 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   )
 }
 
+/** Render task counts with an integration-stage label when the run has reached final review. */
 function TaskProgressBar(props: { progress: FactoryProgressInfo; accent: RGBA | string }) {
   return (
     <box paddingX={1}>

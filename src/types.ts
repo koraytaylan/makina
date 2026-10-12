@@ -4,6 +4,7 @@ export type TaskKind = "task" | "chore"
 
 export type TaskStatus = "todo" | "in_progress" | "in_review" | "done" | "failed"
 
+/** Validated task packet whose execution status and landing revision are host-owned. */
 export interface Task {
   /** Filename stem, e.g. `0101-add-add-function`. */
   file: string
@@ -12,10 +13,14 @@ export interface Task {
   title: string
   workstream: string
   kind: TaskKind
+  /** Task IDs that must be done before this task can run. */
   dependsOn: string[]
+  /** Excludes this task from automatic execution. */
   gated: boolean
+  /** Repository-relative mutation hints, not an edit permission boundary. */
   touches: string[]
   status: TaskStatus
+  /** Task landing commit OID; empty until the host lands the task. */
   mergedAs: string
   /** Body text below the frontmatter. */
   body: string
@@ -30,10 +35,11 @@ export interface Task {
  */
 export type PlanStatus = "todo" | "in_progress" | "completed" | "failed"
 
+/** Approved scope, architecture, and task graph consumed by the factory. */
 export interface Plan {
   /** Absolute plan directory path. */
   dir: string
-  /** Repository-relative plan path, e.g. `docs/plans/0001-add-math-module`. */
+  /** Initially the input directory; callers set it repository-relative before execution. */
   relPath: string
   /** `0001-add-math-module`. */
   slug: string
@@ -46,6 +52,7 @@ export interface Plan {
   tasks: Task[]
 }
 
+/** Named shell proof run in the task or integration worktree; zero exit means success. */
 export interface Gate {
   name: string
   command: string
@@ -72,14 +79,17 @@ export interface FactoryModels {
   architect?: string
 }
 
+/** Validated factory settings with defaults applied and explicit opt-in for role sessions. */
 export interface FactoryConfig {
   baseBranch: string
   landStrategy: "squash" | "merge"
+  /** Maximum task workers; invoking-session turns and landings remain serialized. */
   concurrency: number
   taskGrain: "intern" | "standard" | "coarse"
   gateIterations: number
   reviewerIterations: number
   agentRetries: number
+  /** Initial transient retry delay in milliseconds, doubled on each retry. */
   agentRetryBackoffMs: number
   planCriticIterations: number
   integrationReviewIterations: number
@@ -87,7 +97,7 @@ export interface FactoryConfig {
   models: FactoryModels
 }
 
-/** Volatile run state under `.makina/factory/<slug>/state.json` (gitignored). */
+/** Resumable task lifecycle and retry counters within a run's gitignored checkpoint. */
 export interface TaskCheckpoint {
   stage: "registered" | "develop" | "gate" | "review" | "land" | "done" | "failed"
   /** Transient (model/network) retries used, not consuming gate/review caps. */
@@ -104,15 +114,19 @@ export interface TaskCheckpoint {
   reviewerSessionID?: string
 }
 
+/** Persisted run snapshot used to resume work and drive the dashboard, not a plan record. */
 export interface Checkpoint {
   slug: string
   planDir: string
   baseBranch: string
+  /** Approved starting revision used to detect unauthorized plan-record changes. */
   base: string
   phase: "registered" | "running" | "stopping" | "stopped" | "integrating" | "landed" | "failed"
   planBranch: string
   integrationWorktree: string
+  /** Unix time in milliseconds. */
   startedAt: number
+  /** Unix time in milliseconds, refreshed when saving a snapshot. */
   updatedAt: number
   /** Session that launched /makina-implement; reused by dashboard resume. */
   invokingSessionID?: string
@@ -121,6 +135,7 @@ export interface Checkpoint {
 
 export type Severity = "blocker" | "major" | "minor"
 
+/** Actionable review defect; optional context describes evidence and how to close it. */
 export interface Finding {
   title: string
   severity?: Severity
@@ -129,6 +144,7 @@ export interface Finding {
   fix?: string
 }
 
+/** Validated review decision; ACCEPT must carry no findings. */
 export interface Verdict {
   verdict: "ACCEPT" | "REJECT"
   findings: Finding[]

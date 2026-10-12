@@ -15,6 +15,7 @@ import type { PlanStatus } from "./types.ts"
 
 const MINIMUM_PLAN_STATUS_COLUMNS = 6
 
+/** Error category for failures involving the shared plan roll-up board. */
 export class RollupError extends Error {}
 
 function stamp(): string {
@@ -64,7 +65,7 @@ export async function recordPlanRun(planDir: string, line: string): Promise<void
   await writeFile(path, text)
 }
 
-/** Set a `status:` field in a Markdown file's frontmatter, adding the block when absent. */
+/** Set Markdown frontmatter status, adding the block when absent; missing files are left untouched. */
 export async function writeStatusMarker(path: string, status: string): Promise<void> {
   const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
@@ -78,7 +79,7 @@ export async function writeStatusMarker(path: string, status: string): Promise<v
   await writeFile(path, updated)
 }
 
-/** The status recorded in a plan's own STATUS.md (frontmatter, then bullet). */
+/** Read STATUS.md status; a legacy bullet is used only when no frontmatter block exists. */
 export async function readPlanStatusMarker(planDir: string): Promise<PlanStatus | undefined> {
   const text = await readFile(join(planDir, "STATUS.md"), "utf8").catch(() => undefined)
   if (text === undefined) {
@@ -163,6 +164,7 @@ export async function recordRollupRow(
   return true
 }
 
+/** Dependency-release decision requiring agreement between the plan board and shared roll-up. */
 export interface PlanStatusAssessment {
   /** The plan's own STATUS.md marker, when it has one. */
   own?: PlanStatus

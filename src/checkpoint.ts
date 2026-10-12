@@ -9,21 +9,25 @@ const LOCK_STALE_MINUTES = 30
 const MILLISECONDS_PER_MINUTE = 60_000
 const LOCK_STALE_MS = LOCK_STALE_MINUTES * MILLISECONDS_PER_MINUTE
 
+/** Signals an active lock owner or competing lock acquisition; callers must not start a run. */
 export class LockHeldError extends Error {}
 
+/** Repository-local directory for gitignored run state and worktrees. */
 export function factoryDir(root: string): string {
   return join(root, ".makina", "factory")
 }
 
+/** State directory for a validated plan slug. */
 export function slugDir(root: string, slug: string): string {
   return join(factoryDir(root), slug)
 }
 
+/** Stop marker observed by the scheduler at safe lifecycle boundaries. */
 export function stopRequestPath(root: string, slug: string): string {
   return join(slugDir(root, slug), "stop.requested")
 }
 
-/** Ask an active run to stop before it schedules more tasks. */
+/** Write a cooperative stop marker; refuse when the run lock is absent. */
 export async function requestStop(root: string, slug: string): Promise<void> {
   await stat(join(slugDir(root, slug), "run.lock")).catch(() => {
     throw new Error(`no active Makina run for ${slug}`)
@@ -32,6 +36,7 @@ export async function requestStop(root: string, slug: string): Promise<void> {
   await writeFile(stopRequestPath(root, slug), `${Date.now()}\n`)
 }
 
+/** Check for a cooperative stop marker; an unavailable marker is treated as absent. */
 export function stopRequested(root: string, slug: string): Promise<boolean> {
   return stat(stopRequestPath(root, slug)).then(
     () => true,
@@ -39,6 +44,7 @@ export function stopRequested(root: string, slug: string): Promise<boolean> {
   )
 }
 
+/** Remove a previous stop marker before resuming; a missing marker is harmless. */
 export async function clearStopRequest(root: string, slug: string): Promise<void> {
   await rm(stopRequestPath(root, slug), { force: true })
 }
@@ -78,6 +84,10 @@ export async function ensureGitignore(root: string): Promise<boolean> {
   return true
 }
 
+/**
+ * Read a resumable snapshot, returning undefined only when the file is missing.
+ * Malformed state or a mismatched slug refuses the run rather than resetting it.
+ */
 export async function loadCheckpoint(root: string, slug: string): Promise<Checkpoint | undefined> {
   const path = join(slugDir(root, slug), "state.json")
   const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
@@ -133,7 +143,10 @@ function validTaskCheckpoint(value: unknown): boolean {
 
 const checkpointWrites = new Map<string, Promise<void>>()
 
-/** Serialize snapshots and atomically replace the file; readers never see a partial write. */
+/**
+ * Refresh updatedAt and capture the snapshot before queuing an atomic file replacement.
+ * Writes to the same run are serialized; a rejected write does not block later saves.
+ */
 export function saveCheckpoint(root: string, checkpoint: Checkpoint): Promise<void> {
   const dir = slugDir(root, checkpoint.slug)
   checkpoint.updatedAt = Date.now()
@@ -159,6 +172,7 @@ async function writeCheckpoint(dir: string, text: string): Promise<void> {
   }
 }
 
+/** Return mutable task state, registering it in the checkpoint when first accessed. */
 export function taskState(checkpoint: Checkpoint, taskId: string): TaskCheckpoint {
   const existing = checkpoint.tasks[taskId]
   if (existing) {
@@ -177,7 +191,11 @@ export function taskState(checkpoint: Checkpoint, taskId: string): TaskCheckpoin
   return state
 }
 
-/** Acquire the run lock, refusing when a live run already holds it. */
+/**
+ * Acquire a token-owned run lock, refusing live owners or competing acquisitions.
+ * The returned asynchronous release is idempotent and never removes another owner's lock.
+ * @throws {LockHeldError} When a run or lock acquisition already appears active.
+ */
 export async function acquireLock(root: string, slug: string): Promise<() => Promise<void>> {
   const dir = slugDir(root, slug)
   await mkdir(dir, { recursive: true })

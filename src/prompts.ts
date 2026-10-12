@@ -2,6 +2,7 @@ import { access } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
 import type { Finding, Plan, Task } from "./types.ts"
 
+/** Instruction and reference paths discovered for the files a worker is expected to touch. */
 export interface InstructionFiles {
   /** AGENTS.md / CONTRIBUTING.md paths to obey, absolute. */
   agreements: string[]
@@ -62,6 +63,7 @@ export async function collectInstructionFiles(
   return { agreements: [...agreements].sort(), readmes: [...readmes].sort() }
 }
 
+/** Render required instruction paths and optional README references without reading their bodies. */
 export function instructionBlock(files: InstructionFiles, root: string): string {
   const show = (path: string) => relative(root, path) || path
   const lines: string[] = []
@@ -79,6 +81,7 @@ export function instructionBlock(files: InstructionFiles, root: string): string 
   return lines.join("\n")
 }
 
+/** Approved task material and checkout context shared by developer prompt variants. */
 export interface PacketInput {
   plan: Plan
   task: Task
@@ -102,6 +105,7 @@ ${input.task.body.trim()}
 - Reply with: files changed, what you did, and the Done when command with its actual output.`
 }
 
+/** Direct the invoking-session developer to the task worktree while reserving Git writes to the host. */
 export function developPacket(input: PacketInput): string {
   return `You are the factory developer for exactly one task of plan ${input.plan.slug}, working right here in this conversation. Work in the task worktree: ${input.worktree} — run every command from there; the session's own directory is the repository root, not your checkout.
 
@@ -152,6 +156,7 @@ export function reviewBriefPacket(input: {
 ${reviewCore(input)}`
 }
 
+/** Ask the invoking session to relay a fresh read-only reviewer verdict, not judge its own work. */
 export function reviewPacket(input: {
   task: Task
   diff: string
@@ -167,10 +172,12 @@ You are the factory reviewer for one task packet. Judge, do not build: modify no
 ${reviewCore(input)}`
 }
 
+/** Request one format correction when a review reply cannot be parsed as a verdict. */
 export function verdictRetryPacket(): string {
   return `Your reply was not a valid verdict object. Reply with ONLY the fenced json block in the shape {"verdict": "ACCEPT" | "REJECT", "findings": [...]}. No prose before or after.`
 }
 
+/** Send failed proof output back to the developer with a request to rerun the task's Done when. */
 export function developFeedbackPacket(feedback: string, worktree: string): string {
   return `The prior attempt did not pass. Fix it in the task worktree: ${worktree} — and report again.
 
@@ -179,6 +186,7 @@ ${feedback}
 Run the Done when again yourself, from that worktree, and include its output.`
 }
 
+/** Request file-only conflict resolution in the task checkout; the host completes the merge. */
 export function resolveConflictPacket(files: string[], worktree: string): string {
   return `Landing this task onto the plan branch conflicted in these files under the task worktree: ${worktree} — paths relative to it:
 ${files.map((f) => `- ${f}`).join("\n")}
@@ -206,6 +214,7 @@ export function criticMandate(
   return `${shared}\n\n${mandates[pass]}\n\n${material}`
 }
 
+/** Repository objective and published/staged numbering context for an external plan draft. */
 export interface AuthorPacketInput {
   root: string
   objective: string
@@ -218,6 +227,7 @@ export interface AuthorPacketInput {
   draftsDir: string
 }
 
+/** Build the four-pass authoring protocol; approval remains a separate repository-writing action. */
 export function authorPacket(input: AuthorPacketInput): string {
   const existing = input.existingPlans.length > 0 ? input.existingPlans.join(", ") : "none yet"
   const staged =
@@ -317,6 +327,7 @@ export function integrationBriefPacket(input: {
 ${integrationCore(input)}`
 }
 
+/** Request independent integration review of the full plan range through the invoking session. */
 export function integrationPacket(input: {
   plan: Plan
   root: string
@@ -335,6 +346,7 @@ You are the integration reviewer for plan ${input.plan.slug}. Judge, do not buil
 ${integrationCore(input)}`
 }
 
+/** Turn integration findings into an edit-only fix pass followed by relevant gate execution. */
 export function integrationFixPacket(findings: Finding[], round: number, worktree: string): string {
   const list = findings
     .map(
@@ -349,6 +361,7 @@ ${list}
 Do NOT run git commands that write; the host commits.`
 }
 
+/** Request the single reviewer edit pass allowed after the task's review retry cap is exhausted. */
 export function reviewerFixPacket(findings: Finding[], worktree: string): string {
   const list = findings
     .map(

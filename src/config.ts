@@ -4,6 +4,7 @@ import { parse } from "smol-toml"
 import { modelReferencePattern } from "./patterns.ts"
 import type { FactoryConfig } from "./types.ts"
 
+/** Invalid TOML or a known setting that violates the factory configuration contract. */
 export class ConfigError extends Error {}
 
 /** Only a missing config uses defaults; unreadable files must never be treated as empty. */
@@ -201,6 +202,7 @@ function applyModels(value: unknown, config: FactoryConfig): void {
   config.models.spawn = spawn === true
 }
 
+/** Return a fresh default configuration, including independent gate and model objects. */
 export function defaultFactoryConfig(): FactoryConfig {
   return parseFactoryConfig("")
 }

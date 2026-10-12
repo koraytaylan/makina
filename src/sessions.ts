@@ -1,12 +1,19 @@
 /** Session helpers for the in-thread factory and commands. */
 import { modelReferencePattern } from "./patterns.ts"
 
+/** Host session capabilities used by commands and factory roles; no transport is assumed. */
 export interface SessionApi {
+  /** Create a session with host-defined location, model, parent, and permissions. */
   create: (input?: Record<string, unknown>) => Promise<{ id: string }>
+  /** Read session metadata, including the location used to resolve its repository. */
   get: (input: { sessionID: string }) => Promise<Record<string, unknown>>
+  /** Delete a role session after its work has finished. */
   remove: (input: { sessionID: string }) => Promise<void>
+  /** Admit a prompt; callers must wait separately for the assistant's completed turn. */
   prompt: (input: Record<string, unknown>) => Promise<unknown>
+  /** Wait for the session's current turn to finish before extracting a reply. */
   wait: (input: { sessionID: string }) => Promise<unknown>
+  /** Read conversation messages in chronological order for prompt-aligned extraction. */
   context: (input: { sessionID: string }) => Promise<readonly unknown[]>
 }
 
@@ -26,11 +33,13 @@ export interface SessionApi {
 export const REPORT_FRAME =
   "[makina final report — relay the report below to the user. Nothing further is requested: do not research, implement, or write anything in response.]"
 
+/** Final-report delivery through the invoking agent without starting another unit of work. */
 export interface Notifier {
   /** Deliver a final report through the invoking agent, framed relay-only. */
   report: (text: string, delivery?: "steer" | "queue") => Promise<void>
 }
 
+/** Bind framed report delivery to one session; delivery defaults to steering its conversation. */
 export function notifier(
   api: Pick<SessionApi, "prompt">,
   sessionId: string,
@@ -47,8 +56,10 @@ export function notifier(
   }
 }
 
+/** A session turn exhausted its retries without producing a usable assistant reply. */
 export class TransientError extends Error {}
 
+/** Minimal host message shape needed to correlate admitted prompts and completed replies. */
 interface Message {
   id?: string
   type?: string
@@ -64,6 +75,10 @@ function messageText(message: Message): string {
     .join("\n")
 }
 
+/**
+ * Return the latest assistant message's text, ignoring non-text content parts.
+ * An errored or tool-call-only latest message yields undefined, not an older reply.
+ */
 export function extractAssistantText(
   messages: readonly unknown[],
 ): { id: string; text: string } | undefined {
@@ -122,6 +137,7 @@ export function parseModelRef(model: string): {
   return variant ? { providerID: providerId, id, variant } : { providerID: providerId, id }
 }
 
+/** Explicit model, worktree location, and permissions for a host-created child role session. */
 export interface SpawnOptions {
   parentID: string
   title: string
@@ -155,6 +171,7 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
   return session.id
 }
 
+/** Retry and delivery policy for a prompt; retries count attempts after the initial submission. */
 export interface PromptOptions {
   /** Transient (model/network) retries; these do not consume gate/review caps. */
   retries: number
@@ -165,8 +182,9 @@ export interface PromptOptions {
 
 /**
  * Submit a prompt to a session, wait for the turn to end, and return the
- * reply that answers it (see extractReplyAfter). Model/network failures
- * retry with doubling backoff.
+ * reply that answers it (see extractReplyAfter), never a pre-existing reply.
+ * Failed turns or unusable replies retry with doubling backoff.
+ * @throws {TransientError} When the initial attempt and all retries fail.
  */
 export async function promptAndExtract(
   api: SessionApi,

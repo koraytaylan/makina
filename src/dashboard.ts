@@ -13,6 +13,7 @@ import {
 import { normalizeTaskStatus } from "./plan.ts"
 import type { Checkpoint, TaskStatus } from "./types.ts"
 
+/** Tolerant task display record; unknown status keeps malformed or historical packets visible. */
 export interface DashboardTask {
   id: string
   title: string
@@ -20,11 +21,13 @@ export interface DashboardTask {
   stage?: string
 }
 
+/** Markdown document body paired with its plan-relative path for dashboard selection. */
 export interface DashboardFile {
   path: string
   content: string
 }
 
+/** Display snapshot combining plan documents, optional checkpoint state, and observed liveness. */
 export interface DashboardPlan {
   slug: string
   title: string
@@ -34,8 +37,10 @@ export interface DashboardPlan {
   scope: string
   tasks: DashboardTask[]
   files: DashboardFile[]
+  /** True for an external draft that must be approved before it can run. */
   staged: boolean
   checkpoint?: Checkpoint
+  /** Runtime label inferred from locks and checkpoints, independent of document status text. */
   execution:
     | "running"
     | "stop requested"
@@ -80,6 +85,7 @@ async function readTask(
   }
 }
 
+/** Treat a running invoking session as live when its lock exists; otherwise probe the lock owner. */
 async function lockIsLive(
   root: string,
   slug: string,

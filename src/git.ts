@@ -5,6 +5,7 @@ import { join } from "node:path"
 
 const MAX_GIT_BUFFER_BYTES = 67_108_864
 
+/** Captured process exit and output; invocation failures are rejected separately. */
 export interface RunResult {
   code: number
   stdout: string
@@ -33,6 +34,7 @@ export function git(cwd: string, args: string[], timeoutMs = 60_000): Promise<Ru
   })
 }
 
+/** Run Git and return stdout, throwing with captured diagnostics on a non-zero exit. */
 export async function gitOk(cwd: string, args: string[], timeoutMs?: number): Promise<string> {
   const result = await git(cwd, args, timeoutMs)
   if (result.code !== 0) {
@@ -43,9 +45,11 @@ export async function gitOk(cwd: string, args: string[], timeoutMs?: number): Pr
   return result.stdout
 }
 
+/** Resolve a Git reference to its trimmed revision output, refusing unresolved references. */
 export const revParse = (cwd: string, ref: string) =>
   gitOk(cwd, ["rev-parse", ref]).then((out) => out.trim())
 
+/** Read the checked-out branch name; detached HEAD yields an empty string. */
 export const currentBranch = (cwd: string) =>
   gitOk(cwd, ["branch", "--show-current"]).then((out) => out.trim())
 
@@ -61,16 +65,19 @@ export async function repositoryRoot(cwd: string): Promise<string> {
   return (await gitOk(cwd, ["rev-parse", "--show-toplevel"])).trim()
 }
 
+/** Require no staged, unstaged, or untracked changes reported by Git. */
 export async function statusClean(cwd: string): Promise<boolean> {
   const out = await gitOk(cwd, ["status", "--porcelain"])
   return out.trim() === ""
 }
 
+/** Test a local branch reference, not a remote-tracking branch or tag. */
 export async function branchExists(cwd: string, branch: string): Promise<boolean> {
   const result = await git(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])
   return result.code === 0
 }
 
+/** Resolve the common ancestor of two revisions, throwing when Git cannot find one. */
 export const mergeBase = (cwd: string, a: string, b: string) =>
   gitOk(cwd, ["merge-base", a, b]).then((out) => out.trim())
 
@@ -94,11 +101,12 @@ export async function diffOmittingLockfiles(
   return out.trim()
 }
 
+/** Merge exit diagnostics plus unresolved paths for host-managed conflict resolution. */
 export interface MergeResult extends RunResult {
   conflicts: string[]
 }
 
-/** Merge `branch` into the current branch of `cwd`. */
+/** Merge without fast-forwarding; report conflicts without aborting or resolving the merge. */
 export async function mergeBranch(
   cwd: string,
   branch: string,
@@ -116,7 +124,7 @@ export async function mergeBranch(
   return { ...result, conflicts }
 }
 
-/** Commit all changes in `cwd` with a message file (hermetic, no shell quoting). */
+/** Stage all changes and commit using a temporary message file; return the new HEAD OID. */
 export async function commitAll(cwd: string, message: string): Promise<string> {
   await gitOk(cwd, ["add", "-A"])
   const dir = await mkdtemp(join(tmpdir(), "makina-commit-"))
@@ -130,6 +138,7 @@ export async function commitAll(cwd: string, message: string): Promise<string> {
   }
 }
 
+/** Read unmerged paths using NUL delimiters so unusual filenames remain intact. */
 export async function unresolvedPaths(cwd: string): Promise<string[]> {
   const output = await gitOk(cwd, ["diff", "--name-only", "--diff-filter=U", "-z"])
   return output.split("\0").filter(Boolean)

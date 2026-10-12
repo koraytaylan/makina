@@ -4,11 +4,13 @@ import { loadCheckpoint } from "./checkpoint.ts"
 import { loadPlan } from "./plan.ts"
 import type { Task } from "./types.ts"
 
+/** Completion counts for non-gated tasks, combining packet status with checkpoint state. */
 export interface TaskProgress {
   completed: number
   total: number
 }
 
+/** Session-owned run progress shown only during task execution or integration. */
 export interface FactoryProgress extends TaskProgress {
   slug: string
   phase: "running" | "integrating"
@@ -62,6 +64,7 @@ export async function loadFactoryProgress(
   return matches.find((progress) => progress !== undefined)
 }
 
+/** Render a fixed-width bar and task counts, clamping completion to the non-negative total. */
 export function renderTaskProgress(progress: TaskProgress, width = 10): string {
   const total = Math.max(0, progress.total)
   const completed = Math.min(total, Math.max(0, progress.completed))

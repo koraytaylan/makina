@@ -8,7 +8,11 @@ const MAX_OUTPUT_BYTES = 67_108_864
 const TIMED_OUT_EXIT_CODE = 124
 const SPAWN_ERROR_EXIT_CODE = 127
 
-/** Run a gate with bounded output and terminate its entire process group on timeout. */
+/**
+ * Run a gate in Bash with combined, bounded stdout and stderr.
+ * Timeout or output overflow kills the process group and returns code 124;
+ * spawn failure returns code 127 rather than rejecting.
+ */
 export function runShell(
   workdir: string,
   command: string,

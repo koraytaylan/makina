@@ -12,6 +12,7 @@ const PLAN_NUMBER_PREFIX_LENGTH = 4
 const PLAN_NAME_SEPARATOR_LENGTH = 5
 const DECIMAL_RADIX = 10
 
+/** Host capabilities and objective for authoring a draft in the invoking conversation. */
 export interface AuthorDeps {
   api: SessionApi
   root: string
@@ -80,6 +81,7 @@ export async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
   )
 }
 
+/** Repository and draft selection for the explicit publish-and-commit approval step. */
 export interface ApproveDeps {
   root: string
   /** Draft number, name, or path; empty → the only staged draft. */
@@ -163,6 +165,7 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   ].join("\n")
 }
 
+/** Remove a copied draft that fails validation so it cannot be committed as approved. */
 async function copiedDraftIssue(dest: string, name: string): Promise<string | undefined> {
   const { plan, issues } = await validatePlan(dest)
   if (plan) return undefined
@@ -170,6 +173,7 @@ async function copiedDraftIssue(dest: string, name: string): Promise<string | un
   return `refused: copied draft ${name} failed validation — nothing was committed: ${issues.join("; ")}`
 }
 
+/** Refuse an escaping parent path or an existing destination before copying a staged draft. */
 async function copyDraft(root: string, draftPath: string, dest: string): Promise<void> {
   await mkdir(dirname(dest), { recursive: true })
   const parent = await realpath(dirname(dest))

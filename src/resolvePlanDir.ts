@@ -4,7 +4,11 @@ import { decimalArgumentPattern } from "./patterns.ts"
 
 const PLAN_NUMBER_WIDTH = 4
 
-/** Resolve a plan path, slug, or decimal number to a plan directory. */
+/**
+ * Resolve a path, slug, or decimal number to a canonical plan directory.
+ * Refuse the repository root and paths escaping it, including through symlinks.
+ * @throws {Error} When no directory matches or the resolved path is outside the checkout.
+ */
 export async function resolvePlanDir(root: string, arg: string): Promise<string> {
   const direct = resolve(root, arg)
   const directMatch = await tryDirectory(direct)

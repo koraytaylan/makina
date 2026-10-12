@@ -16,6 +16,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
 
+/** Host-derived text and surface colors used by the read-only draft review page. */
 export interface ReviewTheme {
   fg: RGBA | string
   fgMuted: RGBA | string
@@ -40,6 +41,7 @@ export function reviewTheme(theme: TuiContext["theme"]): ReviewTheme {
 /** `<span>` accepts fg at runtime (TextNodeOptions) but SpanProps omits it; spread typed props instead. */
 const spanFg = (fg: RGBA | string): Record<string, unknown> => ({ fg })
 
+/** External draft location and navigation hooks; rendering never approves or publishes the draft. */
 export interface PlanReviewProps {
   /** Draft name, e.g. `0004-add-math-functions`. */
   draft: string
@@ -51,6 +53,7 @@ export interface PlanReviewProps {
   context?: TuiContext
 }
 
+/** Render a reloadable, read-only draft browser with lazily loaded document bodies and optional keys. */
 export function PlanReview(props: PlanReviewProps) {
   const [files, setFiles] = createSignal<string[]>([])
   const [selected, setSelected] = createSignal(0)
@@ -258,7 +261,7 @@ function registerPlanReviewKeys(options: {
   }))
 }
 
-/** Register the review route and the /makina-plan-review command; returns the cleanup. */
+/** Register the review route and command; return the route unregistration callback. */
 export function registerPlanReview(context: TuiContext): () => void {
   const unregister = context.ui.router.register({
     name: "makina-plan-review",

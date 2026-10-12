@@ -2,14 +2,17 @@ import { parseFactoryConfig } from "./config.ts"
 import { tomlTableHeaderPattern } from "./patterns.ts"
 import type { FactoryConfig } from "./types.ts"
 
+/** Refusal to persist settings whose resulting configuration fails validation. */
 export class ConfigEditError extends Error {}
 
+/** Editor-owned top-level settings; omitted members preserve their current TOML values. */
 export interface ConfigValues {
   base_branch?: string
   land_strategy?: string
   concurrency?: number
 }
 
+/** Only these top-level keys may be rewritten; all tables remain outside editor ownership. */
 const SCALARS: Array<{
   key: string
   pick: (values: ConfigValues) => string | undefined

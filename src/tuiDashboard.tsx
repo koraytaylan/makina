@@ -15,10 +15,12 @@ const SIDEBAR_LABEL_MIN_WIDTH = 12
 const SIDEBAR_LABEL_PADDING = 5
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
 
+/** Selectable plan row pointing into the latest dashboard snapshot. */
 interface PlanTreeItem {
   kind: "plan"
   planIndex: number
 }
+/** Expanded document row pointing into one plan's ordered file list. */
 interface FileTreeItem {
   kind: "file"
   planIndex: number
@@ -39,6 +41,7 @@ function flattenTree(plans: DashboardPlan[], expanded: string[]): TreeItem[] {
   ])
 }
 
+/** Host-derived palette shared by dashboard layout and selection rendering. */
 interface DashboardTheme {
   fg: RGBA | string
   muted: RGBA | string
@@ -97,6 +100,7 @@ function selectedModelRef(
       }
 }
 
+/** Repository and owning session context for a full-screen dashboard panel. */
 export interface MakinaDashboardProps {
   root: string
   sessionID: string
@@ -105,6 +109,7 @@ export interface MakinaDashboardProps {
   context: TuiContext
 }
 
+/** Render periodically refreshed plan state with run/resume and confirmed cooperative-stop actions. */
 export function MakinaDashboard(props: MakinaDashboardProps) {
   const renderer = useRenderer()
   const state = createDashboardSignals()
@@ -231,6 +236,7 @@ function dashboardPresentation(
   }
 }
 
+/** Allocate syntax styling on the renderer's runtime and destroy it with the component's owner. */
 function dashboardSyntax(context: TuiContext, renderer: CliRenderer): SyntaxStyle {
   const { markdown, syntax, text } = context.theme
   // Construct styles with the same OpenTUI runtime that renders this component;
@@ -265,6 +271,7 @@ function dashboardSyntax(context: TuiContext, renderer: CliRenderer): SyntaxStyl
   return style
 }
 
+/** Start polling when mounted and clear the interval on component teardown. */
 function refreshDashboardPeriodically(reload: () => Promise<void>): void {
   onMount(() => {
     ignoreRejection(reload())
@@ -433,6 +440,7 @@ function createDashboardDetail(options: {
     })
 }
 
+/** Reactive accessors and presentation resources shared across dashboard panes. */
 interface DashboardLayoutOptions {
   props: MakinaDashboardProps
   theme: DashboardTheme
@@ -548,6 +556,7 @@ function DashboardFooter({ theme }: { theme: DashboardTheme }) {
   )
 }
 
+/** Live selection and lifecycle actions consumed by dashboard key bindings. */
 interface DashboardKeyOptions {
   context: TuiContext
   props: MakinaDashboardProps
@@ -722,6 +731,7 @@ async function refuseRun(props: MakinaDashboardProps, plan: DashboardPlan): Prom
   return false
 }
 
+/** Resume the checkpoint's available session, or create a child pinned to the selected model. */
 async function runSessionId(
   props: MakinaDashboardProps,
   plan: DashboardPlan,
@@ -785,7 +795,7 @@ async function requestDashboardStop(options: {
   }
 }
 
-/** Register the /makina dashboard route and command. */
+/** Register the dashboard panel and command; return panel-slot cleanup, not session deletion. */
 export function registerMakinaDashboard(context: TuiContext): () => void {
   const panelName = "makina-dashboard"
   const [dashboardSessions, saveDashboardSessions] = context.storage.store<{
@@ -836,6 +846,7 @@ export function registerMakinaDashboard(context: TuiContext): () => void {
   return unregister
 }
 
+/** Reuse a repository's tagged dashboard session before creating one and persist its identity. */
 async function openDashboardTab(
   context: TuiContext,
   panelName: string,

@@ -110,6 +110,7 @@ function editPassRules(plan: Plan): Array<{ action: string; resource: string; ef
   return developerRules(plan)
 }
 
+/** Host capabilities and validated inputs for a run rooted on the configured base branch. */
 export interface FactoryDeps {
   api: SessionApi
   root: string
@@ -138,12 +139,14 @@ export interface FactoryDeps {
  */
 type Ask = (packet: string) => Promise<string>
 
+/** Task-level success or failure returned to the scheduler with a reportable explanation. */
 interface TaskOutcome {
   task: Task
   ok: boolean
   detail: string
 }
 
+/** Shared worker state; tasks are removed from the queue synchronously before execution begins. */
 interface TaskPoolState {
   statuses: Map<string, string>
   runnable: Task[]
@@ -154,6 +157,7 @@ interface TaskPoolState {
   wakeups: Array<() => void>
 }
 
+/** Completed worker-pool state and serialization hooks carried into integration and landing. */
 interface FactoryExecutionState extends TaskPoolState {
   checkpoint: Checkpoint
   ask: Ask
@@ -162,6 +166,7 @@ interface FactoryExecutionState extends TaskPoolState {
   integrationWorktree: string
 }
 
+/** Mutable lifecycle context for one owned task worktree and its optional developer session. */
 interface TaskRunContext {
   deps: FactoryDeps
   ask: Ask
@@ -195,7 +200,13 @@ async function writeTaskStatus(
   await writeFile(path, withFrontmatter(text, updates))
 }
 
-/** Run the factory on one plan. Returns the human-readable report. */
+/**
+ * Execute or resume an approved plan through development, gates, review, and landing.
+ * Requires a clean checkout on the configured base branch and completed plan dependencies.
+ * The host owns commits, worktrees, and checkpoint writes; interrupted work is preserved.
+ * Returns a human-readable outcome or preflight refusal and always releases an acquired lock.
+ * @throws {Error} When lock acquisition or host lifecycle operations fail.
+ */
 export async function runFactory(deps: FactoryDeps): Promise<string> {
   const refusal = await preflightFactory(deps)
   if (refusal) {
@@ -209,6 +220,7 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
   }
 }
 
+/** Refuse unsafe inputs before dispatch; a missing state ignore rule is committed on the base branch. */
 async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> {
   const { root, plan, config, log } = deps
   const slug = plan.slug
@@ -259,6 +271,7 @@ async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> 
   return undefined
 }
 
+/** Run under the caller's lock and persist the failed phase before propagating lifecycle errors. */
 async function runLockedFactory(deps: FactoryDeps): Promise<string> {
   const { root, plan, config, invokingSessionID, log } = deps
   const slug = plan.slug
@@ -278,6 +291,7 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
   }
 }
 
+/** Reuse only matching run ownership, clear stale stop intent, and persist the new invoking session. */
 async function initializeCheckpoint(
   deps: FactoryDeps,
   planBranch: string,
@@ -352,6 +366,7 @@ async function finalizeFactoryRun(
   return integrateAndLand(deps, state)
 }
 
+/** Resolve stop or failure before integration; no unfinished task may be treated as completed. */
 async function taskPoolResult(
   deps: FactoryDeps,
   state: FactoryExecutionState,
@@ -382,6 +397,7 @@ async function taskPoolResult(
   return `failed: task(s) ${failed.join(", ")} did not complete${blocked.length > 0 ? `; task(s) ${blocked.join(", ")} were blocked by them` : ""} — the plan branch ${planBranch} keeps every landed task; rerun /makina-implement to retry the failed ones`
 }
 
+/** Require integration acceptance and plan-record integrity before recording and landing completion. */
 async function integrateAndLand(deps: FactoryDeps, state: FactoryExecutionState): Promise<string> {
   const { root, plan, config, log } = deps
   const { checkpoint, planBranch, integrationWorktree, runnable, skipped, statuses, ask } = state
@@ -461,6 +477,7 @@ async function planRecordIssue(
     : `failed: the plan record ${plan.relPath} changed during the run — ${issues.join("; ")} — refusing to land ${plan.slug}; the plan branch ${checkpoint.planBranch} is preserved`
 }
 
+/** Commit host-owned completion records on the plan branch before the base-branch landing. */
 async function recordPlanCompletion(
   deps: FactoryDeps,
   state: FactoryExecutionState,
@@ -488,6 +505,7 @@ async function recordPlanCompletion(
   await restorePlanRecord(root, plan.relPath)
 }
 
+/** Land the completed plan, remove its integration checkout, then persist the landed phase. */
 async function landCompletedPlan(
   deps: FactoryDeps,
   state: FactoryExecutionState,
@@ -581,6 +599,7 @@ async function runTask(
   }
 }
 
+/** Refuse checkpoint paths outside task ownership, then attach and claim the task's checkout. */
 async function prepareTask(
   deps: FactoryDeps,
   options: {
@@ -626,6 +645,7 @@ async function prepareTask(
   return context
 }
 
+/** Preserve an existing task checkout or reattach its branch before creating a new task branch. */
 async function attachTaskWorktree(context: TaskRunContext): Promise<void> {
   const { root, log } = context.deps
   const { task, worktree, taskBranch, checkpoint } = context
@@ -642,6 +662,7 @@ async function attachTaskWorktree(context: TaskRunContext): Promise<void> {
   log(`task ${task.id}: worktree on ${taskBranch}`)
 }
 
+/** Restore the host-owned packet before claiming work; failed tasks receive fresh retry counters. */
 async function claimTask(context: TaskRunContext): Promise<void> {
   const { root, plan, log } = context.deps
   const { task, worktree, tstate } = context
@@ -671,6 +692,7 @@ function createDevelopPacket(context: TaskRunContext): string {
     : developPacket({ plan, task, worktree, root, instructions })
 }
 
+/** Persist the develop stage and reuse one configured developer session across task fix turns. */
 async function developTask(context: TaskRunContext, prompt: string): Promise<void> {
   const { deps, checkpoint, task, tstate, worktree, ask } = context
   const { api, config, invokingSessionID, log, plan, root } = deps
@@ -703,6 +725,7 @@ async function developTask(context: TaskRunContext, prompt: string): Promise<voi
   })
 }
 
+/** Clear the owned developer ID before best-effort removal so repeated cleanup is harmless. */
 async function removeDeveloper(context: TaskRunContext): Promise<void> {
   if (!context.developerSessionId) {
     return
@@ -712,6 +735,7 @@ async function removeDeveloper(context: TaskRunContext): Promise<void> {
   await context.deps.api.remove({ sessionID: sessionId }).catch(noop)
 }
 
+/** Preserve failed work, record failure in the scheduler and checkpoint, and release its developer. */
 async function failTask(context: TaskRunContext, detail: string): Promise<TaskOutcome> {
   const { deps, task, statuses, worktree, checkpoint, tstate } = context
   const { root, plan, log } = deps
@@ -726,6 +750,7 @@ async function failTask(context: TaskRunContext, detail: string): Promise<TaskOu
   return { task, ok: false, detail }
 }
 
+/** Repeat proofs and independent reviews within their budgets; accepted work proceeds to landing. */
 async function runTaskReviewLoop(context: TaskRunContext): Promise<TaskOutcome> {
   for (;;) {
     // biome-ignore lint/performance/noAwaitInLoops: Each gate/review/fix round changes task state used by the next round.
@@ -749,6 +774,7 @@ async function runTaskReviewLoop(context: TaskRunContext): Promise<TaskOutcome> 
   }
 }
 
+/** Persist the gate stage and run commands in configured order within the shared task checkout. */
 async function runTaskGates(
   context: TaskRunContext,
 ): Promise<Array<{ passed: boolean; output: string }>> {
@@ -793,6 +819,10 @@ async function handleGateFailure(
   return undefined
 }
 
+/**
+ * Commit the task's review snapshot after restoring the approved plan record.
+ * Each configured reviewer gets a fresh read-only session, one verdict-format retry, and cleanup.
+ */
 async function requestTaskReview(context: TaskRunContext): Promise<Verdict | null> {
   const { deps, task, worktree, checkpoint, tstate, instructions, ask } = context
   const { api, config, invokingSessionID, log, plan, root } = deps
@@ -881,6 +911,7 @@ async function handleTaskRejection(
   return runReviewerEditPass(context, verdict)
 }
 
+/** At the review cap, allow one fix pass and rerun gates before landing without another review. */
 async function runReviewerEditPass(
   context: TaskRunContext,
   verdict: Verdict | null,
@@ -951,6 +982,7 @@ function rejectionChecklist(verdict: Verdict | null): string {
   ].join("\n")
 }
 
+/** Reuse the plan checkout or branch on resume; create them from the base branch only if absent. */
 async function registerIntegrationWorktree(
   deps: FactoryDeps,
   planBranch: string,
@@ -969,6 +1001,7 @@ async function registerIntegrationWorktree(
   }
 }
 
+/** Retry failed tasks but refuse a checkpoint claiming completion absent from the committed packets. */
 function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolState {
   const statuses = new Map(
     plan.tasks.map((task) => [task.id, task.status === "failed" ? "todo" : task.status]),
@@ -984,6 +1017,7 @@ function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolState {
   return { statuses, runnable, skipped, failed: [], queue, active: 0, wakeups: [] }
 }
 
+/** Keep invoking-session turns and plan-branch mutations on separate rejection-tolerant queues. */
 function createTurnSchedulers(deps: FactoryDeps): {
   ask: Ask
   serialized: <T>(fn: () => Promise<T>) => Promise<T>
@@ -1010,6 +1044,7 @@ function createTurnSchedulers(deps: FactoryDeps): {
   return { ask, serialized }
 }
 
+/** Bound worker count and await every worker's settlement before reporting aggregate failures. */
 async function runTaskWorkers(
   deps: FactoryDeps,
   context: {
@@ -1036,6 +1071,7 @@ async function runTaskWorkers(
   }
 }
 
+/** Claim dependency-ready tasks until stop or exhaustion; already claimed work finishes safely. */
 async function runTaskWorker(
   deps: FactoryDeps,
   context: {
@@ -1068,6 +1104,7 @@ function waitForTaskCompletion(pool: TaskPoolState): Promise<void> {
   return new Promise((resolve) => pool.wakeups.push(resolve))
 }
 
+/** Always decrement active work and wake blocked workers, including after task execution throws. */
 async function executePoolTask(
   deps: FactoryDeps,
   context: Parameters<typeof executeQueuedTask>[1],
@@ -1147,6 +1184,7 @@ async function landTask(
   }
 }
 
+/** Serialize plan-branch merges, then replay conflicts outside that queue into the task checkout. */
 async function attemptTaskLanding(
   deps: FactoryDeps,
   options: {
@@ -1192,6 +1230,7 @@ async function attemptTaskLanding(
   return { kind: "retry" }
 }
 
+/** Record the task revision and done status before removing its checkout and saving completion. */
 async function finishTaskLanding(
   deps: FactoryDeps,
   options: {
@@ -1233,6 +1272,7 @@ function replayPlanBranch(options: {
   return mergeBranch(worktree, planBranch, `chore: merge plan head into ${task.id}`)
 }
 
+/** Let the developer edit conflicts; abort remaining markers or restore the plan record and commit. */
 async function resolveTaskConflict(
   deps: FactoryDeps,
   options: {
@@ -1289,6 +1329,7 @@ async function resolveTaskConflict(
   await commitAll(worktree, `chore: resolve plan-branch conflicts for ${task.id}`)
 }
 
+/** Run bounded gate/review/fix rounds; only an explicit ACCEPT closes integration. */
 async function integrationReview(
   deps: FactoryDeps,
   ask: Ask,
@@ -1418,6 +1459,7 @@ async function integrationReviewPacket(options: {
   return model ? integrationBriefPacket(packetOptions) : integrationPacket(packetOptions)
 }
 
+/** Obtain an independent integration decision with one format retry and configured-session cleanup. */
 async function integrationVerdict(options: {
   deps: FactoryDeps
   ask: Ask
@@ -1459,6 +1501,7 @@ async function integrationVerdict(options: {
   }
 }
 
+/** Apply architect fixes, restore the protected plan record, and commit only when changes remain. */
 async function integrationFix(
   deps: FactoryDeps,
   options: {
