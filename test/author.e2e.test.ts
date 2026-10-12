@@ -1,19 +1,19 @@
 /**
- * Mock-model tests for the standalone plan-authoring flow: the authoring
- * protocol rides entirely in the prompt (no agent file), edit scope comes
- * from session permission rules, and the scripted "author" writes a real,
- * contract-valid draft into the staging area outside the repository — the
- * repository itself receives no files and no commits until approval
- * publishes the draft under docs/plans/. No model calls, no OpenCode server.
+ * Mock-model tests for the in-thread plan-authoring flow: the authoring
+ * protocol rides entirely in the prompt submitted to the invoking session
+ * (no child session, no agent file), the scripted "author" — the main
+ * thread's agent — writes a real, contract-valid draft into the staging
+ * area outside the repository, and the repository itself receives no files
+ * and no commits until approval publishes the draft under docs/plans/.
+ * No model calls, no OpenCode server.
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { execFile } from "node:child_process"
-import { approvePlan, existingPlans, nextPlanNumber, runPlanAuthor } from "../src/author.ts"
+import { approvePlan, existingPlans, nextPlanNumber, startPlanAuthor } from "../src/author.ts"
 import { draftsDir, listDrafts } from "../src/drafts.ts"
-import { authorRules } from "../src/prompts.ts"
 import { validatePlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 
@@ -82,42 +82,41 @@ merged_as: ""
 
 class FakeApi implements SessionApi {
   private lastPrompt = ""
-  private lastCreate: Record<string, unknown> = {}
-  private replies: string[] = []
-  private promptCount = 0
+  private lastSessionID = ""
+  private lastDelivery: unknown
   private root = ""
+  created: Record<string, unknown> | undefined
 
-  constructor(private onPrompt?: (root: string, prompt: string) => Promise<string>) {}
+  constructor(private onPrompt?: (root: string, prompt: string) => Promise<void>) {}
 
   bindRoot(root: string) {
     this.root = root
   }
 
   async create(input?: Record<string, unknown>): Promise<{ id: string }> {
-    this.lastCreate = input ?? {}
-    return { id: "author-1" }
+    this.created = input ?? {}
+    return { id: "child-1" }
   }
   async get(): Promise<Record<string, unknown>> {
-    return { id: "author-1" }
+    return { id: this.lastSessionID || "main-1" }
   }
   async remove(): Promise<void> {}
   async update(): Promise<void> {}
   async prompt(input: Record<string, unknown>): Promise<unknown> {
     this.lastPrompt = String(input.text ?? "")
-    this.promptCount++
-    const reply = await this.onPrompt?.(this.root, this.lastPrompt)
-    this.replies.push(reply ?? "OK")
+    this.lastSessionID = String(input.sessionID ?? "")
+    this.lastDelivery = input.delivery
+    await this.onPrompt?.(this.root, this.lastPrompt)
     return {}
   }
   async wait(): Promise<unknown> {
     return undefined
   }
   async context(): Promise<readonly unknown[]> {
-    const reply = this.replies[this.replies.length - 1] ?? ""
-    return [{ type: "assistant", id: `msg-${this.promptCount}`, content: [{ type: "text", text: reply }] }] as const
+    return [] as const
   }
   get saw() {
-    return { create: this.lastCreate, prompt: this.lastPrompt }
+    return { created: this.created, prompt: this.lastPrompt, sessionID: this.lastSessionID, delivery: this.lastDelivery }
   }
 }
 
@@ -160,12 +159,13 @@ describe("plan numbering", () => {
   })
 })
 
-describe("standalone plan authoring (mock model)", () => {
-  test("the draft is staged outside the repository; the repository sees no files and no commits", async () => {
+describe("in-thread plan authoring (handoff)", () => {
+  test("the four-pass protocol is handed to the invoking session as a prompt, and the draft lands outside the repository", async () => {
     stagingFor()
-    const root = await buildRepo("standalone")
+    const root = await buildRepo("handoff")
 
-    // The scripted "author": on receiving the protocol, write a contract-valid draft into the staging area and report.
+    // The scripted "author" — the main thread's agent: on receiving the protocol in
+    // this conversation, write a contract-valid draft into the staging area and report.
     const api = new FakeApi(async (repoRoot, prompt) => {
       expect(prompt).toContain("Your plan number is 0004")
       const staging = draftsDir(repoRoot)
@@ -176,57 +176,40 @@ describe("standalone plan authoring (mock model)", () => {
       await writeFile(join(planDir, "ARCHITECTURE.md"), ARCHITECTURE)
       await writeFile(join(planDir, "STATUS.md"), "# Plan 0004 — status\n\n| Run state | Tasks |\n|---|---|\n| Not started | 0/1 |\n")
       await writeFile(join(planDir, "tasks", "0101-add-math-functions.md"), TASK_0101)
-      return `Draft ${planDir}: 1 task, 1 wave, INV-1, validator ok: true.\nApprove it with /makina-plan-approve 0004.`
     })
     api.bindRoot(root)
 
-    const notes: string[] = []
-    const report = await runPlanAuthor({
+    const logged: string[] = []
+    await startPlanAuthor({
       api,
       root,
-      invokingSessionID: "parent-1",
+      invokingSessionID: "main-1",
       objective: "add integer math functions with a unit suite",
-      model: "test/author-model",
-      note: (text) => notes.push(text),
+      log: (message) => logged.push(message),
     })
-    expect(report).toContain("0004-add-math-functions")
-    expect(report).toContain("/makina-plan-approve 0004")
 
-    // The invoking chat is told about the spawn — and that the repository stays untouched — before any model work.
-    // Exactly one note, framed at the boundary: the authoring session does the work, and no live relays
-    // follow (every injected message wakes the invoking session's agent into a model turn).
-    expect(notes).toHaveLength(1)
-    expect(notes[0]).toContain("plan 0004: authoring session author-1 started")
-    expect(notes[0]).toContain("add integer math functions with a unit suite")
-    expect(notes[0]).toContain("outside the repository")
-    expect(notes[0]).toContain("/makina-plan-approve")
-    expect(notes[0]).toContain("this chat receives the author's report when the draft is complete")
-    expect(notes[0]).not.toContain("live worker updates will appear in this chat")
+    // The protocol was submitted to the invoking session itself — no child session exists.
+    expect(api.saw.sessionID).toBe("main-1")
+    expect(api.saw.delivery).toBe("steer")
+    expect(api.saw.created).toBeUndefined()
 
-    // What the host did before any "model" work:
-    const created = api.saw.create
-    expect(created.parentID).toBe("parent-1")
-    expect(created.agent).toBe("build")
-    expect(String((created.location as { directory: string }).directory)).toBe(root)
-    expect(created.permissions).toEqual(authorRules(draftsDir(root)))
-    expect(created.model).toEqual({ providerID: "test", id: "author-model" })
-    expect(api.saw.prompt).toContain("You are authoring a Makina-style plan for the makina factory")
+    // The mandate is the full authoring protocol, evolving in this conversation:
+    // the objective is visible, the draft is staged outside the repository, and
+    // critics/research run as subagents spawned from here.
+    expect(api.saw.prompt).toContain("You are authoring a Makina-style plan for the makina factory, right here in this conversation")
     expect(api.saw.prompt).toContain("add integer math functions with a unit suite")
     expect(api.saw.prompt).toContain("0003-existing-thing")
+    expect(api.saw.prompt).toContain("spawn subagents from here")
+    expect(api.saw.prompt).toContain("`explore` subagents for research and criticism")
     expect(api.saw.prompt).toContain("makina_validate_plan")
     expect(api.saw.prompt).toContain("/makina-plan-review 0004")
     expect(api.saw.prompt).toContain("/makina-plan-approve 0004")
+    expect(api.saw.prompt).toContain("keep it untouched")
     expect(api.saw.prompt).not.toContain("git commit")
 
-    // The session rules keep the repository read-only: every edit denied except
-    // the staging area, external_directory allowed for it, and git writes denied.
-    const rules = authorRules(draftsDir(root))
-    const rule = (action: string, resource: string) => rules.find((r) => r.action === action && r.resource === resource)
-    expect(rule("edit", "*")?.effect).toBe("deny")
-    expect(rule("edit", `${draftsDir(root)}/*`)?.effect).toBe("allow")
-    expect(rule("external_directory", `${draftsDir(root)}/*`)?.effect).toBe("allow")
-    expect(rule("shell", "git commit*")?.effect).toBe("deny")
-    expect(rule("shell", "git add*")?.effect).toBe("deny")
+    // The handoff is logged once; the conversation itself carries the live progress.
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toContain("plan 0004: authoring protocol handed to the invoking session")
 
     // The repository saw no files and no commits whatsoever.
     expect(await existingPlans(root)).toEqual(["0003-existing-thing"])
@@ -249,55 +232,33 @@ describe("standalone plan authoring (mock model)", () => {
     const api = new FakeApi(async (_repoRoot, prompt) => {
       expect(prompt).toContain("Your plan number is 0005")
       expect(prompt).toContain("Drafts already staged for approval: 0004-add-math-functions")
-      return "draft complete"
     })
     api.bindRoot(root)
-    const report = await runPlanAuthor({
+    await startPlanAuthor({
       api,
       root,
-      invokingSessionID: "parent-1",
+      invokingSessionID: "main-1",
       objective: "a second plan",
-      invokingModel: "test/inherited-model",
-      note: () => {},
+      log: () => {},
     })
-    expect(report).toBe("draft complete")
-    // The author role is unset in factory.toml, so the authoring session
-    // inherits the invoking session's model — never spawned model-less.
-    expect(api.saw.create.model).toEqual({ providerID: "test", id: "inherited-model" })
+    expect(api.saw.prompt).toContain("Your plan number is 0005")
+    expect(api.saw.created).toBeUndefined()
   }, 60_000)
 
-  test("the config's author model wins over the invoking session's model", async () => {
+  test("the command's delivery mode rides on the handoff prompt", async () => {
     stagingFor()
-    const root = await buildRepo("role-wins")
-    const api = new FakeApi(async () => "draft complete")
-    api.bindRoot(root)
-    await runPlanAuthor({
-      api,
-      root,
-      invokingSessionID: "parent-1",
-      objective: "anything",
-      model: "test/author-model",
-      invokingModel: "test/inherited-model",
-      note: () => {},
-    })
-    expect(api.saw.create.model).toEqual({ providerID: "test", id: "author-model" })
-  }, 60_000)
-
-  test("authoring refuses when no model exists at all", async () => {
-    stagingFor()
-    const root = await buildRepo("no-model")
+    const root = await buildRepo("delivery")
     const api = new FakeApi()
     api.bindRoot(root)
-    await expect(
-      runPlanAuthor({
-        api,
-        root,
-        invokingSessionID: "parent-1",
-        objective: "anything",
-        note: () => {},
-      }),
-    ).rejects.toThrow(/refused: no model for the author role/)
-    expect(api.saw.create).toEqual({})
+    await startPlanAuthor({
+      api,
+      root,
+      invokingSessionID: "main-1",
+      objective: "a queued plan",
+      delivery: "queue",
+      log: () => {},
+    })
+    expect(api.saw.delivery).toBe("queue")
   }, 60_000)
 })
 

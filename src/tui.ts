@@ -13,7 +13,6 @@ import { parseFactoryConfig } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { isGitRepo } from "./git.ts"
 import { registerPlanReview } from "./tuiPlan.tsx"
-import { registerPlanAuthorTab } from "./tuiAuthor.ts"
 import { registerMakinaDashboard } from "./tuiDashboard.tsx"
 import { formatModelId, modelOption, optionSearch, stripVariant, variantIds, ROLE_DESCRIPTIONS, type ModelInfoLike } from "./tuiHelpers.ts"
 
@@ -21,7 +20,6 @@ export default Plugin.define({
   id: "makina.cli",
   setup(context) {
     const unregisterReview = registerPlanReview(context)
-    const unregisterPlanAuthorTab = registerPlanAuthorTab(context)
     const unregisterDashboard = registerMakinaDashboard(context)
     context.keymap.layer(() => ({
       mode: "global",
@@ -42,7 +40,6 @@ export default Plugin.define({
     }))
     return () => {
       unregisterReview()
-      unregisterPlanAuthorTab()
       unregisterDashboard()
     }
   },

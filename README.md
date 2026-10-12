@@ -12,7 +12,7 @@ executes it with the factory state machine.
 
 | command | what it does |
 | --- | --- |
-| `/makina-plan <objective>` | Authors a plan in a standalone child session: the full four-pass protocol (outline → architecture → packets → closure) rides in the prompt, critics run as fresh read-only `explore` subagents with the mandate in their prompt, and the session iterates against the `makina_validate_plan` tool until the plan would publish. The draft is staged **outside the repository** (`~/.local/state/makina/drafts/<repo>-<hash>/`, or `$MAKINA_DRAFTS_DIR`): session permission rules deny every edit and every git write inside the repository, so no files and no commits are created there — only the staging area is writable. The invoking chat stays idle by design: a framed status note announces the authoring session and the author's report is relayed when the draft is complete — never per-step progress, because every message injected into the invoking chat wakes that session's agent into a model turn, and an unframed one reads like a task assignment. Live progress is visible in the authoring session's tab (the TUI focuses it automatically) and the server log. |
+| `/makina-plan <objective>` | Authors a plan **right here in this conversation**: the command hands the full four-pass protocol (outline → architecture → packets → closure) to the invoking session as a prompt, so the authoring evolves in the main thread, visible and steerable — the objective is never shipped off to a hidden session. Critics and research run as fresh read-only `explore` subagents the main thread spawns per the protocol, and the author iterates against the `makina_validate_plan` tool until the plan would publish. The draft is staged **outside the repository** (`~/.local/state/makina/drafts/<repo>-<hash>/`, or `$MAKINA_DRAFTS_DIR`): the protocol forbids every repository write and every git write command, so no files and no commits are created there until `/makina-plan-approve` — and approval validates fail-closed before publishing anything. |
 | `/makina-plan-approve <N or name>` | Approves a staged draft: validates it fail-closed against the authoring contract (nothing publishes on any issue), copies it into `docs/plans/` (renumbering when its number was taken since drafting), commits only the plan directory, and consumes the draft. With no argument, approves the only staged draft or lists the staged ones. This is the only step of plan authoring that writes files or commits in the repository. |
 | `/makina-plan-review <N or name>` | **TUI only**: opens the plan review page — a full-page route showing a staged draft with its files in a left sidebar (plan documents first, then task packets) and the selected file's content in a scrollable main area. `↑↓` select a file / scroll content, `tab` switch pane, `r` reload the draft (it may still be growing while the author works), `esc` go back. Read-only: approval stays `/makina-plan-approve`. |
 | `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory: develop → gates → review → land per task (worktrees, task branches, per-task reviewer verdicts), then integration review and the plan landing. The invoking chat receives exactly one framed start note and the final report; per-task progress is visible in the Makina dashboard and the server log, never as chat messages. |
@@ -42,7 +42,7 @@ spend. `/makina-config` reads settings anywhere but writes them only inside a
 git repository.
 
 ```text
-/makina-plan add a retry budget to the HTTP client   # drafts, staging outside the repo
+/makina-plan add a retry budget to the HTTP client   # authors right here in the chat; draft staged outside the repo
 /makina-plan-review 12                               # TUI page: draft files + content, read-only
 /makina-plan-approve 12                              # publishes docs/plans/0012-... and commits
 /makina-implement docs/plans/0012-retry-budget
@@ -115,18 +115,18 @@ gate arrays, and empty gate names/commands fail closed, exactly as in Makina.
 | `[models] developer` | unset | model for develop and conflict-resolution sessions |
 | `[models] reviewer` | unset | model for packet reviews and the reviewer edit pass |
 | `[models] architect` | unset | model for the integration review and the integration fix pass |
-| `[models] author` | unset | model for the `/makina-plan` authoring session |
 
 A role left unset inherits the invoking session's active model; when that
 cannot be determined the command refuses to start (see *Models per role*).
+Plan authoring has no role of its own: `/makina-plan` runs in the invoking
+session, on the model that session already runs.
 
 ## Models per role
 
-Four roles. In the repo's `.makina/factory.toml`:
+Three roles. In the repo's `.makina/factory.toml`:
 
 ```toml
 [models]
-author    = "anthropic/claude-haiku-5.5"        # /makina-plan authoring session
 developer = "anthropic/claude-haiku-5.5"        # packet implementers + conflict resolution
 reviewer   = "ollama-cloud/glm-5.3"             # packet reviews + the reviewer edit pass
 architect  = "anthropic/claude-haiku-5.5#high"  # integration review + fix pass
@@ -138,10 +138,10 @@ active model — the model that session actually runs on. When even that cannot
 be determined (a model-less invoking session), the command refuses to start
 rather than spawning child sessions the host would silently run on an
 arbitrary catalog default (the newest model in the inventory, which changes as
-new models are released and may not even be callable). The same rule applies to
-the `author` role and `/makina-plan`. Sessions the Makina dashboard creates
-(run sessions and the Makina tab) are pinned to the TUI's selected model, and
-the dashboard refuses to create a run session when no model is selected.
+new models are released and may not even be callable). Sessions the Makina
+dashboard creates (run sessions and the Makina tab) are pinned to the TUI's
+selected model, and the dashboard refuses to create a run session when no
+model is selected.
 
 ## Semantics carried over from Makina
 

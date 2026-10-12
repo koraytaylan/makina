@@ -127,38 +127,9 @@ Resolve the conflict markers by editing the files to the correct merged content.
 }
 
 // ---------------------------------------------------------------------------
-// Plan authoring (standalone: the protocol lives here, not in an agent file).
+// Plan authoring (in-thread: the protocol lives here, not in an agent file).
 
-/**
- * Session-scoped rules for the plan-authoring session: the repository is
- * read-only (every edit denied, every git write denied), and the draft
- * staging area outside it is the only writable place. Last match wins.
- */
-export function authorRules(draftsDir: string): Array<{ action: string; resource: string; effect: string }> {
-  return [
-    { action: "external_directory", resource: `${draftsDir}/*`, effect: "allow" },
-    { action: "edit", resource: "*", effect: "deny" },
-    { action: "edit", resource: `${draftsDir}/*`, effect: "allow" },
-    { action: "subagent", resource: "*", effect: "deny" },
-    { action: "subagent", resource: "explore", effect: "allow" },
-    { action: "subagent", resource: "general", effect: "allow" },
-    { action: "shell", resource: "git add*", effect: "deny" },
-    { action: "shell", resource: "git commit*", effect: "deny" },
-    { action: "shell", resource: "git stash*", effect: "deny" },
-    { action: "shell", resource: "git push*", effect: "deny" },
-    { action: "shell", resource: "git rebase*", effect: "deny" },
-    { action: "shell", resource: "git reset*", effect: "deny" },
-    { action: "shell", resource: "git checkout*", effect: "deny" },
-    { action: "shell", resource: "git switch*", effect: "deny" },
-    { action: "shell", resource: "git merge*", effect: "deny" },
-    { action: "shell", resource: "git branch*", effect: "deny" },
-    { action: "shell", resource: "git worktree*", effect: "deny" },
-    { action: "shell", resource: "git cherry-pick*", effect: "deny" },
-    { action: "shell", resource: "git revert*", effect: "deny" },
-  ]
-}
-
-/** The per-pass critic mandate the authoring session relays to an explore subagent. */
+/** The per-pass critic mandate the authoring agent relays to an explore subagent. */
 export function criticMandate(pass: "outline" | "architecture" | "packets" | "closure", material: string): string {
   const shared = `You are a read-only plan critic for a Makina plan authoring pass. You judge, you never write. You may read anything and run searches. Reply with numbered findings (rule broken + what would satisfy it), in severity order — or exactly "FINDINGS: none". Findings must be actionable defects, not taste.`
   const mandates = {
@@ -186,7 +157,7 @@ export function authorPacket(input: AuthorPacketInput): string {
   const existing = input.existingPlans.length > 0 ? input.existingPlans.join(", ") : "none yet"
   const staged = input.stagedDrafts.length > 0 ? ` Drafts already staged for approval: ${input.stagedDrafts.join(", ")}.` : ""
   const draftDir = join(input.draftsDir, `${input.nextNumber}-<ascii-slug>`)
-  return `You are authoring a Makina-style plan for the makina factory. The repository you plan for is ${input.root}: read and search anything inside it, but every edit inside it is denied and every git write command is denied — nothing you do may create files or commits in the repository. Your draft is staged outside it, in ${input.draftsDir}; your permissions allow edits there only. You may spawn read-only \`explore\` subagents for research and criticism, and \`general\` for multi-step research.
+  return `You are authoring a Makina-style plan for the makina factory, right here in this conversation. Work every pass in the main thread — the user watches it evolve and can steer mid-flight — and spawn subagents from here for research and criticism. The repository you plan for is ${input.root}: read and search anything inside it, but keep it untouched — write no file inside it and run no git command that writes; nothing may create files or commits in the repository until /makina-plan-approve publishes the draft. Your draft is staged outside it, in ${input.draftsDir}; write the draft there only. You may spawn read-only \`explore\` subagents for research and criticism, and \`general\` for multi-step research.
 
 # Objective
 
@@ -220,10 +191,10 @@ Work the passes in order. After each pass, spawn a fresh \`explore\` subagent as
 
 **4. Closure** — call the makina_validate_plan tool with your draft directory (path: ${draftDir}); it returns every independent issue at once — layout, frontmatter, DAG, declarations, invariant closure, grain. Fix them all; repeat until ok: true. Then spawn one last explore critic on the whole draft; fix its findings; re-validate. Only a clean validator AND a clean critic complete the draft.
 
-# Finish — hand back for approval (no repository writes, no commits)
+# Finish — report for approval (no repository writes, no commits)
 
 1. STATUS.md starts as a small board: run state Not started, tasks 0/N.
-2. The draft stays in ${draftDir}. Do NOT run git commands and do NOT write anything inside ${input.root} — a human reviews the draft and approves it with /makina-plan-approve; only approval copies it into docs/plans/ and commits it.
+2. The draft stays in ${draftDir}. Do NOT write anything inside ${input.root} and do NOT run git commands that write — a human reviews the draft and approves it with /makina-plan-approve; only approval copies it into docs/plans/ and commits it.
 3. Reply with your report and nothing else after it: the draft directory, one line per task (id, title, Done when), the waves (which tasks are parallel), the invariant list, and the validator's final result. Then: "Review it with /makina-plan-review ${input.nextNumber} in the TUI, and approve it with /makina-plan-approve ${input.nextNumber}."`
 }
 

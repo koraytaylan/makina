@@ -8,7 +8,7 @@ import { mkdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { runFactory } from "../src/factory.ts"
-import { approvePlan, runPlanAuthor } from "../src/author.ts"
+import { approvePlan, startPlanAuthor } from "../src/author.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
@@ -70,21 +70,19 @@ describe("non-repository refusals", () => {
     expect(report).toContain("git repositories only")
   })
 
-  test("/makina-plan refuses before spawning the authoring session", async () => {
+  test("/makina-plan refuses before prompting the invoking session", async () => {
     const root = await plainDir()
     const api = guardApi()
-    const notes: string[] = []
     await expect(
-      runPlanAuthor({
+      startPlanAuthor({
         api,
         root,
         invokingSessionID: "parent",
         objective: "do a thing",
-        note: (text) => notes.push(text),
+        log: () => {},
       }),
     ).rejects.toThrow(`refused: ${root} is not a git repository`)
     expect(api.touched).toEqual([])
-    expect(notes).toEqual([])
   })
 
   test("/makina-plan-approve refuses before touching drafts or the directory", async () => {

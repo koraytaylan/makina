@@ -6,7 +6,7 @@ import { parseFactoryConfig } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { runFactory } from "./factory.ts"
-import { approvePlan, runPlanAuthor } from "./author.ts"
+import { approvePlan, startPlanAuthor } from "./author.ts"
 import { LockHeldError } from "./checkpoint.ts"
 import { invokingModelRef, notifier, type SessionApi } from "./sessions.ts"
 
@@ -217,10 +217,10 @@ export default Plugin.define({
         execute: implement,
       })
 
-      // ---- /makina-plan: author a new plan (standalone child session) -----
+      // ---- /makina-plan: author a plan in the invoking session ----------
       editor.add({
         name: "makina-plan",
-        description: "Author a new Makina-style plan for an objective — four passes (outline, architecture, packets, closure), an independent read-only critic per pass, host validation; the draft is staged outside the repository, and nothing is written or committed until /makina-plan-approve publishes it",
+        description: "Author a new Makina-style plan for an objective right here in this conversation — the four-pass protocol (outline, architecture, packets, closure) is handed to this session as a prompt, critics and research run as subagents spawned from here, and the draft is staged outside the repository until /makina-plan-approve publishes it",
         execute: async ({ sessionID, prompt, delivery }: { sessionID: string; prompt: { text?: string }; delivery?: "steer" | "queue" }) => {
           const mode = delivery ?? "steer"
           const objective = (prompt.text ?? "").trim().replace(/^\/?makina-plan\s+/i, "").trim()
@@ -230,20 +230,7 @@ export default Plugin.define({
           }
           try {
             const root = await sessionDirectory(sessionID)
-            const configText = await readFile(join(root, ".makina", "factory.toml"), "utf8").catch(() => "")
-            const config = parseFactoryConfig(configText)
-            const notify = notifier(api, sessionID, log)
-            const report = await runPlanAuthor({
-              api,
-              root,
-              invokingSessionID: sessionID,
-              objective,
-              model: config.models.author,
-              invokingModel: await sessionModel(sessionID),
-              note: notify.note,
-            })
-            log(`plan authoring finished: ${report.split("\n")[0]}`)
-            await notify.report(`Makina plan authoring report:\n\n${report}`, mode)
+            await startPlanAuthor({ api, root, invokingSessionID: sessionID, objective, delivery: mode, log })
           } catch (error) {
             log(`plan command failed: ${String(error)}`)
             await notifier(api, sessionID, log).report(`Makina plan authoring failed: ${String((error as Error)?.message ?? error)}`, mode)

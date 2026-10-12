@@ -1,27 +1,19 @@
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { isGitRepo, gitOk, revParse } from "./git.ts"
-import { authorPacket, authorRules } from "./prompts.ts"
+import { authorPacket } from "./prompts.ts"
 import { draftsDir, ensureDraftsDir, listDrafts, matchDraftName } from "./drafts.ts"
 import { validatePlan } from "./plan.ts"
-import { promptAndExtract, spawnSession, type SessionApi } from "./sessions.ts"
+import type { SessionApi } from "./sessions.ts"
 
 export interface AuthorDeps {
   api: SessionApi
   root: string
   invokingSessionID: string
   objective: string
-  /** `provider/model` for the authoring session — the config's author role. */
-  model?: string
-  /**
-   * The invoking session's active model as a `provider/model[#variant]` id —
-   * the fallback when the author role is unset in `factory.toml`. When
-   * neither exists, authoring refuses rather than spawning a model-less
-   * session (the host would run it on an arbitrary catalog default).
-   */
-  invokingModel?: string
-  /** One-way status line into the invoking chat (framed by the caller). */
-  note: (message: string) => void
+  /** Delivery for the authoring handoff prompt — the command's own delivery. */
+  delivery?: "steer" | "queue"
+  log: (message: string) => void
 }
 
 /** Existing plan directory names under docs/plans/. */
@@ -42,26 +34,20 @@ export function nextPlanNumber(plans: string[]): string {
 }
 
 /**
- * Author a plan in a standalone child session: the whole authoring protocol
- * rides in the prompt (no agent file), and the draft is staged outside the
- * repository — session permission rules deny every repository edit and every
- * git write, so nothing is created or committed in the repository until
- * /makina-plan-approve publishes the draft. Critics run as read-only explore
- * subagents the child spawns per the protocol. Returns the author's report.
+ * Hand the full authoring protocol to the invoking session: /makina-plan
+ * spawns no child — the four-pass protocol (outline → architecture →
+ * packets → closure) rides in a prompt submitted to the main thread, so the
+ * authoring evolves in this conversation, visible and steerable, and the
+ * agent spawns read-only critic/research subagents from there as the
+ * protocol directs. The draft is still staged outside the repository;
+ * nothing is written or committed there until /makina-plan-approve
+ * publishes it, and approval validates fail-closed.
  */
-export async function runPlanAuthor(deps: AuthorDeps): Promise<string> {
-  const { api, root, invokingSessionID, objective, note } = deps
+export async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
+  const { api, root, invokingSessionID, objective, log } = deps
   if (!(await isGitRepo(root))) {
     throw new Error(
       `refused: ${root} is not a git repository — /makina-plan authors plans that /makina-plan-approve publishes and /makina-implement lands inside git; run it inside a git repository`,
-    )
-  }
-  const model = deps.model ?? deps.invokingModel
-  if (model === undefined) {
-    throw new Error(
-      "refused: no model for the author role — set [models] author in .makina/factory.toml (via /makina-config or the makina_config tool), " +
-        "or select a model in the invoking session for the authoring session to inherit; " +
-        "the authoring session is never spawned model-less, because the host would otherwise run it on an arbitrary catalog default",
     )
   }
   const published = await existingPlans(root)
@@ -69,25 +55,12 @@ export async function runPlanAuthor(deps: AuthorDeps): Promise<string> {
   const number = nextPlanNumber([...published, ...staged])
   const staging = await ensureDraftsDir(root)
 
-  const sessionID = await spawnSession(api, {
-    parentID: invokingSessionID,
-    title: `[makina] author plan ${number} — ${objective.slice(0, 40)}`,
-    directory: root,
-    agent: "build",
-    permissions: authorRules(staging),
-    model,
+  await api.prompt({
+    sessionID: invokingSessionID,
+    text: authorPacket({ root, objective, existingPlans: published, stagedDrafts: staged, nextNumber: number, draftsDir: staging }),
+    delivery: deps.delivery ?? "steer",
   })
-  note(
-    `plan ${number}: authoring session ${sessionID} started for "${objective}" — the draft is staged in ${staging} outside the repository, and nothing is written or committed in the repository until /makina-plan-approve. ` +
-      `Live progress is visible in the authoring session's tab and the server log; this chat receives the author's report when the draft is complete.`,
-  )
-
-  return promptAndExtract(
-    api,
-    sessionID,
-    authorPacket({ root, objective, existingPlans: published, stagedDrafts: staged, nextNumber: number, draftsDir: staging }),
-    { retries: 3, backoffMs: 500 },
-  )
+  log(`plan ${number}: authoring protocol handed to the invoking session — the draft will be staged in ${staging} outside the repository; nothing is written or committed until /makina-plan-approve`)
 }
 
 export interface ApproveDeps {
