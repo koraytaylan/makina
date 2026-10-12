@@ -13,12 +13,14 @@ import { isGitRepo } from "./git.ts"
 import { applyPlanRepairs, scanPlanRepairs, type RepairReport } from "./repair.ts"
 import { registerPlanReview } from "./tuiPlan.tsx"
 import { registerMakinaDashboard } from "./tuiDashboard.tsx"
+import { registerFactoryProgress } from "./tuiProgress.ts"
 
 export default Plugin.define({
   id: "makina.cli",
   setup(context) {
     const unregisterReview = registerPlanReview(context)
     const unregisterDashboard = registerMakinaDashboard(context)
+    const unregisterProgress = registerFactoryProgress(context)
     context.keymap.layer(() => ({
       mode: "global",
       commands: [
@@ -51,6 +53,7 @@ export default Plugin.define({
     return () => {
       unregisterReview()
       unregisterDashboard()
+      unregisterProgress()
     }
   },
 })
