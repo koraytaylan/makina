@@ -1,6 +1,7 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { join } from "node:path"
-import type { RGBA } from "@opentui/core"
+import type { RGBA, SyntaxStyle } from "@opentui/core"
+import { generateSyntax } from "@opencode/theme/tui"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { requestStop } from "./checkpoint.ts"
 import { loadDashboardPlans, type DashboardPlan } from "./dashboard.ts"
@@ -49,6 +50,9 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal("")
   const theme = dashboardTheme(props.context)
+  // The OpenCode theme package types target its pinned OpenTUI minor; the host
+  // and this plugin share the same runtime SyntaxStyle instance.
+  const syntaxStyle = generateSyntax(props.context.theme) as unknown as SyntaxStyle
 
   const reload = async (): Promise<void> => {
     try {
@@ -138,6 +142,8 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
       { id: "makina.dashboard.stop", title: "Request safe stop", bind: "s", enabled: () => current()?.execution === "running", run: () => { const plan = current(); if (plan) void stop(plan) } },
       { id: "makina.dashboard.review", title: "Review selected plan files", bind: "v", enabled: () => current() !== undefined, run: () => { const plan = current(); if (plan) openReview(plan) } },
       { id: "makina.dashboard.pane", title: "Switch dashboard pane", bind: "tab", run: () => setFocusedPane((value) => value === "plans" ? "details" : "plans") },
+      { id: "makina.dashboard.plan.previous", title: "Previous plan", bind: "up", enabled: () => focusedPane() === "plans" && plans().length > 0, run: () => setSelected((index) => (index + plans().length - 1) % plans().length) },
+      { id: "makina.dashboard.plan.next", title: "Next plan", bind: "down", enabled: () => focusedPane() === "plans" && plans().length > 0, run: () => setSelected((index) => (index + 1) % plans().length) },
       { id: "makina.dashboard.close.escape", title: "Close Makina dashboard", bind: "escape", run: props.onClose },
       { id: "makina.dashboard.close.q", title: "Close Makina dashboard", bind: "q", run: props.onClose },
     ],
@@ -146,24 +152,21 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
   const detail = (): string => {
     const plan = current()
     if (!plan) return loading() ? "Loading Makina plans…" : error() || "No plans found. Use /makina-plan to draft a proposal."
-    const tasks = plan.tasks.length
-      ? plan.tasks.map((task) => {
-          const marker = task.status === "done" ? "✓" : task.status === "failed" ? "!" : "·"
-          return `${marker} ${task.id} — ${task.title}  [${task.status}${task.stage ? ` · ${task.stage}` : ""}]`
-        }).join("\n")
-      : "No task packets found."
     const scope = plan.scope.trim() || "No SCOPE.md available."
     return [
-      `${plan.slug} — ${plan.title}`,
-      `Status: ${plan.status}`,
-      `Execution: ${executionLabel(plan)}`,
-      `Progress: ${plan.progress}`,
-      plan.outcome !== "—" ? `Outcome: ${plan.outcome}` : "",
+      `# ${plan.title}`,
+      `**Plan:** ${plan.slug}`,
+      `**Status:** ${plan.status}`,
+      `**Execution:** ${executionLabel(plan)}`,
+      `**Progress:** ${plan.progress}`,
+      plan.outcome !== "—" ? `**Outcome:** ${plan.outcome}` : "",
       "",
-      "Tasks",
-      tasks,
+      "## Tasks",
+      plan.tasks.length
+        ? plan.tasks.map((task) => `- **${task.status}** — ${task.id}: ${task.title}${task.stage ? ` (${task.stage})` : ""}`).join("\n")
+        : "No task packets found.",
       "",
-      "Scope",
+      "## Scope",
       scope,
     ].filter(Boolean).join("\n")
   }
@@ -179,7 +182,7 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
           <select
             height="100%"
             options={plans().map((plan) => ({ name: `${plan.slug}  ${plan.staged ? "DRAFT" : plan.status}`, description: `${executionLabel(plan)} · ${plan.progress}` }))}
-            focused={focusedPane() === "plans"}
+            focused={false}
             selectedIndex={selected()}
             backgroundColor={theme.raised}
             textColor={theme.muted}
@@ -193,7 +196,7 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
           />
         </box>
         <scrollbox flexGrow={1} focused={focusedPane() === "details"} stickyStart="top">
-          <text fg={theme.fg} wrapMode="word" width="100%" paddingX={1}>{detail()}</text>
+          <markdown content={detail()} syntaxStyle={syntaxStyle} fg={theme.fg} width="100%" />
         </scrollbox>
       </box>
       <box height={1} paddingX={1}>
