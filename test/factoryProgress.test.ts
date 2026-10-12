@@ -63,9 +63,25 @@ describe("factory task progress", () => {
         JSON.stringify({
           slug,
           planDir: `docs/plans/${slug}`,
+          baseBranch: "main",
+          base: "abc",
+          planBranch: `plan/${slug}`,
+          integrationWorktree: join(root, "wt"),
+          startedAt: 0,
+          updatedAt: 0,
           phase: "running",
           ...Object.fromEntries([["invokingSessionID", invokingSessionId]]),
-          tasks: { first: { stage: "done" } },
+          tasks: {
+            first: {
+              stage: "done",
+              transientRetries: 0,
+              gateAttempts: 0,
+              reviewAttempts: 0,
+              mergeAttempts: 0,
+              worktree: "",
+              branch: "",
+            },
+          },
         }),
       )
 

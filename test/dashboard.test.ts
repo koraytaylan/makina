@@ -53,9 +53,26 @@ async function writeDashboardFixtures(
     join(rootPath, ".makina", "factory", "0001-add-widget", "state.json"),
     JSON.stringify({
       slug: "0001-add-widget",
+      planDir: "docs/plans/0001-add-widget",
+      baseBranch: "main",
+      base: "abc",
+      planBranch: "plan/0001-add-widget",
+      integrationWorktree: join(rootPath, "wt"),
+      startedAt: 0,
+      updatedAt: 0,
       phase: "running",
       invokingSessionID: "run-session",
-      tasks: { widget: { stage: "develop" } },
+      tasks: {
+        widget: {
+          stage: "develop",
+          transientRetries: 0,
+          gateAttempts: 0,
+          reviewAttempts: 0,
+          mergeAttempts: 0,
+          worktree: "",
+          branch: "",
+        },
+      },
     }),
   )
   await writeFile(join(rootPath, ".makina", "factory", "0001-add-widget", "run.lock"), "active\n")

@@ -1,0 +1,86 @@
+import { afterEach, expect, test } from "bun:test"
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import process from "node:process"
+import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import type { Checkpoint } from "../src/types.ts"
+
+const OLD_LOCK_TIME = new Date(0)
+const NONEXISTENT_PID = 2_147_483_647
+const CHECKPOINT_WRITES = 20
+let root = ""
+
+afterEach(async () => {
+  if (root) {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+async function fixture(): Promise<string> {
+  root = await mkdtemp(join(tmpdir(), "makina-checkpoint-"))
+  return root
+}
+
+test("concurrent lock attempts yield exactly one owner", async () => {
+  await fixture()
+  const attempts = await Promise.allSettled([
+    acquireLock(root, "0001-a"),
+    acquireLock(root, "0001-a"),
+  ])
+  expect(attempts.filter((result) => result.status === "fulfilled")).toHaveLength(1)
+  const acquired = attempts.find((result) => result.status === "fulfilled")
+  if (acquired?.status === "fulfilled") {
+    await acquired.value()
+    await acquired.value()
+  }
+  const release = await acquireLock(root, "0001-a")
+  await release()
+})
+
+test("old locks owned by live processes do not expire, dead owners can be reclaimed", async () => {
+  await fixture()
+  const dir = slugDir(root, "0001-a")
+  await mkdir(dir, { recursive: true })
+  const path = join(dir, "run.lock")
+  await writeFile(path, JSON.stringify({ pid: process.pid }))
+  await utimes(path, OLD_LOCK_TIME, OLD_LOCK_TIME)
+  await expect(acquireLock(root, "0001-a")).rejects.toThrow("appears active")
+  await writeFile(path, JSON.stringify({ pid: NONEXISTENT_PID }))
+  await utimes(path, OLD_LOCK_TIME, OLD_LOCK_TIME)
+  const release = await acquireLock(root, "0001-a")
+  await release()
+})
+
+test("a release cannot delete a replacement lock", async () => {
+  await fixture()
+  const release = await acquireLock(root, "0001-a")
+  const path = join(slugDir(root, "0001-a"), "run.lock")
+  await writeFile(path, "replacement owner")
+  await release()
+  expect(await readFile(path, "utf8")).toBe("replacement owner")
+})
+
+test("concurrent checkpoint snapshots are atomic and ordered", async () => {
+  await fixture()
+  const checkpoint: Checkpoint = {
+    slug: "0001-a",
+    planDir: "docs/plans/0001-a",
+    baseBranch: "main",
+    base: "abc",
+    phase: "running",
+    planBranch: "plan/0001-a",
+    integrationWorktree: join(root, "wt"),
+    startedAt: 0,
+    updatedAt: 0,
+    tasks: {},
+  }
+  const writes = Array.from({ length: CHECKPOINT_WRITES }, (_, index) => {
+    checkpoint.startedAt = index
+    return saveCheckpoint(root, checkpoint)
+  })
+  await Promise.all(writes)
+  expect((await loadCheckpoint(root, "0001-a"))?.startedAt).toBe(CHECKPOINT_WRITES - 1)
+  await writeFile(join(slugDir(root, "0001-a"), "state.json"), "broken json")
+  await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
+})

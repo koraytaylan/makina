@@ -1,11 +1,9 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { gitConflictLinePattern } from "./patterns.ts"
 
 const MAX_GIT_BUFFER_BYTES = 67_108_864
-const GIT_STATUS_PREFIX_LENGTH = 3
 
 export interface RunResult {
   code: number
@@ -108,16 +106,7 @@ export async function mergeBranch(
   if (result.code === 0) {
     return { ...result, conflicts: [] }
   }
-  const status = await git(cwd, ["status", "--porcelain"]).catch(() => ({
-    code: 1,
-    stdout: "",
-    stderr: "",
-  }))
-  const conflicts = status.stdout
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => gitConflictLinePattern.test(line))
-    .map((line) => line.slice(GIT_STATUS_PREFIX_LENGTH))
+  const conflicts = await unresolvedPaths(cwd)
   return { ...result, conflicts }
 }
 
@@ -126,18 +115,16 @@ export async function commitAll(cwd: string, message: string): Promise<string> {
   await gitOk(cwd, ["add", "-A"])
   const dir = await mkdtemp(join(tmpdir(), "makina-commit-"))
   const file = join(dir, "message.txt")
-  await writeFile(file, message.endsWith("\n") ? message : `${message}\n`)
-  await gitOk(cwd, ["commit", "-F", file])
-  const { rm } = await import("node:fs/promises")
-  await rm(dir, { recursive: true, force: true })
-  return revParse(cwd, "HEAD")
+  try {
+    await writeFile(file, message.endsWith("\n") ? message : `${message}\n`)
+    await gitOk(cwd, ["commit", "-F", file])
+    return await revParse(cwd, "HEAD")
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 }
 
 export async function unresolvedPaths(cwd: string): Promise<string[]> {
-  const result = await git(cwd, ["status", "--porcelain"])
-  return result.stdout
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => gitConflictLinePattern.test(line))
-    .map((line) => line.slice(GIT_STATUS_PREFIX_LENGTH))
+  const output = await gitOk(cwd, ["diff", "--name-only", "--diff-filter=U", "-z"])
+  return output.split("\0").filter(Boolean)
 }

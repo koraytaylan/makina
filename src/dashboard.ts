@@ -1,7 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { parse as parseYaml } from "yaml"
-import { loadCheckpoint, slugDir } from "./checkpoint.ts"
+import { loadCheckpoint, runLockIsLive, slugDir } from "./checkpoint.ts"
 import { collectDraftFiles, draftsDir } from "./drafts.ts"
 import {
   frontmatterHeaderPattern,
@@ -46,10 +46,6 @@ export interface DashboardPlan {
     | "interrupted"
 }
 
-const STOP_STALE_MINUTES = 30
-const MILLISECONDS_PER_MINUTE = 60_000
-const STOP_STALE_MS = STOP_STALE_MINUTES * MILLISECONDS_PER_MINUTE
-
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
 }
@@ -92,11 +88,11 @@ async function lockIsLive(
 ): Promise<boolean> {
   const path = join(slugDir(root, slug), "run.lock")
   try {
-    const info = await stat(path)
+    await stat(path)
     if (checkpoint?.invokingSessionID && sessionIsRunning?.(checkpoint.invokingSessionID)) {
       return true
     }
-    return Date.now() - info.mtimeMs < STOP_STALE_MS
+    return runLockIsLive(root, slug)
   } catch {
     return false
   }

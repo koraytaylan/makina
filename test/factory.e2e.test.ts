@@ -15,6 +15,7 @@ import { execFile } from "node:child_process"
 import { mkdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { requestStop } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { type FactoryDeps, runFactory } from "../src/factory.ts"
 import { noop } from "../src/noop.ts"
@@ -391,6 +392,7 @@ async function harness(
   })
   if (options.configText !== undefined) {
     await writeFile(join(root, ".makina", "factory.toml"), options.configText)
+    await sh(root, "git add .makina/factory.toml && git commit -qm 'chore: configure test factory'")
   }
   const api = new FakeApi(script)
   const logs: string[] = []
@@ -961,12 +963,136 @@ test(
       join(h.root, "docs", "plans", "STATUS.md"),
       "# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n| 0002 | Base | 📋 Planned | 0/1 | pending | [status](0002-base/STATUS.md) |\n",
     )
+    await sh(
+      h.root,
+      "git add docs/plans/STATUS.md && git commit -qm 'chore: mark dependency incomplete'",
+    )
     const report = await h.run()
     expect(report).toStartWith("refused:")
     expect(report).toContain("0002-base is unaligned")
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
+
+test("preflight refuses dirty work without changing files, index, or history", async () => {
+  const h = await harness("dirty", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const before = (await sh(h.root, "git rev-parse HEAD")).output.trim()
+  await writeFile(join(h.root, "README.md"), "user's unfinished changes\n")
+  await writeFile(join(h.root, "untracked.txt"), "user data\n")
+  await sh(h.root, "git add README.md")
+  const status = (await sh(h.root, "git status --porcelain")).output
+  expect(await h.run()).toContain("working tree is not clean")
+  expect((await sh(h.root, "git rev-parse HEAD")).output.trim()).toBe(before)
+  expect((await sh(h.root, "git status --porcelain")).output).toBe(status)
+  expect(await pathExists(join(h.root, ".gitignore"))).toBe(false)
+  expect(h.api.prompts).toEqual([])
+})
+
+test("integration-only retries resume landed tasks and completed runs stay closed", async () => {
+  const h = await harness("integration-resume", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ({ ordinal }) => verdictReply(ordinal === 1 ? "REJECT" : "ACCEPT"),
+    integrationFix: () => "fixed",
+  })
+  h.config.integrationReviewIterations = 1
+  expect(await h.run()).toStartWith("failed: integration review")
+  expect(await h.run()).toStartWith("completed:")
+  const developed = h.api.prompts.filter((prompt) =>
+    prompt.includes("You are the factory developer"),
+  )
+  expect(developed).toHaveLength(2)
+  const completedPlan = await Bun.file(
+    join(h.root, "docs/plans/0001-add-math-module/PLAN.md"),
+  ).text()
+  expect(completedPlan).toContain("status: completed")
+  expect(await h.run()).toContain("already landed")
+  expect(
+    (await sh(h.root, "git worktree list --porcelain | grep -c '^worktree '")).output.trim(),
+  ).toBe("1")
+})
+
+test("parallel conflicts are replayed and staged by the host without losing task records", async () => {
+  const h = await harness(
+    "conflict-replay",
+    "true",
+    {
+      develop: async ({ prompt }) => {
+        const reply = await devWork(prompt)
+        await writeFile(
+          join(checkoutOf(prompt), "README.md"),
+          `# ${prompt.includes("0101-") ? "mathmod" : "mathops"}\n`,
+        )
+        return reply
+      },
+      review: ACCEPT,
+      resolve: async ({ prompt }) => {
+        await writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod and mathops\n")
+        return "Resolved without git writes."
+      },
+      integration: ACCEPT,
+    },
+    { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
+  )
+  expect(await h.run()).toStartWith("completed:")
+  expect(h.api.prompts.some((prompt) => prompt.includes("Resolve the conflict markers"))).toBe(true)
+  const plan = await loadPlan(join(h.root, "docs/plans/0001-add-math-module"))
+  expect(plan.tasks.every((task) => task.status === "done" && task.mergedAs !== "")).toBe(true)
+  expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")
+})
+
+test("failed developer sessions are removed and retry budgets reset", async () => {
+  const state = { broken: true }
+  const isBroken = (): boolean => state.broken
+  const h = await harness(
+    "developer-error",
+    "true",
+    {
+      develop: ({ prompt }) => {
+        if (isBroken()) {
+          throw new Error("model unavailable")
+        }
+        return devWork(prompt)
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    },
+    { configText: MODELS_ALL },
+  )
+  h.config.agentRetries = 1
+  h.config.agentRetryBackoffMs = 1
+  expect(await h.run()).toStartWith("failed:")
+  expect(h.api.removed).toHaveLength(h.api.created.length)
+  state.broken = false
+  expect(await h.run()).toStartWith("completed:")
+  expect(h.api.removed).toHaveLength(h.api.created.length)
+})
+
+test("safe stops preserve landed tasks and resume the remaining work", async () => {
+  const control = { stop: true, root: "" }
+  const shouldStop = (): boolean => control.stop
+  const h = await harness("stop-resume", "true", {
+    develop: async ({ prompt }) => {
+      if (shouldStop()) {
+        control.stop = false
+        await requestStop(control.root, "0001-add-math-module")
+      }
+      return devWork(prompt)
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  control.root = h.root
+  expect(await h.run()).toStartWith("stopped safely:")
+  expect(await h.run()).toStartWith("completed:")
+  expect(
+    h.api.prompts.filter((prompt) => prompt.includes("You are the factory developer")),
+  ).toHaveLength(2)
+})
 
 test(
   "a plan without depended-on plans is unaffected",

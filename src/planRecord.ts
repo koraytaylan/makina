@@ -15,9 +15,13 @@ const LINE_BREAK = /\r?\n/u
  * never leave it changed. Called before every host commit that follows an agent
  * turn, and before landing.
  */
-export async function restorePlanRecord(cwd: string, planRelPath: string): Promise<void> {
-  await git(cwd, ["checkout", "HEAD", "--", planRelPath])
-  await git(cwd, ["clean", "-fdq", "--", planRelPath])
+export async function restorePlanRecord(
+  cwd: string,
+  planRelPath: string,
+  ref = "HEAD",
+): Promise<void> {
+  await gitOk(cwd, ["checkout", ref, "--", planRelPath])
+  await gitOk(cwd, ["clean", "-fdq", "--", planRelPath])
 }
 
 /** Every file under `planRelPath` at `ref`, repository-relative and sorted. */

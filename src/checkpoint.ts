@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { noop } from "./noop.ts"
@@ -7,7 +7,6 @@ import type { Checkpoint, TaskCheckpoint } from "./types.ts"
 
 const LOCK_STALE_MINUTES = 30
 const MILLISECONDS_PER_MINUTE = 60_000
-const MILLISECONDS_PER_SECOND = 1000
 const LOCK_STALE_MS = LOCK_STALE_MINUTES * MILLISECONDS_PER_MINUTE
 
 export class LockHeldError extends Error {}
@@ -80,19 +79,83 @@ export async function ensureGitignore(root: string): Promise<boolean> {
 
 export async function loadCheckpoint(root: string, slug: string): Promise<Checkpoint | undefined> {
   const path = join(slugDir(root, slug), "state.json")
+  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+  })
+  if (text === undefined) return undefined
   try {
-    const text = await readFile(path, "utf8")
-    return JSON.parse(text) as Checkpoint
-  } catch {
-    return undefined
+    const value: unknown = JSON.parse(text)
+    if (!validCheckpoint(value, slug)) {
+      throw new Error("invalid checkpoint shape")
+    }
+    return value as Checkpoint
+  } catch (error) {
+    throw new Error(`refused: invalid factory checkpoint at ${path}: ${String(error)}`)
   }
 }
 
-export async function saveCheckpoint(root: string, checkpoint: Checkpoint): Promise<void> {
+function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  const strings = ["planDir", "baseBranch", "base", "planBranch", "integrationWorktree"]
+  const phases = ["registered", "running", "stopping", "stopped", "integrating", "landed", "failed"]
+  return (
+    record.slug === slug &&
+    strings.every((key) => typeof record[key] === "string" && record[key] !== "") &&
+    phases.includes(String(record.phase)) &&
+    typeof record.startedAt === "number" &&
+    Number.isFinite(record.startedAt) &&
+    typeof record.updatedAt === "number" &&
+    Number.isFinite(record.updatedAt) &&
+    typeof record.tasks === "object" &&
+    record.tasks !== null &&
+    !Array.isArray(record.tasks) &&
+    Object.values(record.tasks).every(validTaskCheckpoint)
+  )
+}
+
+function validTaskCheckpoint(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  const stages = ["registered", "develop", "gate", "review", "land", "done", "failed"]
+  const counters = ["transientRetries", "gateAttempts", "reviewAttempts", "mergeAttempts"]
+  return (
+    stages.includes(String(record.stage)) &&
+    typeof record.worktree === "string" &&
+    typeof record.branch === "string" &&
+    counters.every(
+      (key) =>
+        typeof record[key] === "number" && Number.isSafeInteger(record[key]) && record[key] >= 0,
+    )
+  )
+}
+
+const checkpointWrites = new Map<string, Promise<void>>()
+
+/** Serialize snapshots and atomically replace the file; readers never see a partial write. */
+export function saveCheckpoint(root: string, checkpoint: Checkpoint): Promise<void> {
   const dir = slugDir(root, checkpoint.slug)
-  await mkdir(dir, { recursive: true })
   checkpoint.updatedAt = Date.now()
-  await writeFile(join(dir, "state.json"), `${JSON.stringify(checkpoint, null, 2)}\n`)
+  const text = `${JSON.stringify(checkpoint, null, 2)}\n`
+  const pending = (checkpointWrites.get(dir) ?? Promise.resolve()).then(() =>
+    writeCheckpoint(dir, text),
+  )
+  const tail = pending.catch(noop)
+  checkpointWrites.set(dir, tail)
+  return pending.finally(() => {
+    if (checkpointWrites.get(dir) === tail) checkpointWrites.delete(dir)
+  })
+}
+
+async function writeCheckpoint(dir: string, text: string): Promise<void> {
+  await mkdir(dir, { recursive: true })
+  const path = join(dir, `state-${crypto.randomUUID()}.json`)
+  try {
+    await writeFile(path, text, { flag: "wx" })
+    await rename(path, join(dir, "state.json"))
+  } finally {
+    await rm(path, { force: true })
+  }
 }
 
 export function taskState(checkpoint: Checkpoint, taskId: string): TaskCheckpoint {
@@ -118,26 +181,59 @@ export async function acquireLock(root: string, slug: string): Promise<() => Pro
   const dir = slugDir(root, slug)
   await mkdir(dir, { recursive: true })
   const lockPath = join(dir, "run.lock")
-  try {
-    const info = await stat(lockPath)
-    const age = Date.now() - info.mtimeMs
-    if (age < LOCK_STALE_MS) {
+  const guard = join(dir, "lock.guard")
+  await mkdir(guard).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "EEXIST") {
       throw new LockHeldError(
-        `a makina run appears active for plan '${slug}' (lock age ${Math.round(age / MILLISECONDS_PER_SECOND)}s); if it crashed, remove ${lockPath}`,
+        `lock acquisition is active for '${slug}'; if it crashed, remove ${guard}`,
       )
     }
-  } catch (error) {
-    if (error instanceof LockHeldError) {
-      throw error
+    throw error
+  })
+  const token = crypto.randomUUID()
+  try {
+    if (await runLockIsLive(root, slug)) {
+      throw new LockHeldError(
+        `a makina run appears active for plan '${slug}'; if it crashed, remove ${lockPath}`,
+      )
     }
+    await rm(lockPath, { force: true })
+    await writeFile(lockPath, `${JSON.stringify({ pid: process.pid, at: Date.now(), token })}\n`, {
+      flag: "wx",
+    })
+  } finally {
+    await rm(guard, { recursive: true })
   }
-  await writeFile(lockPath, `${JSON.stringify({ pid: process.pid, at: Date.now() })}\n`)
   let released = false
   return async () => {
     if (released) {
       return
     }
     released = true
-    await rm(lockPath, { force: true }).catch(noop)
+    const owner = await readFile(lockPath, "utf8").catch(() => "")
+    if (owner.includes(token)) {
+      await rm(lockPath, { force: true })
+    }
+  }
+}
+
+/** A live owner never expires solely because a long-running task exceeded the stale age. */
+export async function runLockIsLive(root: string, slug: string): Promise<boolean> {
+  const path = join(slugDir(root, slug), "run.lock")
+  const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+  })
+  if (!info) return false
+  if (Date.now() - info.mtimeMs < LOCK_STALE_MS) return true
+  const owner = JSON.parse(await readFile(path, "utf8")) as { pid?: number }
+  if (!Number.isInteger(owner.pid) || (owner.pid ?? 0) <= 0) {
+    throw new Error(`refused: cannot determine owner of ${path}`)
+  }
+  try {
+    process.kill(owner.pid!, 0)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false
+    throw error
   }
 }

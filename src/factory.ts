@@ -11,6 +11,7 @@ import {
   stopRequested,
   taskState,
 } from "./checkpoint.ts"
+import { errorMessage } from "./errorMessage.ts"
 import {
   branchExists,
   commitAll,
@@ -26,7 +27,7 @@ import {
   unresolvedPaths,
 } from "./git.ts"
 import { noop } from "./noop.ts"
-import { withFrontmatter } from "./plan.ts"
+import { loadPlan, withFrontmatter } from "./plan.ts"
 import { planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
 import {
   collectInstructionFiles,
@@ -63,6 +64,7 @@ const GATE_TIMEOUT_MS = GATE_TIMEOUT_MINUTES * MILLISECONDS_PER_MINUTE
 const MERGE_CAP = 3
 const MERGE_REFILLS = 3
 const MERGE_TOTAL_CAP = MERGE_CAP * MERGE_REFILLS
+const CONFLICT_MARKER_PATTERN = /^(?:<<<<<<< |=======\r?$|>>>>>>> )/mu
 
 /** Role subagents never spawn their own subagents and never touch git history: the host owns branches and commits. */
 const ROLE_DENIALS = [
@@ -264,24 +266,41 @@ async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> 
   if (branch !== config.baseBranch) {
     return `refused: the repository is on '${branch}' but base_branch is '${config.baseBranch}' — check out the base branch first`
   }
-  if (await ensureGitignore(root)) {
-    await commitAll(root, "chore: ignore makina factory state")
-    log("appended /.makina/factory/ to .gitignore and committed it on the base branch")
-  }
   if (!(await statusClean(root))) {
     return "refused: the working tree is not clean — commit or stash before running the factory"
   }
   const dependencyError = await planStatusError(root, slug, plan.dependsOn)
-  return dependencyError
+  if (dependencyError) {
+    return dependencyError
+  }
+  if (plan.tasks.filter((task) => !task.gated).every((task) => task.status === "done")) {
+    return `nothing to run: every task of ${slug} is already done or gated`
+  }
+  if (await ensureGitignore(root)) {
+    await gitOk(root, ["add", "--", ".gitignore"])
+    await gitOk(root, ["commit", "-m", "chore: ignore makina factory state", "--", ".gitignore"])
+    log("appended /.makina/factory/ to .gitignore and committed it on the base branch")
+  }
+  return undefined
 }
 
 async function runLockedFactory(deps: FactoryDeps): Promise<string> {
   const { root, plan, config, invokingSessionID, log } = deps
   const slug = plan.slug
+  const previous = await loadCheckpoint(root, slug)
+  if (previous?.phase === "landed") {
+    return `nothing to run: plan ${slug} is already landed`
+  }
   const planBranch = `plan/${slug}`
   const integrationWorktree = join(slugDir(root, slug), "wt", "plan")
   const checkpoint = await initializeCheckpoint(deps, planBranch, integrationWorktree)
-  return runActiveFactory(deps, checkpoint, planBranch, integrationWorktree)
+  try {
+    return await runActiveFactory(deps, checkpoint, planBranch, integrationWorktree)
+  } catch (error) {
+    checkpoint.phase = "failed"
+    await saveCheckpoint(root, checkpoint)
+    throw error
+  }
 }
 
 async function initializeCheckpoint(
@@ -305,6 +324,14 @@ async function initializeCheckpoint(
     invokingSessionID,
     tasks: {},
   }
+  if (
+    checkpoint.planDir !== plan.relPath ||
+    checkpoint.baseBranch !== config.baseBranch ||
+    checkpoint.planBranch !== planBranch ||
+    checkpoint.integrationWorktree !== integrationWorktree
+  ) {
+    throw new Error("refused: checkpoint does not match this plan and factory configuration")
+  }
   checkpoint.baseBranch = config.baseBranch
   checkpoint.planBranch = planBranch
   checkpoint.integrationWorktree = integrationWorktree
@@ -323,10 +350,10 @@ async function runActiveFactory(
   const { root, plan, config, log } = deps
   const slug = plan.slug
   await registerIntegrationWorktree(deps, planBranch, integrationWorktree, checkpoint.base)
-  const pool = createTaskPool(plan, checkpoint)
-  if (pool.queue.length === 0) {
-    return `nothing to run: every task of ${slug} is already done or gated — a plan that would dispatch nothing is refused`
-  }
+  const recordIssue = await planRecordIssue(plan, checkpoint, integrationWorktree)
+  if (recordIssue) throw new Error(recordIssue)
+  const activePlan = await loadPlan(join(integrationWorktree, plan.relPath))
+  const pool = createTaskPool(activePlan, checkpoint)
   const { ask, serialized } = createTurnSchedulers(deps)
   await runTaskWorkers(deps, { pool, checkpoint, ask, serialized })
   return finalizeFactoryRun(deps, {
@@ -365,15 +392,19 @@ async function taskPoolResult(
     )
     return `stopped safely: ${landed}/${runnable.length} task(s) landed; in-flight tasks finished before stopping, and the plan branch ${planBranch} is preserved — resume with /makina-implement ${plan.slug}`
   }
-  if (failed.length === 0) {
+  const unfinished = runnable.filter((task) => statuses.get(task.id) !== "done")
+  if (failed.length === 0 && unfinished.length === 0) {
     return undefined
   }
   checkpoint.phase = "failed"
   await saveCheckpoint(root, checkpoint)
+  if (failed.length === 0) {
+    return `failed: unfinished task(s) ${unfinished.map((task) => task.id).join(", ")} have no runnable dependencies — refusing to complete ${plan.slug}`
+  }
   const blocked = runnable
     .filter((task) => statuses.get(task.id) !== "done" && !failed.includes(task.id))
     .map((task) => task.id)
-  return `failed: task(s) ${failed.join(", ")} exhausted their caps${blocked.length > 0 ? `; task(s) ${blocked.join(", ")} were blocked by them` : ""} — the plan branch ${planBranch} keeps every landed task; rerun /makina-implement to retry the failed ones`
+  return `failed: task(s) ${failed.join(", ")} did not complete${blocked.length > 0 ? `; task(s) ${blocked.join(", ")} were blocked by them` : ""} — the plan branch ${planBranch} keeps every landed task; rerun /makina-implement to retry the failed ones`
 }
 
 async function integrateAndLand(deps: FactoryDeps, state: FactoryExecutionState): Promise<string> {
@@ -468,6 +499,7 @@ async function recordPlanCompletion(
     `completed ${runnable.length}/${runnable.length}${skipped.length > 0 ? `, ${skipped.length} gated skipped` : ""}; integration rounds ${integrationRounds}`,
   )
   await writeStatusMarker(join(integrationWorktree, plan.relPath, "STATUS.md"), "completed")
+  await writeStatusMarker(join(integrationWorktree, plan.relPath, "PLAN.md"), "completed")
   const rolledUp = await recordRollupRow(
     integrationWorktree,
     plan.slug,
@@ -562,7 +594,16 @@ async function runTask(
   },
 ): Promise<TaskOutcome> {
   const context = await prepareTask(deps, options)
-  return runTaskReviewLoop(context)
+  try {
+    if (context.task.status !== "in_review") {
+      await developTask(context, createDevelopPacket(context))
+    }
+    return await runTaskReviewLoop(context)
+  } catch (error) {
+    return await failTask(context, errorMessage(error))
+  } finally {
+    await removeDeveloper(context)
+  }
 }
 
 async function prepareTask(
@@ -578,6 +619,16 @@ async function prepareTask(
   const { ask, checkpoint, task, statuses, serialized } = options
   const tstate = taskState(checkpoint, task.id)
   const { root, plan } = deps
+  const worktree = join(slugDir(root, plan.slug), "wt", task.id)
+  const taskBranch = `makina/${plan.slug}/${task.id}`
+  if (
+    (tstate.worktree && tstate.worktree !== worktree) ||
+    (tstate.branch && tstate.branch !== taskBranch)
+  ) {
+    throw new Error(
+      `refused: task ${task.id} checkpoint points outside its owned worktree or branch`,
+    )
+  }
   const context: TaskRunContext = {
     deps,
     ask,
@@ -586,8 +637,8 @@ async function prepareTask(
     statuses,
     serialized,
     tstate,
-    worktree: tstate.worktree || join(slugDir(root, plan.slug), "wt", task.id),
-    taskBranch: tstate.branch || `makina/${plan.slug}/${task.id}`,
+    worktree,
+    taskBranch,
     developed: false,
     instructions: { agreements: [], readmes: [] },
   }
@@ -597,10 +648,6 @@ async function prepareTask(
   await attachTaskWorktree(context)
   await claimTask(context)
   context.instructions = await collectInstructionFiles(context.worktree, task.touches)
-  if (task.status !== "in_review") {
-    const packet = createDevelopPacket(context)
-    await developTask(context, packet)
-  }
   return context
 }
 
@@ -884,11 +931,14 @@ async function runReviewerEditPass(
       permissions: editPassRules(plan),
       model,
     })
-    await promptAndExtract(api, sessionId, reviewerFixPacket(findings, worktree), {
-      retries: config.agentRetries,
-      backoffMs: config.agentRetryBackoffMs,
-    })
-    await api.remove({ sessionID: sessionId }).catch(noop)
+    try {
+      await promptAndExtract(api, sessionId, reviewerFixPacket(findings, worktree), {
+        retries: config.agentRetries,
+        backoffMs: config.agentRetryBackoffMs,
+      })
+    } finally {
+      await api.remove({ sessionID: sessionId }).catch(noop)
+    }
   } else {
     await ask(reviewerFixPacket(findings, worktree))
   }
@@ -896,10 +946,8 @@ async function runReviewerEditPass(
   if (!(await statusClean(worktree))) {
     await commitAll(worktree, `chore: apply review fixes for ${task.id}`)
   }
-  const gatesPass = await Promise.all(
-    config.gates.map(async (gate) => (await runShell(worktree, gate.command)).code === 0),
-  )
-  if (!gatesPass.every(Boolean)) {
+  const gates = await runTaskGates(context)
+  if (gates.some((gate) => !gate.passed)) {
     return failTask(context, "the reviewer edit pass did not pass the gates")
   }
   return acceptTaskReview(context)
@@ -951,8 +999,8 @@ function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolState {
     plan.tasks.map((task) => [task.id, task.status === "failed" ? "todo" : task.status]),
   )
   for (const task of plan.tasks) {
-    if (checkpoint.tasks[task.id]?.stage === "done") {
-      statuses.set(task.id, "done")
+    if (checkpoint.tasks[task.id]?.stage === "done" && task.status !== "done") {
+      throw new Error(`refused: task ${task.id} checkpoint says done but its plan record does not`)
     }
   }
   const runnable = plan.tasks.filter((task) => !task.gated)
@@ -1000,7 +1048,16 @@ async function runTaskWorkers(
   const workers = Array.from({ length: Math.max(1, config.concurrency) }, () =>
     runTaskWorker(deps, context),
   )
-  await Promise.all(workers)
+  const results = await Promise.allSettled(workers)
+  const failures = results.filter((result) => result.status === "rejected")
+  if (failures.length > 0) {
+    context.checkpoint.phase = "failed"
+    await saveCheckpoint(deps.root, context.checkpoint)
+    throw new AggregateError(
+      failures.map((failure) => failure.reason),
+      `factory workers failed: ${failures.map((failure) => errorMessage(failure.reason)).join("; ")}`,
+    )
+  }
 }
 
 async function runTaskWorker(
@@ -1113,11 +1170,18 @@ async function attemptTaskLanding(
   if (attempt > MERGE_CAP && (attempt - 1) % MERGE_CAP === 0) {
     log(`task ${task.id}: merge retry budget refilled (attempt ${attempt})`)
   }
-  const result = await serialized(() =>
-    mergeBranch(integrationWorktree, taskBranch, `chore: land task ${task.id}`),
-  )
-  if (result.code === 0 && result.conflicts.length === 0) {
-    return { kind: "landed", oid: await finishTaskLanding(deps, options) }
+  const oid = await serialized(async () => {
+    const result = await mergeBranch(integrationWorktree, taskBranch, `chore: land task ${task.id}`)
+    if (result.code === 0) {
+      return finishTaskLanding(deps, options)
+    }
+    if (result.conflicts.length === 0) {
+      throw new Error(`task landing failed: ${result.stderr || result.stdout}`)
+    }
+    await gitOk(integrationWorktree, ["merge", "--abort"])
+  })
+  if (oid) {
+    return { kind: "landed", oid }
   }
   const replay = await replayPlanBranch({
     deps,
@@ -1148,13 +1212,11 @@ async function finishTaskLanding(
   const taskBranch = checkpoint.tasks[task.id].branch
   const worktree = checkpoint.tasks[task.id].worktree
   const taskOid = await revParse(worktree, "HEAD")
-  await serialized(async () => {
-    await writeTaskStatus(integrationWorktree, plan, task, {
-      status: "done",
-      merged_as: `"${taskOid}"`,
-    })
-    return commitAll(integrationWorktree, `chore: record landing of ${task.id}`)
+  await writeTaskStatus(integrationWorktree, plan, task, {
+    status: "done",
+    merged_as: `"${taskOid}"`,
   })
+  await commitAll(integrationWorktree, `chore: record landing of ${task.id}`)
   await gitOk(root, ["worktree", "remove", "--force", worktree])
   await git(root, ["branch", "-D", taskBranch]).catch(noop)
   checkpoint.tasks[task.id].stage = "done"
@@ -1164,7 +1226,7 @@ async function finishTaskLanding(
   return taskOid
 }
 
-async function replayPlanBranch(options: {
+function replayPlanBranch(options: {
   deps: FactoryDeps
   task: Task
   planBranch: string
@@ -1172,7 +1234,6 @@ async function replayPlanBranch(options: {
   worktree: string
 }): Promise<Awaited<ReturnType<typeof mergeBranch>>> {
   const { deps, task, planBranch, integrationWorktree, worktree } = options
-  await gitOk(integrationWorktree, ["merge", "--abort"])
   deps.log(`task ${task.id}: plan-branch landing conflicted, replaying into the task worktree`)
   return mergeBranch(worktree, planBranch, `chore: merge plan head into ${task.id}`)
 }
@@ -1203,18 +1264,33 @@ async function resolveTaskConflict(
       permissions: developerRules(plan),
       model: config.models.developer,
     })
-    await promptAndExtract(api, sessionId, packet, {
-      retries: config.agentRetries,
-      backoffMs: config.agentRetryBackoffMs,
-    })
-    await api.remove({ sessionID: sessionId }).catch(noop)
+    try {
+      await promptAndExtract(api, sessionId, packet, {
+        retries: config.agentRetries,
+        backoffMs: config.agentRetryBackoffMs,
+      })
+    } finally {
+      await api.remove({ sessionID: sessionId }).catch(noop)
+    }
   } else {
     await ask(packet)
   }
-  if ((await unresolvedPaths(worktree)).length > 0) {
+  const unresolved = await Promise.all(
+    conflicts.map(async (path) => {
+      const text = await readFile(join(worktree, path), "utf8").catch(() => "")
+      return CONFLICT_MARKER_PATTERN.test(text)
+    }),
+  )
+  if (unresolved.some(Boolean)) {
+    await gitOk(worktree, ["merge", "--abort"])
     return
   }
-  await restorePlanRecord(worktree, plan.relPath)
+  await restorePlanRecord(worktree, plan.relPath, checkpoint.planBranch)
+  await writeTaskStatus(worktree, plan, task, { status: "in_review" })
+  await gitOk(worktree, ["add", "-A"])
+  if ((await unresolvedPaths(worktree)).length > 0) {
+    throw new Error("conflict resolution left unresolved index entries")
+  }
   await commitAll(worktree, `chore: resolve plan-branch conflicts for ${task.id}`)
 }
 
@@ -1413,11 +1489,14 @@ async function integrationFix(
       permissions: editPassRules(plan),
       model: archModel,
     })
-    await promptAndExtract(api, fixerSessionId, packet, {
-      retries: config.agentRetries,
-      backoffMs: config.agentRetryBackoffMs,
-    })
-    await api.remove({ sessionID: fixerSessionId }).catch(noop)
+    try {
+      await promptAndExtract(api, fixerSessionId, packet, {
+        retries: config.agentRetries,
+        backoffMs: config.agentRetryBackoffMs,
+      })
+    } finally {
+      await api.remove({ sessionID: fixerSessionId }).catch(noop)
+    }
   } else {
     await ask(packet)
   }
