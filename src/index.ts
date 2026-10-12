@@ -251,33 +251,21 @@ export default Plugin.define({
               settings = null
               settingsError = (error as Error).message
             }
-            const inventory = await ctx.model.list()
-            const available: string[] = []
-            for (const model of inventory.data) {
-              available.push(`${model.providerID}/${model.modelID}`)
-            }
-            available.sort()
-            const shown = available.slice(0, 40)
-            const roleHelp = ["developer", "reviewer", "architect"]
-              .map((role) => {
-                const current = settings && typeof settings === "object" ? (settings as { models?: Record<string, string> }).models?.[role] : undefined
-                return `- ${role}: current ${current ?? "unset (inherits the default model)"}`
-              })
-              .join("\n")
             await reply(
               sessionID,
               [
-                `Open the makina factory settings as an interactive form now, with the question tool.`,
+                `Show the makina factory settings for this repository and let me change them, with the question tool.`,
                 ``,
                 settingsError
                   ? `The current factory.toml is INVALID: ${settingsError} — offer to fix it with the makina_config tool (action set) and ask me what it should say.`
                   : `Current settings:\n${JSON.stringify(settings, null, 2)}`,
                 ``,
-                `Role models right now:\n${roleHelp}`,
+                `Run a cascading picker:`,
+                `1. ONE question call with: base branch (free-form), land strategy (squash or merge), concurrency (integer >= 1), and which role models to change — a multiple-choice question over developer, reviewer, and architect with a "none" option.`,
+                `2. For each chosen role, keep cascading with further question calls built from LIVE inventory data you fetch with the opencode models tool: provider (options = the available providers), then model (options = that provider's models — many carry variants; list them in the option descriptions), then variant (only when the chosen model lists variants — offer them plus "default" to omit the variant).`,
+                `3. Apply exactly my choices with the makina_config tool (action set, root: ${root}; an empty string for a role unsets it), then read the settings back (action get) and show me the result. Model ids apply as provider/model, with a chosen variant as provider/model#variant.`,
                 ``,
-                `Available models (${shown.length} of ${available.length} shown): ${shown.join(", ")}`,
-                ``,
-                `Ask one question per setting, in one question call: base branch (free-form string), land strategy (squash or merge), concurrency (integer >= 1), and for each of the three role models — offer the current value, "unset — inherit the default model", and allow a free-form provider/model id. After I answer, apply exactly my choices with the makina_config tool (action set, root: ${root}; an empty string for a role unsets it), then read the settings back (action get) and show me the result. If the question tool is unavailable, print the settings and ask in plain text.`,
+                `If the question tool is unavailable, print the settings and ask in plain text.`,
               ].join("\n"),
               mode,
             )
