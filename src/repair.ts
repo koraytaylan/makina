@@ -55,7 +55,7 @@ export interface PlanRepair {
 export interface RepairReport {
   /** Plans whose records matched the tasks; nothing was written for them. */
   healthy: string[]
-  /** Plans that were rewritten (empty under dryRun). */
+  /** Plans whose records imply a repair, with a human-readable account. */
   repaired: PlanRepair[]
   /** Contradictions the repair refuses to guess at, reported for a human. */
   flagged: string[]

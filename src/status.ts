@@ -50,14 +50,16 @@ export async function recordPlanRun(planDir: string, line: string): Promise<void
   await writeFile(path, text)
 }
 
-/** Set a `status:` field in a Markdown file's frontmatter, if it has one. */
+/** Set a `status:` field in a Markdown file's frontmatter, adding the block when absent. */
 export async function writeStatusMarker(path: string, status: string): Promise<void> {
   const text = await readFile(path, "utf8").catch(() => undefined)
   if (text === undefined) return
   try {
     await writeFile(path, withFrontmatter(text, { status }))
   } catch {
-    // No frontmatter block to update — the roll-up row still carries it.
+    // No frontmatter block to update — prepend one so the record is always
+    // writable and the two completion records can stay aligned.
+    await writeFile(path, `---\nstatus: ${status}\n---\n${text}`)
   }
 }
 

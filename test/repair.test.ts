@@ -158,6 +158,23 @@ describe("makina repair apply", () => {
     expect(mainLog.output).not.toContain("repair plan status records")
   })
 
+  test("a plan whose STATUS.md lacks frontmatter gains one so the records align", async () => {
+    const root = join(tmpdir(), `makina-repair-${Math.random().toString(36).slice(2)}`)
+    roots.push(root)
+    await plan(root, "0001-a", { statusMarker: "none" })
+    await board(root, ["| 0001 | A | 📋 Planned | 0/1 | pending | [status](0001-a/STATUS.md) |"])
+    await gitInit(root)
+
+    const scan = await scanPlanRepairs(root)
+    expect(scan.repaired.map((r) => r.slug)).toEqual(["0001-a"])
+    await applyPlanRepairs(root, scan, () => {}, "direct")
+
+    const statusText = await Bun.file(join(root, "docs", "plans", "0001-a", "STATUS.md")).text()
+    expect(statusText.startsWith("---\nstatus: completed\n---\n")).toBe(true)
+    expect(await readPlanStatusMarker(join(root, "docs", "plans", "0001-a"))).toBe("completed")
+    expect((await scanPlanRepairs(root)).repaired).toEqual([])
+  })
+
   test("refuses to write when the working tree is dirty", async () => {
     const root = join(tmpdir(), `makina-repair-${Math.random().toString(36).slice(2)}`)
     roots.push(root)
