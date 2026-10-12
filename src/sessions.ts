@@ -1,4 +1,5 @@
 /** Session helpers for the in-thread factory and commands. */
+import { modelReferencePattern } from "./patterns.ts"
 
 export interface SessionApi {
   create: (input?: Record<string, unknown>) => Promise<{ id: string }>
@@ -111,7 +112,12 @@ export function parseModelRef(model: string): {
   id: string
   variant?: string
 } {
-  const [providerId, rest] = model.split("/", 2)
+  if (!modelReferencePattern.test(model)) {
+    throw new Error("model must be a provider/model id (optional #variant)")
+  }
+  const slash = model.indexOf("/")
+  const providerId = model.slice(0, slash)
+  const rest = model.slice(slash + 1)
   const [id, variant] = rest.split("#", 2)
   return variant ? { providerID: providerId, id, variant } : { providerID: providerId, id }
 }

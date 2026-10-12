@@ -1,6 +1,6 @@
-const planDirectoryPattern = /^\d{4}-/u
+const planDirectoryPattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*$/u
 const decimalArgumentPattern = /^\d+$/u
-const modelReferencePattern = /^[a-z0-9._-]+\/[a-z0-9._-]+(?:#.+)?$/iu
+const modelReferencePattern = /^[a-z0-9._-]+\/[a-z0-9._-]+(?:\/[a-z0-9._-]+)*(?:#[a-z0-9._-]+)?$/iu
 const tomlTableHeaderPattern = /^\s*\[/u
 const frontmatterHeaderPattern = /^---\r?\n(?<frontmatter>[\s\S]*?)\r?\n---(?:\r?\n|$)/u
 const frontmatterDocumentPattern =
@@ -17,7 +17,7 @@ const repairStatusPattern = /^status:\s*(?<status>.+)$/mu
 const taskFilenamePattern = /^\d{4}-.*\.md$/u
 const taskStatusBulletPattern = /^- \*\*Status:\*\*\s*(?<status>.+)$/mu
 const timestampMillisecondsPattern = /\.\d+Z$/u
-const completeStatusPattern = /complete/iu
+const completeStatusPattern = /^(?:✅\s*)?(?:complete|completed|done)$/iu
 const failedStatusPattern = /fail/iu
 const trailingNewlinesPattern = /\n*$/u
 

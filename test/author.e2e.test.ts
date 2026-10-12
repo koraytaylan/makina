@@ -14,7 +14,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { approvePlan, existingPlans, nextPlanNumber, startPlanAuthor } from "../src/author.ts"
-import { draftsDir, listDrafts } from "../src/drafts.ts"
+import { draftsDir, ensureDraftsDir, listDrafts } from "../src/drafts.ts"
 import { noop } from "../src/noop.ts"
 import { validatePlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
@@ -185,6 +185,13 @@ describe("plan numbering", () => {
     expect(nextPlanNumber([])).toBe("0001")
     expect(nextPlanNumber(["0001-a", "0003-c"])).toBe("0004")
   })
+})
+
+test("draft staging inside a repository is refused without writing", async () => {
+  const root = await buildRepo("unsafe-staging")
+  process.env.MAKINA_DRAFTS_DIR = join(root, "drafts")
+  await expect(ensureDraftsDir(root)).rejects.toThrow("outside every repository")
+  expect((await sh(root, "git status --porcelain")).output.trim()).toBe("")
 })
 
 test(

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { validatePlan } from "../src/plan.ts"
@@ -205,4 +205,69 @@ test("a Done when naming two package proofs is two tasks", async () => {
   expect(issues.some((issue) => issue.includes("two independently runnable package proofs"))).toBe(
     true,
   )
+})
+
+test.each(["null", "[]", "a scalar"])("non-mapping YAML reports issues: %s", async (yaml) => {
+  const planDir = await planFixture([{ name: "0101-a.md", frontmatter: yaml, body: BODY }])
+  await writeFile(join(planDir, "PLAN.md"), `---\n${yaml}\n---\n# Plan\n`)
+  const { plan, issues } = await validatePlan(planDir)
+  expect(plan).toBeUndefined()
+  expect(issues.filter((issue) => issue.includes("mapping"))).toHaveLength(2)
+})
+
+test.each(["../outside.ts", "/outside.ts", "src/../../outside.ts"])(
+  "touches must remain repository-relative: %s",
+  async (path) => {
+    const planDir = await planFixture([
+      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER({}, [path]), body: BODY },
+    ])
+    expect((await validatePlan(planDir)).issues.join(" ")).toContain("repository-relative")
+  },
+)
+
+test.each(["../outside", "0001-x", "0002-a, 0002-a"])(
+  "unsafe, self, and duplicate plan dependencies are refused: %s",
+  async (dependencies) => {
+    const planDir = await planFixture([
+      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+    ])
+    await writeFile(join(planDir, "PLAN.md"), `---\ndepends_on: [${dependencies}]\n---\n`)
+    expect((await validatePlan(planDir)).plan).toBeUndefined()
+  },
+)
+
+test("an invariant mentioned only in the steps is not proven", async () => {
+  const planDir = await planFixture([
+    {
+      name: "0101-a.md",
+      frontmatter: BASE_FRONTMATTER(),
+      body: BODY.replace("1. step.", "1. Implement INV-1.").replace(" [INV-1]", ""),
+    },
+  ])
+  expect((await validatePlan(planDir)).issues.join(" ")).toContain("no task's Done when proves")
+})
+
+test("empty architecture declarations and unfinished gated dependencies are refused", async () => {
+  const planDir = await planFixture(
+    [
+      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER({ gated: "true" }), body: BODY },
+      {
+        name: "0102-b.md",
+        frontmatter: BASE_FRONTMATTER({ id: "b", depends_on: "[a]" }, ["src/b.rs"]),
+        body: BODY,
+      },
+    ],
+    { architecture: "" },
+  )
+  const { issues } = await validatePlan(planDir)
+  expect(issues.join(" ")).toContain("unfinished gated task")
+  expect(issues.join(" ")).toContain("missing the '## Invariants'")
+})
+
+test("symlinks anywhere in a draft are refused before publication", async () => {
+  const planDir = await planFixture([
+    { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+  ])
+  await symlink(join(planDir, "PLAN.md"), join(planDir, "extra.md"))
+  expect((await validatePlan(planDir)).issues.join(" ")).toContain("symlink")
 })

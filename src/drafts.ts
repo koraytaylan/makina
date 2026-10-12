@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto"
-import { mkdir, readdir } from "node:fs/promises"
+import { mkdir, readdir, realpath } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import process from "node:process"
+import { isGitRepo } from "./git.ts"
 import { decimalArgumentPattern, planDirectoryPattern } from "./patterns.ts"
 
 const REPOSITORY_HASH_LENGTH = 8
@@ -40,15 +41,29 @@ export function draftsDir(root: string): string {
 
 export async function ensureDraftsDir(root: string): Promise<string> {
   const dir = draftsDir(root)
+  const ancestor = await existingAncestor(dir)
+  if (await isGitRepo(ancestor)) {
+    throw new Error(`refused: draft staging must be outside every repository: ${dir}`)
+  }
   await mkdir(dir, { recursive: true })
   return dir
+}
+
+function existingAncestor(path: string): Promise<string> {
+  return realpath(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT" || dirname(path) === path) {
+      throw error
+    }
+    return existingAncestor(dirname(path))
+  })
 }
 
 /** Staged draft names (NNNN-slug) for a repository, sorted. */
 export async function listDrafts(root: string): Promise<string[]> {
   try {
-    return (await readdir(draftsDir(root)))
-      .filter((entry) => planDirectoryPattern.test(entry))
+    return (await readdir(draftsDir(root), { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && planDirectoryPattern.test(entry.name))
+      .map((entry) => entry.name)
       .sort()
   } catch {
     return []
@@ -96,7 +111,7 @@ export async function collectDraftFiles(draftDir: string): Promise<string[]> {
         const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`
         if (entry.isDirectory()) {
           await walk(join(dir, entry.name), rel)
-        } else {
+        } else if (entry.isFile()) {
           found.push(rel)
         }
       }),

@@ -1,6 +1,6 @@
-import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
-import { draftsDir, ensureDraftsDir, listDrafts, matchDraftName } from "./drafts.ts"
+import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { dirname, join, relative } from "node:path"
+import { ensureDraftsDir, listDrafts, matchDraftName } from "./drafts.ts"
 import { gitOk, isGitRepo, revParse } from "./git.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { validatePlan } from "./plan.ts"
@@ -120,7 +120,7 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
       `refused: ${root} is not a git repository — /makina-plan-approve publishes drafts into docs/plans/ and commits them; run it inside a git repository`,
     )
   }
-  const staging = draftsDir(root)
+  const staging = await ensureDraftsDir(root)
   const drafts = await listDrafts(root)
   const selection = selectDraft(drafts, arg, staging)
   if (typeof selection !== "string") {
@@ -137,8 +137,7 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   const publishAs = await publicationName(root, name, log)
   const rel = join("docs", "plans", publishAs)
   const dest = join(root, rel)
-  await mkdir(dirname(dest), { recursive: true })
-  await cp(draftPath, dest, { recursive: true })
+  await copyDraft(root, draftPath, dest)
   if (publishAs !== name) {
     await rewritePlanName(dest, name, publishAs)
   }
@@ -158,6 +157,26 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
     "",
     "Approval only publishes and commits the plan; implementation was not started.",
   ].join("\n")
+}
+
+async function copyDraft(root: string, draftPath: string, dest: string): Promise<void> {
+  await mkdir(dirname(dest), { recursive: true })
+  const parent = await realpath(dirname(dest))
+  const parentRel = relative(await realpath(root), parent)
+  if (parentRel === ".." || parentRel.startsWith("../")) {
+    throw new Error("refused: docs/plans resolves outside the repository")
+  }
+  // Exclusive creation prevents a concurrent approval from overwriting this plan.
+  await mkdir(dest)
+  await Promise.all(
+    (await readdir(draftPath)).map((entry) =>
+      cp(join(draftPath, entry), join(dest, entry), {
+        recursive: true,
+        force: false,
+        errorOnExist: true,
+      }),
+    ),
+  )
 }
 
 function selectDraft(drafts: string[], arg: string, staging: string): string | { message: string } {

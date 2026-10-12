@@ -144,3 +144,12 @@ test("[models] fails closed on bad values, ignores unknown roles", () => {
     spawn: false,
   })
 })
+
+test("namespaced model ids are accepted without truncation", () => {
+  expect(
+    parseFactoryConfig(`[models]
+spawn = true
+reviewer = "openrouter/meta-llama/llama-4"
+`).models.reviewer,
+  ).toBe("openrouter/meta-llama/llama-4")
+})

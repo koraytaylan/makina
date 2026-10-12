@@ -215,7 +215,31 @@ test("refuses to write when the working tree is dirty", async () => {
 
   const report = await applyPlanRepairs(root, scan, noop, "direct")
   expect(report.commit).toBeUndefined()
+  expect(report.repaired).toEqual([])
   expect(report.flagged.join(" ")).toContain("working tree is not clean")
   const head = await sh(root, "git log --format='%s' -1")
   expect(head.output).toContain("chore: seed")
+})
+
+test("malformed task packets cannot disappear from a repair assessment", async () => {
+  const root = join(tmpdir(), `makina-repair-${crypto.randomUUID()}`)
+  roots.push(root)
+  await plan(root, "0001-a")
+  await writeFile(join(root, "docs/plans/0001-a/tasks/0102-b.md"), "broken packet\n")
+  const scan = await scanPlanRepairs(root)
+  expect(scan.repaired).toEqual([])
+})
+
+test("stale scans cannot mark newly unfinished tasks completed", async () => {
+  const root = join(tmpdir(), `makina-repair-${crypto.randomUUID()}`)
+  roots.push(root)
+  await plan(root, "0001-a")
+  await gitInit(root)
+  const scan = await scanPlanRepairs(root)
+  await writeFile(join(root, "docs/plans/0001-a/tasks/0101-a.md"), TASK_TODO)
+  await sh(root, "git add -A && git commit -qm 'chore: reopen task'")
+  const report = await applyPlanRepairs(root, scan, noop, "direct")
+  expect(report.repaired).toEqual([])
+  expect(report.commit).toBeUndefined()
+  expect(report.flagged.join(" ")).toContain("changed since the scan")
 })

@@ -1,10 +1,11 @@
-import { readdir, readFile } from "node:fs/promises"
-import { join } from "node:path"
+import { lstat, readdir, readFile } from "node:fs/promises"
+import { basename, isAbsolute, join } from "node:path"
 import { parse as parseYaml } from "yaml"
 import {
   frontmatterDocumentPattern,
   frontmatterHeaderPattern,
   markdownExtensionPattern,
+  planDirectoryPattern,
   workstreamNumberPattern,
 } from "./patterns.ts"
 import type { Plan, PlanStatus, Task, TaskKind, TaskStatus } from "./types.ts"
@@ -70,7 +71,7 @@ export async function parsePlanDocument(path: string): Promise<PlanDocument> {
   }
   let meta: Record<string, unknown>
   try {
-    meta = parseYaml(match[1]) as Record<string, unknown>
+    meta = parseMetadata(match[1])
   } catch (error) {
     return {
       status: "todo",
@@ -84,8 +85,14 @@ export async function parsePlanDocument(path: string): Promise<PlanDocument> {
     issues.push(`PLAN.md: status must be one of ${PLAN_STATUSES.join(", ")}`)
   }
   const dependsOn = meta.depends_on ?? []
-  if (!Array.isArray(dependsOn) || dependsOn.some((dep) => typeof dep !== "string")) {
+  if (
+    !Array.isArray(dependsOn) ||
+    dependsOn.some((dep) => typeof dep !== "string" || !planDirectoryPattern.test(dep))
+  ) {
     issues.push("PLAN.md: depends_on must be a list of plan slugs")
+  }
+  if (Array.isArray(dependsOn) && new Set(dependsOn).size !== dependsOn.length) {
+    issues.push("PLAN.md: depends_on contains duplicate plan slugs")
   }
   return {
     status: status ?? "todo",
@@ -108,6 +115,10 @@ export interface PlanValidation {
  */
 export async function validatePlan(planDir: string): Promise<PlanValidation> {
   const issues: string[] = []
+  const unsafe = await unsafeLayoutIssues(planDir)
+  if (unsafe.length > 0) {
+    return { issues: unsafe }
+  }
   const entries = await readdir(planDir).catch(() => undefined)
   if (!entries) {
     return { issues: [`plan directory not found: ${planDir}`] }
@@ -126,6 +137,9 @@ export async function validatePlan(planDir: string): Promise<PlanValidation> {
         issues: [] as string[],
       }
   issues.push(...planDoc.issues)
+  if (planDoc.dependsOn.includes(basename(planDir))) {
+    issues.push("PLAN.md: a plan cannot depend on itself")
+  }
   const architecture = entries.includes("ARCHITECTURE.md")
     ? await readFile(join(planDir, "ARCHITECTURE.md"), "utf8").catch(() => "")
     : ""
@@ -156,6 +170,30 @@ export async function validatePlan(planDir: string): Promise<PlanValidation> {
     },
     issues: [],
   }
+}
+
+function parseMetadata(text: string): Record<string, unknown> {
+  const value: unknown = parseYaml(text)
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new PlanError("frontmatter must be a mapping")
+  }
+  return value as Record<string, unknown>
+}
+
+/** Plans are copied and later restored by the host; links and special files cannot be trusted. */
+async function unsafeLayoutIssues(path: string): Promise<string[]> {
+  const info = await lstat(path).catch(() => undefined)
+  if (!info) {
+    return [`plan path is unavailable: ${path}`]
+  }
+  if (info.isSymbolicLink() || !(info.isDirectory() || info.isFile())) {
+    return [`plan contains a symlink or special file: ${path}`]
+  }
+  if (!info.isDirectory()) {
+    return []
+  }
+  const children = await readdir(path)
+  return (await Promise.all(children.map((child) => unsafeLayoutIssues(join(path, child))))).flat()
 }
 
 function requiredDocumentIssues(entries: string[]): string[] {
@@ -200,6 +238,12 @@ function validateTaskGraph(tasks: Task[]): string[] {
     for (const dependency of task.dependsOn) {
       if (!byId.has(dependency)) {
         issues.push(`task '${task.id}' depends on unknown task '${dependency}'`)
+      } else if (
+        !task.gated &&
+        byId.get(dependency)?.gated &&
+        byId.get(dependency)?.status !== "done"
+      ) {
+        issues.push(`task '${task.id}' depends on unfinished gated task '${dependency}'`)
       }
     }
   }
@@ -252,17 +296,15 @@ function invariantIds(architecture: string): Set<string> {
 
 function architectureIssues(architecture: string): string[] {
   const requiredSections = ["## Invariants", "## State", "## Untrusted inputs"]
-  return architecture
-    ? requiredSections
-        .filter((section) => !architecture.includes(section))
-        .map((section) => `ARCHITECTURE.md is missing the '${section}' declaration`)
-    : []
+  return requiredSections
+    .filter((section) => !architecture.includes(section))
+    .map((section) => `ARCHITECTURE.md is missing the '${section}' declaration`)
 }
 
 function validateInvariantClosure(tasks: Task[], declared: Set<string>): string[] {
   const issues: string[] = []
   for (const id of declared) {
-    if (!tasks.some((task) => task.body.includes(id) || task.doneWhen.includes(id))) {
+    if (!tasks.some((task) => new Set(task.doneWhen.match(/INV-\d+/gu)).has(id))) {
       issues.push(`invariant '${id}' is declared but no task's Done when proves it`)
     }
   }
@@ -356,7 +398,7 @@ async function parseTask(path: string, name: string): Promise<TaskResult> {
   }
   let meta: Record<string, unknown>
   try {
-    meta = parseYaml(match[1]) as Record<string, unknown>
+    meta = parseMetadata(match[1])
   } catch (error) {
     return {
       issues: [where(`frontmatter is not valid YAML: ${(error as Error).message}`)],
@@ -464,13 +506,23 @@ function metadataStateIssues(options: {
   if (typeof meta.gated !== "boolean") {
     issues.push(where("gated must be a boolean"))
   }
-  if (!Array.isArray(touches) || touches.some((touch) => typeof touch !== "string")) {
+  if (!Array.isArray(touches) || touches.some((touch) => !isRepositoryPath(touch))) {
     issues.push(where("touches must be a list of repository-relative paths"))
   }
   if (status === "done" && mergedAs.trim() === "") {
     issues.push(where("status 'done' requires merged_as to record the landing commit"))
   }
   return issues
+}
+
+function isRepositoryPath(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    value.trim() !== "" &&
+    !isAbsolute(value) &&
+    !value.includes("\\") &&
+    !value.split("/").includes("..")
+  )
 }
 
 function validateTaskBody(

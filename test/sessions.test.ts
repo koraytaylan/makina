@@ -193,6 +193,13 @@ test("stamps the delivery on every prompt when one is given", async () => {
 })
 
 describe("model id parsing", () => {
+  test("keeps the full namespaced model id", () => {
+    expect(parseModelRef("openrouter/meta-llama/llama-4#high")).toEqual({
+      providerID: "openrouter",
+      id: "meta-llama/llama-4",
+      variant: "high",
+    })
+  })
   test("parses provider/model", () => {
     expect(parseModelRef("anthropic/claude-haiku-5.5")).toEqual({
       providerID: "anthropic",

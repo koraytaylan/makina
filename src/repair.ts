@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { parse as parseYaml } from "yaml"
 import { branchExists, gitOk, statusClean } from "./git.ts"
 import {
   frontmatterHeaderPattern,
@@ -72,26 +73,24 @@ export interface RepairReport {
 }
 
 /** Read one task packet's host-owned frontmatter fields. */
-async function readTaskKind(path: string): Promise<PlanTaskStatus | undefined> {
+async function readTaskKind(path: string): Promise<PlanTaskStatus> {
   const text = await readFile(path, "utf8").catch(() => "")
   const match = frontmatterHeaderPattern.exec(text)
-  if (!match) {
-    return undefined
-  }
-  const field = (name: string): string | undefined => {
-    const found = new RegExp(`^${name}:\\s*(.+)$`, "mu").exec(match[1])
-    return found?.[1]?.trim().replace(/^["']|["']$/gu, "")
-  }
-  const id = field("id")
-  if (!id) {
-    return undefined
+  let meta: Record<string, unknown> = {}
+  try {
+    const parsed: unknown = match ? parseYaml(match[1]) : undefined
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      meta = parsed as Record<string, unknown>
+    }
+  } catch {
+    // Malformed packets still count as unfinished; never omit them from completion.
   }
   return {
-    id,
-    status: normalizeTaskStatus(field("status")) ?? "unknown",
-    kind: field("kind") === "chore" ? "chore" : "task",
-    gated: field("gated") === "true",
-    merged_as: field("merged_as") ?? "",
+    id: typeof meta.id === "string" ? meta.id : path,
+    status: normalizeTaskStatus(meta.status) ?? "unknown",
+    kind: meta.kind === "chore" ? "chore" : "task",
+    gated: meta.gated === true,
+    merged_as: typeof meta.merged_as === "string" ? meta.merged_as : "",
   }
 }
 
@@ -118,9 +117,7 @@ export async function assessPlan(root: string, slug: string): Promise<PlanAssess
         .filter((name) => taskFilenamePattern.test(name))
         .sort()
     : []
-  const tasks = (
-    await Promise.all(taskFiles.map((name) => readTaskKind(join(dir, "tasks", name))))
-  ).filter((task): task is PlanTaskStatus => task !== undefined)
+  const tasks = await Promise.all(taskFiles.map((name) => readTaskKind(join(dir, "tasks", name))))
 
   const runnable = tasks.filter((task) => !task.gated)
   const done = runnable.filter(
@@ -275,17 +272,25 @@ export async function applyPlanRepairs(
     return report
   }
   if (!(await statusClean(root))) {
+    report.repaired = []
     report.flagged.push("working tree is not clean — commit or stash before /makina-repair writes")
     return report
   }
 
-  const present = await writeRepairs(root, report.repaired)
+  const current = await scanPlanRepairs(root)
+  const eligible = new Set(current.repaired.map((repair) => repair.slug))
+  if (report.repaired.some((repair) => !eligible.has(repair.slug))) {
+    report.repaired = []
+    report.flagged.push("plan records changed since the scan — refusing stale repairs")
+    return report
+  }
 
   if (mode === "branch") {
     const branch = await freshRepairBranch(root)
     await gitOk(root, ["checkout", "-b", branch])
     report.branch = branch
   }
+  const present = await writeRepairs(root, report.repaired)
   await gitOk(root, ["add", "--", ...present])
   await gitOk(root, [
     "commit",

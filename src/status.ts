@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parse as parseYaml } from "yaml"
 import {
@@ -86,7 +86,7 @@ export async function readPlanStatusMarker(planDir: string): Promise<PlanStatus 
   }
   const meta = frontmatter(text)
   const fromYaml = normalizePlanStatus(meta?.status)
-  if (fromYaml) {
+  if (meta !== undefined) {
     return fromYaml
   }
   const bullet = taskStatusBulletPattern.exec(text)
@@ -122,9 +122,8 @@ export async function readRollupStatus(
 
 /**
  * Update the plan's row in the `docs/plans/STATUS.md` roll-up board, appending
- * one when the board exists but has no row yet. Returns false when there is no
- * board at all (best effort — the plan's own STATUS.md is the authoritative
- * record).
+ * one when it is missing, creating the board when necessary so both completion
+ * records are always present.
  */
 export async function recordRollupRow(
   root: string,
@@ -135,10 +134,11 @@ export async function recordRollupRow(
   const path = join(root, "docs", "plans", "STATUS.md")
   const number = slug.split("-")[0]
   // Read once per invocation: appending must see the row a prior plan added.
-  const text = await readFile(path, "utf8").catch(() => undefined)
-  if (text === undefined) {
-    return false
-  }
+  await mkdir(join(root, "docs", "plans"), { recursive: true })
+  const text = await readFile(path, "utf8").catch(
+    () =>
+      "# Plans\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n",
+  )
   const lines = text.split("\n")
   let rowUpdated = false
   for (let i = 0; i < lines.length; i++) {
@@ -185,12 +185,12 @@ export async function assessPlanCompletion(
 ): Promise<PlanStatusAssessment> {
   const dir = join(root, "docs", "plans", slug)
   const [own, rollup] = await Promise.all([readPlanStatusMarker(dir), readRollupStatus(root, slug)])
-  if (own === undefined && rollup === undefined) {
+  if (own === undefined || rollup === undefined) {
     return {
       own,
       rollup,
       completed: false,
-      detail: `no completion record in ${slug}/STATUS.md or docs/plans/STATUS.md`,
+      detail: `missing completion record in ${own === undefined ? `${slug}/STATUS.md` : "docs/plans/STATUS.md"}`,
     }
   }
   if (own !== undefined && rollup !== undefined && own !== rollup) {
@@ -201,7 +201,7 @@ export async function assessPlanCompletion(
       detail: `${slug} is unaligned: STATUS.md says '${own}' but the roll-up row says '${rollup}'`,
     }
   }
-  const agreed = own ?? rollup!
+  const agreed = own
   return {
     own,
     rollup,

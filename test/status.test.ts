@@ -58,9 +58,10 @@ describe("roll-up board row update", () => {
     expect(text).not.toContain("📋 Planned")
   })
 
-  test("returns false when the board is absent, appends a row when it is present", async () => {
+  test("creates a missing board and appends a missing row", async () => {
     const root = await scratch()
-    expect(await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")).toBe(false)
+    expect(await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")).toBe(true)
+    expect(await readFile(join(root, "docs/plans/STATUS.md"), "utf8")).toContain("| 0001 |")
     const plansDir = join(root, "docs", "plans")
     await mkdir(plansDir, { recursive: true })
     await writeFile(
@@ -129,6 +130,23 @@ test("planStatusError refuses on a missing dependency and on an incomplete one",
 
   // Positive control: every dependency completed in both records.
   expect(await planStatusError(root, "0002-b", ["0001-a"])).toBeUndefined()
+})
+
+test("neither a single completed record nor an 'incomplete' row releases a dependency", async () => {
+  const root = await scratch()
+  await publishPlan(root, "0001-a", "---\nstatus: completed\n---\n")
+  expect((await assessPlanCompletion(root, "0001-a")).completed).toBe(false)
+  await board(root, "| 0001 | A | incomplete | 0/1 | pending | status |")
+  expect((await assessPlanCompletion(root, "0001-a")).completed).toBe(false)
+  await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | status |")
+  await rm(join(root, "docs/plans/0001-a/STATUS.md"))
+  expect((await assessPlanCompletion(root, "0001-a")).completed).toBe(false)
+})
+
+test("invalid status frontmatter cannot fall back to a completed bullet", async () => {
+  const root = await scratch()
+  await publishPlan(root, "0001-a", "---\nstatus: nonsense\n---\n- **Status:** Complete.\n")
+  expect(await readPlanStatusMarker(join(root, "docs/plans/0001-a"))).toBeUndefined()
 })
 
 describe("gitignore coverage", () => {
