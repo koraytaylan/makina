@@ -16,7 +16,41 @@ export interface SessionApi {
   switchAgent?(input: Record<string, unknown>): Promise<void>
 }
 
+export interface SessionTextEventSource {
+  subscribe(options?: { signal?: AbortSignal }): AsyncIterable<unknown>
+}
+
 export class TransientError extends Error {}
+
+/** Relay completed, user-visible worker text without exposing reasoning deltas. */
+export function relaySessionText(
+  events: SessionTextEventSource,
+  sessionID: string,
+  onText: (text: string) => void,
+): () => void {
+  const controller = new AbortController()
+  const seen = new Set<string>()
+  void (async () => {
+    try {
+      for await (const event of events.subscribe({ signal: controller.signal })) {
+        if (controller.signal.aborted) break
+        if (typeof event !== "object" || event === null) continue
+        const value = event as { type?: unknown; data?: unknown }
+        if (value.type !== "session.text.ended" || typeof value.data !== "object" || value.data === null) continue
+        const data = value.data as { sessionID?: unknown; assistantMessageID?: unknown; text?: unknown }
+        if (data.sessionID !== sessionID) continue
+        const messageID = typeof data.assistantMessageID === "string" ? data.assistantMessageID : undefined
+        if (messageID && seen.has(messageID)) continue
+        if (messageID) seen.add(messageID)
+        const text = typeof data.text === "string" ? data.text.trim() : ""
+        if (text) onText(text)
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) console.error("[makina] worker progress stream failed", error)
+    }
+  })()
+  return () => controller.abort()
+}
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 

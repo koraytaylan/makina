@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { parseModelRef } from "../src/sessions.ts"
+import { parseModelRef, relaySessionText } from "../src/sessions.ts"
 
 describe("model id parsing", () => {
   test("parses provider/model", () => {
@@ -15,5 +15,25 @@ describe("model id parsing", () => {
       id: "claude-haiku-5.5",
       variant: "high",
     })
+  })
+})
+
+describe("worker progress relay", () => {
+  test("relays completed text only for the watched session and only once", async () => {
+    const received: string[] = []
+    const source = {
+      subscribe: async function* () {
+        yield { type: "session.text.ended", data: { sessionID: "other", assistantMessageID: "m0", text: "ignore" } }
+        yield { type: "session.reasoning.ended", data: { sessionID: "worker", assistantMessageID: "m1", text: "private" } }
+        yield { type: "session.text.ended", data: { sessionID: "worker", assistantMessageID: "m1", text: "visible update" } }
+        yield { type: "session.text.ended", data: { sessionID: "worker", assistantMessageID: "m1", text: "duplicate" } }
+      },
+    }
+
+    const stop = relaySessionText(source, "worker", (text) => received.push(text))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    stop()
+
+    expect(received).toEqual(["visible update"])
   })
 })

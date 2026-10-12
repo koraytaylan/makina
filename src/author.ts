@@ -16,6 +16,8 @@ export interface AuthorDeps {
   model?: string
   /** User-visible progress: a synthetic note in the invoking chat plus the server log. */
   note: (message: string) => void
+  /** Subscribe to visible worker output and return a function that stops the subscription. */
+  watchSession?: (sessionID: string) => () => void
 }
 
 /** Existing plan directory names under docs/plans/. */
@@ -63,17 +65,21 @@ export async function runPlanAuthor(deps: AuthorDeps): Promise<string> {
     permissions: authorRules(staging),
     model: deps.model,
   })
+  const stopWatching = deps.watchSession?.(sessionID)
   note(
-    `plan ${number}: authoring session ${sessionID} spawned — "${objective}" (four passes, an independent critic each; the draft is staged in ${staging}, outside the repository — nothing is written or committed in the repository until /makina-plan-approve) — the report arrives here when the draft is complete`,
+    `plan ${number}: authoring session ${sessionID} started for "${objective}"; live worker updates will appear in this chat, and the draft is staged in ${staging} outside the repository — nothing is written or committed in the repository until /makina-plan-approve`,
   )
 
-  const report = await promptAndExtract(
-    api,
-    sessionID,
-    authorPacket({ root, objective, existingPlans: published, stagedDrafts: staged, nextNumber: number, draftsDir: staging }),
-    { retries: 3, backoffMs: 500 },
-  )
-  return report
+  try {
+    return await promptAndExtract(
+      api,
+      sessionID,
+      authorPacket({ root, objective, existingPlans: published, stagedDrafts: staged, nextNumber: number, draftsDir: staging }),
+      { retries: 3, backoffMs: 500 },
+    )
+  } finally {
+    stopWatching?.()
+  }
 }
 
 export interface ApproveDeps {

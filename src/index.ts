@@ -8,7 +8,7 @@ import { loadPlan, validatePlan } from "./plan.ts"
 import { runFactory } from "./factory.ts"
 import { approvePlan, runPlanAuthor } from "./author.ts"
 import { LockHeldError } from "./checkpoint.ts"
-import type { SessionApi } from "./sessions.ts"
+import { relaySessionText, type SessionApi } from "./sessions.ts"
 
 /** Resolve a plan argument (`docs/plans/0001-slug`, `0001-slug`, or `3`) to a plan directory. */
 export async function resolvePlanDir(root: string, arg: string): Promise<string> {
@@ -236,7 +236,20 @@ export default Plugin.define({
             const root = await sessionDirectory(sessionID)
             const configText = await readFile(join(root, ".makina", "factory.toml"), "utf8").catch(() => "")
             const config = parseFactoryConfig(configText)
-            const report = await runPlanAuthor({ api, permission, root, invokingSessionID: sessionID, objective, model: config.models.author, note: (text) => noteTo(sessionID, text) })
+            const report = await runPlanAuthor({
+              api,
+              permission,
+              root,
+              invokingSessionID: sessionID,
+              objective,
+              model: config.models.author,
+              note: (text) => noteTo(sessionID, text),
+              watchSession: (workerID) =>
+                relaySessionText(ctx.event, workerID, (text) => {
+                  const excerpt = text.replace(/\s+/g, " ").slice(0, 420)
+                  noteTo(sessionID, `Authoring session ${workerID} progress: ${excerpt}${text.length > excerpt.length ? "…" : ""}`)
+                }),
+            })
             log(`plan authoring finished: ${report.split("\n")[0]}`)
             await reply(sessionID, `Makina plan authoring report:\n\n${report}`, mode)
           } catch (error) {
