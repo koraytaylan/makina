@@ -130,9 +130,8 @@ async function readPlan(
   let checkpointError: string | undefined
   const checkpoint = staged
     ? undefined
-    : await loadCheckpoint(root, slug).catch((error: unknown) => {
+    : await loadCheckpoint(root, slug).catch((error: unknown): undefined => {
         checkpointError = String(error)
-        return undefined
       })
   const [tasks, files] = await Promise.all([readPlanTasks(dir, checkpoint), readPlanFiles(dir)])
   const live = !staged && (await lockIsLive(root, slug, checkpoint, sessionIsRunning))

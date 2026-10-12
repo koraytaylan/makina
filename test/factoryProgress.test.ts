@@ -62,6 +62,14 @@ async function writeProgressFixture(root: string, slug: string): Promise<string>
 }
 
 describe("factory task progress", () => {
+  registerCountingTests()
+  registerSessionProgressTest()
+  registerInactiveProgressTests()
+  registerLockProgressTests()
+  registerNewestCheckpointTest()
+})
+
+function registerCountingTests(): void {
   test("counts runnable tasks completed in the checkpoint and plan", () => {
     const progress = taskProgress(
       [
@@ -80,7 +88,9 @@ describe("factory task progress", () => {
     expect(renderTaskProgress({ completed: 3, total: 8 })).toBe("███░░░░░░░ 3/8 tasks")
     expect(renderTaskProgress({ completed: 20, total: 8 })).toBe("██████████ 8/8 tasks")
   })
+}
 
+function registerSessionProgressTest(): void {
   test("loads active run progress for its invoking session", async () => {
     const root = await mkdtemp(join(tmpdir(), "makina-progress-"))
     try {
@@ -126,7 +136,9 @@ describe("factory task progress", () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+}
 
+function registerInactiveProgressTests(): void {
   test.each(["running", "integrating", "stopping"] as const)(
     "does not report stale %s checkpoint as active without a lock",
     async (phase) => {
@@ -159,7 +171,9 @@ describe("factory task progress", () => {
       }
     },
   )
+}
 
+function registerLockProgressTests(): void {
   test("shows cooperative stopping and integration phases only with a live lock", async () => {
     const root = await mkdtemp(join(tmpdir(), "makina-progress-stop-"))
     try {
@@ -195,15 +209,19 @@ describe("factory task progress", () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+}
 
+function registerNewestCheckpointTest(): void {
   test("selects newest matching run deterministically and isolates malformed checkpoints", async () => {
     const root = await mkdtemp(join(tmpdir(), "makina-progress-newest-"))
     try {
       const slugs = ["0001-old", "0002-new", "0003-tie", "0004-other", "0005-invalid"]
-      for (const slug of slugs) {
-        await writeProgressFixture(root, slug)
-        await writeCheckpoint(root, slug, { phase: "stopped" })
-      }
+      await Promise.all(
+        slugs.map(async (slug) => {
+          await writeProgressFixture(root, slug)
+          await writeCheckpoint(root, slug, { phase: "stopped" })
+        }),
+      )
       await writeCheckpoint(root, "0001-old", { updatedAt: NEWER_RUN_TIME })
       await writeCheckpoint(root, "0002-new", { startedAt: NEWER_RUN_TIME, phase: "landed" })
       await writeCheckpoint(root, "0003-tie", { startedAt: NEWER_RUN_TIME, phase: "failed" })
@@ -223,4 +241,4 @@ describe("factory task progress", () => {
       await rm(root, { recursive: true, force: true })
     }
   })
-})
+}

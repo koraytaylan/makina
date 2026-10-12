@@ -24,14 +24,16 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
     setProgress(undefined)
     if (!sessionId) return
 
+    const publish = (next: FactoryProgressInfo | undefined): void => {
+      if (!disposed && current === generation) setProgress(next)
+    }
     const refresh = async (): Promise<void> => {
       if (loading || disposed) return
       loading = true
       try {
-        const next = await loadFactoryProgress(root, sessionId)
-        if (!disposed && current === generation) setProgress(next)
+        publish(await loadFactoryProgress(root, sessionId))
       } catch {
-        if (!disposed && current === generation) setProgress(undefined)
+        publish(undefined)
       } finally {
         loading = false
       }

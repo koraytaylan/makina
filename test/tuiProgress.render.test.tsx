@@ -3,9 +3,10 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal, Show } from "solid-js"
-import * as progressModule from "../src/factoryProgress.ts"
 import type { FactoryProgress as FactoryProgressInfo } from "../src/factoryProgress.ts"
 import { FactoryProgress, TaskProgressBar } from "../src/factoryProgressView.tsx"
+
+const progressModule = await import("../src/factoryProgress.ts")
 
 let setup: TestRendererSetup | undefined
 
@@ -33,12 +34,18 @@ function deferredProgress() {
 }
 
 function footerHarness(sessionRoot = () => "session-root") {
-  let tick = () => undefined
+  let tick: () => void = () => undefined
   const originalSetInterval = globalThis.setInterval
-  spyOn(globalThis, "setInterval").mockImplementation((handler, interval) => {
-    tick = handler as () => undefined
-    return originalSetInterval(() => undefined, interval)
+  const capturedSetInterval = new Proxy(originalSetInterval, {
+    apply(target, receiver: unknown, args: unknown[]) {
+      const [handler, interval, ...parameters] = args
+      tick = () => {
+        if (typeof handler === "function") Reflect.apply(handler, receiver, parameters)
+      }
+      return Reflect.apply(target, receiver, [() => undefined, interval])
+    },
   })
+  spyOn(globalThis, "setInterval").mockImplementation(capturedSetInterval)
   const cleared = spyOn(globalThis, "clearInterval")
   const load = spyOn(progressModule, "loadFactoryProgress").mockResolvedValue(INITIAL_PROGRESS)
   const context = {
