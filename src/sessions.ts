@@ -1,8 +1,4 @@
-/** Child-session helpers for the factory: spawn, prompt, wait, extract. */
-
-export interface WorkerSession {
-  sessionID: string
-}
+/** Child-session helpers for the factory: spawn, prompt, wait, extract, notify. */
 
 export interface SessionApi {
   create(input?: Record<string, unknown>): Promise<{ id: string }>
@@ -16,57 +12,56 @@ export interface SessionApi {
   switchAgent?(input: Record<string, unknown>): Promise<void>
 }
 
-/** Add a visible status message without starting another model turn when supported. */
-export async function sendSessionNotice(
-  api: Pick<SessionApi, "prompt" | "synthetic">,
-  sessionID: string,
-  text: string,
-  delivery: "steer" | "queue" = "steer",
-): Promise<void> {
-  if (api.synthetic) {
-    await api.synthetic({ sessionID, text })
-    return
-  }
-  await api.prompt({ sessionID, text: `Makina status notice — no follow-up action is requested.\n\n${text}`, delivery })
+/**
+ * The chat-side contract of every makina command: at most two messages ever
+ * reach the invoking session — a framed status note when the work starts and
+ * a framed report when it ends. Everything in between lives in the server log
+ * and the checkpoint files the TUI dashboard reads.
+ *
+ * The framing is load-bearing. Hosts drain synthetic inbox items into model
+ * turns, so an injected note reads like a task assignment and the invoking
+ * agent starts doing the child sessions' work itself — researching the
+ * objective, drafting the plan, even editing a repository the child sessions
+ * alone are allowed to touch. The frame forbids that, keeping the woken turn
+ * a cheap relay.
+ */
+
+/** Frame stamped on one-way status notes. */
+export const NOTE_FRAME =
+  "[makina status notice — no action is requested. The makina child sessions do all the work; do not research, draft, implement, or write anything in response. The user already sees this notice; reply with nothing or at most one line.]"
+
+/** Frame stamped on final reports the invoking agent relays to the user. */
+export const REPORT_FRAME =
+  "[makina final report — relay the report below to the user. Nothing further is requested: do not research, implement, or write anything in response.]"
+
+export interface Notifier {
+  /**
+   * One-way status line into the invoking chat: framed synthetic message,
+   * logged, fire-and-forget. Hosts without a synthetic API get the log line
+   * only — a note is never worth waking a model turn through a prompt.
+   */
+  note(text: string): void
+  /** Deliver a final report through the invoking agent, framed relay-only. */
+  report(text: string, delivery?: "steer" | "queue"): Promise<void>
 }
 
-export interface SessionTextEventSource {
-  subscribe(options?: { signal?: AbortSignal }): AsyncIterable<unknown>
+export function notifier(
+  api: Pick<SessionApi, "prompt" | "synthetic">,
+  sessionID: string,
+  log: (message: string) => void,
+): Notifier {
+  return {
+    note: (text) => {
+      if (api.synthetic) void api.synthetic({ sessionID, text: `${NOTE_FRAME}\n\n${text}` }).catch(() => {})
+      log(text)
+    },
+    report: async (text, delivery = "steer") => {
+      await api.prompt({ sessionID, text: `${REPORT_FRAME}\n\n${text}`, delivery })
+    },
+  }
 }
 
 export class TransientError extends Error {}
-
-/** Relay completed, user-visible worker text without exposing reasoning deltas. */
-export function relaySessionText(
-  events: SessionTextEventSource,
-  sessionID: string,
-  onText: (text: string) => void,
-): () => void {
-  const controller = new AbortController()
-  const seen = new Set<string>()
-  void (async () => {
-    try {
-      for await (const event of events.subscribe({ signal: controller.signal })) {
-        if (controller.signal.aborted) break
-        if (typeof event !== "object" || event === null) continue
-        const value = event as { type?: unknown; data?: unknown }
-        if (value.type !== "session.text.ended" || typeof value.data !== "object" || value.data === null) continue
-        const data = value.data as { sessionID?: unknown; assistantMessageID?: unknown; text?: unknown }
-        if (data.sessionID !== sessionID) continue
-        const messageID = typeof data.assistantMessageID === "string" ? data.assistantMessageID : undefined
-        if (messageID && seen.has(messageID)) continue
-        if (messageID) seen.add(messageID)
-        const text = typeof data.text === "string" ? data.text.trim() : ""
-        if (text) onText(text)
-      }
-    } catch (error) {
-      if (!controller.signal.aborted) console.error("[makina] worker progress stream failed", error)
-    }
-  })()
-  return () => controller.abort()
-}
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 export function extractAssistantText(messages: readonly unknown[]): { id: string; text: string } | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -143,13 +138,4 @@ export async function promptAndExtract(api: SessionApi, sessionID: string, text:
   throw new TransientError(`session failed after ${options.retries} transient retries: ${String(lastError)}`)
 }
 
-/** Continue an existing session, or report that it is gone (caller spawns fresh). */
-export async function sessionAlive(api: SessionApi, sessionID: string | undefined): Promise<boolean> {
-  if (!sessionID) return false
-  try {
-    await api.get({ sessionID })
-    return true
-  } catch {
-    return false
-  }
-}
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))

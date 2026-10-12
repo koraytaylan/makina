@@ -8,16 +8,13 @@ import { promptAndExtract, spawnSession, type SessionApi } from "./sessions.ts"
 
 export interface AuthorDeps {
   api: SessionApi
-  permission: { rules(input: { sessionID: string; permissions: Array<{ action: string; resource: string; effect: string }> }): Promise<unknown> }
   root: string
   invokingSessionID: string
   objective: string
   /** `provider/model` for the authoring session; unset → inherit the default. */
   model?: string
-  /** User-visible progress: a synthetic note in the invoking chat plus the server log. */
+  /** One-way status line into the invoking chat (framed by the caller). */
   note: (message: string) => void
-  /** Subscribe to visible worker output and return a function that stops the subscription. */
-  watchSession?: (sessionID: string) => () => void
 }
 
 /** Existing plan directory names under docs/plans/. */
@@ -46,7 +43,7 @@ export function nextPlanNumber(plans: string[]): string {
  * subagents the child spawns per the protocol. Returns the author's report.
  */
 export async function runPlanAuthor(deps: AuthorDeps): Promise<string> {
-  const { api, permission, root, invokingSessionID, objective, note } = deps
+  const { api, root, invokingSessionID, objective, note } = deps
   if (!(await isGitRepo(root))) {
     throw new Error(
       `refused: ${root} is not a git repository — /makina-plan authors plans that /makina-plan-approve publishes and /makina-implement lands inside git; run it inside a git repository`,
@@ -65,21 +62,17 @@ export async function runPlanAuthor(deps: AuthorDeps): Promise<string> {
     permissions: authorRules(staging),
     model: deps.model,
   })
-  const stopWatching = deps.watchSession?.(sessionID)
   note(
-    `plan ${number}: authoring session ${sessionID} started for "${objective}"; live worker updates will appear in this chat, and the draft is staged in ${staging} outside the repository — nothing is written or committed in the repository until /makina-plan-approve`,
+    `plan ${number}: authoring session ${sessionID} started for "${objective}" — the draft is staged in ${staging} outside the repository, and nothing is written or committed in the repository until /makina-plan-approve. ` +
+      `Live progress is visible in the authoring session's tab and the server log; this chat receives the author's report when the draft is complete.`,
   )
 
-  try {
-    return await promptAndExtract(
-      api,
-      sessionID,
-      authorPacket({ root, objective, existingPlans: published, stagedDrafts: staged, nextNumber: number, draftsDir: staging }),
-      { retries: 3, backoffMs: 500 },
-    )
-  } finally {
-    stopWatching?.()
-  }
+  return promptAndExtract(
+    api,
+    sessionID,
+    authorPacket({ root, objective, existingPlans: published, stagedDrafts: staged, nextNumber: number, draftsDir: staging }),
+    { retries: 3, backoffMs: 500 },
+  )
 }
 
 export interface ApproveDeps {

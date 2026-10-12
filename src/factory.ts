@@ -62,12 +62,12 @@ const EDIT_PASS_RULES = [...DEVELOPER_RULES]
 
 export interface FactoryDeps {
   api: SessionApi
-  permission: { rules(input: { sessionID: string; permissions: Array<{ action: string; resource: string; effect: string }> }): Promise<unknown> }
   root: string
   plan: Plan
   config: FactoryConfig
   invokingSessionID: string
   log: (message: string) => void
+  /** One-way status line into the invoking chat (framed by the caller). */
   note: (message: string) => void
 }
 
@@ -98,7 +98,7 @@ async function writeTaskStatus(workdir: string, plan: Plan, task: Task, updates:
 
 /** Run the factory on one plan. Returns the human-readable report. */
 export async function runFactory(deps: FactoryDeps): Promise<string> {
-  const { api, root, plan, config, invokingSessionID } = deps
+  const { root, plan, config, invokingSessionID } = deps
   const { log, note } = deps
   const slug = plan.slug
   const planBranch = `plan/${slug}`
@@ -143,7 +143,6 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
     checkpoint.invokingSessionID = invokingSessionID
     checkpoint.phase = "running"
     await saveCheckpoint(root, checkpoint)
-    note(`Factory ${slug} started: preparing its integration worktree and ${plan.tasks.filter((task) => !task.gated).length} runnable task(s).`)
 
     // ---- Registration: the integration worktree on plan/<slug> ----------
     if (!(await pathPresent(integrationWorktree))) {
@@ -185,7 +184,10 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
     if (queue.length === 0) {
       return `nothing to run: every task of ${slug} is already done or gated — a plan that would dispatch nothing is refused`
     }
-    const outcomes: TaskOutcome[] = []
+    note(
+      `Factory ${slug} started: ${runnable.length} runnable task(s)${skipped.length ? `, ${skipped.length} gated skipped` : ""}, concurrency ${config.concurrency}, base branch ${config.baseBranch}. ` +
+        `Live progress is visible in the Makina dashboard and the server log; this chat receives the report when the run finishes.`,
+    )
 
     const worker = async (): Promise<void> => {
       for (;;) {
@@ -195,11 +197,9 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
         queue.splice(queue.indexOf(task), 1)
         const retryTask = task.status === "failed" || checkpoint.tasks[task.id]?.stage === "failed" ? { ...task, status: "failed" as const } : task
         const outcome = await runTask(deps, checkpoint, retryTask, statuses, serialized)
-        outcomes.push(outcome)
         if (!outcome.ok) failed.push(task.id)
         const landedCount = runnable.filter((t) => statuses.get(t.id) === "done").length
-        note(`factory ${slug}: ${landedCount}/${runnable.length} landed — ${task.id} ${outcome.ok ? "landed" : `failed: ${outcome.detail}`}`)
-        await api.update({ sessionID: invokingSessionID, title: `makina ${slug} ${landedCount}/${runnable.length}` }).catch(() => {})
+        log(`factory ${slug}: ${landedCount}/${runnable.length} landed — ${task.id} ${outcome.ok ? "landed" : `failed: ${outcome.detail}`}`)
       }
     }
 
@@ -210,7 +210,7 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
       await saveCheckpoint(root, checkpoint)
       const landedCount = runnable.filter((task) => statuses.get(task.id) === "done").length
       const message = `stopped safely: ${landedCount}/${runnable.length} task(s) landed; in-flight tasks finished before stopping, and the plan branch ${planBranch} is preserved — resume with /makina-implement ${slug}`
-      note(`factory ${slug}: stop completed at a safe task boundary (${landedCount}/${runnable.length} landed)`)
+      log(`factory ${slug}: stop completed at a safe task boundary (${landedCount}/${runnable.length} landed)`)
       return message
     }
 
@@ -233,7 +233,7 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
     }
     checkpoint.phase = "integrating"
     await saveCheckpoint(root, checkpoint)
-    note(`Factory ${slug}: all runnable tasks landed; starting integration gates and review.`)
+    log(`Factory ${slug}: all runnable tasks landed; starting integration gates and review.`)
     const integration = await integrationReview(deps, checkpoint, integrationWorktree)
     if (await stopRequested(root, slug)) {
       checkpoint.phase = "stopped"
@@ -245,7 +245,7 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
       await saveCheckpoint(root, checkpoint)
       return `failed: integration review did not close (${integration.detail}) — the plan branch ${planBranch} is not landed; every task stays landed; rerun /makina-implement to restart only this stage`
     }
-    note(`Factory ${slug}: integration review accepted; landing the plan on ${config.baseBranch}.`)
+    log(`Factory ${slug}: integration review accepted; landing the plan on ${config.baseBranch}.`)
 
     // ---- Roll-up, landing, purge ------------------------------------------
     await recordPlanRun(join(integrationWorktree, plan.relPath), `completed ${runnable.length}/${runnable.length}${skipped.length ? `, ${skipped.length} gated skipped` : ""}; integration rounds ${integration.detail}`)
@@ -294,7 +294,7 @@ async function runTask(
   statuses: Map<string, string>,
   serialized: <T>(fn: () => Promise<T>) => Promise<T>,
 ): Promise<TaskOutcome> {
-  const { api, root, plan, config, invokingSessionID, log, note } = deps
+  const { api, root, plan, config, invokingSessionID, log } = deps
   const tstate = taskState(checkpoint, task.id)
   const worktree = tstate.worktree || join(slugDir(root, plan.slug), "wt", task.id)
   const taskBranch = tstate.branch || `makina/${plan.slug}/${task.id}`
@@ -354,7 +354,7 @@ async function runTask(
         permissions: DEVELOPER_RULES,
         model: config.models.developer,
       })
-      note(`Factory ${plan.slug}: developer subagent started for task ${task.id} — ${task.title}.`)
+      log(`Factory ${plan.slug}: developer subagent started for task ${task.id} — ${task.title}.`)
     }
     tstate.stage = "develop"
     await saveCheckpoint(root, checkpoint)
@@ -403,7 +403,7 @@ async function runTask(
       permissions: REVIEWER_RULES,
       model: config.models.reviewer,
     })
-    note(`Factory ${plan.slug}: reviewer subagent started for task ${task.id}.`)
+    log(`Factory ${plan.slug}: reviewer subagent started for task ${task.id}.`)
     let verdict: Verdict | null
     let reviewText = await promptAndExtract(api, reviewerSessionID, reviewPacket({ task, diff, instructions, root: worktree }), {
       retries: config.agentRetries,
@@ -447,7 +447,7 @@ async function runTask(
         permissions: EDIT_PASS_RULES,
         model: config.models.reviewer,
       })
-      note(`Factory ${plan.slug}: reviewer-fix subagent started for task ${task.id}.`)
+      log(`Factory ${plan.slug}: reviewer-fix subagent started for task ${task.id}.`)
       await promptAndExtract(api, fixerSessionID, reviewerFixPacket(findings), { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs })
       await api.remove({ sessionID: fixerSessionID }).catch(() => {})
       if (!(await statusClean(worktree))) {
@@ -525,7 +525,7 @@ async function landTask(
       permissions: DEVELOPER_RULES,
       model: deps.config.models.developer,
     })
-    deps.note(`Factory ${plan.slug}: conflict-resolution subagent started for task ${task.id}.`)
+    log(`Factory ${plan.slug}: conflict-resolution subagent started for task ${task.id}.`)
     await promptAndExtract(api, resolverSessionID, resolveConflictPacket(replay.conflicts), { retries: deps.config.agentRetries, backoffMs: deps.config.agentRetryBackoffMs })
     await api.remove({ sessionID: resolverSessionID }).catch(() => {})
     if ((await unresolvedPaths(worktree)).length > 0) continue
@@ -559,7 +559,7 @@ async function integrationReview(deps: FactoryDeps, checkpoint: Checkpoint, inte
       permissions: REVIEWER_RULES,
       model: config.models.architect,
     })
-    deps.note(`Factory ${plan.slug}: integration reviewer subagent started (round ${round}).`)
+    log(`Factory ${plan.slug}: integration reviewer subagent started (round ${round}).`)
     const text = await promptAndExtract(
       api,
       reviewerSessionID,
@@ -584,7 +584,7 @@ async function integrationReview(deps: FactoryDeps, checkpoint: Checkpoint, inte
 }
 
 async function integrationFix(deps: FactoryDeps, integrationWorktree: string, findings: Finding[], round: number): Promise<void> {
-  const { api, plan, config, invokingSessionID } = deps
+  const { api, plan, config, invokingSessionID, log } = deps
   const fixerSessionID = await spawnSession(api, {
     parentID: invokingSessionID,
     title: `[makina/${plan.slug}] integration fix round ${round}`,
@@ -593,7 +593,7 @@ async function integrationFix(deps: FactoryDeps, integrationWorktree: string, fi
     permissions: EDIT_PASS_RULES,
     model: config.models.architect,
   })
-  deps.note(`Factory ${plan.slug}: integration-fix subagent started (round ${round}).`)
+  log(`Factory ${plan.slug}: integration-fix subagent started (round ${round}).`)
   await promptAndExtract(api, fixerSessionID, integrationFixPacket(findings, round), { retries: config.agentRetries, backoffMs: config.agentRetryBackoffMs })
   await api.remove({ sessionID: fixerSessionID }).catch(() => {})
   if (!(await statusClean(integrationWorktree))) {

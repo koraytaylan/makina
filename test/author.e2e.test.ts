@@ -181,35 +181,27 @@ describe("standalone plan authoring (mock model)", () => {
     api.bindRoot(root)
 
     const notes: string[] = []
-    let watchedSession = ""
-    let stoppedWatching = false
     const report = await runPlanAuthor({
       api,
-      permission: { rules: async () => undefined },
       root,
       invokingSessionID: "parent-1",
       objective: "add integer math functions with a unit suite",
       model: "test/author-model",
       note: (text) => notes.push(text),
-      watchSession: (sessionID) => {
-        watchedSession = sessionID
-        return () => {
-          stoppedWatching = true
-        }
-      },
     })
     expect(report).toContain("0004-add-math-functions")
     expect(report).toContain("/makina-plan-approve 0004")
 
     // The invoking chat is told about the spawn — and that the repository stays untouched — before any model work.
+    // Exactly one note, framed at the boundary: the authoring session does the work, and no live relays
+    // follow (every injected message wakes the invoking session's agent into a model turn).
     expect(notes).toHaveLength(1)
     expect(notes[0]).toContain("plan 0004: authoring session author-1 started")
-    expect(notes[0]).toContain("live worker updates will appear in this chat")
-    expect(watchedSession).toBe("author-1")
-    expect(stoppedWatching).toBe(true)
     expect(notes[0]).toContain("add integer math functions with a unit suite")
     expect(notes[0]).toContain("outside the repository")
     expect(notes[0]).toContain("/makina-plan-approve")
+    expect(notes[0]).toContain("this chat receives the author's report when the draft is complete")
+    expect(notes[0]).not.toContain("live worker updates will appear in this chat")
 
     // What the host did before any "model" work:
     const created = api.saw.create
@@ -262,7 +254,6 @@ describe("standalone plan authoring (mock model)", () => {
     api.bindRoot(root)
     const report = await runPlanAuthor({
       api,
-      permission: { rules: async () => undefined },
       root,
       invokingSessionID: "parent-1",
       objective: "a second plan",

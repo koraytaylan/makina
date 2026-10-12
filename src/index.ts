@@ -8,7 +8,7 @@ import { loadPlan, validatePlan } from "./plan.ts"
 import { runFactory } from "./factory.ts"
 import { approvePlan, runPlanAuthor } from "./author.ts"
 import { LockHeldError } from "./checkpoint.ts"
-import { relaySessionText, sendSessionNotice, type SessionApi } from "./sessions.ts"
+import { notifier, type SessionApi } from "./sessions.ts"
 
 /** Resolve a plan argument (`docs/plans/0001-slug`, `0001-slug`, or `3`) to a plan directory. */
 export async function resolvePlanDir(root: string, arg: string): Promise<string> {
@@ -41,10 +41,6 @@ export default Plugin.define({
   async setup(ctx) {
     const log = (message: string) => console.log("[makina]", message)
     const api = ctx.session as unknown as SessionApi
-    const permission = {
-      rules: (input: { sessionID: string; permissions: Array<{ action: string; resource: string; effect: string }> }) =>
-        (ctx.permission as unknown as { rules: (i: typeof input) => Promise<unknown> }).rules(input),
-    }
     const sessionDirectory = async (sessionID: string): Promise<string> => {
       const info = (await api.get({ sessionID })) as {
         location?: { directory?: string } | string
@@ -55,14 +51,6 @@ export default Plugin.define({
       if (location?.directory) return location.directory
       if (info.directory?.directory) return info.directory.directory
       throw new Error("cannot determine the session's repository directory")
-    }
-    const reply = async (sessionID: string, text: string, delivery: "steer" | "queue") => {
-      await api.prompt({ sessionID, text, delivery })
-    }
-    /** Progress a user should see: a synthetic note in the session's chat, plus the server log. */
-    const noteTo = (sessionID: string, text: string) => {
-      if (api.synthetic) void api.synthetic({ sessionID, text }).catch(() => {})
-      log(text)
     }
 
     // ---- Host validation tool: the plan author iterates against this -----
@@ -190,7 +178,7 @@ export default Plugin.define({
         let raw = (prompt.text ?? "").trim()
         raw = raw.replace(/^\/?makina-implement\s+/i, "").trim()
         if (raw === "") {
-          await reply(sessionID, "Usage: /makina-implement <plan-dir> — e.g. /makina-implement docs/plans/0001-add-math-module, or /makina-implement 1", mode)
+          await notifier(api, sessionID, log).report("Usage: /makina-implement <plan-dir> — e.g. /makina-implement docs/plans/0001-add-math-module, or /makina-implement 1", mode)
           return
         }
         try {
@@ -201,18 +189,17 @@ export default Plugin.define({
           const plan = await loadPlan(planDir)
           plan.relPath = relative(root, planDir)
           log(`run: plan ${plan.relPath} in ${root} (base ${config.baseBranch}, concurrency ${config.concurrency}, ${config.gates.length} gate(s))`)
-          const note = (text: string) => noteTo(sessionID, text)
-          note(`Makina loaded plan ${plan.slug}: ${plan.tasks.length} task(s), base branch ${config.baseBranch}, concurrency ${config.concurrency}, and ${config.gates.length} gate(s); starting the factory.`)
-          const report = await runFactory({ api, permission, root, plan, config, invokingSessionID: sessionID, log, note })
+          const notify = notifier(api, sessionID, log)
+          const report = await runFactory({ api, root, plan, config, invokingSessionID: sessionID, log, note: notify.note })
           log(`done: ${report.split("\n")[0]}`)
-          await reply(sessionID, `Makina factory report for ${plan.relPath}:\n\n${report}`, mode)
+          await notify.report(`Makina factory report for ${plan.relPath}:\n\n${report}`, mode)
         } catch (error) {
           if (error instanceof LockHeldError) {
-            await reply(sessionID, `Makina factory refused to start: ${error.message}`, mode)
+            await notifier(api, sessionID, log).report(`Makina factory refused to start: ${error.message}`, mode)
             return
           }
           log(`error: ${String(error)}`)
-          await reply(sessionID, `Makina factory failed: ${String((error as Error)?.message ?? error)}`, mode)
+          await notifier(api, sessionID, log).report(`Makina factory failed: ${String((error as Error)?.message ?? error)}`, mode)
         }
       }
 
@@ -230,32 +217,27 @@ export default Plugin.define({
           const mode = delivery ?? "steer"
           const objective = (prompt.text ?? "").trim().replace(/^\/?makina-plan\s+/i, "").trim()
           if (objective === "") {
-            await reply(sessionID, "Usage: /makina-plan <objective> — e.g. /makina-plan add a retry budget to the HTTP client", mode)
+            await notifier(api, sessionID, log).report("Usage: /makina-plan <objective> — e.g. /makina-plan add a retry budget to the HTTP client", mode)
             return
           }
           try {
             const root = await sessionDirectory(sessionID)
             const configText = await readFile(join(root, ".makina", "factory.toml"), "utf8").catch(() => "")
             const config = parseFactoryConfig(configText)
+            const notify = notifier(api, sessionID, log)
             const report = await runPlanAuthor({
               api,
-              permission,
               root,
               invokingSessionID: sessionID,
               objective,
               model: config.models.author,
-              note: (text) => noteTo(sessionID, text),
-              watchSession: (workerID) =>
-                relaySessionText(ctx.event, workerID, (text) => {
-                  const excerpt = text.replace(/\s+/g, " ").slice(0, 420)
-                  noteTo(sessionID, `Authoring session ${workerID} progress: ${excerpt}${text.length > excerpt.length ? "…" : ""}`)
-                }),
+              note: notify.note,
             })
             log(`plan authoring finished: ${report.split("\n")[0]}`)
-            await reply(sessionID, `Makina plan authoring report:\n\n${report}`, mode)
+            await notify.report(`Makina plan authoring report:\n\n${report}`, mode)
           } catch (error) {
             log(`plan command failed: ${String(error)}`)
-            await reply(sessionID, `Makina plan authoring failed: ${String((error as Error)?.message ?? error)}`, mode)
+            await notifier(api, sessionID, log).report(`Makina plan authoring failed: ${String((error as Error)?.message ?? error)}`, mode)
           }
         },
       })
@@ -271,10 +253,10 @@ export default Plugin.define({
             const root = await sessionDirectory(sessionID)
             const report = await approvePlan({ root, arg, log })
             log(`plan approval finished: ${report.split("\n")[0]}`)
-            await sendSessionNotice(api, sessionID, report, mode)
+            await notifier(api, sessionID, log).report(report, mode)
           } catch (error) {
             log(`plan approval failed: ${String(error)}`)
-            await sendSessionNotice(api, sessionID, `Makina plan approval failed: ${String((error as Error)?.message ?? error)}`, mode)
+            await notifier(api, sessionID, log).report(`Makina plan approval failed: ${String((error as Error)?.message ?? error)}`, mode)
           }
         },
       })

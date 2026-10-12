@@ -235,6 +235,7 @@ interface Harness {
   api: FakeApi
   config: FactoryConfig
   notes: string[]
+  logs: string[]
   run: () => Promise<string>
 }
 
@@ -242,6 +243,7 @@ async function harness(name: string, gateCommand: string, script: Script): Promi
   const root = await buildRepo(name, gateCommand)
   const api = new FakeApi(script)
   const notes: string[] = []
+  const logs: string[] = []
   const config: FactoryConfig = parseFactoryConfig(await Bun.file(join(root, ".makina", "factory.toml")).text())
   const plan = await loadPlan(join(root, "docs", "plans", "0001-add-math-module"))
   plan.relPath = join("docs", "plans", "0001-add-math-module")
@@ -250,15 +252,15 @@ async function harness(name: string, gateCommand: string, script: Script): Promi
     api,
     config,
     notes,
+    logs,
     run: () =>
       runFactory({
         api,
-        permission: { rules: async () => undefined },
         root,
         plan,
         config,
         invokingSessionID: "fake-parent",
-        log: () => {},
+        log: (text) => logs.push(text),
         note: (text) => notes.push(text),
       }),
   }
@@ -295,11 +297,17 @@ describe("factory FSM (mock model)", () => {
 
     expect(report).toStartWith("completed: plan 0001-add-math-module — 2/2 task(s) landed")
     expect(report).toContain("integration review closed after 1 round(s)")
-    expect(h.notes).toContain("Factory 0001-add-math-module started: preparing its integration worktree and 2 runnable task(s).")
-    expect(h.notes).toContain("Factory 0001-add-math-module: developer subagent started for task add-math-functions — Add math functions to mathmod.")
-    expect(h.notes).toContain("Factory 0001-add-math-module: reviewer subagent started for task add-math-functions.")
-    expect(h.notes).toContain("Factory 0001-add-math-module: all runnable tasks landed; starting integration gates and review.")
-    expect(h.notes).toContain("Factory 0001-add-math-module: integration reviewer subagent started (round 1).")
+    // The invoking chat gets exactly one message per run — the framed start note.
+    // Per-step progress lives in the server log, because every chat injection
+    // wakes the invoking session's agent into a model turn.
+    expect(h.notes).toHaveLength(1)
+    expect(h.notes[0]).toContain("Factory 0001-add-math-module started: 2 runnable task(s), concurrency 1, base branch main.")
+    expect(h.logs).toContain("Factory 0001-add-math-module: developer subagent started for task add-math-functions — Add math functions to mathmod.")
+    expect(h.logs).toContain("Factory 0001-add-math-module: reviewer subagent started for task add-math-functions.")
+    expect(h.logs).toContain("Factory 0001-add-math-module: all runnable tasks landed; starting integration gates and review.")
+    expect(h.logs).toContain("Factory 0001-add-math-module: integration reviewer subagent started (round 1).")
+    expect(h.logs.some((line) => line.startsWith("factory 0001-add-math-module: 1/2 landed — add-math-functions landed"))).toBe(true)
+    expect(h.logs.some((line) => line.startsWith("factory 0001-add-math-module: 2/2 landed — add-negate-function landed"))).toBe(true)
     const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
     expect(gate.code).toBe(0)
     const mathops = await sh(h.root, "bun run checks/verify-mathops.ts")

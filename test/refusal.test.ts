@@ -52,7 +52,6 @@ describe("non-repository refusals", () => {
     const config = parseFactoryConfig("")
     const report = await runFactory({
       api: guardApi(),
-      permission: { rules: async () => undefined },
       root,
       plan: {
         dir: root,
@@ -78,7 +77,6 @@ describe("non-repository refusals", () => {
     await expect(
       runPlanAuthor({
         api,
-        permission: { rules: async () => undefined },
         root,
         invokingSessionID: "parent",
         objective: "do a thing",
