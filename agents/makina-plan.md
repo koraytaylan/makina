@@ -1,6 +1,7 @@
 ---
 description: Authors a Makina-style plan for an objective — four passes (outline, architecture, packets, closure), an independent critic per pass, and host validation until the plan would publish
 mode: primary
+hidden: true
 permissions:
   - { action: edit, resource: "*", effect: deny }
   - { action: edit, resource: "docs/plans/**", effect: allow }
