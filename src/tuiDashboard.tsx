@@ -171,10 +171,9 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
 
   return (
     <box flexDirection="column" width="100%" height="100%" backgroundColor={theme.background}>
-      <box paddingX={1} height={1}>
-        <text truncate={true}>
-          <text fg={theme.accent}>Makina</text><text fg={theme.muted}>{`  ${props.context.ui.format.path(props.root)}  ·  ${plans().length} plan(s)`}</text>
-        </text>
+      <box flexDirection="row" paddingX={1} height={1}>
+        <text fg={theme.accent}>Makina</text>
+        <text fg={theme.muted} truncate={true}>{`  ${props.context.ui.format.path(props.root)}  ·  ${plans().length} plan(s)`}</text>
       </box>
       <box flexDirection="row" flexGrow={1} minHeight={1}>
         <box width="34%" minWidth={28} maxWidth={52} backgroundColor={theme.raised}>
