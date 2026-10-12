@@ -187,7 +187,20 @@ export default Plugin.define({
           plan.relPath = relative(root, planDir)
           log(`run: plan ${plan.relPath} in ${root} (base ${config.baseBranch}, concurrency ${config.concurrency}, ${config.gates.length} gate(s))`)
           const notify = notifier(api, sessionID, log)
-          const report = await runFactory({ api, root, plan, config, invokingSessionID: sessionID, delivery: mode, log })
+          const report = await runFactory({
+            api,
+            root,
+            plan,
+            config,
+            invokingSessionID: sessionID,
+            delivery: mode,
+            log,
+            modelExists: async (ref, directory) => {
+              const output = await ctx.model.list({ location: { directory } }).catch(() => undefined)
+              const models = output?.data ?? []
+              return models.some((m) => m.providerID === ref.providerID && m.id === ref.id)
+            },
+          })
           log(`done: ${report.split("\n")[0]}`)
           await notify.report(`Makina factory report for ${plan.relPath}:\n\n${report}`, mode)
         } catch (error) {

@@ -17,7 +17,7 @@ import { tmpdir } from "node:os"
 import { execFile } from "node:child_process"
 import type { FactoryConfig } from "../src/types.ts"
 import { parseFactoryConfig } from "../src/config.ts"
-import { runFactory } from "../src/factory.ts"
+import { runFactory, type FactoryDeps } from "../src/factory.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 
@@ -301,7 +301,7 @@ interface Harness {
   run: () => Promise<string>
 }
 
-async function harness(name: string, gateCommand: string, script: Script, options: { configText?: string; independent?: boolean } = {}): Promise<Harness> {
+async function harness(name: string, gateCommand: string, script: Script, options: { configText?: string; independent?: boolean; modelExists?: FactoryDeps["modelExists"] } = {}): Promise<Harness> {
   const root = await buildRepo(name, gateCommand, { independent: options.independent })
   if (options.configText !== undefined) {
     await writeFile(join(root, ".makina", "factory.toml"), options.configText)
@@ -316,7 +316,16 @@ async function harness(name: string, gateCommand: string, script: Script, option
     api,
     config,
     logs,
-    run: () => runFactory({ api, root, plan, config, invokingSessionID: "fake-parent", log: (text) => logs.push(text) }),
+    run: () =>
+      runFactory({
+        api,
+        root,
+        plan,
+        config,
+        invokingSessionID: "fake-parent",
+        log: (text) => logs.push(text),
+        modelExists: options.modelExists,
+      }),
   }
 }
 
@@ -565,6 +574,37 @@ describe("factory FSM (mock model, in-thread)", () => {
     expect(invoking.filter((text) => text.includes("You are the factory integration review"))).toHaveLength(1)
     const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
     expect(gate.code).toBe(0)
+  }, 180_000)
+
+  test("a configured role model missing from the catalog refuses the run — never substitutes", async () => {
+    const h = await harness(
+      "missing-model",
+      "bun run checks/verify-mathmod.ts",
+      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      {
+        configText: MODELS_REVIEWER_ONLY,
+        modelExists: async (ref) => ref.providerID !== "test" || ref.id !== "rev-model",
+      },
+    )
+    const report = await h.run()
+
+    expect(report).toStartWith("refused:")
+    expect(report).toContain('models.reviewer = "test/rev-model" is not an available model')
+    // Nothing was ever spawned: no session, no prompt, no substitution.
+    expect(h.api.created).toHaveLength(0)
+    expect(h.api.promptsOf("fake-parent")).toHaveLength(0)
+  }, 180_000)
+
+  test("a configured role model missing from the catalog refuses the run — never substitutes, positive control", async () => {
+    const h = await harness(
+      "present-model",
+      "bun run checks/verify-mathmod.ts",
+      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      { configText: MODELS_REVIEWER_ONLY, modelExists: async () => true },
+    )
+    const report = await h.run()
+    expect(report).toStartWith("completed:")
+    expect(h.api.created.length).toBeGreaterThan(0)
   }, 180_000)
 
   test("role subagents work in parallel; no conversation overlaps", async () => {

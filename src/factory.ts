@@ -33,7 +33,7 @@ import {
   verdictRetryPacket,
 } from "./prompts.ts"
 import { recordPlanRun, recordRollupRow } from "./status.ts"
-import { promptAndExtract, spawnSession, type SessionApi } from "./sessions.ts"
+import { parseModelRef, promptAndExtract, spawnSession, type SessionApi } from "./sessions.ts"
 import { parseVerdict } from "./verdict.ts"
 
 const GATE_TIMEOUT_MS = 15 * 60 * 1000
@@ -74,6 +74,13 @@ export interface FactoryDeps {
   delivery?: "steer" | "queue"
   invokingSessionID: string
   log: (message: string) => void
+  /**
+   * Reports whether a model is available to this opencode instance in the
+   * given directory. When provided, every configured role model is checked
+   * against it at run start so a wrong id refuses the run instead of letting
+   * opencode silently substitute an arbitrary model from the catalog.
+   */
+  modelExists?: (ref: { providerID: string; id: string }, directory: string) => Promise<boolean>
 }
 
 /**
@@ -120,6 +127,20 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
   const integrationWorktree = join(slugDir(root, slug), "wt", "plan")
 
   // ---- Preflight ---------------------------------------------------------
+  // Configured role models must exist in this opencode instance: a wrong id
+  // would let opencode silently substitute an arbitrary catalog model. The
+  // plugin never picks from the catalog itself — roles run on exactly the
+  // configured model, or unset roles run in the invoking session on its model.
+  if (deps.modelExists) {
+    for (const role of ["developer", "reviewer", "architect"] as const) {
+      const value = config.models[role]
+      if (!value) continue
+      const ref = parseModelRef(value)
+      if (!(await deps.modelExists(ref, root))) {
+        return `refused: factory.toml models.${role} = "${value}" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own`
+      }
+    }
+  }
   if (!(await isGitRepo(root))) {
     return `refused: ${root} is not a git repository — the makina factory works inside git repositories only (it creates per-task worktrees, branches, and landings)`
   }
