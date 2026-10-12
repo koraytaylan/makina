@@ -192,6 +192,12 @@ test("implementation command keeps role packets out of the parent and relays one
   expect(api.parentPrompts[0]).toStartWith(REPORT_FRAME)
   expect(api.parentPrompts[0]).toContain("completed: plan 0001-result")
   expect(api.notices[0]?.text).toContain("started on test/chosen")
+  expect(api.notices[0]?.description).toContain("result started on test/chosen")
+  expect(api.notices.some((notice) => notice.description === "Task result: develop.")).toBe(true)
+  expect(api.notices.some((notice) => notice.description === "Task result: review.")).toBe(true)
+  expect(
+    api.notices.some((notice) => String(notice.description).startsWith("Task result done:")),
+  ).toBe(true)
   expect(api.notices.every((notice) => notice.resume === false)).toBe(true)
   expect(api.notices.some((notice) => String(notice.text).includes("Task result landed as"))).toBe(
     true,
@@ -212,6 +218,7 @@ test("a failed final relay cannot misreport a successfully landed plan as factor
   expect(api.parentPrompts).toHaveLength(1)
   expect(api.notices.at(-1)?.text).toContain("completed: plan 0001-result")
   expect(api.notices.at(-1)?.text).toContain("Final-report relay unavailable")
+  expect(api.notices.at(-1)?.description).toContain("completed: plan 0001-result")
   expect(api.notices.at(-1)?.text).not.toContain("Makina factory failed")
   expect(await Bun.file(join(root, "docs/plans/0001-result/STATUS.md")).text()).toContain(
     "status: completed",

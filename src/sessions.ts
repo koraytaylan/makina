@@ -172,7 +172,8 @@ export async function roleMilestone(
           {
             sessionID: parentId,
             text: `[makina activity — informational only; the host owns execution]\n${text}`,
-            description: "Makina role activity",
+            // Synthetic-message clients display the description, not the model-facing text.
+            description: text,
             metadata: { source: "makina", ...metadata },
             delivery: "queue",
             resume: false,

@@ -164,6 +164,7 @@ interface Scripted {
 }
 
 type ScriptHandler = (input: Scripted) => Promise<string> | string
+type SessionMoveInput = Parameters<NonNullable<SessionApi["move"]>>[0]
 
 interface Script {
   orchestrate?: ScriptHandler
@@ -199,7 +200,7 @@ class FakeApi implements SessionApi {
   readonly interrupted: string[] = []
   readonly activity: Record<string, unknown>[] = []
   readonly titles: Array<{ sessionID: string; title: string }> = []
-  readonly moves: Array<{ sessionID: string; directory: string }> = []
+  readonly moves: SessionMoveInput[] = []
   parentModel: unknown = { providerID: "test", id: "parent-model", variant: "high" }
   private readonly counts = new Map<string, number>()
   /** Overlap detector: no conversation may answer two prompts at once. */
@@ -259,7 +260,7 @@ class FakeApi implements SessionApi {
     })
   }
 
-  move(input: { sessionID: string; directory: string }): Promise<unknown> {
+  move(input: SessionMoveInput): Promise<unknown> {
     const session = this.sessions.get(input.sessionID)
     if (!session) return Promise.reject(new Error("unknown child"))
     session.directory = input.directory

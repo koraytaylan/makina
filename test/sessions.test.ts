@@ -305,10 +305,28 @@ test("role milestones do not prompt or wake the main chat", async () => {
   await roleMilestone(api, "parent", "review started", { childSessionID: "child" })
   expect(messages[0]).toMatchObject({
     sessionID: "parent",
+    description: "review started",
     resume: false,
     delivery: "queue",
     metadata: { childSessionID: "child", source: "makina" },
   })
+})
+
+test("visible activity descriptions preserve multiline task reports rather than a generic label", async () => {
+  const messages: Record<string, unknown>[] = []
+  const api = {
+    synthetic: (input: Record<string, unknown>) => {
+      messages.push(input)
+      return Promise.resolve(undefined)
+    },
+  } as unknown as SessionApi
+  const report = "Task add-result done: landed as abc\nProof passed; independent review accepted."
+  await roleMilestone(api, "parent", report, { task: "add-result", stage: "done" })
+  expect(messages[0]?.description).toBe(report)
+  expect(messages[0]?.text).toBe(
+    `[makina activity — informational only; the host owns execution]\n${report}`,
+  )
+  expect(messages[0]).toMatchObject({ resume: false, delivery: "queue" })
 })
 
 test("activity delivery errors are deduplicated and reported without changing execution", async () => {

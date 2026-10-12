@@ -162,6 +162,7 @@ test("one format correction can recover without changing the required role", asy
 test("stages and verified task reports reach the main chat without deleting evidence", async () => {
   const h = fixture(() => "Proof passed; independent review accepted.")
   await orchestratorStage(h.task, "review")
+  expect(h.notices[0]?.description).toBe("Task add-result: review.")
   await finishTaskOrchestrator(h.task, { ok: true, detail: "landed as abc" })
   expect(h.titles).toEqual([
     { sessionID: "orchestrator", title: "add-result — review" },
@@ -173,6 +174,9 @@ test("stages and verified task reports reach the main chat without deleting evid
     metadata: { role: "orchestrator", stage: "done", task: "add-result" },
   })
   expect(h.notices.at(-1)?.text).toContain("landed as abc")
+  expect(h.notices.at(-1)?.description).toBe(
+    "Task add-result done: landed as abc\nProof passed; independent review accepted.",
+  )
   expect(h.interrupted).toEqual(["orchestrator"])
 })
 
