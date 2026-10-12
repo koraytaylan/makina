@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin"
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
+import { isGitRepo } from "./git.ts"
 import { parseFactoryConfig } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
@@ -149,6 +150,14 @@ export default Plugin.define({
               return { content: JSON.stringify({ ok: false, exists: text !== "", error: (error as Error).message }) }
             }
           }
+          if (!(await isGitRepo(input.root))) {
+            return {
+              content: JSON.stringify({
+                ok: false,
+                error: `refused: ${input.root} is not a git repository — the makina factory works inside git repositories only`,
+              }),
+            }
+          }
           const values: Record<string, unknown> = input.values ?? {}
           const allowed = new Set(["base_branch", "land_strategy", "concurrency", "developer", "reviewer", "architect"])
           for (const key of Object.keys(values)) {
@@ -242,6 +251,14 @@ export default Plugin.define({
           const mode = delivery ?? "steer"
           try {
             const root = await sessionDirectory(sessionID)
+            if (!(await isGitRepo(root))) {
+              await reply(
+                sessionID,
+                `Makina config refused: ${root} is not a git repository — the factory settings live in a repository's .makina/factory.toml and the factory itself runs only inside git repositories. Start a session inside a git repository and run /makina-config there.`,
+                mode,
+              )
+              return
+            }
             const text = await readFile(join(root, ".makina", "factory.toml"), "utf8").catch(() => "")
             let settings: unknown
             let settingsError: string | undefined

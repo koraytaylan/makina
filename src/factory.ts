@@ -10,6 +10,7 @@ import {
   diffOmittingLockfiles,
   git,
   gitOk,
+  isGitRepo,
   mergeBase,
   mergeBranch,
   revParse,
@@ -104,6 +105,9 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
   const integrationWorktree = join(slugDir(root, slug), "wt", "plan")
 
   // ---- Preflight ---------------------------------------------------------
+  if (!(await isGitRepo(root))) {
+    return `refused: ${root} is not a git repository — the makina factory works inside git repositories only (it creates per-task worktrees, branches, and landings)`
+  }
   const branch = await currentBranch(root)
   if (branch !== config.baseBranch) {
     return `refused: the repository is on '${branch}' but base_branch is '${config.baseBranch}' — check out the base branch first`

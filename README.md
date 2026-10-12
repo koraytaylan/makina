@@ -27,6 +27,11 @@ agent to call `makina_config` with `action: "get"` or `"set"`.
 
 ## Use
 
+All commands require the session's directory to be a git repository: they
+refuse with `refused: <dir> is not a git repository` before any work or model
+spend. `/makina-config` reads settings anywhere but writes them only inside a
+git repository.
+
 ```text
 /makina-plan add a retry budget to the HTTP client
 /makina-implement docs/plans/0012-retry-budget

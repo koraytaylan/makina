@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
+import { isGitRepo } from "./git.ts"
 import { AUTHOR_RULES, authorPacket } from "./prompts.ts"
 import { promptAndExtract, spawnSession, type SessionApi } from "./sessions.ts"
 
@@ -39,6 +40,11 @@ export function nextPlanNumber(plans: string[]): string {
  */
 export async function runPlanAuthor(deps: AuthorDeps): Promise<string> {
   const { api, permission, root, invokingSessionID, objective, log } = deps
+  if (!(await isGitRepo(root))) {
+    throw new Error(
+      `refused: ${root} is not a git repository — /makina-plan authors plans that /makina-implement lands inside git; run it inside a git repository`,
+    )
+  }
   const plans = await existingPlans(root)
   const number = nextPlanNumber(plans)
 

@@ -29,6 +29,12 @@ export const revParse = (cwd: string, ref: string) => gitOk(cwd, ["rev-parse", r
 
 export const currentBranch = (cwd: string) => gitOk(cwd, ["branch", "--show-current"]).then((out) => out.trim())
 
+/** True when `cwd` sits inside a git repository. */
+export async function isGitRepo(cwd: string): Promise<boolean> {
+  const result = await git(cwd, ["rev-parse", "--is-inside-work-tree"])
+  return result.code === 0 && result.stdout.trim() === "true"
+}
+
 export async function statusClean(cwd: string): Promise<boolean> {
   const out = await gitOk(cwd, ["status", "--porcelain"])
   return out.trim() === ""
