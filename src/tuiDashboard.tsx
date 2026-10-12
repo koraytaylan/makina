@@ -230,7 +230,7 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
     if (!plan) return loading() ? "Loading Makina plans…" : error() || "No plans found. Use /makina-plan to draft a proposal."
     const file = currentFile()
     if (file) return `# ${file.path}\n\n${file.content || "_This file is empty._"}`
-    const scope = plan.scope.trim() || "No SCOPE.md available."
+    const scope = plan.scope.trim() || "No PLAN.md available."
     return [
       `# ${plan.title}`,
       `**Plan:** ${plan.slug}`,

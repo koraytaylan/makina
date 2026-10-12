@@ -130,7 +130,7 @@ async function buildRepo(name: string): Promise<string> {
   // An existing plan to exercise numbering.
   const existing = join(root, "docs", "plans", "0003-existing-thing")
   await mkdir(join(existing, "tasks"), { recursive: true })
-  await writeFile(join(existing, "SCOPE.md"), "# scope\n")
+  await writeFile(join(existing, "PLAN.md"), "# scope\n")
   await writeFile(join(existing, "ARCHITECTURE.md"), ARCHITECTURE)
   await writeFile(join(existing, "STATUS.md"), "# status\n")
   await writeFile(
@@ -145,7 +145,7 @@ async function buildRepo(name: string): Promise<string> {
 async function stageDraft(root: string, name: string): Promise<string> {
   const dir = join(draftsDir(root), name)
   await mkdir(join(dir, "tasks"), { recursive: true })
-  await writeFile(join(dir, "SCOPE.md"), "# Add math functions\n")
+  await writeFile(join(dir, "PLAN.md"), "# Add math functions\n")
   await writeFile(join(dir, "ARCHITECTURE.md"), ARCHITECTURE)
   await writeFile(join(dir, "STATUS.md"), `# Plan ${name} — status\n\n| Run state | Tasks |\n|---|---|\n| Not started | 0/1 |\n`)
   await writeFile(join(dir, "tasks", "0101-add-math-functions.md"), TASK_0101)
@@ -172,7 +172,7 @@ describe("in-thread plan authoring (handoff)", () => {
       expect(prompt).toContain(staging)
       const planDir = join(staging, "0004-add-math-functions")
       await mkdir(join(planDir, "tasks"), { recursive: true })
-      await writeFile(join(planDir, "SCOPE.md"), "# Add math functions\n")
+      await writeFile(join(planDir, "PLAN.md"), "# Add math functions\n")
       await writeFile(join(planDir, "ARCHITECTURE.md"), ARCHITECTURE)
       await writeFile(join(planDir, "STATUS.md"), "# Plan 0004 — status\n\n| Run state | Tasks |\n|---|---|\n| Not started | 0/1 |\n")
       await writeFile(join(planDir, "tasks", "0101-add-math-functions.md"), TASK_0101)
@@ -284,7 +284,7 @@ describe("plan approval", () => {
     expect(log.output).toContain("chore: author plan 0004-add-math-functions")
     // The commit holds exactly the plan directory.
     const files = await sh(root, "git show --stat --format='' HEAD")
-    expect(files.output).toContain("docs/plans/0004-add-math-functions/SCOPE.md")
+    expect(files.output).toContain("docs/plans/0004-add-math-functions/PLAN.md")
     expect(files.output).not.toContain("checks/verify-mathmod.ts")
 
     // Approving again finds nothing staged.

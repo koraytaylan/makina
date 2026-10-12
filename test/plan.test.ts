@@ -27,11 +27,11 @@ const TASK = (name: string, id: string, overrides: Record<string, string> = {}) 
   return { name, frontmatter, body: "`cargo test -p a` passes and proves the module. [INV-1]" }
 }
 
-async function makePlan(tasks: Array<{ name: string; frontmatter: string; body: string }>, extra?: { architecture?: string }): Promise<string> {
+async function makePlan(tasks: Array<{ name: string; frontmatter: string; body: string }>, extra?: { architecture?: string; plan?: string }): Promise<string> {
   dir = join(tmpdir(), `makina-plan-test-${Math.random().toString(36).slice(2)}`)
   const planDir = join(dir, "docs", "plans", "0001-test")
   await mkdir(join(planDir, "tasks"), { recursive: true })
-  await writeFile(join(planDir, "SCOPE.md"), "# scope\n")
+  await writeFile(join(planDir, "PLAN.md"), extra?.plan ?? "# scope\n")
   await writeFile(
     join(planDir, "ARCHITECTURE.md"),
     extra?.architecture ??
@@ -66,9 +66,9 @@ describe("plan loading", () => {
 
   test("refuses missing layout documents", async () => {
     const planDir = await makePlan([TASK("0101-a.md", "a")])
-    await rm(join(planDir, "SCOPE.md"))
-    await expect(loadPlan(planDir)).rejects.toThrow(/SCOPE.md/)
-    await writeFile(join(planDir, "SCOPE.md"), "# scope\n")
+    await rm(join(planDir, "PLAN.md"))
+    await expect(loadPlan(planDir)).rejects.toThrow(/PLAN.md/)
+    await writeFile(join(planDir, "PLAN.md"), "# scope\n")
     await rm(join(planDir, "STATUS.md"))
     await expect(loadPlan(planDir)).rejects.toThrow(/STATUS.md/)
     await writeFile(join(planDir, "STATUS.md"), "# status\n")
@@ -136,5 +136,30 @@ describe("frontmatter updates", () => {
     const next = withFrontmatter(text, { gated: "false" })
     expect(next).toContain("gated: false")
     expect(next).toMatch(/^---\n.*\n---\nbody$/s)
+  })
+})
+
+describe("plan-level frontmatter (PLAN.md)", () => {
+  const PLAN_DOC = (frontmatter: string): string => `---\n${frontmatter}\n---\n# scope\n`
+
+  test("reads depends_on and status from PLAN.md frontmatter", async () => {
+    const planDir = await makePlan([TASK("0101-a.md", "a")], { plan: PLAN_DOC('objective: build a thing\ndepends_on: [0001-base]\nstatus: completed') })
+    const plan = await loadPlan(planDir)
+    expect(plan.dependsOn).toEqual(["0001-base"])
+    expect(plan.status).toBe("completed")
+  })
+
+  test("a plan without PLAN.md frontmatter defaults to todo with no dependencies", async () => {
+    const planDir = await makePlan([TASK("0101-a.md", "a")])
+    const plan = await loadPlan(planDir)
+    expect(plan.dependsOn).toEqual([])
+    expect(plan.status).toBe("todo")
+  })
+
+  test("refuses a malformed plan status and a non-list depends_on", async () => {
+    const badStatus = await makePlan([TASK("0101-a.md", "a")], { plan: PLAN_DOC("status: whenever") })
+    await expect(loadPlan(badStatus)).rejects.toThrow(/status must be one of/)
+    const badDeps = await makePlan([TASK("0101-a.md", "a")], { plan: PLAN_DOC("depends_on: 3") })
+    await expect(loadPlan(badDeps)).rejects.toThrow(/depends_on must be a list of plan slugs/)
   })
 })

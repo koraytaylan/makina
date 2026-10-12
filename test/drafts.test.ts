@@ -73,8 +73,8 @@ describe("draft argument matching", () => {
 describe("review ordering", () => {
   test("planDocOrder puts plan documents first, then task packets, then the rest", () => {
     expect(
-      planDocOrder(["tasks/0102-b.md", "notes.md", "STATUS.md", "tasks/0101-a.md", "SCOPE.md", "ARCHITECTURE.md"]),
-    ).toEqual(["SCOPE.md", "ARCHITECTURE.md", "STATUS.md", "tasks/0101-a.md", "tasks/0102-b.md", "notes.md"])
+      planDocOrder(["tasks/0102-b.md", "notes.md", "STATUS.md", "tasks/0101-a.md", "PLAN.md", "ARCHITECTURE.md"]),
+    ).toEqual(["PLAN.md", "ARCHITECTURE.md", "STATUS.md", "tasks/0101-a.md", "tasks/0102-b.md", "notes.md"])
   })
 
   test("collectDraftFiles walks a draft directory into review-ordered relative paths", async () => {
@@ -82,12 +82,12 @@ describe("review ordering", () => {
     const dir = join(base, "0004-x")
     await mkdir(join(dir, "tasks"), { recursive: true })
     await writeFile(join(dir, "STATUS.md"), "# status\n")
-    await writeFile(join(dir, "SCOPE.md"), "# scope\n")
+    await writeFile(join(dir, "PLAN.md"), "# scope\n")
     await writeFile(join(dir, "ARCHITECTURE.md"), "# arch\n")
     await writeFile(join(dir, "tasks", "0101-a.md"), "a\n")
     await writeFile(join(dir, "tasks", "0201-b.md"), "b\n")
     expect(await collectDraftFiles(dir)).toEqual([
-      "SCOPE.md",
+      "PLAN.md",
       "ARCHITECTURE.md",
       "STATUS.md",
       "tasks/0101-a.md",

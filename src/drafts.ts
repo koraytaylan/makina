@@ -56,7 +56,7 @@ export function matchDraftName(drafts: string[], arg: string, staging: string): 
 }
 
 /** Review order of draft files: plan documents first, then task packets, then anything else. */
-const PLAN_DOCS = ["SCOPE.md", "ARCHITECTURE.md", "STATUS.md"]
+const PLAN_DOCS = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
 
 export function planDocOrder(paths: string[]): string[] {
   const rank = (path: string): number => {

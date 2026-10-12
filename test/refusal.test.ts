@@ -56,6 +56,8 @@ describe("non-repository refusals", () => {
         dir: root,
         relPath: "docs/plans/0001-x",
         slug: "0001-x",
+        dependsOn: [],
+        status: "todo",
         scope: "",
         architecture: "",
         tasks: [],

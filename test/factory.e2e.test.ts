@@ -284,9 +284,9 @@ async function buildRepo(name: string, gateCommand: string, options: { independe
   await writeFile(join(root, "checks", "verify-mathmod.ts"), VERIFY_MATHMOD)
   await writeFile(join(root, "checks", "verify-mathops.ts"), VERIFY_MATHOPS)
   await writeFile(join(root, "docs", "plans", "STATUS.md"), "# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n")
-  await writeFile(join(planDir, "SCOPE.md"), "# Add a math module\n")
+  await writeFile(join(planDir, "PLAN.md"), "# Add a math module\n")
   await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
-  await writeFile(join(planDir, "STATUS.md"), "# Plan 0001 — status\n")
+  await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")
   await writeFile(join(planDir, "tasks", "0101-add-math-functions.md"), TASK_0101)
   await writeFile(join(planDir, "tasks", "0102-add-negate-function.md"), options.independent ? TASK_0102_INDEPENDENT : TASK_0102)
   await sh(root, "git init -q -b main && git config user.email t@e.invalid && git config user.name test && git add -A && git commit -qm 'chore: test repo with mathmod plan'")
@@ -399,6 +399,8 @@ describe("factory FSM (mock model, in-thread)", () => {
     expect(board).toContain("| 2/2 |")
     const planStatus = await Bun.file(join(h.root, "docs", "plans", "0001-add-math-module", "STATUS.md")).text()
     expect(planStatus).toContain("## Factory runs")
+    // Completion is stamped in the plan's own STATUS.md as well as the board.
+    expect(planStatus).toContain("status: completed")
     const statusOut = await sh(h.root, "git status --porcelain")
     expect(statusOut.output.trim()).toBe("")
     const branchOut = await sh(h.root, "git branch --list 'plan/*' 'makina/*'")
@@ -633,5 +635,77 @@ describe("factory FSM (mock model, in-thread)", () => {
     expect(h.api.maxInFlight).toBe(1)
     const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
     expect(gate.code).toBe(0)
+  }, 180_000)
+})
+
+/**
+ * A plan whose PLAN.md declares a sibling dependency: the factory may not
+ * start until that dependency is completed in both its own STATUS.md and the
+ * roll-up board.
+ */
+async function dependencyHarness(name: string, dependency: string | undefined): Promise<Harness> {
+  const root = join(tmpdir(), `makina-dep-${name}-${Math.random().toString(36).slice(2)}`)
+  roots.push(root)
+  const planDir = join(root, "docs", "plans", "0001-add-math-module")
+  await mkdir(join(planDir, "tasks"), { recursive: true })
+  await mkdir(join(root, ".makina"), { recursive: true })
+  await mkdir(join(root, "checks"), { recursive: true })
+  await writeFile(join(root, "README.md"), "# mathmod\n\n## Quality gates\n\n- `bun run checks/verify-mathmod.ts` must pass (exit 0).\n")
+  await writeFile(join(root, ".makina", "factory.toml"), `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n`)
+  await writeFile(join(root, "checks", "verify-mathmod.ts"), VERIFY_MATHMOD)
+  await writeFile(join(root, "checks", "verify-mathops.ts"), VERIFY_MATHOPS)
+  const baseRow = dependency === "0002-base" ? "| 0002 | Base | ✅ Complete | 1/1 | ok | [status](0002-base/STATUS.md) |\n" : ""
+  await writeFile(join(root, "docs", "plans", "STATUS.md"), `# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n${baseRow}`)
+  const frontmatter = dependency === undefined ? "" : `---\nobjective: add a math module\ndepends_on: [${dependency}]\nstatus: todo\n---\n`
+  await writeFile(join(planDir, "PLAN.md"), `${frontmatter}# Add a math module\n`)
+  await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
+  await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")
+  await writeFile(join(planDir, "tasks", "0101-add-math-functions.md"), TASK_0101)
+  await writeFile(join(planDir, "tasks", "0102-add-negate-function.md"), TASK_0102_INDEPENDENT)
+  if (dependency === "0002-base") {
+    const base = join(root, "docs", "plans", "0002-base")
+    await mkdir(join(base, "tasks"), { recursive: true })
+    await writeFile(join(base, "STATUS.md"), "---\nstatus: completed\n---\n# Plan 0002 — base\n")
+  }
+  await sh(root, "git init -q -b main && git config user.email t@e.invalid && git config user.name test && git add -A && git commit -qm 'chore: test repo with a dependent plan'")
+  const api = new FakeApi({ develop: DEVELOP, review: ACCEPT, integration: ACCEPT })
+  const config: FactoryConfig = parseFactoryConfig(await Bun.file(join(root, ".makina", "factory.toml")).text())
+  const plan = await loadPlan(planDir)
+  plan.relPath = join("docs", "plans", "0001-add-math-module")
+  return { root, api, config, logs: [], run: () => runFactory({ api, root, plan, config, invokingSessionID: "fake-parent", log: () => {} }) }
+}
+
+describe("plan-level dependency gating", () => {
+  test("refuses to start when a declared dependency has no plan directory", async () => {
+    const h = await dependencyHarness("missing", "0099-nope")
+    const report = await h.run()
+    expect(report).toStartWith("refused:")
+    expect(report).toContain("depends on 0099-nope")
+    expect(report).toContain("no plan directory at docs/plans/0099-nope")
+    // Nothing ran and no worktree was created.
+    expect(h.api.prompts).toHaveLength(0)
+    expect(await pathExists(join(h.root, ".makina", "factory", "0001-add-math-module", "wt"))).toBe(false)
+  }, 180_000)
+
+  test("starts when the dependency is completed in both STATUS.md and the roll-up row", async () => {
+    const h = await dependencyHarness("satisfied", "0002-base")
+    const report = await h.run()
+    expect(report).toStartWith("completed:")
+    expect(h.api.prompts.filter((text) => text.includes("You are the factory developer"))).toHaveLength(2)
+  }, 180_000)
+
+  test("refuses when the two completion records disagree", async () => {
+    const h = await dependencyHarness("unaligned", "0002-base")
+    // Overwrite the roll-up row so the board says planned while STATUS.md says completed.
+    await writeFile(join(h.root, "docs", "plans", "STATUS.md"), "# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n| 0002 | Base | 📋 Planned | 0/1 | pending | [status](0002-base/STATUS.md) |\n")
+    const report = await h.run()
+    expect(report).toStartWith("refused:")
+    expect(report).toContain("0002-base is unaligned")
+  }, 180_000)
+
+  test("a plan without depended-on plans is unaffected", async () => {
+    const h = await dependencyHarness("independent", undefined)
+    const report = await h.run()
+    expect(report).toStartWith("completed:")
   }, 180_000)
 })

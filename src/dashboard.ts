@@ -77,7 +77,7 @@ async function lockIsLive(root: string, slug: string, checkpoint: Checkpoint | u
 async function readPlan(root: string, slug: string, staged: boolean, sessionIsRunning?: (sessionID: string) => boolean): Promise<DashboardPlan> {
   const dir = join(staged ? draftsDir(root) : join(root, "docs", "plans"), slug)
   const statusText = await readFile(join(dir, "STATUS.md"), "utf8").catch(() => "")
-  const scope = await readFile(join(dir, "SCOPE.md"), "utf8").catch(() => "")
+  const scope = await readFile(join(dir, "PLAN.md"), "utf8").catch(() => "")
   const heading = statusText.match(/^# Plan \d{4} — (.*?)(?: — [^\n]*)?$/m)
   const field = (name: string): string => {
     const match = statusText.match(new RegExp(`^- \\*\\*${name}:\\*\\*\\s*(.+)$`, "m"))

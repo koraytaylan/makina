@@ -202,13 +202,13 @@ ${input.objective}
 
 \`\`\`text
 ${draftDir}/
-├── SCOPE.md            what this plan does, one page
+├── PLAN.md             what this plan does, one page (with its frontmatter)
 ├── ARCHITECTURE.md     the three declarations (below)
 ├── STATUS.md           the plan's status board
 └── tasks/WWSS-task-id.md
 \`\`\`
 
-Existing plans in the repository: ${existing}.${staged} Your plan number is ${input.nextNumber} — draft the plan as ${draftDir}/ (directory name ${input.nextNumber}-<ascii-slug>). Each task file has closed YAML frontmatter — id, title, four-digit workstream, kind (task or chore), depends_on, gated: false (never set gated: true), touches, status: todo, merged_as: "" — then an exact title, ordered **Steps:**, and exactly one falsifiable \`- **Done when:**\` criterion naming an in-repo observation (a file, test, or command). The filename is WWSS-<id>.md and its id must match the frontmatter. \`touches\` and Done when paths and commands are relative to ${input.root}.
+Existing plans in the repository: ${existing}.${staged} Your plan number is ${input.nextNumber} — draft the plan as ${draftDir}/ (directory name ${input.nextNumber}-<ascii-slug>). PLAN.md opens with closed YAML frontmatter — \`objective\` (one line), \`depends_on\` (a list of the plan slugs this plan cannot start before — sibling plans under docs/plans/, never task ids), and \`status: todo\` — followed by the prose scope. Each task file has closed YAML frontmatter — id, title, four-digit workstream, kind (task or chore), depends_on, gated: false (never set gated: true), touches, status: todo, merged_as: "" — then an exact title, ordered **Steps:**, and exactly one falsifiable \`- **Done when:**\` criterion naming an in-repo observation (a file, test, or command). The filename is WWSS-<id>.md and its id must match the frontmatter. \`touches\` and Done when paths and commands are relative to ${input.root}.
 
 # Preflight
 
@@ -222,13 +222,13 @@ Work the passes in order. After each pass, spawn a fresh \`explore\` subagent as
 
 **2. Architecture** — ARCHITECTURE.md with the three declarations, each an H2 section holding a Markdown table or 'None — <reason>': ## Invariants (| id | invariant | guards | enforced at |, ids INV-1, INV-2, ...; guards lists the code patterns that build or read what the invariant protects — grep the repository for every matching site; every site must be owned by a task); ## State (every new piece of mutable state: scope, writers, readers, create/replace/destroy, what a late or concurrent update does); ## Untrusted inputs (every input source the plan does not control, and each resource it can consume, bounded per call, per request, and per process). Every INV id must be cited by the task whose Done when proves it. Give the critic the architecture and your consumer inventory.
 
-**3. Packets** — write the real files: SCOPE.md, STATUS.md, and every tasks/WWSS-<id>.md with full frontmatter, closed-packet Steps: (every file, function, type, and command named), exhaustive touches (companion files included), and the Done when citing its INV ids. Intern grain: a junior engineer finishes a task from the document alone in 15-30 minutes; more than six numbered steps is too coarse; kind: chore only for deletions and sweeps.
+**3. Packets** — write the real files: PLAN.md (with its frontmatter: \`objective\`, \`depends_on\`, \`status: todo\`), STATUS.md, and every tasks/WWSS-<id>.md with full frontmatter, closed-packet Steps: (every file, function, type, and command named), exhaustive touches (companion files included), and the Done when citing its INV ids. Intern grain: a junior engineer finishes a task from the document alone in 15-30 minutes; more than six numbered steps is too coarse; kind: chore only for deletions and sweeps.
 
 **4. Closure** — call the makina_validate_plan tool with your draft directory (path: ${draftDir}); it returns every independent issue at once — layout, frontmatter, DAG, declarations, invariant closure, grain. Fix them all; repeat until ok: true. Then spawn one last explore critic on the whole draft; fix its findings; re-validate. Only a clean validator AND a clean critic complete the draft.
 
 # Finish — report for approval (no repository writes, no commits)
 
-1. STATUS.md starts as a small board: run state Not started, tasks 0/N.
+1. STATUS.md starts as a small board with closed YAML frontmatter \`status: todo\` (the factory flips it to \`completed\` at landing, which is what releases dependent plans): run state Not started, tasks 0/N.
 2. The draft stays in ${draftDir}. Do NOT write anything inside ${input.root} and do NOT run git commands that write — a human reviews the draft and approves it with /makina-plan-approve; only approval copies it into docs/plans/ and commits it.
 3. Reply with your report and nothing else after it: the draft directory, one line per task (id, title, Done when), the waves (which tasks are parallel), the invariant list, and the validator's final result. Then: "Review it with /makina-plan-review ${input.nextNumber} in the TUI, and approve it with /makina-plan-approve ${input.nextNumber}."`
 }
@@ -248,7 +248,7 @@ function integrationCore(input: {
   return `${instructionBlock(input.instructions, input.worktree)}
 
 # Plan documents (read them)
-- ${join(input.worktree, input.plan.relPath, "SCOPE.md")}
+- ${join(input.worktree, input.plan.relPath, "PLAN.md")}
 - ${join(input.worktree, input.plan.relPath, "ARCHITECTURE.md")}
 
 # Every task's Done when (run each verbatim when it names a command)

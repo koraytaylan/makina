@@ -28,6 +28,13 @@ export interface Task {
   doneWhen: string
 }
 
+/**
+ * Plan-level status carried by the plan's frontmatter in `PLAN.md` / mirrored
+ * in the plan's `STATUS.md` and the `docs/plans/STATUS.md` roll-up row. Only
+ * `completed` lets a dependent plan start; the factory writes it at landing.
+ */
+export type PlanStatus = "todo" | "in_progress" | "completed" | "failed"
+
 export interface Plan {
   /** Absolute plan directory path. */
   dir: string
@@ -35,6 +42,10 @@ export interface Plan {
   relPath: string
   /** `0001-add-math-module`. */
   slug: string
+  /** Plan-level dependencies: sibling plan slugs this plan cannot start before. */
+  dependsOn: string[]
+  /** Plan-level status from `PLAN.md` frontmatter. */
+  status: PlanStatus
   scope: string
   architecture: string
   tasks: Task[]

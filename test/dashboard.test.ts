@@ -30,7 +30,7 @@ describe("Makina dashboard data", () => {
     await mkdir(join(staged, "tasks"), { recursive: true })
     await mkdir(join(root, ".makina", "factory", "0001-add-widget"), { recursive: true })
     await writeFile(join(published, "STATUS.md"), "# Plan 0001 — Add widget\n- **Status:** In progress.\n- **Progress:** 1/2 tasks.\n- **Outcome:** Pending.\n")
-    await writeFile(join(published, "SCOPE.md"), "# Scope\nBuild the widget.\n")
+    await writeFile(join(published, "PLAN.md"), "# Plan\nBuild the widget.\n")
     await writeFile(join(published, "tasks", "0101-widget.md"), "---\nid: widget\ntitle: Build widget\nstatus: in_progress\n---\n")
     await writeFile(join(staged, "STATUS.md"), "# Plan 0011 — New widget\n")
     await writeFile(join(staged, "tasks", "0101-new.md"), "---\nid: new-widget\ntitle: Draft widget\nstatus: planned\n---\n")
@@ -50,11 +50,11 @@ describe("Makina dashboard data", () => {
       title: "Add widget",
       status: "In progress",
       progress: "1/2 tasks",
-      scope: "# Scope\nBuild the widget.\n",
+      scope: "# Plan\nBuild the widget.\n",
       execution: "running",
       tasks: [{ id: "widget", title: "Build widget", status: "in_progress", stage: "develop" }],
       files: [
-        { path: "SCOPE.md", content: "# Scope\nBuild the widget.\n" },
+        { path: "PLAN.md", content: "# Plan\nBuild the widget.\n" },
         { path: "STATUS.md", content: "# Plan 0001 — Add widget\n- **Status:** In progress.\n- **Progress:** 1/2 tasks.\n- **Outcome:** Pending.\n" },
         { path: "tasks/0101-widget.md", content: "---\nid: widget\ntitle: Build widget\nstatus: in_progress\n---\n" },
       ],

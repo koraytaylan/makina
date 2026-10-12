@@ -20,7 +20,7 @@ conversation).
 | `/makina-plan <objective>` | Authors a plan **right here in this conversation**: the command hands the full four-pass protocol (outline → architecture → packets → closure) to the invoking session as a prompt, so the authoring evolves in the main thread, visible and steerable — the objective is never shipped off to a hidden session. Critics and research run as fresh read-only `explore` subagents the main thread spawns per the protocol, and the author iterates against the `makina_validate_plan` tool until the plan would publish. The draft is staged **outside the repository** (`~/.local/state/makina/drafts/<repo>-<hash>/`, or `$MAKINA_DRAFTS_DIR`): the protocol forbids every repository write and every git write command, so no files and no commits are created there until `/makina-plan-approve` — and approval validates fail-closed before publishing anything. |
 | `/makina-plan-approve <N or name>` | Approves a staged draft: validates it fail-closed against the authoring contract (nothing publishes on any issue), copies it into `docs/plans/` (renumbering when its number was taken since drafting), commits only the plan directory, and consumes the draft. With no argument, approves the only staged draft or lists the staged ones. This is the only step of plan authoring that writes files or commits in the repository. |
 | `/makina-plan-review <N or name>` | **TUI only**: opens the plan review page — a full-page route showing a staged draft with its files in a left sidebar (plan documents first, then task packets) and the selected file's content in a scrollable main area. `↑↓` select a file / scroll content, `tab` switch pane, `r` reload the draft (it may still be growing while the author works), `esc` go back. Read-only: approval stays `/makina-plan-approve`. |
-| `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory — and the run evolves **right here in this conversation**: every factory turn is a prompt the invoking session answers — the user watches each task being built and can steer mid-flight — unless the role's model is configured in `[models]`, in which case the turn runs in a subagent the main thread spawns on that model. Worktrees, task branches, gates, landing, roll-ups, caps, and the lock stay host-owned; reviews keep their independence because each round is judged by a fresh read-only reviewer — a host-spawned subagent on `[models]`.reviewer when configured, else a read-only `explore` subagent the main thread spawns and whose verdict — and only its verdict — is relayed. Turns in the invoking conversation serialize (one conversation answers one prompt at a time); role subagents run their own conversations, so with `concurrency` > 1 they work in parallel while worktree and landing work still serialize. The chat receives the final report when the run finishes; per-task state is visible in the Makina dashboard and the server log. |
+| `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory — after refusing any plan whose `PLAN.md` `depends_on` plans are not yet completed in both records — and the run evolves **right here in this conversation**: every factory turn is a prompt the invoking session answers — the user watches each task being built and can steer mid-flight — unless the role's model is configured in `[models]`, in which case the turn runs in a subagent the main thread spawns on that model. Worktrees, task branches, gates, landing, roll-ups, caps, and the lock stay host-owned; reviews keep their independence because each round is judged by a fresh read-only reviewer — a host-spawned subagent on `[models]`.reviewer when configured, else a read-only `explore` subagent the main thread spawns and whose verdict — and only its verdict — is relayed. Turns in the invoking conversation serialize (one conversation answers one prompt at a time); role subagents run their own conversations, so with `concurrency` > 1 they work in parallel while worktree and landing work still serialize. The chat receives the final report when the run finishes; per-task state is visible in the Makina dashboard and the server log. |
 | `/makina-config` | **TUI only**: a short guided editor — base branch prompt, land strategy select, concurrency prompt — applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
 
 No agent files are installed anywhere: everything ships in the plugin.
@@ -60,17 +60,28 @@ Only `/makina-plan-approve` writes into the repository, and it validates
 fail-closed before it does.
 
 The plan directory follows the Makina authoring contract
-(`SCOPE.md`, `ARCHITECTURE.md` with `## Invariants` / `## State` /
+(`PLAN.md` with frontmatter `objective`, `depends_on`, `status`, the plan-level
+scope below it, `ARCHITECTURE.md` with `## Invariants` / `## State` /
 `## Untrusted inputs`, `STATUS.md`, and `tasks/WWSS-*.md` with frontmatter
 `id`, `title`, `workstream`, `kind`, `depends_on`, `gated`, `touches`,
 `status`, `merged_as`, ordered `**Steps:**`, and exactly one falsifiable
 `- **Done when:**`). Historical monolithic task-list plans are refused, not
 executed. The `makina_validate_plan` tool returns every independent authoring
-issue at once: layout, frontmatter, the DAG, architecture declarations,
+issue at once: layout, frontmatter, the task DAG, architecture declarations,
 invariant closure (every INV id proved by some task; no task citing an
 undeclared one), and intern grain (one owner per file, at most six steps, no
 whole-tree globs on construction tasks, no compound package-proof Done whens,
 duplicate ids, cycles, all-gated plans).
+
+**Plan-level dependencies.** `PLAN.md`'s `depends_on` names the sibling plans
+(under `docs/plans/`) a plan cannot start before; `/makina-implement` refuses
+the run until every one is completed. Completion is a plan-level status
+recorded in two places — the plan's own `STATUS.md` frontmatter (`status:
+completed`) and its row in `docs/plans/STATUS.md` — and the two must agree: an
+unaligned pair refuses the dependent run rather than guessing. The factory
+writes both at landing, so a landed plan releases the plans that depend on it.
+Plan dependencies are authoring-time facts: the validator checks their shape,
+never their existence, and approval is not gated on them.
 
 ## Install
 
@@ -149,6 +160,10 @@ and may not even be callable).
 
 - **Host-owned lifecycle**: task status, landing OIDs, and the roll-up are
   written by the factory, never by the conversation.
+- **Plan-level gating**: before the lock or any model spend, `/makina-implement`
+  refuses a plan whose `PLAN.md` `depends_on` plans are not completed in both
+  their own `STATUS.md` and the `docs/plans/STATUS.md` roll-up row; disagreement
+  between the two records is refused, not resolved.
 - **Isolation**: each task gets a worktree under `.makina/factory/`
   (gitignored, ensured at preflight); every packet forbids git write commands
   — the host owns the branches and does the committing; reviews run as fresh
@@ -167,9 +182,11 @@ and may not even be callable).
   and a reviewer judges `base..HEAD` against the plan documents and every
   Done when; findings go to a fix pass; caps exhausted → the plan fails and
   the branch does not land, but every task stays landed.
-- **Landing**: roll-up rows (plan `STATUS.md`, `docs/plans/STATUS.md` when
-  present) are committed on the plan branch, then `squash`/`merge` onto the
-  base branch; the integration worktree and plan branch are purged.
+- **Landing**: completion is stamped in both records a dependent plan's start is
+  judged on — the plan's own `STATUS.md` (`status: completed`) and its
+  `docs/plans/STATUS.md` roll-up row (appended when the board has none) — then
+  `squash`/`merge` onto the base branch; the integration worktree and plan
+  branch are purged.
 - **Lock**: a run lock under `.makina/factory/<slug>/` refuses concurrent
   runs and goes stale after 30 minutes.
 

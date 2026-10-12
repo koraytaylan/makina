@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { recordPlanRun, recordRollupRow } from "../src/status.ts"
+import { assessPlanCompletion, planStatusError, readPlanStatusMarker, readRollupStatus, recordPlanRun, recordRollupRow } from "../src/status.ts"
 import { ensureGitignore } from "../src/checkpoint.ts"
 
 let base = ""
@@ -51,13 +51,72 @@ describe("roll-up board row update", () => {
     expect(text).not.toContain("📋 Planned")
   })
 
-  test("returns false when the board or row is absent", async () => {
+  test("returns false when the board is absent, appends a row when it is present", async () => {
     const root = await scratch()
     expect(await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")).toBe(false)
     const plansDir = join(root, "docs", "plans")
     await mkdir(plansDir, { recursive: true })
     await writeFile(join(plansDir, "STATUS.md"), "# board\n\n| 0002 | other | 📋 Planned | 0/1 | x | y |\n")
-    expect(await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")).toBe(false)
+    // A board without a row for this plan gains one, so the two records align.
+    expect(await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")).toBe(true)
+    const text = await readFile(join(plansDir, "STATUS.md"), "utf8")
+    expect(text).toContain("| 0001 | 0001-add-math | ✅ Complete | 2/2 |")
+  })
+})
+
+describe("plan-level completion and dependency gating", () => {
+  async function publishPlan(root: string, slug: string, statusText: string): Promise<void> {
+    const dir = join(root, "docs", "plans", slug)
+    await mkdir(join(dir, "tasks"), { recursive: true })
+    await writeFile(join(dir, "STATUS.md"), statusText)
+  }
+
+  async function board(root: string, row: string): Promise<void> {
+    const plansDir = join(root, "docs", "plans")
+    await mkdir(plansDir, { recursive: true })
+    await writeFile(join(plansDir, "STATUS.md"), `# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n${row}\n`)
+  }
+
+  test("reads the plan's own STATUS.md marker from frontmatter and from a bullet", async () => {
+    const root = await scratch()
+    const dir = join(root, "docs", "plans", "0001-a")
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, "STATUS.md"), "---\nstatus: completed\n---\n# Plan 0001\n")
+    expect(await readPlanStatusMarker(dir)).toBe("completed")
+    await writeFile(join(dir, "STATUS.md"), "# Plan 0001\n- **Status:** In progress.\n")
+    expect(await readPlanStatusMarker(dir)).toBe("in_progress")
+  })
+
+  test("a plan is complete only when STATUS.md and the roll-up row agree", async () => {
+    const root = await scratch()
+    await publishPlan(root, "0001-a", "---\nstatus: completed\n---\n")
+    await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
+    const aligned = await assessPlanCompletion(root, "0001-a")
+    expect(aligned.completed).toBe(true)
+    expect(aligned.rollup).toBe("completed")
+
+    // Unaligned: STATUS.md complete, board still planned.
+    await board(root, "| 0001 | A | 📋 Planned | 0/1 | pending | [status](0001-a/STATUS.md) |")
+    const unaligned = await assessPlanCompletion(root, "0001-a")
+    expect(unaligned.completed).toBe(false)
+    expect(unaligned.detail).toContain("unaligned")
+  })
+
+  test("planStatusError refuses on a missing dependency and on an incomplete one", async () => {
+    const root = await scratch()
+    await publishPlan(root, "0001-a", "---\nstatus: completed\n---\n")
+    await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
+
+    const missing = await planStatusError(root, "0002-b", ["nope"])
+    expect(missing).toContain("depends on nope")
+    expect(missing).toContain("no plan directory at docs/plans/nope")
+
+    await publishPlan(root, "0003-c", "---\nstatus: in_progress\n---\n")
+    const incomplete = await planStatusError(root, "0002-b", ["0003-c"])
+    expect(incomplete).toContain("cannot start yet")
+
+    // Positive control: every dependency completed in both records.
+    expect(await planStatusError(root, "0002-b", ["0001-a"])).toBeUndefined()
   })
 })
 

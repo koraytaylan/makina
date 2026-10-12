@@ -1,11 +1,12 @@
 import { parse as parseYaml } from "yaml"
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
-import type { Plan, Task, TaskKind, TaskStatus } from "./types.ts"
+import type { Plan, PlanStatus, Task, TaskKind, TaskStatus } from "./types.ts"
 
 export class PlanError extends Error {}
 
 const FILE_PATTERN = /^(\d{4})-([a-z0-9-]+)\.md$/
+const PLAN_STATUSES: PlanStatus[] = ["todo", "in_progress", "completed", "failed"]
 const STATUSES: TaskStatus[] = ["todo", "in_progress", "in_review", "done", "failed"]
 const KINDS: TaskKind[] = ["task", "chore"]
 const LOCKFILE_PATHS = new Set([
@@ -21,6 +22,46 @@ const LOCKFILE_PATHS = new Set([
 export function normalizeTaskStatus(value: unknown): TaskStatus | undefined {
   const status = value === "planned" ? "todo" : value
   return STATUSES.includes(status as TaskStatus) ? (status as TaskStatus) : undefined
+}
+
+/** Normalize the common authoring synonyms to the factory's canonical plan status. */
+export function normalizePlanStatus(value: unknown): PlanStatus | undefined {
+  if (typeof value !== "string") return undefined
+  const key = value.trim().toLowerCase().replace(/[\s-]+/g, "_")
+  const status = key === "planned" || key === "not_started" ? "todo" : key === "done" || key === "complete" ? "completed" : key
+  return PLAN_STATUSES.includes(status as PlanStatus) ? (status as PlanStatus) : undefined
+}
+
+interface PlanDocument {
+  status: PlanStatus
+  dependsOn: string[]
+  issues: string[]
+}
+
+/**
+ * Read `PLAN.md`'s frontmatter: the plan-level `depends_on` list (sibling plan
+ * slugs) and its `status`. Missing frontmatter is tolerated — a plan simply
+ * starts as `todo` with no dependencies — but a present field must be
+ * well-formed, and a malformed one is an authoring issue.
+ */
+export async function parsePlanDocument(path: string): Promise<PlanDocument> {
+  const text = await readFile(path, "utf8").catch(() => "")
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
+  if (!match) return { status: "todo", dependsOn: [], issues: [] }
+  let meta: Record<string, unknown>
+  try {
+    meta = parseYaml(match[1]) as Record<string, unknown>
+  } catch (error) {
+    return { status: "todo", dependsOn: [], issues: [`PLAN.md: frontmatter is not valid YAML: ${(error as Error).message}`] }
+  }
+  const issues: string[] = []
+  const status = meta.status === undefined ? "todo" : normalizePlanStatus(meta.status)
+  if (!status) issues.push(`PLAN.md: status must be one of ${PLAN_STATUSES.join(", ")}`)
+  const dependsOn = meta.depends_on ?? []
+  if (!Array.isArray(dependsOn) || dependsOn.some((dep) => typeof dep !== "string")) {
+    issues.push("PLAN.md: depends_on must be a list of plan slugs")
+  }
+  return { status: status ?? "todo", dependsOn: Array.isArray(dependsOn) ? (dependsOn as string[]) : [], issues }
 }
 
 export interface PlanValidation {
@@ -41,12 +82,17 @@ export async function validatePlan(planDir: string): Promise<PlanValidation> {
   const entries = await readdir(planDir).catch(() => undefined)
   if (!entries) return { issues: [`plan directory not found: ${planDir}`] }
 
-  for (const doc of ["SCOPE.md", "ARCHITECTURE.md", "STATUS.md"]) {
+  for (const doc of ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]) {
     if (!entries.includes(doc)) issues.push(`plan is missing ${doc}`)
   }
   if (!entries.includes("tasks")) {
     issues.push("plan has no tasks/ directory — historical monolithic task-list plans are inert records, not executable inputs")
   }
+
+  const planDoc = entries.includes("PLAN.md")
+    ? await parsePlanDocument(join(planDir, "PLAN.md"))
+    : { status: "todo" as PlanStatus, dependsOn: [] as string[], issues: [] as string[] }
+  issues.push(...planDoc.issues)
 
   const architecture = entries.includes("ARCHITECTURE.md")
     ? await readFile(join(planDir, "ARCHITECTURE.md"), "utf8").catch(() => "")
@@ -145,11 +191,11 @@ export async function validatePlan(planDir: string): Promise<PlanValidation> {
 
   if (issues.length > 0) return { issues }
 
-  const scope = entries.includes("SCOPE.md")
-    ? await readFile(join(planDir, "SCOPE.md"), "utf8")
+  const scope = entries.includes("PLAN.md")
+    ? await readFile(join(planDir, "PLAN.md"), "utf8")
     : ""
   const slug = planDir.split("/").filter(Boolean).pop()!
-  return { plan: { dir: planDir, relPath: planDir, slug, scope, architecture, tasks }, issues: [] }
+  return { plan: { dir: planDir, relPath: planDir, slug, dependsOn: planDoc.dependsOn, status: planDoc.status, scope, architecture, tasks }, issues: [] }
 }
 
 /**

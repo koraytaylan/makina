@@ -32,7 +32,7 @@ import {
   reviewerFixPacket,
   verdictRetryPacket,
 } from "./prompts.ts"
-import { recordPlanRun, recordRollupRow } from "./status.ts"
+import { planStatusError, recordPlanRun, recordRollupRow, writeStatusMarker, ROLLUP_COMPLETE } from "./status.ts"
 import { parseModelRef, promptAndExtract, spawnSession, type SessionApi } from "./sessions.ts"
 import { parseVerdict } from "./verdict.ts"
 
@@ -155,6 +155,13 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
   if (!(await statusClean(root))) {
     return "refused: the working tree is not clean — commit or stash before running the factory"
   }
+
+  // Plan-level dependencies: a plan never starts before the plans it declares
+  // in its PLAN.md frontmatter are completed. Completion must be recorded in
+  // both the dependency's own STATUS.md and the docs/plans/STATUS.md roll-up
+  // row — an unaligned pair is refused rather than guessed at.
+  const dependencyError = await planStatusError(root, slug, plan.dependsOn)
+  if (dependencyError) return dependencyError
 
   const release = await acquireLock(root, slug)
   try {
@@ -298,7 +305,10 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
 
     // ---- Roll-up, landing, purge ------------------------------------------
     await recordPlanRun(join(integrationWorktree, plan.relPath), `completed ${runnable.length}/${runnable.length}${skipped.length ? `, ${skipped.length} gated skipped` : ""}; integration rounds ${integration.detail}`)
-    const rolledUp = await recordRollupRow(integrationWorktree, slug, "✅ Complete", `${runnable.length}/${runnable.length}`)
+    // Stamp completion in both records a dependent plan's start is judged on:
+    // the plan's own STATUS.md frontmatter and the docs/plans/STATUS.md row.
+    await writeStatusMarker(join(integrationWorktree, plan.relPath, "STATUS.md"), "completed")
+    const rolledUp = await recordRollupRow(integrationWorktree, slug, ROLLUP_COMPLETE, `${runnable.length}/${runnable.length}`)
     if (rolledUp) log("updated the docs/plans/STATUS.md roll-up row on the plan branch")
     await commitAll(integrationWorktree, `chore: record completion of ${slug}`)
 

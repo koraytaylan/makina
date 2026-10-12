@@ -59,7 +59,7 @@ export default Plugin.define({
       editor.add({
         name: "validate_plan",
         description:
-          "Validate a drafted Makina-style plan directory against the authoring contract (layout, frontmatter, DAG, architecture declarations, invariant closure, grain). Returns every independent issue at once; ok=true means the plan would publish.",
+          "Validate a drafted Makina-style plan directory against the authoring contract (layout, PLAN.md and task frontmatter, the task and plan-level DAGs, architecture declarations, invariant closure, grain). Returns every independent issue at once; ok=true means the plan would publish.",
         input: {
           type: "object",
           properties: {

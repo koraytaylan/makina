@@ -1,5 +1,8 @@
-import { readFile, writeFile } from "node:fs/promises"
+import { readFile, readdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { parse as parseYaml } from "yaml"
+import { normalizePlanStatus, withFrontmatter } from "./plan.ts"
+import type { PlanStatus } from "./types.ts"
 
 export class RollupError extends Error {}
 
@@ -7,7 +10,28 @@ function stamp(): string {
   return new Date().toISOString().replace("T", " ").replace(/\.\d+Z$/, "Z")
 }
 
-/** Append a run line to the plan's STATUS.md under a `## Factory runs` section. */
+/** The plan's own status markers, in one place: PLAN.md and STATUS.md. */
+export const PLAN_STATUSES: PlanStatus[] = ["todo", "in_progress", "completed", "failed"]
+
+/** The completion marker the factory writes into STATUS.md frontmatter at landing. */
+export const COMPLETED: PlanStatus = "completed"
+/** The roll-up board cell for a completed plan. */
+export const ROLLUP_COMPLETE = "✅ Complete"
+
+function frontmatter(text: string): Record<string, unknown> | undefined {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
+  if (!match) return undefined
+  try {
+    const parsed = parseYaml(match[1])
+    return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * Append a run line to the plan's STATUS.md under a `## Factory runs` section.
+ */
 export async function recordPlanRun(planDir: string, line: string): Promise<void> {
   const path = join(planDir, "STATUS.md")
   let text = ""
@@ -26,10 +50,47 @@ export async function recordPlanRun(planDir: string, line: string): Promise<void
   await writeFile(path, text)
 }
 
+/** Set a `status:` field in a Markdown file's frontmatter, if it has one. */
+export async function writeStatusMarker(path: string, status: string): Promise<void> {
+  const text = await readFile(path, "utf8").catch(() => undefined)
+  if (text === undefined) return
+  try {
+    await writeFile(path, withFrontmatter(text, { status }))
+  } catch {
+    // No frontmatter block to update — the roll-up row still carries it.
+  }
+}
+
+/** The status recorded in a plan's own STATUS.md (frontmatter, then bullet). */
+export async function readPlanStatusMarker(planDir: string): Promise<PlanStatus | undefined> {
+  const text = await readFile(join(planDir, "STATUS.md"), "utf8").catch(() => undefined)
+  if (text === undefined) return undefined
+  const meta = frontmatter(text)
+  const fromYaml = normalizePlanStatus(meta?.status)
+  if (fromYaml) return fromYaml
+  const bullet = text.match(/^- \*\*Status:\*\*\s*(.+)$/m)
+  return bullet ? normalizePlanStatus(bullet[1].trim().replace(/\.$/, "").toLowerCase()) : undefined
+}
+
+/** The roll-up board's status cell for a plan number, if the board has a row. */
+export async function readRollupStatus(root: string, slug: string): Promise<PlanStatus | undefined> {
+  const text = await readFile(join(root, "docs", "plans", "STATUS.md"), "utf8").catch(() => undefined)
+  if (text === undefined) return undefined
+  const number = slug.split("-")[0]
+  for (const line of text.split("\n")) {
+    const cells = line.split("|").map((cell) => cell.trim())
+    if (cells.length >= 6 && cells[1] === number) {
+      return /complete/i.test(cells[3]) ? "completed" : /fail/i.test(cells[3]) ? "failed" : "todo"
+    }
+  }
+  return undefined
+}
+
 /**
- * Update the plan's row in the `docs/plans/STATUS.md` roll-up board, if one
- * exists. Returns false when the board or the row is absent (best effort —
- * the plan's own STATUS.md is the authoritative record).
+ * Update the plan's row in the `docs/plans/STATUS.md` roll-up board, appending
+ * one when the board exists but has no row yet. Returns false when there is no
+ * board at all (best effort — the plan's own STATUS.md is the authoritative
+ * record).
  */
 export async function recordRollupRow(root: string, slug: string, status: string, tasks: string): Promise<boolean> {
   const path = join(root, "docs", "plans", "STATUS.md")
@@ -41,7 +102,6 @@ export async function recordRollupRow(root: string, slug: string, status: string
   }
   const number = slug.split("-")[0]
   const lines = text.split("\n")
-  let found = false
   for (let i = 0; i < lines.length; i++) {
     const cells = lines[i].split("|").map((cell) => cell.trim())
     if (cells.length >= 6 && cells[1] === number) {
@@ -49,11 +109,79 @@ export async function recordRollupRow(root: string, slug: string, status: string
       cells[4] = tasks
       lines[i] = cells.join(" | ").replace(/^\|/, "|").replace(/ $/, "")
       if (!lines[i].startsWith("|")) lines[i] = "|" + lines[i]
-      found = true
-      break
+      await writeFile(path, lines.join("\n"))
+      return true
     }
   }
-  if (!found) return false
-  await writeFile(path, lines.join("\n"))
+  // Board present but no row for this plan: append one so the two records
+  // stay aligned at completion.
+  const row = `| ${number} | ${slug} | ${status} | ${tasks} | — | [status](${slug}/STATUS.md) |`
+  await writeFile(path, text.replace(/\n*$/, "\n") + row + "\n")
   return true
 }
+
+export interface PlanStatusAssessment {
+  /** The plan's own STATUS.md marker, when it has one. */
+  own?: PlanStatus
+  /** The docs/plans/STATUS.md roll-up marker, when the board has a row. */
+  rollup?: PlanStatus
+  /** True only when both records agree on `completed`. */
+  completed: boolean
+  /** A human-readable account of the assessment, for the refusal message. */
+  detail: string
+}
+
+/**
+ * Assess whether a plan is complete: the plan's own STATUS.md and the
+ * docs/plans/STATUS.md roll-up row must agree, and only then can a dependent
+ * plan start. Unaligned records refuse the run rather than guessing.
+ */
+export async function assessPlanCompletion(root: string, slug: string): Promise<PlanStatusAssessment> {
+  const dir = join(root, "docs", "plans", slug)
+  const [own, rollup] = await Promise.all([readPlanStatusMarker(dir), readRollupStatus(root, slug)])
+  if (own === undefined && rollup === undefined) {
+    return { own, rollup, completed: false, detail: `no completion record in ${slug}/STATUS.md or docs/plans/STATUS.md` }
+  }
+  if (own !== undefined && rollup !== undefined && own !== rollup) {
+    return {
+      own,
+      rollup,
+      completed: false,
+      detail: `${slug} is unaligned: STATUS.md says '${own}' but the roll-up row says '${rollup}'`,
+    }
+  }
+  const agreed = own ?? rollup!
+  return {
+    own,
+    rollup,
+    completed: agreed === "completed",
+    detail: `${slug} is '${agreed}'`,
+  }
+}
+
+/**
+ * Refuse a run whose plan-level dependencies are not completed. Each
+ * dependency must live under docs/plans/ and be marked complete in both its
+ * own STATUS.md and the roll-up board. Returns undefined when every
+ * dependency is satisfied.
+ */
+export async function planStatusError(root: string, slug: string, dependsOn: string[]): Promise<string | undefined> {
+  const blocking: string[] = []
+  const missing: string[] = []
+  for (const dep of dependsOn) {
+    const present = await readdir(join(root, "docs", "plans", dep)).then(() => true, () => false)
+    if (!present) {
+      missing.push(dep)
+      continue
+    }
+    const assessment = await assessPlanCompletion(root, dep)
+    if (!assessment.completed) blocking.push(assessment.detail)
+  }
+  if (missing.length === 0 && blocking.length === 0) return undefined
+  return [
+    `refused: plan '${slug}' depends on ${dependsOn.join(", ")} and cannot start yet`,
+    ...missing.map((dep) => `- ${dep}: no plan directory at docs/plans/${dep}`),
+    ...blocking.map((detail) => `- ${detail}`),
+  ].join("\n")
+}
+

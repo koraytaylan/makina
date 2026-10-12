@@ -55,7 +55,7 @@ async function planFixture(tasks: Array<{ name: string; frontmatter: string; bod
   dir = join(tmpdir(), `makina-validate-${Math.random().toString(36).slice(2)}`)
   const planDir = join(dir, "docs", "plans", "0001-x")
   await mkdir(join(planDir, "tasks"), { recursive: true })
-  for (const doc of layout?.docs ?? ["SCOPE.md", "STATUS.md"]) {
+  for (const doc of layout?.docs ?? ["PLAN.md", "STATUS.md"]) {
     await writeFile(join(planDir, doc), "# doc\n")
   }
   await writeFile(join(planDir, "ARCHITECTURE.md"), layout?.architecture ?? ARCHITECTURE)
@@ -82,7 +82,7 @@ describe("plan validation (all issues at once)", () => {
       { docs: [] },
     )
     const { issues } = await validatePlan(planDir)
-    expect(issues).toContain("plan is missing SCOPE.md")
+    expect(issues).toContain("plan is missing PLAN.md")
     expect(issues).toContain("plan is missing STATUS.md")
     expect(issues.some((issue) => issue.includes("status must be one of"))).toBe(true)
     expect(issues.some((issue) => issue.includes("missing a '- **Done when:**'"))).toBe(true)

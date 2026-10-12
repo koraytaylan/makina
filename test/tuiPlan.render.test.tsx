@@ -36,7 +36,7 @@ async function fixture(): Promise<string> {
   dirs.push(dir)
   await mkdir(join(dir, "tasks"), { recursive: true })
   await writeFile(join(dir, "STATUS.md"), "# Status marker\n")
-  await writeFile(join(dir, "SCOPE.md"), "# Scope marker\n")
+  await writeFile(join(dir, "PLAN.md"), "# Plan marker\n")
   await writeFile(join(dir, "ARCHITECTURE.md"), "# Architecture marker\n")
   await writeFile(join(dir, "tasks", "0101-first.md"), "# First task marker\n")
   return dir
@@ -68,13 +68,13 @@ describe("plan review page (headless render)", () => {
   test("shows the draft files in the sidebar and the selected file's content", async () => {
     const dir = await fixture()
     const setup = await open(dir)
-    const frame = await waitFrame(setup, (candidate) => candidate.includes("SCOPE.md") && candidate.includes("Scope marker"))
+    const frame = await waitFrame(setup, (candidate) => candidate.includes("PLAN.md") && candidate.includes("Plan marker"))
 
     expect(frame).toContain("makina plan review")
     expect(frame).toContain("0004-x")
     expect(frame).toContain("esc back")
     // Sidebar order: plan documents first, then task packets.
-    expect(frame.indexOf("SCOPE.md")).toBeLessThan(frame.indexOf("ARCHITECTURE.md"))
+    expect(frame.indexOf("PLAN.md")).toBeLessThan(frame.indexOf("ARCHITECTURE.md"))
     expect(frame.indexOf("ARCHITECTURE.md")).toBeLessThan(frame.indexOf("STATUS.md"))
     expect(frame.indexOf("STATUS.md")).toBeLessThan(frame.indexOf("tasks/0101-first.md"))
   }, 30_000)
@@ -82,7 +82,7 @@ describe("plan review page (headless render)", () => {
   test("arrow keys move the sidebar selection and swap the content pane", async () => {
     const dir = await fixture()
     const setup = await open(dir)
-    await waitFrame(setup, (frame) => frame.includes("Scope marker"))
+    await waitFrame(setup, (frame) => frame.includes("Plan marker"))
 
     setup.mockInput.pressKey("ARROW_DOWN")
     await waitFrame(setup, (frame) => frame.includes("Architecture marker"))
@@ -95,7 +95,7 @@ describe("plan review page (headless render)", () => {
 
     // Wrap-around comes back to the first file.
     setup.mockInput.pressKey("ARROW_DOWN")
-    await waitFrame(setup, (frame) => frame.includes("Scope marker"))
+    await waitFrame(setup, (frame) => frame.includes("Plan marker"))
   }, 30_000)
 
   test("a missing draft directory renders the error instead of files", async () => {
@@ -103,6 +103,6 @@ describe("plan review page (headless render)", () => {
     const setup = await open(dir)
     const frame = await waitFrame(setup, (candidate) => candidate.includes("ENOENT"))
     expect(frame).not.toContain("The draft has no files yet.")
-    expect(frame).not.toContain("SCOPE.md")
+    expect(frame).not.toContain("PLAN.md")
   }, 30_000)
 })
