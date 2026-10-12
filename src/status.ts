@@ -94,21 +94,18 @@ export async function readRollupStatus(root: string, slug: string): Promise<Plan
  */
 export async function recordRollupRow(root: string, slug: string, status: string, tasks: string): Promise<boolean> {
   const path = join(root, "docs", "plans", "STATUS.md")
-  let text: string
-  try {
-    text = await readFile(path, "utf8")
-  } catch {
-    return false
-  }
   const number = slug.split("-")[0]
+  // Read once per invocation: appending must see the row a prior plan added.
+  let text = await readFile(path, "utf8").catch(() => undefined)
+  if (text === undefined) return false
   const lines = text.split("\n")
   for (let i = 0; i < lines.length; i++) {
     const cells = lines[i].split("|").map((cell) => cell.trim())
     if (cells.length >= 6 && cells[1] === number) {
       cells[3] = status
       cells[4] = tasks
-      lines[i] = cells.join(" | ").replace(/^\|/, "|").replace(/ $/, "")
-      if (!lines[i].startsWith("|")) lines[i] = "|" + lines[i]
+      // Rebuild from the split cells; the line always has the leading pipe.
+      lines[i] = `| ${cells.slice(1).join(" | ")}`
       await writeFile(path, lines.join("\n"))
       return true
     }

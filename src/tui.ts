@@ -10,6 +10,7 @@ import { join } from "node:path"
 import { parseFactoryConfig } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { isGitRepo } from "./git.ts"
+import { applyPlanRepairs, scanPlanRepairs, type RepairReport } from "./repair.ts"
 import { registerPlanReview } from "./tuiPlan.tsx"
 import { registerMakinaDashboard } from "./tuiDashboard.tsx"
 
@@ -30,6 +31,18 @@ export default Plugin.define({
           run: () => {
             void runConfig(context).catch((error) => {
               void context.ui.toast.show({ title: "Makina config failed", message: String((error as Error)?.message ?? error), variant: "error" })
+            })
+          },
+        },
+        {
+          id: "makina.repair",
+          title: "Makina plan status repair",
+          group: "Makina",
+          palette: true,
+          slash: { name: "makina-repair" },
+          run: () => {
+            void runRepair(context).catch((error) => {
+              void context.ui.toast.show({ title: "Makina repair failed", message: String((error as Error)?.message ?? error), variant: "error" })
             })
           },
         },
@@ -127,4 +140,61 @@ async function runConfig(context: TuiContext): Promise<void> {
 
 function editedSummary(current: string, next: string | undefined): string {
   return next === undefined || next === current ? current : `${current} → ${next}`
+}
+
+/** Format a repair report for a dialog: what was fixed, what needs a human. */
+function repairMessage(report: RepairReport): string {
+  const lines: string[] = []
+  if (report.repaired.length > 0) {
+    lines.push("Repaired:")
+    for (const repair of report.repaired) lines.push(`- ${repair.slug}: ${repair.changes.join("; ")}`)
+  } else {
+    lines.push("No repairs were needed — every plan's status records match its tasks.")
+  }
+  if (report.healthy.length > 0) lines.push("", `Already up to date: ${report.healthy.join(", ")}`)
+  if (report.flagged.length > 0) {
+    lines.push("", "Left for a human:")
+    for (const finding of report.flagged) lines.push(`- ${finding}`)
+  }
+  if (report.commit) lines.push("", `Committed as ${report.commit.slice(0, 10)}${report.branch ? ` on ${report.branch}` : ""}.`)
+  return lines.join("\n")
+}
+
+/**
+ * /makina-repair: audit every published plan's status records against its
+ * task packets, then either report that everything is current or ask where
+ * the fixes should be committed — directly on the current branch, or on a
+ * fresh repair/<date> branch.
+ */
+async function runRepair(context: TuiContext): Promise<void> {
+  const location = context.location ?? context.data.location.default()
+  const root = location.directory
+
+  if (!(await isGitRepo(root))) {
+    void context.ui.toast.show({
+      title: "Makina repair refused",
+      message: `${root} is not a git repository — the plan records live inside git; run /makina-repair inside a repository`,
+      variant: "error",
+      duration: 6000,
+    })
+    return
+  }
+
+  const scan = await scanPlanRepairs(root)
+  if (scan.repaired.length === 0) {
+    await context.ui.dialog.alert({ title: "Makina repair", message: repairMessage(scan) })
+    return
+  }
+
+  const mode = await context.ui.dialog.select({
+    title: `Repair ${scan.repaired.length} plan(s)? Where should the fixes be committed?`,
+    options: [
+      { title: "Commit directly", value: "direct", description: "Commit the status fixes on the current branch" },
+      { title: "New branch", value: "branch", description: "Commit the status fixes on a fresh repair/<date> branch" },
+    ],
+  })
+  if (mode !== "direct" && mode !== "branch") return
+
+  const report = await applyPlanRepairs(root, scan, (message) => console.log("[makina]", message), mode)
+  await context.ui.dialog.alert({ title: "Makina repair", message: repairMessage(report) })
 }

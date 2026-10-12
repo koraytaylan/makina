@@ -22,6 +22,7 @@ conversation).
 | `/makina-plan-review <N or name>` | **TUI only**: opens the plan review page — a full-page route showing a staged draft with its files in a left sidebar (plan documents first, then task packets) and the selected file's content in a scrollable main area. `↑↓` select a file / scroll content, `tab` switch pane, `r` reload the draft (it may still be growing while the author works), `esc` go back. Read-only: approval stays `/makina-plan-approve`. |
 | `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory — after refusing any plan whose `PLAN.md` `depends_on` plans are not yet completed in both records — and the run evolves **right here in this conversation**: every factory turn is a prompt the invoking session answers — the user watches each task being built and can steer mid-flight — unless the role's model is configured in `[models]`, in which case the turn runs in a subagent the main thread spawns on that model. Worktrees, task branches, gates, landing, roll-ups, caps, and the lock stay host-owned; reviews keep their independence because each round is judged by a fresh read-only reviewer — a host-spawned subagent on `[models]`.reviewer when configured, else a read-only `explore` subagent the main thread spawns and whose verdict — and only its verdict — is relayed. Turns in the invoking conversation serialize (one conversation answers one prompt at a time); role subagents run their own conversations, so with `concurrency` > 1 they work in parallel while worktree and landing work still serialize. The chat receives the final report when the run finishes; per-task state is visible in the Makina dashboard and the server log. |
 | `/makina-config` | **TUI only**: a short guided editor — base branch prompt, land strategy select, concurrency prompt — applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
+| `/makina-repair` | **TUI only**: audits every published plan's status records against the task packets on disk — a plan whose non-gated tasks are all done must read `completed` in `PLAN.md`, its `STATUS.md`, and its `docs/plans/STATUS.md` row, while a plan still in progress stays untouched. Stale records are rewritten and committed; a plan recorded complete while tasks remain is flagged for a human, never demoted. Before committing it asks whether to commit **directly** on the current branch or on a fresh `repair/<date>` branch. Zero model spend. |
 
 No agent files are installed anywhere: everything ships in the plugin.
 
@@ -29,6 +30,12 @@ No agent files are installed anywhere: everything ships in the plugin.
 `tui.ts` beside `index.ts`): a base branch prompt, a land strategy select,
 and a concurrency prompt, applied through the same fail-closed validation
 the factory uses. Escape anywhere cancels with nothing written.
+
+`/makina-repair` runs from the same TUI entry: it scans the published plans,
+shows the stale status records it found, and asks whether to commit the fixes
+directly on the current branch or on a fresh `repair/<date>` branch. It refuses
+to write while the working tree is dirty and never demotes a plan a human
+recorded as complete.
 
 `/makina-plan-review` runs from the same TUI entry: it registers a
 full-page plugin route (`ui.router`) rendered with OpenTUI/solid JSX
