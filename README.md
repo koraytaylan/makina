@@ -11,6 +11,17 @@ factory state machine.
 | --- | --- |
 | `/makina-plan <objective>` | Switches the session to the `makina-plan` agent: four authoring passes (outline → architecture → packets → closure), a fresh `makina-critic` subagent per pass, `explore` subagents for repo inventory, host validation via the `makina_validate_plan` tool until the plan would publish, then the plan is committed under `docs/plans/`. |
 | `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory. `/implement-plan` is an alias. |
+| `/makina-config` | Opens an interactive popup with this repo's factory settings — per-role models, base branch, land strategy, concurrency — and applies your answers through the validated `makina_config` tool. |
+
+`/makina-config` presents the popup through the session's `question` tool
+(the TUI's native form): the command embeds the current settings and the
+available models, the session agent asks one question per setting (current
+value, "unset — inherit the default model", or a free-form `provider/model`
+id), and every change is applied by the host tool — `makina_config set`
+edits `.makina/factory.toml` preserving comments and untouched sections,
+and writes only when the result passes the same fail-closed validation the
+factory uses. Any session can also change settings conversationally: ask the
+agent to call `makina_config` with `action: "get"` or `"set"`.
 
 ## Use
 

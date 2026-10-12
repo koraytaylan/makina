@@ -1,7 +1,8 @@
 import { Plugin } from "@opencode/plugin"
-import { readdir, readFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
 import { parseFactoryConfig } from "./config.ts"
+import { editedConfig } from "./configEdit.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { runFactory } from "./factory.ts"
 import { LockHeldError } from "./checkpoint.ts"
@@ -101,6 +102,73 @@ export default Plugin.define({
           }
         },
       })
+
+      // ---- makina_config: read and change the factory settings -----------
+      editor.add({
+        name: "config",
+        description:
+          "Read or change this repository's makina factory settings (.makina/factory.toml). action=get returns the parsed config (or its validation error); action=set applies only the provided values — base_branch, land_strategy, concurrency, and the per-role models developer/reviewer/architect (provider/model ids, an empty string unsets a role) — validates the result fail-closed, and writes the file only when it parses.",
+        input: {
+          type: "object",
+          properties: {
+            action: { type: "string", enum: ["get", "set"], description: "read the settings, or change them" },
+            root: { type: "string", description: "Repository root (absolute path)" },
+            values: {
+              type: "object",
+              properties: {
+                base_branch: { type: "string" },
+                land_strategy: { type: "string", enum: ["squash", "merge"] },
+                concurrency: { type: "integer", minimum: 1 },
+                developer: { type: "string", description: "provider/model id for the developer role; empty string unsets" },
+                reviewer: { type: "string", description: "provider/model id for the reviewer role; empty string unsets" },
+                architect: { type: "string", description: "provider/model id for the architect role; empty string unsets" },
+              },
+              additionalProperties: false,
+            },
+          },
+          required: ["action", "root"],
+          additionalProperties: false,
+        },
+        options: { namespace: "makina" },
+        execute: async (rawInput: unknown) => {
+          const input = (rawInput ?? {}) as {
+            action?: unknown
+            root?: unknown
+            values?: Record<string, unknown>
+          }
+          if (input.action !== "get" && input.action !== "set") {
+            return { content: JSON.stringify({ ok: false, error: "action must be 'get' or 'set'" }) }
+          }
+          if (typeof input.root !== "string") {
+            return { content: JSON.stringify({ ok: false, error: "root (repository root) is required" }) }
+          }
+          const configPath = join(input.root, ".makina", "factory.toml")
+          const text = await readFile(configPath, "utf8").catch(() => "")
+          if (input.action === "get") {
+            try {
+              return { content: JSON.stringify({ ok: true, exists: text !== "", config: parseFactoryConfig(text) }) }
+            } catch (error) {
+              return { content: JSON.stringify({ ok: false, exists: text !== "", error: (error as Error).message }) }
+            }
+          }
+          const values: Record<string, unknown> = input.values ?? {}
+          const allowed = new Set(["base_branch", "land_strategy", "concurrency", "developer", "reviewer", "architect"])
+          for (const key of Object.keys(values)) {
+            if (!allowed.has(key)) {
+              return { content: JSON.stringify({ ok: false, error: `unknown setting '${key}'` }) }
+            }
+          }
+          try {
+            const edited = editedConfig(text, values as never)
+            await mkdir(join(input.root, ".makina"), { recursive: true })
+            await writeFile(configPath, edited.text.endsWith("\n") ? edited.text : edited.text + "\n")
+            log(`config updated in ${input.root}`)
+            return { content: JSON.stringify({ ok: true, config: edited.config }) }
+          } catch (error) {
+            return { content: JSON.stringify({ ok: false, error: (error as Error).message }) }
+          }
+        },
+      })
     })
 
     await ctx.command.transform((editor) => {
@@ -174,7 +242,60 @@ export default Plugin.define({
           }
         },
       })
+      // ---- /makina-config: interactive settings popup ----------------------
+      editor.add({
+        name: "makina-config",
+        description: "Show and change this repo's makina factory settings (per-role models, base branch, land strategy, concurrency) in an interactive popup",
+        execute: async ({ sessionID, prompt, delivery }: { sessionID: string; prompt: { text?: string }; delivery?: "steer" | "queue" }) => {
+          const mode = delivery ?? "steer"
+          try {
+            const root = await sessionDirectory(sessionID)
+            const text = await readFile(join(root, ".makina", "factory.toml"), "utf8").catch(() => "")
+            let settings: unknown
+            let settingsError: string | undefined
+            try {
+              settings = parseFactoryConfig(text)
+            } catch (error) {
+              settings = null
+              settingsError = (error as Error).message
+            }
+            const inventory = await ctx.model.list()
+            const available: string[] = []
+            for (const model of inventory.data) {
+              available.push(`${model.providerID}/${model.modelID}`)
+            }
+            available.sort()
+            const shown = available.slice(0, 40)
+            const roleHelp = ["developer", "reviewer", "architect"]
+              .map((role) => {
+                const current = settings && typeof settings === "object" ? (settings as { models?: Record<string, string> }).models?.[role] : undefined
+                return `- ${role}: current ${current ?? "unset (inherits the default model)"}`
+              })
+              .join("\n")
+            await reply(
+              sessionID,
+              [
+                `Open the makina factory settings as an interactive form now, with the question tool.`,
+                ``,
+                settingsError
+                  ? `The current factory.toml is INVALID: ${settingsError} — offer to fix it with the makina_config tool (action set) and ask me what it should say.`
+                  : `Current settings:\n${JSON.stringify(settings, null, 2)}`,
+                ``,
+                `Role models right now:\n${roleHelp}`,
+                ``,
+                `Available models (${shown.length} of ${available.length} shown): ${shown.join(", ")}`,
+                ``,
+                `Ask one question per setting, in one question call: base branch (free-form string), land strategy (squash or merge), concurrency (integer >= 1), and for each of the three role models — offer the current value, "unset — inherit the default model", and allow a free-form provider/model id. After I answer, apply exactly my choices with the makina_config tool (action set, root: ${root}; an empty string for a role unsets it), then read the settings back (action get) and show me the result. If the question tool is unavailable, print the settings and ask in plain text.`,
+              ].join("\n"),
+              mode,
+            )
+          } catch (error) {
+            log(`config command failed: ${String(error)}`)
+            await reply(sessionID, `Makina config failed: ${String((error as Error)?.message ?? error)}`, mode)
+          }
+        },
+      })
     })
-    log("loaded: /makina-plan, /makina-implement (alias /implement-plan), makina_validate_plan registered")
+    log("loaded: /makina-plan, /makina-implement (alias /implement-plan), /makina-config, makina_validate_plan, makina_config")
   },
 })
