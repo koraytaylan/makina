@@ -1,8 +1,7 @@
-import { createSignal, onCleanup, onMount } from "solid-js"
+import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { join } from "node:path"
 import type { RGBA } from "@opentui/core"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import type { Destination } from "@opencode/plugin/tui/context"
 import { requestStop } from "./checkpoint.ts"
 import { loadDashboardPlans, type DashboardPlan } from "./dashboard.ts"
 import { draftsDir } from "./drafts.ts"
@@ -38,7 +37,8 @@ function executionLabel(plan: DashboardPlan): string {
 
 export interface MakinaDashboardProps {
   root: string
-  returnTo: Destination
+  sessionID: string
+  onClose: () => void
   context: TuiContext
 }
 
@@ -91,10 +91,8 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
     try {
       let sessionID: string | undefined = plan.checkpoint?.invokingSessionID
       if (!sessionID || !props.context.data.session.get(sessionID)) {
-        const route = props.returnTo
-        const parentID = route.type === "session" ? route.sessionID : undefined
         const created = await props.context.client.session.create({
-          ...(parentID ? { parentID } : {}),
+          parentID: props.sessionID,
           title: `[makina] run ${plan.slug}`,
           location: { directory: props.root },
         })
@@ -140,7 +138,8 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
       { id: "makina.dashboard.stop", title: "Request safe stop", bind: "s", enabled: () => current()?.execution === "running", run: () => { const plan = current(); if (plan) void stop(plan) } },
       { id: "makina.dashboard.review", title: "Review selected plan files", bind: "v", enabled: () => current() !== undefined, run: () => { const plan = current(); if (plan) openReview(plan) } },
       { id: "makina.dashboard.pane", title: "Switch dashboard pane", bind: "tab", run: () => setFocusedPane((value) => value === "plans" ? "details" : "plans") },
-      { id: "makina.dashboard.back", title: "Back", bind: "escape", run: () => props.context.ui.router.navigate(props.returnTo) },
+      { id: "makina.dashboard.close.escape", title: "Close Makina dashboard", bind: "escape", run: props.onClose },
+      { id: "makina.dashboard.close.q", title: "Close Makina dashboard", bind: "q", run: props.onClose },
     ],
   }))
 
@@ -198,7 +197,7 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
         </scrollbox>
       </box>
       <box height={1} paddingX={1}>
-        <text fg={theme.muted}>↑↓ plan · tab pane · i run/resume · s safe stop · v view files · r refresh · esc back</text>
+        <text fg={theme.muted}>↑↓ plan · tab pane · i run/resume · s safe stop · v view files · r refresh · esc/q close</text>
       </box>
     </box>
   )
@@ -206,13 +205,19 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
 
 /** Register the /makina dashboard route and command. */
 export function registerMakinaDashboard(context: TuiContext): () => void {
-  const unregister = context.ui.router.register({
-    name: "makina-dashboard",
-    render: ({ data }) => {
-      const info = (data ?? {}) as { root?: string; returnTo?: Destination }
-      const returnTo = info.returnTo ?? { type: "home" as const }
-      return <MakinaDashboard root={info.root ?? context.location?.directory ?? context.data.location.default().directory} returnTo={returnTo} context={context} />
-    },
+  const panelName = "makina-dashboard"
+  const unregister = context.ui.slot({
+    append: "session.panel",
+    render: (panel) => (
+      <Show when={panel.name === panelName}>
+        <MakinaDashboard
+          root={context.location?.directory ?? context.data.location.default().directory}
+          sessionID={panel.sessionID}
+          onClose={panel.close}
+          context={context}
+        />
+      </Show>
+    ),
   })
   context.keymap.layer(() => ({
     mode: "global",
@@ -224,9 +229,18 @@ export function registerMakinaDashboard(context: TuiContext): () => void {
       slash: { name: "makina" },
       run: () => {
         const current = context.ui.router.current()
-        const data = current.type === "plugin" && current.name === "makina-dashboard" ? current.data : undefined
-        const returnTo = data?.returnTo as Destination | undefined ?? current
-        context.ui.router.navigate({ type: "plugin", name: "makina-dashboard", data: { root: context.location?.directory ?? context.data.location.default().directory, returnTo } })
+        if (current.type !== "session") {
+          void context.ui.toast.show({ title: "Open Makina in a session", message: "Open a chat session first, then run /makina to show the dashboard beside it.", variant: "info" })
+          return
+        }
+        const activePanel = context.ui.panel.current()
+        if (activePanel?.name === panelName && activePanel.sessionID !== current.sessionID && context.ui.tabs.enabled()) {
+          context.ui.tabs.focus(activePanel.sessionID)
+          return
+        }
+        if (!context.ui.panel.open(panelName, { presentation: "panel" })) {
+          void context.ui.toast.show({ title: "Could not open Makina", message: "The session panel is unavailable in this view.", variant: "warning" })
+        }
       },
     }],
   }))
