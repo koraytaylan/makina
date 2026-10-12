@@ -36,6 +36,11 @@ function executionLabel(plan: DashboardPlan): string {
   return plan.execution
 }
 
+function compactLabel(value: string, limit = 26): string {
+  const chars = [...value]
+  return chars.length <= limit ? value : `${chars.slice(0, limit - 1).join("")}…`
+}
+
 export interface MakinaDashboardProps {
   root: string
   sessionID: string
@@ -181,7 +186,10 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
         <box width="34%" minWidth={28} maxWidth={52} backgroundColor={theme.raised}>
           <select
             height="100%"
-            options={plans().map((plan) => ({ name: `${plan.slug}  ${plan.staged ? "DRAFT" : plan.status}`, description: `${executionLabel(plan)} · ${plan.progress}` }))}
+            options={plans().map((plan) => ({
+              name: compactLabel(plan.slug, 24),
+              description: compactLabel(`${plan.staged ? "DRAFT" : plan.status} · ${executionLabel(plan)}`, 26),
+            }))}
             focused={false}
             selectedIndex={selected()}
             backgroundColor={theme.raised}
@@ -195,7 +203,7 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
             onChange={(index: number) => setSelected(index)}
           />
         </box>
-        <scrollbox flexGrow={1} focused={focusedPane() === "details"} stickyStart="top">
+        <scrollbox flexGrow={1} focused={focusedPane() === "details"} stickyStart="top" paddingLeft={2} paddingRight={1}>
           <markdown content={detail()} syntaxStyle={syntaxStyle} fg={theme.fg} width="100%" />
         </scrollbox>
       </box>
