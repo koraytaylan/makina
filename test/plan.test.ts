@@ -23,8 +23,8 @@ const TASK = (name: string, id: string, overrides: Record<string, string> = {}) 
     merged_as: '""',
     ...overrides,
   }
-  const frontmatter = Object.entries(fields).map(([key, value]) => `${key}: ${value}`).join("\n") + "\ntouches:\n  - src/a.rs"
-  return { name, frontmatter, body: "`cargo test -p a` passes and proves the module" }
+  const frontmatter = Object.entries(fields).map(([key, value]) => `${key}: ${value}`).join("\n") + `\ntouches:\n  - src/${id}.rs`
+  return { name, frontmatter, body: "`cargo test -p a` passes and proves the module. [INV-1]" }
 }
 
 async function makePlan(tasks: Array<{ name: string; frontmatter: string; body: string }>, extra?: { architecture?: string }): Promise<string> {

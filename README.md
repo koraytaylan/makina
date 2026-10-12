@@ -1,25 +1,37 @@
 # opencode-makina
 
-A plugin for [OpenCode](https://opencode.ai/v2/) that executes
-[Makina](https://github.com/)‑style plan directories the way Makina's factory
-does: the host, not the agent, owns the pipeline.
+A plugin for [OpenCode](https://opencode.ai/v2/) that implements Makina's
+plan pipeline in the host, not the prompt: `/makina-plan` authors a plan
+under the authoring contract, `/makina-implement` executes it with the
+factory state machine.
 
-`/implement-plan <plan-dir>` drives the factory state machine as code:
+## Commands
 
+| command | what it does |
+| --- | --- |
+| `/makina-plan <objective>` | Switches the session to the `makina-plan` agent: four authoring passes (outline → architecture → packets → closure), a fresh `makina-critic` subagent per pass, `explore` subagents for repo inventory, host validation via the `makina_validate_plan` tool until the plan would publish, then the plan is committed under `docs/plans/`. |
+| `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory. `/implement-plan` is an alias. |
+
+## Use
+
+```text
+/makina-plan add a retry budget to the HTTP client
+/makina-implement docs/plans/0012-retry-budget
+/makina-implement 12
 ```
-register ─▶ per dependency-ready task ─▶ integration review ─▶ land the plan
-             claim   (frontmatter in_progress, own worktree)
-             develop (child session: packet + instruction files)
-             gates   (host runs [[gates]] in the task worktree)
-             review  (permission-isolated child session, verdict JSON,
-                      runs the Done when verbatim)
-             land    (merge into plan/<slug>, status: done + merged_as)
-```
 
-Every task runs in its own worktree, so `concurrency` runs independent tasks
-in parallel. Task frontmatter is the durable checkpoint: `status: done` with
-`merged_as` marks a landed task, `in_progress` / `in_review` resume at that
-stage on the next run, and `failed` tasks are retried with a fresh budget.
+The plan directory follows the Makina authoring contract
+(`SCOPE.md`, `ARCHITECTURE.md` with `## Invariants` / `## State` /
+`## Untrusted inputs`, `STATUS.md`, and `tasks/WWSS-*.md` with frontmatter
+`id`, `title`, `workstream`, `kind`, `depends_on`, `gated`, `touches`,
+`status`, `merged_as`, ordered `**Steps:**`, and exactly one falsifiable
+`- **Done when:**`). Historical monolithic task-list plans are refused, not
+executed. The `makina_validate_plan` tool returns every independent authoring
+issue at once: layout, frontmatter, the DAG, architecture declarations,
+invariant closure (every INV id proved by some task; no task citing an
+undeclared one), and intern grain (one owner per file, at most six steps, no
+whole-tree globs on construction tasks, no compound package-proof Done whens,
+duplicate ids, cycles, all-gated plans).
 
 ## Install
 
@@ -33,25 +45,18 @@ export { default } from "file:///home/you/Workspace/makina/opencode-makina/index
 EOF
 ```
 
+The two agents are shipped in this repository and must be discoverable
+(plugins cannot register agents); symlink them:
+
+```sh
+ln -s ~/Workspace/makina/opencode-makina/agents/makina-plan.md   ~/.config/opencode/agents/
+ln -s ~/Workspace/makina/opencode-makina/agents/makina-critic.md ~/.config/opencode/agents/
+```
+
 (The project keeps its own `node_modules`; the `file://` import resolves
 through the real path. Note: a `plugins` entry inside `opencode.json(c)` with
 a local directory path is ignored by the V2 config loader — use the loader
 file instead.)
-
-## Use
-
-```text
-/implement-plan docs/plans/0001-add-math-module
-/implement-plan 1
-```
-
-The plan directory follows the Makina authoring contract
-(`SCOPE.md`, `ARCHITECTURE.md` with `## Invariants` / `## State` /
-`## Untrusted inputs`, `STATUS.md`, and `tasks/WWSS-*.md` with frontmatter
-`id`, `title`, `workstream`, `kind`, `depends_on`, `gated`, `touches`,
-`status`, `merged_as`, ordered `**Steps:**`, and exactly one falsifiable
-`- **Done when:**`). Historical monolithic task-list plans are refused, not
-executed.
 
 ## Factory config
 

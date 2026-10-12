@@ -8,53 +8,85 @@ export class PlanError extends Error {}
 const FILE_PATTERN = /^(\d{4})-([a-z0-9-]+)\.md$/
 const STATUSES: TaskStatus[] = ["todo", "in_progress", "in_review", "done", "failed"]
 const KINDS: TaskKind[] = ["task", "chore"]
+const LOCKFILE_PATHS = new Set([
+  "Cargo.lock",
+  "package-lock.json",
+  "bun.lock",
+  "bun.lockb",
+  "yarn.lock",
+  "pnpm-lock.yaml",
+])
+
+export interface PlanValidation {
+  plan?: Plan
+  /** Every independent authoring issue, not just the first. */
+  issues: string[]
+}
 
 /**
- * Load and validate a Makina-style plan directory. Mirrors the plan authoring
- * contract: frontmatter fields, one DAG, one falsifiable Done when per task,
- * and the three ARCHITECTURE declarations.
+ * Validate a Makina-style plan directory against the authoring contract and
+ * return every independent issue at once — layout, frontmatter, the DAG,
+ * architecture declarations, invariant closure, and grain. The plan is
+ * returned only when it would publish.
  */
-export async function loadPlan(planDir: string): Promise<Plan> {
-  const entries = await readdir(planDir).catch(() => {
-    throw new PlanError(`plan directory not found: ${planDir}`)
-  })
+export async function validatePlan(planDir: string): Promise<PlanValidation> {
+  const issues: string[] = []
 
-  const has = (name: string) => entries.includes(name)
-  if (!has("SCOPE.md")) throw new PlanError(`plan is missing SCOPE.md`)
-  if (!has("ARCHITECTURE.md")) throw new PlanError(`plan is missing ARCHITECTURE.md`)
-  if (!has("STATUS.md")) throw new PlanError(`plan is missing STATUS.md`)
-  if (!has("tasks")) throw new PlanError("plan has no tasks/ directory — historical monolithic task-list plans are inert records, not executable inputs")
+  const entries = await readdir(planDir).catch(() => undefined)
+  if (!entries) return { issues: [`plan directory not found: ${planDir}`] }
 
-  const architecture = await readFile(join(planDir, "ARCHITECTURE.md"), "utf8")
+  for (const doc of ["SCOPE.md", "ARCHITECTURE.md", "STATUS.md"]) {
+    if (!entries.includes(doc)) issues.push(`plan is missing ${doc}`)
+  }
+  if (!entries.includes("tasks")) {
+    issues.push("plan has no tasks/ directory — historical monolithic task-list plans are inert records, not executable inputs")
+  }
+
+  const architecture = entries.includes("ARCHITECTURE.md")
+    ? await readFile(join(planDir, "ARCHITECTURE.md"), "utf8").catch(() => "")
+    : ""
   for (const section of ["## Invariants", "## State", "## Untrusted inputs"]) {
-    if (!architecture.includes(section)) {
-      throw new PlanError(`ARCHITECTURE.md is missing the '${section}' declaration`)
+    if (architecture && !architecture.includes(section)) {
+      issues.push(`ARCHITECTURE.md is missing the '${section}' declaration`)
+    }
+  }
+  const declaredInvariants = new Set(
+    [...architecture.matchAll(/^\|\s*(INV-\d+)\s*\|/gm)].map((match) => match[1]),
+  )
+
+  const tasks: Task[] = []
+  const seen = new Set<string>()
+  if (entries.includes("tasks")) {
+    const taskFiles = (await readdir(join(planDir, "tasks")).catch(() => []) as string[])
+      .filter((name) => name.endsWith(".md"))
+      .sort()
+    if (taskFiles.length === 0) issues.push("plan has no task documents")
+    for (const name of taskFiles) {
+      const result = await parseTask(join(planDir, "tasks", name), name)
+      if (result.task) {
+        if (seen.has(result.task.id)) issues.push(`duplicate task id '${result.task.id}'`)
+        seen.add(result.task.id)
+        tasks.push(result.task)
+      }
+      issues.push(...result.issues)
     }
   }
 
-  const taskFiles = (await readdir(join(planDir, "tasks"))).filter((name) => name.endsWith(".md")).sort()
-  if (taskFiles.length === 0) throw new PlanError("plan has no task documents")
-
-  const tasks: Task[] = []
-  const ids = new Set<string>()
-  for (const name of taskFiles) {
-    const task = await loadTask(join(planDir, "tasks", name), name)
-    if (ids.has(task.id)) throw new PlanError(`duplicate task id '${task.id}'`)
-    ids.add(task.id)
-    tasks.push(task)
-  }
-
-  // DAG resolution and cycle detection.
+  const ids = new Map(tasks.map((task) => [task.id, task]))
   for (const task of tasks) {
     for (const dep of task.dependsOn) {
-      if (!ids.has(dep)) throw new PlanError(`task '${task.id}' depends on unknown task '${dep}'`)
+      if (!ids.has(dep)) issues.push(`task '${task.id}' depends on unknown task '${dep}'`)
     }
   }
   const state = new Map<string, number>()
   const depth = (id: string, stack: string[]): number => {
-    if (stack.includes(id)) throw new PlanError(`dependency cycle: ${[...stack, id].join(" -> ")}`)
+    if (stack.includes(id)) {
+      issues.push(`dependency cycle: ${[...stack, id].join(" -> ")}`)
+      return 0
+    }
     if (state.has(id)) return state.get(id)!
-    const task = tasks.find((t) => t.id === id)!
+    const task = ids.get(id)
+    if (!task) return 0
     let level = 0
     for (const dep of task.dependsOn) level = Math.max(level, depth(dep, [...stack, id]) + 1)
     state.set(id, level)
@@ -62,84 +94,141 @@ export async function loadPlan(planDir: string): Promise<Plan> {
   }
   for (const task of tasks) depth(task.id, [])
 
-  if (tasks.every((task) => task.gated)) {
-    throw new PlanError("every task is gated — the factory would report Completed without dispatching anything")
+  if (tasks.length > 0 && tasks.every((task) => task.gated)) {
+    issues.push("every task is gated — the factory would report Completed without dispatching anything")
   }
 
-  const scope = await readFile(join(planDir, "SCOPE.md"), "utf8").catch(() => {
-    throw new PlanError("plan is missing SCOPE.md")
-  })
+  // Invariant closure: every declared INV id is proven by some task, and no
+  // task cites an id the plan does not declare.
+  for (const id of declaredInvariants) {
+    if (!tasks.some((task) => task.body.includes(id) || task.doneWhen.includes(id))) {
+      issues.push(`invariant '${id}' is declared but no task's Done when proves it`)
+    }
+  }
+  for (const task of tasks) {
+    for (const ref of new Set([...(task.body.matchAll(/INV-\d+/g) ?? [])].map((match) => match[0]).concat([...(task.doneWhen.matchAll(/INV-\d+/g) ?? [])].map((match) => match[0])))) {
+      if (!declaredInvariants.has(ref)) issues.push(`task '${task.id}' cites '${ref}' which ARCHITECTURE.md does not declare`)
+    }
+  }
 
+  // Grain: a task is a closed intern packet.
+  for (const task of tasks) {
+    const numberedSteps = [...task.body.matchAll(/^\d+\.\s/gm)].length
+    if (numberedSteps > 6) issues.push(`task '${task.id}' has ${numberedSteps} numbered steps — more than six is too coarse; split it`)
+    if (task.kind !== "chore") {
+      for (const touch of task.touches) {
+        if (touch.includes("/**")) {
+          issues.push(`task '${task.id}' claims a '${touch}' glob — a construction task claiming a whole tree has not been cut finely enough`)
+        }
+      }
+      const packageProofs = [...task.doneWhen.matchAll(/cargo (?:test|check) -p/g)].length
+      if (packageProofs >= 2) {
+        issues.push(`task '${task.id}': one Done when naming two independently runnable package proofs — those are two tasks`)
+      }
+    }
+  }
+  for (let i = 0; i < tasks.length; i++) {
+    for (let j = i + 1; j < tasks.length; j++) {
+      if (tasks[i].kind === "chore" || tasks[j].kind === "chore") continue
+      const shared = tasks[i].touches.filter((path) => tasks[j].touches.includes(path) && !LOCKFILE_PATHS.has(path.split("/").pop()!))
+      if (shared.length > 0) {
+        issues.push(`tasks '${tasks[i].id}' and '${tasks[j].id}' both claim '${shared[0]}' — two intern tasks may not list the same non-lockfile mutation path; sequence them with depends_on or split`)
+      }
+    }
+  }
+
+  if (issues.length > 0) return { issues }
+
+  const scope = entries.includes("SCOPE.md")
+    ? await readFile(join(planDir, "SCOPE.md"), "utf8")
+    : ""
   const slug = planDir.split("/").filter(Boolean).pop()!
-  return { dir: planDir, relPath: planDir, slug, scope, architecture, tasks }
+  return { plan: { dir: planDir, relPath: planDir, slug, scope, architecture, tasks }, issues: [] }
 }
 
-async function loadTask(path: string, name: string): Promise<Task> {
+/**
+ * Load a validated plan, throwing the first issue when the plan would not
+ * publish (with the count of the remaining issues).
+ */
+export async function loadPlan(planDir: string): Promise<Plan> {
+  const { plan, issues } = await validatePlan(planDir)
+  if (!plan) {
+    throw new PlanError(issues.length > 1 ? `${issues[0]} (+${issues.length - 1} more issue(s))` : issues[0])
+  }
+  return plan
+}
+
+interface TaskResult {
+  task?: Task
+  issues: string[]
+}
+
+async function parseTask(path: string, name: string): Promise<TaskResult> {
+  const issues: string[] = []
+  const where = (message: string) => `${name}: ${message}`
   const text = await readFile(path, "utf8")
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text)
-  if (!match) throw new PlanError(`${name}: missing YAML frontmatter`)
+  if (!match) return { issues: [where("missing YAML frontmatter")] }
   let meta: Record<string, unknown>
   try {
     meta = parseYaml(match[1]) as Record<string, unknown>
   } catch (error) {
-    throw new PlanError(`${name}: frontmatter is not valid YAML: ${(error as Error).message}`)
+    return { issues: [where(`frontmatter is not valid YAML: ${(error as Error).message}`)] }
   }
   const fileMatch = FILE_PATTERN.exec(name)
-  if (!fileMatch) throw new PlanError(`${name}: task filename must be WWSS-task-id.md`)
+  if (!fileMatch) return { issues: [where("task filename must be WWSS-task-id.md")] }
 
   const id = meta.id
-  if (typeof id !== "string" || id.trim() === "") throw new PlanError(`${name}: frontmatter needs an id`)
-  if (id !== fileMatch[2]) throw new PlanError(`${name}: filename id '${fileMatch[2]}' does not match frontmatter id '${id}'`)
-  if (typeof meta.title !== "string" || meta.title.trim() === "") throw new PlanError(`${name}: frontmatter needs a title`)
+  if (typeof id !== "string" || id.trim() === "") return { issues: [where("frontmatter needs an id")] }
+  if (id !== fileMatch[2]) issues.push(where(`filename id '${fileMatch[2]}' does not match frontmatter id '${id}'`))
+  if (typeof meta.title !== "string" || meta.title.trim() === "") issues.push(where("frontmatter needs a title"))
   if (typeof meta.workstream !== "string" || !/^\d{4}$/.test(meta.workstream)) {
-    throw new PlanError(`${name}: frontmatter needs a four-digit workstream`)
+    issues.push(where("frontmatter needs a four-digit workstream"))
   }
-  if (!KINDS.includes(meta.kind as TaskKind)) throw new PlanError(`${name}: kind must be 'task' or 'chore'`)
+  if (!KINDS.includes(meta.kind as TaskKind)) issues.push(where("kind must be 'task' or 'chore'"))
   if (!STATUSES.includes(meta.status as TaskStatus)) {
-    throw new PlanError(`${name}: status must be one of ${STATUSES.join(", ")}`)
+    issues.push(where(`status must be one of ${STATUSES.join(", ")}`))
   }
   const dependsOn = meta.depends_on ?? []
   if (!Array.isArray(dependsOn) || dependsOn.some((dep) => typeof dep !== "string")) {
-    throw new PlanError(`${name}: depends_on must be a list of task ids`)
+    issues.push(where("depends_on must be a list of task ids"))
   }
-  if (typeof meta.gated !== "boolean") throw new PlanError(`${name}: gated must be a boolean`)
+  if (typeof meta.gated !== "boolean") issues.push(where("gated must be a boolean"))
   const touches = meta.touches ?? []
   if (!Array.isArray(touches) || touches.some((t) => typeof t !== "string")) {
-    throw new PlanError(`${name}: touches must be a list of repository-relative paths`)
+    issues.push(where("touches must be a list of repository-relative paths"))
   }
   const mergedAs = typeof meta.merged_as === "string" ? meta.merged_as : ""
-  if ((meta.status as TaskStatus) === "done" && mergedAs.trim() === "") {
-    throw new PlanError(`${name}: status 'done' requires merged_as to record the landing commit`)
+  if (meta.status === "done" && mergedAs.trim() === "") {
+    issues.push(where("status 'done' requires merged_as to record the landing commit"))
   }
 
   const body = match[2]
   const doneWhenLines = [...body.matchAll(/^- \*\*Done when:\*\*(.+)$/gm)].map((m) => m[1].trim())
-  if (doneWhenLines.length === 0) {
-    throw new PlanError(`${name}: missing a '- **Done when:**' criterion`)
+  if (doneWhenLines.length === 0) issues.push(where("missing a '- **Done when:**' criterion"))
+  if (doneWhenLines.length > 1) issues.push(where("more than one '- **Done when:**' — a task is one independently failing proof"))
+  const doneWhen = doneWhenLines[0] ?? ""
+  if (doneWhen && doneWhen.replace(/\[INV-\d+(?:, ?INV-\d+)*\]/g, "").trim().length < 8) {
+    issues.push(where("the Done when does not name an in-repo observation"))
   }
-  if (doneWhenLines.length > 1) {
-    throw new PlanError(`${name}: more than one '- **Done when:**' — a task is one independently failing proof`)
-  }
-  const doneWhen = doneWhenLines[0]
-  if (doneWhen.replace(/\[INV-\d+(?:, ?INV-\d+)*\]/g, "").trim().length < 8) {
-    throw new PlanError(`${name}: the Done when does not name an in-repo observation`)
-  }
-  if (!body.includes("**Steps:**")) throw new PlanError(`${name}: missing ordered '**Steps:**'`)
+  if (!body.includes("**Steps:**")) issues.push(where("missing ordered '**Steps:**'"))
 
-  return {
+  if (issues.length > 0) return { issues }
+  const task: Task = {
     file: name.replace(/\.md$/, ""),
     id,
-    title: meta.title,
-    workstream: meta.workstream,
+    title: meta.title as string,
+    workstream: meta.workstream as string,
     kind: meta.kind as TaskKind,
     dependsOn: dependsOn as string[],
-    gated: meta.gated,
+    gated: meta.gated as boolean,
     touches: touches as string[],
     status: meta.status as TaskStatus,
-    mergedAs: mergedAs,
+    mergedAs,
     body,
     doneWhen,
   }
+  return { task, issues: [] }
 }
 
 /** Update a task file's frontmatter fields in place. */

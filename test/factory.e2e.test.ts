@@ -2,7 +2,9 @@
  * Mock-model end-to-end tests for the factory FSM. The SessionApi seam is
  * faked with scripted "model" replies; every host-side behavior — git repo,
  * worktrees, gates, frontmatter, merges, landing, roll-up, purge — runs for
- * real. No model calls, no OpenCode server.
+ * real. No model calls, no OpenCode server, no runtimes beyond bun itself:
+ * the proof commands are `bun run checks/verify-*.ts` scripts shipped in the
+ * fixture repo.
  *
  * Sessions are dispatched by their title: the factory reuses a session for
  * follow-ups (gate briefings, review checklists, verdict retries), so the
@@ -34,97 +36,76 @@ function sh(cwd: string, command: string): Promise<{ code: number; output: strin
   })
 }
 
-const ADD_ONLY = `"""A tiny integer math module."""
+const MATHMOD_TS = `export function add(a: number, b: number): number {
+  return a + b
+}
 
-
-def add(a, b):
-    """Return the sum of two integers."""
-    return a + b
+export function multiply(a: number, b: number): number {
+  return a * b
+}
 `
-const ADD_MULTIPLY = `"""A tiny integer math module."""
-
-
-def add(a, b):
-    """Return the sum of two integers."""
-    return a + b
-
-
-def multiply(a, b):
-    """Return the product of two integers."""
-    return a * b
+const MATHOPS_TS = `export function negate(a: number): number {
+  return -a
+}
 `
-const TEST_ADD = `import sys
-import unittest
+const VERIFY_MATHMOD = `import { add, multiply } from "../src/mathmod.ts"
 
-sys.path.insert(0, "src")
-
-from mathmod import add
-
-
-class TestMathmod(unittest.TestCase):
-    def test_add(self):
-        self.assertEqual(add(2, 3), 5)
-        self.assertEqual(add(-1, 1), 0)
-
-
-if __name__ == "__main__":
-    unittest.main()
+if (add(2, 3) !== 5) {
+  console.error("add is wrong")
+  process.exit(1)
+}
+if (multiply(2, 3) !== 6) {
+  console.error("multiply is wrong")
+  process.exit(1)
+}
+console.log("mathmod verified")
 `
-const TEST_BOTH = TEST_ADD.replace(
-  "from mathmod import add",
-  "from mathmod import add, multiply",
-).replace(
-  `    def test_add(self):
-        self.assertEqual(add(2, 3), 5)
-        self.assertEqual(add(-1, 1), 0)`,
-  `    def test_add(self):
-        self.assertEqual(add(2, 3), 5)
-        self.assertEqual(add(-1, 1), 0)
+const VERIFY_MATHOPS = `import { negate } from "../src/mathops.ts"
 
-    def test_multiply(self):
-        self.assertEqual(multiply(2, 3), 6)
-        self.assertEqual(multiply(0, 5), 0)`,
-)
+if (negate(5) !== -5) {
+  console.error("negate is wrong")
+  process.exit(1)
+}
+console.log("mathops verified")
+`
 
 const TASK_0101 = `---
-id: add-add-function
-title: "Add add() to mathmod"
+id: add-math-functions
+title: "Add math functions to mathmod"
 workstream: "0001"
 kind: task
 depends_on: []
 gated: false
 touches:
-  - src/mathmod.py
-  - tests/test_mathmod.py
+  - src/mathmod.ts
 status: todo
 merged_as: ""
 ---
-# Add add() to mathmod
+# Add math functions to mathmod
 
 **Steps:**
-1. Create \`src/mathmod.py\` defining \`add(a, b)\`.
+1. Create \`src/mathmod.ts\` exporting \`add(a, b)\` and \`multiply(a, b)\`.
 
-- **Done when:** \`python3 tests/test_mathmod.py\` exits 0 proving \`add(2, 3) == 5\`. [INV-1]
+- **Done when:** \`bun run checks/verify-mathmod.ts\` exits 0 proving \`add(2, 3) === 5\` and \`multiply(2, 3) === 6\`. [INV-1]
 `
 const TASK_0102 = `---
-id: add-multiply-function
-title: "Add multiply() to mathmod"
+id: add-negate-function
+title: "Add negate() to mathops"
 workstream: "0001"
 kind: task
-depends_on: [add-add-function]
+depends_on: [add-math-functions]
 gated: false
 touches:
-  - src/mathmod.py
-  - tests/test_mathmod.py
+  - src/mathops.ts
 status: todo
 merged_as: ""
 ---
-# Add multiply() to mathmod
+# Add negate() to mathops
 
 **Steps:**
-1. Extend \`src/mathmod.py\` with \`multiply(a, b)\`.
+1. Create \`src/mathops.ts\` exporting \`negate(a)\`.
 
-- **Done when:** \`python3 tests/test_mathmod.py\` exits 0 with both tests passing. [INV-1]
+- **Done when:** \`bun run checks/verify-mathops.ts\` exits 0 proving \`negate(5) === -5\`. [INV-2]
 `
 
 interface FakeSession {
@@ -225,21 +206,23 @@ async function buildRepo(name: string, gateCommand: string): Promise<string> {
   const planDir = join(root, "docs", "plans", "0001-add-math-module")
   await mkdir(join(planDir, "tasks"), { recursive: true })
   await mkdir(join(root, ".makina"), { recursive: true })
-  await writeFile(join(root, "README.md"), "# mathmod\n\n## Quality gates\n\n- `python3 tests/test_mathmod.py` must pass (exit 0).\n")
-  await writeFile(join(root, ".gitignore"), "__pycache__/\n*.pyc\n")
+  await mkdir(join(root, "checks"), { recursive: true })
+  await writeFile(join(root, "README.md"), "# mathmod\n\n## Quality gates\n\n- `bun run checks/verify-mathmod.ts` must pass (exit 0).\n")
   await writeFile(
     join(root, ".makina", "factory.toml"),
     `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\ncommand = "${gateCommand}"\n`,
   )
+  await writeFile(join(root, "checks", "verify-mathmod.ts"), VERIFY_MATHMOD)
+  await writeFile(join(root, "checks", "verify-mathops.ts"), VERIFY_MATHOPS)
   await writeFile(join(root, "docs", "plans", "STATUS.md"), "# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n")
   await writeFile(join(planDir, "SCOPE.md"), "# Add a math module\n")
   await writeFile(
     join(planDir, "ARCHITECTURE.md"),
-    "# Architecture\n\n## Invariants\n\n| id | invariant | guards | enforced at |\n|---|---|---|---|\n| INV-1 | functions correct | `def add(` | tests |\n\n## State\n\nNone — nothing.\n\n## Untrusted inputs\n\nNone — nothing.\n",
+    "# Architecture\n\n## Invariants\n\n| id | invariant | guards | enforced at |\n|---|---|---|---|\n| INV-1 | mathmod functions return correct integers | `export function add(`, `export function multiply(` | checks/verify-mathmod.ts |\n| INV-2 | mathops negate returns the negation | `export function negate(` | checks/verify-mathops.ts |\n\n## State\n\nNone — nothing.\n\n## Untrusted inputs\n\nNone — nothing.\n",
   )
   await writeFile(join(planDir, "STATUS.md"), "# Plan 0001 — status\n")
-  await writeFile(join(planDir, "tasks", "0101-add-add-function.md"), TASK_0101)
-  await writeFile(join(planDir, "tasks", "0102-add-multiply-function.md"), TASK_0102)
+  await writeFile(join(planDir, "tasks", "0101-add-math-functions.md"), TASK_0101)
+  await writeFile(join(planDir, "tasks", "0102-add-negate-function.md"), TASK_0102)
   await sh(root, "git init -q -b main && git config user.email t@e.invalid && git config user.name test && git add -A && git commit -qm 'chore: test repo with mathmod plan'")
   return root
 }
@@ -277,13 +260,19 @@ async function harness(name: string, gateCommand: string, script: Script): Promi
 
 /** The scripted "developer": writes the task's real implementation files. */
 async function devWork(session: FakeSession, prompt: string): Promise<string> {
-  const isTask1 = prompt.includes("# Task 0101-add-add-function")
   const worktree = session.directory
   await mkdir(join(worktree, "src"), { recursive: true })
-  await mkdir(join(worktree, "tests"), { recursive: true })
-  await writeFile(join(worktree, "src", "mathmod.py"), isTask1 ? ADD_ONLY : ADD_MULTIPLY)
-  await writeFile(join(worktree, "tests", "test_mathmod.py"), isTask1 ? TEST_ADD : TEST_BOTH)
-  return `Implemented. Ran the Done when: exit 0, all tests pass. Files changed: src/mathmod.py, tests/test_mathmod.py.`
+  if (prompt.includes("# Task 0101-add-math-functions")) {
+    await writeFile(join(worktree, "src", "mathmod.ts"), MATHMOD_TS)
+    const check = await sh(worktree, "bun run checks/verify-mathmod.ts")
+    return `Implemented. Ran the Done when: exit ${check.code}. Files changed: src/mathmod.ts.`
+  }
+  if (prompt.includes("# Task 0102-add-negate-function")) {
+    await writeFile(join(worktree, "src", "mathops.ts"), MATHOPS_TS)
+    const check = await sh(worktree, "bun run checks/verify-mathops.ts")
+    return `Implemented. Ran the Done when: exit ${check.code}. Files changed: src/mathops.ts.`
+  }
+  return "Implemented."
 }
 
 function verdictReply(verdict: string, findings: Array<{ title: string; severity?: string; file?: string; fix?: string }> = []): string {
@@ -295,20 +284,22 @@ const ACCEPT: ScriptHandler = () => verdictReply("ACCEPT")
 
 describe("factory FSM (mock model)", () => {
   test("happy path: both tasks land, roll-up updated, plan purged", async () => {
-    const h = await harness("happy", "python3 tests/test_mathmod.py", { develop: DEVELOP, review: ACCEPT, integration: ACCEPT })
+    const h = await harness("happy", "bun run checks/verify-mathmod.ts", { develop: DEVELOP, review: ACCEPT, integration: ACCEPT })
     const report = await h.run()
 
     expect(report).toStartWith("completed: plan 0001-add-math-module — 2/2 task(s) landed")
     expect(report).toContain("integration review closed after 1 round(s)")
-    const gate = await sh(h.root, "python3 tests/test_mathmod.py")
+    const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
     expect(gate.code).toBe(0)
+    const mathops = await sh(h.root, "bun run checks/verify-mathops.ts")
+    expect(mathops.code).toBe(0)
     const log = await sh(h.root, "git log --format='%h %s'")
     expect(log.output).toContain("chore: land plan 0001-add-math-module")
     const body = await sh(h.root, "git log -1 --format=%B")
-    expect(body.output).toContain("- add-add-function: Add add() to mathmod (merged as")
-    expect(body.output).toContain("- add-multiply-function: Add multiply() to mathmod (merged as")
-    const task1 = await Bun.file(join(h.root, "docs", "plans", "0001-add-math-module", "tasks", "0101-add-add-function.md")).text()
-    const task2 = await Bun.file(join(h.root, "docs", "plans", "0001-add-math-module", "tasks", "0102-add-multiply-function.md")).text()
+    expect(body.output).toContain("- add-math-functions: Add math functions to mathmod (merged as")
+    expect(body.output).toContain("- add-negate-function: Add negate() to mathops (merged as")
+    const task1 = await Bun.file(join(h.root, "docs", "plans", "0001-add-math-module", "tasks", "0101-add-math-functions.md")).text()
+    const task2 = await Bun.file(join(h.root, "docs", "plans", "0001-add-math-module", "tasks", "0102-add-negate-function.md")).text()
     expect(task1).toContain("status: done")
     expect(task1).toMatch(/merged_as: "[0-9a-f]{40}"/)
     expect(task2).toContain("status: done")
@@ -329,7 +320,7 @@ describe("factory FSM (mock model)", () => {
   }, 180_000)
 
   test("gate failure: output returned to the developer, retry passes", async () => {
-    const h = await harness("gatefail", "python3 tests/test_mathmod.py && test -f .gate-magic", {
+    const h = await harness("gatefail", "bun run checks/verify-mathmod.ts && test -f .gate-magic", {
       develop: async ({ session, prompt }) => {
         const reply = await devWork(session, prompt)
         if (session.promptCount >= 2) await writeFile(join(session.directory, ".gate-magic"), "ok")
@@ -348,14 +339,14 @@ describe("factory FSM (mock model)", () => {
   }, 180_000)
 
   test("review: malformed verdict retried once free, reject sends findings back, then accept", async () => {
-    const h = await harness("review", "python3 tests/test_mathmod.py", {
+    const h = await harness("review", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ({ session }) => {
-        const isTask1 = session.title.includes("review add-add-function")
+        const isTask1 = session.title.includes("review add-math-functions")
         const replyIndex = session.replies.length
         if (isTask1 && replyIndex === 0) return "Looks good to me, ship it."
         if (isTask1 && replyIndex === 1) {
-          return verdictReply("REJECT", [{ title: "add() lacks a usage comment", severity: "major", file: "src/mathmod.py:4", fix: "add a comment" }])
+          return verdictReply("REJECT", [{ title: "add() lacks a usage comment", severity: "major", file: "src/mathmod.ts:4", fix: "add a comment" }])
         }
         return verdictReply("ACCEPT")
       },
@@ -368,16 +359,16 @@ describe("factory FSM (mock model)", () => {
     const checklist = h.api.sent.find((entry) => entry.prompt.includes("Reviewer notes:"))
     expect(checklist).toBeDefined()
     expect(checklist!.prompt).toContain("add() lacks a usage comment")
-    const gate = await sh(h.root, "python3 tests/test_mathmod.py")
+    const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
     expect(gate.code).toBe(0)
   }, 180_000)
 
   test("review cap exhaustion: one reviewer edit pass, then land", async () => {
-    const h = await harness("editpass", "python3 tests/test_mathmod.py", {
+    const h = await harness("editpass", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ({ session }) =>
-        session.title.includes("review add-add-function")
-          ? verdictReply("REJECT", [{ title: "style gripe", severity: "minor", file: "src/mathmod.py:1" }])
+        session.title.includes("review add-math-functions")
+          ? verdictReply("REJECT", [{ title: "style gripe", severity: "minor", file: "src/mathmod.ts:1" }])
           : verdictReply("ACCEPT"),
       fix: () => "Applied the fixes; Done when passes: exit 0.",
       integration: ACCEPT,
@@ -389,7 +380,7 @@ describe("factory FSM (mock model)", () => {
   }, 180_000)
 
   test("integration review: reject round 1, fix pass commits, accept round 2", async () => {
-    const h = await harness("integration", "python3 tests/test_mathmod.py", {
+    const h = await harness("integration", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ACCEPT,
       integration: ({ session }) =>
@@ -397,7 +388,7 @@ describe("factory FSM (mock model)", () => {
           ? verdictReply("REJECT", [{ title: "docs do not mention INV-1", severity: "major", file: "README.md" }])
           : verdictReply("ACCEPT"),
       integrationFix: async ({ session }) => {
-        await writeFile(join(session.directory, "docs", "inv1-note.md"), "INV-1 is proven by tests/test_mathmod.py.\n")
+        await writeFile(join(session.directory, "docs", "inv1-note.md"), "INV-1 is proven by checks/verify-mathmod.ts.\n")
         return "Fixed; the host commits. Gates re-run: exit 0."
       },
     })
