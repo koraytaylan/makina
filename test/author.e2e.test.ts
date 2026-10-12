@@ -1,25 +1,39 @@
 /**
- * Mock-model test for the standalone plan-authoring flow: the authoring
+ * Mock-model tests for the standalone plan-authoring flow: the authoring
  * protocol rides entirely in the prompt (no agent file), edit scope comes
  * from session permission rules, and the scripted "author" writes a real,
- * contract-valid plan directory. No model calls, no OpenCode server.
+ * contract-valid draft into the staging area outside the repository — the
+ * repository itself receives no files and no commits until approval
+ * publishes the draft under docs/plans/. No model calls, no OpenCode server.
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { execFile } from "node:child_process"
-import { runPlanAuthor, existingPlans, nextPlanNumber } from "../src/author.ts"
-import { AUTHOR_RULES } from "../src/prompts.ts"
+import { approvePlan, existingPlans, nextPlanNumber, runPlanAuthor } from "../src/author.ts"
+import { draftsDir, listDrafts } from "../src/drafts.ts"
+import { authorRules } from "../src/prompts.ts"
 import { validatePlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 
 let roots: string[] = []
+let stagingBases: string[] = []
 
 afterEach(async () => {
   for (const root of roots) await rm(root, { recursive: true, force: true })
   roots = []
+  for (const base of stagingBases) await rm(base, { recursive: true, force: true })
+  stagingBases = []
+  delete process.env.MAKINA_DRAFTS_DIR
 })
+
+/** Point draft staging at a disposable directory for one test. */
+function stagingFor(): void {
+  const base = join(tmpdir(), `makina-drafts-${Math.random().toString(36).slice(2)}`)
+  stagingBases.push(base)
+  process.env.MAKINA_DRAFTS_DIR = base
+}
 
 function sh(cwd: string, command: string): Promise<{ code: number; output: string }> {
   return new Promise((resolve) => {
@@ -128,6 +142,17 @@ async function buildRepo(name: string): Promise<string> {
   return root
 }
 
+/** Stage a contract-valid draft in the staging area, without any session. */
+async function stageDraft(root: string, name: string): Promise<string> {
+  const dir = join(draftsDir(root), name)
+  await mkdir(join(dir, "tasks"), { recursive: true })
+  await writeFile(join(dir, "SCOPE.md"), "# Add math functions\n")
+  await writeFile(join(dir, "ARCHITECTURE.md"), ARCHITECTURE)
+  await writeFile(join(dir, "STATUS.md"), `# Plan ${name} — status\n\n| Run state | Tasks |\n|---|---|\n| Not started | 0/1 |\n`)
+  await writeFile(join(dir, "tasks", "0101-add-math-functions.md"), TASK_0101)
+  return dir
+}
+
 describe("plan numbering", () => {
   test("next number is max+1, zero-padded", () => {
     expect(nextPlanNumber([])).toBe("0001")
@@ -136,20 +161,22 @@ describe("plan numbering", () => {
 })
 
 describe("standalone plan authoring (mock model)", () => {
-  test("the protocol rides in the prompt; the scripted author publishes a valid plan", async () => {
+  test("the draft is staged outside the repository; the repository sees no files and no commits", async () => {
+    stagingFor()
     const root = await buildRepo("standalone")
 
-    // The scripted "author": on receiving the protocol, publish a contract-valid plan and report.
+    // The scripted "author": on receiving the protocol, write a contract-valid draft into the staging area and report.
     const api = new FakeApi(async (repoRoot, prompt) => {
       expect(prompt).toContain("Your plan number is 0004")
-      const planDir = join(repoRoot, "docs", "plans", "0004-add-math-functions")
+      const staging = draftsDir(repoRoot)
+      expect(prompt).toContain(staging)
+      const planDir = join(staging, "0004-add-math-functions")
       await mkdir(join(planDir, "tasks"), { recursive: true })
       await writeFile(join(planDir, "SCOPE.md"), "# Add math functions\n")
       await writeFile(join(planDir, "ARCHITECTURE.md"), ARCHITECTURE)
       await writeFile(join(planDir, "STATUS.md"), "# Plan 0004 — status\n\n| Run state | Tasks |\n|---|---|\n| Not started | 0/1 |\n")
       await writeFile(join(planDir, "tasks", "0101-add-math-functions.md"), TASK_0101)
-      await sh(repoRoot, "git add docs/plans/0004-add-math-functions && git commit -qm 'chore: author plan 0004-add-math-functions'")
-      return `Plan docs/plans/0004-add-math-functions: 1 task, 1 wave, INV-1, validator ok: true.\nRun it with /makina-implement 0004.`
+      return `Draft ${planDir}: 1 task, 1 wave, INV-1, validator ok: true.\nApprove it with /makina-plan-approve 0004.`
     })
     api.bindRoot(root)
 
@@ -164,34 +191,159 @@ describe("standalone plan authoring (mock model)", () => {
       note: (text) => notes.push(text),
     })
     expect(report).toContain("0004-add-math-functions")
-    expect(report).toContain("/makina-implement 0004")
+    expect(report).toContain("/makina-plan-approve 0004")
 
-    // The invoking chat is told about the spawn before any model work starts.
+    // The invoking chat is told about the spawn — and that the repository stays untouched — before any model work.
     expect(notes).toHaveLength(1)
     expect(notes[0]).toContain("plan 0004: authoring session author-1 spawned")
     expect(notes[0]).toContain("add integer math functions with a unit suite")
+    expect(notes[0]).toContain("outside the repository")
+    expect(notes[0]).toContain("/makina-plan-approve")
 
     // What the host did before any "model" work:
-    const plans = await existingPlans(root)
-    expect(plans).toEqual(["0003-existing-thing", "0004-add-math-functions"])
     const created = api.saw.create
     expect(created.parentID).toBe("parent-1")
     expect(created.agent).toBe("build")
     expect(String((created.location as { directory: string }).directory)).toBe(root)
-    expect(created.permissions).toEqual(AUTHOR_RULES)
+    expect(created.permissions).toEqual(authorRules(draftsDir(root)))
     expect(created.model).toEqual({ providerID: "test", id: "author-model" })
     expect(api.saw.prompt).toContain("You are authoring a Makina-style plan for the makina factory")
     expect(api.saw.prompt).toContain("add integer math functions with a unit suite")
     expect(api.saw.prompt).toContain("0003-existing-thing")
     expect(api.saw.prompt).toContain("makina_validate_plan")
+    expect(api.saw.prompt).toContain("Approve it with /makina-plan-approve 0004")
+    expect(api.saw.prompt).not.toContain("git commit")
 
-    // The published plan validates against the contract.
-    const { plan, issues } = await validatePlan(join(root, "docs", "plans", "0004-add-math-functions"))
+    // The session rules keep the repository read-only: every edit denied except
+    // the staging area, external_directory allowed for it, and git writes denied.
+    const rules = authorRules(draftsDir(root))
+    const rule = (action: string, resource: string) => rules.find((r) => r.action === action && r.resource === resource)
+    expect(rule("edit", "*")?.effect).toBe("deny")
+    expect(rule("edit", `${draftsDir(root)}/*`)?.effect).toBe("allow")
+    expect(rule("external_directory", `${draftsDir(root)}/*`)?.effect).toBe("allow")
+    expect(rule("shell", "git commit*")?.effect).toBe("deny")
+    expect(rule("shell", "git add*")?.effect).toBe("deny")
+
+    // The repository saw no files and no commits whatsoever.
+    expect(await existingPlans(root)).toEqual(["0003-existing-thing"])
+    const status = await sh(root, "git status --porcelain")
+    expect(status.output.trim()).toBe("")
+    const log = await sh(root, "git log --oneline")
+    expect(log.output.trim().split("\n")).toHaveLength(1)
+
+    // The staged draft validates against the contract.
+    const { plan, issues } = await validatePlan(join(draftsDir(root), "0004-add-math-functions"))
     expect(issues).toEqual([])
     expect(plan?.tasks[0].id).toBe("add-math-functions")
+    expect(await listDrafts(root)).toEqual(["0004-add-math-functions"])
+  }, 60_000)
 
-    // And it was committed.
-    const log = await sh(root, "git log --format='%s' -- docs/plans/0004-add-math-functions")
+  test("pending drafts are counted in the numbering", async () => {
+    stagingFor()
+    const root = await buildRepo("numbering")
+    await stageDraft(root, "0004-add-math-functions")
+    const api = new FakeApi(async (_repoRoot, prompt) => {
+      expect(prompt).toContain("Your plan number is 0005")
+      expect(prompt).toContain("Drafts already staged for approval: 0004-add-math-functions")
+      return "draft complete"
+    })
+    api.bindRoot(root)
+    const report = await runPlanAuthor({
+      api,
+      permission: { rules: async () => undefined },
+      root,
+      invokingSessionID: "parent-1",
+      objective: "a second plan",
+      note: () => {},
+    })
+    expect(report).toBe("draft complete")
+  }, 60_000)
+})
+
+describe("plan approval", () => {
+  test("approval publishes the draft under docs/plans/ and commits only it", async () => {
+    stagingFor()
+    const root = await buildRepo("approve")
+    await stageDraft(root, "0004-add-math-functions")
+
+    const report = await approvePlan({ root, arg: "0004", log: () => {} })
+    expect(report).toContain("approved: plan 0004-add-math-functions published at docs/plans/0004-add-math-functions")
+    expect(report).toContain("- add-math-functions: Add math functions to mathmod")
+    expect(report).toContain("Run it with /makina-implement 0004")
+
+    // The published plan validates, the draft is consumed, and the repository is clean.
+    const { issues } = await validatePlan(join(root, "docs", "plans", "0004-add-math-functions"))
+    expect(issues).toEqual([])
+    expect(await listDrafts(root)).toEqual([])
+    const status = await sh(root, "git status --porcelain")
+    expect(status.output.trim()).toBe("")
+    const log = await sh(root, "git log --format='%s'")
     expect(log.output).toContain("chore: author plan 0004-add-math-functions")
+    // The commit holds exactly the plan directory.
+    const files = await sh(root, "git show --stat --format='' HEAD")
+    expect(files.output).toContain("docs/plans/0004-add-math-functions/SCOPE.md")
+    expect(files.output).not.toContain("checks/verify-mathmod.ts")
+
+    // Approving again finds nothing staged.
+    const again = await approvePlan({ root, arg: "", log: () => {} })
+    expect(again).toStartWith("nothing to approve")
+  }, 60_000)
+
+  test("an empty argument approves the only draft; several drafts are listed instead", async () => {
+    stagingFor()
+    const root = await buildRepo("approve-empty")
+    await stageDraft(root, "0004-add-math-functions")
+    const report = await approvePlan({ root, arg: "", log: () => {} })
+    expect(report).toContain("approved: plan 0004-add-math-functions")
+
+    await stageDraft(root, "0005-second")
+    await mkdir(join(draftsDir(root), "0006-third"), { recursive: true })
+    const ambiguous = await approvePlan({ root, arg: "", log: () => {} })
+    expect(ambiguous).toStartWith("several drafts are staged")
+    expect(ambiguous).toContain("0005-second")
+    expect(ambiguous).toContain("0006-third")
+
+    const missing = await approvePlan({ root, arg: "9999", log: () => {} })
+    expect(missing).toStartWith("no staged draft matches '9999'")
+  }, 60_000)
+
+  test("an invalid draft is refused fail-closed and stays staged", async () => {
+    stagingFor()
+    const root = await buildRepo("approve-invalid")
+    const draft = await stageDraft(root, "0004-add-math-functions")
+    await rm(join(draft, "STATUS.md"))
+
+    const report = await approvePlan({ root, arg: "0004", log: () => {} })
+    expect(report).toStartWith("refused: draft 0004-add-math-functions does not satisfy the authoring contract")
+    expect(report).toContain("missing STATUS.md")
+
+    // Nothing was written or committed, and the draft survives for fixing.
+    expect(await existingPlans(root)).toEqual(["0003-existing-thing"])
+    const log = await sh(root, "git log --oneline")
+    expect(log.output.trim().split("\n")).toHaveLength(1)
+    expect(await listDrafts(root)).toEqual(["0004-add-math-functions"])
+  }, 60_000)
+
+  test("a draft whose number was taken since drafting is renumbered at publish", async () => {
+    stagingFor()
+    const root = await buildRepo("approve-collision")
+    // A plan lands at 0004 after the draft was staged as 0004.
+    await mkdir(join(root, "docs", "plans", "0004-taken"), { recursive: true })
+    await sh(root, "git add -A && git commit -qm 'chore: land 0004-taken'")
+    await stageDraft(root, "0004-add-math-functions")
+
+    const report = await approvePlan({ root, arg: "0004", log: () => {} })
+    expect(report).toContain("approved: plan 0005-add-math-functions published at docs/plans/0005-add-math-functions")
+    expect(report).toContain("renumbered from draft 0004-add-math-functions")
+    expect(report).toContain("Run it with /makina-implement 0005")
+
+    // Name references inside the plan were rewritten.
+    const { issues } = await validatePlan(join(root, "docs", "plans", "0005-add-math-functions"))
+    expect(issues).toEqual([])
+    const statusText = await Bun.file(join(root, "docs", "plans", "0005-add-math-functions", "STATUS.md")).text()
+    expect(statusText).toContain("0005-add-math-functions")
+    expect(statusText).not.toContain("0004-add-math-functions")
+    const log = await sh(root, "git log --format='%s'")
+    expect(log.output).toContain("chore: author plan 0005-add-math-functions")
   }, 60_000)
 })

@@ -6,7 +6,7 @@ import { parseFactoryConfig } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { runFactory } from "./factory.ts"
-import { runPlanAuthor } from "./author.ts"
+import { approvePlan, runPlanAuthor } from "./author.ts"
 import { LockHeldError } from "./checkpoint.ts"
 import type { SessionApi } from "./sessions.ts"
 
@@ -224,7 +224,7 @@ export default Plugin.define({
       // ---- /makina-plan: author a new plan (standalone child session) -----
       editor.add({
         name: "makina-plan",
-        description: "Author a new Makina-style plan for an objective — four passes (outline, architecture, packets, closure), an independent read-only critic per pass, host validation, published under docs/plans/",
+        description: "Author a new Makina-style plan for an objective — four passes (outline, architecture, packets, closure), an independent read-only critic per pass, host validation; the draft is staged outside the repository, and nothing is written or committed until /makina-plan-approve publishes it",
         execute: async ({ sessionID, prompt, delivery }: { sessionID: string; prompt: { text?: string }; delivery?: "steer" | "queue" }) => {
           const mode = delivery ?? "steer"
           const objective = (prompt.text ?? "").trim().replace(/^\/?makina-plan\s+/i, "").trim()
@@ -245,7 +245,26 @@ export default Plugin.define({
           }
         },
       })
+
+      // ---- /makina-plan-approve: publish a staged draft -------------------
+      editor.add({
+        name: "makina-plan-approve",
+        description: "Approve a staged plan draft: validate it fail-closed, publish it under docs/plans/, and commit it — the only authoring step that writes files or commits in the repository",
+        execute: async ({ sessionID, prompt, delivery }: { sessionID: string; prompt: { text?: string }; delivery?: "steer" | "queue" }) => {
+          const mode = delivery ?? "steer"
+          const arg = (prompt.text ?? "").trim().replace(/^\/?makina-plan-approve\s*/i, "").trim()
+          try {
+            const root = await sessionDirectory(sessionID)
+            const report = await approvePlan({ root, arg, log })
+            log(`plan approval finished: ${report.split("\n")[0]}`)
+            await reply(sessionID, report, mode)
+          } catch (error) {
+            log(`plan approval failed: ${String(error)}`)
+            await reply(sessionID, `Makina plan approval failed: ${String((error as Error)?.message ?? error)}`, mode)
+          }
+        },
+      })
     })
-    log("loaded: /makina-plan, /makina-implement, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)")
+    log("loaded: /makina-plan, /makina-plan-approve, /makina-implement, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)")
   },
 })

@@ -129,15 +129,34 @@ Resolve the conflict markers by editing the files to the correct merged content.
 // ---------------------------------------------------------------------------
 // Plan authoring (standalone: the protocol lives here, not in an agent file).
 
-/** Session-scoped rules for the plan-authoring session. */
-export const AUTHOR_RULES = [
-  { action: "edit", resource: "*", effect: "deny" },
-  { action: "edit", resource: "docs/plans/**", effect: "allow" },
-  { action: "subagent", resource: "*", effect: "deny" },
-  { action: "subagent", resource: "explore", effect: "allow" },
-  { action: "subagent", resource: "general", effect: "allow" },
-  { action: "shell", resource: "git push *", effect: "deny" },
-]
+/**
+ * Session-scoped rules for the plan-authoring session: the repository is
+ * read-only (every edit denied, every git write denied), and the draft
+ * staging area outside it is the only writable place. Last match wins.
+ */
+export function authorRules(draftsDir: string): Array<{ action: string; resource: string; effect: string }> {
+  return [
+    { action: "external_directory", resource: `${draftsDir}/*`, effect: "allow" },
+    { action: "edit", resource: "*", effect: "deny" },
+    { action: "edit", resource: `${draftsDir}/*`, effect: "allow" },
+    { action: "subagent", resource: "*", effect: "deny" },
+    { action: "subagent", resource: "explore", effect: "allow" },
+    { action: "subagent", resource: "general", effect: "allow" },
+    { action: "shell", resource: "git add*", effect: "deny" },
+    { action: "shell", resource: "git commit*", effect: "deny" },
+    { action: "shell", resource: "git stash*", effect: "deny" },
+    { action: "shell", resource: "git push*", effect: "deny" },
+    { action: "shell", resource: "git rebase*", effect: "deny" },
+    { action: "shell", resource: "git reset*", effect: "deny" },
+    { action: "shell", resource: "git checkout*", effect: "deny" },
+    { action: "shell", resource: "git switch*", effect: "deny" },
+    { action: "shell", resource: "git merge*", effect: "deny" },
+    { action: "shell", resource: "git branch*", effect: "deny" },
+    { action: "shell", resource: "git worktree*", effect: "deny" },
+    { action: "shell", resource: "git cherry-pick*", effect: "deny" },
+    { action: "shell", resource: "git revert*", effect: "deny" },
+  ]
+}
 
 /** The per-pass critic mandate the authoring session relays to an explore subagent. */
 export function criticMandate(pass: "outline" | "architecture" | "packets" | "closure", material: string): string {
@@ -156,28 +175,34 @@ export interface AuthorPacketInput {
   objective: string
   /** Existing plan directory names under docs/plans/, e.g. ["0001-add-math-module"]. */
   existingPlans: string[]
+  /** Draft names already staged outside the repository (numbering accounts for them). */
+  stagedDrafts: string[]
   nextNumber: string
+  /** Absolute staging area outside the repository the draft is written to. */
+  draftsDir: string
 }
 
 export function authorPacket(input: AuthorPacketInput): string {
   const existing = input.existingPlans.length > 0 ? input.existingPlans.join(", ") : "none yet"
-  return `You are authoring a Makina-style plan for the makina factory. Work only inside ${input.root} — your permissions allow edits under docs/plans/ only, and every other edit is denied. You may spawn read-only \`explore\` subagents for research and criticism, and \`general\` for multi-step research.
+  const staged = input.stagedDrafts.length > 0 ? ` Drafts already staged for approval: ${input.stagedDrafts.join(", ")}.` : ""
+  const draftDir = join(input.draftsDir, `${input.nextNumber}-<ascii-slug>`)
+  return `You are authoring a Makina-style plan for the makina factory. The repository you plan for is ${input.root}: read and search anything inside it, but every edit inside it is denied and every git write command is denied — nothing you do may create files or commits in the repository. Your draft is staged outside it, in ${input.draftsDir}; your permissions allow edits there only. You may spawn read-only \`explore\` subagents for research and criticism, and \`general\` for multi-step research.
 
 # Objective
 
 ${input.objective}
 
-# Layout you publish
+# Layout you draft
 
 \`\`\`text
-docs/plans/NNNN-slug/
+${draftDir}/
 ├── SCOPE.md            what this plan does, one page
 ├── ARCHITECTURE.md     the three declarations (below)
 ├── STATUS.md           the plan's status board
 └── tasks/WWSS-task-id.md
 \`\`\`
 
-Existing plans: ${existing}. Your plan number is ${input.nextNumber} — publish under docs/plans/${input.nextNumber}-<ascii-slug>/. Each task file has closed YAML frontmatter — id, title, four-digit workstream, kind (task or chore), depends_on, gated: false (never set gated: true), touches, status: todo, merged_as: "" — then an exact title, ordered **Steps:**, and exactly one falsifiable \`- **Done when:**\` criterion naming an in-repo observation (a file, test, or command). The filename is WWSS-<id>.md and its id must match the frontmatter.
+Existing plans in the repository: ${existing}.${staged} Your plan number is ${input.nextNumber} — draft the plan as ${draftDir}/ (directory name ${input.nextNumber}-<ascii-slug>). Each task file has closed YAML frontmatter — id, title, four-digit workstream, kind (task or chore), depends_on, gated: false (never set gated: true), touches, status: todo, merged_as: "" — then an exact title, ordered **Steps:**, and exactly one falsifiable \`- **Done when:**\` criterion naming an in-repo observation (a file, test, or command). The filename is WWSS-<id>.md and its id must match the frontmatter. \`touches\` and Done when paths and commands are relative to ${input.root}.
 
 # Preflight
 
@@ -193,13 +218,13 @@ Work the passes in order. After each pass, spawn a fresh \`explore\` subagent as
 
 **3. Packets** — write the real files: SCOPE.md, STATUS.md, and every tasks/WWSS-<id>.md with full frontmatter, closed-packet Steps: (every file, function, type, and command named), exhaustive touches (companion files included), and the Done when citing its INV ids. Intern grain: a junior engineer finishes a task from the document alone in 15-30 minutes; more than six numbered steps is too coarse; kind: chore only for deletions and sweeps.
 
-**4. Closure** — call the makina_validate_plan tool with your plan directory (path: the plan directory, root: ${input.root}); it returns every independent issue at once — layout, frontmatter, DAG, declarations, invariant closure, grain. Fix them all; repeat until ok: true. Then spawn one last explore critic on the whole draft; fix its findings; re-validate. Only a clean validator AND a clean critic publish.
+**4. Closure** — call the makina_validate_plan tool with your draft directory (path: ${draftDir}); it returns every independent issue at once — layout, frontmatter, DAG, declarations, invariant closure, grain. Fix them all; repeat until ok: true. Then spawn one last explore critic on the whole draft; fix its findings; re-validate. Only a clean validator AND a clean critic complete the draft.
 
-# Publish
+# Finish — hand back for approval (no repository writes, no commits)
 
 1. STATUS.md starts as a small board: run state Not started, tasks 0/N.
-2. Stage and commit only the plan directory: git add docs/plans/${input.nextNumber}-<slug> && git commit -m "chore: author plan ${input.nextNumber}-<slug>".
-3. Reply with your report and nothing else after it: the plan directory, one line per task (id, title, Done when), the waves (which tasks are parallel), the invariant list, and the validator's final result. Then: "Run it with /makina-implement ${input.nextNumber}."`
+2. The draft stays in ${draftDir}. Do NOT run git commands and do NOT write anything inside ${input.root} — a human reviews the draft and approves it with /makina-plan-approve; only approval copies it into docs/plans/ and commits it.
+3. Reply with your report and nothing else after it: the draft directory, one line per task (id, title, Done when), the waves (which tasks are parallel), the invariant list, and the validator's final result. Then: "Approve it with /makina-plan-approve ${input.nextNumber}."`
 }
 
 export function integrationPacket(input: {

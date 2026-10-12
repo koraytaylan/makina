@@ -8,7 +8,7 @@ import { mkdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { runFactory } from "../src/factory.ts"
-import { runPlanAuthor } from "../src/author.ts"
+import { approvePlan, runPlanAuthor } from "../src/author.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
@@ -87,6 +87,11 @@ describe("non-repository refusals", () => {
     ).rejects.toThrow(`refused: ${root} is not a git repository`)
     expect(api.touched).toEqual([])
     expect(notes).toEqual([])
+  })
+
+  test("/makina-plan-approve refuses before touching drafts or the directory", async () => {
+    const root = await plainDir()
+    await expect(approvePlan({ root, arg: "", log: () => {} })).rejects.toThrow(`refused: ${root} is not a git repository`)
   })
 
   test("plan loading still works for reading, and a plan dir in a non-repo is inert for the factory", async () => {

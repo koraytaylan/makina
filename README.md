@@ -2,14 +2,17 @@
 
 A plugin for [OpenCode](https://opencode.ai/v2/) that implements Makina's
 plan pipeline in the host, not the prompt: `/makina-plan` authors a plan
-under the authoring contract, `/makina-implement` executes it with the
-factory state machine.
+under the authoring contract as a draft staged outside the repository,
+`/makina-plan-approve` publishes the approved draft under `docs/plans/`
+(the only step that writes files or commits), and `/makina-implement`
+executes it with the factory state machine.
 
 ## Commands
 
 | command | what it does |
 | --- | --- |
-| `/makina-plan <objective>` | Authors a plan in a standalone child session: the full four-pass protocol (outline → architecture → packets → closure) rides in the prompt, edits are permission-scoped to `docs/plans/**` by session rules, critics run as fresh read-only `explore` subagents with the mandate in their prompt, and the session iterates against the `makina_validate_plan` tool until the plan would publish. The invoking chat is never left guessing: a synthetic note announces the spawned authoring session, and the author's report is delivered when the plan publishes. |
+| `/makina-plan <objective>` | Authors a plan in a standalone child session: the full four-pass protocol (outline → architecture → packets → closure) rides in the prompt, critics run as fresh read-only `explore` subagents with the mandate in their prompt, and the session iterates against the `makina_validate_plan` tool until the plan would publish. The draft is staged **outside the repository** (`~/.local/state/makina/drafts/<repo>-<hash>/`, or `$MAKINA_DRAFTS_DIR`): session permission rules deny every edit and every git write inside the repository, so no files and no commits are created there — only the staging area is writable. The invoking chat is never left guessing: a synthetic note announces the spawned authoring session, and the author's report is delivered when the draft is complete. |
+| `/makina-plan-approve <N or name>` | Approves a staged draft: validates it fail-closed against the authoring contract (nothing publishes on any issue), copies it into `docs/plans/` (renumbering when its number was taken since drafting), commits only the plan directory, and consumes the draft. With no argument, approves the only staged draft or lists the staged ones. This is the only step of plan authoring that writes files or commits in the repository. |
 | `/makina-implement <plan-dir or N>` | Runs the factory FSM as host code on a validated plan directory. |
 | `/makina-config` | **TUI only**: opens OpenCode's own searchable picker — native `select` dialogs with search, live model inventory with variants and pricing, applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
 
@@ -31,10 +34,18 @@ spend. `/makina-config` reads settings anywhere but writes them only inside a
 git repository.
 
 ```text
-/makina-plan add a retry budget to the HTTP client
+/makina-plan add a retry budget to the HTTP client   # drafts, staging outside the repo
+/makina-plan-approve 12                              # publishes docs/plans/0012-... and commits
 /makina-implement docs/plans/0012-retry-budget
 /makina-implement 12
 ```
+
+Until a draft is approved, `/makina-plan` creates no files and no commits in
+the repository whatsoever: the draft lives in the staging area
+(`~/.local/state/makina/drafts/<repo>-<hash>/NNNN-slug/`, override the base
+with `MAKINA_DRAFTS_DIR`), where you can read and review it. Only
+`/makina-plan-approve` writes into the repository, and it validates
+fail-closed before it does.
 
 The plan directory follows the Makina authoring contract
 (`SCOPE.md`, `ARCHITECTURE.md` with `## Invariants` / `## State` /
