@@ -70,7 +70,7 @@ export interface FactoryModels {
   developer?: string
   /** Reviewer subagents: review rounds and the reviewer edit pass. */
   reviewer?: string
-  /** Integration review and integration fix subagents. */
+  /** Task architecture consultations, integration review, and integration fix subagents. */
   architect?: string
 }
 
@@ -78,7 +78,7 @@ export interface FactoryModels {
 export interface FactoryConfig {
   baseBranch: string
   landStrategy: "squash" | "merge"
-  /** Maximum task workers; invoking-session turns and landings remain serialized. */
+  /** Maximum concurrent task orchestrators; plan-branch landings remain serialized. */
   concurrency: number
   taskGrain: "intern" | "standard" | "coarse"
   gateIterations: number
@@ -107,6 +107,8 @@ export interface TaskCheckpoint {
   /** The task commit OID recorded in merged_as at landing. */
   landingOid?: string
   reviewerSessionID?: string
+  /** Latest task coordinator; retries create a fresh conversation while retaining prior transcripts. */
+  orchestratorSessionID?: string
 }
 
 /** Persisted run snapshot used to resume work and drive the dashboard, not a plan record. */

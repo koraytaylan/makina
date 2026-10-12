@@ -13,6 +13,11 @@ export interface SessionApi {
     input: { sessionID: string },
     options?: { signal?: AbortSignal },
   ) => Promise<Record<string, unknown>>
+  /** Keep task slugs and current stages visible in the host's subagent list. */
+  update?: (
+    input: { sessionID: string; title: string },
+    options?: { signal?: AbortSignal },
+  ) => Promise<unknown>
   /** Linked children inherit the parent location; move them before admitting work. */
   move?: (
     input: { sessionID: string; directory: string; delivery?: "steer" | "queue" },
@@ -55,7 +60,8 @@ export interface SessionApi {
  * The chat-side contract of every makina command: the invoking session is the
  * orchestrator — plan authoring and factory control evolve in its
  * conversation, visible and steerable; implementation work always runs in
- * role children pinned to a model override or the orchestrator's selection.
+ * task-orchestrator children, which delegate to nested role children pinned
+ * to a model override or the main chat's selection.
  * Synthetic milestones do not wake the orchestrator, and completed children
  * retain their transcripts; only the final report requests a relay turn.
  */
@@ -111,6 +117,17 @@ export function takeActivityWarnings(api: SessionApi, parentId: string): string[
   return warnings
 }
 
+/** Fold nested-task diagnostics into the main coordinator's final report. */
+export function forwardActivityWarnings(
+  api: SessionApi,
+  childId: string,
+  parentId: string,
+): string[] {
+  const warnings = takeActivityWarnings(api, childId)
+  for (const warning of warnings) recordActivityWarning(api, parentId, warning)
+  return warnings
+}
+
 function recordActivityWarning(api: SessionApi, parentId: string, error: unknown): void {
   const sessions = activityWarnings.get(api) ?? new Map<string, Set<string>>()
   const warnings = sessions.get(parentId) ?? new Set<string>()
@@ -162,6 +179,24 @@ export async function roleMilestone(
           },
           { signal },
         ) ?? Promise.resolve(undefined),
+      HOST_REQUEST_TIMEOUT_MS,
+    )
+  } catch (error) {
+    recordActivityWarning(api, parentId, error)
+  }
+}
+
+/** Rename a task child without allowing an activity-delivery failure to change its outcome. */
+export async function taskSessionTitle(
+  api: SessionApi,
+  parentId: string,
+  sessionId: string,
+  title: string,
+): Promise<void> {
+  if (!api.update) return
+  try {
+    await boundedTurn(
+      (signal) => api.update?.({ sessionID: sessionId, title }, { signal }) ?? Promise.resolve(),
       HOST_REQUEST_TIMEOUT_MS,
     )
   } catch (error) {
@@ -288,18 +323,7 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
     HOST_REQUEST_TIMEOUT_MS,
   )
   try {
-    await boundedTurn(async (signal) => {
-      await api.move?.(
-        { sessionID: session.id, directory: options.directory, delivery: "steer" },
-        { signal },
-      )
-      await api.wait({ sessionID: session.id }, { signal })
-      const child = await api.get({ sessionID: session.id }, { signal })
-      const location = child.location as { directory?: string } | string | undefined
-      const directory = typeof location === "string" ? location : location?.directory
-      if (directory !== options.directory)
-        throw new Error(`refused: role child ${session.id} did not move to ${options.directory}`)
-    }, HOST_REQUEST_TIMEOUT_MS)
+    await moveSessionToDirectory(api, session.id, options.directory)
     await roleMilestone(
       api,
       options.parentID,
@@ -318,6 +342,25 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
     throw error
   }
   return session.id
+}
+
+/** Move and verify a child before admitting work, including before its task checkout is removed. */
+export async function moveSessionToDirectory(
+  api: SessionApi,
+  sessionId: string,
+  directory: string,
+): Promise<void> {
+  if (!api.move) throw new Error("refused: host cannot move role children into their worktrees")
+  await boundedTurn(async (signal) => {
+    await api.move?.({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
+    await api.wait({ sessionID: sessionId }, { signal })
+    const child = await api.get({ sessionID: sessionId }, { signal })
+    const location = child.location as { directory?: string } | string | undefined
+    const actual = typeof location === "string" ? location : location?.directory
+    if (actual !== directory) {
+      throw new Error(`refused: role child ${sessionId} did not move to ${directory}`)
+    }
+  }, HOST_REQUEST_TIMEOUT_MS)
 }
 
 /** Stop a child and retain its inspectable transcript before announcing its completion. */

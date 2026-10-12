@@ -43,6 +43,7 @@ import {
 import { runShell } from "./runShell.ts"
 import {
   finishRoleSession,
+  moveSessionToDirectory,
   parseModelRef,
   promptAndExtract,
   roleMilestone,
@@ -58,6 +59,12 @@ import {
   recordRollupRow,
   writeStatusMarker,
 } from "./status.ts"
+import {
+  delegateTaskRole,
+  finishTaskOrchestrator,
+  orchestratorStage,
+  type TaskOrchestrator,
+} from "./taskOrchestrator.ts"
 import type { Checkpoint, FactoryConfig, Finding, Plan, Task, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
 
@@ -130,6 +137,10 @@ export interface FactoryDeps {
   /** Delivery stamped on every factory turn — the command's own delivery. */
   delivery?: "steer" | "queue"
   invokingSessionID: string
+  /** Resolved main-chat model; task coordinators never inherit a role override. */
+  orchestratorModel?: string
+  /** Present only in the host-owned execution context of one task. */
+  taskOrchestrator?: TaskOrchestrator
   log: (message: string) => void
   /**
    * Reports whether a model is available to this opencode instance in the
@@ -247,9 +258,12 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
 async function resolveRoleDependencies(deps: FactoryDeps): Promise<FactoryDeps> {
   const roles = ["developer", "reviewer", "architect"] as const
   const models = { ...deps.config.models }
-  const inherited = roles.some((role) => !models[role])
-    ? await selectedSessionModel(deps.api, deps.invokingSessionID)
-    : undefined
+  const inherited = await selectedSessionModel(deps.api, deps.invokingSessionID)
+  if (deps.modelExists && !(await deps.modelExists(parseModelRef(inherited), deps.root))) {
+    throw new Error(
+      `refused: orchestrator model ${inherited} is unavailable; select an available main-chat model`,
+    )
+  }
   await Promise.all(
     roles.map(async (role) => {
       const model = models[role] ?? inherited ?? ""
@@ -262,7 +276,7 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<FactoryDeps> 
       models[role] = model
     }),
   )
-  return { ...deps, config: { ...deps.config, models } }
+  return { ...deps, orchestratorModel: inherited, config: { ...deps.config, models } }
 }
 
 /** Refuse unsafe inputs before dispatch; a missing state ignore rule is committed on the base branch. */
@@ -625,16 +639,76 @@ async function runTask(
   },
 ): Promise<TaskOutcome> {
   const context = await prepareTask(deps, options)
+  let outcome: TaskOutcome | undefined
   try {
+    await startTaskOrchestrator(context)
     if (context.task.status !== "in_review") {
       await developTask(context, createDevelopPacket(context))
     }
-    return await runTaskReviewLoop(context)
+    outcome = await runTaskReviewLoop(context)
+    return outcome
   } catch (error) {
-    return await failTask(context, errorMessage(error))
+    outcome = await failTask(context, errorMessage(error))
+    return outcome
   } finally {
-    await removeDeveloper(context)
+    try {
+      await removeDeveloper(context)
+    } finally {
+      if (context.deps.taskOrchestrator) {
+        await finishTaskOrchestrator(
+          context.deps.taskOrchestrator,
+          outcome ?? {
+            ok: false,
+            detail: "host lifecycle failed before a task outcome was recorded",
+          },
+        )
+      }
+    }
   }
+}
+
+/** Nest all task workers under a slug-titled coordinator, leaving plan-level work in the main chat. */
+async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
+  const { deps, task, worktree, tstate, checkpoint } = context
+  const spawn = {
+    parentID: deps.invokingSessionID,
+    title: task.id,
+    directory: worktree,
+    agent: "build",
+    permissions: [...reviewerRules(deps.plan), { action: "shell", resource: "*", effect: "deny" }],
+    model: deps.orchestratorModel ?? "",
+  }
+  const id = await spawnSession(deps.api, spawn)
+  const taskOrchestrator: TaskOrchestrator = {
+    api: deps.api,
+    id,
+    parentId: deps.invokingSessionID,
+    slug: task.id,
+    brief: `Approved plan: ${join(worktree, deps.plan.relPath, "PLAN.md")}\nArchitecture: ${join(worktree, deps.plan.relPath, "ARCHITECTURE.md")}\n\n${createDevelopPacket(context)}`,
+    spawn,
+    architectModel: deps.config.models.architect ?? "",
+    turns: {
+      retries: deps.config.agentRetries,
+      backoffMs: deps.config.agentRetryBackoffMs,
+    },
+  }
+  context.deps = { ...deps, invokingSessionID: id, taskOrchestrator }
+  tstate.orchestratorSessionID = id
+  await saveCheckpoint(deps.root, checkpoint)
+}
+
+function taskRolePacket(
+  deps: FactoryDeps,
+  role: "developer" | "reviewer",
+  packet: string,
+): Promise<string> {
+  return deps.taskOrchestrator
+    ? delegateTaskRole(deps.taskOrchestrator, role, packet)
+    : Promise.resolve(packet)
+}
+
+function taskStage(deps: FactoryDeps, stage: string): Promise<void> {
+  return deps.taskOrchestrator ? orchestratorStage(deps.taskOrchestrator, stage) : Promise.resolve()
 }
 
 /** Refuse checkpoint paths outside task ownership, then attach and claim the task's checkout. */
@@ -737,6 +811,8 @@ async function developTask(context: TaskRunContext, prompt: string): Promise<voi
   }
   tstate.stage = "develop"
   await saveCheckpoint(root, checkpoint)
+  await taskStage(deps, "develop")
+  const packet = await taskRolePacket(deps, "developer", prompt)
   if (!context.developerSessionId) {
     context.developerSessionId = await spawnSession(api, {
       parentID: invokingSessionID,
@@ -747,7 +823,7 @@ async function developTask(context: TaskRunContext, prompt: string): Promise<voi
       model,
     })
   }
-  const reply = await promptAndExtract(api, context.developerSessionId, prompt, {
+  const reply = await promptAndExtract(api, context.developerSessionId, packet, {
     retries: config.agentRetries,
     backoffMs: config.agentRetryBackoffMs,
   })
@@ -826,6 +902,7 @@ async function runTaskGates(
   tstate.stage = "gate"
   // biome-ignore lint/performance/noAwaitInLoops: Persist each gate attempt before executing commands.
   await saveCheckpoint(context.deps.root, checkpoint)
+  await taskStage(context.deps, "gate")
   const results: Array<{ passed: boolean; output: string }> = []
   for (const gate of config.gates) {
     // biome-ignore lint/performance/noAwaitInLoops: Gate commands share a worktree and run in configured order.
@@ -835,6 +912,16 @@ async function runTaskGates(
       output: `gate '${gate.name}' (${gate.command}) -> exit ${result.code}${result.code === 0 ? "" : `\n${result.output.split("\n").slice(-MAX_GATE_OUTPUT_LINES).join("\n")}`}`,
     })
   }
+  await roleMilestone(
+    context.deps.api,
+    context.deps.invokingSessionID,
+    results.map((result) => result.output).join("\n"),
+    {
+      task: context.task.id,
+      stage: "gate",
+      passed: results.every((result) => result.passed),
+    },
+  )
   return results
 }
 
@@ -882,13 +969,18 @@ async function requestTaskReview(context: TaskRunContext): Promise<Verdict | nul
   }
   tstate.stage = "review"
   await saveCheckpoint(root, checkpoint)
+  await taskStage(deps, "review")
   const diffBase = await mergeBase(worktree, checkpoint.planBranch, "HEAD")
   const diff = await diffOmittingLockfiles(worktree, diffBase, "HEAD")
   const model = config.models.reviewer ?? ""
   log(
     `task ${task.id}: review round ${tstate.reviewAttempts + 1} — a fresh read-only subagent${model ? ` on ${model}` : ""} judges the diff`,
   )
-  const packet = reviewBriefPacket({ task, diff, instructions, root: worktree })
+  const packet = await taskRolePacket(
+    deps,
+    "reviewer",
+    reviewBriefPacket({ task, diff, instructions, root: worktree }),
+  )
   const reviewerSessionId = await spawnSession(api, {
     parentID: invokingSessionID,
     title: `[makina/${plan.slug}] review ${task.id}`,
@@ -932,6 +1024,10 @@ async function requestTaskReview(context: TaskRunContext): Promise<Verdict | nul
 async function acceptTaskReview(context: TaskRunContext): Promise<TaskOutcome> {
   const { task, statuses, deps, checkpoint, serialized } = context
   await removeDeveloper(context)
+  if (deps.taskOrchestrator) {
+    // The task checkout is removed at landing; keep its coordinator able to report afterwards.
+    await moveSessionToDirectory(deps.api, deps.taskOrchestrator.id, deps.root)
+  }
   const landed = await landTask(deps, { checkpoint, task, serialized })
   if (!landed) {
     return failTask(context, "landing exhausted its merge budget")
@@ -980,6 +1076,12 @@ async function runReviewerEditPass(
   log(
     `task ${task.id}: review cap exhausted, running one reviewer edit pass${model ? ` in a subagent on ${model}` : ""}`,
   )
+  await taskStage(deps, "review fixes")
+  const packet = await taskRolePacket(
+    deps,
+    "reviewer",
+    `${reviewerFixPacket(findings, worktree)}\n\n${instructionBlockForTask(context)}`,
+  )
   const sessionId = await spawnSession(api, {
     parentID: invokingSessionID,
     title: `[makina/${plan.slug}] fix ${task.id}`,
@@ -989,7 +1091,6 @@ async function runReviewerEditPass(
     model,
   })
   try {
-    const packet = `${reviewerFixPacket(findings, worktree)}\n\n${instructionBlockForTask(context)}`
     await promptAndExtract(api, sessionId, packet, {
       retries: config.agentRetries,
       backoffMs: config.agentRetryBackoffMs,
@@ -1218,6 +1319,7 @@ async function landTask(
     checkpoint.tasks[task.id].mergeAttempts = attempt
     // biome-ignore lint/performance/noAwaitInLoops: Persist each attempt before performing its merge.
     await saveCheckpoint(root, checkpoint)
+    await taskStage(deps, "land")
     if (attempt > MERGE_TOTAL_CAP) {
       return undefined
     }
@@ -1337,6 +1439,10 @@ async function resolveTaskConflict(
     `task ${task.id}: resolving the conflicted files ${config.models.developer ? `in a developer subagent on ${config.models.developer}` : "in the invoking session"}`,
   )
   const packet = resolveConflictPacket(conflicts, worktree)
+  await taskStage(deps, "resolve conflicts")
+  const instructions = await collectInstructionFiles(worktree, task.touches)
+  const brief = developBriefPacket({ plan, task, worktree, root: worktree, instructions })
+  const delegated = await taskRolePacket(deps, "developer", `${packet}\n\n${brief}`)
   const sessionId = await spawnSession(api, {
     parentID: invokingSessionID,
     title: `[makina/${plan.slug}] resolve ${task.id}`,
@@ -1346,9 +1452,7 @@ async function resolveTaskConflict(
     model: config.models.developer ?? "",
   })
   try {
-    const instructions = await collectInstructionFiles(worktree, task.touches)
-    const brief = developBriefPacket({ plan, task, worktree, root: worktree, instructions })
-    await promptAndExtract(api, sessionId, `${packet}\n\n${brief}`, {
+    await promptAndExtract(api, sessionId, delegated, {
       retries: config.agentRetries,
       backoffMs: config.agentRetryBackoffMs,
     })

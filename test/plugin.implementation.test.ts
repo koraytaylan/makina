@@ -8,7 +8,8 @@ import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
 import { REPORT_FRAME, type SessionApi } from "../src/sessions.ts"
 
-const EXPECTED_ROLE_CHILDREN = 3
+const EXPECTED_ROLE_CHILDREN = 4
+const REQUIRED_DELEGATE = /# Required delegate\n(developer|reviewer)/u
 let root = ""
 
 afterEach(async () => {
@@ -116,7 +117,12 @@ class CommandSessions implements SessionApi {
     const directory = this.directories.get(sessionId)
     if (!directory) throw new Error("missing effective child location")
     let reply = '{"verdict":"ACCEPT","findings":[]}'
-    if (text.includes("You are the factory developer")) {
+    if (text.startsWith("You are the task orchestrator")) {
+      reply = JSON.stringify({
+        role: REQUIRED_DELEGATE.exec(text)?.[1],
+        instructions: "Follow the packet.",
+      })
+    } else if (text.startsWith("You are the factory developer")) {
       await mkdir(join(directory, "src"), { recursive: true })
       await writeFile(join(directory, "src/result.ts"), "export const result = true\n")
       reply = "Created src/result.ts; test -f src/result.ts exits 0."
@@ -186,9 +192,7 @@ test("implementation command keeps role packets out of the parent and relays one
   expect(api.parentPrompts[0]).toStartWith(REPORT_FRAME)
   expect(api.parentPrompts[0]).toContain("completed: plan 0001-result")
   expect(api.notices[0]?.text).toContain("started on test/chosen")
-  expect(
-    api.notices.every((notice) => notice.sessionID === "parent" && notice.resume === false),
-  ).toBe(true)
+  expect(api.notices.every((notice) => notice.resume === false)).toBe(true)
   expect(api.notices.some((notice) => String(notice.text).includes("Task result landed as"))).toBe(
     true,
   )

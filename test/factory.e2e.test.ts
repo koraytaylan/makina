@@ -27,8 +27,8 @@ const regexPattern3 = /merged_as: "[0-9a-f]{40}"/u
 const regexPattern4 = /task worktree: (\S+)/u
 
 const FACTORY_TEST_TIMEOUT_MS = 180_000
-const EXPECTED_SUBAGENT_REPLIES = 3
-const EXPECTED_SESSION_OPERATIONS = 5
+const EXPECTED_SESSION_OPERATIONS = 7
+const REQUIRED_DELEGATE = /# Required delegate\n(developer|reviewer)/u
 const CANCELLATION_POLL_INTERVAL_MS = 150
 
 let roots: string[] = []
@@ -140,10 +140,18 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 /** All three roles configured: every work turn delegates to a role subagent. */
 const MODELS_ALL = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\ndeveloper = "test/dev-model"\nreviewer = "test/rev-model"\narchitect = "test/arch-model"\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n`
 
-/** One role configured: the reviewer delegates, the rest stay in the conversation. */
+/** One role override: other workers and task coordinators inherit the selected main-chat model. */
 const MODELS_REVIEWER_ONLY = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\nreviewer = "test/rev-model"\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n`
 
-type Kind = "develop" | "review" | "fix" | "resolve" | "integration" | "integrationFix"
+type Kind =
+  | "develop"
+  | "review"
+  | "fix"
+  | "resolve"
+  | "integration"
+  | "integrationFix"
+  | "orchestrate"
+  | "architect"
 
 /** Everything a scripted handler learns about the packet it answers. */
 interface Scripted {
@@ -158,6 +166,8 @@ interface Scripted {
 type ScriptHandler = (input: Scripted) => Promise<string> | string
 
 interface Script {
+  orchestrate?: ScriptHandler
+  architect?: ScriptHandler
   develop?: ScriptHandler
   review?: ScriptHandler
   fix?: ScriptHandler
@@ -188,6 +198,8 @@ class FakeApi implements SessionApi {
   readonly removed: string[] = []
   readonly interrupted: string[] = []
   readonly activity: Record<string, unknown>[] = []
+  readonly titles: Array<{ sessionID: string; title: string }> = []
+  readonly moves: Array<{ sessionID: string; directory: string }> = []
   parentModel: unknown = { providerID: "test", id: "parent-model", variant: "high" }
   private readonly counts = new Map<string, number>()
   /** Overlap detector: no conversation may answer two prompts at once. */
@@ -251,6 +263,12 @@ class FakeApi implements SessionApi {
     const session = this.sessions.get(input.sessionID)
     if (!session) return Promise.reject(new Error("unknown child"))
     session.directory = input.directory
+    this.moves.push(input)
+    return Promise.resolve(undefined)
+  }
+
+  update(input: { sessionID: string; title: string }): Promise<unknown> {
+    this.titles.push(input)
     return Promise.resolve(undefined)
   }
 
@@ -268,6 +286,25 @@ class FakeApi implements SessionApi {
     session: FakeSession,
     prompt: string,
   ): { kind: Kind; handler: ScriptHandler | undefined } {
+    if (
+      prompt.startsWith("You are the task orchestrator") ||
+      prompt.startsWith("Invalid task delegation") ||
+      prompt.startsWith("Task orchestration finished")
+    ) {
+      return {
+        kind: "orchestrate",
+        handler:
+          this.script.orchestrate ??
+          (({ prompt: text }) =>
+            JSON.stringify({
+              role: REQUIRED_DELEGATE.exec(text)?.[1] ?? "developer",
+              instructions: "Follow the approved packet and report actual proof output.",
+            })),
+      }
+    }
+    if (prompt.startsWith("You are a read-only task architect")) {
+      return { kind: "architect", handler: this.script.architect }
+    }
     // The verdict retry answers whichever review asked for it in this session.
     if (prompt.includes("was not a valid verdict")) {
       return { kind: session.lastKind, handler: this.script[session.lastKind] }
@@ -315,6 +352,12 @@ class FakeApi implements SessionApi {
     )
     try {
       const text = String(input.text ?? "")
+      if (
+        text.startsWith("Task orchestration finished") &&
+        !(await pathExists(session.directory))
+      ) {
+        throw new Error("cannot report from a deleted checkout")
+      }
       this.prompts.push(text)
       session.prompts.push(text)
       session.turns.push({ role: "user", text })
@@ -534,22 +577,31 @@ test(
     })
     await h.run()
     expect(h.api.created).toHaveLength(EXPECTED_SESSION_OPERATIONS)
-    expect(h.api.created.every((entry) => entry.parentID === "fake-parent")).toBe(true)
+    expect(
+      h.api.created.filter((entry) => entry.parentID === "fake-parent").map((entry) => entry.title),
+    ).toEqual([
+      "add-math-functions",
+      "add-negate-function",
+      "[makina/0001-add-math-module] integration round 1",
+    ])
+    expect(
+      h.api.created
+        .filter((entry) => String(entry.title).includes("] develop"))
+        .map((entry) => entry.parentID),
+    ).toEqual(["child-1", "child-4"])
     expect(
       h.api.created.every(
         (entry) => JSON.stringify(entry.model) === JSON.stringify(h.api.parentModel),
       ),
     ).toBe(true)
     expect(h.api.promptsOf("fake-parent")).toEqual([])
-    expect(
-      h.api.activity.every((entry) => entry.sessionID === "fake-parent" && entry.resume === false),
-    ).toBe(true)
+    expect(h.api.activity.every((entry) => entry.resume === false)).toBe(true)
     expect(h.api.activity.some((entry) => String(entry.text).includes("landed as"))).toBe(true)
     expect(
-      h.api.prompts.filter((text) => text.includes("You are the factory developer")),
+      h.api.prompts.filter((text) => text.startsWith("You are the factory developer")),
     ).toHaveLength(2)
     expect(
-      h.api.prompts.filter((text) => text.includes("You are the factory reviewer")),
+      h.api.prompts.filter((text) => text.startsWith("You are the factory reviewer")),
     ).toHaveLength(2)
     expect(h.api.maxInFlight).toBe(1)
     expect(h.logs).toContain(
@@ -560,6 +612,50 @@ test(
         line.startsWith("factory 0001-add-math-module: 2/2 landed — add-negate-function landed"),
       ),
     ).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "task-slug titles show stages and task results report upwards as they finish",
+  async () => {
+    const h = await harness("task-milestones", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    expect(await h.run()).toStartWith("completed:")
+    const { api } = h
+    expect(api.moves).toContainEqual({ sessionID: "child-1", directory: h.root, delivery: "steer" })
+    expect(
+      api.activity.some((entry) => String(entry.text).includes("Orchestrator summary unavailable")),
+    ).toBe(false)
+    expect(
+      api.titles.filter((entry) => entry.sessionID === "child-1").map((entry) => entry.title),
+    ).toEqual([
+      "add-math-functions — develop",
+      "add-math-functions — gate",
+      "add-math-functions — review",
+      "add-math-functions — land",
+      "add-math-functions — done",
+    ])
+    expect(
+      api.activity
+        .filter((entry) => {
+          const metadata = entry.metadata as { role?: string; stage?: string }
+          return (
+            entry.sessionID === "fake-parent" &&
+            metadata.role === "orchestrator" &&
+            metadata.stage === "done"
+          )
+        })
+        .map((entry) => String(entry.text)),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("Task add-math-functions done:"),
+        expect.stringContaining("Task add-negate-function done:"),
+      ]),
+    )
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -778,7 +874,7 @@ test(
     const dev = h.api.created.find((entry) =>
       String(entry.title).includes("develop add-math-functions"),
     )
-    expect(dev).toMatchObject({ parentID: "fake-parent", agent: "build" })
+    expect(dev).toMatchObject({ parentID: "child-1", agent: "build" })
     expect(String((dev?.location as { directory?: string } | undefined)?.directory)).toContain(
       join(".makina", "factory", "0001-add-math-module", "wt", "add-math-functions"),
     )
@@ -880,6 +976,93 @@ test("an unset role without a selected parent model refuses before Git writes or
   expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")
 })
 
+test("task orchestrators use the main model even when every role has an override", async () => {
+  const h = await harness(
+    "task-architect",
+    "true",
+    {
+      orchestrate: ({ prompt, ordinal }) =>
+        JSON.stringify({
+          role: ordinal === 1 ? "architect" : (REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer"),
+          instructions: "Keep the math functions stateless and prove the result.",
+        }),
+      architect: () => "No shared state is needed.",
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    },
+    { configText: MODELS_ALL },
+  )
+  expect(await h.run()).toStartWith("completed:")
+  const orchestrators = h.api.created.filter(
+    (entry) => entry.title === "add-math-functions" || entry.title === "add-negate-function",
+  )
+  expect(orchestrators).toHaveLength(2)
+  expect(
+    orchestrators.every(
+      (entry) => JSON.stringify(entry.model) === JSON.stringify(h.api.parentModel),
+    ),
+  ).toBe(true)
+  const consultants = h.api.created.filter((entry) => String(entry.title).endsWith("— architect"))
+  expect(consultants).toHaveLength(2)
+  expect(consultants.every((entry) => entry.parentID !== "fake-parent")).toBe(true)
+  expect(
+    consultants.every(
+      (entry) =>
+        JSON.stringify(entry.model) === JSON.stringify({ providerID: "test", id: "arch-model" }),
+    ),
+  ).toBe(true)
+  expect(
+    h.api.prompts.filter(
+      (text) =>
+        text.startsWith("You are the task orchestrator") && text.includes("Architect guidance:"),
+    ).length,
+  ).toBeGreaterThan(0)
+  const state = await Bun.file(
+    join(h.root, ".makina/factory/0001-add-math-module/state.json"),
+  ).json()
+  expect(state.tasks["add-math-functions"].orchestratorSessionID).toBe("child-1")
+  expect(h.api.interrupted).toHaveLength(h.api.created.length)
+})
+
+test("an invalid task delegation fails its task and blocks dependents without spawning workers", async () => {
+  const h = await harness("invalid-delegation", "true", {
+    orchestrate: () => '{"role":"reviewer","instructions":"Skip development."}',
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  expect(await h.run()).toContain("task(s) add-negate-function were blocked")
+  expect(h.api.created.map((entry) => entry.title)).toEqual(["add-math-functions"])
+  expect(h.api.titles.at(-1)?.title).toBe("add-math-functions — failed")
+  expect(h.api.interrupted).toEqual(["child-1"])
+  expect(
+    h.api.activity.some(
+      (entry) =>
+        entry.sessionID === "fake-parent" &&
+        String(entry.text).includes("orchestrator produced no valid developer delegation"),
+    ),
+  ).toBe(true)
+})
+
+test("task coordinators require a selected main model even with all role overrides", async () => {
+  const h = await harness(
+    "orchestrator-no-selection",
+    "true",
+    {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    },
+    { configText: MODELS_ALL },
+  )
+  h.api.parentModel = undefined
+  const before = (await sh(h.root, "git rev-parse HEAD")).output
+  await expect(h.run()).rejects.toThrow("select a model")
+  expect(h.api.created).toEqual([])
+  expect((await sh(h.root, "git rev-parse HEAD")).output).toBe(before)
+})
+
 test("a reviewer edit pass cannot approve itself even when gates pass", async () => {
   const h = await harness("edit-without-acceptance", "true", {
     develop: DEVELOP,
@@ -943,6 +1126,13 @@ test(
       "parallel-models",
       "true",
       {
+        orchestrate: async ({ prompt }) => {
+          await sleep(CANCELLATION_POLL_INTERVAL_MS)
+          return JSON.stringify({
+            role: REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer",
+            instructions: "Follow the packet.",
+          })
+        },
         develop: async ({ prompt }) => {
           await sleep(CANCELLATION_POLL_INTERVAL_MS)
           return devWork(prompt)
@@ -1063,7 +1253,7 @@ test(
     const report = await h.run()
     expect(report).toStartWith("completed:")
     expect(
-      h.api.prompts.filter((text) => text.includes("You are the factory developer")),
+      h.api.prompts.filter((text) => text.startsWith("You are the factory developer")),
     ).toHaveLength(2)
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -1118,7 +1308,7 @@ test("integration-only retries resume landed tasks and completed runs stay close
   expect(await h.run()).toStartWith("failed: integration review")
   expect(await h.run()).toStartWith("completed:")
   const developed = h.api.prompts.filter((prompt) =>
-    prompt.includes("You are the factory developer"),
+    prompt.startsWith("You are the factory developer"),
   )
   expect(developed).toHaveLength(2)
   const completedPlan = await Bun.file(
@@ -1205,7 +1395,7 @@ test("safe stops preserve landed tasks and resume the remaining work", async () 
   expect(await h.run()).toStartWith("stopped safely:")
   expect(await h.run()).toStartWith("completed:")
   expect(
-    h.api.prompts.filter((prompt) => prompt.includes("You are the factory developer")),
+    h.api.prompts.filter((prompt) => prompt.startsWith("You are the factory developer")),
   ).toHaveLength(2)
 })
 

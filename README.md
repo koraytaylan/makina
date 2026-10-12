@@ -6,10 +6,11 @@ under the authoring contract as a draft staged outside the repository,
 `/makina-plan-review` shows the staged draft as a full TUI page,
 `/makina-plan-approve` publishes the approved draft under `docs/plans/`
 (the only step that writes files or commits), and `/makina-implement`
-executes it with the factory state machine. Both authoring and the factory
-orchestration run **in the invoking session's conversation** — and the
-factory delegates each role's work turns to subagents spawned from that same
-main thread, running the per-role models configured in
+executes it with the factory state machine. The invoking conversation remains
+the main coordinator; each dependency-ready task gets its own orchestrator
+subagent, titled with its task slug and current stage, which requests nested
+developer, reviewer, and optional read-only architect subagents through the
+host's delegation protocol, running the per-role models configured in
 `.makina/factory.toml [models]` (an unset role inherits the main chat's selected
 model, never its work turns).
 
@@ -20,7 +21,7 @@ model, never its work turns).
 | `/makina-plan <objective>` | Authors a plan **right here in this conversation**: the command hands the full four-pass protocol (outline → architecture → packets → closure) to the invoking session as a prompt, so the authoring evolves in the main thread, visible and steerable — the objective is never shipped off to a hidden session. Critics and research run as fresh read-only `explore` subagents the main thread spawns per the protocol, and the author iterates against the `makina_validate_plan` tool until the plan would publish. The draft is staged **outside the repository** (`~/.local/state/makina/drafts/<repo>-<hash>/`, or `$MAKINA_DRAFTS_DIR`): the protocol forbids every repository write and every git write command, so no files and no commits are created there until `/makina-plan-approve` — and approval validates fail-closed before publishing anything. |
 | `/makina-plan-approve <N or name>` | Approves a staged draft: validates it fail-closed against the authoring contract (nothing publishes on any issue), copies it into `docs/plans/` (renumbering when its number was taken since drafting), commits only the plan directory, and consumes the draft. With no argument, approves the only staged draft or lists the staged ones. This is the only step of plan authoring that writes files or commits in the repository. |
 | `/makina-plan-review <N or name>` | **TUI only**: opens the plan review page — a full-page route showing a staged draft with its files in a left sidebar (plan documents first, then task packets) and the selected file's content in a scrollable main area. `↑↓` select a file / scroll content, `tab` switch pane, `r` reload the draft (it may still be growing while the author works), `esc` go back. Read-only: approval stays `/makina-plan-approve`. |
-| `/makina-implement <plan-dir or N>` | Runs the host-owned factory FSM on a validated, dependency-ready plan while the main chat remains the orchestrator: developer, reviewer, and architect work always runs in child sessions rooted in the appropriate worktree, using a role model override or the main chat's selected model. Every review round gets a fresh read-only session; fixes never approve themselves. Independent task workers can run concurrently, while plan-branch mutations serialize. The chat receives role activity and a final report; the Makina dashboard shows per-task state and supports stopping safely and resuming. |
+| `/makina-implement <plan-dir or N>` | Keeps the main chat as plan coordinator and spawns a task-slug-titled orchestrator for each ready task, up to `concurrency`; titles show develop → gate → review → land → done (or failed). Each task orchestrator delegates to nested developer/reviewer agents and can request read-only architect guidance; task results report upwards as they finish. Every review round gets a fresh read-only session; fixes never approve themselves. The host retains dependency scheduling, gates, retry caps, serialized plan-branch mutations, and final integration review under the main chat. The dashboard supports stopping safely and resuming. |
 | `/makina-config` | **TUI only**: a short guided editor — base branch prompt, land strategy select, concurrency prompt — applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
 | `/makina-repair` | **TUI only**: audits every published plan's status records against the task packets on disk — a plan whose non-gated tasks are all done must read `completed` in `PLAN.md`, its `STATUS.md`, and its `docs/plans/STATUS.md` row, while a plan still in progress stays untouched. Stale records are rewritten and committed; a plan recorded complete while tasks remain is flagged for a human, never demoted. Before committing it asks whether to commit **directly** on the current branch or on a fresh `repair/<date>` branch. Zero model spend. |
 
@@ -143,12 +144,13 @@ fail closed, exactly as in Makina.
 | `models.spawn` | — | legacy compatibility key; implementation roles always delegate |
 | `models.developer` | main chat's model | subagent model for develop, gate feedback, and conflict resolution |
 | `models.reviewer` | main chat's model | subagent model for review rounds and the reviewer edit pass |
-| `models.architect` | main chat's model | subagent model for integration review and fix passes |
+| `models.architect` | main chat's model | subagent model for task consultations, integration review, and fix passes |
 
 Per-role models: `[models]` optionally names a
 `provider/model[#variant]` id per role (model IDs may include `/`) —
-the factory spawns that role's subagents on it from the main thread, so
-orchestration stays in the conversation while the role's work turns delegate.
+task orchestrators request role children on those models, while final integration
+roles remain children of the main chat; task orchestrators always use the main
+chat's selected model, independently of role overrides.
 A role left unset still delegates, explicitly pinned to the main chat's selected
 model (including its variant); a missing selection refuses before any work.
 Subagents are never spawned model-less.
@@ -157,10 +159,12 @@ Subagents are never spawned model-less.
 
 The invoking session's model is the pipeline's default: `/makina-plan` authors
 in that conversation, while `/makina-implement` delegates every work turn to
-developer, reviewer, or architect child sessions; `[models]` overrides only
-the corresponding role's model, never whether it delegates.
+task-orchestrator sessions with nested developer, reviewer, or architect children;
+`[models]` overrides only the corresponding role's model, never whether it delegates.
 Each review round gets a fresh read-only session — never the author judging
-their own work — and the main chat receives activity without doing the role's work.
+their own work — and the main chat receives task stages and completion reports
+without doing the role's work; full role results stay in their task coordinator's
+conversation, and all completed sessions retain inspectable transcripts.
 Sessions the Makina dashboard creates (run sessions and the
 Makina tab) are pinned to the TUI's selected model, and the dashboard
 refuses to create a run session when no model is selected, because a
