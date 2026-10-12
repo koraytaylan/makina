@@ -343,7 +343,7 @@ async function openDashboardTab(
 
   const activePanel = context.ui.panel.current()
   if (activePanel?.name === panelName && activePanel.sessionID === session.id) return
-  if (!context.ui.panel.open(panelName, { presentation: "panel" })) {
+  if (!context.ui.panel.open(panelName, { presentation: "fullscreen" })) {
     await context.ui.toast.show({ title: "Could not open Makina", message: "The session panel is unavailable in this view.", variant: "warning" })
   }
 }
