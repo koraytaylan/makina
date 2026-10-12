@@ -107,9 +107,19 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
   }
   const collapseSelected = (): void => {
     const item = activeItem()
-    if (!item) return
+    if (!item) {
+      props.onClose()
+      return
+    }
     const plan = plans()[item.planIndex]
-    if (!plan) return
+    if (!plan) {
+      props.onClose()
+      return
+    }
+    if (!expanded().includes(plan.slug)) {
+      props.onClose()
+      return
+    }
     if (item.kind === "file") {
       const parentIndex = treeItems().findIndex((row) => row.kind === "plan" && row.planIndex === item.planIndex)
       if (parentIndex >= 0) setSelected(parentIndex)
@@ -179,7 +189,7 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
       { id: "makina.dashboard.plan.next", title: "Next plan or file", bind: "down", enabled: () => focusedPane() === "plans" && treeItems().length > 0, run: () => setSelected((index) => (index + 1) % treeItems().length) },
       { id: "makina.dashboard.tree.expand.right", title: "Expand selected plan", bind: "right", enabled: () => focusedPane() === "plans" && activeItem()?.kind === "plan", run: expandSelected },
       { id: "makina.dashboard.tree.expand.enter", title: "Expand selected plan", bind: "enter", enabled: () => focusedPane() === "plans" && activeItem()?.kind === "plan", run: expandSelected },
-      { id: "makina.dashboard.tree.collapse", title: "Collapse selected plan", bind: "left", enabled: () => focusedPane() === "plans" && activeItem() !== undefined, run: collapseSelected },
+      { id: "makina.dashboard.tree.collapse", title: "Collapse plan or close Makina", bind: "left", run: collapseSelected },
       { id: "makina.dashboard.close.escape", title: "Close Makina dashboard", bind: "escape", run: props.onClose },
       { id: "makina.dashboard.close.q", title: "Close Makina dashboard", bind: "q", run: props.onClose },
     ],
@@ -249,7 +259,7 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
         </scrollbox>
       </box>
       <box height={1} paddingX={1}>
-        <text fg={theme.muted}>↑↓ navigate · →/enter expand · ← collapse · tab details · i run/resume · s stop · r refresh · esc/q close</text>
+        <text fg={theme.muted}>↑↓ navigate · →/enter expand · ← collapse/close · tab details · i run/resume · s stop · r refresh · esc/q close</text>
       </box>
     </box>
   )
