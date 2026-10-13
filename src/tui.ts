@@ -15,7 +15,7 @@ import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreRejection, noop } from "./noop.ts"
 import { applyPlanRepairs, type RepairReport, scanPlanRepairs } from "./repair.ts"
 import { registerMakinaDashboard } from "./tuiDashboard.tsx"
-import { registerArchitectModelPicker } from "./tuiModel.ts"
+import { registerRoleModelPickers } from "./tuiModel.ts"
 import type { FactoryConfig } from "./types.ts"
 
 const MAX_CONCURRENCY_PROMPTS = 3
@@ -28,7 +28,7 @@ export default Plugin.define({
   id: "makina.cli",
   /** Install UI integrations and return cleanup for the registered review route and render slots. */
   setup(context) {
-    registerArchitectModelPicker(context)
+    registerRoleModelPickers(context)
     const unregisterReview = registerPlanReview(context)
     const unregisterDashboard = registerMakinaDashboard(context)
     const unregisterProgress = registerFactoryProgress(context)

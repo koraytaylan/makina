@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test"
 import { parseFactoryConfig } from "../src/config.ts"
 import { ConfigEditError } from "../src/configEdit.ts"
-import { editedArchitectModel } from "../src/configModelEdit.ts"
+import { editedRoleModel, MODEL_ROLES } from "../src/configModelEdit.ts"
+
+const editedArchitectModel = (text: string, model: string | null) =>
+  editedRoleModel(text, "architect", model)
 
 const WITH_MODELS = `# Repository settings
 base_branch = "main"
@@ -96,3 +99,42 @@ test("refuses invalid input or invalid model references", () => {
   expect(() => editedArchitectModel("concurrency = 0\n", "example/new")).toThrow()
   expect(() => editedArchitectModel(WITH_MODELS, "not-a-model")).toThrow()
 })
+
+test.each(MODEL_ROLES)(
+  "editing and resetting %s preserves every other role and section",
+  (role) => {
+    const text = WITH_MODELS.replace(" # Keep this comment", "")
+    const current = parseFactoryConfig(text).models[role]
+    const declaration = `${role} = "${current}"`
+    const replacement = `${role} = "example/new#high"`
+    const next = editedRoleModel(text, role, "example/new#high")
+    expect(next).toBe(text.replace(declaration, replacement))
+    expect(parseFactoryConfig(next).models).toEqual({
+      ...parseFactoryConfig(text).models,
+      [role]: "example/new#high",
+    })
+    const reset = editedRoleModel(next, role, null)
+    expect(reset).toBe(text.replace(`${declaration}\n`, ""))
+    expect(parseFactoryConfig(reset).models[role]).toBeUndefined()
+  },
+)
+
+test.each(MODEL_ROLES)("%s supports new tables, quoted keys, and unchanged inheritance", (role) => {
+  const next = editedRoleModel("", role, "example/new")
+  expect(parseFactoryConfig(next).models[role]).toBe("example/new")
+  const quoted = `["models"]\n"${role}" = "example/old"\n`
+  expect(parseFactoryConfig(editedRoleModel(quoted, role, "example/new")).models[role]).toBe(
+    "example/new",
+  )
+  expect(editedRoleModel("", role, null)).toBe("")
+})
+
+test.each(MODEL_ROLES)(
+  "%s reports unsupported table representations without rewriting them",
+  (role) => {
+    const text = `models.${role} = "example/old"\n`
+    expect(() => editedRoleModel(text, role, null)).toThrow(
+      `Use a [models] table before editing the ${role} model.`,
+    )
+  },
+)

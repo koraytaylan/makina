@@ -1,14 +1,19 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import type { DialogSelectOption } from "@opencode/plugin/tui/context"
+import type { DialogSelectOption, KeymapCommand } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
-import { editedArchitectModel } from "./configModelEdit.ts"
+import { editedRoleModel, MODEL_ROLES, type ModelRole } from "./configModelEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
 
 const INHERIT_MODEL = "inherit"
+const ROLE_LABELS: Record<ModelRole, string> = {
+  architect: "Architect",
+  developer: "Developer",
+  reviewer: "Reviewer",
+}
 
 /** The documented model catalog fields needed by the role picker. */
 interface CatalogModel {
@@ -19,36 +24,38 @@ interface CatalogModel {
   variants: readonly { id: string }[]
 }
 
-/** Register the architect picker using only documented CLI plugin APIs. */
-function registerArchitectModelPicker(context: TuiContext): void {
+/** Register matching per-role pickers using only documented CLI plugin APIs. */
+function registerRoleModelPickers(context: TuiContext): void {
   context.keymap.layer(() => ({
     mode: "global",
-    commands: [
-      {
-        id: "makina.architect-model",
-        title: "Makina architect model",
-        group: "Makina",
-        palette: true,
-        slash: { name: "makina-architect-model" },
-        run: () => {
-          ignoreRejection(
-            runArchitectModelPicker(context).catch((error) => {
-              ignoreRejection(
-                context.ui.toast.show({
-                  title: "Makina architect model failed",
-                  message: errorMessage(error),
-                  variant: "error",
-                }),
-              )
-            }),
-          )
-        },
-      },
-    ],
+    commands: MODEL_ROLES.map((role) => roleModelCommand(context, role)),
   }))
 }
 
-async function runArchitectModelPicker(context: TuiContext): Promise<void> {
+function roleModelCommand(context: TuiContext, role: ModelRole): KeymapCommand {
+  return {
+    id: `makina.${role}-model`,
+    title: `Makina ${role} model`,
+    group: "Makina",
+    palette: true,
+    slash: { name: `makina-${role}-model` },
+    run: () => {
+      ignoreRejection(
+        runRoleModelPicker(context, role).catch((error) => {
+          ignoreRejection(
+            context.ui.toast.show({
+              title: `Makina ${role} model failed`,
+              message: errorMessage(error),
+              variant: "error",
+            }),
+          )
+        }),
+      )
+    },
+  }
+}
+
+async function runRoleModelPicker(context: TuiContext, role: ModelRole): Promise<void> {
   const location = context.location ?? context.data.location.default()
   if (!(await isGitRepo(location.directory))) {
     throw new Error(`refused: ${location.directory} is not a git repository`)
@@ -60,7 +67,7 @@ async function runArchitectModelPicker(context: TuiContext): Promise<void> {
   if (!catalog) {
     throw new Error("Model catalog unavailable — nothing written.")
   }
-  const selected = await pickArchitectModel(context, catalog, config.models.architect)
+  const selected = await pickRoleModel(context, role, catalog, config.models[role])
   if (selected === undefined) {
     ignoreRejection(
       context.ui.toast.show({ message: "Cancelled — nothing written", variant: "info" }),
@@ -69,10 +76,10 @@ async function runArchitectModelPicker(context: TuiContext): Promise<void> {
   }
   // Re-read after the dialogs so unrelated edits made while selecting are retained.
   const text = await readFactoryConfigText(root)
-  const next = editedArchitectModel(text, selected)
+  const next = editedRoleModel(text, role, selected)
   if (next === text) {
     ignoreRejection(
-      context.ui.toast.show({ message: "Architect model unchanged", variant: "info" }),
+      context.ui.toast.show({ message: `${ROLE_LABELS[role]} model unchanged`, variant: "info" }),
     )
     return
   }
@@ -80,21 +87,22 @@ async function runArchitectModelPicker(context: TuiContext): Promise<void> {
   await writeFile(join(root, ".makina", "factory.toml"), next.endsWith("\n") ? next : `${next}\n`)
   ignoreRejection(
     context.ui.toast.show({
-      title: "Architect model saved",
+      title: `${ROLE_LABELS[role]} model saved`,
       message: `${selected ?? "Use main chat model"} · chat model unchanged`,
       variant: "success",
     }),
   )
 }
 
-async function pickArchitectModel(
+async function pickRoleModel(
   context: TuiContext,
+  role: ModelRole,
   catalog: readonly CatalogModel[],
   current: string | undefined,
 ): Promise<string | null | undefined> {
   const models = catalog.filter((candidate) => candidate.enabled).toSorted(compareModels)
   const selected = await context.ui.dialog.select({
-    title: "Makina architect model",
+    title: `Makina ${role} model`,
     placeholder: "Search models or providers…",
     current: current?.split("#")[0] ?? INHERIT_MODEL,
     options: modelOptions(models),
@@ -110,7 +118,7 @@ async function pickArchitectModel(
   if (!model) {
     throw new Error("Selected model is unavailable — nothing written.")
   }
-  return pickVariant(context, model, current)
+  return pickVariant(context, role, model, current)
 }
 
 function modelReference(model: CatalogModel): string {
@@ -155,6 +163,7 @@ function searchModels(
 
 async function pickVariant(
   context: TuiContext,
+  role: ModelRole,
   model: CatalogModel,
   current: string | undefined,
 ): Promise<string | undefined> {
@@ -163,7 +172,7 @@ async function pickVariant(
     return reference
   }
   const variant = await context.ui.dialog.select({
-    title: `Architect variant · ${model.name}`,
+    title: `${ROLE_LABELS[role]} variant · ${model.name}`,
     current: current?.split("#")[0] === reference ? (current.split("#")[1] ?? "") : "",
     options: [
       { title: "Model default", value: "", description: "Use this model’s default settings" },
@@ -179,4 +188,4 @@ async function pickVariant(
   return variant === "" ? reference : `${reference}#${variant}`
 }
 
-export { registerArchitectModelPicker }
+export { registerRoleModelPickers }

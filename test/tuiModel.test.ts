@@ -5,8 +5,9 @@ import { join } from "node:path"
 import type { DialogSelectOptions, KeymapCommand, ToastOptions } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { parseFactoryConfig } from "../src/config.ts"
+import { MODEL_ROLES, type ModelRole } from "../src/configModelEdit.ts"
 import { gitOk } from "../src/git.ts"
-import { registerArchitectModelPicker } from "../src/tuiModel.ts"
+import { registerRoleModelPickers } from "../src/tuiModel.ts"
 
 const dirs: string[] = []
 const CHAT_MODEL = { providerID: "example", modelID: "chat", variant: "high" }
@@ -25,6 +26,16 @@ const WITH_MODELS = `base_branch = "main"
 [models]
 developer = "example/developer" # Keep this
 architect = "openai/team/large#low"
+`
+const WITH_ALL_MODELS = `# Repository settings
+base_branch = "main"
+[models]
+architect = "openai/team/large#low"
+developer = "openai/team/large#low"
+reviewer = "openai/team/large#low"
+spawn = true
+[caps] # Keep this
+gate_iterations = 4
 `
 
 afterEach(async () => {
@@ -91,7 +102,7 @@ async function fixture(options: FixtureOptions = {}) {
       toast: { show: (input: ToastOptions) => completion.resolve(input) },
     },
   } as unknown as TuiContext
-  registerArchitectModelPicker(context)
+  registerRoleModelPickers(context)
   return {
     root,
     path,
@@ -108,8 +119,11 @@ async function fixture(options: FixtureOptions = {}) {
   }
 }
 
-function run(h: Awaited<ReturnType<typeof fixture>>): Promise<ToastOptions> {
-  h.commands.get("makina.architect-model")?.run()
+function run(
+  h: Awaited<ReturnType<typeof fixture>>,
+  role: ModelRole = "architect",
+): Promise<ToastOptions> {
+  h.commands.get(`makina.${role}-model`)?.run()
   return h.completion
 }
 
@@ -268,7 +282,7 @@ test("re-reads configuration after the dialog to preserve concurrent unrelated e
 test("falls back to the documented default location when no explicit location exists", async () => {
   const h = await fixture({ answers: ["example/small"] })
   const context = { ...h.context, location: undefined }
-  registerArchitectModelPicker(context)
+  registerRoleModelPickers(context)
   expect(await run(h)).toMatchObject({ variant: "success" })
   expect(h.sync).toHaveBeenCalledWith(h.location)
 })
@@ -282,3 +296,83 @@ test("refuses unsupported table syntax without changing existing settings", asyn
   })
   expect(await readFile(h.path, "utf8")).toBe(text)
 })
+
+test.each(MODEL_ROLES)("%s registers matching slash and palette commands", async (role) => {
+  const h = await fixture()
+  expect(h.commands.get(`makina.${role}-model`)).toMatchObject({
+    title: `Makina ${role} model`,
+    palette: true,
+    slash: { name: `makina-${role}-model` },
+  })
+  expect(h.commands.size).toBe(MODEL_ROLES.length)
+})
+
+test.each(MODEL_ROLES)(
+  "%s saves its selected variant without changing another role or the chat",
+  async (role) => {
+    const h = await fixture({ text: WITH_ALL_MODELS, answers: ["openai/team/large", "high"] })
+    const label = role.charAt(0).toUpperCase() + role.slice(1)
+    expect(await run(h, role)).toMatchObject({ title: `${label} model saved`, variant: "success" })
+    expect(h.dialogs[0]).toMatchObject({
+      title: `Makina ${role} model`,
+      current: "openai/team/large",
+    })
+    expect(h.dialogs[1]).toMatchObject({ title: `${label} variant · Large Model`, current: "low" })
+    expect(await readFile(h.path, "utf8")).toBe(
+      WITH_ALL_MODELS.replace(
+        `${role} = "openai/team/large#low"`,
+        `${role} = "openai/team/large#high"`,
+      ),
+    )
+    expect(h.context.ui.model.current()).toEqual(CHAT_MODEL)
+    expect(h.create).not.toHaveBeenCalled()
+    expect(h.switchModel).not.toHaveBeenCalled()
+    expect(h.setVariant).not.toHaveBeenCalled()
+  },
+)
+
+test.each(MODEL_ROLES)("%s restores inheritance without removing another role", async (role) => {
+  const h = await fixture({ text: WITH_ALL_MODELS, answers: ["inherit"] })
+  expect(await run(h, role)).toMatchObject({ variant: "success" })
+  expect(await readFile(h.path, "utf8")).toBe(
+    WITH_ALL_MODELS.replace(`${role} = "openai/team/large#low"\n`, ""),
+  )
+})
+
+test.each(MODEL_ROLES)(
+  "%s cancellation at either selector leaves all settings untouched",
+  async (role) => {
+    const first = await fixture({ text: WITH_ALL_MODELS })
+    expect(await run(first, role)).toMatchObject({ message: "Cancelled — nothing written" })
+    expect(await readFile(first.path, "utf8")).toBe(WITH_ALL_MODELS)
+    const variant = await fixture({
+      text: WITH_ALL_MODELS,
+      answers: ["openai/team/large", undefined],
+    })
+    expect(await run(variant, role)).toMatchObject({ message: "Cancelled — nothing written" })
+    expect(await readFile(variant.path, "utf8")).toBe(WITH_ALL_MODELS)
+  },
+)
+
+test.each(MODEL_ROLES)("%s reports errors with the corresponding role label", async (role) => {
+  const h = await fixture({ git: false })
+  expect(await run(h, role)).toMatchObject({
+    title: `Makina ${role} model failed`,
+    variant: "error",
+  })
+  expect(h.select).not.toHaveBeenCalled()
+  expect(await Bun.file(h.path).exists()).toBe(false)
+})
+
+test.each(["developer", "reviewer"] as const)(
+  "%s does not borrow the architect's selected variant",
+  async (role) => {
+    const h = await fixture({ text: WITH_MODELS, answers: ["openai/team/large", ""] })
+    expect(await run(h, role)).toMatchObject({ variant: "success" })
+    expect(h.dialogs[1]?.current).toBe("")
+    expect(parseFactoryConfig(await readFile(h.path, "utf8")).models).toEqual({
+      ...parseFactoryConfig(WITH_MODELS).models,
+      [role]: "openai/team/large",
+    })
+  },
+)

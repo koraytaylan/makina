@@ -89,7 +89,9 @@ test("dashboard creation refuses to silently use the catalog default model", asy
   expect(h.created).toEqual([])
 })
 
-test("the TUI entry installs the architect model command", async () => {
+test("the TUI entry installs every role model command", async () => {
   const h = await fixture()
   expect(h.commands.has("makina.architect-model")).toBe(true)
+  expect(h.commands.has("makina.developer-model")).toBe(true)
+  expect(h.commands.has("makina.reviewer-model")).toBe(true)
 })

@@ -4,57 +4,68 @@ import { ConfigEditError } from "./configEdit.ts"
 import { tomlTableHeaderPattern } from "./patterns.ts"
 
 const modelsHeaderPattern = /^\s*\[\s*(?:models|"models"|'models')\s*\]\s*(?:#.*)?$/u
-const architectKeyPattern = /^\s*(?:architect|"architect"|'architect')\s*=/u
+/** Factory roles whose model overrides can be edited independently. */
+const MODEL_ROLES = ["architect", "developer", "reviewer"] as const
+type ModelRole = (typeof MODEL_ROLES)[number]
 
 /**
- * Edit only the architect override in a conventional [models] table, preserving
+ * Edit only the requested role override in a conventional [models] table, preserving
  * other settings and comments; null removes the override to restore inheritance.
  * Other TOML representations are refused rather than rewritten destructively.
  */
-function editedArchitectModel(text: string, model: string | null): string {
+function editedRoleModel(text: string, role: ModelRole, model: string | null): string {
   const before = parseFactoryConfig(text)
-  if (before.models.architect === (model ?? undefined)) {
+  if (before.models[role] === (model ?? undefined)) {
     return text
   }
   const lines = text.split("\n")
   const header = lines.findIndex((line) => modelsHeaderPattern.test(line))
   if (header === -1) {
     if (parse(text).models !== undefined) {
-      throw new ConfigEditError("Use a [models] table before editing the architect model.")
+      throw new ConfigEditError(`Use a [models] table before editing the ${role} model.`)
     }
-    lines.push("", "[models]", `architect = ${JSON.stringify(model)}`)
+    lines.push("", "[models]", `${role} = ${JSON.stringify(model)}`)
   } else {
-    editModelTable(lines, header, model)
+    editModelTable(lines, header, role, model)
   }
   const next = lines.join("\n")
   const after = parseFactoryConfig(next)
-  if (after.models.architect !== (model ?? undefined)) {
-    throw new ConfigEditError("Cannot safely edit this architect model declaration.")
+  if (after.models[role] !== (model ?? undefined)) {
+    throw new ConfigEditError(`Cannot safely edit this ${role} model declaration.`)
   }
   return next
 }
 
-function editModelTable(lines: string[], header: number, model: string | null): void {
+function editModelTable(
+  lines: string[],
+  header: number,
+  role: ModelRole,
+  model: string | null,
+): void {
+  const keyPattern = new RegExp(`^\\s*(?:${role}|"${role}"|'${role}')\\s*=`, "u")
   const relativeBoundary = lines
     .slice(header + 1)
     .findIndex((line) => tomlTableHeaderPattern.test(line))
   const boundary = relativeBoundary === -1 ? lines.length : header + 1 + relativeBoundary
-  const relativeKey = lines
-    .slice(header + 1, boundary)
-    .findIndex((line) => architectKeyPattern.test(line))
+  const relativeKey = lines.slice(header + 1, boundary).findIndex((line) => keyPattern.test(line))
   if (relativeKey === -1) {
     if (model !== null) {
-      lines.splice(header + 1, 0, `architect = ${JSON.stringify(model)}`)
+      lines.splice(header + 1, 0, `${role} = ${JSON.stringify(model)}`)
     }
     return
   }
   const key = header + 1 + relativeKey
-  const length = declarationLength(lines, key, boundary)
-  const replacement = model === null ? [] : [`architect = ${JSON.stringify(model)}`]
+  const length = declarationLength(lines, key, boundary, role)
+  const replacement = model === null ? [] : [`${role} = ${JSON.stringify(model)}`]
   lines.splice(key, length, ...replacement)
 }
 
-function declarationLength(lines: string[], start: number, boundary: number): number {
+function declarationLength(
+  lines: string[],
+  start: number,
+  boundary: number,
+  role: ModelRole,
+): number {
   for (let end = start + 1; end <= boundary; end += 1) {
     try {
       parse(lines.slice(start, end).join("\n"))
@@ -63,7 +74,7 @@ function declarationLength(lines: string[], start: number, boundary: number): nu
       // A multiline string is not a complete declaration until its closing quote.
     }
   }
-  throw new ConfigEditError("Cannot safely edit this architect model declaration.")
+  throw new ConfigEditError(`Cannot safely edit this ${role} model declaration.`)
 }
 
-export { editedArchitectModel }
+export { editedRoleModel, MODEL_ROLES, type ModelRole }
