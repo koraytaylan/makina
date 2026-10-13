@@ -8,22 +8,191 @@ import {
   type SessionApi,
   type SpawnOptions,
   spawnSession,
+  taskRoleApi,
   taskSessionTitle,
 } from "./sessions.ts"
 
-const MAX_INSTRUCTIONS_CHARACTERS = 4000
-const FENCED_JSON = /^```(?:json)?\s*([\s\S]*?)\s*```$/u
+/** Bound supplemental coordinator instructions and role summaries independently of task duration. */
+export const TASK_INSTRUCTIONS_LIMIT = 4000
+const MAX_INSTRUCTIONS_CHARACTERS = TASK_INSTRUCTIONS_LIMIT
+const REGISTRY_KEY = Symbol.for("opencode-makina.active-task-orchestrators")
 
-/** One task's coordinating conversation; the host enforces lifecycle and delegates on its behalf. */
+/** An active task conversation that drives its own scoped tools and owns its role children. */
 export interface TaskOrchestrator {
   api: SessionApi
   id: string
   parentId: string
   slug: string
   brief: string
+  worktree: string
   spawn: SpawnOptions
   architectModel: string
   turns: PromptOptions
+}
+
+/** Host-verified state returned after one task-orchestrator tool call. */
+export interface TaskProgress {
+  stage: "develop" | "gate" | "review" | "land" | "done" | "failed"
+  done: boolean
+  evidence: string
+  outcome?: { ok: boolean; detail: string }
+}
+
+/** The task's host-owned state machine; only its bound orchestrator may advance it. */
+export interface TaskDriver {
+  initial: TaskProgress
+  advance: (instructions: string, signal: AbortSignal) => Promise<TaskProgress>
+}
+
+interface ActiveTask {
+  task: TaskOrchestrator
+  driver: TaskDriver
+  progress: TaskProgress
+  busy: boolean
+  consulted: boolean
+  controller: AbortController
+  pending?: Promise<TaskProgress>
+}
+
+// Root-location plugin instances and hot reloads must share the same live task bindings.
+function activeTasks(): Map<string, ActiveTask> {
+  const host = globalThis as typeof globalThis & Record<symbol, Map<string, ActiveTask> | undefined>
+  const entries = host[REGISTRY_KEY] ?? new Map<string, ActiveTask>()
+  host[REGISTRY_KEY] = entries
+  return entries
+}
+
+/** Execute only the calling orchestrator's next step; there is no caller-supplied target or phase. */
+export async function executeTaskAction(
+  sessionId: string,
+  input: unknown,
+  signal: AbortSignal,
+): Promise<TaskProgress> {
+  const entry = activeTasks().get(sessionId)
+  if (!entry) throw new Error("refused: this session is not an active task orchestrator")
+  const request = taskRequest(input)
+  if (entry.busy) throw new Error("refused: this task already has an action in flight")
+  if (entry.progress.done) return entry.progress
+  signal.throwIfAborted()
+  entry.controller.signal.throwIfAborted()
+  entry.busy = true
+  const pending = performTaskAction(
+    entry,
+    request,
+    AbortSignal.any([signal, entry.controller.signal]),
+  )
+  entry.pending = pending
+  try {
+    return await pending
+  } finally {
+    entry.busy = false
+  }
+}
+
+function taskRequest(input: unknown): { action: "advance" | "architect"; instructions: string } {
+  if (
+    !input ||
+    typeof input !== "object" ||
+    Array.isArray(input) ||
+    Object.keys(input).some((key) => key !== "action" && key !== "instructions")
+  ) {
+    throw new Error("refused: task requests accept only action and instructions")
+  }
+  const request = (input ?? {}) as { action?: unknown; instructions?: unknown }
+  if (request.action !== "advance" && request.action !== "architect") {
+    throw new Error("refused: task action must be advance or architect")
+  }
+  const instructions = request.instructions ?? ""
+  if (typeof instructions !== "string" || instructions.length > MAX_INSTRUCTIONS_CHARACTERS) {
+    throw new Error("refused: task instructions must be a string of at most 4000 characters")
+  }
+  return { action: request.action, instructions }
+}
+
+async function performTaskAction(
+  entry: ActiveTask,
+  request: ReturnType<typeof taskRequest>,
+  signal: AbortSignal,
+): Promise<TaskProgress> {
+  if (request.action === "architect") {
+    if (entry.progress.stage !== "develop" || entry.consulted) {
+      throw new Error("refused: one architect consultation is allowed before each developer pass")
+    }
+    entry.consulted = true
+    const evidence = await consultArchitect(entry.task, request.instructions, signal)
+    return { ...entry.progress, evidence }
+  }
+  const progress = await entry.driver.advance(request.instructions, signal)
+  entry.progress = progress
+  entry.consulted = false
+  return progress
+}
+
+/** Keep the orchestrator's model/tool loop alive for the entire task, adopting only verified results. */
+export async function driveTaskOrchestrator(
+  task: TaskOrchestrator,
+  driver: TaskDriver,
+): Promise<{ outcome: { ok: boolean; detail: string }; summary: string }> {
+  const entries = activeTasks()
+  if (entries.has(task.id)) throw new Error("refused: task orchestrator is already bound")
+  const entry: ActiveTask = {
+    task,
+    driver,
+    progress: driver.initial,
+    busy: false,
+    consulted: false,
+    controller: new AbortController(),
+  }
+  entries.set(task.id, entry)
+  try {
+    return await driveBoundTask(entry)
+  } finally {
+    entry.controller.abort()
+    try {
+      await finishRoleSession(task.api, task.parentId, task.id)
+    } finally {
+      // Cancellation must settle the tool's host work before its binding or checkout can be released.
+      await entry.pending?.catch(() => undefined)
+      entries.delete(task.id)
+    }
+  }
+}
+
+async function driveBoundTask(entry: ActiveTask) {
+  const { task } = entry
+  const prompt = `You are the task orchestrator for ${task.slug}, reporting to the main chat; own this task from start to finish in this conversation.
+Call makina_task with action="advance" to run the next host-authorized stage, then read its evidence and call it again until done=true; remain in this model/tool loop and do not end your turn before a terminal result.
+The tool spawns and awaits YOUR developer/reviewer children, runs gates, and lands accepted work; the main chat only schedules tasks and waits for your final report.
+Before a developer pass, optionally call makina_task with action="architect" and a focused question for one read-only architecture consultation.
+Use instructions to focus each role on the approved packet and actual findings; never implement, edit, run shell commands, spawn native subagents, or claim acceptance yourself.
+After done=true, report the verified outcome concisely upwards and stop; do not rerun a terminal task.
+
+# Initial stage
+${entry.progress.stage}
+
+# Approved task context
+${task.brief}`
+  let summary: string
+  try {
+    summary = await promptAndExtract(task.api, task.id, prompt, { ...task.turns, timeoutMs: false })
+    if (!entry.progress.done) {
+      summary = await promptAndExtract(
+        task.api,
+        task.id,
+        `Your task is still at ${entry.progress.stage}, not finished; continue calling makina_task(action="advance") until done=true, then report its verified outcome.`,
+        { ...task.turns, timeoutMs: false },
+      )
+    }
+  } catch (error) {
+    if (!entry.progress.done) throw error
+    summary = `Orchestrator summary unavailable: ${errorMessage(error)}`
+  }
+  if (!(entry.progress.done && entry.progress.outcome)) {
+    throw new Error(
+      `task ${task.slug}: orchestrator ended before its task reached a verified terminal state`,
+    )
+  }
+  return { outcome: entry.progress.outcome, summary }
 }
 
 /** Advertise the current task stage both in the subagent list and to the main coordinator. */
@@ -37,136 +206,47 @@ export async function orchestratorStage(task: TaskOrchestrator, stage: string): 
   })
 }
 
-interface Delegation {
-  role: string
-  instructions: string
-}
-
-function delegation(text: string, allowed: string[]): Delegation | undefined {
-  try {
-    const value = JSON.parse(FENCED_JSON.exec(text.trim())?.[1] ?? text) as Delegation
-    if (!value) {
-      return undefined
-    }
-    if (
-      !allowed.includes(value.role) ||
-      typeof value.instructions !== "string" ||
-      value.instructions.length > MAX_INSTRUCTIONS_CHARACTERS
-    ) {
-      return undefined
-    }
-    return { role: value.role, instructions: value.instructions }
-  } catch {
-    return undefined
-  }
-}
-
-async function requestDelegation(
+async function consultArchitect(
   task: TaskOrchestrator,
-  role: string,
-  packet: string,
-  consult: boolean,
-): Promise<Delegation> {
-  const allowed = consult ? [role, "architect"] : [role]
-  const prompt = `You are the task orchestrator for ${task.slug}, reporting to the main chat; coordinate only this approved task, never implement or approve it yourself.
-The host spawns your requested role as your child, on its configured model, and enforces gates, independent reviews, retry caps, commits, and serialized landings; do not use native subagents, edit files, run commands, or bypass this protocol.
-Choose ${role}${consult ? " or request one read-only architect consultation first if architecture guidance is needed" : " now"}; keep instructions specific to the approved task and the evidence below.
-Reply ONLY with JSON: {"role":"${role}","instructions":"your focused delegation instructions"}; allowed roles: ${allowed.join(", ")}.
-
-# Required delegate
-${role}
-
-# Approved task context
-${task.brief}
-
-# Current role packet and evidence
-${packet}`
-  const first = await promptAndExtract(task.api, task.id, prompt, task.turns)
-  const parsed = delegation(first, allowed)
-  if (parsed) {
-    return parsed
-  }
-  const retry = await promptAndExtract(
-    task.api,
-    task.id,
-    `Invalid task delegation; reply ONLY with JSON containing role (${allowed.join(" or ")}) and instructions (string, at most ${MAX_INSTRUCTIONS_CHARACTERS} characters).`,
-    task.turns,
-  )
-  const corrected = delegation(retry, allowed)
-  if (!corrected) {
-    throw new Error(`task ${task.slug}: orchestrator produced no valid ${role} delegation`)
-  }
-  return corrected
-}
-
-/** Request a nested worker, optionally preceded by one bounded, read-only architect consultation. */
-export async function delegateTaskRole(
-  task: TaskOrchestrator,
-  role: "developer" | "reviewer",
-  packet: string,
+  question: string,
+  signal: AbortSignal,
 ): Promise<string> {
-  let request = await requestDelegation(task, role, packet, role === "developer")
-  if (request.role === "architect") {
-    const advice = await consultArchitect(task, request.instructions)
-    request = await requestDelegation(
-      task,
-      role,
-      `${packet}\n\nArchitect guidance:\n${advice}`,
-      false,
-    )
-  }
-  return `${packet}\n\n# Task orchestrator delegation\n${request.instructions}`
-}
-
-async function consultArchitect(task: TaskOrchestrator, question: string): Promise<string> {
-  const id = await spawnSession(task.api, {
+  const api = taskRoleApi(task.api, task.id)
+  const id = await spawnSession(api, {
     ...task.spawn,
     parentID: task.id,
+    directory: task.worktree,
     title: `${task.slug} — architect`,
     model: task.architectModel,
-    permissions: task.spawn.permissions.filter(
-      (rule) => !(rule.action === "shell" && rule.resource === "*"),
-    ),
+    permissions: [
+      ...task.spawn.permissions.filter(
+        (rule) => !(rule.action === "shell" && rule.resource === "*"),
+      ),
+      { action: "makina_task", resource: "*", effect: "deny" },
+    ],
   })
   try {
     const reply = await promptAndExtract(
-      task.api,
+      api,
       id,
       `You are a read-only task architect advising the task orchestrator; do not implement, edit, approve, or spawn agents.\n\n${task.brief}\n\nQuestion:\n${question}`,
-      task.turns,
+      { ...task.turns, signal },
     )
     const advice = reply.slice(0, MAX_INSTRUCTIONS_CHARACTERS)
-    await roleMilestone(task.api, task.id, `Architect guidance:\n${advice}`, {
-      childSessionID: id,
-      task: task.slug,
-      role: "architect",
-      stage: "result",
-    })
     return advice
   } finally {
-    await finishRoleSession(task.api, task.id, id)
+    await finishRoleSession(api, task.id, id)
   }
 }
 
-/** Report the host-verified outcome upwards, retaining transcripts even if summary generation fails. */
+/** Report the actual task outcome and the active orchestrator's own final reply, not a new relay turn. */
 export async function finishTaskOrchestrator(
   task: TaskOrchestrator,
   outcome: { ok: boolean; detail: string },
+  summary: string,
 ): Promise<void> {
   const stage = outcome.ok ? "done" : "failed"
   await orchestratorStage(task, stage)
-  let summary: string
-  try {
-    summary = await promptAndExtract(
-      task.api,
-      task.id,
-      `Task orchestration finished: ${stage}. Host-verified outcome: ${outcome.detail}\nReport concisely upwards: work completed, proof/review results, and any blocker; do not start further work or claim a different outcome.`,
-      task.turns,
-    )
-  } catch (error) {
-    summary = `Orchestrator summary unavailable: ${errorMessage(error)}`
-  }
-  await finishRoleSession(task.api, task.parentId, task.id)
   const warnings = forwardActivityWarnings(task.api, task.id, task.parentId)
   await roleMilestone(
     task.api,

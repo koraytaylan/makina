@@ -12,6 +12,7 @@ import {
   selectedSessionModel,
   spawnSession,
   takeActivityWarnings,
+  taskRoleApi,
 } from "../src/sessions.ts"
 
 const regexPattern1 = /model-less/u
@@ -25,6 +26,7 @@ const FIRST_WAIT_FAILURE_DELAY_MS = 35
 const DEADLINE_BACKOFF_MS = 40
 const EXPIRED_WAIT_SLICES = 2
 const EXPECTED_WAIT_SLICES = EXPIRED_WAIT_SLICES + 1
+const LONG_BACKOFF_MS = 60_000
 
 const conversation = (messages: [string, string][]): unknown[] =>
   messages.map(([type, text], index) => ({
@@ -394,6 +396,89 @@ test("a developer without a turn deadline can still be explicitly interrupted", 
   )
   await expect(turn).rejects.toThrow("developer explicitly interrupted")
   await cancelled
+  expect(api.prompts).toHaveLength(1)
+})
+
+test("a task tool's cancellation signal interrupts its unbounded developer without waiting for a deadline", async () => {
+  const api = new Fake()
+  const sessionApi: SessionApi = api
+  const ready = Promise.withResolvers<void>()
+  const stopped: string[] = []
+  const controller = new AbortController()
+  sessionApi.wait = () => {
+    ready.resolve()
+    return new Promise(() => undefined)
+  }
+  sessionApi.interrupt = ({ sessionID }) => {
+    stopped.push(sessionID)
+    return Promise.resolve()
+  }
+  const turn = promptAndExtract(api, "developer", "work", {
+    retries: 0,
+    backoffMs: 0,
+    timeoutMs: false,
+    signal: controller.signal,
+  })
+  const cancel = ready.promise.then(() => controller.abort())
+  await expect(turn).rejects.toThrow("session turn interrupted")
+  await cancel
+  expect(stopped).toEqual(["developer"])
+  expect(api.prompts).toHaveLength(1)
+})
+
+test("task worker activity is returned via tool results instead of breaking the coordinator loop with new inputs", async () => {
+  const messages: Record<string, unknown>[] = []
+  const api = new Fake()
+  const sessionApi: SessionApi = api
+  sessionApi.synthetic = (input) => {
+    messages.push(input)
+    return Promise.resolve()
+  }
+  const scoped = taskRoleApi(api, "orchestrator")
+  await roleMilestone(scoped, "orchestrator", "developer finished")
+  await roleMilestone(scoped, "main", "task finished")
+  await scoped.prompt({ sessionID: "developer", text: "build" })
+  expect(messages).toHaveLength(1)
+  expect(messages[0]?.sessionID).toBe("main")
+  expect(api.prompts).toHaveLength(1)
+})
+
+test("scoped task activity warnings remain visible through the original host API", async () => {
+  const api: SessionApi = new Fake()
+  api.synthetic = () => Promise.reject(new Error("delivery failed"))
+  const scoped = taskRoleApi(api, "orchestrator")
+  await roleMilestone(scoped, "main", "task finished")
+  expect(takeActivityWarnings(api, "main")).toEqual(["Error: delivery failed"])
+})
+
+test("explicit cancellation interrupts unbounded role retry backoff without admitting another turn", async () => {
+  const api = new Fake()
+  const sessionApi: SessionApi = api
+  const failed = Promise.withResolvers<void>()
+  const controller = new AbortController()
+  const interrupted: string[] = []
+  sessionApi.wait = () => {
+    failed.resolve()
+    return Promise.reject(new Error("transport failed"))
+  }
+  sessionApi.interrupt = ({ sessionID }) => {
+    interrupted.push(sessionID)
+    return Promise.resolve()
+  }
+  const turn = promptAndExtract(api, "developer", "work", {
+    retries: 1,
+    backoffMs: LONG_BACKOFF_MS,
+    timeoutMs: false,
+    signal: controller.signal,
+  })
+  await failed.promise
+  const timer = setTimeout(() => controller.abort(), SHORT_TURN_TIMEOUT_MS)
+  try {
+    await expect(turn).rejects.toThrow("session turn interrupted")
+  } finally {
+    clearTimeout(timer)
+  }
+  expect(interrupted).toEqual(["developer"])
   expect(api.prompts).toHaveLength(1)
 })
 

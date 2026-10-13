@@ -9,9 +9,10 @@ import { acquireLock } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
+import type { TaskProgress } from "../src/taskOrchestrator.ts"
+import { runTaskModel } from "./taskModel.ts"
 
 const EXPECTED_ROLE_CHILDREN = 4
-const REQUIRED_DELEGATE = /# Required delegate\n(developer|reviewer)/u
 let root = ""
 
 afterEach(async () => {
@@ -75,8 +76,11 @@ class CommandSessions implements SessionApi {
   readonly parentInputs: Record<string, unknown>[] = []
   failAdmission = false
   onDevelop?: () => void
+  taskTool?: ToolInfo
   private readonly turns = new Map<string, unknown[]>([["parent", []]])
   private readonly directories = new Map<string, string>()
+  private readonly actorTurns = new Map<string, Promise<void>>()
+  private readonly actorSignals = new Map<string, AbortController>()
 
   private admissionUnavailable(): boolean {
     return this.failAdmission
@@ -124,10 +128,7 @@ class CommandSessions implements SessionApi {
     if (!directory) throw new Error("missing effective child location")
     let reply = '{"verdict":"ACCEPT","findings":[]}'
     if (text.startsWith("You are the task orchestrator")) {
-      reply = JSON.stringify({
-        role: REQUIRED_DELEGATE.exec(text)?.[1],
-        instructions: "Follow the packet.",
-      })
+      return this.admitTaskActor(sessionId, text, String(input.id), messages)
     } else if (text.startsWith("You are the factory developer")) {
       await mkdir(join(directory, "src"), { recursive: true })
       await writeFile(join(directory, "src/result.ts"), "export const result = true\n")
@@ -144,8 +145,48 @@ class CommandSessions implements SessionApi {
     return { id }
   }
 
-  wait(): Promise<unknown> {
-    return Promise.resolve(undefined)
+  private admitTaskActor(
+    sessionId: string,
+    text: string,
+    id: string,
+    messages: unknown[],
+  ): Promise<unknown> {
+    messages.push({ id, type: "user", content: [{ type: "text", text }] })
+    const controller = new AbortController()
+    this.actorSignals.set(sessionId, controller)
+    const turn = runTaskModel({
+      sessionId,
+      prompt: text,
+      signal: controller.signal,
+      invoke: (owner, request, signal) => this.invokeTaskTool(owner, request, signal),
+    }).then((reply) => {
+      messages.push({
+        id: `${id}-reply`,
+        type: "assistant",
+        content: [{ type: "text", text: reply }],
+      })
+    })
+    this.actorTurns.set(sessionId, turn)
+    return Promise.resolve({ id })
+  }
+
+  private async invokeTaskTool(
+    sessionId: string,
+    input: unknown,
+    signal: AbortSignal,
+  ): Promise<TaskProgress> {
+    if (!this.taskTool) throw new Error("task tool is not registered")
+    const result = await this.taskTool.execute(input, {
+      sessionID: sessionId,
+      signal,
+      progress: () => Promise.resolve(),
+    } as unknown as ToolContext)
+    if (typeof result.content !== "string") throw new Error("expected task progress")
+    return JSON.parse(result.content) as TaskProgress
+  }
+
+  wait({ sessionID }: { sessionID: string }): Promise<unknown> {
+    return this.actorTurns.get(sessionID) ?? Promise.resolve(undefined)
   }
   context({ sessionID }: { sessionID: string }): Promise<readonly unknown[]> {
     return Promise.resolve(this.turns.get(sessionID) ?? [])
@@ -156,6 +197,7 @@ class CommandSessions implements SessionApi {
   }
   interrupt({ sessionID }: { sessionID: string }): Promise<unknown> {
     this.interrupted.push(sessionID)
+    this.actorSignals.get(sessionID)?.abort()
     return Promise.resolve(undefined)
   }
 }
@@ -187,6 +229,8 @@ async function command(api: CommandSessions, enabled = true) {
   if (!selected) throw new Error("implementation command missing")
   const tool = tools.get("implement")
   if (!tool) throw new Error("factory tool missing")
+  api.taskTool = tools.get("task")
+  if (!api.taskTool) throw new Error("task tool missing")
   return { command: selected, tool }
 }
 
@@ -251,9 +295,7 @@ test("host-managed implementation tool keeps role packets out of the parent and 
     api.notices.some((notice) => String(notice.description).startsWith("Task result done:")),
   ).toBe(true)
   expect(api.notices.every((notice) => notice.resume === false)).toBe(true)
-  expect(api.notices.some((notice) => String(notice.text).includes("Task result landed as"))).toBe(
-    true,
-  )
+  expect(api.notices.every((notice) => notice.sessionID !== "child-1")).toBe(true)
   expect((await gitOk(root, ["status", "--porcelain"])).trim()).toBe("")
 })
 

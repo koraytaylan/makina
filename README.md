@@ -9,8 +9,8 @@ under the authoring contract as a draft staged outside the repository,
 executes it with the factory state machine. The invoking conversation remains
 the main coordinator; each dependency-ready task gets its own orchestrator
 subagent, titled with its task slug and current stage, which requests nested
-developer, reviewer, and optional read-only architect subagents through the
-host's delegation protocol, running the per-role models configured in
+developer, reviewer, and optional read-only architect subagents through its own
+session-scoped task tool, running the per-role models configured in
 `.makina/factory.toml [models]` (an unset role inherits the main chat's selected
 model, never its work turns).
 
@@ -26,6 +26,24 @@ model, never its work turns).
 | `/makina-repair` | **TUI only**: audits every published plan's status records against the task packets on disk — a plan whose non-gated tasks are all done must read `completed` in `PLAN.md`, its `STATUS.md`, and its `docs/plans/STATUS.md` row, while a plan still in progress stays untouched. Stale records are rewritten and committed; a plan recorded complete while tasks remain is flagged for a human, never demoted. Before committing it asks whether to commit **directly** on the current branch or on a fresh `repair/<date>` branch. Zero model spend. |
 
 No agent files are installed anywhere: everything ships in the plugin.
+
+### Implementation ownership
+
+1. The main chat is the plan orchestrator and selects dependency-ready tasks,
+   bounded by the configured `concurrency`.
+2. It starts a task orchestrator subagent named with the task slug.
+3. That subagent stays in its own model/tool loop, calling `makina_task` to spawn
+   and await its nested developer, run gates, and spawn an independent reviewer;
+   each result returns to the task orchestrator through the tool, with fixes and
+   optional read-only architect advice handled there as needed.
+4. Only a verified terminal outcome lets the task orchestrator finish and report
+   upwards to the main chat; the main chat never takes over its task execution.
+5. The main orchestrator selects the next available task until none remain, then
+   runs plan-level integration and landing.
+
+Task orchestrators use the stable repository location so their own running tool
+never needs to move or wait on its session while its task checkout is removed;
+their developer/reviewer children run in the isolated task worktree.
 
 `/makina-config` runs from the plugin's TUI entry (`src/tui.ts`, loaded via
 `tui.ts` beside `index.ts`): a base branch prompt, a land strategy select,
@@ -246,7 +264,9 @@ Developer turns have no overall deadline: development, gate feedback, and
 conflict resolution may continue until completion or explicit interruption.
 Their wait requests renew in bounded 30-second slices without interrupting the
 developer or resubmitting work; other host requests remain bounded as well.
-Orchestrator, reviewer, and architect turns retain a 15-minute deadline and
+Task-orchestrator turns span the full workflow and have no overall deadline,
+so they cannot time out while awaiting an unlimited developer turn.
+Reviewer and architect turns retain a 15-minute deadline and
 interrupt timed-out children; completion/extraction retries never resubmit
 already-admitted work, and admission retries reuse one idempotency key.
 Linked children are explicitly moved into and verified against their worktrees

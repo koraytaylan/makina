@@ -33,6 +33,7 @@ import {
   developBriefPacket,
   developFeedbackPacket,
   type InstructionFiles,
+  instructionBlock,
   integrationBriefPacket,
   integrationFixPacket,
   resolveConflictPacket,
@@ -43,7 +44,6 @@ import {
 import { runShell } from "./runShell.ts"
 import {
   finishRoleSession,
-  moveSessionToDirectory,
   parseModelRef,
   promptAndExtract,
   roleMilestone,
@@ -51,6 +51,7 @@ import {
   selectedSessionModel,
   spawnSession,
   takeActivityWarnings,
+  taskRoleApi,
 } from "./sessions.ts"
 import {
   planStatusError,
@@ -60,10 +61,12 @@ import {
   writeStatusMarker,
 } from "./status.ts"
 import {
-  delegateTaskRole,
+  driveTaskOrchestrator,
   finishTaskOrchestrator,
   orchestratorStage,
+  type TaskDriver,
   type TaskOrchestrator,
+  type TaskProgress,
 } from "./taskOrchestrator.ts"
 import type { Checkpoint, FactoryConfig, Finding, Plan, Task, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
@@ -79,6 +82,7 @@ const MAX_ROLE_SUMMARY_CHARACTERS = 4000
 const ROLE_DENIALS = [
   { action: "subagent", resource: "*", effect: "deny" },
   { action: "makina_implement", resource: "*", effect: "deny" },
+  { action: "makina_task", resource: "*", effect: "deny" },
   { action: "shell", resource: "git add*", effect: "deny" },
   { action: "shell", resource: "git commit*", effect: "deny" },
   { action: "shell", resource: "git stash*", effect: "deny" },
@@ -142,6 +146,8 @@ export interface FactoryDeps {
   orchestratorModel?: string
   /** Present only in the host-owned execution context of one task. */
   taskOrchestrator?: TaskOrchestrator
+  /** Cancellation of the currently executing task-orchestrator tool. */
+  taskSignal?: AbortSignal
   /** Native tool interruption requests a cooperative stop after in-flight tasks finish. */
   signal?: AbortSignal
   log: (message: string) => void
@@ -649,14 +655,24 @@ async function runTask(
 ): Promise<TaskOutcome> {
   const context = await prepareTask(deps, options)
   let outcome: TaskOutcome | undefined
+  let summary = "Task orchestration could not finish."
+  let driven = false
   try {
     await startTaskOrchestrator(context)
-    if (context.task.status !== "in_review") {
-      await developTask(context, createDevelopPacket(context))
-    }
-    outcome = await runTaskReviewLoop(context)
+    const orchestrator = context.deps.taskOrchestrator
+    if (!orchestrator) throw new Error("task orchestrator was not created")
+    driven = true
+    const result = await driveTaskOrchestrator(orchestrator, createTaskDriver(context))
+    outcome = { task: context.task, ...result.outcome }
+    summary = result.summary
     return outcome
   } catch (error) {
+    if (context.tstate.stage === "done") {
+      outcome = { task: context.task, ok: true, detail: context.tstate.landingOid ?? "landed" }
+      summary = `Task landed, but orchestrator lifecycle failed: ${errorMessage(error)}`
+      throw error
+    }
+    summary = errorMessage(error)
     outcome = await failTask(context, errorMessage(error))
     return outcome
   } finally {
@@ -664,12 +680,19 @@ async function runTask(
       await removeDeveloper(context)
     } finally {
       if (context.deps.taskOrchestrator) {
+        if (!driven)
+          await finishRoleSession(
+            deps.api,
+            deps.invokingSessionID,
+            context.deps.taskOrchestrator.id,
+          )
         await finishTaskOrchestrator(
           context.deps.taskOrchestrator,
           outcome ?? {
             ok: false,
             detail: "host lifecycle failed before a task outcome was recorded",
           },
+          summary,
         )
       }
     }
@@ -682,9 +705,13 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
   const spawn = {
     parentID: deps.invokingSessionID,
     title: task.id,
-    directory: worktree,
+    directory: deps.root,
     agent: "build",
-    permissions: [...reviewerRules(deps.plan), { action: "shell", resource: "*", effect: "deny" }],
+    permissions: [
+      ...reviewerRules(deps.plan),
+      { action: "shell", resource: "*", effect: "deny" },
+      { action: "makina_task", resource: "*", effect: "allow" },
+    ],
     model: deps.orchestratorModel ?? "",
   }
   const id = await spawnSession(deps.api, spawn)
@@ -693,7 +720,8 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     id,
     parentId: deps.invokingSessionID,
     slug: task.id,
-    brief: `Approved plan: ${join(worktree, deps.plan.relPath, "PLAN.md")}\nArchitecture: ${join(worktree, deps.plan.relPath, "ARCHITECTURE.md")}\n\n${createDevelopPacket(context)}`,
+    worktree,
+    brief: `Approved plan: ${join(worktree, deps.plan.relPath, "PLAN.md")}\nArchitecture: ${join(worktree, deps.plan.relPath, "ARCHITECTURE.md")}\nTask worktree: ${worktree}\n${instructionBlock(context.instructions, worktree)}\n\n# Task ${task.file} — ${task.title}\n\n${task.body.trim()}`,
     spawn,
     architectModel: deps.config.models.architect ?? "",
     turns: {
@@ -701,23 +729,26 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
       backoffMs: deps.config.agentRetryBackoffMs,
     },
   }
-  context.deps = { ...deps, invokingSessionID: id, taskOrchestrator }
+  context.deps = {
+    ...deps,
+    api: taskRoleApi(deps.api, id),
+    invokingSessionID: id,
+    taskOrchestrator,
+  }
   tstate.orchestratorSessionID = id
   await saveCheckpoint(deps.root, checkpoint)
 }
 
-function taskRolePacket(
-  deps: FactoryDeps,
-  role: "developer" | "reviewer",
-  packet: string,
-): Promise<string> {
-  return deps.taskOrchestrator
-    ? delegateTaskRole(deps.taskOrchestrator, role, packet)
-    : Promise.resolve(packet)
-}
-
 function taskStage(deps: FactoryDeps, stage: string): Promise<void> {
   return deps.taskOrchestrator ? orchestratorStage(deps.taskOrchestrator, stage) : Promise.resolve()
+}
+
+function taskTurnOptions(deps: FactoryDeps) {
+  return {
+    retries: deps.config.agentRetries,
+    backoffMs: deps.config.agentRetryBackoffMs,
+    signal: deps.taskSignal,
+  }
 }
 
 /** Refuse checkpoint paths outside task ownership, then attach and claim the task's checkout. */
@@ -810,7 +841,7 @@ function createDevelopPacket(context: TaskRunContext): string {
 }
 
 /** Persist the develop stage and reuse one configured developer session across task fix turns. */
-async function developTask(context: TaskRunContext, prompt: string): Promise<void> {
+async function developTask(context: TaskRunContext, prompt: string): Promise<string> {
   const { deps, checkpoint, task, tstate, worktree } = context
   const { api, config, invokingSessionID, log, plan, root } = deps
   const model = config.models.developer ?? ""
@@ -821,7 +852,6 @@ async function developTask(context: TaskRunContext, prompt: string): Promise<voi
   tstate.stage = "develop"
   await saveCheckpoint(root, checkpoint)
   await taskStage(deps, "develop")
-  const packet = await taskRolePacket(deps, "developer", prompt)
   if (!context.developerSessionId) {
     context.developerSessionId = await spawnSession(api, {
       parentID: invokingSessionID,
@@ -832,10 +862,11 @@ async function developTask(context: TaskRunContext, prompt: string): Promise<voi
       model,
     })
   }
-  const reply = await promptAndExtract(api, context.developerSessionId, packet, {
+  const reply = await promptAndExtract(api, context.developerSessionId, prompt, {
     retries: config.agentRetries,
     backoffMs: config.agentRetryBackoffMs,
     timeoutMs: false,
+    signal: deps.taskSignal,
   })
   await roleMilestone(
     api,
@@ -848,6 +879,7 @@ async function developTask(context: TaskRunContext, prompt: string): Promise<voi
       stage: "result",
     },
   )
+  return reply
 }
 
 /** Clear the owned developer ID before best-effort removal so repeated cleanup is harmless. */
@@ -879,28 +911,112 @@ async function failTask(context: TaskRunContext, detail: string): Promise<TaskOu
   return { task, ok: false, detail }
 }
 
-/** Repeat proofs and independent reviews within their budgets; accepted work proceeds to landing. */
-async function runTaskReviewLoop(context: TaskRunContext): Promise<TaskOutcome> {
-  for (;;) {
-    // biome-ignore lint/performance/noAwaitInLoops: Each gate/review/fix round changes task state used by the next round.
-    const gateResults = await runTaskGates(context)
-    if (gateResults.some((result) => !result.passed)) {
-      const outcome = await handleGateFailure(context, gateResults)
-      if (outcome) {
-        return outcome
-      }
-      continue
-    }
-    const verdict = await requestTaskReview(context)
-    if (verdict?.verdict === "ACCEPT") {
-      return acceptTaskReview(context)
-    }
-    const rejection = await handleTaskRejection(context, verdict)
-    if (rejection) {
-      return rejection
-    }
-    await developTask(context, rejectionChecklist(verdict))
+interface TaskDriveState {
+  context: TaskRunContext
+  stage: "develop" | "gate" | "review" | "land"
+  packet: string
+  accepted: boolean
+}
+
+/** Only the task-orchestrator's native tool invokes these transitions; the main scheduler waits. */
+function createTaskDriver(context: TaskRunContext): TaskDriver {
+  const state: TaskDriveState = {
+    context,
+    stage: context.task.status === "in_review" ? "gate" : "develop",
+    packet: createDevelopPacket(context),
+    accepted: false,
   }
+  return {
+    initial: taskProgress(state, "Task ready for its orchestrator."),
+    advance: async (instructions, signal) => {
+      context.deps = { ...context.deps, taskSignal: signal }
+      try {
+        signal.throwIfAborted()
+        const progress = await advanceTaskStage(state, instructions)
+        if (!progress.done) signal.throwIfAborted()
+        return progress
+      } catch (error) {
+        if (context.tstate.stage === "done") throw error
+        return terminalTaskProgress(await failTask(context, errorMessage(error)))
+      }
+    },
+  }
+}
+
+function taskProgress(state: TaskDriveState, evidence: string): TaskProgress {
+  return {
+    stage: state.stage,
+    done: false,
+    evidence: evidence.slice(0, MAX_ROLE_SUMMARY_CHARACTERS),
+  }
+}
+
+function terminalTaskProgress(outcome: TaskOutcome): TaskProgress {
+  return {
+    stage: outcome.ok ? "done" : "failed",
+    done: true,
+    evidence: outcome.detail,
+    outcome: { ok: outcome.ok, detail: outcome.detail },
+  }
+}
+
+function focusedPacket(packet: string, instructions: string): string {
+  return `${packet}\n\n# Task orchestrator instructions\n${instructions}`
+}
+
+async function advanceTaskStage(
+  state: TaskDriveState,
+  instructions: string,
+): Promise<TaskProgress> {
+  switch (state.stage) {
+    case "develop": {
+      const reply = await developTask(state.context, focusedPacket(state.packet, instructions))
+      state.stage = "gate"
+      return taskProgress(state, reply)
+    }
+    case "gate":
+      return advanceTaskGates(state)
+    case "review":
+      return advanceTaskReview(state, instructions)
+    case "land": {
+      if (!state.accepted)
+        throw new Error("refused: landing requires independent review acceptance")
+      return terminalTaskProgress(await acceptTaskReview(state.context))
+    }
+    default:
+      throw new Error("refused: unknown task stage")
+  }
+}
+
+async function advanceTaskGates(state: TaskDriveState): Promise<TaskProgress> {
+  const results = await runTaskGates(state.context)
+  const evidence = results.map((result) => result.output).join("\n")
+  if (results.every((result) => result.passed)) {
+    state.stage = "review"
+    return taskProgress(state, evidence)
+  }
+  const outcome = await handleGateFailure(state.context, results)
+  if (outcome) return terminalTaskProgress(outcome)
+  state.packet = developFeedbackPacket(evidence, state.context.worktree)
+  state.stage = "develop"
+  return taskProgress(state, evidence)
+}
+
+async function advanceTaskReview(
+  state: TaskDriveState,
+  instructions: string,
+): Promise<TaskProgress> {
+  const verdict = await requestTaskReview(state.context, instructions)
+  if (verdict?.verdict === "ACCEPT") {
+    state.accepted = true
+    state.stage = "land"
+    return taskProgress(state, JSON.stringify(verdict))
+  }
+  const outcome = await handleTaskRejection(state.context, verdict)
+  if (outcome) return terminalTaskProgress(outcome)
+  state.packet = rejectionChecklist(verdict)
+  state.stage = "develop"
+  return taskProgress(state, JSON.stringify(verdict))
 }
 
 /** Persist the gate stage and run commands in configured order within the shared task checkout. */
@@ -916,7 +1032,7 @@ async function runTaskGates(
   const results: Array<{ passed: boolean; output: string }> = []
   for (const gate of config.gates) {
     // biome-ignore lint/performance/noAwaitInLoops: Gate commands share a worktree and run in configured order.
-    const result = await runShell(worktree, gate.command)
+    const result = await runShell(worktree, gate.command, undefined, context.deps.taskSignal)
     results.push({
       passed: result.code === 0,
       output: `gate '${gate.name}' (${gate.command}) -> exit ${result.code}${result.code === 0 ? "" : `\n${result.output.split("\n").slice(-MAX_GATE_OUTPUT_LINES).join("\n")}`}`,
@@ -958,10 +1074,6 @@ async function handleGateFailure(
     `Task ${task.id}: gates failed; returning evidence to its developer (${tstate.gateAttempts}/${config.gateIterations}).`,
     { task: task.id, stage: "gate", outcome: "failed" },
   )
-  await developTask(
-    context,
-    developFeedbackPacket(results.map((result) => result.output).join("\n\n"), context.worktree),
-  )
   return undefined
 }
 
@@ -969,8 +1081,11 @@ async function handleGateFailure(
  * Commit the task's review snapshot after restoring the approved plan record.
  * Each configured reviewer gets a fresh read-only session, one verdict-format retry, and cleanup.
  */
-async function requestTaskReview(context: TaskRunContext): Promise<Verdict | null> {
-  const { deps, task, worktree, checkpoint, tstate, instructions } = context
+async function requestTaskReview(
+  context: TaskRunContext,
+  instructions = "",
+): Promise<Verdict | null> {
+  const { deps, task, worktree, checkpoint, tstate } = context
   const { api, config, invokingSessionID, log, plan, root } = deps
   await restorePlanRecord(worktree, plan.relPath)
   await writeTaskStatus(worktree, plan, task, { status: "in_review" })
@@ -986,10 +1101,9 @@ async function requestTaskReview(context: TaskRunContext): Promise<Verdict | nul
   log(
     `task ${task.id}: review round ${tstate.reviewAttempts + 1} — a fresh read-only subagent${model ? ` on ${model}` : ""} judges the diff`,
   )
-  const packet = await taskRolePacket(
-    deps,
-    "reviewer",
-    reviewBriefPacket({ task, diff, instructions, root: worktree }),
+  const packet = focusedPacket(
+    reviewBriefPacket({ task, diff, instructions: context.instructions, root: worktree }),
+    instructions,
   )
   const reviewerSessionId = await spawnSession(api, {
     parentID: invokingSessionID,
@@ -1002,10 +1116,7 @@ async function requestTaskReview(context: TaskRunContext): Promise<Verdict | nul
   tstate.reviewerSessionID = reviewerSessionId
   await saveCheckpoint(root, checkpoint)
   try {
-    const text = await promptAndExtract(api, reviewerSessionId, packet, {
-      retries: config.agentRetries,
-      backoffMs: config.agentRetryBackoffMs,
-    })
+    const text = await promptAndExtract(api, reviewerSessionId, packet, taskTurnOptions(deps))
     const verdict = parseVerdict(text)
     if (verdict) {
       await roleMilestone(
@@ -1021,10 +1132,12 @@ async function requestTaskReview(context: TaskRunContext): Promise<Verdict | nul
       )
       return verdict
     }
-    const retryText = await promptAndExtract(api, reviewerSessionId, verdictRetryPacket(), {
-      retries: config.agentRetries,
-      backoffMs: config.agentRetryBackoffMs,
-    })
+    const retryText = await promptAndExtract(
+      api,
+      reviewerSessionId,
+      verdictRetryPacket(),
+      taskTurnOptions(deps),
+    )
     return parseVerdict(retryText)
   } finally {
     await finishRoleSession(api, invokingSessionID, reviewerSessionId)
@@ -1034,10 +1147,6 @@ async function requestTaskReview(context: TaskRunContext): Promise<Verdict | nul
 async function acceptTaskReview(context: TaskRunContext): Promise<TaskOutcome> {
   const { task, statuses, deps, checkpoint, serialized } = context
   await removeDeveloper(context)
-  if (deps.taskOrchestrator) {
-    // The task checkout is removed at landing; keep its coordinator able to report afterwards.
-    await moveSessionToDirectory(deps.api, deps.taskOrchestrator.id, deps.root)
-  }
   const landed = await landTask(deps, { checkpoint, task, serialized })
   if (!landed) {
     return failTask(context, "landing exhausted its merge budget")
@@ -1087,11 +1196,7 @@ async function runReviewerEditPass(
     `task ${task.id}: review cap exhausted, running one reviewer edit pass${model ? ` in a subagent on ${model}` : ""}`,
   )
   await taskStage(deps, "review fixes")
-  const packet = await taskRolePacket(
-    deps,
-    "reviewer",
-    `${reviewerFixPacket(findings, worktree)}\n\n${instructionBlockForTask(context)}`,
-  )
+  const packet = `${reviewerFixPacket(findings, worktree)}\n\n${instructionBlockForTask(context)}`
   const sessionId = await spawnSession(api, {
     parentID: invokingSessionID,
     title: `[makina/${plan.slug}] fix ${task.id}`,
@@ -1104,6 +1209,7 @@ async function runReviewerEditPass(
     await promptAndExtract(api, sessionId, packet, {
       retries: config.agentRetries,
       backoffMs: config.agentRetryBackoffMs,
+      signal: deps.taskSignal,
     })
   } finally {
     await finishRoleSession(api, invokingSessionID, sessionId)
@@ -1452,7 +1558,7 @@ async function resolveTaskConflict(
   await taskStage(deps, "resolve conflicts")
   const instructions = await collectInstructionFiles(worktree, task.touches)
   const brief = developBriefPacket({ plan, task, worktree, root: worktree, instructions })
-  const delegated = await taskRolePacket(deps, "developer", `${packet}\n\n${brief}`)
+  const delegated = `${packet}\n\n${brief}`
   const sessionId = await spawnSession(api, {
     parentID: invokingSessionID,
     title: `[makina/${plan.slug}] resolve ${task.id}`,
@@ -1466,6 +1572,7 @@ async function resolveTaskConflict(
       retries: config.agentRetries,
       backoffMs: config.agentRetryBackoffMs,
       timeoutMs: false,
+      signal: deps.taskSignal,
     })
   } finally {
     await finishRoleSession(api, invokingSessionID, sessionId)

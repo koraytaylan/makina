@@ -9,6 +9,7 @@
  * fixture repo.
  */
 import { afterEach, describe, expect, test } from "bun:test"
+import { AsyncLocalStorage } from "node:async_hooks"
 import { execFile } from "node:child_process"
 import { mkdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -19,7 +20,9 @@ import { type FactoryDeps, runFactory } from "../src/factory.ts"
 import { noop } from "../src/noop.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
+import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import type { FactoryConfig } from "../src/types.ts"
+import { runTaskModel } from "./taskModel.ts"
 
 const regexPattern1 = /# Task (010\d-\S+)/u
 const regexPattern2 = /checkout: (\S+)/u
@@ -188,6 +191,8 @@ interface FakeSession {
   lastKind: Kind
   lastTask: string
   inFlight: number
+  actorTurn?: Promise<void>
+  actorSignal?: AbortController
 }
 
 class FakeApi implements SessionApi {
@@ -195,6 +200,7 @@ class FakeApi implements SessionApi {
   readonly prompts: string[] = []
   /** Session creations: title, model, directory, permissions. */
   readonly created: Record<string, unknown>[] = []
+  readonly creators: Array<string | undefined> = []
   /** Session IDs the factory removed. */
   readonly removed: string[] = []
   readonly interrupted: string[] = []
@@ -207,6 +213,9 @@ class FakeApi implements SessionApi {
   maxInFlight = 0
   /** Role subagents run their own conversations — they may overlap. */
   maxConcurrentSessions = 0
+  maxConcurrentTaskActors = 0
+  readonly taskToolCalls: Array<{ owner: string; stage: string; active: boolean }> = []
+  private readonly taskToolOwner = new AsyncLocalStorage<string>()
 
   private readonly sessions = new Map<string, FakeSession>()
 
@@ -239,6 +248,7 @@ class FakeApi implements SessionApi {
     const record = input ?? {}
     const id = `child-${this.created.length + 1}`
     this.created.push(record)
+    this.creators.push(this.taskToolOwner.getStore())
     // V2 links children at their parent's location, ignoring create.location.
     const parent = this.sessions.get(String(record.parentID))
     this.session(id, String(record.title ?? ""), parent?.directory ?? "")
@@ -280,6 +290,7 @@ class FakeApi implements SessionApi {
 
   interrupt(input: { sessionID: string }): Promise<unknown> {
     this.interrupted.push(input.sessionID)
+    this.sessions.get(input.sessionID)?.actorSignal?.abort()
     return Promise.resolve(undefined)
   }
 
@@ -345,6 +356,10 @@ class FakeApi implements SessionApi {
     if (!session) {
       throw new Error(`prompt to unknown session: ${String(input.sessionID)}`)
     }
+    const text = String(input.text ?? "")
+    if (text.startsWith("You are the task orchestrator") || text.startsWith("Your task is still")) {
+      return this.admitTaskActor(session, text)
+    }
     session.inFlight++
     this.maxInFlight = Math.max(this.maxInFlight, session.inFlight)
     this.maxConcurrentSessions = Math.max(
@@ -352,7 +367,6 @@ class FakeApi implements SessionApi {
       [...this.sessions.values()].filter((s) => s.inFlight > 0).length,
     )
     try {
-      const text = String(input.text ?? "")
       if (
         text.startsWith("Task orchestration finished") &&
         !(await pathExists(session.directory))
@@ -379,8 +393,59 @@ class FakeApi implements SessionApi {
     }
   }
 
-  wait(): Promise<unknown> {
-    return Promise.resolve(undefined)
+  private admitTaskActor(session: FakeSession, text: string): Promise<unknown> {
+    this.prompts.push(text)
+    session.prompts.push(text)
+    session.turns.push({ role: "user", text })
+    session.inFlight++
+    session.actorSignal = new AbortController()
+    this.maxInFlight = Math.max(this.maxInFlight, session.inFlight)
+    this.maxConcurrentTaskActors = Math.max(
+      this.maxConcurrentTaskActors,
+      [...this.sessions.values()].filter((record) => record.actorSignal && record.inFlight > 0)
+        .length,
+    )
+    session.actorTurn = this.answerTaskActor(session, text).finally(() => {
+      session.inFlight--
+    })
+    return Promise.resolve({})
+  }
+
+  private async answerTaskActor(session: FakeSession, text: string): Promise<void> {
+    const reply = await runTaskModel({
+      sessionId: session.id,
+      prompt: text,
+      signal: session.actorSignal?.signal ?? new AbortController().signal,
+      decide: (packet) => this.actorDecision(session, packet),
+      invoke: (id, input, signal) =>
+        this.taskToolOwner.run(id, () => executeTaskAction(id, input, signal)),
+      observe: (_action, stage) =>
+        this.taskToolCalls.push({ owner: session.id, stage, active: session.inFlight > 0 }),
+    })
+    session.turns.push({ role: "assistant", text: reply })
+  }
+
+  private actorDecision(session: FakeSession, packet: string): Promise<string> | string {
+    const task = regexPattern1.exec(packet)?.[1] ?? session.lastTask
+    const key = `orchestrate:${task}`
+    const ordinal = (this.counts.get(key) ?? 0) + 1
+    this.counts.set(key, ordinal)
+    if (packet.includes("Architect guidance:")) this.prompts.push(packet)
+    return (
+      this.script.orchestrate?.({ kind: "orchestrate", prompt: packet, task, ordinal }) ??
+      JSON.stringify({
+        role: REQUIRED_DELEGATE.exec(packet)?.[1] ?? "developer",
+        instructions: "Follow the approved packet and report actual proof output.",
+      })
+    )
+  }
+
+  wait(input: { sessionID: string }): Promise<unknown> {
+    if (this.taskToolOwner.getStore() === input.sessionID)
+      return Promise.reject(
+        new Error("task tool attempted to wait on its own running orchestrator"),
+      )
+    return this.sessions.get(input.sessionID)?.actorTurn ?? Promise.resolve(undefined)
   }
 
   context(input: { sessionID: string }): Promise<readonly unknown[]> {
@@ -597,7 +662,9 @@ test(
     ).toBe(true)
     expect(h.api.promptsOf("fake-parent")).toEqual([])
     expect(h.api.activity.every((entry) => entry.resume === false)).toBe(true)
-    expect(h.api.activity.some((entry) => String(entry.text).includes("landed as"))).toBe(true)
+    expect(
+      h.api.activity.some((entry) => String(entry.text).includes("Task add-math-functions done:")),
+    ).toBe(true)
     expect(
       h.api.prompts.filter((text) => text.startsWith("You are the factory developer")),
     ).toHaveLength(2)
@@ -681,6 +748,41 @@ test(
       await Bun.file(join(h.root, ".makina/factory/0001-add-math-module/state.json")).text(),
     )
     expect(state.phase).toBe("landed")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "task orchestrators themselves spawn and await workers while remaining active through every stage",
+  async () => {
+    const h = await harness("active-task-owners", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    expect(await h.run()).toStartWith("completed:")
+    expect(
+      h.api.taskToolCalls.filter((call) => call.owner === "child-1").map((call) => call.stage),
+    ).toEqual(["develop", "gate", "review", "land"])
+    expect(h.api.taskToolCalls.every((call) => call.active)).toBe(true)
+    expect(
+      h.api.created.every(
+        (record, index) =>
+          h.api.creators[index] === undefined || record.parentID === h.api.creators[index],
+      ),
+    ).toBe(true)
+    expect(h.api.creators).toEqual([
+      undefined,
+      "child-1",
+      "child-1",
+      undefined,
+      "child-4",
+      "child-4",
+      undefined,
+    ])
+    expect(h.api.activity.every((activity) => activity.sessionID === "fake-parent")).toBe(true)
+    expect(h.api.promptsOf("child-1")).toHaveLength(1)
+    expect(h.api.removed).toEqual([])
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -1041,7 +1143,9 @@ test("an invalid task delegation fails its task and blocks dependents without sp
     h.api.activity.some(
       (entry) =>
         entry.sessionID === "fake-parent" &&
-        String(entry.text).includes("orchestrator produced no valid developer delegation"),
+        String(entry.text).includes(
+          "orchestrator ended before its task reached a verified terminal state",
+        ),
     ),
   ).toBe(true)
 })
@@ -1092,7 +1196,7 @@ test("a rejected landing milestone cannot invalidate an already-landed task", as
     integration: ACCEPT,
   })
   h.api.synthetic = (input) => {
-    if (String(input.text).includes("landed as"))
+    if ((input.metadata as { stage?: string }).stage === "done")
       return Promise.reject(new Error("activity transport unavailable"))
     h.api.activity.push(input)
     return Promise.resolve({})
@@ -1150,7 +1254,7 @@ test(
 
     expect(report).toStartWith("completed:")
     // Two subagents were in flight at the same time...
-    expect(h.api.maxConcurrentSessions).toBeGreaterThanOrEqual(2)
+    expect(h.api.maxConcurrentTaskActors).toBeGreaterThanOrEqual(2)
     // ...but no single conversation ever answered two prompts at once.
     expect(h.api.maxInFlight).toBe(1)
     const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")
@@ -1415,7 +1519,7 @@ test("idle workers remain available when a dependency unlocks parallel tasks", a
     { fanout: true, configText: MODELS_ALL.replace("concurrency = 1", "concurrency = 2") },
   )
   expect(await h.run()).toStartWith("completed:")
-  expect(h.api.maxConcurrentSessions).toBeGreaterThanOrEqual(2)
+  expect(h.api.maxConcurrentTaskActors).toBeGreaterThanOrEqual(2)
   expect((await sh(h.root, "bun run checks/verify-other.ts")).code).toBe(0)
 })
 

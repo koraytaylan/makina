@@ -111,6 +111,8 @@ export async function admitSessionPrompt(
 /** A session turn exhausted its retries without producing a usable assistant reply. */
 export class TransientError extends Error {}
 
+class SessionInterruptedError extends TransientError {}
+
 const TURN_TIMEOUT_MS = 900_000
 const HOST_REQUEST_TIMEOUT_MS = 30_000
 const HOST_REQUEST_TIMEOUT_MESSAGE = "host request timed out"
@@ -193,6 +195,29 @@ export async function roleMilestone(
   } catch (error) {
     recordActivityWarning(api, parentId, error)
   }
+}
+
+/** Role results return through the active task tool; self-queued synthetic inputs would break its loop. */
+export function taskRoleApi(api: SessionApi, orchestratorId: string): SessionApi {
+  const scoped = new Proxy(api, {
+    get(target, key) {
+      if (key === "synthetic") {
+        return (
+          input: Parameters<NonNullable<SessionApi["synthetic"]>>[0],
+          options?: { signal?: AbortSignal },
+        ) => {
+          if (input.sessionID === orchestratorId) return Promise.resolve()
+          return target.synthetic?.(input, options) ?? Promise.resolve()
+        }
+      }
+      const value: unknown = Reflect.get(target, key, target)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+  const warnings = activityWarnings.get(api) ?? new Map<string, Set<string>>()
+  activityWarnings.set(api, warnings)
+  activityWarnings.set(scoped, warnings)
+  return scoped
 }
 
 /** Rename a task child without allowing an activity-delivery failure to change its outcome. */
@@ -422,6 +447,8 @@ export interface PromptOptions {
   timeoutMs?: number | false
   /** Individual host requests and long-poll slices stay bounded even without a turn deadline. */
   requestTimeoutMs?: number
+  /** Explicit role-tool cancellation; this is not a developer-turn deadline. */
+  signal?: AbortSignal
 }
 
 /** Bound an operation, clearing its timer on every outcome. */
@@ -429,12 +456,23 @@ async function boundedTurn<T>(
   work: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,
   message = "session turn timed out",
+  signal?: AbortSignal,
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const controller = new AbortController()
+  let abort: (() => void) | undefined
   try {
+    if (signal?.aborted) throw new SessionInterruptedError("session turn interrupted")
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      abort = () => {
+        reject(new SessionInterruptedError("session turn interrupted"))
+        controller.abort()
+      }
+      signal?.addEventListener("abort", abort, { once: true })
+    })
     return await Promise.race([
       work(controller.signal),
+      cancelled,
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
           reject(new TransientError(message))
@@ -444,6 +482,7 @@ async function boundedTurn<T>(
     ])
   } finally {
     clearTimeout(timer)
+    if (abort) signal?.removeEventListener("abort", abort)
   }
 }
 
@@ -503,6 +542,10 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
     }
     return reply.text
   } catch (error) {
+    if (error instanceof SessionInterruptedError) {
+      await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
+      throw error
+    }
     if (error instanceof TransientError && error.message === "session turn timed out") {
       const timeout =
         typeof options.timeoutMs === "number" ? options.timeoutMs : HOST_REQUEST_TIMEOUT_MS
@@ -520,11 +563,20 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
 function readAttemptMessages(context: TurnContext, attempt: number): Promise<readonly unknown[]> {
   const { deadline } = context.state
   if (deadline === undefined) {
-    return readTurnMessages(context, attempt, new AbortController().signal)
+    return readTurnMessages(
+      context,
+      attempt,
+      context.options.signal ?? new AbortController().signal,
+    )
   }
   const remaining = deadline - Date.now()
   if (remaining <= 0) throw new TransientError("session turn timed out")
-  return boundedTurn((signal) => readTurnMessages(context, attempt, signal), remaining)
+  return boundedTurn(
+    (signal) => readTurnMessages(context, attempt, signal),
+    remaining,
+    "session turn timed out",
+    context.options.signal,
+  )
 }
 
 function turnHostRequest<T>(
@@ -537,6 +589,7 @@ function turnHostRequest<T>(
       work,
       context.options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS,
       HOST_REQUEST_TIMEOUT_MESSAGE,
+      context.options.signal,
     )
   }
   return work(signal)
@@ -547,6 +600,7 @@ function waitForUnboundedTurn(
   api: SessionApi,
   sessionId: string,
   timeoutMs: number,
+  cancellation?: AbortSignal,
 ): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const next = (): void => {
@@ -554,6 +608,7 @@ function waitForUnboundedTurn(
         (signal) => api.wait({ sessionID: sessionId }, { signal }),
         timeoutMs,
         HOST_REQUEST_TIMEOUT_MESSAGE,
+        cancellation,
       ).then(resolve, (error: unknown) => {
         if (error instanceof TransientError && error.message === HOST_REQUEST_TIMEOUT_MESSAGE) {
           next()
@@ -593,7 +648,12 @@ async function readTurnMessages(
     state.submitted = true
   }
   if (options.timeoutMs === false) {
-    await waitForUnboundedTurn(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
+    await waitForUnboundedTurn(
+      api,
+      sessionId,
+      options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS,
+      options.signal,
+    )
   } else {
     await api.wait({ sessionID: sessionId }, { signal })
   }
@@ -604,10 +664,10 @@ async function readTurnMessages(
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    signal.throwIfAborted()
+    if (signal.aborted) throw new SessionInterruptedError("session turn interrupted")
     const abort = () => {
       clearTimeout(timer)
-      reject(signal.reason)
+      reject(new SessionInterruptedError("session turn interrupted"))
     }
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", abort)

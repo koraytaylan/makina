@@ -1,15 +1,24 @@
 import { expect, test } from "bun:test"
 import { type SessionApi, takeActivityWarnings } from "../src/sessions.ts"
 import {
-  delegateTaskRole,
+  driveTaskOrchestrator,
+  executeTaskAction,
   finishTaskOrchestrator,
   orchestratorStage,
+  type TaskDriver,
   type TaskOrchestrator,
+  type TaskProgress,
 } from "../src/taskOrchestrator.ts"
 
 const OVERSIZED_INSTRUCTIONS = 4001
+const COMPLETE = {
+  stage: "done",
+  done: true,
+  evidence: "gates passed; independent review accepted; landed as abc",
+  outcome: { ok: true, detail: "landed as abc" },
+} satisfies TaskProgress
 
-function fixture(reply: (text: string, sessionId: string) => string) {
+function fixture(model: (text: string, sessionId: string) => Promise<string> | string) {
   const prompts: Array<{ sessionID: string; text: string }> = []
   const created: Record<string, unknown>[] = []
   const notices: Record<string, unknown>[] = []
@@ -23,19 +32,19 @@ function fixture(reply: (text: string, sessionId: string) => string) {
     },
     get: () => Promise.resolve({ location: { directory: "/owned/worktree" } }),
     move: () => Promise.resolve(),
-    remove: () => Promise.reject(new Error("must retain completed transcripts")),
-    prompt: (input) => {
+    remove: () => Promise.reject(new Error("must retain transcripts")),
+    prompt: async (input) => {
       prompts.push(input)
-      const answer = reply(input.text, input.sessionID)
       const turns = messages.get(input.sessionID) ?? []
       turns.push({ id: input.id, type: "user", content: [{ type: "text", text: input.text }] })
+      const reply = await model(input.text, input.sessionID)
       turns.push({
         id: `${input.id}-reply`,
         type: "assistant",
-        content: [{ type: "text", text: answer }],
+        content: [{ type: "text", text: reply }],
       })
       messages.set(input.sessionID, turns)
-      return Promise.resolve({ id: input.id })
+      return { id: input.id }
     },
     wait: () => Promise.resolve(),
     context: ({ sessionID }) => Promise.resolve(messages.get(sessionID) ?? []),
@@ -63,16 +72,18 @@ function taskFor(api: SessionApi): TaskOrchestrator {
     parentId: "main",
     slug: "add-result",
     brief: "Approved task and proof; work only in /owned/worktree.",
+    worktree: "/owned/worktree",
     spawn: {
       parentID: "main",
       title: "add-result",
-      directory: "/owned/worktree",
+      directory: "/stable/repository",
       agent: "build",
       model: "test/main#high",
       permissions: [
         { action: "edit", resource: "*", effect: "deny" },
         { action: "subagent", resource: "*", effect: "deny" },
         { action: "shell", resource: "*", effect: "deny" },
+        { action: "makina_task", resource: "*", effect: "allow" },
       ],
     },
     architectModel: "test/architect",
@@ -80,133 +91,267 @@ function taskFor(api: SessionApi): TaskOrchestrator {
   }
 }
 
-test("orchestrator delegates with approved context and bounded, focused worker instructions", async () => {
-  const h = fixture(
-    () =>
-      `\`\`\`json\n${JSON.stringify({ role: "reviewer", instructions: "Verify the proof independently." })}\n\`\`\``,
+function driver(advance: TaskDriver["advance"] = () => Promise.resolve(COMPLETE)): TaskDriver {
+  return { initial: { stage: "develop", done: false, evidence: "ready" }, advance }
+}
+
+test("the task orchestrator's own model invokes its scoped tool and returns the verified result", async () => {
+  const actions: string[] = []
+  const h = fixture(async (_text, id) => {
+    const result = await executeTaskAction(
+      id,
+      { action: "advance", instructions: "Prove the approved task." },
+      new AbortController().signal,
+    )
+    return `Task report: ${result.evidence}`
+  })
+  const result = await driveTaskOrchestrator(
+    h.task,
+    driver((instructions) => {
+      actions.push(instructions)
+      return Promise.resolve(COMPLETE)
+    }),
   )
-  expect(await delegateTaskRole(h.task, "reviewer", "review evidence")).toBe(
-    "review evidence\n\n# Task orchestrator delegation\nVerify the proof independently.",
-  )
-  expect(h.prompts[0]).toMatchObject({ sessionID: "orchestrator" })
+  expect(result.outcome).toEqual(COMPLETE.outcome)
+  expect(result.summary).toContain("independent review accepted")
+  expect(actions).toEqual(["Prove the approved task."])
+  expect(h.prompts[0]?.text).toContain("do not end your turn before a terminal result")
   expect(h.prompts[0]?.text).toContain(h.task.brief)
-  expect(h.prompts[0]?.text).toContain("never implement or approve it yourself")
-  expect(h.created).toEqual([])
+  expect(h.interrupted).toEqual(["orchestrator"])
+  await expect(
+    executeTaskAction(h.task.id, { action: "advance" }, new AbortController().signal),
+  ).rejects.toThrow("not an active task orchestrator")
 })
 
-test("one read-only architect consultation is nested under the task and returned to its coordinator", async () => {
-  const h = fixture((text, sessionId) => {
-    if (sessionId === "architect") return "Use the existing boundary."
-    if (text.includes("Architect guidance:"))
-      return '{"role":"developer","instructions":"Use the existing boundary and prove it."}'
-    return '{"role":"architect","instructions":"Which boundary owns this change?"}'
+test("the orchestrator remains in its model/tool turn while its developer action is blocked", async () => {
+  const busy = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let modelActive = false
+  const observed: boolean[] = []
+  const h = fixture(async (_text, id) => {
+    modelActive = true
+    await executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    modelActive = false
+    return "Task done."
   })
-  expect(await delegateTaskRole(h.task, "developer", "develop packet")).toContain(
-    "Use the existing boundary and prove it.",
+  const run = driveTaskOrchestrator(
+    h.task,
+    driver(async () => {
+      observed.push(modelActive)
+      busy.resolve()
+      await release.promise
+      observed.push(modelActive)
+      return COMPLETE
+    }),
   )
-  expect(h.created).toHaveLength(1)
-  expect(h.created[0]).toMatchObject({
-    parentID: "orchestrator",
-    title: "add-result — architect",
-    model: { providerID: "test", id: "architect" },
-  })
-  expect(h.created[0]?.permissions).toEqual([
-    { action: "edit", resource: "*", effect: "deny" },
-    { action: "subagent", resource: "*", effect: "deny" },
-  ])
-  expect(h.prompts.at(-1)?.text).toContain("Architect guidance:\nUse the existing boundary.")
-  expect(h.interrupted).toEqual(["architect"])
-  expect(
-    h.notices.some(
-      (notice) =>
-        notice.sessionID === "orchestrator" && String(notice.text).includes("Architect guidance:"),
-    ),
-  ).toBe(true)
+  await busy.promise
+  expect(modelActive).toBe(true)
+  expect(h.interrupted).toEqual([])
+  release.resolve()
+  await run
+  expect(observed).toEqual([true, true])
+  expect(modelActive).toBe(false)
 })
 
-test("architect requests cannot recurse or bypass the required developer", async () => {
-  const h = fixture(() => '{"role":"architect","instructions":"Consult again."}')
-  await expect(delegateTaskRole(h.task, "developer", "packet")).rejects.toThrow(
-    "no valid developer delegation",
+test("a terminal result is idempotent and cannot rerun the task", async () => {
+  let advances = 0
+  const h = fixture(async (_text, id) => {
+    await executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    await executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    return "done"
+  })
+  await driveTaskOrchestrator(
+    h.task,
+    driver(() => {
+      advances++
+      return Promise.resolve(COMPLETE)
+    }),
   )
-  expect(h.created).toHaveLength(1)
-  expect(h.interrupted).toEqual(["architect"])
+  expect(advances).toBe(1)
+})
+
+test("other sessions and concurrent actions cannot take over an active task", async () => {
+  const h = fixture(async (_text, id) => {
+    await expect(
+      executeTaskAction("main", { action: "advance" }, new AbortController().signal),
+    ).rejects.toThrow("not an active task orchestrator")
+    const first = executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    await expect(
+      executeTaskAction(id, { action: "advance" }, new AbortController().signal),
+    ).rejects.toThrow("action in flight")
+    await first
+    return "done"
+  })
+  await driveTaskOrchestrator(h.task, driver())
+})
+
+test("a reloaded tool module routes to the same bound task instead of requiring an instance-local callback", async () => {
+  const modulePath = "../src/taskOrchestrator.ts?task-tool-reload"
+  const reloaded = (await import(modulePath)) as typeof import("../src/taskOrchestrator.ts")
+  const h = fixture(async (_text, id) => {
+    await reloaded.executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    return "done"
+  })
+  await driveTaskOrchestrator(h.task, driver())
+  await expect(
+    reloaded.executeTaskAction(h.task.id, { action: "advance" }, new AbortController().signal),
+  ).rejects.toThrow("not an active task orchestrator")
+})
+
+test("orchestrator failure cancels and settles in-flight host work before releasing its binding", async () => {
+  let stopped = false
+  let action: Promise<TaskProgress> | undefined
+  const h = fixture(() => "unused")
+  h.api.prompt = ({ sessionID }) => {
+    action = executeTaskAction(sessionID, { action: "advance" }, new AbortController().signal)
+    return Promise.resolve({})
+  }
+  h.api.wait = () => Promise.reject(new Error("orchestrator observation failed"))
+  const work = driver(
+    (_instructions, signal) =>
+      new Promise((resolve) => {
+        signal.addEventListener(
+          "abort",
+          () => {
+            stopped = true
+            resolve({
+              stage: "failed",
+              done: true,
+              evidence: "cancelled",
+              outcome: { ok: false, detail: "cancelled" },
+            })
+          },
+          { once: true },
+        )
+      }),
+  )
+  await expect(driveTaskOrchestrator(h.task, work)).rejects.toThrow(
+    "orchestrator observation failed",
+  )
+  expect(stopped).toBe(true)
+  expect((await action)?.stage).toBe("failed")
+  expect(h.interrupted).toEqual(["orchestrator"])
+  await expect(
+    executeTaskAction(h.task.id, { action: "advance" }, new AbortController().signal),
+  ).rejects.toThrow("not an active task orchestrator")
 })
 
 test.each([
-  "not JSON",
-  "null",
-  "[]",
-  '{"role":"developer"}',
-  '{"role":"architect","instructions":"skip review"}',
-  JSON.stringify({ role: "reviewer", instructions: "x".repeat(OVERSIZED_INSTRUCTIONS) }),
-])("invalid reviewer delegation fails closed after one format retry: %s", async (text) => {
-  const h = fixture(() => text)
-  await expect(delegateTaskRole(h.task, "reviewer", "packet")).rejects.toThrow(
-    "no valid reviewer delegation",
-  )
-  expect(h.prompts).toHaveLength(2)
-  expect(h.created).toEqual([])
-})
-
-test("one format correction can recover without changing the required role", async () => {
-  const h = fixture((text) =>
-    text.startsWith("Invalid task delegation")
-      ? '{"role":"reviewer","instructions":"Check proof."}'
-      : "invalid",
-  )
-  expect(await delegateTaskRole(h.task, "reviewer", "packet")).toContain("Check proof.")
-  expect(h.prompts).toHaveLength(2)
-})
-
-test("stages and verified task reports reach the main chat without deleting evidence", async () => {
-  const h = fixture(() => "Proof passed; independent review accepted.")
-  await orchestratorStage(h.task, "review")
-  expect(h.notices[0]?.description).toBe("Task add-result: review.")
-  await finishTaskOrchestrator(h.task, { ok: true, detail: "landed as abc" })
-  expect(h.titles).toEqual([
-    { sessionID: "orchestrator", title: "add-result — review" },
-    { sessionID: "orchestrator", title: "add-result — done" },
-  ])
-  expect(h.notices.at(-1)).toMatchObject({
-    sessionID: "main",
-    resume: false,
-    metadata: { role: "orchestrator", stage: "done", task: "add-result" },
+  {},
+  { action: "land" },
+  { action: "advance", instructions: 1 },
+  { action: "advance", sessionID: "some-other-task" },
+  { action: "advance", instructions: "x".repeat(OVERSIZED_INSTRUCTIONS) },
+])("invalid task requests fail closed: %j", async (input) => {
+  let advances = 0
+  const h = fixture(async (_text, id) => {
+    await expect(executeTaskAction(id, input, new AbortController().signal)).rejects.toThrow(
+      "refused:",
+    )
+    await executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    return "done"
   })
-  expect(h.notices.at(-1)?.text).toContain("landed as abc")
+  await driveTaskOrchestrator(
+    h.task,
+    driver(() => {
+      advances++
+      return Promise.resolve(COMPLETE)
+    }),
+  )
+  expect(advances).toBe(1)
+})
+
+test("claiming success without invoking task tools never causes main-chat fallback execution", async () => {
+  let advances = 0
+  const h = fixture(() => "Everything is done.")
+  await expect(
+    driveTaskOrchestrator(
+      h.task,
+      driver(() => {
+        advances++
+        return Promise.resolve(COMPLETE)
+      }),
+    ),
+  ).rejects.toThrow("before its task reached a verified terminal state")
+  expect(h.prompts).toHaveLength(2)
+  expect(advances).toBe(0)
+  expect(h.interrupted).toEqual(["orchestrator"])
+})
+
+test("the coordinator can recover from ending early, but only by completing its tool workflow", async () => {
+  const h = fixture(async (text, id) => {
+    if (text.startsWith("Your task is still")) {
+      await executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    }
+    return "report"
+  })
+  expect((await driveTaskOrchestrator(h.task, driver())).outcome.ok).toBe(true)
+  expect(h.prompts).toHaveLength(2)
+})
+
+test("architect consultation is a nested, read-only action requested by the task coordinator", async () => {
+  const h = fixture(async (_text, id) => {
+    if (id === "architect") return "Use the existing boundary."
+    const advice = await executeTaskAction(
+      id,
+      { action: "architect", instructions: "Which boundary owns this change?" },
+      new AbortController().signal,
+    )
+    expect(advice.evidence).toBe("Use the existing boundary.")
+    await expect(
+      executeTaskAction(id, { action: "architect" }, new AbortController().signal),
+    ).rejects.toThrow("one architect consultation")
+    await executeTaskAction(
+      id,
+      { action: "advance", instructions: advice.evidence },
+      new AbortController().signal,
+    )
+    return "Used architecture guidance and completed the task."
+  })
+  await driveTaskOrchestrator(h.task, driver())
+  expect(h.created[0]).toMatchObject({
+    parentID: "orchestrator",
+    title: "add-result — architect",
+    location: { directory: "/owned/worktree" },
+  })
+  expect(h.created[0]?.permissions).toContainEqual({
+    action: "makina_task",
+    resource: "*",
+    effect: "deny",
+  })
+  expect(h.interrupted).toEqual(["architect", "orchestrator"])
+})
+
+test("a missing summary cannot invalidate an already verified task outcome", async () => {
+  const h = fixture(async (_text, id) => {
+    await executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    throw new Error("summary unavailable")
+  })
+  const result = await driveTaskOrchestrator(h.task, driver())
+  expect(result.outcome.ok).toBe(true)
+  expect(result.summary).toContain("summary unavailable")
+})
+
+test("stages and the task orchestrator's final reply report upwards without starting another model turn", async () => {
+  const h = fixture(() => "unused")
+  await orchestratorStage(h.task, "review")
+  await finishTaskOrchestrator(
+    h.task,
+    { ok: true, detail: "landed as abc" },
+    "Proof passed; independent review accepted.",
+  )
+  expect(h.notices[0]?.description).toBe("Task add-result: review.")
   expect(h.notices.at(-1)?.description).toBe(
     "Task add-result done: landed as abc\nProof passed; independent review accepted.",
   )
-  expect(h.interrupted).toEqual(["orchestrator"])
+  expect(h.titles.at(-1)?.title).toBe("add-result — done")
+  expect(h.prompts).toEqual([])
 })
 
-test("summary and title failures preserve the verified outcome and surface diagnostics", async () => {
-  const h = fixture(() => {
-    throw new Error("summary unavailable")
-  })
+test("title and nested delivery diagnostics reach the main coordinator", async () => {
+  const h = fixture(() => "unused")
   h.api.update = () => Promise.reject(new Error("title unavailable"))
-  await finishTaskOrchestrator(h.task, { ok: false, detail: "gates failed" })
-  expect(h.notices.at(-1)?.text).toContain("Task add-result failed: gates failed")
-  expect(h.notices.at(-1)?.text).toContain("Orchestrator summary unavailable")
+  await finishTaskOrchestrator(h.task, { ok: false, detail: "gates failed" }, "Failed proof.")
   expect(takeActivityWarnings(h.api, "main")).toEqual(["Error: title unavailable"])
-  expect(h.interrupted).toEqual(["orchestrator"])
-})
-
-test("nested delivery diagnostics are folded into the main report", async () => {
-  const consultation = fixture((text, id) =>
-    id === "architect"
-      ? "advice"
-      : JSON.stringify({
-          role: text.includes("Architect guidance:") ? "developer" : "architect",
-          instructions: "coordinate",
-        }),
-  )
-  consultation.api.synthetic = (input) =>
-    input.sessionID === "orchestrator"
-      ? Promise.reject(new Error("nested delivery failed"))
-      : Promise.resolve()
-  await delegateTaskRole(consultation.task, "developer", "packet")
-  await finishTaskOrchestrator(consultation.task, { ok: true, detail: "landed" })
-  expect(takeActivityWarnings(consultation.api, "main")).toEqual(["Error: nested delivery failed"])
-  expect(takeActivityWarnings(consultation.api, "orchestrator")).toEqual([])
+  expect(h.notices.at(-1)?.description).toContain("gates failed")
 })

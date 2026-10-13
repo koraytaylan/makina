@@ -20,6 +20,7 @@ import {
 import { loadPlan, validatePlan } from "./plan.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { admitSessionPrompt, notifier, type SessionApi } from "./sessions.ts"
+import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
 
 type CommandMode = "steer" | "queue"
 type Log = (message: string) => void
@@ -41,6 +42,7 @@ async function registerServerTools(context: PluginContext, log: Log): Promise<vo
     addValidatePlanTool(editor)
     addConfigTool(editor, context, log)
     addImplementTool(editor, context, log)
+    addTaskTool(editor)
   })
 }
 
@@ -217,6 +219,33 @@ function addImplementTool(editor: ToolEditor, context: PluginContext, log: Log):
     },
     options: { namespace: "makina", permission: "makina_implement" },
     execute: (input, execution) => implementTool(context, log, input, execution),
+  })
+}
+
+function addTaskTool(editor: ToolEditor): void {
+  editor.add({
+    name: "task",
+    description:
+      "Task-orchestrator control: advance this caller's bound task through its next authorized developer, gate, reviewer, or landing stage, spawning and awaiting nested role children; optionally ask an architect before a developer pass; returns evidence and done=true only after a verified terminal outcome; other sessions cannot use it.",
+    input: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["advance", "architect"] },
+        instructions: {
+          type: "string",
+          maxLength: TASK_INSTRUCTIONS_LIMIT,
+          description: "Focused worker instructions, or a question for the architect",
+        },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+    options: { namespace: "makina", permission: "makina_task" },
+    execute: async (input, execution) => ({
+      content: JSON.stringify(
+        await executeTaskAction(execution.sessionID, input, execution.signal),
+      ),
+    }),
   })
 }
 
