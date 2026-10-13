@@ -5,7 +5,11 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { git, revParse } from "../src/git.ts"
-import { planRecordIntegrityIssues, restorePlanRecord } from "../src/planRecord.ts"
+import {
+  planRecordIntegrityIssues,
+  repairedPlanDocument,
+  restorePlanRecord,
+} from "../src/planRecord.ts"
 
 const PLAN_REL = join("docs", "plans", "0001-test")
 const TASK_FILE = join(PLAN_REL, "tasks", "0101-a.md")
@@ -156,4 +160,24 @@ describe("plan-record restore", () => {
     const status = await git(root, ["status", "--porcelain", "--", PLAN_REL])
     expect(status.stdout.trim()).toBe("")
   })
+})
+
+test("rebuilding a document retains progress and run notes, but not requirement changes", () => {
+  const approved = "# Status\n\nApproved scope.\n"
+  const current = "---\nstatus: failed\n---\n# Changed scope\n\n## Factory runs\n\n- prior run\n"
+  const repaired = repairedPlanDocument(`${PLAN_REL}/STATUS.md`, approved, current)
+  expect(repaired).toContain("status: failed")
+  expect(repaired).toContain("Approved scope.")
+  expect(repaired).toContain("## Factory runs\n\n- prior run")
+  expect(repaired).not.toContain("Changed scope")
+  expect(repairedPlanDocument(`${PLAN_REL}/ARCHITECTURE.md`, approved, current)).toBe(approved)
+  expect(repairedPlanDocument(TASK_FILE, TASK("a"))).toBe(TASK("a"))
+})
+
+test("progress recovery replaces whitespace-formatted YAML keys without duplicating them", () => {
+  const approved = TASK("a").replace("status: todo", "status : todo")
+  const current = TASK("a").replace("status: todo", "status: done")
+  const repaired = repairedPlanDocument(TASK_FILE, approved, current)
+  expect(repaired).toContain("status: done")
+  expect(repaired).not.toContain("status : todo")
 })

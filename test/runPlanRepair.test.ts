@@ -1,0 +1,184 @@
+import { afterEach, expect, test } from "bun:test"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { gitOk, revParse } from "../src/git.ts"
+import { repairRunPlanRecord } from "../src/repair.ts"
+import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"
+
+const PLAN = { slug: "0001-test", relPath: "docs/plans/0001-test" }
+const TASK_PATH = `${PLAN.relPath}/tasks/0101-a.md`
+const TASK = '---\nid: a\nstatus: todo\nmerged_as: ""\n---\n# Requirements\n\nRun the real proof.\n'
+const roots: string[] = []
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+})
+
+async function commit(root: string): Promise<string> {
+  await gitOk(root, ["add", "-A"])
+  await gitOk(root, ["commit", "-qm", "chore: fixture"])
+  return revParse(root, "HEAD")
+}
+
+async function fixture(): Promise<{
+  root: string
+  checkpoint: Pick<Checkpoint, "base" | "tasks">
+}> {
+  const root = join(tmpdir(), `makina-run-repair-${crypto.randomUUID()}`)
+  roots.push(root)
+  await mkdir(join(root, PLAN.relPath, "tasks"), { recursive: true })
+  await writeFile(join(root, TASK_PATH), TASK)
+  await writeFile(join(root, PLAN.relPath, "PLAN.md"), "# Approved plan\n")
+  await writeFile(join(root, PLAN.relPath, "ARCHITECTURE.md"), "# Approved architecture\n")
+  await writeFile(join(root, PLAN.relPath, "STATUS.md"), "---\nstatus: todo\n---\n# Status\n")
+  await gitOk(root, ["init", "-q", "-b", "main"])
+  await gitOk(root, ["config", "user.email", "test@example.invalid"])
+  await gitOk(root, ["config", "user.name", "test"])
+  return { root, checkpoint: { base: await commit(root), tasks: {} } }
+}
+
+function done(landingOid?: string): TaskCheckpoint {
+  return {
+    stage: "done",
+    landingOid,
+    transientRetries: 0,
+    gateAttempts: 0,
+    reviewAttempts: 0,
+    mergeAttempts: 0,
+    worktree: "",
+    branch: "",
+  }
+}
+
+test("healthy records need no repair or commit", async () => {
+  const { root, checkpoint } = await fixture()
+  expect(await repairRunPlanRecord(root, PLAN, checkpoint)).toEqual({ changes: [] })
+  expect(await revParse(root, "HEAD")).toBe(checkpoint.base)
+})
+
+test("repairs committed requirements while preserving host progress and run notes", async () => {
+  const { root, checkpoint } = await fixture()
+  await writeFile(join(root, "implementation.ts"), "export const implemented = true\n")
+  const landingOid = await commit(root)
+  checkpoint.tasks.a = done(landingOid)
+  await writeFile(
+    join(root, TASK_PATH),
+    TASK.replace("id: a", "id: rewritten").replace("real proof", "nothing"),
+  )
+  await writeFile(join(root, PLAN.relPath, "PLAN.md"), "# Rewritten plan\n")
+  await writeFile(
+    join(root, PLAN.relPath, "STATUS.md"),
+    "---\nstatus: failed\n---\n# Rewritten status\n\n## Factory runs\n\n- previous run\n",
+  )
+  await commit(root)
+  const report = await repairRunPlanRecord(root, PLAN, checkpoint)
+  expect(report.commit).toBe(await revParse(root, "HEAD"))
+  const repaired = await readFile(join(root, TASK_PATH), "utf8")
+  expect(repaired).toContain("id: a")
+  expect(repaired).toContain("status: done")
+  expect(repaired).toContain(`merged_as: "${landingOid}"`)
+  expect(repaired).toContain("real proof")
+  expect(await readFile(join(root, PLAN.relPath, "PLAN.md"), "utf8")).toBe("# Approved plan\n")
+  const status = await readFile(join(root, PLAN.relPath, "STATUS.md"), "utf8")
+  expect(status).toContain("status: failed")
+  expect(status).toContain("# Status")
+  expect(status).toContain("## Factory runs\n\n- previous run")
+  expect(await repairRunPlanRecord(root, PLAN, checkpoint)).toEqual({ changes: [] })
+})
+
+test("recovers a deleted record and removes extra packets without committing unrelated changes", async () => {
+  const { root, checkpoint } = await fixture()
+  checkpoint.tasks.a = done(checkpoint.base)
+  await rm(join(root, PLAN.relPath), { recursive: true })
+  await commit(root)
+  await mkdir(join(root, PLAN.relPath, "tasks"), { recursive: true })
+  await writeFile(join(root, PLAN.relPath, "tasks/0102-rogue.md"), "extra packet\n")
+  await writeFile(join(root, "implementation.ts"), "keep implementation edits\n")
+  await mkdir(join(root, "docs/plans/0002-other"), { recursive: true })
+  await writeFile(join(root, "docs/plans/0002-other/PLAN.md"), "keep other plan\n")
+  await gitOk(root, ["add", "implementation.ts", "docs/plans/0002-other/PLAN.md"])
+  const report = await repairRunPlanRecord(root, PLAN, checkpoint)
+  expect(report.commit).toBeDefined()
+  expect(await readFile(join(root, TASK_PATH), "utf8")).toContain("status: done")
+  expect(await Bun.file(join(root, PLAN.relPath, "tasks/0102-rogue.md")).exists()).toBe(false)
+  expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe(
+    "docs/plans/0002-other/PLAN.md\nimplementation.ts\n",
+  )
+  expect(await gitOk(root, ["show", "--format=", "--name-only", "HEAD"])).not.toContain(
+    "implementation.ts",
+  )
+  expect(await readFile(join(root, "implementation.ts"), "utf8")).toBe(
+    "keep implementation edits\n",
+  )
+})
+
+test("uncommitted drift is repaired without an empty commit or accepting forged progress", async () => {
+  const { root, checkpoint } = await fixture()
+  await writeFile(
+    join(root, TASK_PATH),
+    TASK.replace("status: todo", "status: done").replace("real proof", "nothing"),
+  )
+  await writeFile(join(root, PLAN.relPath, "rogue.md"), "extra\n")
+  const report = await repairRunPlanRecord(root, PLAN, checkpoint)
+  expect(report.changes).toContain("uncommitted plan-record edits")
+  expect(report.commit).toBeUndefined()
+  expect(await revParse(root, "HEAD")).toBe(checkpoint.base)
+  expect(await readFile(join(root, TASK_PATH), "utf8")).toBe(TASK)
+  expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+})
+
+test("committed extra packets are removed by the scoped repair commit", async () => {
+  const { root, checkpoint } = await fixture()
+  const extra = `${PLAN.relPath}/tasks/0102-extra.md`
+  await writeFile(join(root, extra), "extra\n")
+  await commit(root)
+  const report = await repairRunPlanRecord(root, PLAN, checkpoint)
+  expect(report.changes).toContain(extra)
+  expect(await Bun.file(join(root, extra)).exists()).toBe(false)
+  expect(report.commit).toBeDefined()
+})
+
+test("uncommitted drift preserves committed progress without leaving baseline status staged", async () => {
+  const { root, checkpoint } = await fixture()
+  const progress = TASK.replace("status: todo", "status: done").replace(
+    'merged_as: ""',
+    `merged_as: "${checkpoint.base}"`,
+  )
+  await writeFile(join(root, TASK_PATH), progress)
+  const head = await commit(root)
+  await writeFile(join(root, TASK_PATH), `${progress}\nUncommitted drift.\n`)
+  const repair = await repairRunPlanRecord(root, PLAN, checkpoint)
+  expect(repair.commit).toBeUndefined()
+  expect(await revParse(root, "HEAD")).toBe(head)
+  expect(await readFile(join(root, TASK_PATH), "utf8")).toBe(progress)
+  expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+})
+
+test("malformed committed metadata is repaired from approved fields and checkpoint evidence", async () => {
+  const { root, checkpoint } = await fixture()
+  checkpoint.tasks.a = done(checkpoint.base)
+  await writeFile(join(root, TASK_PATH), "---\nid: [broken\nstatus: invalid\n---\nChanged body.\n")
+  await commit(root)
+  const repair = await repairRunPlanRecord(root, PLAN, checkpoint)
+  expect(repair.commit).toBeDefined()
+  expect(await readFile(join(root, TASK_PATH), "utf8")).toContain("status: done")
+  expect(await readFile(join(root, TASK_PATH), "utf8")).toContain("real proof")
+})
+
+test("missing or invalid landing evidence fails without rewriting records", async () => {
+  const { root, checkpoint } = await fixture()
+  checkpoint.tasks.a = done()
+  await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow("missing landing OID")
+  checkpoint.tasks.a = done("not-a-commit")
+  await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow("merge-base")
+  expect(await revParse(root, "HEAD")).toBe(checkpoint.base)
+  expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+  await expect(
+    repairRunPlanRecord(
+      root,
+      { slug: "0002-missing", relPath: "docs/plans/0002-missing" },
+      checkpoint,
+    ),
+  ).rejects.toThrow("approved plan record is unavailable")
+})

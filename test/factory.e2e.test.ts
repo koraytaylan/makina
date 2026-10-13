@@ -14,9 +14,10 @@ import { execFile } from "node:child_process"
 import { mkdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { requestStop } from "../src/checkpoint.ts"
+import { loadCheckpoint, requestStop, saveCheckpoint } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { type FactoryDeps, runFactory } from "../src/factory.ts"
+import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
@@ -28,11 +29,13 @@ const regexPattern1 = /# Task (010\d-\S+)/u
 const regexPattern2 = /checkout: (\S+)/u
 const regexPattern3 = /merged_as: "[0-9a-f]{40}"/u
 const regexPattern4 = /task worktree: (\S+)/u
+const CHECKOUT_PUNCTUATION = /\.$/u
 
 const FACTORY_TEST_TIMEOUT_MS = 180_000
 const EXPECTED_SESSION_OPERATIONS = 7
 const REQUIRED_DELEGATE = /# Required delegate\n(developer|reviewer)/u
 const CANCELLATION_POLL_INTERVAL_MS = 150
+const PLAN_RECORD_PATH = "docs/plans/0001-add-math-module"
 
 let roots: string[] = []
 
@@ -568,7 +571,10 @@ async function harness(
 
 /** The checkout a packet names — the conversation's worker needs it in text. */
 function checkoutOf(prompt: string): string {
-  return regexPattern4.exec(prompt)?.[1] ?? regexPattern2.exec(prompt)?.[1] ?? ""
+  return (regexPattern4.exec(prompt)?.[1] ?? regexPattern2.exec(prompt)?.[1] ?? "").replace(
+    CHECKOUT_PUNCTUATION,
+    "",
+  )
 }
 
 /** The scripted "developer": writes the task's real implementation files. */
@@ -1559,6 +1565,167 @@ test("integration-only retries resume landed tasks and completed runs stay close
   expect(
     (await sh(h.root, "git worktree list --porcelain | grep -c '^worktree '")).output.trim(),
   ).toBe("1")
+})
+
+test("repairs committed plan drift after acceptance and verifies again without replaying tasks", async () => {
+  const h = await harness("record-repair", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: async ({ prompt, ordinal }) => {
+      const worktree = checkoutOf(prompt)
+      if (ordinal === 1) {
+        await writeFile(join(worktree, PLAN_RECORD_PATH, "PLAN.md"), "# Changed scope\n")
+        await writeFile(
+          join(worktree, PLAN_RECORD_PATH, "ARCHITECTURE.md"),
+          "# Changed architecture\n",
+        )
+        await writeFile(
+          join(worktree, PLAN_RECORD_PATH, "tasks/0101-add-math-functions.md"),
+          TASK_0101.replace("verify-mathmod.ts", "weakened.ts"),
+        )
+        await gitOk(worktree, ["add", "--", PLAN_RECORD_PATH])
+        await gitOk(worktree, ["commit", "-qm", "chore: simulate committed plan drift"])
+      } else {
+        const repaired = await loadPlan(join(worktree, PLAN_RECORD_PATH))
+        expect(repaired.tasks.every((task) => task.status === "done" && task.mergedAs !== "")).toBe(
+          true,
+        )
+        expect(repaired.tasks[0].doneWhen).toContain("verify-mathmod.ts")
+      }
+      return verdictReply("ACCEPT")
+    },
+  })
+  expect(await h.run()).toContain("integration review closed after 2 round(s)")
+  expect(h.logs.some((line) => line.includes("repaired plan record"))).toBe(true)
+  expect(
+    h.api.prompts.filter((prompt) => prompt.startsWith("You are the factory developer")),
+  ).toHaveLength(2)
+  expect(
+    (await sh(h.root, "bun run checks/verify-mathmod.ts && bun run checks/verify-mathops.ts")).code,
+  ).toBe(0)
+  expect(await gitOk(h.root, ["log", "--format=%s"])).toContain(
+    "chore: land plan 0001-add-math-module",
+  )
+  expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
+})
+
+test("repairs a drifted preserved branch before task loading and resumes only integration", async () => {
+  const h = await harness("record-repair-resume", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ({ ordinal }) => verdictReply(ordinal === 1 ? "REJECT" : "ACCEPT"),
+    integrationFix: () => "No implementation edits needed.",
+  })
+  h.config.integrationReviewIterations = 1
+  expect(await h.run()).toStartWith("failed: integration review")
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  if (!checkpoint) throw new Error("missing fixture checkpoint")
+  await rm(
+    join(checkpoint.integrationWorktree, PLAN_RECORD_PATH, "tasks/0101-add-math-functions.md"),
+  )
+  await writeFile(
+    join(checkpoint.integrationWorktree, PLAN_RECORD_PATH, "ARCHITECTURE.md"),
+    "drift\n",
+  )
+  await gitOk(checkpoint.integrationWorktree, ["add", "-A", "--", PLAN_RECORD_PATH])
+  await gitOk(checkpoint.integrationWorktree, [
+    "commit",
+    "-qm",
+    "chore: simulate preserved branch drift",
+  ])
+  expect(await h.run()).toStartWith("completed:")
+  const repaired = await loadPlan(join(h.root, PLAN_RECORD_PATH))
+  expect(repaired.tasks.every((task) => task.status === "done" && task.mergedAs !== "")).toBe(true)
+  expect(
+    h.api.prompts.filter((prompt) => prompt.startsWith("You are the factory developer")),
+  ).toHaveLength(2)
+  expect(h.logs.some((line) => line.includes("repaired plan record"))).toBe(true)
+})
+
+test("plan edits made by an integration gate trigger repair and fresh gates before review", async () => {
+  const marker = "integration-gate-count"
+  const h = await harness("record-repair-gate", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: async ({ prompt }) => {
+      expect(await Bun.file(join(checkoutOf(prompt), `.makina/factory/${marker}`)).text()).toBe("2")
+      return verdictReply("ACCEPT")
+    },
+  })
+  await writeFile(
+    join(h.root, "checks/record-gate.ts"),
+    `import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+if (process.cwd().endsWith("/wt/plan")) {
+  mkdirSync(".makina/factory", { recursive: true })
+  const counter = ".makina/factory/${marker}"
+  let count = 0
+  try { count = Number(readFileSync(counter, "utf8")) } catch {}
+  writeFileSync(counter, String(count + 1))
+  if (count === 0) writeFileSync("${PLAN_RECORD_PATH}/ARCHITECTURE.md", "gate drift\\n")
+}
+`,
+  )
+  await gitOk(h.root, ["add", "checks/record-gate.ts"])
+  await gitOk(h.root, ["commit", "-qm", "test: integration gate fixture"])
+  h.config.gates = [{ name: "record", command: "bun run checks/record-gate.ts" }]
+  expect(await h.run()).toContain("integration review closed after 2 round(s)")
+  expect(h.logs.some((line) => line.includes("uncommitted plan-record edits"))).toBe(true)
+  expect(
+    h.api.created.filter((entry) =>
+      String(entry.title).startsWith("Architect: integration review"),
+    ),
+  ).toHaveLength(1)
+  expect(await Bun.file(join(h.root, PLAN_RECORD_PATH, "ARCHITECTURE.md")).text()).toBe(
+    PLAN_ARCHITECTURE,
+  )
+})
+
+test("recurring plan drift exhausts existing integration rounds and preserves all landed tasks", async () => {
+  const h = await harness("record-repair-cap", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: async ({ prompt, ordinal }) => {
+      const worktree = checkoutOf(prompt)
+      await writeFile(join(worktree, PLAN_RECORD_PATH, "ARCHITECTURE.md"), `drift ${ordinal}\n`)
+      await gitOk(worktree, ["add", "--", PLAN_RECORD_PATH])
+      await gitOk(worktree, ["commit", "-qm", "chore: simulate recurring drift"])
+      return verdictReply("ACCEPT")
+    },
+  })
+  h.config.integrationReviewIterations = 2
+  expect(await h.run()).toStartWith(
+    "failed: integration review did not close (caps exhausted at 2 rounds)",
+  )
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  if (!checkpoint) throw new Error("missing fixture checkpoint")
+  expect(checkpoint.phase).toBe("failed")
+  expect(Object.values(checkpoint.tasks).every((task) => task.stage === "done")).toBe(true)
+  expect(h.logs.filter((line) => line.includes("repaired plan record"))).toHaveLength(2)
+  expect(await gitOk(h.root, ["rev-parse", "--verify", checkpoint.planBranch])).not.toBe("")
+  expect(
+    await Bun.file(join(h.root, ".makina/factory/0001-add-math-module/run.lock")).exists(),
+  ).toBe(false)
+  expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
+})
+
+test("unrecoverable landing evidence reports a repair failure and releases the run lock", async () => {
+  const h = await harness("record-repair-error", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: () => verdictReply("REJECT"),
+    integrationFix: () => "No edits.",
+  })
+  h.config.integrationReviewIterations = 1
+  expect(await h.run()).toStartWith("failed: integration review")
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  if (!checkpoint) throw new Error("missing fixture checkpoint")
+  checkpoint.tasks["add-math-functions"].landingOid = undefined
+  await saveCheckpoint(h.root, checkpoint)
+  await expect(h.run()).rejects.toThrow("automatic plan-record repair failed")
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("failed")
+  expect(
+    await Bun.file(join(h.root, ".makina/factory/0001-add-math-module/run.lock")).exists(),
+  ).toBe(false)
 })
 
 test("parallel conflicts are replayed and staged by the host without losing task records", async () => {

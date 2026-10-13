@@ -569,7 +569,7 @@ export function withFrontmatter(text: string, updates: Record<string, string>): 
   let frontmatter = match[1]
   for (const [key, value] of Object.entries(updates)) {
     const line = `${key}: ${value}`
-    const pattern = new RegExp(`^${key}:.*$`, "mu")
+    const pattern = new RegExp(`^${key}[ \\t]*:.*$`, "mu")
     if (pattern.test(frontmatter)) {
       frontmatter = frontmatter.replace(pattern, line)
     } else {

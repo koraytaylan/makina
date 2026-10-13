@@ -1,5 +1,7 @@
 /** Host-owned plan-record guard: restore and verify the plan documents a run must not rewrite. */
+import { parse as parseYaml } from "yaml"
 import { git, gitOk } from "./git.ts"
+import { normalizePlanStatus, normalizeTaskStatus, withFrontmatter } from "./plan.ts"
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u
 const STATUS_LINE = /^status\s*:/u
@@ -77,13 +79,51 @@ function maskPlanDocument(path: string, text: string): string {
   return text
 }
 
+function progressUpdates(path: string, text: string): Record<string, string> {
+  const match = FRONTMATTER.exec(text)
+  if (!match) return {}
+  let parsed: unknown
+  try {
+    parsed = parseYaml(match[1])
+  } catch {
+    return {}
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {}
+  const meta = parsed as Record<string, unknown>
+  const updates: Record<string, string> = {}
+  const task = path.includes("/tasks/")
+  const document = task || path.endsWith("/PLAN.md") || path.endsWith("/STATUS.md")
+  const status = task ? normalizeTaskStatus(meta.status) : normalizePlanStatus(meta.status)
+  if (document && status) updates.status = status
+  if (task && typeof meta.merged_as === "string") updates.merged_as = JSON.stringify(meta.merged_as)
+  return updates
+}
+
+/** Rebuild approved requirements while retaining committed host-owned progress and run notes. */
+export function repairedPlanDocument(path: string, approved: string, current?: string): string {
+  if (current === undefined) return approved
+  const updates = progressUpdates(path, current)
+  let text = approved
+  if (Object.keys(updates).length > 0) {
+    text = withFrontmatter(FRONTMATTER.test(text) ? text : `---\n\n---\n${text}`, updates)
+  }
+  if (path.endsWith("/STATUS.md")) {
+    const heading = current.search(FACTORY_RUNS_HEADING)
+    if (heading !== -1) {
+      const approvedHeading = text.search(FACTORY_RUNS_HEADING)
+      text = `${(approvedHeading === -1 ? text : text.slice(0, approvedHeading)).trimEnd()}\n\n${current.slice(heading)}`
+    }
+  }
+  return text
+}
+
 /**
  * Compare a plan directory's record between the approved revision and the run's
  * current revision, returning one issue per change the factory did not make
  * itself. The only host-owned edits are the `status` frontmatter field (PLAN.md,
  * STATUS.md, and each task packet) and a task packet's `merged_as`; every other
  * difference — an altered Step, a rewritten Done when, a deleted or added
- * packet — is tampering and refuses the landing.
+ * packet — requires repair and fresh verification before landing.
  */
 export async function planRecordIntegrityIssues(
   repo: string,

@@ -213,10 +213,15 @@ and may not even be callable).
   record — `PLAN.md`, `ARCHITECTURE.md`, `STATUS.md`, or a task packet (the
   edit denials); shell commands can still reach those files, so the host
   also restores the plan directory to its committed state
-  before every commit that follows an agent turn, and before landing refuses a
-  plan branch whose record changed beyond the host-written `status` and
-  `merged_as` fields — a half-done task cannot quietly delete the work it did
-  not finish.
+  before every commit that follows an agent turn; on start/resume and at
+  integration verification boundaries it automatically repairs drift from the
+  approved revision, retaining host-written progress, landing OIDs, and run
+  notes without touching implementation files or other plans. Repairs are
+  committed on the plan branch, and changes during verification require a fresh
+  pass within the existing integration-round budget — a half-done task cannot
+  quietly delete unfinished requirements, and repair failure preserves the
+  branch. This non-interactive repair does not prematurely mark the plan complete
+  or invoke the repository-wide `/makina-repair` status audit.
 - **Gates and review**: the host runs the `[[gates]]`; a fresh reviewer each
   round runs the Done when verbatim and answers a verdict object the host
   reads directly from the reviewer child;

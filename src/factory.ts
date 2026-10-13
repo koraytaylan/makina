@@ -41,6 +41,7 @@ import {
   reviewerFixPacket,
   verdictRetryPacket,
 } from "./prompts.ts"
+import { repairRunPlanRecord } from "./repair.ts"
 import { runShell } from "./runShell.ts"
 import {
   finishRoleSession,
@@ -408,9 +409,10 @@ async function runActiveFactory(
   const { root, plan, config, log } = deps
   const slug = plan.slug
   await registerIntegrationWorktree(deps, planBranch, integrationWorktree, checkpoint.base)
-  const recordIssue = await planRecordIssue(plan, checkpoint, integrationWorktree)
-  if (recordIssue) throw new Error(recordIssue)
+  await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
   const activePlan = await loadPlan(join(integrationWorktree, plan.relPath))
+  activePlan.relPath = plan.relPath
+  deps = { ...deps, plan: activePlan }
   const pool = createTaskPool(activePlan, checkpoint)
   const serialized = createLandingScheduler()
   await runTaskWorkers(deps, { pool, checkpoint, serialized })
@@ -543,6 +545,27 @@ async function planRecordIssue(
   return issues.length === 0
     ? undefined
     : `failed: the plan record ${plan.relPath} changed during the run — ${issues.join("; ")} — refusing to land ${plan.slug}; the plan branch ${checkpoint.planBranch} is preserved`
+}
+
+/** Repair once at a verification boundary; changed documents invalidate earlier acceptance. */
+async function repairFactoryPlanRecord(
+  deps: FactoryDeps,
+  checkpoint: Checkpoint,
+  worktree: string,
+): Promise<boolean> {
+  try {
+    const repair = await repairRunPlanRecord(worktree, deps.plan, checkpoint)
+    if (repair.changes.length === 0) return false
+    deps.log(
+      `Factory ${deps.plan.slug}: repaired plan record (${repair.changes.join("; ")})${repair.commit ? ` as ${repair.commit.slice(0, 10)}` : ""}; continuing with fresh verification.`,
+    )
+    return true
+  } catch (error) {
+    throw new Error(
+      `failed: automatic plan-record repair failed: ${errorMessage(error)} — the plan branch ${checkpoint.planBranch} is preserved`,
+      { cause: error },
+    )
+  }
 }
 
 /** Commit host-owned completion records on the plan branch before the base-branch landing. */
@@ -1690,7 +1713,9 @@ async function integrationReviewRound(options: {
   if (await runStopRequested(deps)) {
     return { ok: false, detail: "stop requested before integration round" }
   }
+  await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
   const gateResults = await runIntegrationGates(deps.config.gates, integrationWorktree)
+  if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) return undefined
   if (gateResults.some((result) => !result.passed)) {
     deps.log(`integration round ${round}: gates failed on the plan branch, running a fix pass`)
     await integrationFix(deps, {
@@ -1720,6 +1745,7 @@ async function integrationReviewRound(options: {
     round,
     packet,
   })
+  if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) return undefined
   if (verdict?.verdict === "ACCEPT") {
     deps.log(`integration round ${round}: ACCEPT`)
     return { ok: true, detail: String(round) }
