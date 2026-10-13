@@ -13,8 +13,7 @@ const gitConflictLinePattern = /^(?:UU|AA|DD|AU|UA|DU|UD)/u
 const commandPrefixPattern = /^\/?makina-implement\s+/iu
 const authorCommandPrefixPattern = /^\/?makina-plan\s+/iu
 const approveCommandPrefixPattern = /^\/?makina-plan-approve\s*/iu
-const repairStatusPattern = /^status:\s*(?<status>.+)$/mu
-const taskFilenamePattern = /^\d{4}-.*\.md$/u
+const repairCommandPrefixPattern = /^\/?makina-repair(?:\s+|$)/iu
 const taskStatusBulletPattern = /^- \*\*Status:\*\*\s*(?<status>.+)$/mu
 const timestampMillisecondsPattern = /\.\d+Z$/u
 const completeStatusPattern = /^(?:✅\s*)?(?:complete|completed|done)$/iu
@@ -35,8 +34,7 @@ export {
   modelReferencePattern,
   planDirectoryPattern,
   planTitlePattern,
-  repairStatusPattern,
-  taskFilenamePattern,
+  repairCommandPrefixPattern,
   taskStatusBulletPattern,
   timestampMillisecondsPattern,
   tomlTableHeaderPattern,

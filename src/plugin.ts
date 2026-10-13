@@ -16,8 +16,10 @@ import {
   approveCommandPrefixPattern,
   authorCommandPrefixPattern,
   commandPrefixPattern,
+  repairCommandPrefixPattern,
 } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
+import { repairPacket } from "./prompts.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { admitSessionPrompt, notifier, type SessionApi } from "./sessions.ts"
 import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
@@ -32,7 +34,7 @@ export async function setupMakina(context: PluginContext): Promise<void> {
   await registerServerTools(context, log)
   await registerCommands(context, api, log)
   log(
-    "loaded: /makina-plan, /makina-plan-approve, /makina-implement, makina_implement, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
+    "loaded: /makina-plan, /makina-plan-approve, /makina-implement, /makina-repair, makina_implement, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
   )
 }
 
@@ -283,7 +285,41 @@ async function registerCommands(context: PluginContext, api: SessionApi, log: Lo
     addImplementCommand(editor, api, log)
     addPlanCommand(editor, context, api, log)
     addApprovalCommand(editor, context, api, log)
+    addRepairCommand(editor, api, log)
   })
+}
+
+function addRepairCommand(editor: CommandEditor, api: SessionApi, log: Log): void {
+  editor.add({
+    name: "makina-repair",
+    description:
+      "Investigate and repair Makina plan records in this conversation using Git history, task proofs, and factory completion rules; optional instructions focus what to check and how, without starting implementation.",
+    execute: (input) => repairCommand(api, log, input),
+  })
+}
+
+/** Admit a model-led repair protocol without scanning, editing, or waiting for the agent's work. */
+async function repairCommand(api: SessionApi, log: Log, input: CommandInvocation): Promise<void> {
+  const mode = input.delivery ?? "steer"
+  const instructions = (input.prompt.text ?? "")
+    .trim()
+    .replace(repairCommandPrefixPattern, "")
+    .trim()
+  try {
+    const root = await sessionDirectory(api, input.sessionID)
+    await admitSessionPrompt(api, {
+      ...input.prompt,
+      sessionID: input.sessionID,
+      delivery: mode,
+      // Retain the original prefix so attachment mention offsets remain valid.
+      text: `${input.prompt.text ?? ""}\n\n${repairPacket({ root, instructions })}`,
+    })
+  } catch (error) {
+    await notifier(api, input.sessionID, log).report(
+      `Makina repair handoff failed: ${errorMessage(error)}`,
+      mode,
+    )
+  }
 }
 
 function addImplementCommand(editor: CommandEditor, api: SessionApi, log: Log): void {

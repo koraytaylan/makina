@@ -12,8 +12,7 @@ import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { isGitRepo, repositoryRoot } from "./git.ts"
-import { ignoreRejection, noop } from "./noop.ts"
-import { applyPlanRepairs, type RepairReport, scanPlanRepairs } from "./repair.ts"
+import { ignoreRejection } from "./noop.ts"
 import { registerMakinaDashboard } from "./tuiDashboard.tsx"
 import { registerRoleModelPickers } from "./tuiModel.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -23,7 +22,7 @@ const MAX_CONCURRENCY_PROMPTS = 3
 import { registerPlanReview } from "./tuiPlan.tsx"
 import { registerFactoryProgress } from "./tuiProgress.ts"
 
-/** TUI entrypoint for guided settings, status repair, draft review, and factory dashboards. */
+/** TUI entrypoint for guided settings, draft review, and factory dashboards. */
 export default Plugin.define({
   id: "makina.cli",
   /** Install UI integrations and return cleanup for the registered review route and render slots. */
@@ -47,26 +46,6 @@ export default Plugin.define({
                 ignoreRejection(
                   context.ui.toast.show({
                     title: "Makina config failed",
-                    message: errorMessage(error),
-                    variant: "error",
-                  }),
-                )
-              }),
-            )
-          },
-        },
-        {
-          id: "makina.repair",
-          title: "Makina plan status repair",
-          group: "Makina",
-          palette: true,
-          slash: { name: "makina-repair" },
-          run: () => {
-            ignoreRejection(
-              runRepair(context).catch((error) => {
-                ignoreRejection(
-                  context.ui.toast.show({
-                    title: "Makina repair failed",
                     message: errorMessage(error),
                     variant: "error",
                   }),
@@ -287,91 +266,4 @@ function showWrittenToast(
 
 function editedSummary(current: string, next: string | undefined): string {
   return next === undefined || next === current ? current : `${current} → ${next}`
-}
-
-/** Format a repair report for a dialog: what was fixed, what needs a human. */
-function repairMessage(report: RepairReport): string {
-  const lines: string[] = []
-  if (report.repaired.length > 0) {
-    lines.push("Repaired:")
-    for (const repair of report.repaired) {
-      lines.push(`- ${repair.slug}: ${repair.changes.join("; ")}`)
-    }
-  } else {
-    lines.push("No repairs were needed — every plan's status records match its tasks.")
-  }
-  if (report.healthy.length > 0) {
-    lines.push("", `Already up to date: ${report.healthy.join(", ")}`)
-  }
-  if (report.flagged.length > 0) {
-    lines.push("", "Left for a human:")
-    for (const finding of report.flagged) {
-      lines.push(`- ${finding}`)
-    }
-  }
-  if (report.commit) {
-    lines.push(
-      "",
-      `Committed as ${report.commit.slice(0, 10)}${report.branch ? ` on ${report.branch}` : ""}.`,
-    )
-  }
-  return lines.join("\n")
-}
-
-/**
- * /makina-repair: audit every published plan's status records against its
- * task packets, then either report that everything is current or ask where
- * the fixes should be committed — directly on the current branch, or on a
- * fresh repair/<date> branch.
- */
-async function runRepair(context: TuiContext): Promise<void> {
-  const location = context.location ?? context.data.location.default()
-  const root = location.directory
-
-  if (!(await isGitRepo(root))) {
-    ignoreRejection(
-      context.ui.toast.show({
-        title: "Makina repair refused",
-        message: `${root} is not a git repository — the plan records live inside git; run /makina-repair inside a repository`,
-        variant: "error",
-        duration: 6000,
-      }),
-    )
-    return
-  }
-
-  const repository = await repositoryRoot(root)
-  const scan = await scanPlanRepairs(repository)
-  if (scan.repaired.length === 0) {
-    await context.ui.dialog.alert({
-      title: "Makina repair",
-      message: repairMessage(scan),
-    })
-    return
-  }
-
-  const mode = await context.ui.dialog.select({
-    title: `Repair ${scan.repaired.length} plan(s)? Where should the fixes be committed?`,
-    options: [
-      {
-        title: "Commit directly",
-        value: "direct",
-        description: "Commit the status fixes on the current branch",
-      },
-      {
-        title: "New branch",
-        value: "branch",
-        description: "Commit the status fixes on a fresh repair/<date> branch",
-      },
-    ],
-  })
-  if (mode !== "direct" && mode !== "branch") {
-    return
-  }
-
-  const report = await applyPlanRepairs(repository, scan, noop, mode)
-  await context.ui.dialog.alert({
-    title: "Makina repair",
-    message: repairMessage(report),
-  })
 }

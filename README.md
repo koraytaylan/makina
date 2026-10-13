@@ -26,7 +26,7 @@ model, never its work turns).
 | `/makina-architect-model` | **TUI only**: a searchable, provider-grouped model selector, followed by a variant selector when applicable; saves only `models.architect` in `.makina/factory.toml`, without changing the main chat's model or making model calls. Choose **Use main chat model** to remove the override; Escape at either selector cancels without writing. Uses OpenCode's documented `ui.dialog.select()` and model catalog APIs, not its private `/models` picker. |
 | `/makina-developer-model` | **TUI only**: the same model/variant selector, saving only `models.developer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
 | `/makina-reviewer-model` | **TUI only**: the same model/variant selector, saving only `models.reviewer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
-| `/makina-repair` | **TUI only**: audits every published plan's status records against the task packets on disk — a plan whose non-gated tasks are all done must read `completed` in `PLAN.md`, its `STATUS.md`, and its `docs/plans/STATUS.md` row, while a plan still in progress stays untouched. Stale records are rewritten and committed; a plan recorded complete while tasks remain is flagged for a human, never demoted. Before committing it asks whether to commit **directly** on the current branch or on a fresh `repair/<date>` branch. Zero model spend. |
+| `/makina-repair [what to check and how]` | Hands an evidence-driven repair protocol to the **current conversation and selected model**, in TUI or headless clients; optional instructions focus the investigation, otherwise it audits published plan records. The agent reconciles modern and legacy plan/task records with scoped Git history, landed implementation, task proofs, and factory completion rules, then makes and verifies minimal record repairs and commits only those paths on the current branch. Missing implementation remains an explicit blocker, never fabricated completion; no factory run is started. |
 
 No agent files are installed anywhere: everything ships in the plugin.
 
@@ -59,11 +59,18 @@ completion produces one final report, not an acknowledgement for each milestone.
 and a concurrency prompt, applied through the same fail-closed validation
 the factory uses. Escape anywhere cancels with nothing written.
 
-`/makina-repair` runs from the same TUI entry: it scans the published plans,
-shows the stale status records it found, and asks whether to commit the fixes
-directly on the current branch or on a fresh `repair/<date>` branch. It refuses
-to write while the working tree is dirty and never demotes a plan a human
-recorded as complete.
+`/makina-repair` is a server command, like `/makina-plan`: it supplies what to
+check and how, then lets the invoking agent investigate, repair, and verify
+with its normal tools, visibly and steerably in the main chat; command admission
+does not scan or edit files, create a child session, or wait for model execution.
+The protocol covers legacy `SCOPE.md` plans, missing markers, stale task progress,
+real landing OIDs (including squash evidence), and dependency-release rules,
+without weakening approved requirements or changing factory state.
+Unrelated user edits remain untouched; overlapping edits require guidance,
+and verified repairs are committed only on the current branch without including
+unrelated staged files, creating branches, or automatically implementing.
+This is model-driven work, not a zero-spend status rewrite; a genuinely unfinished
+dependency is reported as still blocked even when its records are consistent.
 
 `/makina-plan-review` runs from the same TUI entry: it registers a
 full-page plugin route (`ui.router`) rendered with OpenTUI/solid JSX
@@ -84,7 +91,8 @@ git repository.
 /makina-plan-approve 12                              # publishes docs/plans/0012-... and commits
 /makina-implement docs/plans/0012-retry-budget
 /makina-implement 12
-/makina-repair                                        # TUI: reconcile every plan's status records, then ask direct-commit or a new branch
+/makina-repair                                        # model-led audit and repair in this conversation
+/makina-repair check why plan 18 is blocked by 17; inspect Git history and run the relevant task proofs
 ```
 
 Until a draft is approved, `/makina-plan` creates no files and no commits in
@@ -234,7 +242,7 @@ and may not even be callable).
   pass within the existing integration-round budget — a half-done task cannot
   quietly delete unfinished requirements, and repair failure preserves the
   branch. This non-interactive repair does not prematurely mark the plan complete
-  or invoke the repository-wide `/makina-repair` status audit.
+  or invoke the model-led `/makina-repair` workflow.
 - **Gates and review**: the host runs the `[[gates]]`; a fresh reviewer each
   round runs the Done when verbatim and answers a verdict object the host
   reads directly from the reviewer child;

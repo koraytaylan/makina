@@ -95,3 +95,8 @@ test("the TUI entry installs every role model command", async () => {
   expect(h.commands.has("makina.developer-model")).toBe(true)
   expect(h.commands.has("makina.reviewer-model")).toBe(true)
 })
+
+test("the TUI does not shadow the server's model-led repair command", async () => {
+  const h = await fixture()
+  expect(h.commands.has("makina.repair")).toBe(false)
+})
