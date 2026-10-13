@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import type { Finding } from "../src/types.ts"
 import { parseVerdict } from "../src/verdict.ts"
 
 const fencedVerdict = (payload: unknown): string => `\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``
@@ -40,10 +41,9 @@ describe("verdict parsing", () => {
     expect(parseVerdict('{"verdict": "ACCEPT"}')?.findings).toEqual([])
   })
 
-  test("malformed findings and acceptance with unresolved findings fail closed", () => {
+  test("malformed findings fail closed", () => {
     expect(parseVerdict('{"verdict":"ACCEPT","findings":"invalid"}')).toBeNull()
     expect(parseVerdict('{"verdict":"REJECT","findings":[null]}')).toBeNull()
-    expect(parseVerdict('{"verdict":"ACCEPT","findings":[{"title":"still broken"}]}')).toBeNull()
     expect(
       parseVerdict(
         `${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\n{"verdict":"REJECT","findings":"invalid"}`,
@@ -57,5 +57,40 @@ describe("verdict parsing", () => {
         `The command printed } and an unmatched " quote.\n${fencedVerdict({ verdict: "ACCEPT", findings: [] })}`,
       )?.verdict,
     ).toBe("ACCEPT")
+  })
+})
+
+describe("verdict rejection with unresolved findings", () => {
+  test("contradictory acceptance preserves all findings as a rejection", () => {
+    const findings: Finding[] = [
+      {
+        title: "default-model documentation contradicts the shared resolver",
+        severity: "minor",
+        file: "docs/architecture.md:9",
+        note: "the first declared setting takes precedence over the session model",
+        fix: "document the resolver's actual precedence",
+      },
+      {
+        title: "process-global slot test lacks serial isolation",
+        severity: "minor",
+        file: "src/model.rs:147",
+        note: "the test acquires every process-global slot",
+        fix: "serialize the test",
+      },
+    ]
+    expect(parseVerdict(fencedVerdict({ verdict: "ACCEPT", findings }))).toEqual({
+      verdict: "REJECT",
+      findings,
+    })
+  })
+
+  test("final findings override an earlier clean acceptance without approving the reply", () => {
+    const findings = [{ title: "still broken" }]
+    const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\n${fencedVerdict({ verdict: "ACCEPT", findings })}`
+    expect(parseVerdict(text)).toEqual({
+      verdict: "REJECT",
+      findings: [{ title: "still broken" }],
+    })
+    expect(parseVerdict(fencedVerdict({ verdict: "ACCEPT", findings: [null] }))).toBeNull()
   })
 })

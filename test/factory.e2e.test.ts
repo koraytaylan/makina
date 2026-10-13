@@ -344,7 +344,8 @@ class FakeApi implements SessionApi {
     }
     if (
       prompt.includes("You are the factory developer") ||
-      prompt.includes("The prior attempt did not pass")
+      prompt.includes("The prior attempt did not pass") ||
+      prompt.startsWith("Files to commit (fix these findings):")
     ) {
       return { kind: "develop", handler: this.script.develop }
     }
@@ -606,6 +607,13 @@ function verdictReply(
 
 const DEVELOP: ScriptHandler = async ({ prompt }) => devWork(prompt)
 const ACCEPT: ScriptHandler = () => verdictReply("ACCEPT")
+const NEGATIVE_NUMBER_FINDING = {
+  title: "negative-number behavior has no proof",
+  severity: "minor",
+  file: "checks/verify-mathmod.ts:4",
+  note: "the proof checks only positive operands",
+  fix: "assert add(-2, 3) === 1",
+}
 
 test(
   "happy path: tasks pass gates and land with valid statuses",
@@ -866,6 +874,50 @@ test(
 )
 
 test(
+  "review: contradictory ACCEPT preserves minor findings through a fix and fresh review",
+  async () => {
+    let fixed = false
+    let worktree = ""
+    const finding = NEGATIVE_NUMBER_FINDING
+    const h = await harness("review-accept-findings", "bun run checks/verify-mathmod.ts", {
+      develop: async ({ prompt }) => {
+        if (prompt.includes("Reviewer notes:")) {
+          expect(prompt).toContain(finding.title)
+          expect(prompt).toContain(finding.note)
+          expect(prompt).toContain(finding.fix)
+          await writeFile(
+            join(worktree, "checks/verify-mathmod.ts"),
+            `${VERIFY_MATHMOD}\nif (add(-2, 3) !== 1) throw new Error("negative add is wrong")\n`,
+          )
+          const proof = await sh(worktree, "bun run checks/verify-mathmod.ts")
+          expect(proof.code).toBe(0)
+          fixed = true
+          return `Added negative-number proof; Done when exit ${proof.code}.`
+        }
+        worktree = checkoutOf(prompt)
+        return devWork(prompt)
+      },
+      review: ({ task }) =>
+        task === "0101-add-math-functions" && !fixed
+          ? verdictReply("ACCEPT", [finding])
+          : verdictReply("ACCEPT"),
+      integration: ACCEPT,
+    })
+
+    const report = await h.run()
+    expect(report, h.logs.join("\n")).toStartWith("completed:")
+    expect(fixed).toBe(true)
+    expect(h.api.prompts.some((prompt) => prompt.includes("was not a valid verdict"))).toBe(false)
+    expect(
+      h.api.created.filter((entry) => entry.title === "Reviewer: 0101-add-math-functions"),
+    ).toHaveLength(2)
+    expect(await Bun.file(join(h.root, "checks/verify-mathmod.ts")).text()).toContain("add(-2, 3)")
+    expect((await sh(h.root, "bun run checks/verify-mathmod.ts")).code).toBe(0)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "review cap exhaustion: one reviewer edit pass requires fresh acceptance before landing",
   async () => {
     let fixed = false
@@ -938,6 +990,65 @@ test(
     const log = await sh(h.root, "git log --format='%s' --diff-filter=A -- docs/inv1-note.md")
     expect(log.output).toContain("chore: land plan 0001-add-math-module")
     expect(h.api.promptsOf("fake-parent")).toEqual([])
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "integration review: contradictory ACCEPT routes every finding to fixes before clean acceptance",
+  async () => {
+    let fixed = false
+    const findings = [
+      {
+        title: "docs do not mention INV-1",
+        severity: "minor",
+        file: "README.md:1",
+        note: "the integer contract is undocumented",
+        fix: "document the INV-1 proof",
+      },
+      NEGATIVE_NUMBER_FINDING,
+    ]
+    const h = await harness("integration-accept-findings", "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: () => (fixed ? verdictReply("ACCEPT") : verdictReply("ACCEPT", findings)),
+      integrationFix: async ({ prompt }) => {
+        for (const finding of findings) {
+          expect(prompt).toContain(`[minor] ${finding.title} (${finding.file})`)
+          expect(prompt).toContain(finding.note)
+          expect(prompt).toContain(finding.fix)
+        }
+        expect(prompt).not.toContain("integration reviewer produced no valid verdict")
+        const worktree = checkoutOf(prompt)
+        await writeFile(
+          join(worktree, "README.md"),
+          "# mathmod\n\nINV-1 is proven by checks/verify-mathmod.ts.\n",
+        )
+        await writeFile(
+          join(worktree, "checks/verify-mathmod.ts"),
+          `${VERIFY_MATHMOD}\nif (add(-2, 3) !== 1) throw new Error("negative add is wrong")\n`,
+        )
+        const proof = await sh(worktree, "bun run checks/verify-mathmod.ts")
+        expect(proof.code).toBe(0)
+        fixed = true
+        return `Both findings fixed; Done when exit ${proof.code}.`
+      },
+    })
+
+    const report = await h.run()
+    expect(report).toStartWith("completed:")
+    expect(report).toContain("integration review closed after 2 round(s)")
+    expect(fixed).toBe(true)
+    expect(h.api.prompts.some((prompt) => prompt.includes("was not a valid verdict"))).toBe(false)
+    expect(
+      h.api.created.filter((entry) =>
+        String(entry.title).startsWith("Architect: integration review"),
+      ),
+    ).toHaveLength(2)
+    expect(await Bun.file(join(h.root, "README.md")).text()).toContain("INV-1")
+    expect(await Bun.file(join(h.root, "checks/verify-mathmod.ts")).text()).toContain("add(-2, 3)")
+    expect((await sh(h.root, "bun run checks/verify-mathmod.ts")).code).toBe(0)
+    expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

@@ -222,6 +222,9 @@ and may not even be callable).
   reads directly from the reviewer child;
   malformed verdict JSON gets one free retry; review-cap exhaustion grants
   one reviewer edit pass, followed by gates and fresh independent acceptance.
+  Acceptance requires an empty findings list; every unresolved finding, even
+  minor, means rejection. If a reviewer labels findings `ACCEPT`, the host
+  treats the reply as `REJECT` and preserves those findings for the fix pass.
 - **Conflict replay**: a landing that conflicts with the plan branch is
   replayed into the task worktree and sent back to the implementer; the merge
   budget refills rather than immediately failing the task; conflict edits

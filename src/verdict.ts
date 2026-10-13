@@ -95,14 +95,16 @@ function coerce(raw: unknown): Verdict | null {
     if (parsed.some((finding) => finding === null)) return null
     findings = parsed as Finding[]
   }
-  if (verdict === "ACCEPT" && findings.length > 0) return null
-  return { verdict, findings }
+  // Findings are authoritative: a contradictory ACCEPT must never land or
+  // lose the defects that the next fix pass needs.
+  return { verdict: findings.length > 0 ? "REJECT" : verdict, findings }
 }
 
 /**
  * Parse a review verdict out of a session reply. The last JSON block that has
  * a verdict key is authoritative, so an earlier quoted example cannot override
  * a malformed final decision; unrelated JSON objects are skipped.
+ * Validated findings force REJECT even when the reviewer labels them ACCEPT.
  * Returns null for an invalid authoritative verdict or when no valid verdict is present.
  */
 export function parseVerdict(text: string): Verdict | null {

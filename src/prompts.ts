@@ -112,6 +112,23 @@ export function developBriefPacket(input: PacketInput): string {
 ${developBody(input)}`
 }
 
+/** The zero-findings acceptance rule and valid reply examples shared by every review turn. */
+function verdictContract(): string {
+  return `Use ACCEPT only when there are no unresolved findings, with exactly "findings": []. Every unresolved finding, including minor findings, requires REJECT. Do not attach advisory findings to ACCEPT or drop findings to obtain acceptance.
+
+Reply with ONLY one fenced json block, no other text. Each rejection finding names an actionable defect and may include severity (blocker, major, or minor), file, evidence, and a fix.
+
+For acceptance:
+\`\`\`json
+{"verdict": "ACCEPT", "findings": []}
+\`\`\`
+
+For rejection:
+\`\`\`json
+{"verdict": "REJECT", "findings": [{"title": "...", "severity": "major", "file": "path:line", "note": "evidence", "fix": "what would close it"}]}
+\`\`\``
+}
+
 /** The review material shared by both reviewer packet variants. */
 function reviewCore(input: {
   task: Task
@@ -134,10 +151,7 @@ ${input.diff}
 
 Verify: the change is what the packet asked, instruction conventions hold, no collateral edits, and the Done when passes when run verbatim. A failing Done when is a REJECT. No stylistic findings.
 
-Reply with ONLY a fenced json block, no other text:
-\`\`\`json
-{"verdict": "ACCEPT" | "REJECT", "findings": [{"title": "...", "severity": "blocker|major|minor", "file": "path:line", "note": "evidence", "fix": "what would close it"}]}
-\`\`\``
+${verdictContract()}`
 }
 
 /** The reviewer packet for a host-spawned read-only subagent on the configured reviewer model. */
@@ -154,7 +168,9 @@ ${reviewCore(input)}`
 
 /** Request one format correction when a review reply cannot be parsed as a verdict. */
 export function verdictRetryPacket(): string {
-  return `Your reply was not a valid verdict object. Reply with ONLY the fenced json block in the shape {"verdict": "ACCEPT" | "REJECT", "findings": [...]}. No prose before or after.`
+  return `Your reply was not a valid verdict object. Correct the JSON shape without discarding unresolved findings; if findings remain, the verdict must be REJECT.
+
+${verdictContract()}`
 }
 
 /** Send failed proof output back to the developer with a request to rerun the task's Done when. */
@@ -287,10 +303,7 @@ ${input.gatesOutput}
 
 Check: every invariant at every construction and consumer site, state scope and teardown, fail-closed absent cases, untrusted-input bounds, shared-parser compatibility, and that every Done when passes verbatim.
 
-Reply with ONLY a fenced json block:
-\`\`\`json
-{"verdict": "ACCEPT" | "REJECT", "findings": [{"title": "...", "severity": "blocker|major|minor", "file": "path:line", "note": "evidence", "fix": "what would close it"}]}
-\`\`\``
+${verdictContract()}`
 }
 
 /** The integration reviewer packet for a host-spawned subagent on the configured architect model. */
