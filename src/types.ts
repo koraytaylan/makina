@@ -56,6 +56,8 @@ export interface Plan {
 export interface Gate {
   name: string
   command: string
+  /** Execution deadline in milliseconds; absent uses the host default. */
+  timeoutMs?: number
 }
 
 /**
@@ -123,6 +125,10 @@ export interface TaskCheckpoint {
   transientRetries: number
   /** Gate attempts consumed. */
   gateAttempts: number
+  /** Last failed gate signature; repeated identical failures stop rather than spend another worker. */
+  gateFailureFingerprint?: string
+  /** Concise terminal cause relayed to the main chat instead of a generic failure message. */
+  failureReason?: string
   /** Review attempts consumed. */
   reviewAttempts: number
   mergeAttempts: number

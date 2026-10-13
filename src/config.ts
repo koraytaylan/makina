@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parse } from "smol-toml"
 import { modelReferencePattern } from "./patterns.ts"
+import { MAX_GATE_TIMEOUT_MS } from "./runShell.ts"
 import type { FactoryConfig } from "./types.ts"
 
 /** Invalid TOML or a known setting that violates the factory configuration contract. */
@@ -151,14 +152,27 @@ function parseGate(gate: unknown, index: number): FactoryConfig["gates"][number]
   if (typeof gate !== "object" || gate === null) {
     throw new ConfigError(`factory.toml: gates[${index}] must be a table`)
   }
-  const { name, command } = gate as Record<string, unknown>
+  const { name, command, timeout_ms: timeoutMs } = gate as Record<string, unknown>
   if (typeof name !== "string" || name.trim() === "") {
     throw new ConfigError(`factory.toml: gates[${index}] needs a non-empty name`)
   }
   if (typeof command !== "string" || command.trim() === "") {
     throw new ConfigError(`factory.toml: gates[${index}] needs a non-empty command`)
   }
-  return { name, command }
+  if (
+    timeoutMs !== undefined &&
+    (typeof timeoutMs !== "number" ||
+      !Number.isSafeInteger(timeoutMs) ||
+      timeoutMs < 1 ||
+      timeoutMs > MAX_GATE_TIMEOUT_MS)
+  ) {
+    throw new ConfigError(
+      `factory.toml: gates[${index}].timeout_ms must be an integer from 1 to ${MAX_GATE_TIMEOUT_MS}`,
+    )
+  }
+  return timeoutMs === undefined
+    ? { name, command }
+    : { name, command, timeoutMs: Number(timeoutMs) }
 }
 
 function applyGates(value: unknown, config: FactoryConfig): void {

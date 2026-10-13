@@ -82,11 +82,12 @@ describe("review verdict contract", () => {
   })
 
   test.each([packets.task, packets.integration])(
-    "reviews allow hours-long proofs and require checkout-specific test evidence",
+    "reviews bound hours-long proofs and require checkout-specific test evidence",
     (packet) => {
-      expect(packet).toContain("Reviews have no elapsed-time cutoff")
-      expect(packet).toContain("interop or soak proofs may run for hours")
-      expect(packet).toContain("explicitly override any shared target directory")
+      expect(packet).toContain("bounded, observable foreground command")
+      expect(packet).toContain("including hours for approved soak tests")
+      expect(packet).toContain("preserve these variables in every command and subprocess")
+      expect(packet).toContain("never use sleep-based polling")
       expect(packet).toContain("rather than accepting a zero-test success")
     },
   )
@@ -97,6 +98,8 @@ test("developers report actionable failures and architects take over without red
   expect(developer).toContain("reason, and failed")
   expect(developer).toContain("a nonempty list of approaches and commands tried")
   expect(developer).toContain("If blocked or unsuccessful, use FAILED")
+  expect(developer).toContain("never end your turn with a promise to report later")
+  expect(developer).toContain("run the task's required proof and instruction-mandated checks once")
   const architect = architectTakeoverPacket(input)
   expect(architect).toContain("Address this task yourself")
   expect(architect).toContain("do not merely advise, return it to a developer, or spawn agents")

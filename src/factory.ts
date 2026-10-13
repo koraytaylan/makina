@@ -12,6 +12,7 @@ import {
 } from "./checkpoint.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {
   branchExists,
   commitAll,
@@ -43,7 +44,6 @@ import {
   verdictRetryPacket,
 } from "./prompts.ts"
 import { repairRunPlanRecord } from "./repair.ts"
-import { runShell } from "./runShell.ts"
 import {
   finishRoleSession,
   parseModelRef,
@@ -82,7 +82,6 @@ import type {
 } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
 
-const MAX_GATE_OUTPUT_LINES = 40
 const MERGE_CAP = 3
 const MERGE_REFILLS = 3
 const MERGE_TOTAL_CAP = MERGE_CAP * MERGE_REFILLS
@@ -474,7 +473,11 @@ async function taskPoolResult(
   const blocked = runnable
     .filter((task) => statuses.get(task.id) !== "done" && !failed.includes(task.id))
     .map((task) => task.id)
-  return `failed: task(s) ${failed.join(", ")} did not complete${blocked.length > 0 ? `; task(s) ${blocked.join(", ")} were blocked by them` : ""} — the plan branch ${planBranch} keeps every landed task; rerun /makina-implement to retry the failed ones`
+  const reasons = failed.flatMap((id) => {
+    const reason = checkpoint.tasks[id]?.failureReason
+    return reason ? [`${id}: ${reason}`] : []
+  })
+  return `failed: task(s) ${failed.join(", ")} did not complete${blocked.length > 0 ? `; task(s) ${blocked.join(", ")} were blocked by them` : ""} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerun /makina-implement to retry the failed ones${reasons.length > 0 ? `\n${reasons.join("\n")}` : ""}`
 }
 
 /** Require integration acceptance and plan-record integrity before recording and landing completion. */
@@ -860,6 +863,8 @@ async function claimTask(context: TaskRunContext): Promise<void> {
     return
   }
   tstate.gateAttempts = 0
+  tstate.gateFailureFingerprint = undefined
+  tstate.failureReason = undefined
   tstate.reviewAttempts = 0
   tstate.mergeAttempts = 0
   tstate.transientRetries = 0
@@ -947,6 +952,7 @@ async function failTask(context: TaskRunContext, detail: string): Promise<TaskOu
   await writeTaskStatus(worktree, plan, task, { status: "failed" }).catch(noop)
   await commitAll(worktree, `chore: mark task ${task.id} failed`).catch(noop)
   tstate.stage = "failed"
+  tstate.failureReason = detail.split("\n")[0]
   await saveCheckpoint(root, checkpoint)
   log(`task ${task.id}: failed — ${detail.split("\n")[0]}`)
   await roleMilestone(deps.api, deps.invokingSessionID, `Task ${task.id} failed: ${detail}`, {
@@ -1155,10 +1161,16 @@ async function advanceTaskGates(state: TaskDriveState): Promise<TaskProgress> {
   const results = await runTaskGates(state.context)
   const evidence = results.map((result) => result.output).join("\n")
   if (results.every((result) => result.passed)) {
+    state.context.tstate.gateFailureFingerprint = undefined
     state.stage = "review"
     return taskProgress(state, evidence)
   }
   state.context.tstate.gateAttempts += 1
+  const blocker = gateBlocker(results, state.context.tstate.gateFailureFingerprint)
+  state.context.tstate.gateFailureFingerprint = results.find(
+    (result) => !result.passed,
+  )?.fingerprint
+  if (blocker) return terminalTaskProgress(await failTask(state.context, blocker))
   return retryTaskImplementation(state, "gate", evidence)
 }
 
@@ -1177,24 +1189,14 @@ async function advanceTaskReview(
 }
 
 /** Persist the gate stage and run commands in configured order within the shared task checkout. */
-async function runTaskGates(
-  context: TaskRunContext,
-): Promise<Array<{ passed: boolean; output: string }>> {
+async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   const { config } = context.deps
   const { tstate, checkpoint, worktree } = context
   tstate.stage = "gate"
   // biome-ignore lint/performance/noAwaitInLoops: Persist each gate attempt before executing commands.
   await saveCheckpoint(context.deps.root, checkpoint)
   await taskStage(context.deps, "gate")
-  const results: Array<{ passed: boolean; output: string }> = []
-  for (const gate of config.gates) {
-    // biome-ignore lint/performance/noAwaitInLoops: Gate commands share a worktree and run in configured order.
-    const result = await runShell(worktree, gate.command, context.deps.taskSignal)
-    results.push({
-      passed: result.code === 0,
-      output: `gate '${gate.name}' (${gate.command}) -> exit ${result.code}${result.code === 0 ? "" : `\n${result.output.split("\n").slice(-MAX_GATE_OUTPUT_LINES).join("\n")}`}`,
-    })
-  }
+  const results = await runGates(config.gates, worktree, context.deps.log, context.deps.taskSignal)
   await roleMilestone(
     context.deps.api,
     context.deps.invokingSessionID,
@@ -1720,6 +1722,7 @@ async function integrationReview(
   integrationWorktree: string,
 ): Promise<{ ok: boolean; detail: string }> {
   const { config } = deps
+  const failures: { previous?: string } = {}
   for (let round = 1; round <= config.integrationReviewIterations; round += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: Each review/fix round changes the tree judged by the next.
     const result = await integrationReviewRound({
@@ -1727,6 +1730,7 @@ async function integrationReview(
       checkpoint,
       integrationWorktree,
       round,
+      failures,
     })
     if (await runStopRequested(deps)) {
       return { ok: false, detail: "stop requested at an integration round boundary" }
@@ -1746,15 +1750,19 @@ async function integrationReviewRound(options: {
   checkpoint: Checkpoint
   integrationWorktree: string
   round: number
+  failures: { previous?: string }
 }): Promise<{ ok: boolean; detail: string } | undefined> {
-  const { deps, checkpoint, integrationWorktree, round } = options
+  const { deps, checkpoint, integrationWorktree, round, failures } = options
   if (await runStopRequested(deps)) {
     return { ok: false, detail: "stop requested before integration round" }
   }
   await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
-  const gateResults = await runIntegrationGates(deps.config.gates, integrationWorktree)
+  const gateResults = await runGates(deps.config.gates, integrationWorktree, deps.log)
   if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) return undefined
   if (gateResults.some((result) => !result.passed)) {
+    const blocker = gateBlocker(gateResults, failures.previous)
+    failures.previous = gateResults.find((result) => !result.passed)?.fingerprint
+    if (blocker) return { ok: false, detail: blocker }
     deps.log(`integration round ${round}: gates failed on the plan branch, running a fix pass`)
     await integrationFix(deps, {
       integrationWorktree,
@@ -1769,6 +1777,7 @@ async function integrationReviewRound(options: {
     })
     return undefined
   }
+  failures.previous = undefined
   const gatesOutput = gateResults.map((result) => result.output).join("\n")
   const packet = await integrationReviewPacket({
     deps,
@@ -1799,22 +1808,6 @@ async function integrationReviewRound(options: {
   )
   await integrationFix(deps, { integrationWorktree, findings, round })
   return undefined
-}
-
-async function runIntegrationGates(
-  gates: FactoryConfig["gates"],
-  worktree: string,
-): Promise<Array<{ passed: boolean; output: string }>> {
-  const results: Array<{ passed: boolean; output: string }> = []
-  for (const gate of gates) {
-    // biome-ignore lint/performance/noAwaitInLoops: Integration gates can depend on earlier gate effects.
-    const result = await runShell(worktree, gate.command)
-    results.push({
-      passed: result.code === 0,
-      output: `gate '${gate.name}' -> exit ${result.code}${result.code === 0 ? "" : `\n${result.output.split("\n").slice(-MAX_GATE_OUTPUT_LINES).join("\n")}`}`,
-    })
-  }
-  return results
 }
 
 async function integrationReviewPacket(options: {

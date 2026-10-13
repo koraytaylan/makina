@@ -32,6 +32,7 @@ function fixture(model: (text: string, sessionId: string) => Promise<string> | s
     },
     get: () => Promise.resolve({ location: { directory: "/owned/worktree" } }),
     move: () => Promise.resolve(),
+    environment: () => Promise.resolve(),
     remove: () => Promise.reject(new Error("must retain transcripts")),
     prompt: async (input) => {
       prompts.push(input)

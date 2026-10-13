@@ -24,6 +24,7 @@ const EXPECTED_DEFAULT_PLAN_CRITIC_ITERATIONS = 3
 const EXPECTED_DEFAULT_INTEGRATION_ITERATIONS = 3
 const EXPECTED_PARSED_CONCURRENCY = 4
 const EXPECTED_ALTERNATE_CONCURRENCY = 3
+const EXPECTED_GATE_TIMEOUT_MS = 3_600_000
 
 test("absent file is the documented defaults", () => {
   const config = parseFactoryConfig("")
@@ -110,6 +111,16 @@ test("fails closed on bad gates", () => {
   expect(() => parseFactoryConfig("[[gates]]")).toThrow(regexPattern10)
   expect(() => parseFactoryConfig('[[gates]]\nname = "a"')).toThrow(regexPattern9)
   expect(() => parseFactoryConfig('[[gates]]\nname = ""\ncommand = "true"')).toThrow(regexPattern10)
+})
+
+test("gate deadlines use explicit positive millisecond values", () => {
+  const configured = '[[gates]]\nname = "proof"\ncommand = "true"\ntimeout_ms = '
+  expect(parseFactoryConfig(`${configured}3600000`).gates[0]?.timeoutMs).toBe(
+    EXPECTED_GATE_TIMEOUT_MS,
+  )
+  for (const invalid of ["0", "-1", "1.5", '"100"', "2147483648"]) {
+    expect(() => parseFactoryConfig(`${configured}${invalid}`)).toThrow("timeout_ms")
+  }
 })
 
 test("fails closed on invalid TOML", () => {

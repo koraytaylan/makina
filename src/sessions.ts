@@ -1,4 +1,6 @@
 /** Session helpers for orchestrator-owned commands and isolated factory roles. */
+
+import { executionEnvironment } from "./execution.ts"
 import { modelReferencePattern } from "./patterns.ts"
 
 /** Host session capabilities used by commands and factory roles; no transport is assumed. */
@@ -21,6 +23,11 @@ export interface SessionApi {
   /** Linked children inherit the parent location; move them before admitting work. */
   move?: (
     input: { sessionID: string; directory: string; delivery?: "steer" | "queue" },
+    options?: { signal?: AbortSignal },
+  ) => Promise<unknown>
+  /** Set shell-tool variables before admitting a worker's first prompt. */
+  environment?: (
+    input: { sessionID: string; variables: Record<string, string> },
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
   /** Delete a role session after its work has finished. */
@@ -117,6 +124,7 @@ const HOST_REQUEST_TIMEOUT_MS = 30_000
 const HOST_REQUEST_TIMEOUT_MESSAGE = "host request timed out"
 const MAX_ACTIVITY_WARNINGS = 5
 const activityWarnings = new WeakMap<SessionApi, Map<string, Set<string>>>()
+const roleEnvironments = new WeakMap<SessionApi, Map<string, () => Promise<void>>>()
 
 /** Consume bounded, deduplicated delivery diagnostics without changing execution outcomes. */
 export function takeActivityWarnings(api: SessionApi, parentId: string): string[] {
@@ -341,6 +349,8 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
   }
   if (!api.move) throw new Error("refused: host cannot move role children into their worktrees")
   if (!api.interrupt) throw new Error("refused: host cannot cancel role child execution")
+  if (!api.environment)
+    throw new Error("refused: host cannot isolate role child build environments")
   const session = await boundedTurn(
     (signal) =>
       api.create(
@@ -358,6 +368,7 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
   )
   try {
     await moveSessionToDirectory(api, session.id, options.directory)
+    await isolateRoleEnvironment(api, session.id, options.directory)
     await roleMilestone(
       api,
       options.parentID,
@@ -369,13 +380,40 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
       },
     )
   } catch (error) {
-    await boundedTurn(
-      (signal) => api.remove({ sessionID: session.id }, { signal }),
-      HOST_REQUEST_TIMEOUT_MS,
-    )
+    try {
+      await boundedTurn(
+        (signal) => api.remove({ sessionID: session.id }, { signal }),
+        HOST_REQUEST_TIMEOUT_MS,
+      )
+    } finally {
+      await disposeRoleEnvironment(api, session.id)
+    }
     throw error
   }
   return session.id
+}
+
+async function isolateRoleEnvironment(
+  api: SessionApi,
+  sessionId: string,
+  directory: string,
+): Promise<void> {
+  const environment = await executionEnvironment(directory)
+  const environments = roleEnvironments.get(api) ?? new Map<string, () => Promise<void>>()
+  roleEnvironments.set(api, environments)
+  environments.set(sessionId, environment.dispose)
+  await boundedTurn(
+    (signal) =>
+      api.environment?.({ sessionID: sessionId, variables: environment.variables }, { signal }) ??
+      Promise.reject(new Error("refused: host cannot isolate role child build environments")),
+    HOST_REQUEST_TIMEOUT_MS,
+  )
+}
+
+async function disposeRoleEnvironment(api: SessionApi, sessionId: string): Promise<void> {
+  const environments = roleEnvironments.get(api)
+  await environments?.get(sessionId)?.()
+  environments?.delete(sessionId)
 }
 
 /** Move and verify a child before admitting work, including before its task checkout is removed. */
@@ -405,6 +443,7 @@ export async function finishRoleSession(
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
 ): Promise<void> {
   await interruptRole(api, sessionId, timeoutMs)
+  await disposeRoleEnvironment(api, sessionId)
   await roleMilestone(
     api,
     parentId,

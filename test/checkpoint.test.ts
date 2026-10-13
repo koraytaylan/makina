@@ -111,6 +111,8 @@ test("failure history and architect ownership persist, while older task checkpoi
   task.stage = "architect"
   task.architectTakenOver = true
   task.developerFailureCount = 1
+  task.gateFailureFingerprint = "stable-failure"
+  task.failureReason = "Repeated identical gate failure"
   task.developerFailures = [
     {
       stage: "gate",
@@ -137,6 +139,8 @@ test.each([
   { developerFailures: [{ stage: "land", instructions: "", report: "", evidence: "" }] },
   { implementation: { role: "reviewer", instructions: "", report: "" } },
   { implementation: [] },
+  { gateFailureFingerprint: 1 },
+  { failureReason: [] },
 ])("malformed failure-aware checkpoint state is refused: %j", async (invalid) => {
   await fixture()
   const checkpoint: Checkpoint = {

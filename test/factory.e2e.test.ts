@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { execFile } from "node:child_process"
-import { mkdir, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { loadCheckpoint, requestStop, saveCheckpoint } from "../src/checkpoint.ts"
@@ -285,6 +285,10 @@ class FakeApi implements SessionApi {
     session.directory = input.directory
     this.moves.push(input)
     return Promise.resolve(undefined)
+  }
+
+  environment(): Promise<void> {
+    return Promise.resolve()
   }
 
   update(input: { sessionID: string; title: string }): Promise<unknown> {
@@ -1103,6 +1107,79 @@ test(
     h.config.agentRetryBackoffMs = 1
     expect(await h.run()).toStartWith("completed:")
     expect(h.api.created.some((entry) => String(entry.title).endsWith("— takeover"))).toBe(false)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "identical gate failure stops after one corrective pass without waiving the gate",
+  async () => {
+    const h = await harness("repeated-baseline", "echo baseline-defect; exit 1", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const report = await h.run()
+    expect(report).toContain("Repeated identical gate failure")
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    const task = checkpoint?.tasks["add-math-functions"]
+    expect(task?.stage).toBe("failed")
+    expect(task?.gateAttempts).toBe(2)
+    expect(task?.gateFailureFingerprint).toBeDefined()
+    expect(
+      h.api.created.filter((entry) => entry.title === "Developer: 0101-add-math-functions"),
+    ).toHaveLength(2)
+    expect(h.api.created.some((entry) => String(entry.title).endsWith("— takeover"))).toBe(false)
+    expect(task?.landingOid).toBeUndefined()
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a gate deadline reports a blocker without spawning another developer",
+  async () => {
+    const h = await harness("gate-deadline", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const deadlineMs = 50
+    h.config.gates = [{ name: "hung", command: "sleep 60", timeoutMs: deadlineMs }]
+    expect(await h.run()).toContain("Gate execution deadline reached")
+    expect(
+      h.api.created.filter((entry) => entry.title === "Developer: 0101-add-math-functions"),
+    ).toHaveLength(1)
+    expect(
+      (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"],
+    ).toMatchObject({ stage: "failed", gateAttempts: 1 })
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "integration stops an identical gate failure after one fix pass without landing the plan",
+  async () => {
+    let fixes = 0
+    const h = await harness("integration-baseline", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+      integrationFix: () => {
+        fixes += 1
+        return "No in-scope correction for the baseline defect."
+      },
+    })
+    h.config.gates = [
+      {
+        name: "integration-defect",
+        command: 'if [ "$(basename "$PWD")" = plan ]; then echo integration-defect; exit 1; fi',
+      },
+    ]
+    expect(await h.run()).toContain("Repeated identical gate failure")
+    expect(fixes).toBe(1)
+    expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("failed")
+    const basePlan = await readFile(join(h.root, PLAN_RECORD_PATH, "PLAN.md"), "utf8")
+    expect(basePlan).not.toContain("status: completed")
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

@@ -108,6 +108,10 @@ class CommandSessions implements SessionApi {
     return Promise.resolve(undefined)
   }
 
+  environment(): Promise<void> {
+    return Promise.resolve()
+  }
+
   remove(): Promise<void> {
     return Promise.reject(new Error("completed evidence must be retained"))
   }

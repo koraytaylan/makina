@@ -1,4 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test"
+import { access } from "node:fs/promises"
+import { buildDirectory } from "../src/execution.ts"
 import { noop } from "../src/noop.ts"
 import {
   extractReplyAfter,
@@ -637,6 +639,7 @@ test("spawns a child session with the parsed model ref", async () => {
   let created: Record<string, unknown> | undefined
   let directory = "/parent"
   const operations: string[] = []
+  let variables: Record<string, string> = {}
   const api = {
     create: (input?: Record<string, unknown>) =>
       Promise.resolve().then(() => {
@@ -658,6 +661,11 @@ test("spawns a child session with the parsed model ref", async () => {
       return Promise.resolve({ location: { directory } })
     },
     interrupt: () => Promise.resolve(undefined),
+    environment: (input: { variables: Record<string, string> }) => {
+      operations.push("environment")
+      variables = input.variables
+      return Promise.resolve()
+    },
   } as unknown as SessionApi
   const id = await spawnSession(api, {
     parentID: "s1",
@@ -668,7 +676,9 @@ test("spawns a child session with the parsed model ref", async () => {
     model: "test/m#high",
   })
   expect(id).toBe("child-1")
-  expect(operations).toEqual(["create", "move", "wait", "get"])
+  expect(operations).toEqual(["create", "move", "wait", "get", "environment"])
+  expect(variables.CARGO_TARGET_DIR).toBe(`${buildDirectory("/wt")}/target`)
+  await access(variables.TMPDIR)
   expect(directory).toBe("/wt")
   expect(created).toMatchObject({
     parentID: "s1",
@@ -678,6 +688,8 @@ test("spawns a child session with the parsed model ref", async () => {
     permissions: [],
     model: { providerID: "test", id: "m", variant: "high" },
   })
+  await finishRoleSession(api, "s1", id)
+  await expect(access(variables.TMPDIR)).rejects.toThrow()
 })
 
 test("refuses a child whose host did not apply its worktree move", async () => {
@@ -688,6 +700,7 @@ test("refuses a child whose host did not apply its worktree move", async () => {
     wait: () => Promise.resolve(undefined),
     get: () => Promise.resolve({ location: { directory: "/parent" } }),
     interrupt: () => Promise.resolve(undefined),
+    environment: () => Promise.resolve(),
     remove: ({ sessionID }: { sessionID: string }) => {
       removed.push(sessionID)
       return Promise.resolve(undefined)
@@ -718,4 +731,60 @@ test("refuses to spawn a model-less child session", async () => {
       model: "",
     }),
   ).rejects.toThrow(regexPattern1)
+})
+
+test("refuses a host without environment support before creating a worker", async () => {
+  let created = false
+  const api = {
+    create: () => {
+      created = true
+      return Promise.resolve({ id: "child" })
+    },
+    move: () => Promise.resolve(),
+    interrupt: () => Promise.resolve(),
+  } as unknown as SessionApi
+  await expect(
+    spawnSession(api, {
+      parentID: "parent",
+      title: "developer",
+      directory: "/wt",
+      agent: "build",
+      permissions: [],
+      model: "test/model",
+    }),
+  ).rejects.toThrow("cannot isolate")
+  expect(created).toBe(false)
+})
+
+test("environment admission failure removes the child and its private scratch", async () => {
+  let scratch = ""
+  let removed = false
+  const api = {
+    create: () => Promise.resolve({ id: "child" }),
+    move: () => Promise.resolve(),
+    wait: () => Promise.resolve(),
+    get: () => Promise.resolve({ location: { directory: "/wt" } }),
+    interrupt: () => Promise.resolve(),
+    environment: (input: { variables: Record<string, string> }) => {
+      scratch = input.variables.TMPDIR
+      return Promise.reject(new Error("environment unavailable"))
+    },
+    remove: () => {
+      removed = true
+      return Promise.resolve()
+    },
+  } as unknown as SessionApi
+  await expect(
+    spawnSession(api, {
+      parentID: "parent",
+      title: "developer",
+      directory: "/wt",
+      agent: "build",
+      permissions: [],
+      model: "test/model",
+    }),
+  ).rejects.toThrow("environment unavailable")
+  expect(removed).toBe(true)
+  expect(scratch).not.toBe("")
+  await expect(access(scratch)).rejects.toThrow()
 })

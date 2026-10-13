@@ -132,6 +132,7 @@ ${input.task.body.trim()}
 # Rules
 - The \`touches\` list is a hint, not a limit; stay within the task's intent.
 - Make the Done when pass. Run it yourself from the worktree before reporting.
+${workerExecutionRules()}
 - Do NOT run any git command that writes (add, commit, stash, branch, checkout, merge, rebase, reset, worktree) — the host owns the task branch and does the committing.
 - Reply with: files changed, what you did, and the Done when command with its actual output.`
 }
@@ -196,8 +197,16 @@ For rejection:
 }
 
 /** Verification may be expensive, but must prove the named tests ran against this checkout. */
+function workerExecutionRules(): string {
+  return `- The host sets CARGO_TARGET_DIR to a worktree-specific cache and TMPDIR to private scratch space; preserve these variables in every command and subprocess, never unset them, switch to a shared target directory, or hardlink sibling build artifacts.
+- Run the required proof with a bounded, observable foreground command; choose an explicit timeout appropriate for the proof, including hours for approved soak tests, and report a real timeout as a blocker rather than silently extending and repeating the full suite.
+- If a command must run in the background, wait for its completion notification before returning your final report; never use sleep-based polling (such as sleep 900), and never end your turn with a promise to report later.
+- Finish the related edits before verification; run the task's required proof and instruction-mandated checks once, not a full workspace suite after every small edit or an extra suite already owned by the host unless the packet requires it.
+- Verify the expected named tests actually ran rather than accepting a zero-test success.`
+}
+
 function reviewExecutionRules(): string {
-  return "Reviews have no elapsed-time cutoff: expensive interop or soak proofs may run for hours; choose command-tool settings that let the required proof finish rather than imposing an arbitrary deadline, and do not reject merely because it is still running. Use worktree-specific build artifacts (for Cargo, explicitly override any shared target directory), and verify the expected named tests actually ran rather than accepting a zero-test success."
+  return workerExecutionRules()
 }
 
 /** The review material shared by both reviewer packet variants. */

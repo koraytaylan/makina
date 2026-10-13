@@ -135,6 +135,9 @@ function validTaskCheckpoint(value: unknown): boolean {
     typeof record.worktree === "string" &&
     typeof record.branch === "string" &&
     validDeveloperState(record) &&
+    (record.gateFailureFingerprint === undefined ||
+      typeof record.gateFailureFingerprint === "string") &&
+    (record.failureReason === undefined || typeof record.failureReason === "string") &&
     counters.every(
       (key) =>
         typeof record[key] === "number" && Number.isSafeInteger(record[key]) && record[key] >= 0,

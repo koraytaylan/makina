@@ -64,6 +64,20 @@ An unsuccessful architect takeover fails the task with the full failure history,
 instead of starting another developer loop; explicitly rerunning a failed task
 renews its budget while preserving the previous diagnostics.
 
+Verification uses a stable, worktree-specific Cargo target cache under
+`~/.cache/makina/build/`, shared only by that checkout's sequential roles and host
+gates, never by sibling worktrees; every role and gate gets private `TMPDIR`
+scratch space removed after execution, while build artifacts remain warm for
+retries and reviews, and hosts without session-environment support fail closed.
+Workers preserve those variables, wait for command completion instead of polling
+with sleeps, and run required checks after their related edits rather than after
+each small edit; background commands must finish before a final report.
+Host gates stop at the first failure, log start/exit timing, and default to a
+one-hour execution deadline (override `timeout_ms` on a gate for longer proofs).
+A timeout is an explicit blocker, not an automatic rerun with a larger budget;
+an identical gate failure after one corrective pass also stops the task or
+integration round without waiving the required proof.
+
 Progress milestones remain visible, but use `steer` delivery with `resume: false`
 to join the existing main-chat turn rather than queue separate model turns;
 completion produces one final report, not an acknowledgement for each milestone.
@@ -201,6 +215,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.plan_critic_iterations` | `3` | accepted (authoring concern) |
 | `caps.integration_review_iterations` | `3` | fix-pass rounds over the plan branch |
 | `[[gates]]` | one `true`/`true` | run in the worktree after develop |
+| `gates.timeout_ms` | `3600000` | positive execution deadline in milliseconds per gate; increase explicitly for longer required proofs |
 | `models.spawn` | — | legacy compatibility key; implementation roles always delegate |
 | `models.developer` | main chat's model | subagent model for develop, gate feedback, and conflict resolution |
 | `models.reviewer` | main chat's model | subagent model for independent review rounds |
