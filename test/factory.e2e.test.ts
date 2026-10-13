@@ -147,8 +147,8 @@ const PLAN_ARCHITECTURE =
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** All three roles configured: every work turn delegates to a role subagent. */
-const MODELS_ALL = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\ndeveloper = "test/dev-model"\nreviewer = "test/rev-model"\narchitect = "test/arch-model"\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n`
+/** All roles configured: every work turn delegates to its configured subagent model. */
+const MODELS_ALL = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\norchestrator = "test/orchestrator-model"\ndeveloper = "test/dev-model"\nreviewer = "test/rev-model"\narchitect = "test/arch-model"\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n`
 
 /** One role override: other workers and task coordinators inherit the selected main-chat model. */
 const MODELS_REVIEWER_ONLY = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\nreviewer = "test/rev-model"\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n`
@@ -1447,6 +1447,10 @@ test(
       h.api.created
         .filter((entry) => String(entry.title).includes(title))
         .map((entry) => entry.model)
+    expect(modelsFor("Task orchestrator:")).toEqual([
+      { providerID: "test", id: "orchestrator-model" },
+      { providerID: "test", id: "orchestrator-model" },
+    ])
     expect(modelsFor("Developer:")).toEqual([
       { providerID: "test", id: "dev-model" },
       { providerID: "test", id: "dev-model" },
@@ -1561,7 +1565,7 @@ test("an unset role without a selected parent model refuses before Git writes or
   expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")
 })
 
-test("task orchestrators use the main model even when every role has an override", async () => {
+test("task orchestrators use their configured model alongside other role overrides", async () => {
   const h = await harness(
     "task-architect",
     "true",
@@ -1585,7 +1589,9 @@ test("task orchestrators use the main model even when every role has an override
   expect(orchestrators).toHaveLength(2)
   expect(
     orchestrators.every(
-      (entry) => JSON.stringify(entry.model) === JSON.stringify(h.api.parentModel),
+      (entry) =>
+        JSON.stringify(entry.model) ===
+        JSON.stringify({ providerID: "test", id: "orchestrator-model" }),
     ),
   ).toBe(true)
   const consultants = h.api.created.filter((entry) =>

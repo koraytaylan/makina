@@ -29,7 +29,7 @@ const CAP_KEYS = [
 ] as const
 
 /** Roles that may carry a configured subagent model in `[models]`. */
-const MODEL_KEYS = ["developer", "reviewer", "architect"] as const
+const MODEL_KEYS = ["orchestrator", "developer", "reviewer", "architect"] as const
 
 /**
  * Parse `.makina/factory.toml` text into a validated config. Unknown keys —

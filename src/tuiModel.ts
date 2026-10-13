@@ -12,6 +12,7 @@ const INHERIT_MODEL = "inherit"
 const ROLE_LABELS: Record<ModelRole, string> = {
   architect: "Architect",
   developer: "Developer",
+  orchestrator: "Orchestrator",
   reviewer: "Reviewer",
 }
 

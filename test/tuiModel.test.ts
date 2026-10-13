@@ -33,6 +33,7 @@ base_branch = "main"
 architect = "openai/team/large#low"
 developer = "openai/team/large#low"
 reviewer = "openai/team/large#low"
+orchestrator = "openai/team/large#low"
 spawn = true
 [caps] # Keep this
 gate_iterations = 4

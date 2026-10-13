@@ -68,6 +68,8 @@ export interface Gate {
 export interface FactoryModels {
   /** Legacy compatibility setting; role delegation is always enabled. */
   spawn?: boolean
+  /** Task orchestrator subagents; defaults to the invoking session's model. */
+  orchestrator?: string
   /** Developer subagents: develop turns, gate feedback, conflict resolution. */
   developer?: string
   /** Independent, read-only reviewer subagents. */

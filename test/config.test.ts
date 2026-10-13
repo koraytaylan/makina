@@ -131,11 +131,13 @@ test("[models] configures the per-role subagent models when opted in with spawn 
   const config = parseFactoryConfig(`
 [models]
 spawn = true
+orchestrator = "ollama-cloud/glm-5.3-flash#max"
 developer = "ollama-cloud/deepseek-v4.1-flash#high"
 reviewer = "ollama-cloud/deepseek-v4.1-flash#high"
 architect = "ollama-cloud/glm-5.3-flash#max"
 `)
   expect(config.models.spawn).toBe(true)
+  expect(config.models.orchestrator).toBe("ollama-cloud/glm-5.3-flash#max")
   expect(config.models.developer).toBe("ollama-cloud/deepseek-v4.1-flash#high")
   expect(config.models.reviewer).toBe("ollama-cloud/deepseek-v4.1-flash#high")
   expect(config.models.architect).toBe("ollama-cloud/glm-5.3-flash#max")

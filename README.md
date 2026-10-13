@@ -23,6 +23,7 @@ model, never its work turns).
 | `/makina-plan-review <N or name>` | **TUI only**: opens the plan review page — a full-page route showing a staged draft with its files in a left sidebar (plan documents first, then task packets) and the selected file's content in a scrollable main area. `↑↓` select a file / scroll content, `tab` switch pane, `r` reload the draft (it may still be growing while the author works), `esc` go back. Read-only: approval stays `/makina-plan-approve`. |
 | `/makina-implement <plan-dir or N>` | Records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main coordinator acknowledges it and invokes the host-managed `makina_implement` tool, which spawns a role-and-task-ID-titled orchestrator for each ready task, up to `concurrency`; titles show develop → gate → review → land → done (or failed), without plan slugs. Each task orchestrator delegates to nested developer/reviewer agents and can request read-only architect guidance; task results report upwards as they finish. The tool returns the verified final report directly to the conversation. Every review is independent; the host retains gates, retry caps, serialized landings, and integration review. Native tool interruption requests a safe stop after in-flight tasks finish; the dashboard also supports stopping and resuming. |
 | `/makina-config` | **TUI only**: a short guided editor — base branch prompt, land strategy select, concurrency prompt — applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
+| `/makina-orchestrator-model` | **TUI only**: the same searchable model/variant selector, saving only `models.orchestrator`; this selects the model for task orchestrator subagents, and **Use main chat model** removes the override. |
 | `/makina-architect-model` | **TUI only**: a searchable, provider-grouped model selector, followed by a variant selector when applicable; saves only `models.architect` in `.makina/factory.toml`, without changing the main chat's model or making model calls. Choose **Use main chat model** to remove the override; Escape at either selector cancels without writing. Uses OpenCode's documented `ui.dialog.select()` and model catalog APIs, not its private `/models` picker. |
 | `/makina-developer-model` | **TUI only**: the same model/variant selector, saving only `models.developer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
 | `/makina-reviewer-model` | **TUI only**: the same model/variant selector, saving only `models.reviewer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
@@ -191,7 +192,7 @@ by an older schema — are ignored so existing files survive
 schema changes; zero caps, empty gate arrays, and empty gate names/commands
 fail closed, exactly as in Makina.
 
-Use `/makina-architect-model`, `/makina-developer-model`, or `/makina-reviewer-model`
+Use `/makina-orchestrator-model`, `/makina-architect-model`, `/makina-developer-model`, or `/makina-reviewer-model`
 in the TUI to set that role's override interactively;
 each picker edits only its key in a conventional `[models]` table and preserves other settings,
 while inline/dotted table representations are refused rather than rewritten.
@@ -217,6 +218,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `[[gates]]` | one `true`/`true` | run in the worktree after develop |
 | `gates.timeout_ms` | `3600000` | positive execution deadline in milliseconds per gate; increase explicitly for longer required proofs |
 | `models.spawn` | — | legacy compatibility key; implementation roles always delegate |
+| `models.orchestrator` | main chat's model | task orchestrator subagent model |
 | `models.developer` | main chat's model | subagent model for develop, gate feedback, and conflict resolution |
 | `models.reviewer` | main chat's model | subagent model for independent review rounds |
 | `models.architect` | main chat's model | subagent model for task consultations and takeover, integration review, and fix passes |
@@ -224,8 +226,8 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 Per-role models: `[models]` optionally names a
 `provider/model[#variant]` id per role (model IDs may include `/`) —
 task orchestrators request role children on those models, while final integration
-roles remain children of the main chat; task orchestrators always use the main
-chat's selected model, independently of role overrides.
+roles remain children of the main chat; task orchestrators use `models.orchestrator`
+when set, otherwise the main chat's selected model.
 A role left unset still delegates, explicitly pinned to the main chat's selected
 model (including its variant); a missing selection refuses before any work.
 Subagents are never spawned model-less.

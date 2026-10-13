@@ -284,9 +284,10 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<FactoryDeps> 
   const roles = ["developer", "reviewer", "architect"] as const
   const models = { ...deps.config.models }
   const inherited = await selectedSessionModel(deps.api, deps.invokingSessionID)
-  if (deps.modelExists && !(await deps.modelExists(parseModelRef(inherited), deps.root))) {
+  const orchestrator = models.orchestrator ?? inherited
+  if (deps.modelExists && !(await deps.modelExists(parseModelRef(orchestrator), deps.root))) {
     throw new Error(
-      `refused: orchestrator model ${inherited} is unavailable; select an available main-chat model`,
+      `refused: orchestrator model ${orchestrator} is unavailable; select an available main-chat model or orchestrator override`,
     )
   }
   await Promise.all(
@@ -301,7 +302,7 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<FactoryDeps> 
       models[role] = model
     }),
   )
-  return { ...deps, orchestratorModel: inherited, config: { ...deps.config, models } }
+  return { ...deps, orchestratorModel: orchestrator, config: { ...deps.config, models } }
 }
 
 /** Refuse unsafe inputs before dispatch; a missing state ignore rule is committed on the base branch. */
@@ -313,7 +314,7 @@ async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> 
   // plugin never picks from the catalog itself — roles run on exactly the
   // configured model, or unset roles run in the invoking session on its model.
   if (deps.modelExists) {
-    const roles = ["developer", "reviewer", "architect"] as const
+    const roles = ["orchestrator", "developer", "reviewer", "architect"] as const
     const invalidRole = (
       await Promise.all(
         roles.map(async (role) => {

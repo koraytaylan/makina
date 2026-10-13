@@ -13,6 +13,7 @@ base_branch = "main"
 developer = "example/developer" # Keep this comment
 architect = "example/old"
 reviewer = "example/reviewer"
+orchestrator = "example/orchestrator"
 spawn = true
 
 [caps]

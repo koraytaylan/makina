@@ -5,7 +5,7 @@ import { tomlTableHeaderPattern } from "./patterns.ts"
 
 const modelsHeaderPattern = /^\s*\[\s*(?:models|"models"|'models')\s*\]\s*(?:#.*)?$/u
 /** Factory roles whose model overrides can be edited independently. */
-const MODEL_ROLES = ["architect", "developer", "reviewer"] as const
+const MODEL_ROLES = ["architect", "developer", "orchestrator", "reviewer"] as const
 type ModelRole = (typeof MODEL_ROLES)[number]
 
 /**
