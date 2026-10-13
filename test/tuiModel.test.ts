@@ -1,0 +1,284 @@
+import { afterEach, expect, mock, test } from "bun:test"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { DialogSelectOptions, KeymapCommand, ToastOptions } from "@opencode/plugin/tui/context"
+import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { parseFactoryConfig } from "../src/config.ts"
+import { gitOk } from "../src/git.ts"
+import { registerArchitectModelPicker } from "../src/tuiModel.ts"
+
+const dirs: string[] = []
+const CHAT_MODEL = { providerID: "example", modelID: "chat", variant: "high" }
+const CATALOG = [
+  { providerID: "example", id: "small", name: "Small Model", enabled: true, variants: [] },
+  {
+    providerID: "openai",
+    id: "team/large",
+    name: "Large Model",
+    enabled: true,
+    variants: [{ id: "low" }, { id: "high" }],
+  },
+  { providerID: "example", id: "disabled", name: "Disabled Model", enabled: false, variants: [] },
+]
+const WITH_MODELS = `base_branch = "main"
+[models]
+developer = "example/developer" # Keep this
+architect = "openai/team/large#low"
+`
+
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+})
+
+interface FixtureOptions {
+  text?: string
+  nested?: boolean
+  git?: boolean
+  catalog?: typeof CATALOG | null
+  answers?: Array<string | undefined>
+}
+
+async function fixtureLocation(options: FixtureOptions) {
+  const root = await mkdtemp(join(tmpdir(), "makina-model-picker-"))
+  dirs.push(root)
+  if (options.git !== false) await gitOk(root, ["init", "-q", "-b", "main"])
+  const path = join(root, ".makina", "factory.toml")
+  if (options.text !== undefined) {
+    await mkdir(join(root, ".makina"))
+    await writeFile(path, options.text)
+  }
+  const directory = options.nested ? join(root, "src") : root
+  if (options.nested) await mkdir(directory)
+  const location = { directory }
+  return { root, path, location }
+}
+
+async function fixture(options: FixtureOptions = {}) {
+  const { root, path, location } = await fixtureLocation(options)
+  const dialogs: DialogSelectOptions<string>[] = []
+  const answers = [...(options.answers ?? [])]
+  const commands = new Map<string, KeymapCommand>()
+  const completion = Promise.withResolvers<ToastOptions>()
+  const sync = mock(() => Promise.resolve())
+  const select = mock((input: DialogSelectOptions<string>) => {
+    dialogs.push(input)
+    return Promise.resolve(answers.shift())
+  })
+  const create = mock(() => Promise.resolve())
+  const switchModel = mock(() => Promise.resolve())
+  const setVariant = mock(() => true)
+  const context = {
+    location,
+    data: {
+      location: {
+        default: () => location,
+        model: {
+          sync,
+          list: () => (options.catalog === null ? undefined : (options.catalog ?? CATALOG)),
+        },
+      },
+    },
+    client: { session: { create, switchModel } },
+    keymap: {
+      layer: (factory: () => { commands: KeymapCommand[] }) => {
+        for (const command of factory().commands) commands.set(command.id ?? "", command)
+      },
+    },
+    ui: {
+      model: { current: () => CHAT_MODEL, variant: { set: setVariant } },
+      dialog: { select },
+      toast: { show: (input: ToastOptions) => completion.resolve(input) },
+    },
+  } as unknown as TuiContext
+  registerArchitectModelPicker(context)
+  return {
+    root,
+    path,
+    location,
+    dialogs,
+    commands,
+    completion: completion.promise,
+    context,
+    sync,
+    select,
+    create,
+    switchModel,
+    setVariant,
+  }
+}
+
+function run(h: Awaited<ReturnType<typeof fixture>>): Promise<ToastOptions> {
+  h.commands.get("makina.architect-model")?.run()
+  return h.completion
+}
+
+test("registers a palette and slash command without a model turn", async () => {
+  const h = await fixture()
+  expect(h.commands.get("makina.architect-model")).toMatchObject({
+    title: "Makina architect model",
+    palette: true,
+    slash: { name: "makina-architect-model" },
+  })
+  expect(h.create).not.toHaveBeenCalled()
+})
+
+test("searches enabled models by name/provider/id, selects a variant, and changes only the role", async () => {
+  const h = await fixture({
+    text: WITH_MODELS,
+    nested: true,
+    answers: ["openai/team/large", "high"],
+  })
+  expect(await run(h)).toMatchObject({ title: "Architect model saved", variant: "success" })
+  expect(h.sync).toHaveBeenCalledWith(h.location)
+  const picker = h.dialogs[0]
+  expect(picker?.current).toBe("openai/team/large")
+  expect(picker?.options.map((option) => option.value)).toEqual([
+    "inherit",
+    "example/small",
+    "openai/team/large",
+  ])
+  expect(picker?.options[2]).toMatchObject({
+    title: "Large Model",
+    description: "openai/team/large",
+    category: "openai",
+  })
+  expect(picker?.search?.("OPENAI", picker.options).map((option) => option.value)).toEqual([
+    "openai/team/large",
+  ])
+  expect(picker?.search?.("small model", picker.options).map((option) => option.value)).toEqual([
+    "example/small",
+  ])
+  expect(picker?.search?.("team/large", picker.options).map((option) => option.value)).toEqual([
+    "openai/team/large",
+  ])
+  expect(h.dialogs[1]).toMatchObject({ title: "Architect variant · Large Model", current: "low" })
+  expect(await readFile(h.path, "utf8")).toBe(WITH_MODELS.replace("#low", "#high"))
+  expect(h.context.ui.model.current()).toEqual(CHAT_MODEL)
+  expect(h.create).not.toHaveBeenCalled()
+  expect(h.switchModel).not.toHaveBeenCalled()
+  expect(h.setVariant).not.toHaveBeenCalled()
+})
+
+test("creates a models table for a model without variants", async () => {
+  const h = await fixture({ answers: ["example/small"] })
+  expect(await run(h)).toMatchObject({ variant: "success" })
+  expect(h.dialogs).toHaveLength(1)
+  expect(parseFactoryConfig(await readFile(h.path, "utf8")).models.architect).toBe("example/small")
+})
+
+test("cancelling the first selector creates no configuration", async () => {
+  const h = await fixture()
+  expect(await run(h)).toMatchObject({ message: "Cancelled — nothing written" })
+  expect(await Bun.file(h.path).exists()).toBe(false)
+})
+
+test("cancelling the variant selector leaves existing configuration untouched", async () => {
+  const h = await fixture({ text: WITH_MODELS, answers: ["openai/team/large", undefined] })
+  expect(await run(h)).toMatchObject({ message: "Cancelled — nothing written" })
+  expect(await readFile(h.path, "utf8")).toBe(WITH_MODELS)
+})
+
+test("inheritance removes only the architect override even with an empty catalog", async () => {
+  const h = await fixture({ text: WITH_MODELS, catalog: [], answers: ["inherit"] })
+  expect(await run(h)).toMatchObject({ message: "Use main chat model · chat model unchanged" })
+  const config = parseFactoryConfig(await readFile(h.path, "utf8"))
+  expect(config.models.architect).toBeUndefined()
+  expect(config.models.developer).toBe("example/developer")
+  expect(h.dialogs[0]?.options.map((option) => option.value)).toEqual(["inherit"])
+})
+
+test("choosing the existing override does not rewrite configuration", async () => {
+  const h = await fixture({ text: WITH_MODELS, answers: ["openai/team/large", "low"] })
+  expect(await run(h)).toMatchObject({ message: "Architect model unchanged" })
+  expect(await readFile(h.path, "utf8")).toBe(WITH_MODELS)
+})
+
+test("choosing inheritance without an override creates no file", async () => {
+  const h = await fixture({ answers: ["inherit"] })
+  expect(await run(h)).toMatchObject({ message: "Architect model unchanged" })
+  expect(await Bun.file(h.path).exists()).toBe(false)
+})
+
+test("the default variant removes a previous variant suffix", async () => {
+  const h = await fixture({ text: WITH_MODELS, answers: ["openai/team/large", ""] })
+  expect(await run(h)).toMatchObject({ variant: "success" })
+  expect(parseFactoryConfig(await readFile(h.path, "utf8")).models.architect).toBe(
+    "openai/team/large",
+  )
+})
+
+test("rejects a model or variant outside the displayed enabled inventory", async () => {
+  const h = await fixture({ answers: ["example/disabled"] })
+  expect(await run(h)).toMatchObject({
+    variant: "error",
+    message: "Selected model is unavailable — nothing written.",
+  })
+  expect(await Bun.file(h.path).exists()).toBe(false)
+  const variant = await fixture({ answers: ["openai/team/large", "unknown"] })
+  expect(await run(variant)).toMatchObject({
+    variant: "error",
+    message: "Selected variant is unavailable — nothing written.",
+  })
+  expect(await Bun.file(variant.path).exists()).toBe(false)
+})
+
+test("invalid configuration fails before syncing models or opening a dialog", async () => {
+  const h = await fixture({ text: "concurrency = 0\n" })
+  expect(await run(h)).toMatchObject({ variant: "error" })
+  expect(h.sync).not.toHaveBeenCalled()
+  expect(h.select).not.toHaveBeenCalled()
+  expect(await readFile(h.path, "utf8")).toBe("concurrency = 0\n")
+})
+
+test("non-repository locations fail before loading the model catalog", async () => {
+  const h = await fixture({ git: false })
+  expect(await run(h)).toMatchObject({ variant: "error" })
+  expect(h.sync).not.toHaveBeenCalled()
+  expect(h.select).not.toHaveBeenCalled()
+  expect(await Bun.file(h.path).exists()).toBe(false)
+})
+
+test("unavailable catalogs and catalog errors leave settings untouched", async () => {
+  const h = await fixture({ catalog: null })
+  expect(await run(h)).toMatchObject({
+    variant: "error",
+    message: "Model catalog unavailable — nothing written.",
+  })
+  expect(h.select).not.toHaveBeenCalled()
+  const failed = await fixture()
+  failed.sync.mockImplementation(() => Promise.reject(new Error("Catalog refresh failed")))
+  expect(await run(failed)).toMatchObject({ variant: "error", message: "Catalog refresh failed" })
+  expect(failed.select).not.toHaveBeenCalled()
+})
+
+test("re-reads configuration after the dialog to preserve concurrent unrelated edits", async () => {
+  const h = await fixture({ text: WITH_MODELS })
+  h.select.mockImplementation(async (input) => {
+    h.dialogs.push(input)
+    await writeFile(h.path, `concurrency = 4\n${WITH_MODELS}`)
+    return "example/small"
+  })
+  expect(await run(h)).toMatchObject({ variant: "success" })
+  expect(await readFile(h.path, "utf8")).toBe(
+    `concurrency = 4\n${WITH_MODELS.replace("openai/team/large#low", "example/small")}`,
+  )
+})
+
+test("falls back to the documented default location when no explicit location exists", async () => {
+  const h = await fixture({ answers: ["example/small"] })
+  const context = { ...h.context, location: undefined }
+  registerArchitectModelPicker(context)
+  expect(await run(h)).toMatchObject({ variant: "success" })
+  expect(h.sync).toHaveBeenCalledWith(h.location)
+})
+
+test("refuses unsupported table syntax without changing existing settings", async () => {
+  const text = 'models.architect = "example/old"\n'
+  const h = await fixture({ text, answers: ["example/small"] })
+  expect(await run(h)).toMatchObject({
+    variant: "error",
+    message: "Use a [models] table before editing the architect model.",
+  })
+  expect(await readFile(h.path, "utf8")).toBe(text)
+})

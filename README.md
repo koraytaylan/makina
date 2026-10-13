@@ -23,6 +23,7 @@ model, never its work turns).
 | `/makina-plan-review <N or name>` | **TUI only**: opens the plan review page — a full-page route showing a staged draft with its files in a left sidebar (plan documents first, then task packets) and the selected file's content in a scrollable main area. `↑↓` select a file / scroll content, `tab` switch pane, `r` reload the draft (it may still be growing while the author works), `esc` go back. Read-only: approval stays `/makina-plan-approve`. |
 | `/makina-implement <plan-dir or N>` | Records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main coordinator acknowledges it and invokes the host-managed `makina_implement` tool, which spawns a role-and-task-ID-titled orchestrator for each ready task, up to `concurrency`; titles show develop → gate → review → land → done (or failed), without plan slugs. Each task orchestrator delegates to nested developer/reviewer agents and can request read-only architect guidance; task results report upwards as they finish. The tool returns the verified final report directly to the conversation. Every review is independent; the host retains gates, retry caps, serialized landings, and integration review. Native tool interruption requests a safe stop after in-flight tasks finish; the dashboard also supports stopping and resuming. |
 | `/makina-config` | **TUI only**: a short guided editor — base branch prompt, land strategy select, concurrency prompt — applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
+| `/makina-architect-model` | **TUI only**: a searchable, provider-grouped model selector, followed by a variant selector when applicable; saves only `models.architect` in `.makina/factory.toml`, without changing the main chat's model or making model calls. Choose **Use main chat model** to remove the override; Escape at either selector cancels without writing. Uses OpenCode's documented `ui.dialog.select()` and model catalog APIs, not its private `/models` picker. |
 | `/makina-repair` | **TUI only**: audits every published plan's status records against the task packets on disk — a plan whose non-gated tasks are all done must read `completed` in `PLAN.md`, its `STATUS.md`, and its `docs/plans/STATUS.md` row, while a plan still in progress stays untouched. Stale records are rewritten and committed; a plan recorded complete while tasks remain is flagged for a human, never demoted. Before committing it asks whether to commit **directly** on the current branch or on a fresh `repair/<date>` branch. Zero model spend. |
 
 No agent files are installed anywhere: everything ships in the plugin.
@@ -151,6 +152,15 @@ That is the entire install: `src/index.ts` serves the factory and commands,
 by an older schema — are ignored so existing files survive
 schema changes; zero caps, empty gate arrays, and empty gate names/commands
 fail closed, exactly as in Makina.
+
+Try `/makina-architect-model` in the TUI to set the architect override interactively;
+the picker edits a conventional `[models]` table and preserves other settings,
+while inline/dotted table representations are refused rather than rewritten.
+The existing `/makina-config` editor and headless `makina_config` tool still edit
+only base branch, land strategy, and concurrency.
+The selector uses the documented [dialogs](https://opencode.ai/v2/docs/build/plugins/cli#dialogs-and-toasts)
+and [location model catalog](https://opencode.ai/v2/docs/build/plugins/cli#location-data)
+APIs; no private picker imports, patched SDK, or OpenCode source changes are needed.
 
 | key | default | notes |
 | --- | --- | --- |

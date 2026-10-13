@@ -88,3 +88,8 @@ test("dashboard creation refuses to silently use the catalog default model", asy
   expect(await h.completion).toMatchObject({ title: "Select a model first", variant: "error" })
   expect(h.created).toEqual([])
 })
+
+test("the TUI entry installs the architect model command", async () => {
+  const h = await fixture()
+  expect(h.commands.has("makina.architect-model")).toBe(true)
+})
