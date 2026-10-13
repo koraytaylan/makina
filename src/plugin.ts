@@ -228,7 +228,7 @@ function addTaskTool(editor: ToolEditor): void {
   editor.add({
     name: "task",
     description:
-      "Task-orchestrator control: advance this caller's bound task through its next authorized developer, gate, reviewer, or landing stage, spawning and awaiting nested role children; optionally ask an architect before a developer pass; returns evidence and done=true only after a verified terminal outcome; other sessions cannot use it.",
+      "Task-orchestrator control: advance this caller's bound task through its next authorized developer, architect takeover, gate, reviewer, or landing stage, spawning and awaiting nested role children; failed attempts return diagnostics that must guide retries, and exhausted developer retries transfer implementation to the architect with the complete failure history; optionally ask an architect before a developer pass; done=true requires a verified terminal outcome; other sessions cannot use it.",
     input: {
       type: "object",
       properties: {

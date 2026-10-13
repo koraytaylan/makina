@@ -18,6 +18,7 @@ const regexPattern14 = /task_grain/u
 const EXPECTED_DEFAULT_GATE_ITERATIONS = 5
 const EXPECTED_DEFAULT_REVIEWER_ITERATIONS = 3
 const EXPECTED_DEFAULT_AGENT_RETRIES = 3
+const EXPECTED_DEFAULT_DEVELOPER_RETRIES = 3
 const EXPECTED_DEFAULT_BACKOFF_MS = 500
 const EXPECTED_DEFAULT_PLAN_CRITIC_ITERATIONS = 3
 const EXPECTED_DEFAULT_INTEGRATION_ITERATIONS = 3
@@ -33,6 +34,7 @@ test("absent file is the documented defaults", () => {
   expect(config.gateIterations).toBe(EXPECTED_DEFAULT_GATE_ITERATIONS)
   expect(config.reviewerIterations).toBe(EXPECTED_DEFAULT_REVIEWER_ITERATIONS)
   expect(config.agentRetries).toBe(EXPECTED_DEFAULT_AGENT_RETRIES)
+  expect(config.developerRetries).toBe(EXPECTED_DEFAULT_DEVELOPER_RETRIES)
   expect(config.agentRetryBackoffMs).toBe(EXPECTED_DEFAULT_BACKOFF_MS)
   expect(config.planCriticIterations).toBe(EXPECTED_DEFAULT_PLAN_CRITIC_ITERATIONS)
   expect(config.integrationReviewIterations).toBe(EXPECTED_DEFAULT_INTEGRATION_ITERATIONS)
@@ -50,6 +52,7 @@ task_grain = "coarse"
 [caps]
 gate_iterations = 2
 reviewer_iterations = 1
+developer_retries = 2
 
 [[gates]]
 name = "unit"
@@ -65,6 +68,7 @@ command = "cargo clippy"
   expect(config.taskGrain).toBe("coarse")
   expect(config.gateIterations).toBe(2)
   expect(config.reviewerIterations).toBe(1)
+  expect(config.developerRetries).toBe(2)
   expect(config.gates).toHaveLength(2)
   expect(config.gates[0]).toEqual({
     name: "unit",
@@ -88,6 +92,16 @@ test("fails closed on invalid values", () => {
   expect(() => parseFactoryConfig('base_branch = ""')).toThrow(regexPattern2)
   expect(() => parseFactoryConfig("[caps]\ngate_iterations = 0")).toThrow(regexPattern4)
   expect(() => parseFactoryConfig("[caps]\nreviewer_iterations = 0")).toThrow(regexPattern13)
+  expect(() =>
+    parseFactoryConfig(`[caps]
+developer_retries = 0
+`),
+  ).toThrow("developer_retries")
+  expect(() =>
+    parseFactoryConfig(`[caps]
+developer_retries = "3"
+`),
+  ).toThrow("developer_retries")
   expect(() => parseFactoryConfig("[caps]\nagent_retry_backoff_ms = 0")).toThrow(regexPattern1)
 })
 

@@ -16,9 +16,14 @@ export function runTaskModel(input: TaskModelInput): Promise<string> {
   return modelStep(input, INITIAL_STAGE.exec(input.prompt)?.[1] ?? "develop")
 }
 
-async function modelStep(input: TaskModelInput, stage: string, advice = ""): Promise<string> {
+async function modelStep(
+  input: TaskModelInput,
+  stage: string,
+  advice = "",
+  evidence = "",
+): Promise<string> {
   const role = stage === "review" ? "reviewer" : "developer"
-  const packet = `${input.prompt}\n\n# Required delegate\n${role}\n\n# Current stage\n${stage}${advice ? `\nArchitect guidance:\n${advice}` : ""}`
+  const packet = `${input.prompt}\n\n# Required delegate\n${role}\n\n# Current stage\n${stage}${advice ? `\nArchitect guidance:\n${advice}` : ""}${evidence ? `\nPrevious stage evidence:\n${evidence}` : ""}`
   const text =
     (await input.decide?.(packet)) ??
     JSON.stringify({ role, instructions: "Follow the approved packet and prove the work." })
@@ -45,5 +50,10 @@ function afterAction(
   progress: TaskProgress,
 ): Promise<string> {
   if (progress.done) return Promise.resolve(`Verified task ${progress.stage}: ${progress.evidence}`)
-  return modelStep(input, progress.stage, action === "architect" ? progress.evidence : "")
+  return modelStep(
+    input,
+    progress.stage,
+    action === "architect" ? progress.evidence : "",
+    progress.evidence,
+  )
 }

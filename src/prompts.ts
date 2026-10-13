@@ -140,7 +140,42 @@ ${input.task.body.trim()}
 export function developBriefPacket(input: PacketInput): string {
   return `You are the factory developer for exactly one task of plan ${input.plan.slug}, running as an isolated subagent. Your working directory is the task worktree: ${input.worktree} — run every command from there.
 
-${developBody(input)}`
+${developBody(input)}
+
+${developerReportContract()}`
+}
+
+/** Require actionable failure diagnostics rather than an unverified success summary. */
+export function developerReportContract(): string {
+  return `# Implementation report
+Reply with ONLY one fenced JSON object containing status (COMPLETE or FAILED), summary, attempted (a nonempty list of approaches and commands tried), reason, and failed (a list of specific failed commands, checks, or unresolved defects with actual output).
+Include files changed and the Done when command with its actual output in summary; COMPLETE is only a request for host verification, never acceptance.
+If blocked or unsuccessful, use FAILED, explain why in reason, and list exactly what failed; preserve partial work and do not hide failures or repeat an approach already disproved by the failure history.
+For COMPLETE, reason must be empty and failed must be empty.
+Example failure:
+\`\`\`json
+{"status":"FAILED","summary":"Partial implementation in src/example.ts; proof exits 1.","attempted":["Implemented the existing API and ran the proof"],"reason":"The existing API cannot represent the required value","failed":["proof command: exit 1, expected value missing"]}
+\`\`\``
+}
+
+/** Collect the implementer's diagnosis of a host verification failure before retiring its session. */
+export function developerFailurePacket(evidence: string): string {
+  return `Host verification of your implementation failed; report back to the task orchestrator without editing, running commands, or spawning agents.
+Explain the reason, what you tried, and specifically what failed so a fresh worker can avoid repeating it; use FAILED and the evidence below, distinguishing known causes from uncertainty.
+
+${evidence}
+
+${developerReportContract()}`
+}
+
+/** Exhausted retries transfer implementation to the architect, not another advisory conversation. */
+export function architectTakeoverPacket(input: PacketInput): string {
+  return `You are the task architect taking over implementation of task ${input.task.id} after developer retries were exhausted, running in the task worktree: ${input.worktree} — run every command from there.
+Address this task yourself: inspect the accumulated failure history, diagnose the cause, and implement the repair directly; do not merely advise, return it to a developer, or spawn agents.
+
+${developBody(input)}
+
+${developerReportContract()}`
 }
 
 /** The zero-findings acceptance rule and valid reply examples shared by every review turn. */

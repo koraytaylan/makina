@@ -128,16 +128,53 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
 function validTaskCheckpoint(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false
   const record = value as Record<string, unknown>
-  const stages = ["registered", "develop", "gate", "review", "land", "done", "failed"]
+  const stages = ["registered", "develop", "architect", "gate", "review", "land", "done", "failed"]
   const counters = ["transientRetries", "gateAttempts", "reviewAttempts", "mergeAttempts"]
   return (
     stages.includes(String(record.stage)) &&
     typeof record.worktree === "string" &&
     typeof record.branch === "string" &&
+    validDeveloperState(record) &&
     counters.every(
       (key) =>
         typeof record[key] === "number" && Number.isSafeInteger(record[key]) && record[key] >= 0,
     )
+  )
+}
+
+function validDeveloperState(record: Record<string, unknown>): boolean {
+  const count = record.developerFailureCount
+  if (
+    count !== undefined &&
+    (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0)
+  )
+    return false
+  if (record.architectTakenOver !== undefined && typeof record.architectTakenOver !== "boolean")
+    return false
+  if (record.implementation !== undefined && !validImplementation(record.implementation))
+    return false
+  const failures = record.developerFailures
+  return (
+    failures === undefined || (Array.isArray(failures) && failures.every(validDeveloperFailure))
+  )
+}
+
+function validImplementation(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return (
+    (record.role === "developer" || record.role === "architect") &&
+    typeof record.instructions === "string" &&
+    typeof record.report === "string"
+  )
+}
+
+function validDeveloperFailure(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return (
+    (record.stage === "develop" || record.stage === "gate" || record.stage === "review") &&
+    ["instructions", "report", "evidence"].every((key) => typeof record[key] === "string")
   )
 }
 

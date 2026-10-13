@@ -3,7 +3,13 @@ import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import {
+  acquireLock,
+  loadCheckpoint,
+  saveCheckpoint,
+  slugDir,
+  taskState,
+} from "../src/checkpoint.ts"
 import type { Checkpoint } from "../src/types.ts"
 
 const OLD_LOCK_TIME = new Date(0)
@@ -83,4 +89,69 @@ test("concurrent checkpoint snapshots are atomic and ordered", async () => {
   expect((await loadCheckpoint(root, "0001-a"))?.startedAt).toBe(CHECKPOINT_WRITES - 1)
   await writeFile(join(slugDir(root, "0001-a"), "state.json"), "broken json")
   await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
+})
+
+test("failure history and architect ownership persist, while older task checkpoints remain readable", async () => {
+  await fixture()
+  const checkpoint: Checkpoint = {
+    slug: "0001-a",
+    planDir: "docs/plans/0001-a",
+    baseBranch: "main",
+    base: "abc",
+    phase: "running",
+    planBranch: "plan/0001-a",
+    integrationWorktree: join(root, "wt"),
+    startedAt: 0,
+    updatedAt: 0,
+    tasks: {},
+  }
+  const task = taskState(checkpoint, "a")
+  await saveCheckpoint(root, checkpoint)
+  expect((await loadCheckpoint(root, checkpoint.slug))?.tasks.a).toEqual(task)
+  task.stage = "architect"
+  task.architectTakenOver = true
+  task.developerFailureCount = 1
+  task.developerFailures = [
+    {
+      stage: "gate",
+      instructions: "Prove the input",
+      report: "Tried the existing API; missing input fails",
+      evidence: "gate proof -> exit 1",
+    },
+  ]
+  task.implementation = {
+    role: "architect",
+    instructions: "Repair it yourself",
+    report: "Investigating missing input",
+  }
+  await saveCheckpoint(root, checkpoint)
+  expect((await loadCheckpoint(root, checkpoint.slug))?.tasks.a).toEqual(task)
+})
+
+test.each([
+  { developerFailureCount: -1 },
+  { developerFailureCount: "1" },
+  { architectTakenOver: "yes" },
+  { developerFailures: {} },
+  { developerFailures: [null] },
+  { developerFailures: [{ stage: "land", instructions: "", report: "", evidence: "" }] },
+  { implementation: { role: "reviewer", instructions: "", report: "" } },
+  { implementation: [] },
+])("malformed failure-aware checkpoint state is refused: %j", async (invalid) => {
+  await fixture()
+  const checkpoint: Checkpoint = {
+    slug: "0001-a",
+    planDir: "docs/plans/0001-a",
+    baseBranch: "main",
+    base: "abc",
+    phase: "running",
+    planBranch: "plan/0001-a",
+    integrationWorktree: join(root, "wt"),
+    startedAt: 0,
+    updatedAt: 0,
+    tasks: {},
+  }
+  Object.assign(taskState(checkpoint, "a"), invalid)
+  await saveCheckpoint(root, checkpoint)
+  await expect(loadCheckpoint(root, checkpoint.slug)).rejects.toThrow("invalid factory checkpoint")
 })

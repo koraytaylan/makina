@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { integrationBriefPacket, reviewBriefPacket, verdictRetryPacket } from "../src/prompts.ts"
+import {
+  architectTakeoverPacket,
+  developBriefPacket,
+  developerFailurePacket,
+  integrationBriefPacket,
+  reviewBriefPacket,
+  verdictRetryPacket,
+} from "../src/prompts.ts"
 import type { Plan, Task } from "../src/types.ts"
 import { parseVerdict } from "../src/verdict.ts"
 
@@ -29,6 +36,7 @@ const plan: Plan = {
   tasks: [task],
 }
 const instructions = { agreements: [], readmes: [] }
+const input = { plan, task, instructions, root: "/repo", worktree: "/repo/task" }
 const packets = {
   task: reviewBriefPacket({ task, diff: "", instructions, root: "/repo" }),
   integration: integrationBriefPacket({
@@ -72,4 +80,20 @@ describe("review verdict contract", () => {
     expect(packets.retry).toContain("Correct the JSON shape without discarding unresolved findings")
     expect(packets.retry).toContain("if findings remain, the verdict must be REJECT.")
   })
+})
+
+test("developers report actionable failures and architects take over without redelegation", () => {
+  const developer = developBriefPacket(input)
+  expect(developer).toContain("reason, and failed")
+  expect(developer).toContain("a nonempty list of approaches and commands tried")
+  expect(developer).toContain("If blocked or unsuccessful, use FAILED")
+  const architect = architectTakeoverPacket(input)
+  expect(architect).toContain("Address this task yourself")
+  expect(architect).toContain("do not merely advise, return it to a developer, or spawn agents")
+  expect(architect).toContain(task.body)
+  expect(architect).toContain("/repo/task")
+  expect(architect).toContain("Do NOT run any git command that writes")
+  const diagnosis = developerFailurePacket("proof -> exit 1, missing input")
+  expect(diagnosis).toContain("proof -> exit 1, missing input")
+  expect(diagnosis).toContain("without editing, running commands, or spawning agents")
 })

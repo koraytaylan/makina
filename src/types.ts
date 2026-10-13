@@ -68,9 +68,9 @@ export interface FactoryModels {
   spawn?: boolean
   /** Developer subagents: develop turns, gate feedback, conflict resolution. */
   developer?: string
-  /** Reviewer subagents: review rounds and the reviewer edit pass. */
+  /** Independent, read-only reviewer subagents. */
   reviewer?: string
-  /** Task architecture consultations, integration review, and integration fix subagents. */
+  /** Task consultations and takeover, integration review, and integration fix subagents. */
   architect?: string
 }
 
@@ -81,8 +81,11 @@ export interface FactoryConfig {
   /** Maximum concurrent task orchestrators; plan-branch landings remain serialized. */
   concurrency: number
   taskGrain: "intern" | "standard" | "coarse"
+  /** Legacy caps retained for configuration compatibility; task failures share developerRetries. */
   gateIterations: number
   reviewerIterations: number
+  /** Fresh developer retries after the initial failed implementation; exhausted budgets transfer ownership to the architect. */
+  developerRetries: number
   agentRetries: number
   /** Initial transient retry delay in milliseconds, doubled on each retry. */
   agentRetryBackoffMs: number
@@ -92,9 +95,30 @@ export interface FactoryConfig {
   models: FactoryModels
 }
 
+/** One failed implementation's instructions, worker report, and host-verified evidence. */
+export interface DeveloperFailure {
+  stage: "develop" | "gate" | "review"
+  instructions: string
+  report: string
+  evidence: string
+}
+
+/** Latest implementation context, retained across verification and checkpoint resumes. */
+export interface TaskImplementation {
+  role: "developer" | "architect"
+  instructions: string
+  report: string
+}
+
 /** Resumable task lifecycle and retry counters within a run's gitignored checkpoint. */
 export interface TaskCheckpoint {
-  stage: "registered" | "develop" | "gate" | "review" | "land" | "done" | "failed"
+  stage: "registered" | "develop" | "architect" | "gate" | "review" | "land" | "done" | "failed"
+  /** Optional for checkpoints written before failure-aware retries were introduced. */
+  developerFailureCount?: number
+  developerFailures?: DeveloperFailure[]
+  implementation?: TaskImplementation
+  /** Once true, no further developer is authorized until an explicit retry of the failed task. */
+  architectTakenOver?: boolean
   /** Transient (model/network) retries used, not consuming gate/review caps. */
   transientRetries: number
   /** Gate attempts consumed. */

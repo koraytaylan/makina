@@ -9,7 +9,7 @@ under the authoring contract as a draft staged outside the repository,
 executes it with the factory state machine. The invoking conversation remains
 the main coordinator; each dependency-ready task gets its own orchestrator
 subagent, titled with its role, numbered task ID, and current stage, which
-requests nested developer, reviewer, and optional read-only architect subagents
+requests nested developer, reviewer, and architect subagents (read-only advice or direct takeover)
 through its own session-scoped task tool, running the per-role models configured in
 `.makina/factory.toml [models]` (an unset role inherits the main chat's selected
 model, never its work turns).
@@ -40,7 +40,9 @@ No agent files are installed anywhere: everything ships in the plugin.
 3. That subagent stays in its own model/tool loop, calling `makina_task` to spawn
    and await its nested developer, run gates, and spawn an independent reviewer;
    each result returns to the task orchestrator through the tool, with fixes and
-   optional read-only architect advice handled there as needed.
+   optional read-only architect advice handled there as needed; failed developers
+   report their reasons, attempted approaches, and specific failed checks, which
+   the orchestrator forwards to each fresh retry along with corrective instructions.
 4. Only a verified terminal outcome lets the task orchestrator finish and report
    upwards to the main chat; the main chat never takes over its task execution.
 5. The main orchestrator selects the next available task until none remain, then
@@ -49,6 +51,18 @@ No agent files are installed anywhere: everything ships in the plugin.
 Task orchestrators use the stable repository location so their own running tool
 never needs to move or wait on its session while its task checkout is removed;
 their developer/reviewer children run in the isolated task worktree.
+
+Developer failures, host gate failures, and review rejections share one task retry
+budget: `caps.developer_retries = 3` permits the initial implementation plus three
+fresh developer retries, without resetting the count when an intermediate check
+passes; each retry receives the complete accumulated reports, orchestrator
+instructions, and host evidence, retained in the checkpoint across resumes.
+Once exhausted, the task orchestrator advances to an editable architect child on
+`models.architect`, which must implement the task itself rather than offer advice
+or redelegate; gates and a fresh independent reviewer still must accept its work.
+An unsuccessful architect takeover fails the task with the full failure history,
+instead of starting another developer loop; explicitly rerunning a failed task
+renews its budget while preserving the previous diagnostics.
 
 Progress milestones remain visible, but use `steer` delivery with `resume: false`
 to join the existing main-chat turn rather than queue separate model turns;
@@ -179,8 +193,9 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `land_strategy` | `"squash"` | `squash` or `merge` onto the base branch |
 | `concurrency` | `1` | parallel dependency-ready tasks |
 | `task_grain` | `intern` | accepted (an authoring concern) |
-| `caps.gate_iterations` | `5` | develop retries per gate failure |
-| `caps.reviewer_iterations` | `3` | review rejects sent back as a checklist |
+| `caps.gate_iterations` | `5` | legacy setting accepted; task retries now share `developer_retries` |
+| `caps.reviewer_iterations` | `3` | legacy setting accepted; task retries now share `developer_retries` |
+| `caps.developer_retries` | `3` | fresh retries after the initial failed implementation, then direct architect takeover |
 | `caps.agent_retries` | `3` | transient model/network retries, backoff doubling |
 | `caps.agent_retry_backoff_ms` | `500` | backoff before the first retry |
 | `caps.plan_critic_iterations` | `3` | accepted (authoring concern) |
@@ -188,8 +203,8 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `[[gates]]` | one `true`/`true` | run in the worktree after develop |
 | `models.spawn` | — | legacy compatibility key; implementation roles always delegate |
 | `models.developer` | main chat's model | subagent model for develop, gate feedback, and conflict resolution |
-| `models.reviewer` | main chat's model | subagent model for review rounds and the reviewer edit pass |
-| `models.architect` | main chat's model | subagent model for task consultations, integration review, and fix passes |
+| `models.reviewer` | main chat's model | subagent model for independent review rounds |
+| `models.architect` | main chat's model | subagent model for task consultations and takeover, integration review, and fix passes |
 
 Per-role models: `[models]` optionally names a
 `provider/model[#variant]` id per role (model IDs may include `/`) —
@@ -246,8 +261,10 @@ and may not even be callable).
 - **Gates and review**: the host runs the `[[gates]]`; a fresh reviewer each
   round runs the Done when verbatim and answers a verdict object the host
   reads directly from the reviewer child;
-  malformed verdict JSON gets one free retry; review-cap exhaustion grants
-  one reviewer edit pass, followed by gates and fresh independent acceptance.
+  malformed verdict JSON gets one free retry; failures return the developer's
+  diagnosis and host evidence to the orchestrator and its next fresh developer.
+  Exhausting the shared developer retry budget transfers implementation to the
+  architect, followed by gates and fresh independent acceptance; reviewers never edit.
   Acceptance requires an empty findings list; every unresolved finding, even
   minor, means rejection. If a reviewer labels findings `ACCEPT`, the host
   treats the reply as `REJECT` and preserves those findings for the fix pass.

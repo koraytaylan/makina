@@ -131,11 +131,18 @@ class CommandSessions implements SessionApi {
     let reply = '{"verdict":"ACCEPT","findings":[]}'
     if (text.startsWith("You are the task orchestrator")) {
       return this.admitTaskActor(sessionId, text, String(input.id), messages)
-    } else if (text.startsWith("You are the factory developer")) {
+    }
+    if (text.startsWith("You are the factory developer")) {
       await mkdir(join(directory, "src"), { recursive: true })
       await writeFile(join(directory, "src/result.ts"), "export const result = true\n")
       this.onDevelop?.()
-      reply = "Created src/result.ts; test -f src/result.ts exits 0."
+      reply = JSON.stringify({
+        status: "COMPLETE",
+        summary: "Created src/result.ts; test -f src/result.ts exits 0.",
+        attempted: ["Created src/result.ts and ran test -f src/result.ts"],
+        reason: "",
+        failed: [],
+      })
     }
     const id = String(input.id)
     messages.push({ id, type: "user", content: [{ type: "text", text }] })

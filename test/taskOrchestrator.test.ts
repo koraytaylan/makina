@@ -118,6 +118,8 @@ test("the task orchestrator's own model invokes its scoped tool and returns the 
   expect(actions).toEqual(["Prove the approved task."])
   expect(h.prompts[0]?.text).toContain("do not end your turn before a terminal result")
   expect(h.prompts[0]?.text).toContain(h.task.brief)
+  expect(h.prompts[0]?.text).toContain("include that evidence and a specific corrective direction")
+  expect(h.prompts[0]?.text).toContain('stage="architect" means action="advance"')
   expect(h.interrupted).toEqual(["orchestrator"])
   await expect(
     executeTaskAction(h.task.id, { action: "advance" }, new AbortController().signal),
@@ -321,6 +323,29 @@ test("architect consultation is a nested, read-only action requested by the task
     effect: "deny",
   })
   expect(h.interrupted).toEqual(["architect", "orchestrator"])
+})
+
+test("a resumed architect takeover exposes retained diagnostics and cannot become a read-only consultation", async () => {
+  const h = fixture(async (text, id) => {
+    expect(text).toContain("Previous failure: API cannot represent the input")
+    await expect(
+      executeTaskAction(id, { action: "architect" }, new AbortController().signal),
+    ).rejects.toThrow("one architect consultation")
+    await executeTaskAction(
+      id,
+      { action: "advance", instructions: "Implement the repair directly" },
+      new AbortController().signal,
+    )
+    return "Architect repair verified."
+  })
+  const work = driver()
+  work.initial = {
+    stage: "architect",
+    done: false,
+    evidence: "Previous failure: API cannot represent the input",
+  }
+  expect((await driveTaskOrchestrator(h.task, work)).outcome.ok).toBe(true)
+  expect(h.created).toEqual([])
 })
 
 test("a missing summary cannot invalidate an already verified task outcome", async () => {

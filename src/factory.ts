@@ -10,6 +10,7 @@ import {
   stopRequested,
   taskState,
 } from "./checkpoint.ts"
+import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
   branchExists,
@@ -29,16 +30,16 @@ import { noop } from "./noop.ts"
 import { loadPlan, withFrontmatter } from "./plan.ts"
 import { planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
 import {
+  architectTakeoverPacket,
   collectInstructionFiles,
   developBriefPacket,
-  developFeedbackPacket,
+  developerFailurePacket,
   type InstructionFiles,
   instructionBlock,
   integrationBriefPacket,
   integrationFixPacket,
   resolveConflictPacket,
   reviewBriefPacket,
-  reviewerFixPacket,
   verdictRetryPacket,
 } from "./prompts.ts"
 import { repairRunPlanRecord } from "./repair.ts"
@@ -69,7 +70,16 @@ import {
   type TaskOrchestrator,
   type TaskProgress,
 } from "./taskOrchestrator.ts"
-import type { Checkpoint, FactoryConfig, Finding, Plan, Task, Verdict } from "./types.ts"
+import type {
+  Checkpoint,
+  DeveloperFailure,
+  FactoryConfig,
+  Finding,
+  Plan,
+  Task,
+  TaskCheckpoint,
+  Verdict,
+} from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
 
 const MAX_GATE_OUTPUT_LINES = 40
@@ -853,6 +863,9 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   tstate.reviewAttempts = 0
   tstate.mergeAttempts = 0
   tstate.transientRetries = 0
+  tstate.developerFailureCount = 0
+  tstate.architectTakenOver = false
+  tstate.implementation = undefined
   await writeTaskStatus(worktree, plan, task, { status: "in_progress" })
   await commitAll(worktree, `chore: retry task ${task.id}`)
   log(`task ${task.id}: retrying with a fresh budget`)
@@ -864,22 +877,30 @@ function createDevelopPacket(context: TaskRunContext): string {
   return developBriefPacket({ plan, task, worktree, root, instructions })
 }
 
-/** Persist the develop stage and reuse one configured developer session across task fix turns. */
-async function developTask(context: TaskRunContext, prompt: string): Promise<string> {
+/** Persist implementation context; failed workers are retired before a fresh retry or architect takeover. */
+async function developTask(
+  context: TaskRunContext,
+  prompt: string,
+  instructions = "",
+  titleSuffix?: string,
+): Promise<string> {
   const { deps, checkpoint, task, tstate, worktree } = context
   const { api, config, invokingSessionID, log, plan, root } = deps
-  const model = config.models.developer ?? ""
+  const role = tstate.architectTakenOver ? "architect" : "developer"
+  const stage = role === "architect" ? "architect" : "develop"
+  const model = config.models[role] ?? ""
   if (!context.developed) {
     context.developed = true
-    log(`task ${task.id}: developing in a developer subagent on ${model} — ${task.title}`)
+    log(`task ${task.id}: developing in a ${role} subagent on ${model} — ${task.title}`)
   }
-  tstate.stage = "develop"
+  tstate.stage = stage
+  tstate.implementation = { role, instructions, report: "" }
   await saveCheckpoint(root, checkpoint)
-  await taskStage(deps, "develop")
+  await taskStage(deps, stage)
   if (!context.developerSessionId) {
     context.developerSessionId = await spawnSession(api, {
       parentID: invokingSessionID,
-      title: `Developer: ${task.file}`,
+      title: `${role === "architect" ? "Architect" : "Developer"}: ${task.file}${titleSuffix ?? (role === "architect" ? " — takeover" : "")}`,
       directory: worktree,
       agent: "build",
       permissions: developerRules(plan),
@@ -892,14 +913,16 @@ async function developTask(context: TaskRunContext, prompt: string): Promise<str
     timeoutMs: false,
     signal: deps.taskSignal,
   })
+  tstate.implementation.report = reply
+  await saveCheckpoint(root, checkpoint)
   await roleMilestone(
     api,
     invokingSessionID,
-    `Developer ${task.id}:\n${reply.slice(0, MAX_ROLE_SUMMARY_CHARACTERS)}`,
+    `${role === "architect" ? "Architect" : "Developer"} ${task.id}:\n${reply.slice(0, MAX_ROLE_SUMMARY_CHARACTERS)}`,
     {
       childSessionID: context.developerSessionId,
       task: task.id,
-      role: "developer",
+      role,
       stage: "result",
     },
   )
@@ -937,8 +960,7 @@ async function failTask(context: TaskRunContext, detail: string): Promise<TaskOu
 
 interface TaskDriveState {
   context: TaskRunContext
-  stage: "develop" | "gate" | "review" | "land"
-  packet: string
+  stage: "develop" | "architect" | "gate" | "review" | "land"
   accepted: boolean
 }
 
@@ -946,12 +968,18 @@ interface TaskDriveState {
 function createTaskDriver(context: TaskRunContext): TaskDriver {
   const state: TaskDriveState = {
     context,
-    stage: context.task.status === "in_review" ? "gate" : "develop",
-    packet: createDevelopPacket(context),
+    stage: context.tstate.architectTakenOver
+      ? "architect"
+      : context.task.status === "in_review"
+        ? "gate"
+        : "develop",
     accepted: false,
   }
   return {
-    initial: taskProgress(state, "Task ready for its orchestrator."),
+    initial: taskProgress(
+      state,
+      `Task ready for its orchestrator.\n${failureHistoryPacket(context.tstate)}`,
+    ),
     advance: async (instructions, signal) => {
       context.deps = { ...context.deps, taskSignal: signal }
       try {
@@ -971,7 +999,7 @@ function taskProgress(state: TaskDriveState, evidence: string): TaskProgress {
   return {
     stage: state.stage,
     done: false,
-    evidence: evidence.slice(0, MAX_ROLE_SUMMARY_CHARACTERS),
+    evidence,
   }
 }
 
@@ -993,11 +1021,9 @@ async function advanceTaskStage(
   instructions: string,
 ): Promise<TaskProgress> {
   switch (state.stage) {
-    case "develop": {
-      const reply = await developTask(state.context, focusedPacket(state.packet, instructions))
-      state.stage = "gate"
-      return taskProgress(state, reply)
-    }
+    case "develop":
+    case "architect":
+      return advanceTaskImplementation(state, instructions)
     case "gate":
       return advanceTaskGates(state)
     case "review":
@@ -1012,6 +1038,120 @@ async function advanceTaskStage(
   }
 }
 
+function failureHistoryPacket(tstate: TaskCheckpoint): string {
+  const failures = tstate.developerFailures ?? []
+  if (failures.length === 0) return ""
+  return `# Failed implementation history
+The prior attempt did not pass; use every report and check below to avoid repeating failed approaches.
+${failures.map((failure, index) => `## Failure ${index + 1} (${failure.stage})\nOrchestrator instructions:\n${failure.instructions}\nWorker report and diagnosis:\n${failure.report}\nHost evidence:\n${failure.evidence}`).join("\n\n")}`
+}
+
+async function advanceTaskImplementation(
+  state: TaskDriveState,
+  instructions: string,
+): Promise<TaskProgress> {
+  const { context } = state
+  const packet = context.tstate.architectTakenOver
+    ? architectTakeoverPacket({
+        plan: context.deps.plan,
+        task: context.task,
+        worktree: context.worktree,
+        root: context.worktree,
+        instructions: context.instructions,
+      })
+    : createDevelopPacket(context)
+  const prompt = focusedPacket(`${packet}\n\n${failureHistoryPacket(context.tstate)}`, instructions)
+  let reply: string
+  try {
+    reply = await developTask(context, prompt, instructions)
+  } catch (error) {
+    context.deps.taskSignal?.throwIfAborted()
+    return retryTaskImplementation(
+      state,
+      "develop",
+      `Implementation session failed: ${errorMessage(error)}`,
+    )
+  }
+  const report = parseDeveloperReport(reply)
+  if (!report || report.status === "FAILED") {
+    return retryTaskImplementation(
+      state,
+      "develop",
+      report
+        ? `${report.reason}\n${report.failed.join("\n")}`
+        : "Implementation did not return a valid report with attempted approaches and failure diagnostics.",
+    )
+  }
+  state.stage = "gate"
+  return taskProgress(state, reply)
+}
+
+async function collectFailureDiagnosis(context: TaskRunContext, evidence: string): Promise<void> {
+  const { developerSessionId, deps, tstate } = context
+  if (!(developerSessionId && tstate.implementation)) return
+  let diagnosis: string
+  try {
+    const reply = await promptAndExtract(
+      deps.api,
+      developerSessionId,
+      developerFailurePacket(evidence),
+      taskTurnOptions(deps),
+    )
+    const report = parseDeveloperReport(reply)
+    diagnosis =
+      report?.status === "FAILED" ? reply : `Invalid failure diagnosis (expected FAILED):\n${reply}`
+  } catch (error) {
+    deps.taskSignal?.throwIfAborted()
+    diagnosis = `Failure diagnosis unavailable: ${errorMessage(error)}`
+  }
+  tstate.implementation.report += `\n\nFailure diagnosis:\n${diagnosis}`
+}
+
+/** Retire the failed worker, persist its complete diagnostics, and enforce a shared task retry budget. */
+async function retryTaskImplementation(
+  state: TaskDriveState,
+  stage: DeveloperFailure["stage"],
+  evidence: string,
+): Promise<TaskProgress> {
+  const { context } = state
+  const { deps, tstate, checkpoint } = context
+  if (stage !== "develop") await collectFailureDiagnosis(context, evidence)
+  const failures = tstate.developerFailures ?? []
+  failures.push({
+    stage,
+    instructions: tstate.implementation?.instructions ?? "",
+    report: tstate.implementation?.report || "No implementation reply was available.",
+    evidence,
+  })
+  tstate.developerFailures = failures
+  if (tstate.architectTakenOver) {
+    await saveCheckpoint(deps.root, checkpoint)
+    return terminalTaskProgress(
+      await failTask(
+        context,
+        `Architect takeover failed at ${stage}:\n${evidence}\n${failureHistoryPacket(tstate)}`,
+      ),
+    )
+  }
+  tstate.developerFailureCount = (tstate.developerFailureCount ?? 0) + 1
+  tstate.architectTakenOver = developerBudgetExhausted(context)
+  state.stage = tstate.architectTakenOver ? "architect" : "develop"
+  tstate.stage = state.stage
+  await saveCheckpoint(deps.root, checkpoint)
+  await removeDeveloper(context)
+  const decision = tstate.architectTakenOver
+    ? "Developer retry budget exhausted; advance to let the architect implement this task itself with the entire failure history."
+    : `Fresh developer retry ${tstate.developerFailureCount}/${deps.config.developerRetries}; include the failure reason and a corrective direction in your next instructions.`
+  deps.log(`task ${context.task.id}: ${decision}`)
+  await taskStage(deps, state.stage)
+  return taskProgress(state, `${decision}\n${failureHistoryPacket(tstate)}`)
+}
+
+function developerBudgetExhausted(context: TaskRunContext): boolean {
+  const { tstate, deps } = context
+  return (tstate.developerFailureCount ?? 0) > deps.config.developerRetries
+}
+
 async function advanceTaskGates(state: TaskDriveState): Promise<TaskProgress> {
   const results = await runTaskGates(state.context)
   const evidence = results.map((result) => result.output).join("\n")
@@ -1019,11 +1159,8 @@ async function advanceTaskGates(state: TaskDriveState): Promise<TaskProgress> {
     state.stage = "review"
     return taskProgress(state, evidence)
   }
-  const outcome = await handleGateFailure(state.context, results)
-  if (outcome) return terminalTaskProgress(outcome)
-  state.packet = developFeedbackPacket(evidence, state.context.worktree)
-  state.stage = "develop"
-  return taskProgress(state, evidence)
+  state.context.tstate.gateAttempts += 1
+  return retryTaskImplementation(state, "gate", evidence)
 }
 
 async function advanceTaskReview(
@@ -1036,11 +1173,8 @@ async function advanceTaskReview(
     state.stage = "land"
     return taskProgress(state, JSON.stringify(verdict))
   }
-  const outcome = await handleTaskRejection(state.context, verdict)
-  if (outcome) return terminalTaskProgress(outcome)
-  state.packet = rejectionChecklist(verdict)
-  state.stage = "develop"
-  return taskProgress(state, JSON.stringify(verdict))
+  state.context.tstate.reviewAttempts += 1
+  return retryTaskImplementation(state, "review", rejectionChecklist(verdict))
 }
 
 /** Persist the gate stage and run commands in configured order within the shared task checkout. */
@@ -1073,32 +1207,6 @@ async function runTaskGates(
     },
   )
   return results
-}
-
-async function handleGateFailure(
-  context: TaskRunContext,
-  results: Array<{ passed: boolean; output: string }>,
-): Promise<TaskOutcome | undefined> {
-  const { deps, task, checkpoint, tstate } = context
-  const { config, log, root } = deps
-  tstate.gateAttempts += 1
-  await saveCheckpoint(root, checkpoint)
-  if (tstate.gateAttempts >= config.gateIterations) {
-    return failTask(
-      context,
-      `gate(s) failed after ${tstate.gateAttempts} attempts:\n${results.map((result) => result.output).join("\n")}`,
-    )
-  }
-  log(
-    `task ${task.id}: gate failure ${tstate.gateAttempts}/${config.gateIterations}, returning output to the developer`,
-  )
-  await roleMilestone(
-    deps.api,
-    deps.invokingSessionID,
-    `Task ${task.id}: gates failed; returning evidence to its developer (${tstate.gateAttempts}/${config.gateIterations}).`,
-    { task: task.id, stage: "gate", outcome: "failed" },
-  )
-  return undefined
 }
 
 /**
@@ -1177,91 +1285,6 @@ async function acceptTaskReview(context: TaskRunContext): Promise<TaskOutcome> {
   }
   statuses.set(task.id, "done")
   return { task, ok: true, detail: landed }
-}
-
-async function handleTaskRejection(
-  context: TaskRunContext,
-  verdict: Verdict | null,
-): Promise<TaskOutcome | undefined> {
-  const { task, tstate, checkpoint, deps } = context
-  const { config, root, log } = deps
-  if (!verdict) {
-    tstate.transientRetries += 1
-    if (tstate.transientRetries >= config.agentRetries) {
-      return failTask(context, "reviewer never produced a valid verdict object")
-    }
-  }
-  tstate.reviewAttempts += 1
-  await saveCheckpoint(root, checkpoint)
-  if (tstate.reviewAttempts < config.reviewerIterations) {
-    log(
-      `task ${task.id}: review reject ${tstate.reviewAttempts}/${config.reviewerIterations}, sending findings back as a checklist`,
-    )
-    return undefined
-  }
-  return runReviewerEditPass(context, verdict)
-}
-
-/** At the review cap, allow one fix pass, then require gates and fresh independent acceptance. */
-async function runReviewerEditPass(
-  context: TaskRunContext,
-  verdict: Verdict | null,
-): Promise<TaskOutcome> {
-  const { task, deps, worktree } = context
-  const { api, config, invokingSessionID, log, plan } = deps
-  const model = config.models.reviewer ?? ""
-  const findings = verdict?.findings ?? [
-    {
-      title: "reviewer reply was not a valid verdict object after one retry",
-      severity: "major" as const,
-    },
-  ]
-  log(
-    `task ${task.id}: review cap exhausted, running one reviewer edit pass${model ? ` in a subagent on ${model}` : ""}`,
-  )
-  await taskStage(deps, "review fixes")
-  const packet = `${reviewerFixPacket(findings, worktree)}\n\n${instructionBlockForTask(context)}`
-  const sessionId = await spawnSession(api, {
-    parentID: invokingSessionID,
-    title: `Reviewer: ${task.file} — fixes`,
-    directory: worktree,
-    agent: "build",
-    permissions: editPassRules(plan),
-    model,
-  })
-  try {
-    await promptAndExtract(api, sessionId, packet, {
-      retries: config.agentRetries,
-      backoffMs: config.agentRetryBackoffMs,
-      signal: deps.taskSignal,
-    })
-  } finally {
-    await finishRoleSession(api, invokingSessionID, sessionId)
-  }
-  await restorePlanRecord(worktree, plan.relPath)
-  if (!(await statusClean(worktree))) {
-    await commitAll(worktree, `chore: apply review fixes for ${task.id}`)
-  }
-  const gates = await runTaskGates(context)
-  if (gates.some((gate) => !gate.passed)) {
-    return failTask(context, "the reviewer edit pass did not pass the gates")
-  }
-  const reviewed = await requestTaskReview(context)
-  if (reviewed?.verdict !== "ACCEPT") {
-    return failTask(context, "the reviewer edit pass did not receive independent acceptance")
-  }
-  return acceptTaskReview(context)
-}
-
-/** Fresh fix workers receive the full approved task, not just an ungrounded checklist. */
-function instructionBlockForTask(context: TaskRunContext): string {
-  return developBriefPacket({
-    plan: context.deps.plan,
-    task: context.task,
-    worktree: context.worktree,
-    root: context.worktree,
-    instructions: context.instructions,
-  })
 }
 
 function rejectionChecklist(verdict: Verdict | null): string {
@@ -1562,7 +1585,7 @@ function replayPlanBranch(options: {
   return mergeBranch(worktree, planBranch, `chore: merge plan head into ${task.id}`)
 }
 
-/** Let the developer edit conflicts; abort remaining markers or restore the plan record and commit. */
+/** Conflict workers share failure-aware retries and architect ownership with ordinary implementation. */
 async function resolveTaskConflict(
   deps: FactoryDeps,
   options: {
@@ -1572,44 +1595,14 @@ async function resolveTaskConflict(
   },
   conflicts: string[],
 ): Promise<void> {
-  const { api, plan, config, invokingSessionID, log } = deps
+  const { plan } = deps
   const { checkpoint, task } = options
   const worktree = checkpoint.tasks[task.id].worktree
-  log(
-    `task ${task.id}: resolving the conflicted files ${config.models.developer ? `in a developer subagent on ${config.models.developer}` : "in the invoking session"}`,
-  )
-  const packet = resolveConflictPacket(conflicts, worktree)
-  await taskStage(deps, "resolve conflicts")
-  const instructions = await collectInstructionFiles(worktree, task.touches)
-  const brief = developBriefPacket({ plan, task, worktree, root: worktree, instructions })
-  const delegated = `${packet}\n\n${brief}`
-  const sessionId = await spawnSession(api, {
-    parentID: invokingSessionID,
-    title: `Developer: ${task.file} — conflict resolution`,
-    directory: worktree,
-    agent: "build",
-    permissions: developerRules(plan),
-    model: config.models.developer ?? "",
-  })
+  const context = await replayTaskContext(deps, options)
   try {
-    await promptAndExtract(api, sessionId, delegated, {
-      retries: config.agentRetries,
-      backoffMs: config.agentRetryBackoffMs,
-      timeoutMs: false,
-      signal: deps.taskSignal,
-    })
+    if (!(await runConflictImplementation(context, conflicts))) return
   } finally {
-    await finishRoleSession(api, invokingSessionID, sessionId)
-  }
-  const unresolved = await Promise.all(
-    conflicts.map(async (path) => {
-      const text = await readFile(join(worktree, path), "utf8").catch(() => "")
-      return CONFLICT_MARKER_PATTERN.test(text)
-    }),
-  )
-  if (unresolved.some(Boolean)) {
-    await gitOk(worktree, ["merge", "--abort"])
-    return
+    await removeDeveloper(context)
   }
   await restorePlanRecord(worktree, plan.relPath, checkpoint.planBranch)
   await writeTaskStatus(worktree, plan, task, { status: "in_review" })
@@ -1621,14 +1614,70 @@ async function resolveTaskConflict(
   await verifyConflictReplay(deps, options)
 }
 
-/** Conflict edits invalidate prior proof and acceptance; a fresh reviewer must judge the merged tree. */
-async function verifyConflictReplay(
+async function runConflictImplementation(
+  context: TaskRunContext,
+  conflicts: string[],
+): Promise<boolean> {
+  const { deps, task, worktree, instructions, tstate } = context
+  const input = { plan: deps.plan, task, worktree, root: worktree, instructions }
+  const brief = tstate.architectTakenOver
+    ? architectTakeoverPacket(input)
+    : developBriefPacket(input)
+  const packet = `${resolveConflictPacket(conflicts, worktree)}\n\n${brief}\n\n${failureHistoryPacket(tstate)}`
+  let reply: string
+  try {
+    reply = await developTask(
+      context,
+      packet,
+      `Resolve conflicts in ${conflicts.join(", ")}`,
+      " — conflict resolution",
+    )
+  } catch (error) {
+    deps.taskSignal?.throwIfAborted()
+    return retryConflictImplementation(context, `Conflict worker failed: ${errorMessage(error)}`)
+  }
+  const report = parseDeveloperReport(reply)
+  if (!report || report.status === "FAILED") {
+    return retryConflictImplementation(
+      context,
+      report
+        ? `${report.reason}\n${report.failed.join("\n")}`
+        : "Conflict worker did not return a valid implementation report.",
+    )
+  }
+  const unresolved = await Promise.all(
+    conflicts.map(async (path) => {
+      const text = await readFile(join(worktree, path), "utf8")
+      return CONFLICT_MARKER_PATTERN.test(text) ? path : ""
+    }),
+  )
+  if (!unresolved.some(Boolean)) return true
+  const evidence = `Unresolved conflict markers remain in: ${unresolved.filter(Boolean).join(", ")}`
+  await collectFailureDiagnosis(context, evidence)
+  return retryConflictImplementation(context, evidence)
+}
+
+async function retryConflictImplementation(
+  context: TaskRunContext,
+  evidence: string,
+): Promise<boolean> {
+  await gitOk(context.worktree, ["merge", "--abort"])
+  const progress = await retryTaskImplementation(
+    { context, stage: "develop", accepted: false },
+    "develop",
+    evidence,
+  )
+  if (progress.done) throw new Error(progress.evidence)
+  return false
+}
+
+async function replayTaskContext(
   deps: FactoryDeps,
   options: Parameters<typeof resolveTaskConflict>[1],
-): Promise<void> {
+): Promise<TaskRunContext> {
   const { checkpoint, task, serialized } = options
   const tstate = checkpoint.tasks[task.id]
-  const context: TaskRunContext = {
+  return {
     deps,
     checkpoint,
     task,
@@ -1640,39 +1689,29 @@ async function verifyConflictReplay(
     developed: false,
     instructions: await collectInstructionFiles(tstate.worktree, task.touches),
   }
+}
+
+/** Conflict edits invalidate prior proof and acceptance; a fresh reviewer must judge the merged tree. */
+async function verifyConflictReplay(
+  deps: FactoryDeps,
+  options: Parameters<typeof resolveTaskConflict>[1],
+): Promise<void> {
+  const context = await replayTaskContext(deps, options)
   try {
-    await verifyReplayRounds(context)
+    await verifyReplayRounds({ context, stage: "gate", accepted: false })
   } finally {
     await removeDeveloper(context)
   }
 }
 
-async function verifyReplayRounds(context: TaskRunContext, round = 0): Promise<void> {
-  const { config } = context.deps
-  const budget = config.gateIterations + config.reviewerIterations
-  if (round < budget) {
-    const gates = await runTaskGates(context)
-    if (gates.some((gate) => !gate.passed)) {
-      if (context.tstate.gateAttempts + 1 >= config.gateIterations) {
-        throw new Error("conflict resolution did not pass the task gates")
-      }
-      await developTask(
-        context,
-        `${createDevelopPacket(context)}\n\n${developFeedbackPacket(gates.map((gate) => gate.output).join("\n"), context.worktree)}`,
-      )
-      context.tstate.gateAttempts += 1
-      return verifyReplayRounds(context, round + 1)
-    }
-    const verdict = await requestTaskReview(context)
-    if (verdict?.verdict === "ACCEPT") return
-    if (context.tstate.reviewAttempts + 1 >= config.reviewerIterations) {
-      throw new Error("conflict resolution did not receive independent acceptance")
-    }
-    await developTask(context, `${createDevelopPacket(context)}\n\n${rejectionChecklist(verdict)}`)
-    context.tstate.reviewAttempts += 1
-    return verifyReplayRounds(context, round + 1)
-  }
-  throw new Error("conflict verification exhausted its budget")
+async function verifyReplayRounds(state: TaskDriveState): Promise<void> {
+  if (state.stage === "land") return
+  const progress = await advanceTaskStage(
+    state,
+    "Verify and repair the merged task without repeating failed approaches.",
+  )
+  if (progress.done) throw new Error(progress.evidence)
+  return verifyReplayRounds(state)
 }
 
 /** Run bounded gate/review/fix rounds; only an explicit ACCEPT closes integration. */

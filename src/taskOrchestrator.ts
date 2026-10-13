@@ -34,7 +34,7 @@ export interface TaskOrchestrator {
 
 /** Host-verified state returned after one task-orchestrator tool call. */
 export interface TaskProgress {
-  stage: "develop" | "gate" | "review" | "land" | "done" | "failed"
+  stage: "develop" | "architect" | "gate" | "review" | "land" | "done" | "failed"
   done: boolean
   evidence: string
   outcome?: { ok: boolean; detail: string }
@@ -166,11 +166,16 @@ async function driveBoundTask(entry: ActiveTask) {
 Call makina_task with action="advance" to run the next host-authorized stage, then read its evidence and call it again until done=true; remain in this model/tool loop and do not end your turn before a terminal result.
 The tool spawns and awaits YOUR developer/reviewer children, runs gates, and lands accepted work; the main chat only schedules tasks and waits for your final report.
 Before a developer pass, optionally call makina_task with action="architect" and a focused question for one read-only architecture consultation.
+When a developer fails, read its reason, attempted approaches, and failed checks; include that evidence and a specific corrective direction in instructions for the fresh developer, never blindly repeat the previous request.
+The host retains and forwards the complete failure history on every retry; when its retry budget is exhausted, stage="architect" means action="advance" delegates implementation directly to the architect, who must address the task itself rather than advise or spawn another developer.
 Use instructions to focus each role on the approved packet and actual findings; never implement, edit, run shell commands, spawn native subagents, or claim acceptance yourself.
 After done=true, report the verified outcome concisely upwards and stop; do not rerun a terminal task.
 
 # Initial stage
 ${entry.progress.stage}
+
+# Initial evidence
+${entry.progress.evidence}
 
 # Approved task context
 ${task.brief}`

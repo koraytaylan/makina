@@ -20,6 +20,7 @@ export function readFactoryConfigText(root: string): Promise<string> {
 const CAP_KEYS = [
   "gate_iterations",
   "reviewer_iterations",
+  "developer_retries",
   "agent_retries",
   "agent_retry_backoff_ms",
   "plan_critic_iterations",
@@ -52,6 +53,7 @@ function initialConfig(): FactoryConfig {
     taskGrain: "intern",
     gateIterations: 5,
     reviewerIterations: 3,
+    developerRetries: 3,
     agentRetries: 3,
     agentRetryBackoffMs: 500,
     planCriticIterations: 3,
@@ -138,6 +140,7 @@ function applyCaps(value: unknown, config: FactoryConfig): void {
   }
   apply("gate_iterations", "gateIterations")
   apply("reviewer_iterations", "reviewerIterations")
+  apply("developer_retries", "developerRetries")
   apply("agent_retries", "agentRetries")
   apply("agent_retry_backoff_ms", "agentRetryBackoffMs")
   apply("plan_critic_iterations", "planCriticIterations")

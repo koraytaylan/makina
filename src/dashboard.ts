@@ -64,6 +64,7 @@ function taskStatus(value: unknown): TaskStatus | "unknown" {
 const stageStatus: Record<TaskCheckpoint["stage"], TaskStatus> = {
   registered: "todo",
   develop: "in_progress",
+  architect: "in_progress",
   gate: "in_progress",
   review: "in_review",
   land: "in_review",

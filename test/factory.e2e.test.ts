@@ -23,6 +23,7 @@ import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import type { FactoryConfig } from "../src/types.ts"
+import { completeReport, failedReport } from "./developerReport.ts"
 import { runTaskModel } from "./taskModel.ts"
 
 const regexPattern1 = /# Task (010\d-\S+)/u
@@ -36,6 +37,8 @@ const EXPECTED_SESSION_OPERATIONS = 7
 const REQUIRED_DELEGATE = /# Required delegate\n(developer|reviewer)/u
 const CANCELLATION_POLL_INTERVAL_MS = 150
 const PLAN_RECORD_PATH = "docs/plans/0001-add-math-module"
+const DEFAULT_DEVELOPER_ATTEMPTS = 4
+const LONG_FAILURE_DETAILS = 4500
 
 let roots: string[] = []
 
@@ -152,7 +155,8 @@ const MODELS_REVIEWER_ONLY = `base_branch = "main"\nconcurrency = 1\n\n[models]\
 type Kind =
   | "develop"
   | "review"
-  | "fix"
+  | "takeover"
+  | "diagnose"
   | "resolve"
   | "integration"
   | "integrationFix"
@@ -177,7 +181,8 @@ interface Script {
   architect?: ScriptHandler
   develop?: ScriptHandler
   review?: ScriptHandler
-  fix?: ScriptHandler
+  takeover?: ScriptHandler
+  diagnose?: ScriptHandler
   resolve?: ScriptHandler
   integration?: ScriptHandler
   integrationFix?: ScriptHandler
@@ -297,10 +302,34 @@ class FakeApi implements SessionApi {
     return Promise.resolve(undefined)
   }
 
+  private failureDelegate(
+    prompt: string,
+  ): { kind: Kind; handler: ScriptHandler | undefined } | undefined {
+    if (prompt.startsWith("Host verification of your implementation failed")) {
+      return {
+        kind: "diagnose",
+        handler:
+          this.script.diagnose ??
+          (() =>
+            failedReport(
+              "Host verification exposed an unresolved defect",
+              ["Implemented the approved packet and ran its proof"],
+              ["The host check failed; see the supplied host output"],
+            )),
+      }
+    }
+    if (prompt.startsWith("You are the task architect taking over implementation")) {
+      return { kind: "takeover", handler: this.script.takeover }
+    }
+    return undefined
+  }
+
   private dispatch(
     session: FakeSession,
     prompt: string,
   ): { kind: Kind; handler: ScriptHandler | undefined } {
+    const failureDelegate = this.failureDelegate(prompt)
+    if (failureDelegate) return failureDelegate
     if (
       prompt.startsWith("You are the task orchestrator") ||
       prompt.startsWith("Invalid task delegation") ||
@@ -321,7 +350,7 @@ class FakeApi implements SessionApi {
       return { kind: "architect", handler: this.script.architect }
     }
     // The verdict retry answers whichever review asked for it in this session.
-    if (prompt.includes("was not a valid verdict")) {
+    if (prompt.startsWith("Your reply was not a valid verdict")) {
       return { kind: session.lastKind, handler: this.script[session.lastKind] }
     }
     if (prompt.includes("Integration review round")) {
@@ -332,9 +361,6 @@ class FakeApi implements SessionApi {
       prompt.includes("You are the integration reviewer")
     ) {
       return { kind: "integration", handler: this.script.integration }
-    }
-    if (prompt.includes("one edit pass")) {
-      return { kind: "fix", handler: this.script.fix }
     }
     if (prompt.includes("Resolve the conflict markers")) {
       return { kind: "resolve", handler: this.script.resolve }
@@ -382,14 +408,20 @@ class FakeApi implements SessionApi {
       session.turns.push({ role: "user", text })
       const { kind, handler } = this.dispatch(session, text)
       const task = regexPattern1.exec(text)?.[1] ?? session.lastTask
-      if (!text.includes("was not a valid verdict")) {
+      if (!text.startsWith("Your reply was not a valid verdict")) {
         session.lastKind = kind
         session.lastTask = task
       }
       const key = `${kind}:${task}`
       const ordinal = (this.counts.get(key) ?? 0) + 1
       this.counts.set(key, ordinal)
-      const reply = (await handler?.({ kind, prompt: text, task, ordinal })) ?? "OK"
+      const answer = (await handler?.({ kind, prompt: text, task, ordinal })) ?? "OK"
+      const reply =
+        (kind === "develop" || kind === "takeover" || kind === "resolve") &&
+        !answer.trim().startsWith("{") &&
+        !answer.trim().startsWith("```")
+          ? completeReport(answer)
+          : answer
       session.turns.push({ role: "assistant", text: reply })
       return {}
     } finally {
@@ -839,6 +871,185 @@ test(
     expect(briefing).toContain("exit 1")
     // The feedback packet still names the worktree: the conversation works there.
     expect(briefing).toContain(".makina/factory/0001-add-math-module/wt/")
+    expect(briefing).toContain("Host verification exposed an unresolved defect")
+    expect(
+      h.api.created.filter((entry) => entry.title === "Developer: 0101-add-math-functions"),
+    ).toHaveLength(2)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "three fresh retries carry complete diagnostics before an architect implements directly",
+  async () => {
+    const history: string[] = []
+    const h = await harness(
+      "failure-history",
+      "bun run checks/verify-mathmod.ts",
+      {
+        orchestrate: ({ prompt }) =>
+          JSON.stringify({
+            role: REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer",
+            instructions: prompt.includes("Previous stage evidence:")
+              ? "Use the reported failure cause; implement a different approach, preserving the proof."
+              : "Implement the approved API and report the real proof output.",
+          }),
+        develop: ({ task, ordinal, prompt }) => {
+          if (task !== "0101-add-math-functions") return devWork(prompt)
+          for (const prior of history) expect(prompt).toContain(prior)
+          const reason = `Cause ${ordinal}: existing approach cannot represent the input`
+          const failure = `Failed check ${ordinal}: exit 1, expected input rejected${ordinal === DEFAULT_DEVELOPER_ATTEMPTS ? "x".repeat(LONG_FAILURE_DETAILS) + " final diagnostic" : ""}`
+          history.push(reason, `Approach ${ordinal}`, failure)
+          return failedReport(reason, [`Approach ${ordinal}`], [failure])
+        },
+        takeover: ({ prompt }) => {
+          for (const prior of history) expect(prompt).toContain(prior)
+          expect(prompt).toContain("Address this task yourself")
+          expect(prompt).toContain("do not merely advise")
+          expect(prompt).toContain("implement a different approach")
+          return devWork(prompt)
+        },
+        review: ACCEPT,
+        integration: ACCEPT,
+      },
+      { configText: MODELS_ALL },
+    )
+    expect(await h.run()).toStartWith("completed:")
+    expect(
+      h.api.created.filter((entry) => entry.title === "Developer: 0101-add-math-functions"),
+    ).toHaveLength(DEFAULT_DEVELOPER_ATTEMPTS)
+    const state = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks[
+      "add-math-functions"
+    ]
+    expect(state?.developerFailureCount).toBe(DEFAULT_DEVELOPER_ATTEMPTS)
+    expect(state?.developerFailures).toHaveLength(DEFAULT_DEVELOPER_ATTEMPTS)
+    expect(state?.architectTakenOver).toBe(true)
+    expect(state?.stage).toBe("done")
+    expect((await sh(h.root, "bun run checks/verify-mathmod.ts")).code).toBe(0)
+    expect(h.api.interrupted).toHaveLength(h.api.created.length)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test("architect takeover uses its configured model while preserving host-owned edit boundaries", async () => {
+  const h = await harness(
+    "architect-boundaries",
+    "true",
+    {
+      develop: ({ task, prompt }) =>
+        task === "0101-add-math-functions"
+          ? failedReport("Proof is blocked", ["Ran proof"], ["Proof exits 1"])
+          : devWork(prompt),
+      takeover: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    },
+    { configText: MODELS_ALL },
+  )
+  h.config.developerRetries = 1
+  expect(await h.run()).toStartWith("completed:")
+  const architect = h.api.created.find(
+    (entry) => entry.title === "Architect: 0101-add-math-functions — takeover",
+  )
+  expect(architect).toMatchObject({
+    parentID: "child-1",
+    model: { providerID: "test", id: "arch-model" },
+  })
+  expect(architect?.permissions).toContainEqual({ action: "edit", resource: "*", effect: "allow" })
+  expect(architect?.permissions).toContainEqual({
+    action: "subagent",
+    resource: "*",
+    effect: "deny",
+  })
+  expect(architect?.permissions).toContainEqual({
+    action: "edit",
+    resource: `${PLAN_RECORD_PATH}/**`,
+    effect: "deny",
+  })
+})
+
+test(
+  "developer, gate, and review failures consume one shared configurable retry budget",
+  async () => {
+    const h = await harness(
+      "mixed-failures",
+      "bun run checks/verify-mathmod.ts && test -f .gate-magic",
+      {
+        develop: async ({ task, ordinal, prompt }) => {
+          if (task !== "0101-add-math-functions") return devWork(prompt)
+          if (ordinal === 1) return devWork(prompt)
+          if (ordinal === 2) {
+            await writeFile(join(checkoutOf(prompt), ".gate-magic"), "ok")
+            return devWork(prompt)
+          }
+          expect(prompt).toContain("gate 'unit'")
+          expect(prompt).toContain("Required API edge case remains unproved")
+          return failedReport(
+            "Cannot prove the edge case",
+            ["Tried the existing proof"],
+            ["Missing edge case assertion"],
+          )
+        },
+        review: ({ task, ordinal }) =>
+          task === "0101-add-math-functions" && ordinal === 1
+            ? verdictReply("REJECT", [
+                { title: "Required API edge case remains unproved", severity: "major" },
+              ])
+            : verdictReply("ACCEPT"),
+        takeover: ({ prompt }) => {
+          expect(prompt).toContain("Missing edge case assertion")
+          expect(prompt).toContain("gate 'unit'")
+          expect(prompt).toContain("Required API edge case remains unproved")
+          return devWork(prompt)
+        },
+        integration: ACCEPT,
+      },
+    )
+    h.config.developerRetries = 2
+    expect(await h.run()).toStartWith("completed:")
+    const taskCheckpoint = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks[
+      "add-math-functions"
+    ]
+    expect(taskCheckpoint?.developerFailures?.map((failure) => failure.stage)).toEqual([
+      "gate",
+      "review",
+      "develop",
+    ])
+    expect(
+      h.api.created.filter((entry) => entry.title === "Developer: 0101-add-math-functions"),
+    ).toHaveLength(h.config.developerRetries + 1)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "malformed reports and unavailable diagnostics are retained for the next worker",
+  async () => {
+    const h = await harness(
+      "invalid-developer-report",
+      "bun run checks/verify-mathmod.ts && test -f .gate-magic",
+      {
+        develop: async ({ task, ordinal, prompt }) => {
+          if (task !== "0101-add-math-functions") return devWork(prompt)
+          if (ordinal === 1) return '{"status":"COMPLETE"}'
+          if (ordinal === 2) return devWork(prompt)
+          expect(prompt).toContain('Worker report and diagnosis:\n{"status":"COMPLETE"}')
+          expect(prompt).toContain("Failure diagnosis unavailable:")
+          expect(prompt).toContain("diagnosis transport failed")
+          await writeFile(join(checkoutOf(prompt), ".gate-magic"), "ok")
+          return devWork(prompt)
+        },
+        diagnose: () => {
+          throw new Error("diagnosis transport failed")
+        },
+        review: ACCEPT,
+        integration: ACCEPT,
+      },
+    )
+    h.config.agentRetries = 1
+    h.config.agentRetryBackoffMs = 1
+    expect(await h.run()).toStartWith("completed:")
+    expect(h.api.created.some((entry) => String(entry.title).endsWith("— takeover"))).toBe(false)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -924,7 +1135,7 @@ test(
 )
 
 test(
-  "review cap exhaustion: one reviewer edit pass requires fresh acceptance before landing",
+  "developer retry exhaustion after review rejection: architect takeover requires fresh acceptance",
   async () => {
     let fixed = false
     const h = await harness("editpass", "bun run checks/verify-mathmod.ts", {
@@ -939,7 +1150,7 @@ test(
               },
             ])
           : verdictReply("ACCEPT"),
-      fix: ({ prompt }) => {
+      takeover: ({ prompt }) => {
         fixed = true
         return `Applied the fixes in ${checkoutOf(prompt)}; Done when passes: exit 0.`
       },
@@ -948,11 +1159,15 @@ test(
     const report = await h.run()
 
     expect(report).toStartWith("completed:")
-    const editPass = h.api.prompts.find((text) => text.includes("one edit pass"))
+    const editPass = h.api.prompts.find((text) =>
+      text.startsWith("You are the task architect taking over implementation"),
+    )
     expect(editPass).toBeDefined()
     expect(editPass).toContain(".makina/factory/0001-add-math-module/wt/")
     expect(
-      h.api.created.some((entry) => entry.title === "Reviewer: 0101-add-math-functions — fixes"),
+      h.api.created.some(
+        (entry) => entry.title === "Architect: 0101-add-math-functions — takeover",
+      ),
     ).toBe(true)
     expect(h.api.promptsOf("fake-parent")).toEqual([])
   },
@@ -1309,18 +1524,16 @@ test("task coordinators require a selected main model even with all role overrid
   expect((await sh(h.root, "git rev-parse HEAD")).output).toBe(before)
 })
 
-test("a reviewer edit pass cannot approve itself even when gates pass", async () => {
+test("an architect takeover cannot approve itself even when gates pass", async () => {
   const h = await harness("edit-without-acceptance", "true", {
     develop: DEVELOP,
     review: () => verdictReply("REJECT", [{ title: "proof incomplete", severity: "major" }]),
-    fix: () => "Fixed; gates pass.",
+    takeover: () => "Fixed; gates pass.",
     integration: ACCEPT,
   })
   const report = await h.run()
   expect(report).toStartWith("failed:")
-  expect(h.logs.some((entry) => entry.includes("did not receive independent acceptance"))).toBe(
-    true,
-  )
+  expect(h.logs.some((entry) => entry.includes("Architect takeover failed at review"))).toBe(true)
   expect(
     h.api.created.filter((entry) => String(entry.title).startsWith("Reviewer:")).length,
   ).toBeGreaterThan(h.config.reviewerIterations)
@@ -1329,6 +1542,55 @@ test("a reviewer edit pass cannot approve itself even when gates pass", async ()
     "plan/0001-add-math-module",
   )
 })
+
+test.each(["report", "gate", "session"])(
+  "an unsuccessful architect %s stops without another developer loop",
+  async (failureKind) => {
+    const h = await harness(
+      `architect-${failureKind}-failure`,
+      "bun run checks/verify-mathmod.ts && test -f .architect-ready",
+      {
+        develop: () =>
+          failedReport(
+            "Existing API cannot represent the input",
+            ["Tried the existing API"],
+            ["Missing input fails"],
+          ),
+        takeover: ({ prompt }) => {
+          expect(prompt).toContain("Existing API cannot represent the input")
+          if (failureKind === "session") throw new Error("architect session unavailable")
+          if (failureKind === "report")
+            return failedReport(
+              "Repair is blocked",
+              ["Inspected both failed approaches"],
+              ["Required API is unavailable"],
+            )
+          return devWork(prompt)
+        },
+        review: ACCEPT,
+        integration: ACCEPT,
+      },
+    )
+    h.config.developerRetries = 1
+    h.config.agentRetries = 1
+    h.config.agentRetryBackoffMs = 1
+    expect(await h.run()).toStartWith("failed:")
+    expect(
+      h.api.created.filter((entry) => entry.title === "Developer: 0101-add-math-functions"),
+    ).toHaveLength(2)
+    expect(
+      h.api.created.filter((entry) => String(entry.title).endsWith("— takeover")),
+    ).toHaveLength(1)
+    const taskCheckpoint = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks[
+      "add-math-functions"
+    ]
+    expect(taskCheckpoint?.stage).toBe("failed")
+    expect(taskCheckpoint?.developerFailures).toHaveLength(h.config.developerRetries + 2)
+    expect(h.logs.some((entry) => entry.includes("Architect takeover failed"))).toBe(true)
+    expect(h.api.interrupted).toHaveLength(h.api.created.length)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 test("a rejected landing milestone cannot invalidate an already-landed task", async () => {
   const h = await harness("landing-notification-error", "true", {
@@ -1764,6 +2026,59 @@ test("parallel conflicts are replayed and staged by the host without losing task
   expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")
 })
 
+test.each(["report", "markers"])(
+  "failed conflict %s retries carry diagnostics and transfer to the architect",
+  async (failureKind) => {
+    const h = await harness(
+      `conflict-${failureKind}-history`,
+      "true",
+      {
+        develop: async ({ prompt }) => {
+          const reply = await devWork(prompt)
+          await writeFile(
+            join(checkoutOf(prompt), "README.md"),
+            `# ${prompt.includes("0101-") ? "mathmod" : "mathops"}\n`,
+          )
+          return reply
+        },
+        review: ACCEPT,
+        resolve: async ({ prompt, ordinal }) => {
+          if (ordinal <= 2)
+            return failureKind === "report"
+              ? failedReport(
+                  "Cannot reconcile the headings",
+                  ["Inspected both headings"],
+                  ["Conflicting README.md headings remain"],
+                )
+              : "Claimed to fix it but left the markers."
+          expect(prompt).toContain("Address this task yourself")
+          expect(prompt).toContain(
+            failureKind === "report"
+              ? "Cannot reconcile the headings"
+              : "Unresolved conflict markers remain in: README.md",
+          )
+          await writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod and mathops\n")
+          return "Resolved both headings; proof passes."
+        },
+        integration: ACCEPT,
+      },
+      { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
+    )
+    h.config.developerRetries = 1
+    expect(await h.run()).toStartWith("completed:")
+    expect(
+      h.api.created.filter(
+        (entry) =>
+          String(entry.title).startsWith("Architect:") &&
+          String(entry.title).endsWith("— conflict resolution"),
+      ),
+    ).toHaveLength(1)
+    expect(await Bun.file(join(h.root, "README.md")).text()).toBe("# mathmod and mathops\n")
+    expect(h.api.interrupted).toHaveLength(h.api.created.length)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 test("failed developer sessions are stopped and retained while retry budgets reset", async () => {
   const state = { broken: true }
   const isBroken = (): boolean => state.broken
@@ -1775,7 +2090,14 @@ test("failed developer sessions are stopped and retained while retry budgets res
         if (isBroken()) {
           throw new Error("model unavailable")
         }
+        if (prompt.includes("# Task 0101-add-math-functions")) {
+          expect(prompt).toContain("model unavailable")
+          expect(prompt).toContain("architect model unavailable")
+        }
         return devWork(prompt)
+      },
+      takeover: () => {
+        throw new Error("architect model unavailable")
       },
       review: ACCEPT,
       integration: ACCEPT,
@@ -1789,6 +2111,12 @@ test("failed developer sessions are stopped and retained while retry budgets res
   state.broken = false
   expect(await h.run()).toStartWith("completed:")
   expect(h.api.interrupted).toHaveLength(h.api.created.length)
+  const taskCheckpoint = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks[
+    "add-math-functions"
+  ]
+  expect(taskCheckpoint?.developerFailureCount).toBe(0)
+  expect(taskCheckpoint?.developerFailures).toHaveLength(DEFAULT_DEVELOPER_ATTEMPTS + 1)
+  expect(taskCheckpoint?.architectTakenOver).toBe(false)
 })
 
 test("safe stops preserve landed tasks and resume the remaining work", async () => {
