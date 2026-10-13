@@ -313,7 +313,7 @@ export function authorPacket(input: AuthorPacketInput): string {
       ? ` Drafts already staged for approval: ${input.stagedDrafts.join(", ")}.`
       : ""
   const draftDir = join(input.draftsDir, `${input.nextNumber}-<ascii-slug>`)
-  return `You are authoring a Makina-style plan for the makina factory, right here in this conversation. Work every pass in the main thread — the user watches it evolve and can steer mid-flight — and spawn subagents from here for research and criticism. The repository you plan for is ${input.root}: read and search anything inside it, but keep it untouched — write no file inside it and run no git command that writes; nothing may create files or commits in the repository until /makina-plan-approve publishes the draft. Your draft is staged outside it, in ${input.draftsDir}; write the draft there only. You may spawn read-only \`explore\` subagents for research and criticism, and \`general\` for multi-step research.
+  return `You are the architect subagent authoring a Makina-style plan for the makina factory. Incorporate the orchestrator's accepted preflight review and all its findings; do not repeat the initial worth-planning decision. The repository you plan for is ${input.root}: read and search anything inside it, but keep it untouched — write no file inside it and run no git command that writes; nothing may create files or commits in the repository until /makina-plan-approve publishes the draft. Your draft is staged outside it, in ${input.draftsDir}; write the draft there only. You may spawn read-only \`explore\` subagents for research and criticism, and \`general\` for multi-step research.
 
 # Objective
 
@@ -333,11 +333,11 @@ Existing plans in the repository: ${existing}.${staged} Your plan number is ${in
 
 # Preflight
 
-Read the repo's AGENTS.md / CONTRIBUTING.md and note the quality-gate commands — task Done whens must name commands the repo actually has. Use explore subagents to map the code the objective touches and the conventions. List what you found before writing.
+Read the repo's AGENTS.md / CONTRIBUTING.md and note the quality-gate commands — task Done whens must name commands the repo actually has. Review the orchestrator's preflight notes and findings. Use explore subagents to map the code the objective touches and the conventions. List what you found before writing.
 
 # The four passes
 
-Work the passes in order. After each pass, spawn a fresh \`explore\` subagent as the plan critic and fix its findings before the next pass; a pass is done when its critic answers FINDINGS: none.
+Work the passes in order. After each pass, spawn a fresh read-only reviewer subagent as the plan critic and fix its findings before the next pass; a pass is done when its critic answers FINDINGS: none. The orchestrator's initial preflight reviewer is not a substitute for these authoring reviews.
 
 **1. Outline** — slug, title, scope, workstreams, and per task its WWSS sequence, id, title, workstream, kind, and a one-line proof (the future Done when). Every task is one independently failing proof; split fan-out into parallel tasks (depends_on: []); sequence with depends_on only when the later task cannot compile or prove itself without the earlier. One owner per file: two non-chore tasks never list the same non-lockfile path. Give the critic the outline and the objective.
 
@@ -345,7 +345,7 @@ Work the passes in order. After each pass, spawn a fresh \`explore\` subagent as
 
 **3. Packets** — write the real files: PLAN.md (with its frontmatter: \`objective\`, \`depends_on\`, \`status: todo\`), STATUS.md, and every tasks/WWSS-<id>.md with full frontmatter, closed-packet Steps: (every file, function, type, and command named), exhaustive touches (companion files included), and the Done when citing its INV ids. Intern grain: a junior engineer finishes a task from the document alone in 15-30 minutes; more than six numbered steps is too coarse; kind: chore only for deletions and sweeps.
 
-**4. Closure** — call the makina_validate_plan tool with your draft directory (path: ${draftDir}); it returns every independent issue at once — layout, frontmatter, DAG, declarations, invariant closure, grain. Fix them all; repeat until ok: true. Then spawn one last explore critic on the whole draft; fix its findings; re-validate. Only a clean validator AND a clean critic complete the draft.
+**4. Closure** — call the makina_validate_plan tool with your draft directory (path: ${draftDir}); it returns every independent issue at once — layout, frontmatter, DAG, declarations, invariant closure, grain. Fix them all; repeat until ok: true. Then spawn a fresh read-only reviewer on the complete draft. The reviewer checks objective coverage and feasibility, whether the work is already implemented/planned, task breakdown and proofs, dependency/collision conflicts, architecture and invariants, missing work, and blockers; require an explicit ACCEPT with no unresolved findings. For every rejection, fix the draft and repeat validator plus independent review until accepted. Only a clean validator AND an explicit clean reviewer acceptance complete the draft.
 
 # Finish — report for approval (no repository writes, no commits)
 

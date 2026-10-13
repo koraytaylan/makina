@@ -64,11 +64,11 @@ export interface SessionApi {
 }
 
 /**
- * The chat-side contract of every makina command: the invoking session is the
- * orchestrator — plan authoring and factory control evolve in its
- * conversation, visible and steerable; implementation work always runs in
- * task-orchestrator children, which delegate to nested role children pinned
- * to a model override or the main chat's selection.
+ * The chat-side contract of every makina command: plan authoring uses a
+ * visible orchestrator child, while the invoking session coordinates factory
+ * control; implementation work always runs in task-orchestrator children,
+ * which delegate to nested role children pinned to a model override or the
+ * main chat's selection.
  * Synthetic milestones do not wake the orchestrator, and completed children
  * retain their transcripts; implementation results return through the main
  * conversation's host-managed factory tool.

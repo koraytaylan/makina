@@ -1,14 +1,16 @@
 # opencode-makina
 
 A plugin for [OpenCode](https://opencode.ai/v2/) that implements Makina's
-plan pipeline in the host, not the prompt: `/makina-plan` authors a plan
-under the authoring contract as a draft staged outside the repository,
+plan pipeline in the host, not the prompt: `/makina-plan` starts a visible,
+model-pinned orchestrator that screens the request with a reviewer before
+commissioning an architect to author and review a draft staged outside the
+repository,
 `/makina-plan-review` shows the staged draft as a full TUI page,
 `/makina-plan-approve` publishes the approved draft under `docs/plans/`
 (the only step that writes files or commits), and `/makina-implement`
 executes it with the factory state machine. The invoking conversation remains
-the main coordinator; each dependency-ready task gets its own orchestrator
-subagent, titled with its role, numbered task ID, and current stage, which
+the implementation coordinator; each dependency-ready task gets its own
+orchestrator subagent, titled with its role, numbered task ID, and current stage, which
 requests nested developer, reviewer, and architect subagents (read-only advice or direct takeover)
 through its own session-scoped task tool, running the per-role models configured in
 `.makina/factory.toml [models]` (an unset role inherits the main chat's selected
@@ -18,7 +20,7 @@ model, never its work turns).
 
 | command | what it does |
 | --- | --- |
-| `/makina-plan <objective>` | Authors a plan **right here in this conversation**: the command hands the full four-pass protocol (outline → architecture → packets → closure) to the invoking session as a prompt, so the authoring evolves in the main thread, visible and steerable — the objective is never shipped off to a hidden session. Critics and research run as fresh read-only `explore` subagents the main thread spawns per the protocol, and the author iterates against the `makina_validate_plan` tool until the plan would publish. The draft is staged **outside the repository** (`~/.local/state/makina/drafts/<repo>-<hash>/`, or `$MAKINA_DRAFTS_DIR`): the protocol forbids every repository write and every git write command, so no files and no commits are created there until `/makina-plan-approve` — and approval validates fail-closed before publishing anything. |
+| `/makina-plan <objective>` | Admits a visible, model-pinned orchestrator child and returns after its prompt is accepted. The orchestrator checks feasibility, existing code/plans, and whether the request merits a plan with a fresh read-only reviewer; a rejection stops without a draft. On acceptance, it starts an architect with the review feedback, who researches and authors through outline → architecture → task packets → closure, running independent reviews and `makina_validate_plan` until clean. The staged draft is outside the repository (`~/.local/state/makina/drafts/<repo>-<hash>/`, or `$MAKINA_DRAFTS_DIR`); neither orchestrator nor architect may write repository files or git history. The orchestrator reports the finished draft for user review; `/makina-plan-approve` remains a separate, explicit publish-and-commit step. |
 | `/makina-plan-approve <N or name>` | Approves a staged draft: validates it fail-closed against the authoring contract (nothing publishes on any issue), copies it into `docs/plans/` (renumbering when its number was taken since drafting), commits only the plan directory, and consumes the draft. With no argument, approves the only staged draft or lists the staged ones. This is the only step of plan authoring that writes files or commits in the repository. |
 | `/makina-plan-review <N or name>` | **TUI only**: opens the plan review page — a full-page route showing a staged draft with its files in a left sidebar (plan documents first, then task packets) and the selected file's content in a scrollable main area. `↑↓` select a file / scroll content, `tab` switch pane, `r` reload the draft (it may still be growing while the author works), `esc` go back. Read-only: approval stays `/makina-plan-approve`. |
 | `/makina-implement <plan-dir or N>` | Records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main coordinator acknowledges it and invokes the host-managed `makina_implement` tool, which spawns a role-and-task-ID-titled orchestrator for each ready task, up to `concurrency`; titles show develop → gate → review → land → done (or failed), without plan slugs. Each task orchestrator delegates to nested developer/reviewer agents and can request read-only architect guidance; task results report upwards as they finish. The tool returns the verified final report directly to the conversation. Every review is independent; the host retains gates, retry caps, serialized landings, and integration review. Native tool interruption requests a safe stop after in-flight tasks finish; the dashboard also supports stopping and resuming. |
@@ -115,7 +117,7 @@ spend. `/makina-config` reads settings anywhere but writes them only inside a
 git repository.
 
 ```text
-/makina-plan add a retry budget to the HTTP client   # authors right here in the chat; draft staged outside the repo
+/makina-plan add a retry budget to the HTTP client   # reviewer preflight → architect; draft staged outside the repo
 /makina-plan-review 12                               # TUI page: draft files + content, read-only
 /makina-plan-approve 12                              # publishes docs/plans/0012-... and commits
 /makina-implement docs/plans/0012-retry-budget

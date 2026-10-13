@@ -1,9 +1,8 @@
 /**
- * Mock-model tests for the in-thread plan-authoring flow: the authoring
- * protocol rides entirely in the prompt submitted to the invoking session
- * (no child session, no agent file), the scripted "author" — the main
- * thread's agent — writes a real, contract-valid draft into the staging
- * area outside the repository, and the repository itself receives no files
+ * Mock-model tests for the orchestrated plan-authoring flow: the orchestrator
+ * receives a reviewer-first protocol in a visible child session, and the
+ * scripted architect writes a contract-valid draft into external staging
+ * outside the repository, while the repository receives no files
  * and no commits until approval publishes the draft under docs/plans/.
  * No model calls, no OpenCode server.
  */
@@ -93,6 +92,7 @@ class FakeApi implements SessionApi {
   private lastDelivery: unknown
   private root = ""
   created: Record<string, unknown> | undefined
+  private location = ""
 
   constructor(private readonly onPrompt?: (root: string, prompt: string) => Promise<void>) {}
 
@@ -105,12 +105,26 @@ class FakeApi implements SessionApi {
     return Promise.resolve({ id: "child-1" })
   }
   get(): Promise<Record<string, unknown>> {
-    return Promise.resolve({ id: this.lastSessionID })
+    return Promise.resolve({
+      id: this.lastSessionID,
+      model: { providerID: "test", id: "model" },
+      location: { directory: this.location || this.root },
+    })
   }
   remove(): Promise<void> {
     return Promise.resolve()
   }
   update(): Promise<void> {
+    return Promise.resolve()
+  }
+  move(input: { directory: string }): Promise<void> {
+    this.location = input.directory
+    return Promise.resolve()
+  }
+  environment(): Promise<void> {
+    return Promise.resolve()
+  }
+  interrupt(): Promise<void> {
     return Promise.resolve()
   }
   async prompt(input: Record<string, unknown>): Promise<unknown> {
@@ -195,7 +209,7 @@ test("draft staging inside a repository is refused without writing", async () =>
 })
 
 test(
-  "the four-pass protocol is handed to the invoking session as a prompt, and the draft lands outside the repository",
+  "the orchestrator receives reviewer-first authoring instructions and the draft stays outside the repository",
   async () => {
     stagingFor()
     const root = await buildRepo("handoff")
@@ -222,15 +236,22 @@ test(
       objective: "add integer math functions with a unit suite",
       log: (message) => logged.push(message),
     })
-    expect(api.saw.sessionID).toBe("main-1")
+    expect(api.saw.sessionID).toBe("child-1")
     expect(api.saw.delivery).toBe("steer")
-    expect(api.saw.created).toBeUndefined()
-    expect(api.saw.prompt).toContain(
-      "You are authoring a Makina-style plan for the makina factory, right here in this conversation",
-    )
+    expect(api.saw.created).toMatchObject({ agent: "orchestrator", parentID: "main-1" })
+    expect(api.saw.created?.["model"]).toEqual({ providerID: "test", id: "model" })
+    expect(api.saw.created?.["permissions"]).toContainEqual({
+      action: "shell",
+      resource: "git commit*",
+      effect: "deny",
+    })
+    expect(api.saw.prompt).toContain("You are the architect subagent authoring a Makina-style plan")
+    expect(api.saw.prompt).toContain("fresh read-only reviewer subagent")
+    expect(api.saw.prompt).toContain("If rejected, do not create a draft")
+    expect(api.saw.prompt).toContain("all its findings")
     expect(api.saw.prompt).toContain("add integer math functions with a unit suite")
     expect(api.saw.prompt).toContain("0003-existing-thing")
-    expect(api.saw.prompt).toContain("spawn subagents from here")
+    expect(api.saw.prompt).toContain("read-only reviewer subagent as the plan critic")
     expect(api.saw.prompt).toContain("`explore` subagents for research and criticism")
     expect(api.saw.prompt).toContain("makina_validate_plan")
     expect(api.saw.prompt).toContain("/makina-plan-review 0004")
@@ -238,7 +259,7 @@ test(
     expect(api.saw.prompt).toContain("keep it untouched")
     expect(api.saw.prompt).not.toContain("git commit")
     expect(logged).toHaveLength(1)
-    expect(logged[0]).toContain("plan 0004: authoring protocol handed to the invoking session")
+    expect(logged[0]).toContain("plan 0004: orchestrator child-1 admitted")
     expect(await existingPlans(root)).toEqual(["0003-existing-thing"])
     const status = await sh(root, "git status --porcelain")
     expect(status.output.trim()).toBe("")
@@ -272,13 +293,13 @@ test(
       log: noop,
     })
     expect(api.saw.prompt).toContain("Your plan number is 0005")
-    expect(api.saw.created).toBeUndefined()
+    expect(api.saw.created).toMatchObject({ agent: "orchestrator" })
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )
 
 test(
-  "the command's delivery mode rides on the handoff prompt",
+  "the command's delivery mode rides on the orchestrator prompt",
   async () => {
     stagingFor()
     const root = await buildRepo("delivery")

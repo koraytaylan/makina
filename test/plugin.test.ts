@@ -43,9 +43,25 @@ test("commands invoked from a subdirectory resolve the repository root", async (
   await mkdir(nested)
   const commands = new Map<string, CommandDefinition>()
   const prompts: Record<string, unknown>[] = []
+  let childDirectory = nested
   const context = {
     session: {
-      get: () => Promise.resolve({ location: { directory: nested } }),
+      get: (input: Record<string, unknown>) => {
+        let directory = nested
+        if (input["sessionID"] === "plan-orchestrator") directory = childDirectory
+        return Promise.resolve({
+          location: { directory },
+          model: { ["providerID"]: "test", id: "model" },
+        })
+      },
+      create: () => Promise.resolve({ id: "plan-orchestrator" }),
+      move: (input: { directory: string }) => {
+        childDirectory = input.directory
+        return Promise.resolve()
+      },
+      environment: () => Promise.resolve(),
+      interrupt: () => Promise.resolve(),
+      wait: () => Promise.resolve(),
       prompt: (input: Record<string, unknown>) => {
         prompts.push(input)
         return Promise.resolve({})
@@ -74,7 +90,9 @@ test("commands invoked from a subdirectory resolve the repository root", async (
       prompt: { text: "review the client" },
       delivery: "queue",
     } as never)
+    expect(prompts[0]?.sessionID).toBe("plan-orchestrator")
     expect(String(prompts[0]?.text)).toContain(`repository you plan for is ${root}:`)
+    expect(String(prompts[0]?.text)).toContain("fresh read-only reviewer subagent")
     expect(prompts[0]?.delivery).toBe("queue")
   } finally {
     if (original === undefined) delete process.env.MAKINA_DRAFTS_DIR
