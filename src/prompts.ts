@@ -275,6 +275,13 @@ Resolve the conflict markers by editing those files under the task worktree to t
 // ---------------------------------------------------------------------------
 // Plan authoring (in-thread: the protocol lives here, not in an agent file).
 
+/** Shared task-grain and parallelism requirements for authors and independent plan critics. */
+function taskBreakdownRules(): string {
+  return `Every task must achieve exactly one outcome, with one independently falsifiable Done when; split independently achievable outcomes into separate tasks rather than hiding them in steps or a compound proof. Keep implementation and the tests needed to prove that same outcome together. Each packet must be junior-friendly: a junior engineer can finish it from the document alone in 15-30 minutes, with explicit files, functions, types, commands, expected behavior, and no unresolved design decisions; more than six numbered steps is too coarse.
+
+Maximize the number of independently runnable tasks: more concurrent runnable tasks is better, provided each has a meaningful single outcome. Use depends_on only for a genuine prerequisite without which the later task cannot compile or prove its outcome; no convenience ordering, arbitrary waves, or dependencies based only on workstream/sequence numbers. Design clear interfaces and disjoint file ownership to expose parallel work, without weakening correctness, inventing busywork, or violating the one-owner-per-file rule. Explain each dependency's necessity and identify which tasks can run concurrently. Do not cap task count, fan-out, or wave width, and do not shape the breakdown around configured concurrency or any default, worker, or execution cap: the user can limit execution concurrency separately; runtime limits do not constrain the planner.`
+}
+
 /** The per-pass critic mandate the authoring agent relays to an explore subagent. */
 export function criticMandate(
   pass: "outline" | "architecture" | "packets" | "closure",
@@ -282,12 +289,10 @@ export function criticMandate(
 ): string {
   const shared = `You are a read-only plan critic for a Makina plan authoring pass. You judge, you never write. You may read anything and run searches. Reply with numbered findings (rule broken + what would satisfy it), in severity order — or exactly "FINDINGS: none". Findings must be actionable defects, not taste.`
   const mandates = {
-    outline:
-      "Pass under review: the outline. Does the cut answer the objective? Is every task one independently failing proof (two observations that can fail without each other are two tasks)? Is fan-out split into parallel tasks, and depends_on used only where the later task cannot compile or prove itself without the earlier? Do two non-chore tasks claim the same file? Is anything needed missing, or anything unneeded present?",
+    outline: `Pass under review: the outline. Does the cut answer the objective? Is every task one independently failing proof (two observations that can fail without each other are two tasks)? Is fan-out split into parallel tasks, and depends_on used only where the later task cannot compile or prove itself without the earlier? Do two non-chore tasks claim the same file? Is anything needed missing, or anything unneeded present?\n\n${taskBreakdownRules()}\n\nReject bundled outcomes, tasks too broad for a junior, unnecessary dependency edges, and missed opportunities for safe parallelism; name the concrete split or dependency removal that would satisfy these rules.`,
     architecture: `Pass under review: the architecture declarations. All three present (## Invariants, ## State, ## Untrusted inputs), each a table or a stated 'None — <reason>'? Every guards pattern searched against the whole repository, and every consumer site owned by a task? Every INV id cited by the task whose Done when proves it? State scopes, teardown, and late/concurrent updates answered? Every untrusted input's resource bounded per call, per request, and per process — a bound a loop of calls cannot defeat?`,
-    packets:
-      "Pass under review: the task packets. Each task a closed intern packet a junior engineer finishes from the document alone in 15-30 minutes, with every file, function, type, and command named? More than six numbered steps is too coarse. touches exhaustive, including companion files a new module needs? Each Done when falsifiable, in-repo (a file, test, or command), exactly one, citing its INV ids?",
-    closure: `Pass under review: closure, across tasks. Collision guards naming every existing source; two collections from one input unable to disagree; fail-closed invariants proven at every construction site; written data surviving the next lifecycle boundary; 'absent' distinguishing not-applicable from unavailable; new data in a shared structure inheriting every reader; stricter shared parsers proven compatible with existing inputs; untrusted-input tasks carrying adversarial proofs; every documented claim proven by a named test or command.`,
+    packets: `Pass under review: the task packets. Each task a closed intern packet a junior engineer finishes from the document alone in 15-30 minutes, with every file, function, type, and command named? More than six numbered steps is too coarse. touches exhaustive, including companion files a new module needs? Each Done when falsifiable, in-repo (a file, test, or command), exactly one, citing its INV ids?\n\n${taskBreakdownRules()}\n\nReject packets that bundle outcomes, leave design decisions to a junior, or introduce avoidable serialization.`,
+    closure: `Pass under review: closure, across tasks. Collision guards naming every existing source; two collections from one input unable to disagree; fail-closed invariants proven at every construction site; written data surviving the next lifecycle boundary; 'absent' distinguishing not-applicable from unavailable; new data in a shared structure inheriting every reader; stricter shared parsers proven compatible with existing inputs; untrusted-input tasks carrying adversarial proofs; every documented claim proven by a named test or command.\n\n${taskBreakdownRules()}\n\nReject unless every task is junior-friendly and single-outcome, every dependency is justified, and no safe concurrency opportunity is left unaddressed; validator success alone does not establish these semantic properties.`,
   }
   return `${shared}\n\n${mandates[pass]}\n\n${material}`
 }
@@ -338,6 +343,12 @@ Read the repo's AGENTS.md / CONTRIBUTING.md and note the quality-gate commands �
 # The four passes
 
 Work the passes in order. After each pass, spawn a fresh read-only reviewer subagent as the plan critic and fix its findings before the next pass; a pass is done when its critic answers FINDINGS: none. The orchestrator's initial preflight reviewer is not a substitute for these authoring reviews.
+
+# Task breakdown requirements — author and reviewer must enforce
+
+${taskBreakdownRules()}
+
+Give these requirements to every outline, packet, and final plan reviewer. Reviewers must reject bundled outcomes, packets that require a junior to make unresolved design decisions, unjustified dependencies, and missed safe parallelism, with concrete corrective findings; fix them before acceptance. Validator success alone does not establish these semantic properties.
 
 **1. Outline** — slug, title, scope, workstreams, and per task its WWSS sequence, id, title, workstream, kind, and a one-line proof (the future Done when). Every task is one independently failing proof; split fan-out into parallel tasks (depends_on: []); sequence with depends_on only when the later task cannot compile or prove itself without the earlier. One owner per file: two non-chore tasks never list the same non-lockfile path. Give the critic the outline and the objective.
 

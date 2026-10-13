@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import {
   architectTakeoverPacket,
+  authorPacket,
+  criticMandate,
   developBriefPacket,
   developerFailurePacket,
   integrationBriefPacket,
@@ -50,6 +52,57 @@ const packets = {
   }),
   retry: verdictRetryPacket(),
 }
+
+const authoring = authorPacket({
+  root: "/repo",
+  objective: "Add independently provable features",
+  existingPlans: [],
+  stagedDrafts: [],
+  nextNumber: "0001",
+  draftsDir: "/drafts",
+})
+
+describe("plan task breakdown contract", () => {
+  test.each([
+    ["author", authoring],
+    ["outline critic", criticMandate("outline", "outline material")],
+    ["packet critic", criticMandate("packets", "packet material")],
+    ["closure critic", criticMandate("closure", "complete draft")],
+  ])("%s requires single-outcome junior packets and uncapped safe parallelism", (_name, packet) => {
+    expect(packet).toContain("Every task must achieve exactly one outcome")
+    expect(packet).toContain("split independently achievable outcomes into separate tasks")
+    expect(packet).toContain(
+      "Keep implementation and the tests needed to prove that same outcome together",
+    )
+    expect(packet).toContain(
+      "a junior engineer can finish it from the document alone in 15-30 minutes",
+    )
+    expect(packet).toContain("no unresolved design decisions")
+    expect(packet).toContain("Maximize the number of independently runnable tasks")
+    expect(packet).toContain("Use depends_on only for a genuine prerequisite")
+    expect(packet).toContain("no convenience ordering, arbitrary waves")
+    expect(packet).toContain("without weakening correctness, inventing busywork")
+    expect(packet).toContain("Explain each dependency's necessity")
+    expect(packet).toContain("Do not cap task count, fan-out, or wave width")
+    expect(packet).toContain("do not shape the breakdown around configured concurrency")
+    expect(packet).toContain("the user can limit execution concurrency separately")
+    expect(packet.toLowerCase()).toContain("reject")
+  })
+
+  test("the author relays semantic requirements to independent reviewers before acceptance", () => {
+    expect(authoring).toContain(
+      "Give these requirements to every outline, packet, and final plan reviewer",
+    )
+    expect(authoring).toContain("Reviewers must reject bundled outcomes")
+    expect(authoring).toContain("fix them before acceptance")
+    expect(authoring).toContain(
+      "Validator success alone does not establish these semantic properties",
+    )
+    expect(criticMandate("closure", "complete draft")).toContain(
+      "Reject unless every task is junior-friendly and single-outcome",
+    )
+  })
+})
 
 describe("review verdict contract", () => {
   test.each(Object.entries(packets))("%s requires zero-findings acceptance", (_name, packet) => {

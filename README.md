@@ -148,6 +148,15 @@ undeclared one), and intern grain (one owner per file, at most six steps, no
 whole-tree globs on construction tasks, no compound package-proof Done whens,
 duplicate ids, cycles, all-gated plans).
 
+**Task breakdown and review.** The planner and independent plan reviewers require
+junior-friendly packets, each achieving exactly one outcome with its own proof
+and explicit implementation instructions; implementation and tests for that
+same outcome stay together. They maximize independently runnable tasks through
+disjoint file ownership and genuine prerequisites only, rejecting bundled goals,
+unresolved design decisions, unnecessary dependencies, and missed safe parallelism.
+Task count, fan-out, and wave width have no planner-imposed cap: configured
+`concurrency` limits execution only, not the task breakdown.
+
 **Plan-level dependencies.** `PLAN.md`'s `depends_on` names the sibling plans
 (under `docs/plans/`) a plan cannot start before; `/makina-implement` refuses
 the run until every one is completed. Completion is a plan-level status
