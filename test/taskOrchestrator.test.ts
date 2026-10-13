@@ -71,11 +71,12 @@ function taskFor(api: SessionApi): TaskOrchestrator {
     id: "orchestrator",
     parentId: "main",
     slug: "add-result",
+    file: "0101-add-result",
     brief: "Approved task and proof; work only in /owned/worktree.",
     worktree: "/owned/worktree",
     spawn: {
       parentID: "main",
-      title: "add-result",
+      title: "Task orchestrator: 0101-add-result",
       directory: "/stable/repository",
       agent: "build",
       model: "test/main#high",
@@ -311,7 +312,7 @@ test("architect consultation is a nested, read-only action requested by the task
   await driveTaskOrchestrator(h.task, driver())
   expect(h.created[0]).toMatchObject({
     parentID: "orchestrator",
-    title: "add-result — architect",
+    title: "Architect: 0101-add-result",
     location: { directory: "/owned/worktree" },
   })
   expect(h.created[0]?.permissions).toContainEqual({
@@ -344,8 +345,22 @@ test("stages and the task orchestrator's final reply report upwards without star
   expect(h.notices.at(-1)?.description).toBe(
     "Task add-result done: landed as abc\nProof passed; independent review accepted.",
   )
-  expect(h.titles.at(-1)?.title).toBe("add-result — done")
+  expect(h.titles.at(-1)?.title).toBe("Task orchestrator: 0101-add-result — done")
   expect(h.prompts).toEqual([])
+})
+
+test("title updates remain readable for live task bindings created before the numbered-title reload", async () => {
+  const h = fixture(async (_text, id) => {
+    if (id === "architect") return "advice"
+    await executeTaskAction(id, { action: "architect" }, new AbortController().signal)
+    await executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    return "done"
+  })
+  h.task.file = undefined
+  await orchestratorStage(h.task, "develop")
+  await driveTaskOrchestrator(h.task, driver())
+  expect(h.titles[0]?.title).toBe("Task orchestrator: add-result — develop")
+  expect(h.created[0]?.title).toBe("Architect: add-result")
 })
 
 test("title and nested delivery diagnostics reach the main coordinator", async () => {

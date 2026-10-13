@@ -290,7 +290,7 @@ function addImplementCommand(editor: CommandEditor, api: SessionApi, log: Log): 
   editor.add({
     name: "makina-implement",
     description:
-      "Coordinate a Makina plan in this chat: parallel task-slug orchestrators delegate to nested developer, reviewer, and architect subagents and report upwards.",
+      "Coordinate a Makina plan in this chat: parallel task orchestrators delegate to nested developer, reviewer, and architect subagents, with role-and-task-ID titles, and report upwards.",
     execute: (input) => implementCommand(api, log, input),
   })
 }

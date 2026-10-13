@@ -646,13 +646,13 @@ test(
     expect(
       h.api.created.filter((entry) => entry.parentID === "fake-parent").map((entry) => entry.title),
     ).toEqual([
-      "add-math-functions",
-      "add-negate-function",
-      "[makina/0001-add-math-module] integration round 1",
+      "Task orchestrator: 0101-add-math-functions",
+      "Task orchestrator: 0102-add-negate-function",
+      "Architect: integration review — round 1",
     ])
     expect(
       h.api.created
-        .filter((entry) => String(entry.title).includes("] develop"))
+        .filter((entry) => String(entry.title).startsWith("Developer:"))
         .map((entry) => entry.parentID),
     ).toEqual(["child-1", "child-4"])
     expect(
@@ -685,7 +685,7 @@ test(
 )
 
 test(
-  "task-slug titles show stages and task results report upwards as they finish",
+  "role titles include the numbered task ID without plan slugs and retain stages",
   async () => {
     const h = await harness("task-milestones", "true", {
       develop: DEVELOP,
@@ -701,12 +701,26 @@ test(
     expect(
       api.titles.filter((entry) => entry.sessionID === "child-1").map((entry) => entry.title),
     ).toEqual([
-      "add-math-functions — develop",
-      "add-math-functions — gate",
-      "add-math-functions — review",
-      "add-math-functions — land",
-      "add-math-functions — done",
+      "Task orchestrator: 0101-add-math-functions — develop",
+      "Task orchestrator: 0101-add-math-functions — gate",
+      "Task orchestrator: 0101-add-math-functions — review",
+      "Task orchestrator: 0101-add-math-functions — land",
+      "Task orchestrator: 0101-add-math-functions — done",
     ])
+    expect(api.created.map((entry) => entry.title)).toEqual([
+      "Task orchestrator: 0101-add-math-functions",
+      "Developer: 0101-add-math-functions",
+      "Reviewer: 0101-add-math-functions",
+      "Task orchestrator: 0102-add-negate-function",
+      "Developer: 0102-add-negate-function",
+      "Reviewer: 0102-add-negate-function",
+      "Architect: integration review — round 1",
+    ])
+    expect(
+      [...api.created, ...api.titles].every(
+        (entry) => !String(entry.title).includes("0001-add-math-module"),
+      ),
+    ).toBe(true)
     expect(
       api.activity
         .filter((entry) => {
@@ -879,6 +893,9 @@ test(
     const editPass = h.api.prompts.find((text) => text.includes("one edit pass"))
     expect(editPass).toBeDefined()
     expect(editPass).toContain(".makina/factory/0001-add-math-module/wt/")
+    expect(
+      h.api.created.some((entry) => entry.title === "Reviewer: 0101-add-math-functions — fixes"),
+    ).toBe(true)
     expect(h.api.promptsOf("fake-parent")).toEqual([])
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -913,6 +930,9 @@ test(
 
     expect(report).toStartWith("completed:")
     expect(report).toContain("integration review closed after 2 round(s)")
+    expect(
+      h.api.created.some((entry) => entry.title === "Architect: integration fixes — round 1"),
+    ).toBe(true)
     const note = await Bun.file(join(h.root, "docs", "inv1-note.md")).text()
     expect(note).toContain("INV-1")
     const log = await sh(h.root, "git log --format='%s' --diff-filter=A -- docs/inv1-note.md")
@@ -965,18 +985,18 @@ test(
       h.api.created
         .filter((entry) => String(entry.title).includes(title))
         .map((entry) => entry.model)
-    expect(modelsFor("] develop")).toEqual([
+    expect(modelsFor("Developer:")).toEqual([
       { providerID: "test", id: "dev-model" },
       { providerID: "test", id: "dev-model" },
     ])
-    expect(modelsFor("] review")).toEqual([
+    expect(modelsFor("Reviewer:")).toEqual([
       { providerID: "test", id: "rev-model" },
       { providerID: "test", id: "rev-model" },
     ])
-    expect(modelsFor("] integration round")).toEqual([{ providerID: "test", id: "arch-model" }])
-    const dev = h.api.created.find((entry) =>
-      String(entry.title).includes("develop add-math-functions"),
-    )
+    expect(modelsFor("Architect: integration review")).toEqual([
+      { providerID: "test", id: "arch-model" },
+    ])
+    const dev = h.api.created.find((entry) => entry.title === "Developer: 0101-add-math-functions")
     expect(dev).toMatchObject({ parentID: "child-1", agent: "build" })
     expect(String((dev?.location as { directory?: string } | undefined)?.directory)).toContain(
       join(".makina", "factory", "0001-add-math-module", "wt", "add-math-functions"),
@@ -1023,7 +1043,7 @@ test(
     expect(h.api.created).toHaveLength(EXPECTED_SESSION_OPERATIONS)
     expect(
       h.api.created
-        .filter((entry) => String(entry.title).includes("] review"))
+        .filter((entry) => String(entry.title).startsWith("Reviewer:"))
         .map((entry) => entry.model),
     ).toEqual([
       { providerID: "test", id: "rev-model" },
@@ -1031,7 +1051,7 @@ test(
     ])
     expect(
       h.api.created
-        .filter((entry) => !String(entry.title).includes("] review"))
+        .filter((entry) => !String(entry.title).startsWith("Reviewer:"))
         .every((entry) => JSON.stringify(entry.model) === JSON.stringify(h.api.parentModel)),
     ).toBe(true)
     expect(h.api.interrupted).toHaveLength(EXPECTED_SESSION_OPERATIONS)
@@ -1097,8 +1117,8 @@ test("task orchestrators use the main model even when every role has an override
     { configText: MODELS_ALL },
   )
   expect(await h.run()).toStartWith("completed:")
-  const orchestrators = h.api.created.filter(
-    (entry) => entry.title === "add-math-functions" || entry.title === "add-negate-function",
+  const orchestrators = h.api.created.filter((entry) =>
+    String(entry.title).startsWith("Task orchestrator:"),
   )
   expect(orchestrators).toHaveLength(2)
   expect(
@@ -1106,7 +1126,9 @@ test("task orchestrators use the main model even when every role has an override
       (entry) => JSON.stringify(entry.model) === JSON.stringify(h.api.parentModel),
     ),
   ).toBe(true)
-  const consultants = h.api.created.filter((entry) => String(entry.title).endsWith("— architect"))
+  const consultants = h.api.created.filter((entry) =>
+    String(entry.title).startsWith("Architect: 01"),
+  )
   expect(consultants).toHaveLength(2)
   expect(consultants.every((entry) => entry.parentID !== "fake-parent")).toBe(true)
   expect(
@@ -1136,8 +1158,10 @@ test("an invalid task delegation fails its task and blocks dependents without sp
     integration: ACCEPT,
   })
   expect(await h.run()).toContain("task(s) add-negate-function were blocked")
-  expect(h.api.created.map((entry) => entry.title)).toEqual(["add-math-functions"])
-  expect(h.api.titles.at(-1)?.title).toBe("add-math-functions — failed")
+  expect(h.api.created.map((entry) => entry.title)).toEqual([
+    "Task orchestrator: 0101-add-math-functions",
+  ])
+  expect(h.api.titles.at(-1)?.title).toBe("Task orchestrator: 0101-add-math-functions — failed")
   expect(h.api.interrupted).toEqual(["child-1"])
   expect(
     h.api.activity.some(
@@ -1181,7 +1205,7 @@ test("a reviewer edit pass cannot approve itself even when gates pass", async ()
     true,
   )
   expect(
-    h.api.created.filter((entry) => String(entry.title).includes("] review")).length,
+    h.api.created.filter((entry) => String(entry.title).startsWith("Reviewer:")).length,
   ).toBeGreaterThan(h.config.reviewerIterations)
   expect(h.api.promptsOf("fake-parent")).toEqual([])
   expect((await sh(h.root, "git branch --list 'plan/*'")).output).toContain(
@@ -1450,6 +1474,13 @@ test("parallel conflicts are replayed and staged by the host without losing task
   )
   expect(await h.run()).toStartWith("completed:")
   expect(h.api.prompts.some((prompt) => prompt.includes("Resolve the conflict markers"))).toBe(true)
+  expect(
+    h.api.created.some(
+      (entry) =>
+        String(entry.title).startsWith("Developer: 010") &&
+        String(entry.title).endsWith("— conflict resolution"),
+    ),
+  ).toBe(true)
   const plan = await loadPlan(join(h.root, "docs/plans/0001-add-math-module"))
   expect(plan.tasks.every((task) => task.status === "done" && task.mergedAs !== "")).toBe(true)
   expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")

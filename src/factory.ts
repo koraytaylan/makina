@@ -699,12 +699,12 @@ async function runTask(
   }
 }
 
-/** Nest all task workers under a slug-titled coordinator, leaving plan-level work in the main chat. */
+/** Nest task workers under an explicitly titled coordinator, leaving plan-level work in the main chat. */
 async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
   const { deps, task, worktree, tstate, checkpoint } = context
   const spawn = {
     parentID: deps.invokingSessionID,
-    title: task.id,
+    title: `Task orchestrator: ${task.file}`,
     directory: deps.root,
     agent: "build",
     permissions: [
@@ -720,6 +720,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     id,
     parentId: deps.invokingSessionID,
     slug: task.id,
+    file: task.file,
     worktree,
     brief: `Approved plan: ${join(worktree, deps.plan.relPath, "PLAN.md")}\nArchitecture: ${join(worktree, deps.plan.relPath, "ARCHITECTURE.md")}\nTask worktree: ${worktree}\n${instructionBlock(context.instructions, worktree)}\n\n# Task ${task.file} — ${task.title}\n\n${task.body.trim()}`,
     spawn,
@@ -855,7 +856,7 @@ async function developTask(context: TaskRunContext, prompt: string): Promise<str
   if (!context.developerSessionId) {
     context.developerSessionId = await spawnSession(api, {
       parentID: invokingSessionID,
-      title: `[makina/${plan.slug}] develop ${task.id}`,
+      title: `Developer: ${task.file}`,
       directory: worktree,
       agent: "build",
       permissions: developerRules(plan),
@@ -1107,7 +1108,7 @@ async function requestTaskReview(
   )
   const reviewerSessionId = await spawnSession(api, {
     parentID: invokingSessionID,
-    title: `[makina/${plan.slug}] review ${task.id}`,
+    title: `Reviewer: ${task.file}`,
     directory: worktree,
     agent: "build",
     permissions: reviewerRules(plan),
@@ -1199,7 +1200,7 @@ async function runReviewerEditPass(
   const packet = `${reviewerFixPacket(findings, worktree)}\n\n${instructionBlockForTask(context)}`
   const sessionId = await spawnSession(api, {
     parentID: invokingSessionID,
-    title: `[makina/${plan.slug}] fix ${task.id}`,
+    title: `Reviewer: ${task.file} — fixes`,
     directory: worktree,
     agent: "build",
     permissions: editPassRules(plan),
@@ -1561,7 +1562,7 @@ async function resolveTaskConflict(
   const delegated = `${packet}\n\n${brief}`
   const sessionId = await spawnSession(api, {
     parentID: invokingSessionID,
-    title: `[makina/${plan.slug}] resolve ${task.id}`,
+    title: `Developer: ${task.file} — conflict resolution`,
     directory: worktree,
     agent: "build",
     permissions: developerRules(plan),
@@ -1794,7 +1795,7 @@ async function integrationVerdict(options: {
   const model = config.models.architect ?? ""
   const sessionId = await spawnSession(api, {
     parentID: invokingSessionID,
-    title: `[makina/${plan.slug}] integration round ${round}`,
+    title: `Architect: integration review — round ${round}`,
     directory: worktree,
     agent: "build",
     permissions: reviewerRules(plan),
@@ -1843,7 +1844,7 @@ async function integrationFix(
   const packet = integrationFixPacket(findings, round, integrationWorktree)
   const fixerSessionId = await spawnSession(api, {
     parentID: invokingSessionID,
-    title: `[makina/${plan.slug}] integration fix round ${round}`,
+    title: `Architect: integration fixes — round ${round}`,
     directory: integrationWorktree,
     agent: "build",
     permissions: editPassRules(plan),

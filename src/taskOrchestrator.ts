@@ -23,6 +23,8 @@ export interface TaskOrchestrator {
   id: string
   parentId: string
   slug: string
+  /** Numbered task filename stem; absent only in live bindings created before a plugin reload. */
+  file?: string
   brief: string
   worktree: string
   spawn: SpawnOptions
@@ -197,7 +199,12 @@ ${task.brief}`
 
 /** Advertise the current task stage both in the subagent list and to the main coordinator. */
 export async function orchestratorStage(task: TaskOrchestrator, stage: string): Promise<void> {
-  await taskSessionTitle(task.api, task.parentId, task.id, `${task.slug} — ${stage}`)
+  await taskSessionTitle(
+    task.api,
+    task.parentId,
+    task.id,
+    `Task orchestrator: ${task.file ?? task.slug} — ${stage}`,
+  )
   await roleMilestone(task.api, task.parentId, `Task ${task.slug}: ${stage}.`, {
     childSessionID: task.id,
     task: task.slug,
@@ -216,7 +223,7 @@ async function consultArchitect(
     ...task.spawn,
     parentID: task.id,
     directory: task.worktree,
-    title: `${task.slug} — architect`,
+    title: `Architect: ${task.file ?? task.slug}`,
     model: task.architectModel,
     permissions: [
       ...task.spawn.permissions.filter(
