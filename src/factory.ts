@@ -835,6 +835,7 @@ async function developTask(context: TaskRunContext, prompt: string): Promise<voi
   const reply = await promptAndExtract(api, context.developerSessionId, packet, {
     retries: config.agentRetries,
     backoffMs: config.agentRetryBackoffMs,
+    timeoutMs: false,
   })
   await roleMilestone(
     api,
@@ -1464,6 +1465,7 @@ async function resolveTaskConflict(
     await promptAndExtract(api, sessionId, delegated, {
       retries: config.agentRetries,
       backoffMs: config.agentRetryBackoffMs,
+      timeoutMs: false,
     })
   } finally {
     await finishRoleSession(api, invokingSessionID, sessionId)

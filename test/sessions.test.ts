@@ -23,6 +23,8 @@ const SHORT_TURN_TIMEOUT_MS = 20
 const RETRY_DEADLINE_MS = 60
 const FIRST_WAIT_FAILURE_DELAY_MS = 35
 const DEADLINE_BACKOFF_MS = 40
+const EXPIRED_WAIT_SLICES = 2
+const EXPECTED_WAIT_SLICES = EXPIRED_WAIT_SLICES + 1
 
 const conversation = (messages: [string, string][]): unknown[] =>
   messages.map(([type, text], index) => ({
@@ -291,6 +293,107 @@ test("a hung child turn aborts its request and is interrupted without resubmissi
   ).rejects.toThrow("timed out")
   expect(signal?.aborted).toBe(true)
   expect(interrupted).toEqual(["child-1"])
+  expect(api.prompts).toHaveLength(1)
+})
+
+test("unbounded developer turns renew expired wait requests without interrupting or resubmitting work", async () => {
+  const api = new Fake()
+  const sessionApi: SessionApi = api
+  const signals: AbortSignal[] = []
+  const interrupted: string[] = []
+  let waits = 0
+  sessionApi.wait = (_input, options) => {
+    waits++
+    if (waits > EXPIRED_WAIT_SLICES) return Promise.resolve()
+    const signal = options?.signal
+    if (!signal) throw new Error("observation must be cancellable")
+    signals.push(signal)
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+    })
+  }
+  sessionApi.interrupt = ({ sessionID }) => {
+    interrupted.push(sessionID)
+    return Promise.resolve()
+  }
+  expect(
+    await promptAndExtract(api, "developer", "keep working", {
+      retries: 0,
+      backoffMs: 0,
+      timeoutMs: false,
+      requestTimeoutMs: SHORT_TURN_TIMEOUT_MS,
+    }),
+  ).toBe("reply to: keep working")
+  expect(waits).toBe(EXPECTED_WAIT_SLICES)
+  expect(signals.every((signal) => signal.aborted)).toBe(true)
+  expect(api.prompts).toHaveLength(1)
+  expect(interrupted).toEqual([])
+})
+
+test("unbounded turns still bound stalled host requests without assigning a developer deadline", async () => {
+  const api = new Fake()
+  const sessionApi: SessionApi = api
+  let signal: AbortSignal | undefined
+  sessionApi.context = (_input: unknown, options?: { signal?: AbortSignal }) => {
+    signal = options?.signal
+    return new Promise(() => undefined)
+  }
+  await expect(
+    promptAndExtract(api, "developer", "work", {
+      retries: 0,
+      backoffMs: 0,
+      timeoutMs: false,
+      requestTimeoutMs: SHORT_TURN_TIMEOUT_MS,
+    }),
+  ).rejects.toThrow("host request timed out")
+  expect(signal?.aborted).toBe(true)
+  expect(api.prompts).toEqual([])
+})
+
+test("unbounded turns retry transport failures without resubmitting admitted work", async () => {
+  const api = new Fake()
+  let waits = 0
+  api.wait = () => {
+    waits++
+    if (waits === 1) return Promise.reject(new Error("wait transport failed"))
+    return Promise.resolve()
+  }
+  expect(
+    await promptAndExtract(api, "developer", "work", {
+      retries: 1,
+      backoffMs: 0,
+      timeoutMs: false,
+      requestTimeoutMs: SHORT_TURN_TIMEOUT_MS,
+    }),
+  ).toBe("reply to: work")
+  expect(api.prompts).toHaveLength(1)
+  expect(waits).toBe(2)
+})
+
+test("a developer without a turn deadline can still be explicitly interrupted", async () => {
+  const api = new Fake()
+  const sessionApi: SessionApi = api
+  const waiting = Promise.withResolvers<void>()
+  const interrupted = Promise.withResolvers<void>()
+  sessionApi.wait = () => {
+    waiting.resolve()
+    return interrupted.promise
+  }
+  sessionApi.interrupt = () => {
+    interrupted.reject(new Error("developer explicitly interrupted"))
+    return Promise.resolve()
+  }
+  const turn = promptAndExtract(api, "developer", "work", {
+    retries: 0,
+    backoffMs: 0,
+    timeoutMs: false,
+    requestTimeoutMs: SHORT_TURN_TIMEOUT_MS,
+  })
+  const cancelled = waiting.promise.then(() =>
+    sessionApi.interrupt?.({ sessionID: "developer", resume: false }),
+  )
+  await expect(turn).rejects.toThrow("developer explicitly interrupted")
+  await cancelled
   expect(api.prompts).toHaveLength(1)
 })
 
