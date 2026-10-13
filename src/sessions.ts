@@ -63,7 +63,8 @@ export interface SessionApi {
  * task-orchestrator children, which delegate to nested role children pinned
  * to a model override or the main chat's selection.
  * Synthetic milestones do not wake the orchestrator, and completed children
- * retain their transcripts; only the final report requests a relay turn.
+ * retain their transcripts; implementation results return through the main
+ * conversation's host-managed factory tool.
  */
 
 /** Frame stamped on final reports the invoking agent relays to the user. */
@@ -85,20 +86,26 @@ export function notifier(
 ): Notifier {
   return {
     report: async (text, delivery = "steer") => {
-      await boundedTurn(
-        (signal) =>
-          api.prompt(
-            {
-              sessionID: sessionId,
-              text: `${REPORT_FRAME}\n\n${text}`,
-              delivery,
-            },
-            { signal },
-          ),
+      await admitSessionPrompt(
+        api,
+        {
+          sessionID: sessionId,
+          text: `${REPORT_FRAME}\n\n${text}`,
+          delivery,
+        },
         timeoutMs,
       )
     },
   }
+}
+
+/** Bound prompt admission without waiting for the model or its long-running tools to finish. */
+export async function admitSessionPrompt(
+  api: Pick<SessionApi, "prompt">,
+  input: Parameters<SessionApi["prompt"]>[0],
+  timeoutMs = HOST_REQUEST_TIMEOUT_MS,
+): Promise<void> {
+  await boundedTurn((signal) => api.prompt(input, { signal }), timeoutMs)
 }
 
 /** A session turn exhausted its retries without producing a usable assistant reply. */

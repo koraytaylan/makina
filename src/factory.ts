@@ -78,6 +78,7 @@ const MAX_ROLE_SUMMARY_CHARACTERS = 4000
 /** Role subagents never spawn their own subagents and never touch git history: the host owns branches and commits. */
 const ROLE_DENIALS = [
   { action: "subagent", resource: "*", effect: "deny" },
+  { action: "makina_implement", resource: "*", effect: "deny" },
   { action: "shell", resource: "git add*", effect: "deny" },
   { action: "shell", resource: "git commit*", effect: "deny" },
   { action: "shell", resource: "git stash*", effect: "deny" },
@@ -141,6 +142,8 @@ export interface FactoryDeps {
   orchestratorModel?: string
   /** Present only in the host-owned execution context of one task. */
   taskOrchestrator?: TaskOrchestrator
+  /** Native tool interruption requests a cooperative stop after in-flight tasks finish. */
+  signal?: AbortSignal
   log: (message: string) => void
   /**
    * Reports whether a model is available to this opencode instance in the
@@ -221,6 +224,7 @@ async function writeTaskStatus(
  * @throws {Error} When lock acquisition or host lifecycle operations fail.
  */
 export async function runFactory(deps: FactoryDeps): Promise<string> {
+  if (deps.signal?.aborted) return "stopped safely before starting: implementation was interrupted"
   const refusal = await preflightFactory(deps)
   if (refusal) {
     return refusal
@@ -252,6 +256,11 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
   } finally {
     await release()
   }
+}
+
+function runStopRequested(deps: FactoryDeps): Promise<boolean> {
+  if (deps.signal?.aborted) return Promise.resolve(true)
+  return stopRequested(deps.root, deps.plan.slug)
 }
 
 /** Resolve all role models once; unset roles inherit a deliberate parent selection, never its work. */
@@ -426,7 +435,7 @@ async function taskPoolResult(
 ): Promise<string | undefined> {
   const { root, plan, log } = deps
   const { checkpoint, planBranch, runnable, statuses, failed } = state
-  if (await stopRequested(root, plan.slug)) {
+  if (await runStopRequested(deps)) {
     checkpoint.phase = "stopped"
     await saveCheckpoint(root, checkpoint)
     const landed = runnable.filter((task) => statuses.get(task.id) === "done").length
@@ -487,7 +496,7 @@ async function stopBeforeIntegration(
   planBranch: string,
 ): Promise<string | undefined> {
   const { root, plan } = deps
-  if (!(await stopRequested(root, plan.slug))) {
+  if (!(await runStopRequested(deps))) {
     checkpoint.phase = "integrating"
     await saveCheckpoint(root, checkpoint)
     deps.log(
@@ -506,7 +515,7 @@ async function stopAfterIntegration(
   planBranch: string,
 ): Promise<string | undefined> {
   const { root, plan } = deps
-  if (!(await stopRequested(root, plan.slug))) {
+  if (!(await runStopRequested(deps))) {
     return undefined
   }
   checkpoint.phase = "stopped"
@@ -1232,7 +1241,7 @@ async function runTaskWorker(
   const { pool, checkpoint, serialized } = context
   for (;;) {
     // biome-ignore lint/performance/noAwaitInLoops: A worker must recheck the stop flag before claiming each task.
-    if (await stopRequested(root, plan.slug)) {
+    if (await runStopRequested(deps)) {
       return
     }
     const task = pool.queue.find((candidate) => taskIsReady(candidate, pool.statuses))
@@ -1548,7 +1557,7 @@ async function integrationReview(
       integrationWorktree,
       round,
     })
-    if (await stopRequested(deps.root, deps.plan.slug)) {
+    if (await runStopRequested(deps)) {
       return { ok: false, detail: "stop requested at an integration round boundary" }
     }
     if (result) {
@@ -1568,7 +1577,7 @@ async function integrationReviewRound(options: {
   round: number
 }): Promise<{ ok: boolean; detail: string } | undefined> {
   const { deps, checkpoint, integrationWorktree, round } = options
-  if (await stopRequested(deps.root, deps.plan.slug)) {
+  if (await runStopRequested(deps)) {
     return { ok: false, detail: "stop requested before integration round" }
   }
   const gateResults = await runIntegrationGates(deps.config.gates, integrationWorktree)

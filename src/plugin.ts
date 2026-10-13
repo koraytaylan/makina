@@ -3,7 +3,7 @@ import { isAbsolute, join, relative, resolve } from "node:path"
 import process from "node:process"
 import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
-import type { ToolEditor } from "@opencode/plugin/promise/tool"
+import type { ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
 import { approvePlan, startPlanAuthor } from "./author.ts"
 import { LockHeldError } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
@@ -19,7 +19,7 @@ import {
 } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
-import { notifier, roleMilestone, type SessionApi, takeActivityWarnings } from "./sessions.ts"
+import { admitSessionPrompt, notifier, type SessionApi } from "./sessions.ts"
 
 type CommandMode = "steer" | "queue"
 type Log = (message: string) => void
@@ -31,7 +31,7 @@ export async function setupMakina(context: PluginContext): Promise<void> {
   await registerServerTools(context, log)
   await registerCommands(context, api, log)
   log(
-    "loaded: /makina-plan, /makina-plan-approve, /makina-implement, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
+    "loaded: /makina-plan, /makina-plan-approve, /makina-implement, makina_implement, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
   )
 }
 
@@ -40,6 +40,7 @@ async function registerServerTools(context: PluginContext, log: Log): Promise<vo
     editor.namespace({ name: "makina", description: "Makina plan factory tooling" })
     addValidatePlanTool(editor)
     addConfigTool(editor, context, log)
+    addImplementTool(editor, context, log)
   })
 }
 
@@ -197,31 +198,76 @@ function toolResult(value: unknown): { content: string } {
   return { content: JSON.stringify(value) }
 }
 
+function addImplementTool(editor: ToolEditor, context: PluginContext, log: Log): void {
+  editor.add({
+    name: "implement",
+    description:
+      "Execute or resume the requested Makina plan through the host-owned factory: isolated task orchestrators, nested role agents, gates, reviews, and safe landing; returns the verified outcome to this conversation, without requiring a long-lived slash-command request.",
+    input: {
+      type: "object",
+      properties: {
+        plan: {
+          type: "string",
+          minLength: 1,
+          description: "Plan directory, slug, or number in this session's repository",
+        },
+      },
+      required: ["plan"],
+      additionalProperties: false,
+    },
+    options: { namespace: "makina", permission: "makina_implement" },
+    execute: (input, execution) => implementTool(context, log, input, execution),
+  })
+}
+
+/** Execute inside the host's model/tool lifecycle, not inside the command's HTTP request. */
+async function implementTool(
+  context: PluginContext,
+  log: Log,
+  rawInput: unknown,
+  execution: ToolContext,
+): Promise<{ content: string }> {
+  const input = (rawInput ?? {}) as { plan?: unknown }
+  if (typeof input.plan !== "string" || input.plan.trim() === "") {
+    return { content: "refused: plan is required" }
+  }
+  try {
+    const run = await prepareFactoryRun({
+      context,
+      api: context.session,
+      log,
+      sessionId: execution.sessionID,
+      raw: input.plan.trim(),
+      mode: "steer",
+    })
+    await execution.progress({ status: "running", plan: run.planPath })
+    const outcome = await runFactory({ ...run.dependencies, signal: execution.signal })
+    return { content: `Makina factory report for ${run.planPath}:\n\n${outcome}` }
+  } catch (error) {
+    const status = error instanceof LockHeldError ? "refused to start" : "failed"
+    return { content: `Makina factory ${status}: ${errorMessage(error)}` }
+  }
+}
+
 async function registerCommands(context: PluginContext, api: SessionApi, log: Log): Promise<void> {
   await context.command.transform((editor) => {
-    addImplementCommand(editor, context, api, log)
+    addImplementCommand(editor, api, log)
     addPlanCommand(editor, context, api, log)
     addApprovalCommand(editor, context, api, log)
   })
 }
 
-function addImplementCommand(
-  editor: CommandEditor,
-  context: PluginContext,
-  api: SessionApi,
-  log: Log,
-): void {
+function addImplementCommand(editor: CommandEditor, api: SessionApi, log: Log): void {
   editor.add({
     name: "makina-implement",
     description:
       "Coordinate a Makina plan in this chat: parallel task-slug orchestrators delegate to nested developer, reviewer, and architect subagents and report upwards.",
-    execute: (input) => implementCommand(context, api, log, input),
+    execute: (input) => implementCommand(api, log, input),
   })
 }
 
-/** Execute the selected plan and relay one framed outcome using the command's original delivery mode. */
+/** Record the command in the main conversation and return as soon as its prompt is admitted. */
 async function implementCommand(
-  context: PluginContext,
   api: SessionApi,
   log: Log,
   input: CommandInvocation,
@@ -236,39 +282,12 @@ async function implementCommand(
     )
     return
   }
-  let report: string
-  try {
-    const run = await prepareFactoryRun({
-      context,
-      api,
-      log,
-      sessionId: input.sessionID,
-      raw,
-      mode,
-    })
-    const outcome = await runFactory(run.dependencies)
-    log(`done: ${outcome.split("\n")[0]}`)
-    report = `Makina factory report for ${run.planPath}:\n\n${outcome}`
-  } catch (error) {
-    await reportFactoryFailure({ api, log, sessionId: input.sessionID, mode, error })
-    return
-  }
-  try {
-    await notify.report(report, mode)
-  } catch (error) {
-    // Delivery cannot turn a successful landing into a reported factory failure.
-    await roleMilestone(
-      api,
-      input.sessionID,
-      `${report}\n\nFinal-report relay unavailable: ${errorMessage(error)}`,
-      { stage: "report", deliveryFailed: true },
-    )
-    const warnings = takeActivityWarnings(api, input.sessionID)
-    if (!api.synthetic || warnings.length > 0)
-      throw new Error(`${report}\n\nFinal-report delivery failed: ${errorMessage(error)}`, {
-        cause: error,
-      })
-  }
+  await admitSessionPrompt(api, {
+    ...input.prompt,
+    sessionID: input.sessionID,
+    delivery: mode,
+    text: `/makina-implement ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call makina_implement exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. Keep this conversation available for progress and steering, and relay the tool's verified outcome without starting further work. A refused or failed result is not success; do not retry automatically.`,
+  })
 }
 
 /** Bind validated plan/config inputs to the invoking repository and a fail-closed model lookup. */
@@ -315,25 +334,6 @@ async function prepareFactoryRun(options: {
       },
     },
   }
-}
-
-async function reportFactoryFailure(options: {
-  api: SessionApi
-  log: Log
-  sessionId: string
-  mode: CommandMode
-  error: unknown
-}): Promise<void> {
-  const { api, log, sessionId, mode, error } = options
-  if (error instanceof LockHeldError) {
-    await notifier(api, sessionId, log).report(
-      `Makina factory refused to start: ${error.message}`,
-      mode,
-    )
-    return
-  }
-  log(`error: ${String(error)}`)
-  await notifier(api, sessionId, log).report(`Makina factory failed: ${errorMessage(error)}`, mode)
 }
 
 function addPlanCommand(
