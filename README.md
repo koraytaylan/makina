@@ -47,6 +47,10 @@ Task orchestrators use the stable repository location so their own running tool
 never needs to move or wait on its session while its task checkout is removed;
 their developer/reviewer children run in the isolated task worktree.
 
+Progress milestones remain visible, but use `steer` delivery with `resume: false`
+to join the existing main-chat turn rather than queue separate model turns;
+completion produces one final report, not an acknowledgement for each milestone.
+
 `/makina-config` runs from the plugin's TUI entry (`src/tui.ts`, loaded via
 `tui.ts` beside `index.ts`): a base branch prompt, a land strategy select,
 and a concurrency prompt, applied through the same fail-closed validation

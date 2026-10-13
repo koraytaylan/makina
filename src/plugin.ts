@@ -315,7 +315,7 @@ async function implementCommand(
     ...input.prompt,
     sessionID: input.sessionID,
     delivery: mode,
-    text: `/makina-implement ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call makina_implement exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. Keep this conversation available for progress and steering, and relay the tool's verified outcome without starting further work. A refused or failed result is not success; do not retry automatically.`,
+    text: `/makina-implement ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call makina_implement exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. Keep this conversation available for progress and steering, and relay the tool's verified outcome without starting further work. Progress milestones are informational: do not acknowledge them individually; return one final report after the tool completes. A refused or failed result is not success; do not retry automatically.`,
   })
 }
 

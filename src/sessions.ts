@@ -167,7 +167,7 @@ export async function selectedSessionModel(api: SessionApi, sessionId: string): 
   return reference
 }
 
-/** Publish an informational role milestone without interrupting user conversation. */
+/** Publish visible progress into the existing turn, never as separate queued model turns. */
 export async function roleMilestone(
   api: SessionApi,
   parentId: string,
@@ -185,7 +185,8 @@ export async function roleMilestone(
             // Synthetic-message clients display the description, not the model-facing text.
             description: text,
             metadata: { source: "makina", ...metadata },
-            delivery: "queue",
+            // resume=false prevents an idle wakeup, not later queue draining; steer batches progress.
+            delivery: "steer",
             resume: false,
           },
           { signal },

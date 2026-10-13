@@ -482,7 +482,7 @@ test("explicit cancellation interrupts unbounded role retry backoff without admi
   expect(api.prompts).toHaveLength(1)
 })
 
-test("role milestones do not prompt or wake the main chat", async () => {
+test("role milestones steer the existing turn without queuing follow-ups or waking an idle chat", async () => {
   const messages: Record<string, unknown>[] = []
   const api = {
     synthetic: (input: Record<string, unknown>) => {
@@ -495,7 +495,7 @@ test("role milestones do not prompt or wake the main chat", async () => {
     sessionID: "parent",
     description: "review started",
     resume: false,
-    delivery: "queue",
+    delivery: "steer",
     metadata: { childSessionID: "child", source: "makina" },
   })
 })
@@ -514,7 +514,7 @@ test("visible activity descriptions preserve multiline task reports rather than 
   expect(messages[0]?.text).toBe(
     `[makina activity — informational only; the host owns execution]\n${report}`,
   )
-  expect(messages[0]).toMatchObject({ resume: false, delivery: "queue" })
+  expect(messages[0]).toMatchObject({ resume: false, delivery: "steer" })
 })
 
 test("activity delivery errors are deduplicated and reported without changing execution", async () => {

@@ -74,6 +74,8 @@ class CommandSessions implements SessionApi {
   readonly parentPrompts: string[] = []
   readonly interrupted: string[] = []
   readonly parentInputs: Record<string, unknown>[] = []
+  readonly parentReplies: string[] = []
+  private readonly queuedNotices: string[] = []
   failAdmission = false
   onDevelop?: () => void
   taskTool?: ToolInfo
@@ -193,7 +195,18 @@ class CommandSessions implements SessionApi {
   }
   synthetic(input: Record<string, unknown>): Promise<unknown> {
     this.notices.push(input)
+    // The real host drains queue inputs as new turns even when resume=false; steer joins the current turn.
+    if (input.sessionID === "parent" && input.delivery === "queue") {
+      this.queuedNotices.push(String(input.description))
+    }
     return Promise.resolve({})
+  }
+
+  /** Model the main tool's completion followed by the host draining any standalone queue inputs. */
+  completeMainTurn(report: string): void {
+    this.parentReplies.push(report)
+    this.parentReplies.push(...this.queuedNotices.map((text) => `Noted: ${text}`))
+    this.queuedNotices.length = 0
   }
   interrupt({ sessionID }: { sessionID: string }): Promise<unknown> {
     this.interrupted.push(sessionID)
@@ -258,6 +271,7 @@ test("implementation command is recorded before returning and never waits for fa
   } as never)
   expect(api.parentPrompts[0]).toStartWith("/makina-implement 1\n")
   expect(api.parentPrompts[0]).toContain('call makina_implement exactly once with {"plan":"1"}')
+  expect(api.parentPrompts[0]).toContain("do not acknowledge them individually")
   expect(api.parentInputs[0]?.delivery).toBe("queue")
   expect((await api.context({ sessionID: "parent" }))[0]).toMatchObject({ type: "user" })
   expect(api.children).toEqual([])
@@ -294,9 +308,36 @@ test("host-managed implementation tool keeps role packets out of the parent and 
   expect(
     api.notices.some((notice) => String(notice.description).startsWith("Task result done:")),
   ).toBe(true)
-  expect(api.notices.every((notice) => notice.resume === false)).toBe(true)
+  expect(
+    api.notices.every((notice) => notice.resume === false && notice.delivery === "steer"),
+  ).toBe(true)
   expect(api.notices.every((notice) => notice.sessionID !== "child-1")).toBe(true)
   expect((await gitOk(root, ["status", "--porcelain"])).trim()).toBe("")
+})
+
+test("visible progress during a running factory produces only its final main-chat reply, not deferred acknowledgements", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { command: implement, tool } = await command(api)
+  await implement.execute({
+    sessionID: "parent",
+    prompt: { text: "1" },
+    delivery: "steer",
+  } as never)
+  const report = await executeFactory(tool)
+  api.completeMainTurn(report)
+  expect(report).toContain("completed: plan 0001-result")
+  expect(api.parentReplies).toEqual([report])
+  expect(api.parentPrompts).toHaveLength(1)
+  expect(
+    api.notices.some((notice) => String(notice.description).includes("integration review")),
+  ).toBe(true)
+  expect(
+    api.notices.some((notice) => String(notice.description).startsWith("Task result done:")),
+  ).toBe(true)
+  expect(
+    api.notices.every((notice) => notice.delivery === "steer" && notice.resume === false),
+  ).toBe(true)
 })
 
 test("the factory returns its result through the tool even when a separate prompt relay is unavailable", async () => {
