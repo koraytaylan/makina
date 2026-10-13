@@ -353,11 +353,33 @@ function validateTaskGrain(tasks: Task[]): string[] {
   return issues
 }
 
+/** Collect dependency reachability without recursing through invalid cycles. */
+function dependencyAncestors(task: Task, byId: Map<string, Task>): Set<string> {
+  const ancestors = new Set<string>()
+  const pending = [...task.dependsOn]
+  while (pending.length > 0) {
+    const id = pending.pop()!
+    if (ancestors.has(id)) {
+      continue
+    }
+    ancestors.add(id)
+    pending.push(...(byId.get(id)?.dependsOn ?? []))
+  }
+  return ancestors
+}
+
 function validateTouchClaims(tasks: Task[]): string[] {
   const issues: string[] = []
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+  const ancestors = new Map(tasks.map((task) => [task.id, dependencyAncestors(task, byId)]))
   for (const [index, task] of tasks.entries()) {
     for (const other of tasks.slice(index + 1)) {
-      if (task.kind === "chore" || other.kind === "chore") {
+      if (
+        task.kind === "chore" ||
+        other.kind === "chore" ||
+        ancestors.get(task.id)?.has(other.id) ||
+        ancestors.get(other.id)?.has(task.id)
+      ) {
         continue
       }
       const shared = task.touches.find(

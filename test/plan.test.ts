@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { loadPlan, withFrontmatter } from "../src/plan.ts"
+import { loadPlan, validatePlan, withFrontmatter } from "../src/plan.ts"
 
 const regexPattern1 = /## State/u
 const regexPattern2 = /PLAN.md/u
@@ -91,6 +91,65 @@ test("treats planned as the canonical todo status", async () => {
   const planDir = await makePlan([TASK("0101-a.md", "a", { status: "planned" })])
   const plan = await loadPlan(planDir)
   expect(plan.tasks[0].status).toBe("todo")
+})
+
+describe("shared mutation paths", () => {
+  const sharedTask = (id: string, overrides: Record<string, string> = {}) => {
+    const task = TASK(`0101-${id}.md`, id, overrides)
+    return { ...task, frontmatter: task.frontmatter.replace(`src/${id}.rs`, "src/shared.rs") }
+  }
+
+  test.each([
+    ["forward", "[]", "[a]"],
+    ["reverse", "[b]", "[]"],
+  ])("accepts direct ordering in %s file order", async (_order, aDeps, bDeps) => {
+    const planDir = await makePlan([
+      sharedTask("a", { depends_on: aDeps }),
+      sharedTask("b", { depends_on: bDeps }),
+    ])
+    expect((await validatePlan(planDir)).issues).toEqual([])
+  })
+
+  test("accepts transitive ordering", async () => {
+    const planDir = await makePlan([
+      sharedTask("a"),
+      TASK("0102-b.md", "b", { depends_on: "[a]" }),
+      sharedTask("c", { depends_on: "[b]" }),
+    ])
+    expect((await validatePlan(planDir)).issues).toEqual([])
+  })
+
+  test("rejects unordered claims even for completed tasks", async () => {
+    const planDir = await makePlan([
+      sharedTask("a", { status: "done", merged_as: '"abc123"' }),
+      sharedTask("b", { status: "done", merged_as: '"def456"' }),
+    ])
+    expect((await validatePlan(planDir)).issues).toEqual([
+      "tasks 'a' and 'b' both claim 'src/shared.rs' — two intern tasks may not list the same non-lockfile mutation path; sequence them with depends_on or split",
+    ])
+  })
+
+  test("a shared prerequisite does not order sibling claims", async () => {
+    const planDir = await makePlan([
+      TASK("0101-base.md", "base"),
+      sharedTask("a", { depends_on: "[base]" }),
+      sharedTask("b", { depends_on: "[base]" }),
+    ])
+    expect((await validatePlan(planDir)).issues).toHaveLength(1)
+  })
+
+  test("invalid dependency graphs still fail closed", async () => {
+    const cycle = await makePlan([
+      sharedTask("a", { depends_on: "[b]" }),
+      sharedTask("b", { depends_on: "[a]" }),
+    ])
+    await expect(loadPlan(cycle)).rejects.toThrow(regexPattern5)
+    const unknown = await makePlan([
+      sharedTask("a", { depends_on: "[nope]" }),
+      sharedTask("b", { depends_on: "[a]" }),
+    ])
+    await expect(loadPlan(unknown)).rejects.toThrow(regexPattern15)
+  })
 })
 
 test("refuses missing layout documents", async () => {
