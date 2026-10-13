@@ -181,13 +181,13 @@ ${entry.progress.evidence}
 ${task.brief}`
   let summary: string
   try {
-    summary = await promptAndExtract(task.api, task.id, prompt, { ...task.turns, timeoutMs: false })
+    summary = await promptAndExtract(task.api, task.id, prompt, task.turns)
     if (!entry.progress.done) {
       summary = await promptAndExtract(
         task.api,
         task.id,
         `Your task is still at ${entry.progress.stage}, not finished; continue calling makina_task(action="advance") until done=true, then report its verified outcome.`,
-        { ...task.turns, timeoutMs: false },
+        task.turns,
       )
     }
   } catch (error) {

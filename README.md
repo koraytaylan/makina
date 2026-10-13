@@ -312,15 +312,14 @@ headlessly with OpenTUI's test renderer (`test/tuiPlan.render.test.tsx`).
   summaries appear there, while full transcripts remain in the retained child
   sessions; the dashboard and footer currently require local filesystem access.
 
-Developer turns have no overall deadline: development, gate feedback, and
-conflict resolution may continue until completion or explicit interruption.
-Their wait requests renew in bounded 30-second slices without interrupting the
-developer or resubmitting work; other host requests remain bounded as well.
-Task-orchestrator turns span the full workflow and have no overall deadline,
-so they cannot time out while awaiting an unlimited developer turn.
-Reviewer and architect turns retain a 15-minute deadline and
-interrupt timed-out children; completion/extraction retries never resubmit
-already-admitted work, and admission retries reuse one idempotency key.
+All worker turns have no overall deadline: task orchestration, development,
+reviews, architect consultations and takeover, conflict resolution, and integration
+may continue until completion or explicit interruption; host-run gates and Git
+commands have no fixed execution cutoff either.
+Wait requests renew in bounded 30-second slices without interrupting the worker
+or resubmitting work; other host requests remain bounded as well.
+Completion/extraction retries never resubmit already-admitted work, and admission
+retries reuse one idempotency key.
 Linked children are explicitly moved into and verified against their worktrees
 before any role prompt; host requests and cancellation are bounded to 30 seconds,
 and informational delivery errors are reported without invalidating landed work.

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { noop } from "../src/noop.ts"
 import {
   extractReplyAfter,
@@ -21,9 +21,7 @@ const regexPattern2 = /transient retries/u
 const EXPECTED_PROMPTS_PER_RETRY_FLOW = 3
 const TRANSIENT_FAILURE_EXHAUSTION_COUNT = 99
 const SHORT_TURN_TIMEOUT_MS = 20
-const RETRY_DEADLINE_MS = 60
-const FIRST_WAIT_FAILURE_DELAY_MS = 35
-const DEADLINE_BACKOFF_MS = 40
+const HOURS_LONG_PROOF_MS = 28_800_000
 const EXPIRED_WAIT_SLICES = 2
 const EXPECTED_WAIT_SLICES = EXPIRED_WAIT_SLICES + 1
 const LONG_BACKOFF_MS = 60_000
@@ -273,64 +271,70 @@ test("ambiguous admission retries reuse one idempotency key", async () => {
   expect(api.prompts[0]?.id).toBe(api.prompts[1]?.id)
 })
 
-test("a hung child turn aborts its request and is interrupted without resubmission", async () => {
+test("explicit cancellation aborts a review request and interrupts the worker without resubmission", async () => {
   const api = new Fake()
+  const ready = Promise.withResolvers<void>()
+  const controller = new AbortController()
   let signal: AbortSignal | undefined
   const interrupted: string[] = []
   const sessionApi: SessionApi = api
   sessionApi.wait = (_input, options) => {
     signal = options?.signal
+    ready.resolve()
     return new Promise(() => undefined)
   }
   sessionApi.interrupt = ({ sessionID }) => {
     interrupted.push(sessionID)
     return Promise.resolve(undefined)
   }
-  await expect(
-    promptAndExtract(api, "child-1", "work", {
-      retries: 1,
-      backoffMs: 1,
-      timeoutMs: SHORT_TURN_TIMEOUT_MS,
-    }),
-  ).rejects.toThrow("timed out")
+  const turn = promptAndExtract(api, "reviewer", "review", {
+    retries: 1,
+    backoffMs: 1,
+    signal: controller.signal,
+  })
+  await ready.promise
+  controller.abort()
+  await expect(turn).rejects.toThrow("session turn interrupted")
   expect(signal?.aborted).toBe(true)
-  expect(interrupted).toEqual(["child-1"])
+  expect(interrupted).toEqual(["reviewer"])
   expect(api.prompts).toHaveLength(1)
 })
 
-test("unbounded developer turns renew expired wait requests without interrupting or resubmitting work", async () => {
-  const api = new Fake()
-  const sessionApi: SessionApi = api
-  const signals: AbortSignal[] = []
-  const interrupted: string[] = []
-  let waits = 0
-  sessionApi.wait = (_input, options) => {
-    waits++
-    if (waits > EXPIRED_WAIT_SLICES) return Promise.resolve()
-    const signal = options?.signal
-    if (!signal) throw new Error("observation must be cancellable")
-    signals.push(signal)
-    return new Promise((_resolve, reject) => {
-      signal.addEventListener("abort", () => reject(signal.reason), { once: true })
-    })
-  }
-  sessionApi.interrupt = ({ sessionID }) => {
-    interrupted.push(sessionID)
-    return Promise.resolve()
-  }
-  expect(
-    await promptAndExtract(api, "developer", "keep working", {
-      retries: 0,
-      backoffMs: 0,
-      timeoutMs: false,
-      requestTimeoutMs: SHORT_TURN_TIMEOUT_MS,
-    }),
-  ).toBe("reply to: keep working")
-  expect(waits).toBe(EXPECTED_WAIT_SLICES)
-  expect(signals.every((signal) => signal.aborted)).toBe(true)
-  expect(api.prompts).toHaveLength(1)
-  expect(interrupted).toEqual([])
-})
+test.each(["developer", "reviewer", "architect", "orchestrator"])(
+  "%s turns renew expired wait requests by default without interrupting or resubmitting work",
+  async (role) => {
+    const api = new Fake()
+    const sessionApi: SessionApi = api
+    const signals: AbortSignal[] = []
+    const interrupted: string[] = []
+    let waits = 0
+    sessionApi.wait = (_input, options) => {
+      waits++
+      if (waits > EXPIRED_WAIT_SLICES) return Promise.resolve()
+      const signal = options?.signal
+      if (!signal) throw new Error("observation must be cancellable")
+      signals.push(signal)
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      })
+    }
+    sessionApi.interrupt = ({ sessionID }) => {
+      interrupted.push(sessionID)
+      return Promise.resolve()
+    }
+    expect(
+      await promptAndExtract(api, role, "keep working", {
+        retries: 0,
+        backoffMs: 0,
+        requestTimeoutMs: SHORT_TURN_TIMEOUT_MS,
+      }),
+    ).toBe("reply to: keep working")
+    expect(waits).toBe(EXPECTED_WAIT_SLICES)
+    expect(signals.every((signal) => signal.aborted)).toBe(true)
+    expect(api.prompts).toHaveLength(1)
+    expect(interrupted).toEqual([])
+  },
+)
 
 test("unbounded turns still bound stalled host requests without assigning a developer deadline", async () => {
   const api = new Fake()
@@ -344,7 +348,6 @@ test("unbounded turns still bound stalled host requests without assigning a deve
     promptAndExtract(api, "developer", "work", {
       retries: 0,
       backoffMs: 0,
-      timeoutMs: false,
       requestTimeoutMs: SHORT_TURN_TIMEOUT_MS,
     }),
   ).rejects.toThrow("host request timed out")
@@ -364,7 +367,6 @@ test("unbounded turns retry transport failures without resubmitting admitted wor
     await promptAndExtract(api, "developer", "work", {
       retries: 1,
       backoffMs: 0,
-      timeoutMs: false,
       requestTimeoutMs: SHORT_TURN_TIMEOUT_MS,
     }),
   ).toBe("reply to: work")
@@ -388,7 +390,6 @@ test("a developer without a turn deadline can still be explicitly interrupted", 
   const turn = promptAndExtract(api, "developer", "work", {
     retries: 0,
     backoffMs: 0,
-    timeoutMs: false,
     requestTimeoutMs: SHORT_TURN_TIMEOUT_MS,
   })
   const cancelled = waiting.promise.then(() =>
@@ -416,7 +417,6 @@ test("a task tool's cancellation signal interrupts its unbounded developer witho
   const turn = promptAndExtract(api, "developer", "work", {
     retries: 0,
     backoffMs: 0,
-    timeoutMs: false,
     signal: controller.signal,
   })
   const cancel = ready.promise.then(() => controller.abort())
@@ -468,7 +468,6 @@ test("explicit cancellation interrupts unbounded role retry backoff without admi
   const turn = promptAndExtract(api, "developer", "work", {
     retries: 1,
     backoffMs: LONG_BACKOFF_MS,
-    timeoutMs: false,
     signal: controller.signal,
   })
   await failed.promise
@@ -536,31 +535,35 @@ test("a stalled interrupt is bounded and explicitly reports unconfirmed cancella
   )
 })
 
-test("one absolute turn deadline includes completion retries and their backoff", async () => {
+test("hours-long work and completion retries have no overall deadline", async () => {
   const api = new Fake()
   const sessionApi: SessionApi = api
+  let now = Date.now()
+  const clock = spyOn(Date, "now").mockImplementation(() => now)
   let waits = 0
   const interrupted: string[] = []
   sessionApi.wait = () => {
     waits++
-    return new Promise((_resolve, reject) =>
-      setTimeout(() => reject(new Error("temporary wait failure")), FIRST_WAIT_FAILURE_DELAY_MS),
-    )
+    now += HOURS_LONG_PROOF_MS
+    return waits === 1 ? Promise.reject(new Error("temporary wait failure")) : Promise.resolve()
   }
   sessionApi.interrupt = ({ sessionID }) => {
     interrupted.push(sessionID)
     return Promise.resolve(undefined)
   }
-  await expect(
-    promptAndExtract(api, "child", "work", {
-      retries: 2,
-      backoffMs: DEADLINE_BACKOFF_MS,
-      timeoutMs: RETRY_DEADLINE_MS,
-    }),
-  ).rejects.toThrow("timed out")
+  try {
+    expect(
+      await promptAndExtract(api, "reviewer", "soak test", {
+        retries: 1,
+        backoffMs: SHORT_TURN_TIMEOUT_MS,
+      }),
+    ).toBe("reply to: soak test")
+  } finally {
+    clock.mockRestore()
+  }
   expect(api.prompts).toHaveLength(1)
-  expect(waits).toBe(1)
-  expect(interrupted).toEqual(["child"])
+  expect(waits).toBe(2)
+  expect(interrupted).toEqual([])
 })
 
 test("unavailable cancellation cannot masquerade as successful timeout cleanup", async () => {

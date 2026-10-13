@@ -910,7 +910,6 @@ async function developTask(
   const reply = await promptAndExtract(api, context.developerSessionId, prompt, {
     retries: config.agentRetries,
     backoffMs: config.agentRetryBackoffMs,
-    timeoutMs: false,
     signal: deps.taskSignal,
   })
   tstate.implementation.report = reply
@@ -1190,7 +1189,7 @@ async function runTaskGates(
   const results: Array<{ passed: boolean; output: string }> = []
   for (const gate of config.gates) {
     // biome-ignore lint/performance/noAwaitInLoops: Gate commands share a worktree and run in configured order.
-    const result = await runShell(worktree, gate.command, undefined, context.deps.taskSignal)
+    const result = await runShell(worktree, gate.command, context.deps.taskSignal)
     results.push({
       passed: result.code === 0,
       output: `gate '${gate.name}' (${gate.command}) -> exit ${result.code}${result.code === 0 ? "" : `\n${result.output.split("\n").slice(-MAX_GATE_OUTPUT_LINES).join("\n")}`}`,

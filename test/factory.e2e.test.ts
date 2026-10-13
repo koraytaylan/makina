@@ -8,7 +8,7 @@
  * the proof commands are `bun run checks/verify-*.ts` scripts shipped in the
  * fixture repo.
  */
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { execFile } from "node:child_process"
 import { mkdir, rm, stat, writeFile } from "node:fs/promises"
@@ -39,6 +39,7 @@ const CANCELLATION_POLL_INTERVAL_MS = 150
 const PLAN_RECORD_PATH = "docs/plans/0001-add-math-module"
 const DEFAULT_DEVELOPER_ATTEMPTS = 4
 const LONG_FAILURE_DETAILS = 4500
+const HOURS_LONG_PROOF_MS = 28_800_000
 
 let roots: string[] = []
 
@@ -652,6 +653,58 @@ const NEGATIVE_NUMBER_FINDING = {
   note: "the proof checks only positive operands",
   fix: "assert add(-2, 3) === 1",
 }
+
+test(
+  "hours-long reviewer and architect turns survive observation retries and still require acceptance before landing",
+  async () => {
+    const h = await harness("hours-long-reviews", "bun run checks/verify-mathmod.ts", {
+      orchestrate: ({ ordinal, prompt }) =>
+        JSON.stringify({
+          role: ordinal === 1 ? "architect" : (REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer"),
+          instructions: "Follow the approved packet and prove the actual result.",
+        }),
+      architect: () => "Implement the approved API and run its proof.",
+      develop: DEVELOP,
+      review: ({ ordinal }) => (ordinal === 1 ? "Invalid verdict" : verdictReply("ACCEPT")),
+      integration: ({ ordinal }) => (ordinal === 1 ? "Invalid verdict" : verdictReply("ACCEPT")),
+    })
+    let now = Date.now()
+    const clock = spyOn(Date, "now").mockImplementation(() => now)
+    const observed = new Set<string>()
+    const wait = h.api.wait.bind(h.api)
+    h.api.wait = (input) => {
+      const title = String(
+        h.api.created.find((_entry, index) => input.sessionID === `child-${index + 1}`)?.title,
+      )
+      if (
+        (title.startsWith("Reviewer:") || title.startsWith("Architect:")) &&
+        h.api.promptsOf(input.sessionID).length > 0 &&
+        !observed.has(input.sessionID)
+      ) {
+        observed.add(input.sessionID)
+        now += HOURS_LONG_PROOF_MS
+        return Promise.reject(new Error("temporary observation failure after a long proof"))
+      }
+      return wait(input)
+    }
+    try {
+      expect(await h.run()).toStartWith("completed:")
+    } finally {
+      clock.mockRestore()
+    }
+    const reviewers = h.api.created.filter((entry) => String(entry.title).startsWith("Reviewer:"))
+    const architects = h.api.created.filter((entry) => String(entry.title).startsWith("Architect:"))
+    expect(observed.size).toBe(reviewers.length + architects.length)
+    expect(
+      h.api.prompts.filter((text) => text.startsWith("Your reply was not a valid verdict")),
+    ).toHaveLength(reviewers.length + 1)
+    expect(h.api.interrupted).toHaveLength(h.api.created.length)
+    expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("landed")
+    expect((await sh(h.root, "bun run checks/verify-mathmod.ts")).code).toBe(0)
+    expect((await sh(h.root, "bun run checks/verify-mathops.ts")).code).toBe(0)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 test(
   "happy path: tasks pass gates and land with valid statuses",

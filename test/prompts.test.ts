@@ -80,6 +80,16 @@ describe("review verdict contract", () => {
     expect(packets.retry).toContain("Correct the JSON shape without discarding unresolved findings")
     expect(packets.retry).toContain("if findings remain, the verdict must be REJECT.")
   })
+
+  test.each([packets.task, packets.integration])(
+    "reviews allow hours-long proofs and require checkout-specific test evidence",
+    (packet) => {
+      expect(packet).toContain("Reviews have no elapsed-time cutoff")
+      expect(packet).toContain("interop or soak proofs may run for hours")
+      expect(packet).toContain("explicitly override any shared target directory")
+      expect(packet).toContain("rather than accepting a zero-test success")
+    },
+  )
 })
 
 test("developers report actionable failures and architects take over without redelegation", () => {

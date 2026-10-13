@@ -195,6 +195,11 @@ For rejection:
 \`\`\``
 }
 
+/** Verification may be expensive, but must prove the named tests ran against this checkout. */
+function reviewExecutionRules(): string {
+  return "Reviews have no elapsed-time cutoff: expensive interop or soak proofs may run for hours; choose command-tool settings that let the required proof finish rather than imposing an arbitrary deadline, and do not reject merely because it is still running. Use worktree-specific build artifacts (for Cargo, explicitly override any shared target directory), and verify the expected named tests actually ran rather than accepting a zero-test success."
+}
+
 /** The review material shared by both reviewer packet variants. */
 function reviewCore(input: {
   task: Task
@@ -216,6 +221,8 @@ ${input.diff}
 \`\`\`
 
 Verify: the change is what the packet asked, instruction conventions hold, no collateral edits, and the Done when passes when run verbatim. A failing Done when is a REJECT. No stylistic findings.
+
+${reviewExecutionRules()}
 
 ${verdictContract()}`
 }
@@ -368,6 +375,8 @@ Review with: git -C ${input.worktree} diff ${input.base}..${input.head} (and sea
 ${input.gatesOutput}
 
 Check: every invariant at every construction and consumer site, state scope and teardown, fail-closed absent cases, untrusted-input bounds, shared-parser compatibility, and that every Done when passes verbatim.
+
+${reviewExecutionRules()}
 
 ${verdictContract()}`
 }

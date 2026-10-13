@@ -13,30 +13,25 @@ export interface RunResult {
 }
 
 /** Run `git <args>` in `cwd`; non-zero exits are results, not exceptions. */
-export function git(cwd: string, args: string[], timeoutMs = 60_000): Promise<RunResult> {
+export function git(cwd: string, args: string[]): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    execFile(
-      "git",
-      args,
-      { cwd, timeout: timeoutMs, maxBuffer: MAX_GIT_BUFFER_BYTES },
-      (error, stdout, stderr) => {
-        if (error && typeof (error as { code?: number }).code !== "number") {
-          reject(error)
-        } else {
-          resolve({
-            code: (error as { code?: number } | null)?.code ?? 0,
-            stdout: String(stdout),
-            stderr: String(stderr),
-          })
-        }
-      },
-    )
+    execFile("git", args, { cwd, maxBuffer: MAX_GIT_BUFFER_BYTES }, (error, stdout, stderr) => {
+      if (error && typeof (error as { code?: number }).code !== "number") {
+        reject(error)
+      } else {
+        resolve({
+          code: (error as { code?: number } | null)?.code ?? 0,
+          stdout: String(stdout),
+          stderr: String(stderr),
+        })
+      }
+    })
   })
 }
 
 /** Run Git and return stdout, throwing with captured diagnostics on a non-zero exit. */
-export async function gitOk(cwd: string, args: string[], timeoutMs?: number): Promise<string> {
-  const result = await git(cwd, args, timeoutMs)
+export async function gitOk(cwd: string, args: string[]): Promise<string> {
+  const result = await git(cwd, args)
   if (result.code !== 0) {
     throw new Error(
       `git ${args.join(" ")} failed in ${cwd}: ${result.stderr.trim() || result.stdout.trim()}`,

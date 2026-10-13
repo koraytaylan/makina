@@ -4,7 +4,8 @@ import process from "node:process"
 import { runShell } from "../src/runShell.ts"
 
 const TIMEOUT_MS = 100
-const TIMED_OUT_EXIT_CODE = 124
+const OUTPUT_LIMIT_EXIT_CODE = 124
+const OUTPUT_LIMIT_BYTES = 67_108_864
 const EXPECTED_FAILURE_CODE = 7
 const INTERRUPTED_EXIT_CODE = 130
 
@@ -15,27 +16,16 @@ test("gate output and failing exit codes are preserved", async () => {
   expect(result.output).toContain("stderr")
 })
 
-test("a gate timeout kills descendants, not just the shell", async () => {
-  const result = await runShell(process.cwd(), "sleep 60 & echo $!; wait", TIMEOUT_MS)
-  expect(result.code).toBe(TIMED_OUT_EXIT_CODE)
-  const pid = Number(result.output.trim())
-  expect(Number.isSafeInteger(pid) && pid > 0).toBe(true)
-  const status = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
-    encoding: "utf8",
-  }).stdout.trim()
-  // An exited orphan may remain as a zombie until the system reaps it, but cannot keep running.
-  expect(status === "" || status.startsWith("Z")).toBe(true)
+test("gate output overflow stays bounded without an execution deadline", async () => {
+  const result = await runShell(process.cwd(), `head -c ${OUTPUT_LIMIT_BYTES + 1} /dev/zero`)
+  expect(result.code).toBe(OUTPUT_LIMIT_EXIT_CODE)
+  expect(result.output.length).toBe(OUTPUT_LIMIT_BYTES)
 })
 
 test("explicit task-tool cancellation kills the gate process group", async () => {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
-  const result = await runShell(
-    process.cwd(),
-    "sleep 60 & echo $!; wait",
-    undefined,
-    controller.signal,
-  )
+  const result = await runShell(process.cwd(), "sleep 60 & echo $!; wait", controller.signal)
   clearTimeout(timer)
   expect(result.code).toBe(INTERRUPTED_EXIT_CODE)
   const pid = Number(result.output.trim())
@@ -48,7 +38,7 @@ test("explicit task-tool cancellation kills the gate process group", async () =>
 test("an already interrupted gate never starts", async () => {
   const controller = new AbortController()
   controller.abort()
-  expect(await runShell(process.cwd(), "exit 0", undefined, controller.signal)).toEqual({
+  expect(await runShell(process.cwd(), "exit 0", controller.signal)).toEqual({
     code: INTERRUPTED_EXIT_CODE,
     output: "gate interrupted",
   })

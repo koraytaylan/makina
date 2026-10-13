@@ -113,7 +113,6 @@ export class TransientError extends Error {}
 
 class SessionInterruptedError extends TransientError {}
 
-const TURN_TIMEOUT_MS = 900_000
 const HOST_REQUEST_TIMEOUT_MS = 30_000
 const HOST_REQUEST_TIMEOUT_MESSAGE = "host request timed out"
 const MAX_ACTIVITY_WARNINGS = 5
@@ -444,11 +443,9 @@ export interface PromptOptions {
   backoffMs: number
   /** Delivery stamped on the prompt — the command's own delivery. */
   delivery?: "steer" | "queue"
-  /** Overall turn deadline; false lets developer work continue until completion or explicit interruption. */
-  timeoutMs?: number | false
-  /** Individual host requests and long-poll slices stay bounded even without a turn deadline. */
+  /** Individual host requests and long-poll slices stay bounded, never the worker's execution. */
   requestTimeoutMs?: number
-  /** Explicit role-tool cancellation; this is not a developer-turn deadline. */
+  /** Explicit role-tool cancellation; workers otherwise continue until completion. */
   signal?: AbortSignal
 }
 
@@ -456,7 +453,7 @@ export interface PromptOptions {
 async function boundedTurn<T>(
   work: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,
-  message = "session turn timed out",
+  message = HOST_REQUEST_TIMEOUT_MESSAGE,
   signal?: AbortSignal,
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -509,10 +506,6 @@ export function promptAndExtract(
       submitted: false,
       baselineCaptured: false,
       previousIds: new Set(),
-      deadline:
-        options.timeoutMs === false
-          ? undefined
-          : Date.now() + (options.timeoutMs ?? TURN_TIMEOUT_MS),
     },
   })
 }
@@ -528,7 +521,6 @@ interface TurnContext {
     submitted: boolean
     baselineCaptured: boolean
     previousIds: Set<string | undefined>
-    deadline: number | undefined
   }
 }
 
@@ -536,7 +528,11 @@ interface TurnContext {
 async function promptAttempt(context: TurnContext, attempt = 0): Promise<string> {
   const { api, sessionId, text, options, state } = context
   try {
-    const messages = await readAttemptMessages(context, attempt)
+    const messages = await readTurnMessages(
+      context,
+      attempt,
+      options.signal ?? new AbortController().signal,
+    )
     const reply = extractReplyAfter(messages, text, state.admitted?.id)
     if (!reply || state.previousIds.has(reply.id) || reply.text.trim() === "") {
       throw new TransientError("session produced no assistant reply")
@@ -547,12 +543,6 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
       throw error
     }
-    if (error instanceof TransientError && error.message === "session turn timed out") {
-      const timeout =
-        typeof options.timeoutMs === "number" ? options.timeoutMs : HOST_REQUEST_TIMEOUT_MS
-      await interruptRole(api, sessionId, timeout)
-      throw error
-    }
     if (attempt < options.retries) return promptAttempt(context, attempt + 1)
     throw new TransientError(
       `session failed after ${options.retries} transient retries: ${String(error)}`,
@@ -561,43 +551,20 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
   }
 }
 
-function readAttemptMessages(context: TurnContext, attempt: number): Promise<readonly unknown[]> {
-  const { deadline } = context.state
-  if (deadline === undefined) {
-    return readTurnMessages(
-      context,
-      attempt,
-      context.options.signal ?? new AbortController().signal,
-    )
-  }
-  const remaining = deadline - Date.now()
-  if (remaining <= 0) throw new TransientError("session turn timed out")
+function turnHostRequest<T>(
+  context: TurnContext,
+  work: (requestSignal: AbortSignal) => Promise<T>,
+): Promise<T> {
   return boundedTurn(
-    (signal) => readTurnMessages(context, attempt, signal),
-    remaining,
-    "session turn timed out",
+    work,
+    context.options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS,
+    HOST_REQUEST_TIMEOUT_MESSAGE,
     context.options.signal,
   )
 }
 
-function turnHostRequest<T>(
-  context: TurnContext,
-  signal: AbortSignal,
-  work: (requestSignal: AbortSignal) => Promise<T>,
-): Promise<T> {
-  if (context.options.timeoutMs === false) {
-    return boundedTurn(
-      work,
-      context.options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS,
-      HOST_REQUEST_TIMEOUT_MESSAGE,
-      context.options.signal,
-    )
-  }
-  return work(signal)
-}
-
-/** Expired wait requests only renew observation; they never interrupt the developer or resubmit work. */
-function waitForUnboundedTurn(
+/** Expired wait requests only renew observation; they never interrupt the worker or resubmit work. */
+function waitForTurn(
   api: SessionApi,
   sessionId: string,
   timeoutMs: number,
@@ -630,7 +597,7 @@ async function readTurnMessages(
   const { api, sessionId, text, options, state } = context
   if (attempt > 0) await sleep(options.backoffMs * 2 ** (attempt - 1), signal)
   if (!state.baselineCaptured) {
-    const before = await turnHostRequest(context, signal, (requestSignal) =>
+    const before = await turnHostRequest(context, (requestSignal) =>
       api.context({ sessionID: sessionId }, { signal: requestSignal }),
     )
     for (const message of before) state.previousIds.add((message as Message).id)
@@ -643,22 +610,18 @@ async function readTurnMessages(
       text,
     }
     if (options.delivery) input.delivery = options.delivery
-    state.admitted = (await turnHostRequest(context, signal, (requestSignal) =>
+    state.admitted = (await turnHostRequest(context, (requestSignal) =>
       api.prompt(input, { signal: requestSignal }),
     )) as { id?: string } | undefined
     state.submitted = true
   }
-  if (options.timeoutMs === false) {
-    await waitForUnboundedTurn(
-      api,
-      sessionId,
-      options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS,
-      options.signal,
-    )
-  } else {
-    await api.wait({ sessionID: sessionId }, { signal })
-  }
-  return turnHostRequest(context, signal, (requestSignal) =>
+  await waitForTurn(
+    api,
+    sessionId,
+    options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS,
+    options.signal,
+  )
+  return turnHostRequest(context, (requestSignal) =>
     api.context({ sessionID: sessionId }, { signal: requestSignal }),
   )
 }
