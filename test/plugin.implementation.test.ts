@@ -10,6 +10,7 @@ import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
+import { withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
 
 const EXPECTED_ROLE_CHILDREN = 4
@@ -248,7 +249,7 @@ async function command(api: CommandSessions, enabled = true) {
         }),
     },
   } as unknown as PluginContext
-  await setupMakina(context)
+  await setupMakina(withPluginHooks(context).context)
   const selected = commands.get("makina-implement")
   if (!selected) throw new Error("implementation command missing")
   const tool = tools.get("implement")

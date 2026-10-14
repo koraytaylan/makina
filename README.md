@@ -71,7 +71,11 @@ Verification uses a stable, worktree-specific Cargo target cache under
 `~/.cache/makina/build/`, shared only by that checkout's sequential roles and host
 gates, never by sibling worktrees; every role and gate gets private `TMPDIR`
 scratch space removed after execution, while build artifacts remain warm for
-retries and reviews, and hosts without session-environment support fail closed.
+retries and reviews.
+Native role shells receive these variables through OpenCode's supported tool
+transform and `shell.create.before` hook, scoped to the executing session;
+the plugin does not assume a native `session.environment` method exists, rewrite
+commands or permission resources, or change unrelated sessions' environments.
 Workers preserve those variables, wait for command completion instead of polling
 with sleeps, and run required checks after their related edits rather than after
 each small edit; background commands must finish before a final report.

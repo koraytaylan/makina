@@ -10,6 +10,7 @@ import { setupMakina } from "../src/plugin.ts"
 import { recoverFactoryRun } from "../src/recover.ts"
 import { repairRunPlanRecord } from "../src/repair.ts"
 import type { Checkpoint } from "../src/types.ts"
+import { withPluginHooks } from "./pluginHooks.ts"
 
 const SLUG = "0004-recovery"
 const REL = `docs/plans/${SLUG}`
@@ -216,7 +217,7 @@ test("the repair tool recovers the invoking session repository and returns expli
       transform: async (callback: (editor: unknown) => void) => callback({ add: () => undefined }),
     },
   } as unknown as PluginContext
-  await setupMakina(context)
+  await setupMakina(withPluginHooks(context).context)
   const tool = tools.get("repair")
   if (!tool) throw new Error("repair tool not registered")
   const execution = { sessionID: "invoking-session" }

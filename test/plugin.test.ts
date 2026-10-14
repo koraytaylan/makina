@@ -7,6 +7,7 @@ import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
+import { withPluginHooks } from "./pluginHooks.ts"
 
 let root = ""
 afterEach(async () => {
@@ -33,7 +34,7 @@ async function fixture() {
       transform: async (callback: (editor: unknown) => void) => callback({ add: () => undefined }),
     },
   } as unknown as PluginContext
-  await setupMakina(context)
+  await setupMakina(withPluginHooks(context).context)
   return tools.get("config")!
 }
 
@@ -48,10 +49,10 @@ test("commands invoked from a subdirectory resolve the repository root", async (
     session: {
       get: (input: Record<string, unknown>) => {
         let directory = nested
-        if (input["sessionID"] === "plan-orchestrator") directory = childDirectory
+        if (input.sessionID === "plan-orchestrator") directory = childDirectory
         return Promise.resolve({
           location: { directory },
-          model: { ["providerID"]: "test", id: "model" },
+          model: { providerID: "test", id: "model" },
         })
       },
       create: () => Promise.resolve({ id: "plan-orchestrator" }),
@@ -84,7 +85,7 @@ test("commands invoked from a subdirectory resolve the repository root", async (
   process.env.MAKINA_DRAFTS_DIR = join(root, "../", `makina-plugin-drafts-${crypto.randomUUID()}`)
   const staging = process.env.MAKINA_DRAFTS_DIR
   try {
-    await setupMakina(context)
+    await setupMakina(withPluginHooks(context).context)
     await commands.get("makina-plan")!.execute({
       sessionID: "test-session",
       prompt: { text: "review the client" },

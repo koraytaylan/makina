@@ -9,6 +9,7 @@ import { setupMakina } from "../src/plugin.ts"
 import type { RepairRole } from "../src/repairDriver.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { completeReport } from "./developerReport.ts"
+import { withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
 
 interface Tool {
@@ -31,6 +32,7 @@ interface MockRepairState {
   messages: Map<string, unknown[]>
   info: Record<string, unknown>
   worker: (role: RepairRole, text: string, signal: AbortSignal) => Promise<string>
+  probe?: (sessionId: string) => Promise<unknown>
   earlySummary?: string
   earlyOnce?: boolean
   takeover: boolean
@@ -56,6 +58,7 @@ async function simulateRepairTurn(
     : title.startsWith("Architect")
       ? "architect"
       : "developer"
+  if (!title.startsWith("Repair orchestrator")) await state.probe?.(input.sessionID)
   const text = title.startsWith("Repair orchestrator")
     ? (earlySummary ??
       (await runTaskModel({
@@ -137,7 +140,6 @@ export function repairSessionHarness(root: string) {
   )
   const wait = mock<SessionApi["wait"]>(() => Promise.resolve())
   const interrupt = mock<NonNullable<SessionApi["interrupt"]>>(() => Promise.resolve())
-  const environment = mock<NonNullable<SessionApi["environment"]>>(() => Promise.resolve())
   const synthetic = mock<NonNullable<SessionApi["synthetic"]>>(() => Promise.resolve())
   const contextMessages = mock<SessionApi["context"]>(({ sessionID }) =>
     Promise.resolve(messages.get(sessionID) ?? []),
@@ -147,7 +149,6 @@ export function repairSessionHarness(root: string) {
     prompt,
     wait,
     interrupt,
-    environment,
     synthetic,
     context: contextMessages,
   }
@@ -169,6 +170,9 @@ export function repairSessionHarness(root: string) {
     endEarlyOnce: (text: string) => {
       state.earlySummary = text
       state.earlyOnce = true
+    },
+    setProbe: (probe: NonNullable<MockRepairState["probe"]>) => {
+      state.probe = probe
     },
     deadlock: () => {
       state.takeover = true
@@ -226,11 +230,14 @@ export async function repairHarness(options: { git?: boolean; nested?: boolean }
     })
   }
   const { context, models, commands, tools } = repairRegistry(h.api)
-  const dispose = await setupMakina(context)
+  const hooks = withPluginHooks(context)
+  h.setProbe((sessionId) => hooks.shell(sessionId, 'printf "%s" "$TMPDIR"'))
+  const dispose = await setupMakina(hooks.context)
   return {
     ...h,
     root,
     models,
+    shellEnvironments: hooks.environments,
     dispose,
     close: async () => {
       await dispose()

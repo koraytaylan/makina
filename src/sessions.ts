@@ -26,11 +26,13 @@ export interface SessionApi {
     input: { sessionID: string; directory: string; delivery?: "steer" | "queue" },
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
-  /** Set shell-tool variables before admitting a worker's first prompt. */
+  /** Plugin-owned adapter capability, not an OpenCode SessionDomain method. */
   environment?: (
     input: { sessionID: string; variables: Record<string, string> },
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
+  /** Remove the adapter's variables only after the role has stopped. */
+  clearEnvironment?: (input: { sessionID: string }) => Promise<void>
   /** Delete a role session after its work has finished. */
   remove: (input: { sessionID: string }, options?: { signal?: AbortSignal }) => Promise<void>
   /** Admit a prompt; callers must wait separately for the assistant's completed turn. */
@@ -417,6 +419,7 @@ async function isolateRoleEnvironment(
 }
 
 async function disposeRoleEnvironment(api: SessionApi, sessionId: string): Promise<void> {
+  await api.clearEnvironment?.({ sessionID: sessionId })
   const environments = roleEnvironments.get(api)
   await environments?.get(sessionId)?.()
   environments?.delete(sessionId)

@@ -18,6 +18,7 @@ import {
   commandPrefixPattern,
 } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
+import { pluginSessions } from "./pluginSessions.ts"
 import { recoverFactoryRun } from "./recover.ts"
 import { RepairAgents } from "./repairAgent.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
@@ -29,7 +30,8 @@ type Log = (message: string) => void
 
 /** Install the server-side tools and commands exposed by the Makina plugin. */
 export async function setupMakina(context: PluginContext): Promise<() => Promise<void>> {
-  const api: SessionApi = context.session
+  const sessions = await pluginSessions(context)
+  const api = sessions.api
   const log = ignoreMessage as Log
   const repairs = new RepairAgents(api, async (model, root) => {
     const ref = parseModelRef(model)
@@ -42,26 +44,30 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
         (!ref.variant || entry.variants.some((variant) => variant.id === ref.variant)),
     )
   })
-  await registerServerTools(context, log, repairs)
+  await registerServerTools(context, log, repairs, api)
   await registerCommands(context, api, log, repairs)
   log(
     "loaded: /makina-plan, /makina-plan-approve, /makina-implement, /makina-repair, makina_implement, makina_repair, makina_repair_feedback, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
   )
-  return () => repairs.dispose()
+  return async () => {
+    await repairs.dispose()
+    await sessions.dispose()
+  }
 }
 
 async function registerServerTools(
   context: PluginContext,
   log: Log,
   repairs: RepairAgents,
+  api: SessionApi,
 ): Promise<void> {
   await context.tool.transform((editor) => {
     editor.namespace({ name: "makina", description: "Makina plan factory tooling" })
     addValidatePlanTool(editor)
     addConfigTool(editor, context, log)
-    addImplementTool(editor, context, log)
+    addImplementTool(editor, { context, log, api })
     addTaskTool(editor)
-    addRepairTool(editor, context.session)
+    addRepairTool(editor, api)
     addRepairFeedbackTool(editor, repairs)
   })
 }
@@ -268,7 +274,10 @@ function toolResult(value: unknown): { content: string } {
   return { content: JSON.stringify(value) }
 }
 
-function addImplementTool(editor: ToolEditor, context: PluginContext, log: Log): void {
+function addImplementTool(
+  editor: ToolEditor,
+  dependencies: { context: PluginContext; log: Log; api: SessionApi },
+): void {
   editor.add({
     name: "implement",
     description:
@@ -286,7 +295,7 @@ function addImplementTool(editor: ToolEditor, context: PluginContext, log: Log):
       additionalProperties: false,
     },
     options: { namespace: "makina", permission: "makina_implement" },
-    execute: (input, execution) => implementTool(context, log, input, execution),
+    execute: (input, execution) => implementTool(dependencies, input, execution),
   })
 }
 
@@ -319,11 +328,11 @@ function addTaskTool(editor: ToolEditor): void {
 
 /** Execute inside the host's model/tool lifecycle, not inside the command's HTTP request. */
 async function implementTool(
-  context: PluginContext,
-  log: Log,
+  dependencies: { context: PluginContext; log: Log; api: SessionApi },
   rawInput: unknown,
   execution: ToolContext,
 ): Promise<{ content: string }> {
+  const { context, log, api } = dependencies
   const input = (rawInput ?? {}) as { plan?: unknown }
   if (typeof input.plan !== "string" || input.plan.trim() === "") {
     return { content: "refused: plan is required" }
@@ -331,7 +340,7 @@ async function implementTool(
   try {
     const run = await prepareFactoryRun({
       context,
-      api: context.session,
+      api,
       log,
       sessionId: execution.sessionID,
       raw: input.plan.trim(),

@@ -93,7 +93,7 @@ test("the orchestrator runs developer then independent reviewer children and rel
     effect: "deny",
   })
   await Promise.all(
-    h.environment.mock.calls.map(async ([input]) => {
+    h.shellEnvironments.map(async (input) => {
       const scratch = input.variables.TMPDIR
       if (!scratch) throw new Error("scratch was not configured")
       await expect(stat(scratch)).rejects.toThrow()
@@ -440,7 +440,7 @@ test.each(["cancellation", "plugin unload"])(
     expect(stopped).toContain("repair-child")
     expect(stopped).toContain("repair-role-1")
     await Promise.all(
-      h.environment.mock.calls.map(async ([input]) => {
+      h.shellEnvironments.map(async (input) => {
         const scratch = input.variables.TMPDIR
         if (!scratch) throw new Error("scratch was not configured")
         await expect(stat(scratch)).rejects.toThrow()
