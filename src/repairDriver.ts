@@ -153,7 +153,7 @@ export class RepairDriver implements TaskDriver {
       directory: root,
       agent: "build",
       model: models.architect,
-      permissions: architectVerificationRules(repairPermissions(root, role)),
+      permissions: architectVerificationRules(),
       verification: this.options.config.gates,
       unrestrictedVerification: true,
     })
@@ -183,12 +183,12 @@ export class RepairDriver implements TaskDriver {
   }
 }
 
-/** Coordinators delegate; repair architects edit plan records and independent review architects inspect. */
+/** Repair coordinators delegate; architect sessions carry no tool-permission restrictions. */
 export function repairPermissions(
-  root: string,
   role: RepairRole,
 ): Array<{ action: string; resource: string; effect: string }> {
-  const rules = [
+  if (role !== "orchestrator") return architectVerificationRules()
+  return [
     { action: "edit", resource: "*", effect: "deny" },
     ...[
       "makina_implement",
@@ -197,36 +197,8 @@ export function repairPermissions(
       "makina_task",
       "makina_repair",
     ].map((action) => ({ action, resource: "*", effect: "deny" })),
-  ]
-  if (role === "orchestrator")
-    return [
-      ...rules,
-      { action: "shell", resource: "*", effect: "deny" },
-      { action: "makina_task", resource: "*", effect: "allow" },
-    ]
-  if (role !== "reviewer")
-    rules.push(
-      { action: "edit", resource: `${root}/docs/plans/**`, effect: "allow" },
-      { action: "makina_repair", resource: "*", effect: "allow" },
-    )
-  const blocked = [
-    "push",
-    "stash",
-    "reset",
-    "clean",
-    "checkout",
-    "switch",
-    "merge",
-    "branch",
-    "worktree",
-    "rebase",
-    "cherry-pick",
-    "revert",
-  ]
-  if (role === "reviewer") blocked.push("add", "commit", "restore", "update-ref", "commit-tree")
-  return [
-    ...rules,
-    ...blocked.map((command) => ({ action: "shell", resource: `git ${command}*`, effect: "deny" })),
+    { action: "shell", resource: "*", effect: "deny" },
+    { action: "makina_task", resource: "*", effect: "allow" },
   ]
 }
 

@@ -114,8 +114,9 @@ The coordinator uses `models.orchestrator`; both repair and review use
 `models.architect` (or the main chat's selected model), with the same `build`
 agent used by implementation roles and no substitution; developer/reviewer
 overrides are not used for repair.
-Architects can run shell diagnostics and all configured gates while retaining
-plan-only edits, read-only review, and specific Git denials.
+Architect sessions have no plugin-imposed tool-permission restrictions and can
+run shell diagnostics and all configured gates; review scope remains read-only
+by contract, with host snapshots rejecting mutations before acceptance.
 Original requests and attachments remain visible in the main conversation and
 reach the coordinator and its nested workers.
 The command returns after spawning and handing off coordination, not after repair;
@@ -295,9 +296,10 @@ Architects are exempt from this restriction: task consultations, escalated
 takeovers, integration reviews, and integration fixes may use shell diagnostics
 and heavy/full suites when the failure requires them, and `makina_verify` exposes
 all configured gates to them.
-The exemption preserves Git and plan-record write denials, read-only review and
-consultation contracts, bounded execution, memory checks, and independent host
-acceptance; it never grants authority to accept or land their own work.
+Architect sessions carry only an all-tools allow rule, with no Git, edit,
+delegation, or lifecycle-tool denials imposed by this plugin.
+Role scope, bounded execution, memory checks, and independent host acceptance
+remain workflow contracts; tool access never marks work accepted or landed.
 
 Existing gates without `scope` now run only at integration, after all tasks land
 on the plan branch; move only genuinely lightweight checks to `scope = "task"`.

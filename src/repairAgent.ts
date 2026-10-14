@@ -102,7 +102,7 @@ export class RepairAgents {
       directory: run.root,
       agent: "build",
       model: models.orchestrator,
-      permissions: repairPermissions(run.root, "orchestrator"),
+      permissions: repairPermissions("orchestrator"),
       startedMessage:
         "A repair orchestrator has been spawned; an architect will repair the targeted plans and another architect will independently review them; this conversation will update you based on verified feedback.",
     }

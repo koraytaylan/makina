@@ -57,27 +57,19 @@ export function verificationBound(sessionId: string): boolean {
   return registry().sessions.has(sessionId)
 }
 
-/** Architects are exempt from the worker shell restriction, not from their role's other permissions. */
+/** Architects are exempt from the worker shell restriction. */
 export function verificationShellRestricted(sessionId: string): boolean {
   const policy = registry().sessions.get(sessionId)
   return policy !== undefined && !policy.allowShell
 }
 
-/** Permit architect diagnostics while retaining specific Git denials and read-only/plan-record rules. */
-export function architectVerificationRules(
-  rules: Array<{ action: string; resource: string; effect: string }>,
-): Array<{ action: string; resource: string; effect: string }> {
-  return [
-    ...rules.filter((rule) => rule.action !== "shell"),
-    { action: "shell", resource: "*", effect: "allow" },
-    ...rules
-      .filter((rule) => rule.action === "shell" && rule.resource !== "*")
-      .flatMap((rule) => {
-        if (rule.effect === "deny" && rule.resource === "git merge*")
-          return [rule, { action: "shell", resource: "git merge-base *", effect: "allow" }]
-        return [rule]
-      }),
-  ]
+/** Architects have no plugin-imposed tool restrictions; host acceptance remains independent. */
+export function architectVerificationRules(): Array<{
+  action: string
+  resource: string
+  effect: string
+}> {
+  return [{ action: "*", resource: "*", effect: "allow" }]
 }
 
 /** Workers resolve task gates only; architects may resolve any configured gate. */

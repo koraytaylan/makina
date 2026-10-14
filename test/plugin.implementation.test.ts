@@ -307,11 +307,13 @@ test("host-managed implementation tool keeps role packets out of the parent and 
   expect(report).toContain("completed: plan 0001-result")
   expect(tool.options?.permission).toBe("makina_implement")
   expect(
-    api.children.every((child) =>
-      (child.permissions as Array<{ action: string; effect: string }>).some(
-        (rule) => rule.action === "makina_implement" && rule.effect === "deny",
+    api.children
+      .filter((child) => !String(child.title).startsWith("Architect:"))
+      .every((child) =>
+        (child.permissions as Array<{ action: string; effect: string }>).some(
+          (rule) => rule.action === "makina_implement" && rule.effect === "deny",
+        ),
       ),
-    ),
   ).toBe(true)
   expect(api.notices[0]?.text).toContain("started on test/chosen")
   expect(api.notices[0]?.description).toContain("result started on test/chosen")

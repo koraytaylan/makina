@@ -247,10 +247,7 @@ async function consultArchitect(
     model: task.architectModel,
     verification: task.architectGates ?? [],
     unrestrictedVerification: true,
-    permissions: [
-      ...architectVerificationRules(task.spawn.permissions),
-      { action: "makina_task", resource: "*", effect: "deny" },
-    ],
+    permissions: architectVerificationRules(),
   })
   try {
     const reply = await promptAndExtract(

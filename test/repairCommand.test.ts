@@ -7,7 +7,6 @@ import { repairPermissions } from "../src/repairDriver.ts"
 import { REPORT_FRAME } from "../src/sessions.ts"
 import { planStatusError } from "../src/status.ts"
 import {
-  architectVerificationRules,
   roleVerification,
   verificationBound,
   verificationShellRestricted,
@@ -93,12 +92,7 @@ test("the orchestrator runs repair then independent review architects and relays
     resource: "*",
     effect: "allow",
   })
-  expect(created[2]?.permissions).toContainEqual({ action: "edit", resource: "*", effect: "deny" })
-  expect(created[2]?.permissions).toContainEqual({
-    action: "makina_repair",
-    resource: "*",
-    effect: "deny",
-  })
+  expect(created[2]?.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
   await Promise.all(
     h.shellEnvironments.map(async (input) => {
       const scratch = input.variables.TMPDIR
@@ -136,7 +130,7 @@ test("each nested role uses its own model override, without needing an inherited
   ])
 })
 
-test("repair and review architects can execute shell and integration gates while retaining scoped denials", async () => {
+test("repair and review architects execute shell and integration gates without tool restrictions", async () => {
   const h = await fixture()
   await h.configure('[[gates]]\nname = "check"\ncommand = "git diff --check"\n')
   const ids: string[] = []
@@ -145,40 +139,34 @@ test("repair and review architects can execute shell and integration gates while
     expect(verificationShellRestricted(id)).toBe(false)
     expect(roleVerification(id, "check").gates[0]?.command).toBe("git diff --check")
     expect((await h.shell(id, "git diff --check", h.root)).content).toBe("")
+    expect((await h.shell(id, "git branch --show-current", h.root)).content.trim()).toBe("main")
   })
   await h.invoke()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(ids).toHaveLength(2)
   expect(ids.every((id) => !verificationBound(id))).toBe(true)
   for (const [input] of h.create.mock.calls.slice(1)) {
-    expect(input?.permissions).toContainEqual({ action: "shell", resource: "*", effect: "allow" })
-    expect(input?.permissions).toContainEqual({
-      action: "shell",
-      resource: "git reset*",
-      effect: "deny",
-    })
+    expect(input?.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
   }
-  expect(h.create.mock.calls[2]?.[0]?.permissions).toContainEqual({
-    action: "shell",
-    resource: "git commit*",
-    effect: "deny",
-  })
 })
 
 test.each(["architect", "reviewer"] as const)(
-  "%s permits read-only merge-base without permitting merge mutations",
+  "%s has no binding tool-permission rule",
   async (role) => {
     const h = await fixture()
-    const rules = architectVerificationRules(repairPermissions(h.root, role))
+    const rules = repairPermissions(role)
     const decision = (candidate: string) =>
       rules.findLast(
-        (rule) => rule.action === "shell" && new Bun.Glob(rule.resource).match(candidate),
+        (rule) =>
+          new Bun.Glob(rule.action).match("shell") && new Bun.Glob(rule.resource).match(candidate),
       )?.effect
     const head = (await gitOk(h.root, ["rev-parse", "HEAD"])).trim()
     const command = `git merge-base --is-ancestor ${head} HEAD`
     expect(decision(command)).toBe("allow")
     expect(await gitOk(h.root, ["merge-base", "--is-ancestor", head, "HEAD"])).toBe("")
-    for (const denied of [
+    for (const permitted of [
+      "git branch --show-current",
+      "git worktree list",
       "git merge",
       "git merge topic",
       "git merge-file a b c",
@@ -187,7 +175,7 @@ test.each(["architect", "reviewer"] as const)(
       "git reset --hard",
       "git switch topic",
     ])
-      expect(decision(denied)).toBe("deny")
+      expect(decision(permitted)).toBe("allow")
   },
 )
 

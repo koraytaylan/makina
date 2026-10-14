@@ -324,21 +324,7 @@ test("architect consultation is a nested, read-only action requested by the task
     title: "Architect: 0101-add-result · test/architect",
     location: { directory: "/owned/worktree" },
   })
-  expect(h.created[0]?.permissions).toContainEqual({
-    action: "makina_task",
-    resource: "*",
-    effect: "deny",
-  })
-  expect(h.created[0]?.permissions).toContainEqual({
-    action: "shell",
-    resource: "*",
-    effect: "allow",
-  })
-  expect(h.created[0]?.permissions).toContainEqual({
-    action: "edit",
-    resource: "*",
-    effect: "deny",
-  })
+  expect(h.created[0]?.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
   expect(h.interrupted).toEqual(["architect", "orchestrator"])
 })
 

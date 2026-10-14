@@ -146,11 +146,6 @@ function reviewerRules(plan: Plan): Array<{ action: string; resource: string; ef
   return [...developerRules(plan), { action: "edit", resource: "*", effect: "deny" }]
 }
 
-/** Architect edit pass: unrestricted diagnostics, but plan-record and Git writes stay denied. */
-function editPassRules(plan: Plan): Array<{ action: string; resource: string; effect: string }> {
-  return architectVerificationRules(developerRules(plan))
-}
-
 /** Host capabilities and validated inputs for a run rooted on the configured base branch. */
 export interface FactoryDeps {
   api: SessionApi
@@ -920,10 +915,7 @@ async function developTask(
       title: `${role === "architect" ? "Architect" : "Developer"}: ${task.file}${titleSuffix ?? (role === "architect" ? " — takeover" : "")}`,
       directory: worktree,
       agent: "build",
-      permissions:
-        role === "architect"
-          ? architectVerificationRules(developerRules(plan))
-          : developerRules(plan),
+      permissions: role === "architect" ? architectVerificationRules() : developerRules(plan),
       verification: config.gates,
       unrestrictedVerification: role === "architect",
       model,
@@ -1883,14 +1875,14 @@ async function integrationVerdict(options: {
   packet: string
 }): Promise<Verdict | null> {
   const { deps, worktree, round, packet } = options
-  const { api, plan, config, invokingSessionID } = deps
+  const { api, config, invokingSessionID } = deps
   const model = config.models.architect ?? ""
   const sessionId = await spawnSession(api, {
     parentID: invokingSessionID,
     title: `Architect: integration review — round ${round}`,
     directory: worktree,
     agent: "build",
-    permissions: architectVerificationRules(reviewerRules(plan)),
+    permissions: architectVerificationRules(),
     model,
     verification: config.gates,
     unrestrictedVerification: true,
@@ -1901,7 +1893,7 @@ async function integrationVerdict(options: {
       backoffMs: config.agentRetryBackoffMs,
     })
     const firstVerdict = parseVerdict(first)
-    if (firstVerdict) {
+    if (firstVerdict !== null) {
       await roleMilestone(
         api,
         invokingSessionID,
@@ -1941,7 +1933,7 @@ async function integrationFix(
     title: `Architect: integration fixes — round ${round}`,
     directory: integrationWorktree,
     agent: "build",
-    permissions: editPassRules(plan),
+    permissions: architectVerificationRules(),
     model: archModel,
     verification: config.gates,
     unrestrictedVerification: true,

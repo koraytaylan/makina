@@ -218,15 +218,15 @@ function reviewExecutionRules(): string {
   return workerExecutionRules()
 }
 
-/** Escalated diagnostics need unrestricted proof selection, not unrestricted lifecycle authority. */
+/** Architect tools are unrestricted; accepted progress still requires independent host evidence. */
 function architectExecutionRules(): string {
-  return `- Architect exemption: you may run raw shell diagnostics and heavy/full suites when needed, regardless of task/integration scope; makina_verify exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
+  return `- Architect exemption: no plugin-imposed tool-permission restrictions apply; you may run raw shell diagnostics and heavy/full suites when needed, regardless of task/integration scope; makina_verify exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
 - The host sets CARGO_TARGET_DIR and TMPDIR for this checkout; preserve these variables in every command and subprocess, never unset them or use shared sibling build artifacts.
 - Run each proof with a bounded, observable foreground command and an explicit timeout, including hours for approved soak tests; check memory before expensive jobs and avoid concurrent memory-heavy work.
 - Diagnose the serious failure first, finish related edits, then select the proofs needed to establish the repair; reuse valid host evidence when sufficient, but rerun or broaden checks whenever the diagnosis requires it.
 - Report real command output and exit codes; verify expected named tests actually ran rather than accepting a zero-test success.
 - Await all commands before reporting; never use sleep-based polling, and never end your turn with a promise to report later.
-- This exemption never grants Git writes, plan-record edits, implementation during read-only review/consultation, or authority to accept or land your own work.`
+- Follow the assigned repair or review scope; tool access does not mark your work accepted or landed, and the host independently validates protected records and review snapshots.`
 }
 
 /** The review material shared by both reviewer packet variants. */

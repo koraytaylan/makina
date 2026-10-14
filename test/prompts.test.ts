@@ -159,7 +159,7 @@ describe("review verdict contract", () => {
     expect(packets.task).toContain("reviewers consume host evidence")
     expect(packets.integration).toContain("Architect exemption")
     expect(packets.integration).not.toContain("Raw shell execution is denied")
-    expect(packets.integration).toContain("implementation during read-only review/consultation")
+    expect(packets.integration).toContain("no plugin-imposed tool-permission restrictions apply")
   })
 })
 

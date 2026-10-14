@@ -688,17 +688,15 @@ test(
     expect(h.logs).toContainEqual(expect.stringContaining("gate 'heavy': reused host proof"))
     for (const role of h.api.created) {
       const architect = String(role.title).startsWith("Architect:")
+      if (architect) {
+        expect(role.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
+        continue
+      }
       expect(role.permissions).toContainEqual({
         action: "shell",
         resource: "*",
-        effect: architect ? "allow" : "deny",
+        effect: "deny",
       })
-      if (architect)
-        expect(role.permissions).not.toContainEqual({
-          action: "shell",
-          resource: "*",
-          effect: "deny",
-        })
       expect(role.permissions).toContainEqual({ action: "*", resource: "*", effect: "deny" })
     }
     expect(h.api.prompts).toContainEqual(expect.stringContaining("# Host task gate evidence"))
@@ -1048,16 +1046,7 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
-function mergeRules(permissions: unknown): string[] | undefined {
-  const rules = permissions as
-    | Array<{ action: string; resource: string; effect: string }>
-    | undefined
-  return rules
-    ?.filter((rule) => rule.action === "shell" && rule.resource.startsWith("git merge"))
-    .map((rule) => rule.resource)
-}
-
-test("architect takeover uses its configured model while preserving host-owned edit boundaries", async () => {
+test("architect takeover uses its configured model without any tool-permission restrictions", async () => {
   const h = await harness(
     "architect-boundaries",
     "true",
@@ -1082,29 +1071,7 @@ test("architect takeover uses its configured model while preserving host-owned e
     parentID: "child-1",
     model: { providerID: "test", id: "arch-model" },
   })
-  expect(architect?.permissions).toContainEqual({ action: "edit", resource: "*", effect: "allow" })
-  expect(architect?.permissions).toContainEqual({ action: "shell", resource: "*", effect: "allow" })
-  expect(mergeRules(architect?.permissions)).toEqual(["git merge*", "git merge-base *"])
-  expect(architect?.permissions).not.toContainEqual({
-    action: "shell",
-    resource: "*",
-    effect: "deny",
-  })
-  expect(architect?.permissions).toContainEqual({
-    action: "shell",
-    resource: "git commit*",
-    effect: "deny",
-  })
-  expect(architect?.permissions).toContainEqual({
-    action: "subagent",
-    resource: "*",
-    effect: "deny",
-  })
-  expect(architect?.permissions).toContainEqual({
-    action: "edit",
-    resource: `${PLAN_RECORD_PATH}/**`,
-    effect: "deny",
-  })
+  expect(architect?.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
 })
 
 test(
