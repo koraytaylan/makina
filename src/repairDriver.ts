@@ -5,6 +5,7 @@ import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { gitOk } from "./git.ts"
 import { planDirectoryPattern } from "./patterns.ts"
+import { verifyFactoryRunRecovery } from "./recover.ts"
 import {
   finishRoleSession,
   type PromptOptions,
@@ -113,6 +114,13 @@ export class RepairDriver implements TaskDriver {
       return this.reject(`Independent review did not accept:\n${reply}`)
     if (!reviewProofs(reply))
       return this.reject(`Reviewer acceptance has no valid targeted-plan proof record:\n${reply}`)
+    await Promise.all(
+      reviewTargets(reply).map((target) => verifyFactoryRunRecovery(this.options.root, target)),
+    )
+    if ((await repairSnapshot(this.options.root)) !== this.revision)
+      return this.reject(
+        "Repository changed during the final continuation proof; obtain fresh review",
+      )
     const evidence = `Targeted plans repaired and independently verified.\n${this.report}\n${reply}`
     this.terminal = { stage: "done", done: true, evidence, outcome: { ok: true, detail: evidence } }
     return this.terminal
@@ -209,7 +217,7 @@ function roleContract(role: Exclude<RepairRole, "orchestrator">): string {
     return `# Independent read-only repair review architect
 For intentional negative tests, declare expectedExitCode explicitly and explain the expected refusal in output; never relabel a failed required proof as an expected result, and do not treat genuinely unfinished downstream implementation as a failed lifecycle repair when the run is safely resumable and its records remain pending.
 The repair protocol above is your verification checklist, NOT permission to edit or invoke recovery; inspect the actual repository independently, rerun the targeted plans' relevant validation and original refusal checks without starting implementation, and verify landing evidence, completion/dependency consistency, preserved scope, and worker claims against real command exit codes and output.
-Reject incomplete repairs, fabricated completion, weakened requirements, or unexplained edits; a developer saying COMPLETE or passing syntax checks is not evidence the targeted plans are repaired.
+Reject incomplete repairs, fabricated completion, weakened requirements, or unexplained edits; a developer saying COMPLETE or passing syntax checks is not evidence the targeted plans are repaired; an unresolved implementation-resume failure cannot be excluded merely because a document change succeeded.
 Return only JSON: {"verdict":"ACCEPT"|"REJECT","findings":[{"title":"specific failure","file":"path","fix":"required correction","note":"observed command and output"}],"targets":["targeted plan slug"],"checks":[{"command":"independent proof command actually run","exitCode":0,"output":"actual output (empty if silent)"}]}; ACCEPT requires zero findings, nonempty targets and checks, and successful relevant proofs of the targeted repair and original refusal; never edit, commit, recover lifecycle state, or spawn agents.`
   return `# Architect repair worker
 Inspect all prior evidence, diagnose the root cause, and perform the repair yourself, not merely advise or return it to another developer.
@@ -225,7 +233,9 @@ function reviewProofs(reply: string): boolean {
     return (
       Array.isArray(value.targets) &&
       value.targets.length > 0 &&
-      value.targets.every((target) => typeof target === "string" && target.trim() !== "") &&
+      value.targets.every(
+        (target) => typeof target === "string" && planDirectoryPattern.test(target),
+      ) &&
       Array.isArray(value.checks) &&
       value.checks.length > 0 &&
       value.checks.every((check: unknown) => {
@@ -248,6 +258,10 @@ function reviewProofs(reply: string): boolean {
   } catch {
     return false
   }
+}
+
+function reviewTargets(reply: string): string[] {
+  return (JSON.parse(reply.trim().replace(FENCED_REVIEW, "$1")) as { targets: string[] }).targets
 }
 
 async function repairSnapshot(root: string): Promise<string> {

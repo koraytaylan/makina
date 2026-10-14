@@ -4,7 +4,9 @@ import { join } from "node:path"
 import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { currentBranch, gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
-import { loadPlan } from "./plan.ts"
+import { planDirectoryPattern } from "./patterns.ts"
+import { loadPlan, withFrontmatter } from "./plan.ts"
+import { planRecordIntegrityIssues, repairedPlanDocument } from "./planRecord.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import type { Checkpoint, Plan } from "./types.ts"
 
@@ -16,6 +18,54 @@ interface RecoveryCheckout {
 }
 
 const TREE_REQUEST_TIMEOUT_MS = 10_000
+
+/** Read-only acceptance proof: a saved interrupted run must be ready to resume, not merely documented. */
+export async function verifyFactoryRunRecovery(root: string, slug: string): Promise<void> {
+  if (!planDirectoryPattern.test(slug)) throw new Error("refused: invalid repair target plan slug")
+  const checkpoint = await loadCheckpoint(root, slug)
+  if (!checkpoint || checkpoint.phase === "landed") return
+  const release = await acquireLock(root, slug)
+  try {
+    const locked = await loadCheckpoint(root, slug)
+    if (!locked) throw new Error(`Implementation state disappeared during repair for ${slug}`)
+    await verifyContinuation(root, locked)
+  } finally {
+    await release()
+  }
+}
+
+async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise<void> {
+  const { slug } = checkpoint
+  if (!["failed", "stopped"].includes(checkpoint.phase))
+    throw new Error(`Implementation is still active for ${slug}; stop it safely before repair`)
+  const config = parseFactoryConfig(await readFactoryConfigText(root))
+  const base = await revParse(root, "HEAD")
+  if (
+    checkpoint.base !== base ||
+    checkpoint.baseBranch !== config.baseBranch ||
+    (await currentBranch(root)) !== config.baseBranch
+  )
+    throw new Error(`Implementation cannot resume safely for ${slug}; repair its saved run first`)
+  if (!(await statusClean(root)))
+    throw new Error(
+      "Implementation cannot continue with uncommitted user changes; preserve and commit them first",
+    )
+  const plan = await loadPlan(join(root, "docs", "plans", slug))
+  await assertNoGitOperation(root)
+  const checkouts = await recoveryCheckouts(root, plan, checkpoint, base)
+  if (!(await checkoutsCurrent(root, checkouts)))
+    throw new Error(
+      `Implementation cannot resume safely for ${slug}; its preserved work needs repair`,
+    )
+  const issues = await planRecordIntegrityIssues(
+    root,
+    checkpoint.planDir,
+    base,
+    checkpoint.planBranch,
+  )
+  if (issues.length)
+    throw new Error(`Implementation records still need repair: ${issues.join("; ")}`)
+}
 
 /** Recover stale run baselines without starting workers or discarding preserved implementation. */
 export async function recoverFactoryRun(directory: string, requested: string): Promise<string> {
@@ -60,9 +110,9 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
   await assertNoGitOperation(root)
   const base = await revParse(root, "HEAD")
   await gitOk(root, ["merge-base", "--is-ancestor", checkpoint.base, base])
-  await verifyProgress(root, plan, checkpoint, base)
   const checkouts = await recoveryCheckouts(root, plan, checkpoint, base)
-  if (checkpoint.base === base) return `Saved baseline for ${plan.slug} is already current.`
+  if (checkpoint.base === base && (await checkoutsCurrent(root, checkouts)))
+    return `Saved baseline for ${plan.slug} is already current.`
   const backup = join(slugDir(root, plan.slug), `recovery-${crypto.randomUUID()}.json`)
   await writeFile(backup, `${JSON.stringify({ checkpoint, checkouts }, null, 2)}\n`, { flag: "wx" })
   // Preflight every merged tree before moving checkouts; both parents preserve history.
@@ -79,7 +129,7 @@ async function verifyProgress(
   root: string,
   plan: Plan,
   checkpoint: Checkpoint,
-  base: string,
+  heads: { base: string; integration: string },
 ): Promise<void> {
   const tasks = new Map(plan.tasks.map((task) => [task.id, task]))
   await Promise.all(
@@ -87,10 +137,12 @@ async function verifyProgress(
       const task = tasks.get(id)
       if (!task) throw new Error(`refused: saved task ${id} is absent from the published plan`)
       if (progress.stage !== "done") return
-      if (task.status !== "done" || !progress.landingOid) {
-        throw new Error(`refused: saved completion for ${id} has no matching published completion`)
+      if (!progress.landingOid) {
+        throw new Error(`refused: saved completion for ${id} has no landing OID`)
       }
-      await gitOk(root, ["merge-base", "--is-ancestor", progress.landingOid, base])
+      // Task acceptance lands on the integration branch, not the published base.
+      // Publishing these statuses early would falsely release downstream plans.
+      await gitOk(root, ["merge-base", "--is-ancestor", progress.landingOid, heads.integration])
     }),
   )
   await Promise.all(
@@ -98,12 +150,12 @@ async function verifyProgress(
       .filter((task) => task.status === "done")
       .map(async (task) => {
         if (!task.mergedAs) throw new Error(`refused: completed task ${task.id} has no landing OID`)
-        await gitOk(root, ["merge-base", "--is-ancestor", task.mergedAs, base])
+        await gitOk(root, ["merge-base", "--is-ancestor", task.mergedAs, heads.base])
       }),
   )
 }
 
-function recoveryCheckouts(
+async function recoveryCheckouts(
   root: string,
   plan: Plan,
   checkpoint: Checkpoint,
@@ -118,6 +170,8 @@ function recoveryCheckouts(
   ) {
     throw new Error("refused: saved integration checkout is outside factory ownership")
   }
+  await assertOwnedCheckout(root, { path, branch })
+  await verifyProgress(root, plan, checkpoint, { base, integration: await revParse(path, "HEAD") })
   const candidates = [
     { path, branch },
     ...Object.entries(checkpoint.tasks)
@@ -137,14 +191,20 @@ function recoveryCheckouts(
     candidates.map(async (checkout) => {
       await assertOwnedCheckout(root, checkout)
       const head = await revParse(checkout.path, "HEAD")
-      const tree = await recoveryTree(root, head, base, plan)
+      const tree = await recoveryTree(root, head, base, { plan, checkpoint })
       return { ...checkout, head, tree }
     }),
   )
 }
 
 /** Refresh this plan's records, then merge base changes without landing preserved task work. */
-async function recoveryTree(root: string, head: string, base: string, plan: Plan): Promise<string> {
+async function recoveryTree(
+  root: string,
+  head: string,
+  base: string,
+  progress: { plan: Plan; checkpoint: Checkpoint },
+): Promise<string> {
+  const { plan, checkpoint } = progress
   const records = await revParse(root, `${base}:docs/plans/${plan.slug}`)
   const aligned = await replaceTree(
     root,
@@ -162,7 +222,49 @@ async function recoveryTree(root: string, head: string, base: string, plan: Plan
       "fix(factory): refresh recovery records",
     ])
   ).trim()
-  return (await gitOk(root, ["merge-tree", "--write-tree", parent, base])).trim().split("\n")[0]!
+  const merged = (await gitOk(root, ["merge-tree", "--write-tree", parent, base]))
+    .trim()
+    .split("\n")[0]!
+  const tree = await preserveRunNotes(root, { head, base, tree: merged }, plan)
+  const completed = plan.tasks.filter((task) => checkpoint.tasks[task.id]?.stage === "done")
+  return completed.reduce(async (previous, task) => {
+    const current = await previous
+    const path = ["docs", "plans", plan.slug, "tasks", `${task.file}.md`]
+    const text = await gitOk(root, ["show", `${base}:${path.join("/")}`])
+    const blob = await gitInput(
+      root,
+      ["hash-object", "-w", "--stdin"],
+      withFrontmatter(text, {
+        status: "done",
+        merged_as: JSON.stringify(checkpoint.tasks[task.id]!.landingOid),
+      }),
+    )
+    return replaceTree(root, current, path, blob)
+  }, Promise.resolve(tree))
+}
+
+async function preserveRunNotes(
+  root: string,
+  revisions: { head: string; base: string; tree: string },
+  plan: Plan,
+): Promise<string> {
+  const path = ["docs", "plans", plan.slug, "STATUS.md"]
+  const file = path.join("/")
+  const approved = await gitOk(root, ["show", `${revisions.base}:${file}`])
+  const current = await gitOk(root, ["show", `${revisions.head}:${file}`])
+  const text = repairedPlanDocument(file, approved, current)
+  const blob = await gitInput(root, ["hash-object", "-w", "--stdin"], text)
+  return replaceTree(root, revisions.tree, path, blob)
+}
+
+async function checkoutsCurrent(root: string, checkouts: RecoveryCheckout[]): Promise<boolean> {
+  return (
+    await Promise.all(
+      checkouts.map(
+        async (checkout) => checkout.tree === (await revParse(root, `${checkout.head}^{tree}`)),
+      ),
+    )
+  ).every(Boolean)
 }
 
 async function replaceTree(
@@ -179,24 +281,35 @@ async function replaceTree(
   if (index < 0)
     throw new Error(`refused: preserved checkout has no plan record directory: ${name}`)
   const entry = entries[index]!
-  if (!entry.startsWith("040000 tree "))
+  if (path.length > 1 && !entry.startsWith("040000 tree "))
     throw new Error(`refused: plan record path is not a tree: ${name}`)
+  if (
+    path.length === 1 &&
+    !entry.startsWith("040000 tree ") &&
+    !entry.startsWith("100644 blob ") &&
+    !entry.startsWith("100755 blob ")
+  )
+    throw new Error(`refused: plan record path has an unsafe mode: ${name}`)
   const oid =
     path.length === 1
       ? replacement
       : await replaceTree(root, entry.split("\t")[0]!.split(" ")[2]!, path.slice(1), replacement)
-  entries[index] = `040000 tree ${oid}\t${name}`
-  return await new Promise<string>((resolve, reject) => {
+  entries[index] = `${entry.split(" ").slice(0, 2).join(" ")} ${oid}\t${name}`
+  return gitInput(root, ["mktree", "-z"], `${entries.join("\0")}\0`)
+}
+
+function gitInput(root: string, args: string[], input: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     const child = execFile(
       "git",
-      ["mktree", "-z"],
+      args,
       { cwd: root, timeout: TREE_REQUEST_TIMEOUT_MS },
       (error, stdout) => {
         if (error) reject(error)
         else resolve(stdout.trim())
       },
     )
-    child.stdin?.end(`${entries.join("\0")}\0`)
+    child.stdin?.end(input)
   })
 }
 

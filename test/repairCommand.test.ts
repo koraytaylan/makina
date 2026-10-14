@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { saveCheckpoint } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
 import { repairPacket } from "../src/prompts.ts"
 import { repairPermissions } from "../src/repairDriver.ts"
@@ -407,6 +408,50 @@ test("a self-declared orchestrator success cannot replace a terminal host-review
   expect(result.ok).toBe(false)
   expect(result.error).toContain("verified terminal state")
   expect(h.create).toHaveBeenCalledTimes(1)
+})
+
+test("a partial documentation fix and ACCEPT cannot hide an unresolved continuation failure", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  const base = (await gitOk(h.root, ["rev-parse", "HEAD"])).trim()
+  await saveCheckpoint(h.root, {
+    slug: "0004-target",
+    planDir: "docs/plans/0004-target",
+    baseBranch: "main",
+    base,
+    phase: "stopped",
+    planBranch: "plan/0004-target",
+    integrationWorktree: join(h.root, ".makina/factory/0004-target/wt/plan"),
+    startedAt: Date.now(),
+    updatedAt: Date.now(),
+    tasks: {},
+  })
+  await writeFile(join(h.root, "cadence.md"), "Document repair only\n")
+  await gitOk(h.root, ["add", "--", "cadence.md"])
+  await gitOk(h.root, ["commit", "-qm", "fix(plan): update cadence"])
+  await h.invoke("repair repeated checks")
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("Implementation cannot resume safely")
+  expect(
+    h.create.mock.calls.some(([input]) => String(input?.title).startsWith("Architect review")),
+  ).toBe(true)
+})
+
+test("repair rejects a review target outside the published plan namespace", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  h.setWorker((role) =>
+    Promise.resolve(
+      role === "reviewer"
+        ? ACCEPT_REPAIR.replace("0004-target", "../outside")
+        : completeReport("Claimed repair complete"),
+    ),
+  )
+  await h.invoke()
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("no valid targeted-plan proof record")
 })
 
 test("an early coordinator continuation does not reuse attachment offsets against rewritten text", async () => {

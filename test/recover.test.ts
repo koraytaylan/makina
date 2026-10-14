@@ -4,16 +4,21 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { parseFactoryConfig } from "../src/config.ts"
 import { gitOk, revParse } from "../src/git.ts"
 import { loadPlan } from "../src/plan.ts"
 import { setupMakina } from "../src/plugin.ts"
-import { recoverFactoryRun } from "../src/recover.ts"
+import { recoverFactoryRun, verifyFactoryRunRecovery } from "../src/recover.ts"
 import { repairRunPlanRecord } from "../src/repair.ts"
+import { RepairDriver } from "../src/repairDriver.ts"
 import type { Checkpoint } from "../src/types.ts"
+import { completeReport } from "./developerReport.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
+import { repairSessionHarness } from "./repairHarness.ts"
 
 const SLUG = "0004-recovery"
 const REL = `docs/plans/${SLUG}`
+const TWO_REPAIR_REVIEW_ROUNDS = 4
 const roots: string[] = []
 interface RepairTool {
   name: string
@@ -179,6 +184,171 @@ test("recovery incorporates unrelated base changes and preserves unrelated user 
   expect(await readFile(join(h.root, "base.ts"), "utf8")).toBe("user work\n")
   expect(await gitOk(h.root, ["status", "--porcelain"])).toBe(before)
   expect((await loadCheckpoint(h.root, SLUG))?.base).toBe(published)
+})
+
+test("repair preserves accepted integration work without falsely publishing it and proves safe continuation", async () => {
+  const h = await fixture()
+  await mkdir(join(h.path, "src"))
+  await writeFile(join(h.path, "src/a.ts"), "export const a = true\n")
+  const accepted = await commit(h.path)
+  await writeFile(
+    join(h.path, REL, "tasks/0101-a.md"),
+    packet("a")
+      .replace("status: todo", "status: done")
+      .replace('merged_as: ""', `merged_as: "${accepted}"`),
+  )
+  const integration = await commit(h.path)
+  await writeFile(join(h.root, REL, "tasks/0101-a.md"), packet("a"))
+  const published = await commit(h.root)
+  h.checkpoint.tasks.a!.landingOid = accepted
+  await saveCheckpoint(h.root, h.checkpoint)
+  await expect(verifyFactoryRunRecovery(h.root, SLUG)).rejects.toThrow("cannot resume safely")
+
+  await recoverFactoryRun(h.root, "4")
+  await verifyFactoryRunRecovery(h.root, SLUG)
+  const saved = (await loadCheckpoint(h.root, SLUG))!
+  expect(saved.tasks).toEqual(h.checkpoint.tasks)
+  expect(saved.base).toBe(published)
+  expect(await revParse(h.root, "HEAD")).toBe(published)
+  expect((await loadPlan(join(h.root, REL))).tasks[0]?.status).toBe("todo")
+  const resumed = await loadPlan(join(h.path, REL))
+  expect(resumed.tasks[0]?.status).toBe("done")
+  expect(resumed.tasks[0]?.mergedAs).toBe(accepted)
+  expect(resumed.tasks[1]?.status).toBe("todo")
+  expect(await readFile(join(h.path, "src/a.ts"), "utf8")).toBe("export const a = true\n")
+  await gitOk(h.path, ["merge-base", "--is-ancestor", integration, "HEAD"])
+  await gitOk(h.path, ["merge-base", "--is-ancestor", published, "HEAD"])
+  resumed.relPath = REL
+  expect(await repairRunPlanRecord(h.path, resumed, saved)).toEqual({ changes: [] })
+  expect(await recoverFactoryRun(h.root, "4")).toContain("already current")
+})
+
+test("repair refreshes broken integration records even when the saved base is already current", async () => {
+  const h = await fixture()
+  h.checkpoint.base = h.published
+  await saveCheckpoint(h.root, h.checkpoint)
+  await expect(verifyFactoryRunRecovery(h.root, SLUG)).rejects.toThrow(
+    "preserved work needs repair",
+  )
+  expect(await recoverFactoryRun(h.root, "4")).toContain("Recovered")
+  await verifyFactoryRunRecovery(h.root, SLUG)
+  expect(await recoverFactoryRun(h.root, "4")).toContain("already current")
+})
+
+test("repair retains owned run history while updating approved status records", async () => {
+  const h = await fixture()
+  const notes = "## Factory runs\n\nStopped with accepted work preserved.\n"
+  await writeFile(
+    join(h.path, REL, "STATUS.md"),
+    `---\nstatus: in_progress\n---\n# Old status\n\n${notes}`,
+  )
+  await commit(h.path)
+  await recoverFactoryRun(h.root, "4")
+  expect(await readFile(join(h.path, REL, "STATUS.md"), "utf8")).toContain(notes)
+  await verifyFactoryRunRecovery(h.root, SLUG)
+})
+
+test.each(["missing OID", "unreachable OID"])(
+  "repair refuses %s accepted progress without mutation",
+  async (kind) => {
+    const h = await fixture()
+    if (kind === "missing OID") h.checkpoint.tasks.a!.landingOid = undefined
+    else h.checkpoint.tasks.a!.landingOid = h.published
+    await saveCheckpoint(h.root, h.checkpoint)
+    const before = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
+    await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow()
+    expect(await revParse(h.path, "HEAD")).toBe(h.oldHead)
+    expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(before)
+  },
+)
+
+test("continuation proof handles absent and finished runs but refuses active or unowned runs", async () => {
+  const h = await fixture()
+  await verifyFactoryRunRecovery(h.root, "0099-absent")
+  h.checkpoint.phase = "landed"
+  await saveCheckpoint(h.root, h.checkpoint)
+  await verifyFactoryRunRecovery(h.root, SLUG)
+  h.checkpoint.phase = "running"
+  await saveCheckpoint(h.root, h.checkpoint)
+  await expect(verifyFactoryRunRecovery(h.root, SLUG)).rejects.toThrow("still active")
+  h.checkpoint.phase = "failed"
+  await saveCheckpoint(h.root, h.checkpoint)
+  await recoverFactoryRun(h.root, "4")
+  const saved = (await loadCheckpoint(h.root, SLUG))!
+  saved.integrationWorktree = h.root
+  await saveCheckpoint(h.root, saved)
+  await expect(verifyFactoryRunRecovery(h.root, SLUG)).rejects.toThrow("outside factory ownership")
+})
+
+test("continuation proof refuses unsafe targets, live locks and user edits without changing them", async () => {
+  const h = await fixture()
+  await recoverFactoryRun(h.root, "4")
+  await expect(verifyFactoryRunRecovery(h.root, "../outside")).rejects.toThrow(
+    "invalid repair target",
+  )
+  const release = await acquireLock(h.root, SLUG)
+  try {
+    await expect(verifyFactoryRunRecovery(h.root, SLUG)).rejects.toThrow("appears active")
+  } finally {
+    await release()
+  }
+  await writeFile(join(h.root, "user.txt"), "keep my work\n")
+  const checkpoint = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
+  await expect(verifyFactoryRunRecovery(h.root, SLUG)).rejects.toThrow("uncommitted user changes")
+  expect(await readFile(join(h.root, "user.txt"), "utf8")).toBe("keep my work\n")
+  expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(checkpoint)
+})
+
+test("repair drives a partial success back to an architect, fixes the run, and only then accepts fresh review", async () => {
+  const h = await fixture()
+  const sessions = repairSessionHarness(h.root)
+  let passes = 0
+  sessions.setWorker(async (role, text) => {
+    if (role === "reviewer") {
+      await gitOk(h.root, ["diff", "--check"])
+      return JSON.stringify({
+        verdict: "ACCEPT",
+        findings: [],
+        targets: [SLUG],
+        checks: [{ command: "git diff --check", exitCode: 0, output: "" }],
+      })
+    }
+    if (passes++ > 0) {
+      expect(text).toContain("Implementation cannot resume safely")
+      await recoverFactoryRun(h.root, "4")
+    }
+    return completeReport("Document fix complete")
+  })
+  const driver = new RepairDriver({
+    api: {
+      ...sessions.api,
+      environment: () => Promise.resolve(),
+      clearEnvironment: () => Promise.resolve(),
+    },
+    root: h.root,
+    parentId: "coordinator",
+    brief: "Repair interrupted implementation",
+    config: parseFactoryConfig(""),
+    models: {
+      orchestrator: "test/main#high",
+      architect: "test/main#high",
+      reviewer: "test/main#high",
+    },
+    turns: { retries: 0, backoffMs: 0 },
+  })
+  const signal = new AbortController().signal
+  try {
+    expect(await driver.advance("", signal)).toMatchObject({ stage: "review" })
+    const rejected = await driver.advance("", signal)
+    expect(rejected.stage).toBe("architect")
+    expect(rejected.done).toBe(false)
+    expect((await driver.advance("Fix the remaining failure", signal)).stage).toBe("review")
+    expect((await driver.advance("Verify safe continuation", signal)).outcome?.ok).toBe(true)
+    await verifyFactoryRunRecovery(h.root, SLUG)
+    expect(sessions.create).toHaveBeenCalledTimes(TWO_REPAIR_REVIEW_ROUNDS)
+  } finally {
+    await driver.dispose()
+  }
 })
 
 test.each(["base", "plan", "task", "conflict", "completion", "ownership", "active"])(

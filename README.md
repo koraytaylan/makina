@@ -105,6 +105,12 @@ dependency evidence, original refusal, and relevant executable proofs.
 A COMPLETE worker report is not acceptance: the host requires an ACCEPT with
 zero findings, named target plans, successful proof records, and an unchanged
 review snapshot; malformed, contradictory, stale, or mutating reviews fail closed.
+Repair aims to make implementation safe to continue, not merely fix a document:
+before accepting a targeted saved run, the host independently verifies its current
+baseline, owned clean checkouts, preserved accepted task work, and plan records.
+An unresolved continuation failure returns to the repair architect rather than
+being hidden behind a successful partial edit; user feedback explains whether
+implementation can continue without asking the user to manage internal run state.
 Findings and failed approaches return to a fresh repair architect; the
 orchestrator can redirect a deadlocked repair via `makina_task(action="architect")`.
 Every repair still requires a fresh independent review architect and is bounded by
@@ -128,13 +134,15 @@ real landing OIDs (including squash evidence), and dependency-release rules,
 without weakening approved requirements or manually changing factory state.
 For a failed/stopped run whose saved baseline predates the published plan,
 the agent uses `makina_repair({ plan: "4" })`: the host locks the run, validates
-the current plan, verifies reachable task landings and clean owned checkouts,
+the current plan, verifies task landings on the owned integration branch and clean owned checkouts,
 and refuses recovery if base changes conflict with preserved implementation.
 It backs up the checkpoint and checkout heads, refreshes the targeted plan's
 records in integration and unfinished-task checkouts, and preserves unlanded
 implementation through a conflict-checked three-way merge of base changes;
 it updates the saved baseline without starting workers or marking
-unfinished tasks done; prior commits remain reachable through the recovery
+unfinished tasks done; accepted task statuses stay in the integration checkout,
+even when the published base still correctly records those tasks as pending until
+plan acceptance and landing; prior commits remain reachable through the recovery
 commits, and retrying an interrupted recovery is safe.
 Unrelated user edits remain untouched; overlapping edits require guidance,
 and verified document repairs are committed only on the current branch without including
