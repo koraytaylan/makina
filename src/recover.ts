@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process"
 import { stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
@@ -11,7 +12,10 @@ interface RecoveryCheckout {
   path: string
   branch: string
   head: string
+  tree: string
 }
+
+const TREE_REQUEST_TIMEOUT_MS = 10_000
 
 /** Recover stale run baselines without starting workers or discarding preserved implementation. */
 export async function recoverFactoryRun(directory: string, requested: string): Promise<string> {
@@ -41,8 +45,18 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
   ) {
     throw new Error("refused: recovery must run on the saved, configured base branch")
   }
-  if (!(await statusClean(root)))
-    throw new Error("refused: recovery requires a clean base checkout")
+  if (
+    (
+      await gitOk(root, [
+        "status",
+        "--porcelain",
+        "--",
+        `docs/plans/${plan.slug}`,
+        "docs/plans/STATUS.md",
+      ])
+    ).trim()
+  )
+    throw new Error("refused: recovery requires clean published plan records")
   await assertNoGitOperation(root)
   const base = await revParse(root, "HEAD")
   await gitOk(root, ["merge-base", "--is-ancestor", checkpoint.base, base])
@@ -51,11 +65,10 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
   if (checkpoint.base === base) return `Saved baseline for ${plan.slug} is already current.`
   const backup = join(slugDir(root, plan.slug), `recovery-${crypto.randomUUID()}.json`)
   await writeFile(backup, `${JSON.stringify({ checkpoint, checkouts }, null, 2)}\n`, { flag: "wx" })
-  const tree = await revParse(root, `${base}^{tree}`)
-  // Both parents preserve history; the preflight proved no implementation is lost.
+  // Preflight every merged tree before moving checkouts; both parents preserve history.
   await checkouts.reduce(async (previous, checkout) => {
     await previous
-    await advanceCheckout(checkout, base, tree)
+    await advanceCheckout(checkout, base, checkout.tree)
   }, Promise.resolve())
   checkpoint.base = base
   await saveCheckpoint(root, checkpoint)
@@ -124,28 +137,72 @@ function recoveryCheckouts(
     candidates.map(async (checkout) => {
       await assertOwnedCheckout(root, checkout)
       const head = await revParse(checkout.path, "HEAD")
-      const common = (await gitOk(root, ["merge-base", head, base])).trim()
-      const unlanded = await gitOk(root, [
-        "diff",
-        "--name-only",
-        common,
-        head,
-        "--",
-        ".",
-        `:(exclude)docs/plans/${plan.slug}`,
-      ])
-      if (unlanded.trim())
-        throw new Error(
-          `refused: preserved implementation requires integration before baseline recovery: ${unlanded.trim()}`,
-        )
-      return { ...checkout, head }
+      const tree = await recoveryTree(root, head, base, plan)
+      return { ...checkout, head, tree }
     }),
   )
 }
 
+/** Refresh this plan's records, then merge base changes without landing preserved task work. */
+async function recoveryTree(root: string, head: string, base: string, plan: Plan): Promise<string> {
+  const records = await revParse(root, `${base}:docs/plans/${plan.slug}`)
+  const aligned = await replaceTree(
+    root,
+    await revParse(root, `${head}^{tree}`),
+    ["docs", "plans", plan.slug],
+    records,
+  )
+  const parent = (
+    await gitOk(root, [
+      "commit-tree",
+      aligned,
+      "-p",
+      head,
+      "-m",
+      "fix(factory): refresh recovery records",
+    ])
+  ).trim()
+  return (await gitOk(root, ["merge-tree", "--write-tree", parent, base])).trim().split("\n")[0]!
+}
+
+async function replaceTree(
+  root: string,
+  tree: string,
+  path: string[],
+  replacement: string,
+): Promise<string> {
+  const entries = (await gitOk(root, ["ls-tree", "-z", tree])).split("\0").filter(Boolean)
+  const name = path[0]!
+  const index = entries.findIndex(
+    (candidate) => candidate.slice(candidate.indexOf("\t") + 1) === name,
+  )
+  if (index < 0)
+    throw new Error(`refused: preserved checkout has no plan record directory: ${name}`)
+  const entry = entries[index]!
+  if (!entry.startsWith("040000 tree "))
+    throw new Error(`refused: plan record path is not a tree: ${name}`)
+  const oid =
+    path.length === 1
+      ? replacement
+      : await replaceTree(root, entry.split("\t")[0]!.split(" ")[2]!, path.slice(1), replacement)
+  entries[index] = `040000 tree ${oid}\t${name}`
+  return await new Promise<string>((resolve, reject) => {
+    const child = execFile(
+      "git",
+      ["mktree", "-z"],
+      { cwd: root, timeout: TREE_REQUEST_TIMEOUT_MS },
+      (error, stdout) => {
+        if (error) reject(error)
+        else resolve(stdout.trim())
+      },
+    )
+    child.stdin?.end(`${entries.join("\0")}\0`)
+  })
+}
+
 async function assertOwnedCheckout(
   root: string,
-  checkout: Omit<RecoveryCheckout, "head">,
+  checkout: Pick<RecoveryCheckout, "path" | "branch">,
 ): Promise<void> {
   const commonArgs = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
   if (

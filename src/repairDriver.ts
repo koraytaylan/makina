@@ -20,6 +20,8 @@ import { architectVerificationRules } from "./verification.ts"
 
 export type RepairRole = "orchestrator" | "reviewer" | "architect"
 
+const FENCED_REVIEW = /^```(?:json)?\s*\n([\s\S]*?)\n```$/u
+
 /** One repair scope and its pinned roles; workers never own acceptance or factory lifecycle state. */
 export interface RepairDriverOptions {
   api: SessionApi
@@ -205,6 +207,7 @@ export function repairPermissions(
 function roleContract(role: Exclude<RepairRole, "orchestrator">): string {
   if (role === "reviewer")
     return `# Independent read-only repair review architect
+For intentional negative tests, declare expectedExitCode explicitly and explain the expected refusal in output; never relabel a failed required proof as an expected result, and do not treat genuinely unfinished downstream implementation as a failed lifecycle repair when the run is safely resumable and its records remain pending.
 The repair protocol above is your verification checklist, NOT permission to edit or invoke recovery; inspect the actual repository independently, rerun the targeted plans' relevant validation and original refusal checks without starting implementation, and verify landing evidence, completion/dependency consistency, preserved scope, and worker claims against real command exit codes and output.
 Reject incomplete repairs, fabricated completion, weakened requirements, or unexplained edits; a developer saying COMPLETE or passing syntax checks is not evidence the targeted plans are repaired.
 Return only JSON: {"verdict":"ACCEPT"|"REJECT","findings":[{"title":"specific failure","file":"path","fix":"required correction","note":"observed command and output"}],"targets":["targeted plan slug"],"checks":[{"command":"independent proof command actually run","exitCode":0,"output":"actual output (empty if silent)"}]}; ACCEPT requires zero findings, nonempty targets and checks, and successful relevant proofs of the targeted repair and original refusal; never edit, commit, recover lifecycle state, or spawn agents.`
@@ -215,7 +218,10 @@ Return only JSON with status (COMPLETE or FAILED), summary (targeted plans, actu
 
 function reviewProofs(reply: string): boolean {
   try {
-    const value = JSON.parse(reply) as { targets?: unknown; checks?: unknown }
+    const value = JSON.parse(reply.trim().replace(FENCED_REVIEW, "$1")) as {
+      targets?: unknown
+      checks?: unknown
+    }
     return (
       Array.isArray(value.targets) &&
       value.targets.length > 0 &&
@@ -224,11 +230,17 @@ function reviewProofs(reply: string): boolean {
       value.checks.length > 0 &&
       value.checks.every((check: unknown) => {
         if (!check || typeof check !== "object") return false
-        const proof = check as { command?: unknown; exitCode?: unknown; output?: unknown }
+        const proof = check as {
+          command?: unknown
+          exitCode?: unknown
+          expectedExitCode?: unknown
+          output?: unknown
+        }
         return (
           typeof proof.command === "string" &&
           proof.command.trim() !== "" &&
-          proof.exitCode === 0 &&
+          Number.isInteger(proof.exitCode) &&
+          proof.exitCode === (proof.expectedExitCode ?? 0) &&
           typeof proof.output === "string"
         )
       })

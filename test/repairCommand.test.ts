@@ -325,11 +325,38 @@ test("failed architect repair exhausts its bounded budget without spawning devel
   ])
 })
 
+test.each(["bare", "fenced", "negative test"])(
+  "%s proof-bearing independent review can close repair",
+  async (kind) => {
+    const h = await fixture()
+    h.setWorker(async (role) => {
+      await gitOk(h.root, ["diff", "--check"])
+      if (role !== "reviewer")
+        return completeReport("Recovered baseline with implementation preserved")
+      if (kind === "fenced") return `\`\`\`json\n${ACCEPT_REPAIR}\n\`\`\``
+      if (kind === "negative test") {
+        const verdict = JSON.parse(ACCEPT_REPAIR)
+        verdict.checks.push({
+          command: "assert refusal without an active task",
+          exitCode: 1,
+          expectedExitCode: 1,
+          output: "Expected: no active task",
+        })
+        return JSON.stringify(verdict)
+      }
+      return ACCEPT_REPAIR
+    })
+    await h.invoke()
+    expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+  },
+)
+
 test.each([
   "contradictory",
   "malformed",
   "missing proofs",
   "failed proofs",
+  "mismatched negative proof",
   "reviewer edits",
   "checkpoint edits",
 ])("%s review cannot accept a repair, including after architect takeover", async (kind) => {
@@ -346,6 +373,8 @@ test.each([
     if (kind === "malformed") return "All good"
     if (kind === "missing proofs") return '{"verdict":"ACCEPT","findings":[]}'
     if (kind === "failed proofs") return ACCEPT_REPAIR.replace('"exitCode":0', '"exitCode":1')
+    if (kind === "mismatched negative proof")
+      return ACCEPT_REPAIR.replace('"exitCode":0', '"exitCode":1,"expectedExitCode":2')
     if (kind === "checkpoint edits") {
       await mkdir(join(h.root, ".makina/factory/0004-target"), { recursive: true })
       await writeFile(

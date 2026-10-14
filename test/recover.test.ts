@@ -147,16 +147,52 @@ test("recovers a legacy saved run, preserves history and progress, and survives 
   expect(await recoverFactoryRun(h.root, "4")).toContain("already current")
 })
 
-test.each(["base", "plan", "task", "unlanded", "completion", "ownership", "active"])(
+test("recovery preserves unlanded implementation while refreshing records and allowing an idempotent resume", async () => {
+  const h = await fixture()
+  await writeFile(join(h.taskPath, "implementation.ts"), "export const preserved = true\n")
+  const implementation = await commit(h.taskPath)
+  await recoverFactoryRun(h.root, "4")
+  expect(await readFile(join(h.taskPath, "implementation.ts"), "utf8")).toBe(
+    "export const preserved = true\n",
+  )
+  expect(await readFile(join(h.taskPath, REL, "PLAN.md"), "utf8")).toBe(
+    "# Published execution manifest\n",
+  )
+  await gitOk(h.taskPath, ["merge-base", "--is-ancestor", implementation, "HEAD"])
+  await gitOk(h.taskPath, ["merge-base", "--is-ancestor", h.published, "HEAD"])
+  expect((await loadCheckpoint(h.root, SLUG))?.tasks).toEqual(h.checkpoint.tasks)
+  expect(await revParse(h.root, "HEAD")).toBe(h.published)
+  const head = await revParse(h.taskPath, "HEAD")
+  expect(await recoverFactoryRun(h.root, "4")).toContain("already current")
+  expect(await revParse(h.taskPath, "HEAD")).toBe(head)
+})
+
+test("recovery incorporates unrelated base changes and preserves unrelated user edits", async () => {
+  const h = await fixture()
+  await writeFile(join(h.root, "base.ts"), "export const base = true\n")
+  const published = await commit(h.root)
+  await writeFile(join(h.root, "base.ts"), "user work\n")
+  await writeFile(join(h.root, "user.txt"), "unstaged\n")
+  const before = await gitOk(h.root, ["status", "--porcelain"])
+  await recoverFactoryRun(h.root, "4")
+  expect(await readFile(join(h.taskPath, "base.ts"), "utf8")).toBe("export const base = true\n")
+  expect(await readFile(join(h.root, "base.ts"), "utf8")).toBe("user work\n")
+  expect(await gitOk(h.root, ["status", "--porcelain"])).toBe(before)
+  expect((await loadCheckpoint(h.root, SLUG))?.base).toBe(published)
+})
+
+test.each(["base", "plan", "task", "conflict", "completion", "ownership", "active"])(
   "refuses unsafe %s recovery before changing any checkout or checkpoint",
   async (kind) => {
     const h = await fixture()
-    if (kind === "base") await writeFile(join(h.root, "user.txt"), "keep\n")
+    if (kind === "base") await writeFile(join(h.root, REL, "STATUS.md"), "user work\n")
     if (kind === "plan") await writeFile(join(h.path, "user.txt"), "keep\n")
     if (kind === "task") await writeFile(join(h.taskPath, "user.txt"), "keep\n")
-    if (kind === "unlanded") {
+    if (kind === "conflict") {
       await writeFile(join(h.taskPath, "implementation.ts"), "keep\n")
       await commit(h.taskPath)
+      await writeFile(join(h.root, "implementation.ts"), "different\n")
+      await commit(h.root)
     }
     if (kind === "completion") h.checkpoint.tasks.a!.landingOid = "not-a-commit"
     if (kind === "ownership") h.checkpoint.integrationWorktree = h.root

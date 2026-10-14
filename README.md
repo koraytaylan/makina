@@ -129,10 +129,11 @@ without weakening approved requirements or manually changing factory state.
 For a failed/stopped run whose saved baseline predates the published plan,
 the agent uses `makina_repair({ plan: "4" })`: the host locks the run, validates
 the current plan, verifies reachable task landings and clean owned checkouts,
-and refuses recovery if a preserved checkout contains unlanded implementation.
-It backs up the checkpoint and checkout heads, advances the integration and
-unfinished-task checkouts with history-preserving commits to the current base
-tree, and updates the saved baseline without starting workers or marking
+and refuses recovery if base changes conflict with preserved implementation.
+It backs up the checkpoint and checkout heads, refreshes the targeted plan's
+records in integration and unfinished-task checkouts, and preserves unlanded
+implementation through a conflict-checked three-way merge of base changes;
+it updates the saved baseline without starting workers or marking
 unfinished tasks done; prior commits remain reachable through the recovery
 commits, and retrying an interrupted recovery is safe.
 Unrelated user edits remain untouched; overlapping edits require guidance,
