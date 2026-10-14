@@ -70,7 +70,13 @@ export function architectVerificationRules(
   return [
     ...rules.filter((rule) => rule.action !== "shell"),
     { action: "shell", resource: "*", effect: "allow" },
-    ...rules.filter((rule) => rule.action === "shell" && rule.resource !== "*"),
+    ...rules
+      .filter((rule) => rule.action === "shell" && rule.resource !== "*")
+      .flatMap((rule) => {
+        if (rule.effect === "deny" && rule.resource === "git merge*")
+          return [rule, { action: "shell", resource: "git merge-base *", effect: "allow" }]
+        return [rule]
+      }),
   ]
 }
 

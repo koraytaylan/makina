@@ -1048,6 +1048,15 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+function mergeRules(permissions: unknown): string[] | undefined {
+  const rules = permissions as
+    | Array<{ action: string; resource: string; effect: string }>
+    | undefined
+  return rules
+    ?.filter((rule) => rule.action === "shell" && rule.resource.startsWith("git merge"))
+    .map((rule) => rule.resource)
+}
+
 test("architect takeover uses its configured model while preserving host-owned edit boundaries", async () => {
   const h = await harness(
     "architect-boundaries",
@@ -1075,6 +1084,7 @@ test("architect takeover uses its configured model while preserving host-owned e
   })
   expect(architect?.permissions).toContainEqual({ action: "edit", resource: "*", effect: "allow" })
   expect(architect?.permissions).toContainEqual({ action: "shell", resource: "*", effect: "allow" })
+  expect(mergeRules(architect?.permissions)).toEqual(["git merge*", "git merge-base *"])
   expect(architect?.permissions).not.toContainEqual({
     action: "shell",
     resource: "*",

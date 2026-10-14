@@ -3,9 +3,11 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { gitOk } from "../src/git.ts"
 import { repairPacket } from "../src/prompts.ts"
+import { repairPermissions } from "../src/repairDriver.ts"
 import { REPORT_FRAME } from "../src/sessions.ts"
 import { planStatusError } from "../src/status.ts"
 import {
+  architectVerificationRules,
   roleVerification,
   verificationBound,
   verificationShellRestricted,
@@ -162,6 +164,32 @@ test("repair and review architects can execute shell and integration gates while
     effect: "deny",
   })
 })
+
+test.each(["architect", "reviewer"] as const)(
+  "%s permits read-only merge-base without permitting merge mutations",
+  async (role) => {
+    const h = await fixture()
+    const rules = architectVerificationRules(repairPermissions(h.root, role))
+    const decision = (candidate: string) =>
+      rules.findLast(
+        (rule) => rule.action === "shell" && new Bun.Glob(rule.resource).match(candidate),
+      )?.effect
+    const head = (await gitOk(h.root, ["rev-parse", "HEAD"])).trim()
+    const command = `git merge-base --is-ancestor ${head} HEAD`
+    expect(decision(command)).toBe("allow")
+    expect(await gitOk(h.root, ["merge-base", "--is-ancestor", head, "HEAD"])).toBe("")
+    for (const denied of [
+      "git merge",
+      "git merge topic",
+      "git merge-file a b c",
+      "git merge-index helper",
+      "git checkout-index -a",
+      "git reset --hard",
+      "git switch topic",
+    ])
+      expect(decision(denied)).toBe("deny")
+  },
+)
 
 test.each(["check plan 18 against 17", "/makina-repair check plan 18 against 17"])(
   "repair forwards %j and original attachment offsets to the orchestrator and its workers",
