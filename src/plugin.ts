@@ -20,6 +20,7 @@ import {
 } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { repairPacket } from "./prompts.ts"
+import { recoverFactoryRun } from "./recover.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { admitSessionPrompt, notifier, type SessionApi } from "./sessions.ts"
 import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
@@ -34,7 +35,7 @@ export async function setupMakina(context: PluginContext): Promise<void> {
   await registerServerTools(context, log)
   await registerCommands(context, api, log)
   log(
-    "loaded: /makina-plan, /makina-plan-approve, /makina-implement, /makina-repair, makina_implement, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
+    "loaded: /makina-plan, /makina-plan-approve, /makina-implement, /makina-repair, makina_implement, makina_repair, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
   )
 }
 
@@ -45,6 +46,34 @@ async function registerServerTools(context: PluginContext, log: Log): Promise<vo
     addConfigTool(editor, context, log)
     addImplementTool(editor, context, log)
     addTaskTool(editor)
+    addRepairTool(editor, context.session)
+  })
+}
+
+function addRepairTool(editor: ToolEditor, api: SessionApi): void {
+  editor.add({
+    name: "repair",
+    description:
+      "Recover a failed or stopped plan's stale factory baseline from the current published plan without starting implementation; locks the run, verifies reachable completion and clean owned checkouts, preserves history and a checkpoint backup, and refuses to discard unlanded implementation.",
+    input: {
+      type: "object",
+      properties: { plan: { type: "string", minLength: 1 } },
+      required: ["plan"],
+      additionalProperties: false,
+    },
+    options: { namespace: "makina", permission: "makina_repair" },
+    execute: async (rawInput, execution) => {
+      const input = (rawInput ?? {}) as { plan?: unknown }
+      if (typeof input.plan !== "string" || !input.plan.trim()) {
+        return toolResult({ ok: false, error: "plan is required" })
+      }
+      try {
+        const root = await sessionDirectory(api, execution.sessionID)
+        return toolResult({ ok: true, report: await recoverFactoryRun(root, input.plan.trim()) })
+      } catch (error) {
+        return toolResult({ ok: false, error: errorMessage(error) })
+      }
+    },
   })
 }
 

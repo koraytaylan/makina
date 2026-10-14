@@ -243,6 +243,8 @@ test("the repair protocol names evidence, exact completion rules, safety boundar
     "integration/acceptance evidence",
     "never change version numbers",
     "do not call makina_implement",
+    "use makina_repair with the named plan",
+    "leaving unfinished tasks pending",
     "write .makina/factory state or locks",
     "overlapping changes require user guidance",
     "never git add -A or unrelated staged files",

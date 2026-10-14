@@ -96,9 +96,18 @@ with its normal tools, visibly and steerably in the main chat; command admission
 does not scan or edit files, create a child session, or wait for model execution.
 The protocol covers legacy `SCOPE.md` plans, missing markers, stale task progress,
 real landing OIDs (including squash evidence), and dependency-release rules,
-without weakening approved requirements or changing factory state.
+without weakening approved requirements or manually changing factory state.
+For a failed/stopped run whose saved baseline predates the published plan,
+the agent uses `makina_repair({ plan: "4" })`: the host locks the run, validates
+the current plan, verifies reachable task landings and clean owned checkouts,
+and refuses recovery if a preserved checkout contains unlanded implementation.
+It backs up the checkpoint and checkout heads, advances the integration and
+unfinished-task checkouts with history-preserving commits to the current base
+tree, and updates the saved baseline without starting workers or marking
+unfinished tasks done; prior commits remain reachable through the recovery
+commits, and retrying an interrupted recovery is safe.
 Unrelated user edits remain untouched; overlapping edits require guidance,
-and verified repairs are committed only on the current branch without including
+and verified document repairs are committed only on the current branch without including
 unrelated staged files, creating branches, or automatically implementing.
 This is model-driven work, not a zero-spend status rewrite; a genuinely unfinished
 dependency is reported as still blocked even when its records are consistent.
