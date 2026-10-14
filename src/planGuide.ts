@@ -48,8 +48,9 @@ Validate drafts with makina_validate_plan and resolve every issue before approva
 
 ## Commence implementation
 
-Commit the initialization scaffold and any intended project changes first, ensure
-Git identity is configured, and use the configured base branch (develop by default).
+Initialization commits its newly created scaffold files on develop; commit any
+intended project changes first, ensure Git identity is configured, and use the
+configured base branch (develop by default).
 Configure real project checks in .makina/factory.toml before execution: lightweight
 checks use scope = "task"; full suites use scope = "integration"; the default true
 gate is not a meaningful project proof, and missing required proofs are blockers.

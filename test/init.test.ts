@@ -21,9 +21,17 @@ test("initializes a plain folder with an empty conventional commit and develop f
   await writeFile(join(root, "keep.txt"), "user work")
   expect(await initializeMakina(root)).toContain("Makina initialized")
   expect(await currentBranch(root)).toBe("develop")
-  expect(await revParse(root, "main")).toBe(await revParse(root, "develop"))
-  expect((await gitOk(root, ["log", "-1", "--format=%s"])).trim()).toBe("chore: initial commit")
-  expect(await gitOk(root, ["ls-tree", "-r", "--name-only", "HEAD"])).toBe("")
+  expect(await revParse(root, "main")).toBe(await revParse(root, "develop^"))
+  expect((await gitOk(root, ["log", "-1", "--format=%s", "main"])).trim()).toBe(
+    "chore: initial commit",
+  )
+  expect(await gitOk(root, ["ls-tree", "-r", "--name-only", "main"])).toBe("")
+  expect((await gitOk(root, ["log", "-1", "--format=%s"])).trim()).toBe(
+    "chore(makina): initialize plan scaffold",
+  )
+  expect(await gitOk(root, ["ls-tree", "-r", "--name-only", "HEAD"])).toBe(
+    ".makina/.gitignore\ndocs/plans/README.md\n",
+  )
   expect(await readFile(join(root, "keep.txt"), "utf8")).toBe("user work")
   const guide = await readFile(join(root, "docs/plans/README.md"), "utf8")
   for (const term of [
@@ -63,7 +71,6 @@ test("existing history, active branch, index, and custom scaffold survive repeat
   const root = await fixture()
   await initializeMakina(root)
   const head = await revParse(root, "HEAD")
-  await gitOk(root, ["switch", "-c", "feature"])
   await writeFile(join(root, "staged.txt"), "keep")
   await gitOk(root, ["add", "staged.txt"])
   await writeFile(join(root, "docs/plans/README.md"), "custom guide")
@@ -71,7 +78,7 @@ test("existing history, active branch, index, and custom scaffold survive repeat
   await mkdir(join(root, "nested"))
   expect(await initializeMakina(join(root, "nested"))).toContain("preserved")
   expect(await revParse(root, "HEAD")).toBe(head)
-  expect(await currentBranch(root)).toBe("feature")
+  expect(await currentBranch(root)).toBe("develop")
   expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("staged.txt\n")
   expect(await readFile(join(root, "docs/plans/README.md"), "utf8")).toBe("custom guide")
   expect(await readFile(join(root, ".makina/.gitignore"), "utf8")).toBe("custom ignores")
@@ -84,8 +91,37 @@ test("unborn repositories get an empty commit without consuming staged files", a
   await gitOk(root, ["add", "staged.txt"])
   await initializeMakina(root)
   expect(await currentBranch(root)).toBe("develop")
-  expect(await gitOk(root, ["ls-tree", "-r", "--name-only", "HEAD"])).toBe("")
+  expect(await gitOk(root, ["ls-tree", "-r", "--name-only", "main"])).toBe("")
+  expect(await gitOk(root, ["ls-tree", "-r", "--name-only", "HEAD"])).toBe(
+    ".makina/.gitignore\ndocs/plans/README.md\n",
+  )
   expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("staged.txt\n")
+})
+
+test("existing repositories on other branches refuse without scaffold changes", async () => {
+  const root = await fixture()
+  await gitOk(root, ["init", "-q", "-b", "feature"])
+  await gitOk(root, ["commit", "--allow-empty", "-m", "chore: initial commit"])
+  const head = await revParse(root, "HEAD")
+  await expect(initializeMakina(root)).rejects.toThrow("switch to develop")
+  expect(await revParse(root, "HEAD")).toBe(head)
+  expect(await currentBranch(root)).toBe("feature")
+  expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+})
+
+test("scaffold commits on existing develop exclude unrelated staged and unstaged work", async () => {
+  const root = await fixture()
+  await gitOk(root, ["init", "-q", "-b", "develop"])
+  await gitOk(root, ["commit", "--allow-empty", "-m", "chore: initial commit"])
+  await writeFile(join(root, "staged.txt"), "staged")
+  await writeFile(join(root, "untracked.txt"), "untracked")
+  await gitOk(root, ["add", "staged.txt"])
+  await initializeMakina(root)
+  expect(await gitOk(root, ["ls-tree", "-r", "--name-only", "HEAD"])).toBe(
+    ".makina/.gitignore\ndocs/plans/README.md\n",
+  )
+  expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("staged.txt\n")
+  expect(await readFile(join(root, "untracked.txt"), "utf8")).toBe("untracked")
 })
 
 test("refuses symlinked scaffold directories and files without touching their targets", async () => {

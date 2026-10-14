@@ -1,6 +1,6 @@
 import { lstat, mkdir, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { git, gitOk, isGitRepo, repositoryRoot } from "./git.ts"
+import { currentBranch, git, gitOk, isGitRepo, repositoryRoot } from "./git.ts"
 import { PLAN_GUIDE } from "./planGuide.ts"
 
 const FOLDER_NAME = /^[^/\\\p{Cc}]+$/u
@@ -25,6 +25,9 @@ export async function initializeMakina(directory: string, folder = ""): Promise<
     await gitOk(root, ["commit", "--allow-empty", "--only", "-m", "chore: initial commit"])
     await gitOk(root, ["switch", "-c", "develop"])
   }
+  if ((await currentBranch(root)) !== "develop") {
+    throw new Error("refused: switch to develop before initializing an existing repository")
+  }
   await ensureDirectory(join(root, "docs"))
   await ensureDirectory(join(root, "docs", "plans"))
   await ensureDirectory(join(root, ".makina"))
@@ -33,7 +36,22 @@ export async function initializeMakina(directory: string, folder = ""): Promise<
     join(root, ".makina", ".gitignore"),
     "# Local Makina runtime state; keep shared factory settings trackable.\n/*\n!/.gitignore\n!/factory.toml\n",
   )
-  return `Makina initialized in ${root}; docs/plans/README.md ${guide}, .makina/.gitignore ${ignore}; scaffold files are not committed. Open this directory in OpenCode before authoring or implementing plans.`
+  const paths = [
+    ...(guide === "created" ? ["docs/plans/README.md"] : []),
+    ...(ignore === "created" ? [".makina/.gitignore"] : []),
+  ]
+  if (paths.length > 0) {
+    await gitOk(root, ["add", "--", ...paths])
+    await gitOk(root, [
+      "commit",
+      "--only",
+      "-m",
+      "chore(makina): initialize plan scaffold",
+      "--",
+      ...paths,
+    ])
+  }
+  return `Makina initialized in ${root}; docs/plans/README.md ${guide}, .makina/.gitignore ${ignore}; newly created scaffold files committed on develop. Open this directory in OpenCode before authoring or implementing plans.`
 }
 
 async function ensureDirectory(path: string): Promise<void> {
