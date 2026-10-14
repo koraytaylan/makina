@@ -5,12 +5,41 @@ import { gitOk, isGitRepo, revParse } from "./git.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { validatePlan } from "./plan.ts"
 import { authorPacket } from "./prompts.ts"
-import { selectedSessionModel, spawnSession, type SessionApi } from "./sessions.ts"
+import {
+  admitSessionPrompt,
+  finishRoleSession,
+  type SessionApi,
+  selectedSessionModel,
+  spawnSession,
+  taskRoleApi,
+} from "./sessions.ts"
 
 const PLAN_NUMBER_WIDTH = 4
 const PLAN_NUMBER_PREFIX_LENGTH = 4
 const PLAN_NAME_SEPARATOR_LENGTH = 5
 const DECIMAL_RADIX = 10
+
+function authorPermissions(): Array<{ action: string; resource: string; effect: string }> {
+  return [
+    { action: "edit", resource: "*", effect: "allow" },
+    { action: "makina_implement", resource: "*", effect: "deny" },
+    ...[
+      "add",
+      "commit",
+      "stash",
+      "push",
+      "rebase",
+      "reset",
+      "checkout",
+      "switch",
+      "merge",
+      "branch",
+      "worktree",
+      "cherry-pick",
+      "revert",
+    ].map((command) => ({ action: "shell", resource: `git ${command}*`, effect: "deny" })),
+  ]
+}
 
 /** Host capabilities and objective for starting an orchestrated plan draft. */
 export interface AuthorDeps {
@@ -48,7 +77,9 @@ export function nextPlanNumber(plans: string[]): string {
  * approval remains a separate, fail-closed publish operation.
  */
 export async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
-  const { api, root, invokingSessionID, objective, log } = deps
+  const { root, invokingSessionID, objective, log } = deps
+  // This command has no active parent model turn to drain informational inbox entries.
+  const api = taskRoleApi(deps.api, invokingSessionID)
   if (!(await isGitRepo(root))) {
     throw new Error(
       `refused: ${root} is not a git repository — /makina-plan authors plans that /makina-plan-approve publishes and /makina-implement lands inside git; run it inside a git repository`,
@@ -63,31 +94,9 @@ export async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
     parentID: invokingSessionID,
     title: `makina plan ${number}: preflight`,
     directory: root,
-    agent: "orchestrator",
+    agent: "build",
     model,
-    permissions: [
-      { action: "edit", resource: "*", effect: "allow" },
-      { action: "makina_implement", resource: "*", effect: "deny" },
-      ...[
-        "add",
-        "commit",
-        "stash",
-        "push",
-        "rebase",
-        "reset",
-        "checkout",
-        "switch",
-        "merge",
-        "branch",
-        "worktree",
-        "cherry-pick",
-        "revert",
-      ].map((command) => ({
-        action: "shell",
-        resource: `git ${command}*`,
-        effect: "deny",
-      })),
-    ],
+    permissions: authorPermissions(),
   })
   const authoring = authorPacket({
     root,
@@ -97,15 +106,20 @@ export async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
     nextNumber: number,
     draftsDir: staging,
   })
-  await api.prompt({
-    sessionID: orchestratorId,
-    text: `You are the host-managed Makina plan orchestrator for ${root}. The user asked: ${objective}
+  try {
+    await admitSessionPrompt(api, {
+      sessionID: orchestratorId,
+      text: `You are the host-managed Makina plan orchestrator for ${root}. The user asked: ${objective}
 
 Do a short preflight before any plan authoring: inspect repository guidance and the relevant existing code/plans; ask a fresh read-only reviewer subagent whether this is feasible, already implemented or planned, sufficiently specified, and substantial enough to merit a plan rather than a small direct change. The reviewer must return exactly ACCEPT or REJECT first, then concise evidence and any conditions. If rejected, do not create a draft; report the reason to the user and stop. If accepted, spawn an architect subagent, give it the objective, repository and plan inventory, and all reviewer findings, and have it author the staged draft described below. The architect must perform the authoring and validation loop, fixing issues until the draft is publishable and independently reviewed. The orchestrator checks the final result, then reports it for user review; never approve, publish, implement, or commit.
 
 ${authoring}`,
-    delivery: deps.delivery ?? "steer",
-  })
+      delivery: deps.delivery ?? "steer",
+    })
+  } catch (error) {
+    await finishRoleSession(api, invokingSessionID, orchestratorId)
+    throw error
+  }
   log(
     `plan ${number}: orchestrator ${orchestratorId} admitted — preflight review precedes architecture and draft authoring; staging is outside the repository (${staging})`,
   )

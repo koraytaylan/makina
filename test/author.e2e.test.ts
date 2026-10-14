@@ -98,9 +98,13 @@ class FakeApi implements SessionApi {
 
   bindRoot(root: string) {
     this.root = root
+    this.location = root
   }
 
   create(input?: Record<string, unknown>): Promise<{ id: string }> {
+    if (input?.agent !== "build") {
+      return Promise.reject(new Error(`Agent not found: ${String(input?.agent)}`))
+    }
     this.created = input ?? {}
     return Promise.resolve({ id: "child-1" })
   }
@@ -108,7 +112,7 @@ class FakeApi implements SessionApi {
     return Promise.resolve({
       id: this.lastSessionID,
       model: { providerID: "test", id: "model" },
-      location: { directory: this.location || this.root },
+      location: { directory: this.location },
     })
   }
   remove(): Promise<void> {
@@ -208,6 +212,21 @@ test("draft staging inside a repository is refused without writing", async () =>
   expect((await sh(root, "git status --porcelain")).output.trim()).toBe("")
 })
 
+const AUTHORING_INSTRUCTIONS = [
+  "You are the architect subagent authoring a Makina-style plan",
+  "fresh read-only reviewer subagent",
+  "If rejected, do not create a draft",
+  "all its findings",
+  "add integer math functions with a unit suite",
+  "0003-existing-thing",
+  "read-only reviewer subagent as the plan critic",
+  "`explore` subagents for research and criticism",
+  "makina_validate_plan",
+  "/makina-plan-review 0004",
+  "/makina-plan-approve 0004",
+  "keep it untouched",
+]
+
 test(
   "the orchestrator receives reviewer-first authoring instructions and the draft stays outside the repository",
   async () => {
@@ -238,25 +257,14 @@ test(
     })
     expect(api.saw.sessionID).toBe("child-1")
     expect(api.saw.delivery).toBe("steer")
-    expect(api.saw.created).toMatchObject({ agent: "orchestrator", parentID: "main-1" })
-    expect(api.saw.created?.["model"]).toEqual({ providerID: "test", id: "model" })
-    expect(api.saw.created?.["permissions"]).toContainEqual({
+    expect(api.saw.created).toMatchObject({ agent: "build", parentID: "main-1" })
+    expect(api.saw.created?.model).toEqual({ providerID: "test", id: "model" })
+    expect(api.saw.created?.permissions).toContainEqual({
       action: "shell",
       resource: "git commit*",
       effect: "deny",
     })
-    expect(api.saw.prompt).toContain("You are the architect subagent authoring a Makina-style plan")
-    expect(api.saw.prompt).toContain("fresh read-only reviewer subagent")
-    expect(api.saw.prompt).toContain("If rejected, do not create a draft")
-    expect(api.saw.prompt).toContain("all its findings")
-    expect(api.saw.prompt).toContain("add integer math functions with a unit suite")
-    expect(api.saw.prompt).toContain("0003-existing-thing")
-    expect(api.saw.prompt).toContain("read-only reviewer subagent as the plan critic")
-    expect(api.saw.prompt).toContain("`explore` subagents for research and criticism")
-    expect(api.saw.prompt).toContain("makina_validate_plan")
-    expect(api.saw.prompt).toContain("/makina-plan-review 0004")
-    expect(api.saw.prompt).toContain("/makina-plan-approve 0004")
-    expect(api.saw.prompt).toContain("keep it untouched")
+    for (const instruction of AUTHORING_INSTRUCTIONS) expect(api.saw.prompt).toContain(instruction)
     expect(api.saw.prompt).not.toContain("git commit")
     expect(logged).toHaveLength(1)
     expect(logged[0]).toContain("plan 0004: orchestrator child-1 admitted")
@@ -272,6 +280,75 @@ test(
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )
+
+test("authoring uses the built-in agent without stranding activity in the idle parent inbox", async () => {
+  stagingFor()
+  const root = await buildRepo("startup")
+  const events: string[] = []
+  const api = new FakeApi(() => {
+    events.push("admitted")
+    return Promise.resolve()
+  })
+  api.bindRoot(root)
+  const observed: SessionApi = {
+    ...api,
+    create: api.create.bind(api),
+    get: api.get.bind(api),
+    move: api.move.bind(api),
+    environment: api.environment.bind(api),
+    interrupt: api.interrupt.bind(api),
+    remove: api.remove.bind(api),
+    prompt: api.prompt.bind(api),
+    wait: api.wait.bind(api),
+    context: api.context.bind(api),
+    synthetic: (input) => {
+      events.push(String(input.metadata?.stage))
+      return Promise.resolve()
+    },
+  }
+  await startPlanAuthor({
+    api: observed,
+    root,
+    invokingSessionID: "main-1",
+    objective: "plan",
+    log: noop,
+  })
+  expect(events).toEqual(["admitted"])
+})
+
+test("rejected authoring admission stops the child without reporting startup", async () => {
+  stagingFor()
+  const root = await buildRepo("rejected-admission")
+  const api = new FakeApi(() => Promise.reject(new Error("admission failed")))
+  api.bindRoot(root)
+  const events: string[] = []
+  api.interrupt = () => {
+    events.push("interrupted")
+    return Promise.resolve()
+  }
+  const observed = new Proxy(api, {
+    get(target, key) {
+      if (key === "synthetic")
+        return (input: Parameters<NonNullable<SessionApi["synthetic"]>>[0]) => {
+          events.push(String(input.metadata?.stage))
+          return Promise.resolve()
+        }
+      const value: unknown = Reflect.get(target, key, target)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+  await expect(
+    startPlanAuthor({
+      api: observed,
+      root,
+      invokingSessionID: "main-1",
+      objective: "plan",
+      log: noop,
+    }),
+  ).rejects.toThrow("admission failed")
+  expect(events).toEqual(["interrupted"])
+  expect((await sh(root, "git status --porcelain")).output.trim()).toBe("")
+})
 
 test(
   "pending drafts are counted in the numbering",
@@ -293,7 +370,7 @@ test(
       log: noop,
     })
     expect(api.saw.prompt).toContain("Your plan number is 0005")
-    expect(api.saw.created).toMatchObject({ agent: "orchestrator" })
+    expect(api.saw.created).toMatchObject({ agent: "build" })
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )

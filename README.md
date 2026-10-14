@@ -33,6 +33,9 @@ model, never its work turns).
 | `/makina-repair [what to check and how]` | Preserves the request in the main conversation and spawns a **repair orchestrator** that delegates repairs to an architect and independent read-only validation to another architect; the main chat announces the workflow and relays its verified outcome. Optional instructions focus the targeted plans, otherwise it audits published plan records. Missing implementation remains an explicit blocker, never fabricated completion; no implementation factory run is started. |
 
 No agent files are installed anywhere: everything ships in the plugin.
+Plan authoring uses OpenCode's built-in `build` agent for its orchestrator role,
+not a project-defined `orchestrator` agent; its linked child remains visible
+without queuing activity messages in the idle invoking conversation.
 
 ### Implementation ownership
 
