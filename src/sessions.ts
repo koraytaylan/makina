@@ -338,6 +338,8 @@ export interface SpawnOptions {
    * role's `factory.toml` value.
    */
   model: string
+  /** Optional user-facing startup notice; the host still supplies child and model metadata. */
+  startedMessage?: string
 }
 
 /** Spawn a role subagent session on the configured model. */
@@ -372,7 +374,7 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
     await roleMilestone(
       api,
       options.parentID,
-      `${options.title} started on ${options.model} (${session.id}).`,
+      options.startedMessage ?? `${options.title} started on ${options.model} (${session.id}).`,
       {
         childSessionID: session.id,
         model: options.model,
@@ -544,6 +546,28 @@ export function promptAndExtract(
       admissionId: `msg_${crypto.randomUUID()}`,
       submitted: false,
       baselineCaptured: false,
+      previousIds: new Set(),
+    },
+  })
+}
+
+/** Await a previously admitted child prompt without submitting duplicate work. */
+export function awaitSessionReply(
+  api: SessionApi,
+  sessionId: string,
+  prompt: { text: string; id: string },
+  options: PromptOptions,
+): Promise<string> {
+  return promptAttempt({
+    api,
+    sessionId,
+    text: prompt.text,
+    options,
+    state: {
+      admissionId: prompt.id,
+      admitted: { id: prompt.id },
+      submitted: true,
+      baselineCaptured: true,
       previousIds: new Set(),
     },
   })

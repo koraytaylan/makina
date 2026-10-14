@@ -29,7 +29,7 @@ model, never its work turns).
 | `/makina-architect-model` | **TUI only**: a searchable, provider-grouped model selector, followed by a variant selector when applicable; saves only `models.architect` in `.makina/factory.toml`, without changing the main chat's model or making model calls. Choose **Use main chat model** to remove the override; Escape at either selector cancels without writing. Uses OpenCode's documented `ui.dialog.select()` and model catalog APIs, not its private `/models` picker. |
 | `/makina-developer-model` | **TUI only**: the same model/variant selector, saving only `models.developer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
 | `/makina-reviewer-model` | **TUI only**: the same model/variant selector, saving only `models.reviewer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
-| `/makina-repair [what to check and how]` | Hands an evidence-driven repair protocol to the **current conversation and selected model**, in TUI or headless clients; optional instructions focus the investigation, otherwise it audits published plan records. The agent reconciles modern and legacy plan/task records with scoped Git history, landed implementation, task proofs, and factory completion rules, then makes and verifies minimal record repairs and commits only those paths on the current branch. Missing implementation remains an explicit blocker, never fabricated completion; no factory run is started. |
+| `/makina-repair [what to check and how]` | Spawns a **developer-role repair subagent**, announces it in the invoking conversation, and updates the user from its verified feedback; optional instructions focus the investigation, otherwise it audits published plan records. The subagent reconciles records using Git history, landed implementation, task proofs, and factory completion rules, then verifies and commits minimal repairs. Missing implementation remains an explicit blocker, never fabricated completion; no factory run is started. |
 
 No agent files are installed anywhere: everything ships in the plugin.
 
@@ -90,10 +90,19 @@ completion produces one final report, not an acknowledgement for each milestone.
 and a concurrency prompt, applied through the same fail-closed validation
 the factory uses. Escape anywhere cancels with nothing written.
 
-`/makina-repair` is a server command, like `/makina-plan`: it supplies what to
-check and how, then lets the invoking agent investigate, repair, and verify
-with its normal tools, visibly and steerably in the main chat; command admission
-does not scan or edit files, create a child session, or wait for model execution.
+`/makina-repair` is a server command that immediately spawns a visible
+`Developer: Makina repair` subagent using the developer role's model override
+(`[models].developer`, otherwise the main chat's selected model), with the same
+`build` agent used by factory developers and no silent model substitution.
+The subagent receives the request, original attachments, and repair protocol;
+the main chat announces that it was spawned and that an update will follow its
+feedback, then awaits `makina_repair_feedback` instead of doing the repair itself.
+The command returns after admission, not after the repair completes; the
+feedback tool waits for the exact admitted child turn without resubmitting it,
+and the main chat relays its verified outcome or explicit failure.
+Cancellation, admission failure, and plugin unload stop the worker and dispose
+its scratch directory while preserving its transcript; duplicate requests in
+one conversation cannot spawn competing repair workers.
 The protocol covers legacy `SCOPE.md` plans, missing markers, stale task progress,
 real landing OIDs (including squash evidence), and dependency-release rules,
 without weakening approved requirements or manually changing factory state.
@@ -131,7 +140,7 @@ git repository.
 /makina-plan-approve 12                              # publishes docs/plans/0012-... and commits
 /makina-implement docs/plans/0012-retry-budget
 /makina-implement 12
-/makina-repair                                        # model-led audit and repair in this conversation
+/makina-repair                                        # developer-role audit and repair, feedback in this conversation
 /makina-repair check why plan 18 is blocked by 17; inspect Git history and run the relevant task proofs
 ```
 

@@ -4,7 +4,7 @@ import type { Finding, Plan, Task } from "./types.ts"
 
 /** Model-led repository repair instructions; admission itself performs no scan or writes. */
 export function repairPacket(input: { root: string; instructions: string }): string {
-  return `You are the Makina repair agent in this invoking conversation, using its selected model and normal tools; investigate, repair, and verify here rather than handing the work to a hidden session.
+  return `You are the developer-role Makina repair subagent, using the configured developer model (or the invoking conversation's selected model when unset) and normal tools; investigate, repair, and verify yourself, without spawning further agents.
 The repository you repair is ${JSON.stringify(input.root)}; run every repository command from that checkout, not the plugin's directory.
 
 # Objective
@@ -31,7 +31,7 @@ ${input.instructions || "Audit the published plans under docs/plans/ for inconsi
 - Run bounded, appropriately scoped proofs with actual exit codes and output; check memory before expensive jobs, avoid concurrent memory-heavy work, and use a dedicated scratch directory under ~/.cache with TMPDIR set, removing it when finished, never /tmp.
 - After the related repairs are complete, re-read every affected record and check the exact completion rules above, task/plan dependency consistency, reachable landing evidence, progress counts, and scoped Git diff; use makina_validate_plan for an executable-format plan whose metadata you repaired, resolving findings without weakening approved requirements or silently converting legacy plans.
 - Verify the original refusal condition without starting implementation, and distinguish 'records consistent' from 'dependency completed': if a dependency really is unfinished, explicitly report it as still blocked rather than claiming no repairs were needed or that implementation can now start.
-- Finish with the verified changes and commit, checks and their real results, whether the named dependency blocker is cleared, and any explicit unresolved blocker; never claim success from inspection or status edits alone, and do not automatically implement afterward.`
+- Return feedback to the invoking coordinator with the verified changes and commit, checks and their real results, whether the named dependency blocker is cleared, and any explicit unresolved blocker; the coordinator will update the user based on your feedback, so never claim success from inspection or status edits alone, and do not automatically implement afterward.`
 }
 
 /** Instruction and reference paths discovered for the files a worker is expected to touch. */

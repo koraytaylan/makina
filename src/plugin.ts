@@ -16,30 +16,45 @@ import {
   approveCommandPrefixPattern,
   authorCommandPrefixPattern,
   commandPrefixPattern,
-  repairCommandPrefixPattern,
 } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
-import { repairPacket } from "./prompts.ts"
 import { recoverFactoryRun } from "./recover.ts"
+import { RepairAgents } from "./repairAgent.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
-import { admitSessionPrompt, notifier, type SessionApi } from "./sessions.ts"
+import { admitSessionPrompt, notifier, parseModelRef, type SessionApi } from "./sessions.ts"
 import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
 
 type CommandMode = "steer" | "queue"
 type Log = (message: string) => void
 
 /** Install the server-side tools and commands exposed by the Makina plugin. */
-export async function setupMakina(context: PluginContext): Promise<void> {
+export async function setupMakina(context: PluginContext): Promise<() => Promise<void>> {
   const api: SessionApi = context.session
   const log = ignoreMessage as Log
-  await registerServerTools(context, log)
-  await registerCommands(context, api, log)
+  const repairs = new RepairAgents(api, async (model, root) => {
+    const ref = parseModelRef(model)
+    const output = await context.model.list({ location: { directory: root } })
+    return output.data.some(
+      (entry) =>
+        entry.enabled &&
+        entry.providerID === ref.providerID &&
+        entry.id === ref.id &&
+        (!ref.variant || entry.variants.some((variant) => variant.id === ref.variant)),
+    )
+  })
+  await registerServerTools(context, log, repairs)
+  await registerCommands(context, api, log, repairs)
   log(
-    "loaded: /makina-plan, /makina-plan-approve, /makina-implement, /makina-repair, makina_implement, makina_repair, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
+    "loaded: /makina-plan, /makina-plan-approve, /makina-implement, /makina-repair, makina_implement, makina_repair, makina_repair_feedback, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
   )
+  return () => repairs.dispose()
 }
 
-async function registerServerTools(context: PluginContext, log: Log): Promise<void> {
+async function registerServerTools(
+  context: PluginContext,
+  log: Log,
+  repairs: RepairAgents,
+): Promise<void> {
   await context.tool.transform((editor) => {
     editor.namespace({ name: "makina", description: "Makina plan factory tooling" })
     addValidatePlanTool(editor)
@@ -47,6 +62,28 @@ async function registerServerTools(context: PluginContext, log: Log): Promise<vo
     addImplementTool(editor, context, log)
     addTaskTool(editor)
     addRepairTool(editor, context.session)
+    addRepairFeedbackTool(editor, repairs)
+  })
+}
+
+function addRepairFeedbackTool(editor: ToolEditor, repairs: RepairAgents): void {
+  editor.add({
+    name: "repair_feedback",
+    description:
+      "Await this conversation's already-spawned developer-role repair subagent and return its verified feedback; cancels the child on interruption and retains its transcript; never starts implementation or another repair.",
+    input: { type: "object", properties: {}, additionalProperties: false },
+    options: { namespace: "makina", permission: "makina_repair_feedback" },
+    execute: async (_input, execution) => {
+      try {
+        await execution.progress({ status: "awaiting developer repair feedback" })
+        return toolResult({
+          ok: true,
+          feedback: await repairs.feedback(execution.sessionID, execution.signal),
+        })
+      } catch (error) {
+        return toolResult({ ok: false, error: errorMessage(error) })
+      }
+    },
   })
 }
 
@@ -309,40 +346,45 @@ async function implementTool(
   }
 }
 
-async function registerCommands(context: PluginContext, api: SessionApi, log: Log): Promise<void> {
+async function registerCommands(
+  context: PluginContext,
+  api: SessionApi,
+  log: Log,
+  repairs: RepairAgents,
+): Promise<void> {
   await context.command.transform((editor) => {
     addImplementCommand(editor, api, log)
     addPlanCommand(editor, context, api, log)
     addApprovalCommand(editor, context, api, log)
-    addRepairCommand(editor, api, log)
+    addRepairCommand(editor, api, log, repairs)
   })
 }
 
-function addRepairCommand(editor: CommandEditor, api: SessionApi, log: Log): void {
+function addRepairCommand(
+  editor: CommandEditor,
+  api: SessionApi,
+  log: Log,
+  repairs: RepairAgents,
+): void {
   editor.add({
     name: "makina-repair",
     description:
-      "Investigate and repair Makina plan records in this conversation using Git history, task proofs, and factory completion rules; optional instructions focus what to check and how, without starting implementation.",
-    execute: (input) => repairCommand(api, log, input),
+      "Spawn a developer-role subagent to investigate, repair, and verify Makina plan records, then update this conversation based on its feedback; optional instructions focus the repair without starting implementation.",
+    execute: (input) => repairCommand(api, log, repairs, input),
   })
 }
 
-/** Admit a model-led repair protocol without scanning, editing, or waiting for the agent's work. */
-async function repairCommand(api: SessionApi, log: Log, input: CommandInvocation): Promise<void> {
+/** Spawn repair work and hand the invoking conversation feedback coordination without waiting for completion. */
+async function repairCommand(
+  api: SessionApi,
+  log: Log,
+  repairs: RepairAgents,
+  input: CommandInvocation,
+): Promise<void> {
   const mode = input.delivery ?? "steer"
-  const instructions = (input.prompt.text ?? "")
-    .trim()
-    .replace(repairCommandPrefixPattern, "")
-    .trim()
   try {
     const root = await sessionDirectory(api, input.sessionID)
-    await admitSessionPrompt(api, {
-      ...input.prompt,
-      sessionID: input.sessionID,
-      delivery: mode,
-      // Retain the original prefix so attachment mention offsets remain valid.
-      text: `${input.prompt.text ?? ""}\n\n${repairPacket({ root, instructions })}`,
-    })
+    await repairs.start(root, input)
   } catch (error) {
     await notifier(api, input.sessionID, log).report(
       `Makina repair handoff failed: ${errorMessage(error)}`,
