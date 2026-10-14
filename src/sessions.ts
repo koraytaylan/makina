@@ -3,6 +3,8 @@
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { executionEnvironment } from "./execution.ts"
 import { modelReferencePattern } from "./patterns.ts"
+import type { Gate } from "./types.ts"
+import { bindVerification, clearVerification } from "./verification.ts"
 
 /** Host session capabilities used by commands and factory roles; no transport is assumed. */
 export interface SessionApi {
@@ -346,6 +348,8 @@ export interface SpawnOptions {
   model: string
   /** Optional user-facing startup notice; the host still supplies child and model metadata. */
   startedMessage?: string
+  /** Factory roles may request only these host-approved task gates, never raw shell. */
+  verification?: Gate[]
 }
 
 /** Spawn a role subagent session on the configured model. */
@@ -377,6 +381,7 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
   try {
     await moveSessionToDirectory(api, session.id, options.directory)
     await isolateRoleEnvironment(api, session.id, options.directory)
+    if (options.verification) bindVerification(session.id, options.directory, options.verification)
     await roleMilestone(
       api,
       options.parentID,
@@ -419,6 +424,7 @@ async function isolateRoleEnvironment(
 }
 
 async function disposeRoleEnvironment(api: SessionApi, sessionId: string): Promise<void> {
+  clearVerification(sessionId)
   await api.clearEnvironment?.({ sessionID: sessionId })
   const environments = roleEnvironments.get(api)
   await environments?.get(sessionId)?.()

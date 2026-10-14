@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import { runGates } from "./gates.ts"
 import type { SessionApi } from "./sessions.ts"
+import { roleVerification, verificationBound } from "./verification.ts"
 
 interface RoleEnvironment {
   owner: symbol
@@ -34,12 +36,43 @@ export async function pluginSessions(context: PluginContext): Promise<{
   })
   try {
     const tools = await context.tool.transform((editor) => {
+      editor.namespace({ name: "makina", description: "Makina plan factory tooling" })
+      editor.add({
+        name: "verify",
+        description:
+          "List approved lightweight task checks, or run one by name after completing related edits; identical declared inputs reuse host evidence, and integration gates are unavailable.",
+        input: {
+          type: "object",
+          properties: { name: { type: "string" } },
+          additionalProperties: false,
+        },
+        options: { namespace: "makina", permission: "makina_verify" },
+        execute: async (raw, execution) => {
+          const { name } = (raw ?? {}) as { name?: unknown }
+          if (name !== undefined && typeof name !== "string")
+            throw new Error("name must be a string")
+          const policy = roleVerification(execution.sessionID, name)
+          if (name === undefined) return { content: JSON.stringify(policy.gates) }
+          const results = await runGates(
+            policy.gates,
+            policy.directory,
+            () => undefined,
+            execution.signal,
+          )
+          return { content: JSON.stringify(results) }
+        },
+      })
       editor.update("shell", (tool) => {
         const execute = tool.execute
-        tool.execute = (input, execution) =>
-          registry.execution.run(registry.sessions.get(execution.sessionID)?.variables, () =>
+        tool.execute = (input, execution) => {
+          if (verificationBound(execution.sessionID))
+            throw new Error(
+              "factory roles cannot run raw shell; use makina_verify for an approved lightweight check",
+            )
+          return registry.execution.run(registry.sessions.get(execution.sessionID)?.variables, () =>
             execute(input, execution),
           )
+        }
       })
     })
     return {

@@ -56,6 +56,10 @@ export interface Plan {
 export interface Gate {
   name: string
   command: string
+  /** Unscoped legacy gates run at integration only; task gates must be explicitly lightweight. */
+  scope?: "task" | "integration"
+  /** Complete repo-relative input globs; enables content-addressed reuse when supplied. */
+  inputs?: string[]
   /** Execution deadline in milliseconds; absent uses the host default. */
   timeoutMs?: number
 }

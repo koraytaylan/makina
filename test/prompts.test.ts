@@ -141,6 +141,8 @@ describe("review verdict contract", () => {
       expect(packet).toContain("including hours for approved soak tests")
       expect(packet).toContain("preserve these variables in every command and subprocess")
       expect(packet).toContain("never use sleep-based polling")
+      expect(packet).toContain("Raw shell execution is denied")
+      expect(packet).toContain("reviewers consume host evidence")
       expect(packet).toContain("rather than accepting a zero-test success")
     },
   )

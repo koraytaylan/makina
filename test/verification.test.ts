@@ -1,0 +1,178 @@
+import { afterEach, expect, test } from "bun:test"
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import process from "node:process"
+import { runGates } from "../src/gates.ts"
+import type { Gate } from "../src/types.ts"
+import {
+  bindVerification,
+  clearVerification,
+  roleVerification,
+  verificationBound,
+  verifiedGate,
+} from "../src/verification.ts"
+
+const roots: string[] = []
+const EXECUTABLE_MODE = 0o755
+const SHORT_PROOF_TIMEOUT_MS = 30
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+})
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "makina-proof-cache-"))
+  roots.push(root)
+  await writeFile(join(root, "input"), "original")
+  const gate: Gate = {
+    name: "focused",
+    command: "printf x >> runs; cat input",
+    scope: "task",
+    inputs: ["input", "config"],
+  }
+  return {
+    root,
+    gate,
+    run: () => runGates([gate], root, () => undefined),
+    count: () => readFile(join(root, "runs"), "utf8"),
+  }
+}
+
+test("developers, host gates, and reviewers share one proof for identical inputs", async () => {
+  const h = await fixture()
+  bindVerification("cache-developer", h.root, [h.gate, { name: "heavy", command: "false" }])
+  try {
+    expect(roleVerification("cache-developer").gates.map((gate) => gate.name)).toEqual(["focused"])
+    const policy = roleVerification("cache-developer", "focused")
+    expect((await runGates(policy.gates, policy.directory, () => undefined))[0]?.output).toContain(
+      "original",
+    )
+    expect((await h.run())[0]?.output).toContain("Reused host proof")
+    expect((await h.run())[0]?.passed).toBe(true)
+    expect(await h.count()).toBe("x")
+    expect(() => roleVerification("cache-developer", "heavy")).toThrow("not an approved")
+    expect(() => roleVerification("cache-developer", "focused; false")).toThrow("not an approved")
+  } finally {
+    clearVerification("cache-developer")
+  }
+  expect(verificationBound("cache-developer")).toBe(false)
+  expect(() => roleVerification("cache-developer")).toThrow("only to active")
+})
+
+test("input edits, additions, deletions, permissions, and command changes invalidate proofs", async () => {
+  const h = await fixture()
+  await h.run()
+  await writeFile(join(h.root, "unrelated"), "not an input")
+  await h.run()
+  expect(await h.count()).toBe("x")
+  await writeFile(join(h.root, "input"), "changed")
+  await h.run()
+  await writeFile(join(h.root, "config"), "added")
+  await h.run()
+  await rm(join(h.root, "config"))
+  expect((await h.run())[0]?.reused).toBe(true)
+  await chmod(join(h.root, "input"), EXECUTABLE_MODE)
+  await h.run()
+  h.gate.command += "; true"
+  await h.run()
+  expect(await h.count()).toBe("xxxxx")
+})
+
+test("undeclared closures and failed gates always execute rather than reuse evidence", async () => {
+  const h = await fixture()
+  h.gate.inputs = undefined
+  await h.run()
+  await h.run()
+  h.gate.inputs = ["input"]
+  h.gate.command += "; false"
+  expect((await h.run())[0]?.passed).toBe(false)
+  expect((await h.run())[0]?.passed).toBe(false)
+  expect(await h.count()).toBe("xxxx")
+})
+
+test("host environment changes invalidate proofs and timeouts never enter the cache", async () => {
+  const h = await fixture()
+  const original = process.env.MAKINA_VERIFICATION_TEST_ENV
+  try {
+    process.env.MAKINA_VERIFICATION_TEST_ENV = "first"
+    await h.run()
+    process.env.MAKINA_VERIFICATION_TEST_ENV = "second"
+    await h.run()
+    expect(await h.count()).toBe("xx")
+  } finally {
+    if (original === undefined) delete process.env.MAKINA_VERIFICATION_TEST_ENV
+    else process.env.MAKINA_VERIFICATION_TEST_ENV = original
+  }
+  h.gate.command = "printf x >> runs; sleep 60"
+  h.gate.timeoutMs = SHORT_PROOF_TIMEOUT_MS
+  expect((await h.run())[0]?.timedOut).toBe(true)
+  expect((await h.run())[0]?.timedOut).toBe(true)
+  expect(await h.count()).toBe("xxxx")
+})
+
+test("concurrent requests coalesce, while input changes during a proof invalidate acceptance", async () => {
+  const h = await fixture()
+  await Promise.all([h.run(), h.run()])
+  expect(await h.count()).toBe("x")
+  h.gate.command = "printf x >> runs; printf mutated > input"
+  expect((await h.run())[0]?.passed).toBe(false)
+  expect((await h.run())[0]?.passed).toBe(true)
+  expect((await h.run())[0]?.output).toContain("Reused host proof")
+  expect(await h.count()).toBe("xxx")
+})
+
+test("symlink inputs cannot hide dependencies outside the declared closure", async () => {
+  const h = await fixture()
+  await symlink(join(h.root, "input"), join(h.root, "config"))
+  await expect(h.run()).rejects.toThrow("symlink")
+})
+
+test("input closure matching includes hidden files and rejects symlink parents", async () => {
+  const h = await fixture()
+  const other = await fixture()
+  await mkdir(join(h.root, "deps"))
+  await writeFile(join(h.root, "deps", ".hidden"), "dependency")
+  h.gate.inputs = ["input", "deps/**"]
+  await h.run()
+  await writeFile(join(h.root, "deps", ".hidden"), "changed dependency")
+  await h.run()
+  expect(await h.count()).toBe("xx")
+  await symlink(other.root, join(h.root, "linked"))
+  h.gate.inputs = ["linked/input"]
+  await expect(h.run()).rejects.toThrow("symlink")
+})
+
+test("cancelled callers cannot accept cached evidence or cancel another caller's proof", async () => {
+  const h = await fixture()
+  let complete: (result: { passed: boolean; output: string }) => void = () => undefined
+  let started: () => void = () => undefined
+  const active = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const running = verifiedGate(h.gate, h.root, () => {
+    started()
+    return new Promise((resolve) => {
+      complete = resolve
+    })
+  })
+  await active
+  const controller = new AbortController()
+  const waiting = verifiedGate(
+    h.gate,
+    h.root,
+    () => Promise.reject(new Error("must not execute")),
+    controller.signal,
+  )
+  controller.abort(new Error("cancel waiting proof"))
+  await expect(waiting).rejects.toThrow("cancel waiting proof")
+  complete({ passed: true, output: "real proof" })
+  expect((await running).passed).toBe(true)
+  await expect(
+    verifiedGate(
+      h.gate,
+      h.root,
+      () => Promise.reject(new Error("must not execute")),
+      controller.signal,
+    ),
+  ).rejects.toThrow("cancel waiting proof")
+})

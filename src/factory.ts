@@ -90,6 +90,8 @@ const MAX_ROLE_SUMMARY_CHARACTERS = 4000
 
 /** Role subagents never spawn their own subagents and never touch git history: the host owns branches and commits. */
 const ROLE_DENIALS = [
+  { action: "shell", resource: "*", effect: "deny" },
+  { action: "makina_verify", resource: "*", effect: "allow" },
   { action: "subagent", resource: "*", effect: "deny" },
   { action: "makina_implement", resource: "*", effect: "deny" },
   { action: "makina_task", resource: "*", effect: "deny" },
@@ -127,7 +129,12 @@ function planRecordRules(plan: Plan): Array<{ action: string; resource: string; 
 /** Developers build, but never edit the plan record and never write git history. */
 function developerRules(plan: Plan): Array<{ action: string; resource: string; effect: string }> {
   return [
-    { action: "edit", resource: "*", effect: "allow" },
+    { action: "*", resource: "*", effect: "deny" },
+    ...["read", "grep", "glob", "edit", "execute", "external_directory"].map((action) => ({
+      action,
+      resource: "*",
+      effect: "allow",
+    })),
     ...ROLE_DENIALS,
     ...planRecordRules(plan),
   ]
@@ -212,6 +219,7 @@ interface TaskRunContext {
   developerSessionId?: string
   developed: boolean
   instructions: InstructionFiles
+  gatesOutput?: string
 }
 
 function pathPresent(path: string): Promise<boolean> {
@@ -750,6 +758,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
       { action: "makina_task", resource: "*", effect: "allow" },
     ],
     model: deps.orchestratorModel ?? "",
+    verification: [],
   }
   const id = await spawnSession(deps.api, spawn)
   const taskOrchestrator: TaskOrchestrator = {
@@ -910,6 +919,7 @@ async function developTask(
       directory: worktree,
       agent: "build",
       permissions: developerRules(plan),
+      verification: config.gates,
       model,
     })
   }
@@ -1197,7 +1207,13 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   // biome-ignore lint/performance/noAwaitInLoops: Persist each gate attempt before executing commands.
   await saveCheckpoint(context.deps.root, checkpoint)
   await taskStage(context.deps, "gate")
-  const results = await runGates(config.gates, worktree, context.deps.log, context.deps.taskSignal)
+  const results = await runGates(
+    config.gates.filter((gate) => gate.scope === "task"),
+    worktree,
+    context.deps.log,
+    context.deps.taskSignal,
+  )
+  context.gatesOutput = results.map((result) => result.output).join("\n")
   await roleMilestone(
     context.deps.api,
     context.deps.invokingSessionID,
@@ -1235,16 +1251,14 @@ async function requestTaskReview(
   log(
     `task ${task.id}: review round ${tstate.reviewAttempts + 1} — a fresh read-only subagent${model ? ` on ${model}` : ""} judges the diff`,
   )
-  const packet = focusedPacket(
-    reviewBriefPacket({ task, diff, instructions: context.instructions, root: worktree }),
-    instructions,
-  )
+  const packet = taskReviewPacket(context, diff, instructions)
   const reviewerSessionId = await spawnSession(api, {
     parentID: invokingSessionID,
     title: `Reviewer: ${task.file}`,
     directory: worktree,
     agent: "build",
     permissions: reviewerRules(plan),
+    verification: config.gates,
     model,
   })
   tstate.reviewerSessionID = reviewerSessionId
@@ -1276,6 +1290,19 @@ async function requestTaskReview(
   } finally {
     await finishRoleSession(api, invokingSessionID, reviewerSessionId)
   }
+}
+
+function taskReviewPacket(context: TaskRunContext, diff: string, instructions: string): string {
+  const packet = reviewBriefPacket({
+    task: context.task,
+    diff,
+    instructions: context.instructions,
+    root: context.worktree,
+  })
+  const evidence =
+    context.gatesOutput ||
+    "No host task gate evidence is available; request approved lightweight checks and reject any unproved executable Done when."
+  return focusedPacket(`${packet}\n\n# Host task gate evidence\n${evidence}`, instructions)
 }
 
 async function acceptTaskReview(context: TaskRunContext): Promise<TaskOutcome> {
@@ -1837,6 +1864,7 @@ async function integrationReviewPacket(options: {
     head,
     instructions,
     gatesOutput,
+    diff: await diffOmittingLockfiles(worktree, checkpoint.base, head),
   }
   return integrationBriefPacket(packetOptions)
 }
@@ -1858,6 +1886,7 @@ async function integrationVerdict(options: {
     agent: "build",
     permissions: reviewerRules(plan),
     model,
+    verification: [],
   })
   try {
     const first = await promptAndExtract(api, sessionId, packet, {
@@ -1907,6 +1936,7 @@ async function integrationFix(
     agent: "build",
     permissions: editPassRules(plan),
     model: archModel,
+    verification: config.gates,
   })
   try {
     const scope = `Read the approved plan and architecture at ${join(integrationWorktree, plan.relPath)} before editing; the plan record is host-owned.\n${plan.tasks

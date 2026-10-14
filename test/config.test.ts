@@ -123,6 +123,35 @@ test("gate deadlines use explicit positive millisecond values", () => {
   }
 })
 
+test("gate scopes and complete input closures are validated without guessing heavyweight commands", () => {
+  const gate = '[[gates]]\nname = "focused"\ncommand = "true"\n'
+  expect(
+    parseFactoryConfig(`${gate}scope = "task"\ninputs = ["src/**", "package.json"]`).gates[0],
+  ).toEqual({
+    name: "focused",
+    command: "true",
+    scope: "task",
+    inputs: ["src/**", "package.json"],
+  })
+  expect(parseFactoryConfig(`${gate}scope = "integration"`).gates[0]?.scope).toBe("integration")
+  for (const invalid of ['"all"', "false", "1"]) {
+    expect(() => parseFactoryConfig(`${gate}scope = ${invalid}`)).toThrow("scope")
+  }
+  for (const invalid of [
+    "[]",
+    '[""]',
+    '["../escape"]',
+    '["{src/**,../escape}"]',
+    '["/absolute"]',
+    '["!src/**"]',
+    "[1]",
+    '"src/**"',
+  ]) {
+    expect(() => parseFactoryConfig(`${gate}inputs = ${invalid}`)).toThrow("inputs")
+  }
+  expect(() => parseFactoryConfig(`${gate}\n${gate}`)).toThrow("unique names")
+})
+
 test("fails closed on invalid TOML", () => {
   expect(() => parseFactoryConfig("not [ valid toml")).toThrow(regexPattern11)
 })

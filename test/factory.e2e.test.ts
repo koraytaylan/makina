@@ -148,10 +148,10 @@ const PLAN_ARCHITECTURE =
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** All roles configured: every work turn delegates to its configured subagent model. */
-const MODELS_ALL = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\norchestrator = "test/orchestrator-model"\ndeveloper = "test/dev-model"\nreviewer = "test/rev-model"\narchitect = "test/arch-model"\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n`
+const MODELS_ALL = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\norchestrator = "test/orchestrator-model"\ndeveloper = "test/dev-model"\nreviewer = "test/rev-model"\narchitect = "test/arch-model"\n\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "bun run checks/verify-mathmod.ts"\n`
 
 /** One role override: other workers and task coordinators inherit the selected main-chat model. */
-const MODELS_REVIEWER_ONLY = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\nreviewer = "test/rev-model"\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n`
+const MODELS_REVIEWER_ONLY = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\nreviewer = "test/rev-model"\n\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "bun run checks/verify-mathmod.ts"\n`
 
 type Kind =
   | "develop"
@@ -521,7 +521,7 @@ async function buildRepo(
   )
   await writeFile(
     join(root, ".makina", "factory.toml"),
-    `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\ncommand = "${gateCommand}"\n`,
+    `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "${gateCommand}"\n`,
   )
   await writeFile(join(root, "checks", "verify-mathmod.ts"), VERIFY_MATHMOD)
   await writeFile(join(root, "checks", "verify-mathops.ts"), VERIFY_MATHOPS)
@@ -657,6 +657,43 @@ const NEGATIVE_NUMBER_FINDING = {
   note: "the proof checks only positive operands",
   fix: "assert add(-2, 3) === 1",
 }
+
+test(
+  "heavy gates execute only at integration and unchanged fix rounds reuse the real proof",
+  async () => {
+    const h = await harness("integration-only-gates", "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      review: ({ ordinal }) =>
+        ordinal === 1
+          ? verdictReply("REJECT", [{ title: "add task comment", fix: "Add a comment" }])
+          : verdictReply("ACCEPT"),
+      integration: ({ ordinal }) =>
+        ordinal === 1
+          ? verdictReply("REJECT", [{ title: "clarify README", fix: "Clarify the README" }])
+          : verdictReply("ACCEPT"),
+      integrationFix: async ({ prompt }) => {
+        await writeFile(join(checkoutOf(prompt), "README.md"), "# Verified math module\n")
+        return "Clarified the README without changing proof inputs."
+      },
+    })
+    const counter = join(h.root, ".makina", "factory", "heavy-runs")
+    h.config.gates.push({
+      name: "heavy",
+      command: `bun run checks/verify-mathops.ts && printf x >> '${counter}'`,
+      inputs: ["src/**", "checks/**"],
+    })
+    expect(await h.run()).toStartWith("completed:")
+    expect(await Bun.file(counter).text()).toBe("x")
+    expect(h.logs.filter((line) => line.includes("gate 'heavy': started"))).toHaveLength(1)
+    expect(h.logs).toContainEqual(expect.stringContaining("gate 'heavy': reused host proof"))
+    for (const role of h.api.created) {
+      expect(role.permissions).toContainEqual({ action: "shell", resource: "*", effect: "deny" })
+      expect(role.permissions).toContainEqual({ action: "*", resource: "*", effect: "deny" })
+    }
+    expect(h.api.prompts).toContainEqual(expect.stringContaining("# Host task gate evidence"))
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 test(
   "hours-long reviewer and architect turns survive observation retries and still require acceptance before landing",
@@ -1144,7 +1181,7 @@ test(
       integration: ACCEPT,
     })
     const deadlineMs = 50
-    h.config.gates = [{ name: "hung", command: "sleep 60", timeoutMs: deadlineMs }]
+    h.config.gates = [{ name: "hung", command: "sleep 60", timeoutMs: deadlineMs, scope: "task" }]
     expect(await h.run()).toContain("Gate execution deadline reached")
     expect(
       h.api.created.filter((entry) => entry.title === "Developer: 0101-add-math-functions"),

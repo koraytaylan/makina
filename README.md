@@ -260,7 +260,9 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.agent_retry_backoff_ms` | `500` | backoff before the first retry |
 | `caps.plan_critic_iterations` | `3` | accepted (authoring concern) |
 | `caps.integration_review_iterations` | `3` | fix-pass rounds over the plan branch |
-| `[[gates]]` | one `true`/`true` | run in the worktree after develop |
+| `[[gates]]` | one `true`/`true` | all gates run on the completed integration checkout |
+| `gates.scope` | `"integration"` | only explicit `"task"` gates also run after task development; designate lightweight proofs, never full suites |
+| `gates.inputs` | absent | optional complete repo-relative input globs for content-addressed reuse of successful proofs; omitted means always execute |
 | `gates.timeout_ms` | `3600000` | positive execution deadline in milliseconds per gate; increase explicitly for longer required proofs |
 | `models.spawn` | — | legacy compatibility key; implementation roles always delegate |
 | `models.orchestrator` | main chat's model | task orchestrator subagent model |
@@ -276,6 +278,48 @@ when set, otherwise the main chat's selected model.
 A role left unset still delegates, explicitly pinned to the main chat's selected
 model (including its variant); a missing selection refuses before any work.
 Subagents are never spawned model-less.
+
+### Verification ownership
+
+Factory developers, reviewers, and architects cannot execute raw shell commands;
+they implement using file tools and request a configured lightweight check by
+name through `makina_verify` (without a name, it lists available checks).
+Commands, checkout, and deadlines come from the host, not the model; heavy
+integration gates cannot be requested by workers, even through composed shell
+commands or interpreters.
+
+Existing gates without `scope` now run only at integration, after all tasks land
+on the plan branch; move only genuinely lightweight checks to `scope = "task"`.
+Task Done whens that require execution must be covered by approved task checks,
+otherwise the worker reports a blocker rather than weakening the proof.
+Workers finish related edits before checking, and reviewers consume the actual
+host evidence instead of running another copy of a full suite.
+
+```toml
+[[gates]]
+name = "focused-proof"
+scope = "task"
+command = "bun test test/gates.test.ts"
+inputs = ["src/**", "test/gates.test.ts", "package.json", "bun.lock", "bunfig.toml"]
+
+[[gates]]
+name = "full-suite"
+scope = "integration"
+command = "bun run test"
+```
+
+Only supply `inputs` for reproducible checks, listing their **complete** input
+closure, including test configuration, scripts, fixtures, manifests, lockfiles,
+and any ignored dependencies that affect the result; external or non-hermetic
+checks should omit it and always execute.
+Matching includes hidden and ignored files; additions, deletions, contents,
+permissions, command, deadline, host environment, and checkout identity affect reuse, and symlink
+inputs are refused because their targets may escape the declared closure.
+Successful results are cached in a bounded, process-local cache, shared across
+developer requests, host verification, and reviews; failures, cancellations,
+and runs whose inputs change during execution are never cached.
+Integration retries rerun affected proofs after the entire fix pass, reusing
+unaffected declared-input results; there is no persistent cache across restarts.
 
 ## Model
 
@@ -309,7 +353,7 @@ and may not even be callable).
   read-only role subagents that judge but never build.
 - **Plan-record integrity**: during a run no role subagent may edit the plan
   record — `PLAN.md`, `ARCHITECTURE.md`, `STATUS.md`, or a task packet (the
-  edit denials); shell commands can still reach those files, so the host
+  edit denials and raw-shell denial); the host
   also restores the plan directory to its committed state
   before every commit that follows an agent turn; on start/resume and at
   integration verification boundaries it automatically repairs drift from the
@@ -320,8 +364,8 @@ and may not even be callable).
   quietly delete unfinished requirements, and repair failure preserves the
   branch. This non-interactive repair does not prematurely mark the plan complete
   or invoke the model-led `/makina-repair` workflow.
-- **Gates and review**: the host runs the `[[gates]]`; a fresh reviewer each
-  round runs the Done when verbatim and answers a verdict object the host
+- **Gates and review**: the host runs explicit lightweight task gates; a fresh reviewer each
+  round verifies the Done when against host evidence and answers a verdict object the host
   reads directly from the reviewer child;
   malformed verdict JSON gets one free retry; failures return the developer's
   diagnosis and host evidence to the orchestrator and its next fresh developer.

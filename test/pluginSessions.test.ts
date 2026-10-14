@@ -4,9 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { buildDirectory } from "../src/execution.ts"
 import { pluginSessions } from "../src/pluginSessions.ts"
 import { finishRoleSession, spawnSession } from "../src/sessions.ts"
+import type { Gate } from "../src/types.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
@@ -18,11 +20,12 @@ afterEach(async () => {
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "makina-native-plugin-"))
   const native = repairSessionHarness(root)
+  const tools = new Map<string, Info>()
   const context = {
     session: native.api,
     tool: {
       transform: (callback: (editor: unknown) => void) => {
-        callback({ namespace: () => undefined, add: () => undefined })
+        callback({ namespace: () => undefined, add: (tool: Info) => tools.set(tool.name, tool) })
         return Promise.resolve({ dispose: () => Promise.resolve() })
       },
     },
@@ -40,7 +43,8 @@ async function fixture() {
     native,
     hooks,
     isolated,
-    spawn: async (directory = root) => {
+    tools,
+    spawn: async (directory = root, verification?: Gate[]) => {
       await mkdir(directory, { recursive: true })
       const id = await spawnSession(isolated.api, {
         parentID: "parent",
@@ -49,6 +53,7 @@ async function fixture() {
         agent: "build",
         model: "test/main",
         permissions: [],
+        verification,
       })
       children.push(id)
       return id
@@ -71,6 +76,35 @@ test("a native plugin without session.environment starts roles and isolates real
   await expect(access(scratch)).rejects.toThrow()
   const after = await h.hooks.shell(id, ENV_PROBE)
   expect(after.content).toBe(`${process.env.TMPDIR ?? ""}|${process.env.CARGO_TARGET_DIR ?? ""}`)
+})
+
+test("bound factory roles cannot launch shells or request heavyweight or injected commands", async () => {
+  const h = await fixture()
+  const childLocation = withPluginHooks(h.hooks.context)
+  const childAdapter = await pluginSessions(childLocation.context)
+  cleanups.push(childAdapter.dispose)
+  const id = await h.spawn(h.root, [
+    { name: "focused", command: "printf actual-proof", scope: "task", inputs: ["source"] },
+    { name: "heavy", command: "false", scope: "integration" },
+  ])
+  await expect(h.hooks.shell(id, "true")).rejects.toThrow("cannot run raw shell")
+  await expect(childLocation.shell(id, "bun run test")).rejects.toThrow("cannot run raw shell")
+  await expect(h.hooks.shell(id, "sh -c 'true' && bun run test")).rejects.toThrow(
+    "cannot run raw shell",
+  )
+  const verify = (input: unknown, sessionId = id) =>
+    h.tools.get("verify")!.execute(input, {
+      sessionID: sessionId,
+      signal: new AbortController().signal,
+    } as ToolContext)
+  expect((await verify({})).content).toContain("focused")
+  expect((await verify({})).content).not.toContain("heavy")
+  expect((await verify({ name: "focused" })).content).toContain("actual-proof")
+  expect((await verify({ name: "focused" })).content).toContain("Reused host proof")
+  await expect(verify({ name: "heavy" })).rejects.toThrow("not an approved")
+  await expect(verify({ name: "focused; bun run test" })).rejects.toThrow("not an approved")
+  await expect(verify({ name: false })).rejects.toThrow("name must be a string")
+  await expect(verify({}, "unrelated-session")).rejects.toThrow("only to active")
 })
 
 test("concurrent roles at the same checkout keep distinct scratch spaces without changing unrelated shell environments", async () => {

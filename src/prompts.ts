@@ -132,7 +132,7 @@ ${input.task.body.trim()}
 
 # Rules
 - The \`touches\` list is a hint, not a limit; stay within the task's intent.
-- Make the Done when pass. Run it yourself from the worktree before reporting.
+- Make the Done when pass; use makina_verify to list and request its approved lightweight check after finishing related edits.
 ${workerExecutionRules()}
 - Do NOT run any git command that writes (add, commit, stash, branch, checkout, merge, rebase, reset, worktree) — the host owns the task branch and does the committing.
 - Reply with: files changed, what you did, and the Done when command with its actual output.`
@@ -200,9 +200,13 @@ For rejection:
 /** Verification may be expensive, but must prove the named tests ran against this checkout. */
 function workerExecutionRules(): string {
   return `- The host sets CARGO_TARGET_DIR to a worktree-specific cache and TMPDIR to private scratch space; preserve these variables in every command and subprocess, never unset them, switch to a shared target directory, or hardlink sibling build artifacts.
-- Run the required proof with a bounded, observable foreground command; choose an explicit timeout appropriate for the proof, including hours for approved soak tests, and report a real timeout as a blocker rather than silently extending and repeating the full suite.
-- If a command must run in the background, wait for its completion notification before returning your final report; never use sleep-based polling (such as sleep 900), and never end your turn with a promise to report later.
-- Finish the related edits before verification; run the task's required proof and instruction-mandated checks once, not a full workspace suite after every small edit or an extra suite already owned by the host unless the packet requires it.
+- Raw shell execution is denied for factory roles; use read/grep/glob and edit tools for implementation, and makina_verify for host-approved checks only, never another tool or interpreter to bypass this boundary.
+- The host owns every bounded, observable foreground command and configured timeout, including hours for approved soak tests; heavy and instruction-mandated full suites run only at integration, not after each task edit or review.
+- Finish the related edits before verification; run the task's required proof and instruction-mandated checks once through the host, not a full workspace suite after every small edit; makina_verify accepts only a configured task gate's name, not arbitrary command text.
+- List checks with makina_verify before requesting one; if the Done when requires execution not covered by an approved check or supplied host evidence, report it as a blocker, never silently replace or skip that proof.
+- Read the factory gate configuration as needed; missing configuration for any repository-mandated check is a blocker, not permission to launch it yourself or silently omit it; configured integration checks are deferred to final integration rather than repeated per task.
+- Use host-recorded actual output; identical declared inputs reuse evidence, and changed inputs invalidate it; reviewers consume host evidence instead of independently rerunning suites.
+- All checks are awaited by the host; never use sleep-based polling, and never end your turn with a promise to report later.
 - Verify the expected named tests actually ran rather than accepting a zero-test success.`
 }
 
@@ -220,7 +224,7 @@ function reviewCore(input: {
   return `${instructionBlock(input.instructions, input.root)}
 
 # Task ${input.task.file} — ${input.task.title}
-Done when (run it verbatim): ${input.task.doneWhen}
+Done when (prove without weakening it, using approved checks or host evidence): ${input.task.doneWhen}
 
 # Approved task packet
 ${input.task.body.trim()}
@@ -230,7 +234,7 @@ ${input.task.body.trim()}
 ${input.diff}
 \`\`\`
 
-Verify: the change is what the packet asked, instruction conventions hold, no collateral edits, and the Done when passes when run verbatim. A failing Done when is a REJECT. No stylistic findings.
+Verify: the change is what the packet asked, instruction conventions hold, no collateral edits, and the Done when has supporting host proof for this checkout. A failing or unproved Done when is a REJECT. No stylistic findings.
 
 ${reviewExecutionRules()}
 
@@ -339,7 +343,7 @@ Existing plans in the repository: ${existing}.${staged} Your plan number is ${in
 
 # Preflight
 
-Read the repo's AGENTS.md / CONTRIBUTING.md and note the quality-gate commands — task Done whens must name commands the repo actually has. Review the orchestrator's preflight notes and findings. Use explore subagents to map the code the objective touches and the conventions. List what you found before writing.
+Read the repo's AGENTS.md / CONTRIBUTING.md and note the quality-gate commands — task Done whens must name commands the repo actually has, covered by explicitly configured lightweight task gates; reserve full workspace and heavy suites for integration gates, never repeat them in every task packet. Review the orchestrator's preflight notes and findings. Use explore subagents to map the code the objective touches and the conventions. List what you found before writing.
 
 # The four passes
 
@@ -374,6 +378,7 @@ function integrationCore(input: {
   head: string
   instructions: InstructionFiles
   gatesOutput: string
+  diff?: string
 }): string {
   const doneWhens = input.plan.tasks
     .filter((task) => !task.gated)
@@ -385,12 +390,16 @@ function integrationCore(input: {
 - ${join(input.worktree, input.plan.relPath, "PLAN.md")}
 - ${join(input.worktree, input.plan.relPath, "ARCHITECTURE.md")}
 
-# Every task's Done when (run each verbatim when it names a command)
+# Every task's Done when (verify against the supplied host evidence; never rerun suites)
 ${doneWhens}
 
 # Range under review
 base..head = ${input.base}..${input.head}
-Review with: git -C ${input.worktree} diff ${input.base}..${input.head} (and search the codebase, not only the diff). Tool lockfile hunks are omitted from diffs.
+Inspect the files with read/grep/glob and the supplied diff (search the relevant code, not only the diff); raw shell is denied. Tool lockfile hunks are omitted from diffs.
+
+\`\`\`diff
+${input.diff ?? ""}
+\`\`\`
 
 # Gate results on the plan branch
 ${input.gatesOutput}
@@ -411,6 +420,7 @@ export function integrationBriefPacket(input: {
   head: string
   instructions: InstructionFiles
   gatesOutput: string
+  diff?: string
 }): string {
   return `You are the integration reviewer for plan ${input.plan.slug}, running as an isolated subagent. Judge, do not build: you cannot modify the working tree. Your working directory is the plan-branch checkout: ${input.worktree}.
 
@@ -425,7 +435,7 @@ export function integrationFixPacket(findings: Finding[], round: number, worktre
         `- [${f.severity ?? "major"}] ${f.title}${f.file ? ` (${f.file})` : ""}${f.fix ? ` — fix: ${f.fix}` : ""}${f.note ? ` — note: ${f.note}` : ""}`,
     )
     .join("\n")
-  return `Integration review round ${round} rejected the plan branch with these findings. Fix each one in the checkout: ${worktree} — then report the files changed and re-run the relevant gates yourself:
+  return `Integration review round ${round} rejected the plan branch with these findings. Fix each one in the checkout: ${worktree} — finish all related edits, then report the files changed; request only approved lightweight checks with makina_verify, and leave heavy gates to the host's next integration round:
 
 ${list}
 

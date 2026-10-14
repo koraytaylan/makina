@@ -152,7 +152,7 @@ function parseGate(gate: unknown, index: number): FactoryConfig["gates"][number]
   if (typeof gate !== "object" || gate === null) {
     throw new ConfigError(`factory.toml: gates[${index}] must be a table`)
   }
-  const { name, command, timeout_ms: timeoutMs } = gate as Record<string, unknown>
+  const { name, command, timeout_ms: timeoutMs, scope, inputs } = gate as Record<string, unknown>
   if (typeof name !== "string" || name.trim() === "") {
     throw new ConfigError(`factory.toml: gates[${index}] needs a non-empty name`)
   }
@@ -170,9 +170,46 @@ function parseGate(gate: unknown, index: number): FactoryConfig["gates"][number]
       `factory.toml: gates[${index}].timeout_ms must be an integer from 1 to ${MAX_GATE_TIMEOUT_MS}`,
     )
   }
-  return timeoutMs === undefined
-    ? { name, command }
-    : { name, command, timeoutMs: Number(timeoutMs) }
+  validateGateScope(scope, index)
+  if (inputs !== undefined && !validGateInputs(inputs)) {
+    throw new ConfigError(
+      `factory.toml: gates[${index}].inputs must be non-empty repo-relative globs without parent traversal`,
+    )
+  }
+  return {
+    name,
+    command,
+    ...(timeoutMs === undefined ? {} : { timeoutMs: Number(timeoutMs) }),
+    ...(scope === undefined ? {} : { scope }),
+    ...(inputs === undefined ? {} : { inputs: inputs as string[] }),
+  }
+}
+
+function validateGateScope(
+  scope: unknown,
+  index: number,
+): asserts scope is "task" | "integration" | undefined {
+  if (scope !== undefined && scope !== "task" && scope !== "integration") {
+    throw new ConfigError(`factory.toml: gates[${index}].scope must be task or integration`)
+  }
+}
+
+const PARENT_INPUT_PATTERN = /(?:^|[/{,])\.\.(?:[/},]|$)/u
+
+function validGateInputs(inputs: unknown): inputs is string[] {
+  return (
+    Array.isArray(inputs) &&
+    inputs.length > 0 &&
+    inputs.every(
+      (input) =>
+        typeof input === "string" &&
+        input.trim() !== "" &&
+        !input.startsWith("/") &&
+        !PARENT_INPUT_PATTERN.test(input) &&
+        !input.includes("\\") &&
+        !input.startsWith("!"),
+    )
+  )
 }
 
 function applyGates(value: unknown, config: FactoryConfig): void {
@@ -183,6 +220,9 @@ function applyGates(value: unknown, config: FactoryConfig): void {
     throw new ConfigError("factory.toml: [[gates]] must be a non-empty array")
   }
   config.gates = value.map(parseGate)
+  if (new Set(config.gates.map((gate) => gate.name)).size !== config.gates.length) {
+    throw new ConfigError("factory.toml: gates must have unique names")
+  }
 }
 
 function applyModels(value: unknown, config: FactoryConfig): void {
