@@ -223,7 +223,7 @@ export async function orchestratorStage(task: TaskOrchestrator, stage: string): 
     task.api,
     task.parentId,
     task.id,
-    `Task orchestrator: ${task.file ?? task.slug} — ${stage}`,
+    `Task orchestrator: ${task.file ?? task.slug} — ${stage} · ${task.spawn.model}`,
   )
   await roleMilestone(task.api, task.parentId, `Task ${task.slug}: ${stage}.`, {
     childSessionID: task.id,

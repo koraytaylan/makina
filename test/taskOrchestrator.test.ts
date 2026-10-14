@@ -321,7 +321,7 @@ test("architect consultation is a nested, read-only action requested by the task
   await driveTaskOrchestrator(h.task, driver())
   expect(h.created[0]).toMatchObject({
     parentID: "orchestrator",
-    title: "Architect: 0101-add-result",
+    title: "Architect: 0101-add-result · test/architect",
     location: { directory: "/owned/worktree" },
   })
   expect(h.created[0]?.permissions).toContainEqual({
@@ -387,7 +387,7 @@ test("stages and the task orchestrator's final reply report upwards without star
   expect(h.notices.at(-1)?.description).toBe(
     "Task add-result done: landed as abc\nProof passed; independent review accepted.",
   )
-  expect(h.titles.at(-1)?.title).toBe("Task orchestrator: 0101-add-result — done")
+  expect(h.titles.at(-1)?.title).toBe("Task orchestrator: 0101-add-result — done · test/main#high")
   expect(h.prompts).toEqual([])
 })
 
@@ -401,8 +401,8 @@ test("title updates remain readable for live task bindings created before the nu
   h.task.file = undefined
   await orchestratorStage(h.task, "develop")
   await driveTaskOrchestrator(h.task, driver())
-  expect(h.titles[0]?.title).toBe("Task orchestrator: add-result — develop")
-  expect(h.created[0]?.title).toBe("Architect: add-result")
+  expect(h.titles[0]?.title).toBe("Task orchestrator: add-result — develop · test/main#high")
+  expect(h.created[0]?.title).toBe("Architect: add-result · test/architect")
 })
 
 test("title and nested delivery diagnostics reach the main coordinator", async () => {

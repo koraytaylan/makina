@@ -682,7 +682,7 @@ test("spawns a child session with the parsed model ref", async () => {
   expect(directory).toBe("/wt")
   expect(created).toMatchObject({
     parentID: "s1",
-    title: "dev",
+    title: "dev · test/m#high",
     agent: "build",
     location: { directory: "/wt" },
     permissions: [],

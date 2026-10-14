@@ -370,7 +370,7 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
       api.create(
         {
           parentID: options.parentID,
-          title: options.title,
+          title: `${options.title} · ${options.model}`,
           agent: options.agent,
           location: { directory: options.directory },
           permissions: options.permissions,

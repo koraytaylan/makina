@@ -795,7 +795,9 @@ test(
     await h.run()
     expect(h.api.created).toHaveLength(EXPECTED_SESSION_OPERATIONS)
     expect(
-      h.api.created.filter((entry) => entry.parentID === "fake-parent").map((entry) => entry.title),
+      h.api.created
+        .filter((entry) => entry.parentID === "fake-parent")
+        .map((entry) => String(entry.title).split(" · ")[0]),
     ).toEqual([
       "Task orchestrator: 0101-add-math-functions",
       "Task orchestrator: 0102-add-negate-function",
@@ -835,6 +837,14 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+function validRoleTitles(entries: Array<{ title?: unknown }>): boolean {
+  return entries.every(
+    (entry) =>
+      !String(entry.title).includes("0001-add-math-module") &&
+      String(entry.title).endsWith(" · test/parent-model#high"),
+  )
+}
+
 test(
   "role titles include the numbered task ID without plan slugs and retain stages",
   async () => {
@@ -850,7 +860,9 @@ test(
       api.activity.some((entry) => String(entry.text).includes("Orchestrator summary unavailable")),
     ).toBe(false)
     expect(
-      api.titles.filter((entry) => entry.sessionID === "child-1").map((entry) => entry.title),
+      api.titles
+        .filter((entry) => entry.sessionID === "child-1")
+        .map((entry) => String(entry.title).split(" · ")[0]),
     ).toEqual([
       "Task orchestrator: 0101-add-math-functions — develop",
       "Task orchestrator: 0101-add-math-functions — gate",
@@ -858,7 +870,7 @@ test(
       "Task orchestrator: 0101-add-math-functions — land",
       "Task orchestrator: 0101-add-math-functions — done",
     ])
-    expect(api.created.map((entry) => entry.title)).toEqual([
+    expect(api.created.map((entry) => String(entry.title).split(" · ")[0])).toEqual([
       "Task orchestrator: 0101-add-math-functions",
       "Developer: 0101-add-math-functions",
       "Reviewer: 0101-add-math-functions",
@@ -867,11 +879,7 @@ test(
       "Reviewer: 0102-add-negate-function",
       "Architect: integration review — round 1",
     ])
-    expect(
-      [...api.created, ...api.titles].every(
-        (entry) => !String(entry.title).includes("0001-add-math-module"),
-      ),
-    ).toBe(true)
+    expect(validRoleTitles([...api.created, ...api.titles])).toBe(true)
     expect(
       api.activity
         .filter((entry) => {
@@ -978,7 +986,9 @@ test(
     expect(briefing).toContain(".makina/factory/0001-add-math-module/wt/")
     expect(briefing).toContain("Host verification exposed an unresolved defect")
     expect(
-      h.api.created.filter((entry) => entry.title === "Developer: 0101-add-math-functions"),
+      h.api.created.filter(
+        (entry) => String(entry.title).split(" · ")[0] === "Developer: 0101-add-math-functions",
+      ),
     ).toHaveLength(2)
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -1021,7 +1031,9 @@ test(
     )
     expect(await h.run()).toStartWith("completed:")
     expect(
-      h.api.created.filter((entry) => entry.title === "Developer: 0101-add-math-functions"),
+      h.api.created.filter(
+        (entry) => String(entry.title).split(" · ")[0] === "Developer: 0101-add-math-functions",
+      ),
     ).toHaveLength(DEFAULT_DEVELOPER_ATTEMPTS)
     const state = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks[
       "add-math-functions"
@@ -1054,7 +1066,8 @@ test("architect takeover uses its configured model while preserving host-owned e
   h.config.developerRetries = 1
   expect(await h.run()).toStartWith("completed:")
   const architect = h.api.created.find(
-    (entry) => entry.title === "Architect: 0101-add-math-functions — takeover",
+    (entry) =>
+      String(entry.title).split(" · ")[0] === "Architect: 0101-add-math-functions — takeover",
   )
   expect(architect).toMatchObject({
     parentID: "child-1",
@@ -1132,7 +1145,9 @@ test(
       "develop",
     ])
     expect(
-      h.api.created.filter((entry) => entry.title === "Developer: 0101-add-math-functions"),
+      h.api.created.filter(
+        (entry) => String(entry.title).split(" · ")[0] === "Developer: 0101-add-math-functions",
+      ),
     ).toHaveLength(h.config.developerRetries + 1)
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -1165,7 +1180,7 @@ test(
     h.config.agentRetries = 1
     h.config.agentRetryBackoffMs = 1
     expect(await h.run()).toStartWith("completed:")
-    expect(h.api.created.some((entry) => String(entry.title).endsWith("— takeover"))).toBe(false)
+    expect(h.api.created.some((entry) => String(entry.title).includes("— takeover · "))).toBe(false)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -1186,9 +1201,11 @@ test(
     expect(task?.gateAttempts).toBe(2)
     expect(task?.gateFailureFingerprint).toBeDefined()
     expect(
-      h.api.created.filter((entry) => entry.title === "Developer: 0101-add-math-functions"),
+      h.api.created.filter(
+        (entry) => String(entry.title).split(" · ")[0] === "Developer: 0101-add-math-functions",
+      ),
     ).toHaveLength(2)
-    expect(h.api.created.some((entry) => String(entry.title).endsWith("— takeover"))).toBe(false)
+    expect(h.api.created.some((entry) => String(entry.title).includes("— takeover · "))).toBe(false)
     expect(task?.landingOid).toBeUndefined()
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -1206,7 +1223,9 @@ test(
     h.config.gates = [{ name: "hung", command: "sleep 60", timeoutMs: deadlineMs, scope: "task" }]
     expect(await h.run()).toContain("Gate execution deadline reached")
     expect(
-      h.api.created.filter((entry) => entry.title === "Developer: 0101-add-math-functions"),
+      h.api.created.filter(
+        (entry) => String(entry.title).split(" · ")[0] === "Developer: 0101-add-math-functions",
+      ),
     ).toHaveLength(1)
     expect(
       (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"],
@@ -1315,7 +1334,9 @@ test(
     expect(fixed).toBe(true)
     expect(h.api.prompts.some((prompt) => prompt.includes("was not a valid verdict"))).toBe(false)
     expect(
-      h.api.created.filter((entry) => entry.title === "Reviewer: 0101-add-math-functions"),
+      h.api.created.filter(
+        (entry) => String(entry.title).split(" · ")[0] === "Reviewer: 0101-add-math-functions",
+      ),
     ).toHaveLength(2)
     expect(await Bun.file(join(h.root, "checks/verify-mathmod.ts")).text()).toContain("add(-2, 3)")
     expect((await sh(h.root, "bun run checks/verify-mathmod.ts")).code).toBe(0)
@@ -1355,7 +1376,8 @@ test(
     expect(editPass).toContain(".makina/factory/0001-add-math-module/wt/")
     expect(
       h.api.created.some(
-        (entry) => entry.title === "Architect: 0101-add-math-functions — takeover",
+        (entry) =>
+          String(entry.title).split(" · ")[0] === "Architect: 0101-add-math-functions — takeover",
       ),
     ).toBe(true)
     expect(h.api.promptsOf("fake-parent")).toEqual([])
@@ -1393,7 +1415,9 @@ test(
     expect(report).toStartWith("completed:")
     expect(report).toContain("integration review closed after 2 round(s)")
     expect(
-      h.api.created.some((entry) => entry.title === "Architect: integration fixes — round 1"),
+      h.api.created.some(
+        (entry) => String(entry.title).split(" · ")[0] === "Architect: integration fixes — round 1",
+      ),
     ).toBe(true)
     const note = await Bun.file(join(h.root, "docs", "inv1-note.md")).text()
     expect(note).toContain("INV-1")
@@ -1521,7 +1545,9 @@ test(
     expect(modelsFor("Architect: integration review")).toEqual([
       { providerID: "test", id: "arch-model" },
     ])
-    const dev = h.api.created.find((entry) => entry.title === "Developer: 0101-add-math-functions")
+    const dev = h.api.created.find(
+      (entry) => String(entry.title).split(" · ")[0] === "Developer: 0101-add-math-functions",
+    )
     expect(dev).toMatchObject({ parentID: "child-1", agent: "build" })
     expect(String((dev?.location as { directory?: string } | undefined)?.directory)).toContain(
       join(".makina", "factory", "0001-add-math-module", "wt", "add-math-functions"),
@@ -1685,10 +1711,12 @@ test("an invalid task delegation fails its task and blocks dependents without sp
     integration: ACCEPT,
   })
   expect(await h.run()).toContain("task(s) add-negate-function were blocked")
-  expect(h.api.created.map((entry) => entry.title)).toEqual([
+  expect(h.api.created.map((entry) => String(entry.title).split(" · ")[0])).toEqual([
     "Task orchestrator: 0101-add-math-functions",
   ])
-  expect(h.api.titles.at(-1)?.title).toBe("Task orchestrator: 0101-add-math-functions — failed")
+  expect(h.api.titles.at(-1)?.title).toBe(
+    "Task orchestrator: 0101-add-math-functions — failed · test/parent-model#high",
+  )
   expect(h.api.interrupted).toEqual(["child-1"])
   expect(
     h.api.activity.some(
@@ -1771,10 +1799,12 @@ test.each(["report", "gate", "session"])(
     h.config.agentRetryBackoffMs = 1
     expect(await h.run()).toStartWith("failed:")
     expect(
-      h.api.created.filter((entry) => entry.title === "Developer: 0101-add-math-functions"),
+      h.api.created.filter(
+        (entry) => String(entry.title).split(" · ")[0] === "Developer: 0101-add-math-functions",
+      ),
     ).toHaveLength(2)
     expect(
-      h.api.created.filter((entry) => String(entry.title).endsWith("— takeover")),
+      h.api.created.filter((entry) => String(entry.title).includes("— takeover · ")),
     ).toHaveLength(1)
     const taskCheckpoint = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks[
       "add-math-functions"
@@ -2213,7 +2243,7 @@ test("parallel conflicts are replayed and staged by the host without losing task
     h.api.created.some(
       (entry) =>
         String(entry.title).startsWith("Developer: 010") &&
-        String(entry.title).endsWith("— conflict resolution"),
+        String(entry.title).includes("— conflict resolution · "),
     ),
   ).toBe(true)
   const plan = await loadPlan(join(h.root, "docs/plans/0001-add-math-module"))
@@ -2265,7 +2295,7 @@ test.each(["report", "markers"])(
       h.api.created.filter(
         (entry) =>
           String(entry.title).startsWith("Architect:") &&
-          String(entry.title).endsWith("— conflict resolution"),
+          String(entry.title).includes("— conflict resolution · "),
       ),
     ).toHaveLength(1)
     expect(await Bun.file(join(h.root, "README.md")).text()).toBe("# mathmod and mathops\n")

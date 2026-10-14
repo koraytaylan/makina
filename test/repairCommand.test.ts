@@ -46,7 +46,7 @@ test.each(["", "/makina-repair", "makina-repair", " /MAKINA-REPAIR \n"])(
     expect(h.create).toHaveBeenCalledTimes(1)
     expect(h.create.mock.calls[0]?.[0]).toMatchObject({
       parentID: "invoking-session",
-      title: "Repair orchestrator: Makina repair",
+      title: "Repair orchestrator: Makina repair · test/main#high",
       agent: "build",
       model: { providerID: "test", id: "main", variant: "high" },
       location: { directory: h.root },
@@ -75,9 +75,9 @@ test("the orchestrator runs developer then independent reviewer children and rel
   expect(result.feedback).toContain("git diff --check")
   const created = h.create.mock.calls.map(([input]) => input)
   expect(created.map((input) => input?.title)).toEqual([
-    "Repair orchestrator: Makina repair",
-    "Developer: Makina repair",
-    "Reviewer: Makina repair",
+    "Repair orchestrator: Makina repair · test/main#high",
+    "Developer: Makina repair · test/main#high",
+    "Reviewer: Makina repair · test/main#high",
   ])
   expect(created.slice(1).every((input) => input?.parentID === "repair-child")).toBe(true)
   expect(created[0]?.permissions).toContainEqual({ action: "shell", resource: "*", effect: "deny" })
@@ -121,6 +121,11 @@ test("each nested role uses its own model override, without needing an inherited
     { providerID: "test", id: "orchestrator" },
     { providerID: "test", id: "developer", variant: "careful" },
     { providerID: "test", id: "reviewer" },
+  ])
+  expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
+    "Repair orchestrator: Makina repair · test/orchestrator",
+    "Developer: Makina repair · test/developer#careful",
+    "Reviewer: Makina repair · test/reviewer",
   ])
 })
 
@@ -186,11 +191,11 @@ test("review findings return to a fresh developer with the accumulated evidence"
   await h.invoke()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
-    "Repair orchestrator: Makina repair",
-    "Developer: Makina repair",
-    "Reviewer: Makina repair",
-    "Developer: Makina repair",
-    "Reviewer: Makina repair",
+    "Repair orchestrator: Makina repair · test/main#high",
+    "Developer: Makina repair · test/main#high",
+    "Reviewer: Makina repair · test/main#high",
+    "Developer: Makina repair · test/main#high",
+    "Reviewer: Makina repair · test/main#high",
   ])
 })
 
@@ -214,8 +219,13 @@ test("repeated review deadlock escalates to architect repair followed by a fresh
   await h.invoke()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   const roles = h.create.mock.calls.map(([input]) => input?.title)
-  expect(roles.slice(-2)).toEqual(["Architect: Makina repair", "Reviewer: Makina repair"])
-  expect(roles.filter((role) => role === "Developer: Makina repair")).toHaveLength(2)
+  expect(roles.slice(-2)).toEqual([
+    "Architect: Makina repair · test/main#high",
+    "Reviewer: Makina repair · test/main#high",
+  ])
+  expect(roles.filter((role) => role === "Developer: Makina repair · test/main#high")).toHaveLength(
+    2,
+  )
 })
 
 test("an orchestrator can request immediate architect takeover for a deadlock, without bypassing review", async () => {
@@ -225,9 +235,9 @@ test("an orchestrator can request immediate architect takeover for a deadlock, w
   await h.invoke()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
-    "Repair orchestrator: Makina repair",
-    "Architect: Makina repair",
-    "Reviewer: Makina repair",
+    "Repair orchestrator: Makina repair · test/main#high",
+    "Architect: Makina repair · test/architect#careful",
+    "Reviewer: Makina repair · test/main#high",
   ])
   expect(h.create.mock.calls[1]?.[0]?.model).toEqual({
     providerID: "test",
@@ -257,8 +267,8 @@ test("exhausted developer failures transfer actual repair ownership to the archi
   await h.invoke()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(h.create.mock.calls.slice(-2).map(([input]) => input?.title)).toEqual([
-    "Architect: Makina repair",
-    "Reviewer: Makina repair",
+    "Architect: Makina repair · test/main#high",
+    "Reviewer: Makina repair · test/main#high",
   ])
 })
 
