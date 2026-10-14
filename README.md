@@ -29,7 +29,7 @@ model, never its work turns).
 | `/makina-architect-model` | **TUI only**: a searchable, provider-grouped model selector, followed by a variant selector when applicable; saves only `models.architect` in `.makina/factory.toml`, without changing the main chat's model or making model calls. Choose **Use main chat model** to remove the override; Escape at either selector cancels without writing. Uses OpenCode's documented `ui.dialog.select()` and model catalog APIs, not its private `/models` picker. |
 | `/makina-developer-model` | **TUI only**: the same model/variant selector, saving only `models.developer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
 | `/makina-reviewer-model` | **TUI only**: the same model/variant selector, saving only `models.reviewer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
-| `/makina-repair [what to check and how]` | Spawns a **developer-role repair subagent**, announces it in the invoking conversation, and updates the user from its verified feedback; optional instructions focus the investigation, otherwise it audits published plan records. The subagent reconciles records using Git history, landed implementation, task proofs, and factory completion rules, then verifies and commits minimal repairs. Missing implementation remains an explicit blocker, never fabricated completion; no factory run is started. |
+| `/makina-repair [what to check and how]` | Spawns a **repair orchestrator** that delegates developer repairs and independent reviewer validation, escalating repeated failures or deadlocks to an architect who performs the repair directly; the main chat announces the workflow and relays its verified outcome. Optional instructions focus the targeted plans, otherwise it audits published plan records. Missing implementation remains an explicit blocker, never fabricated completion; no implementation factory run is started. |
 
 No agent files are installed anywhere: everything ships in the plugin.
 
@@ -91,18 +91,30 @@ and a concurrency prompt, applied through the same fail-closed validation
 the factory uses. Escape anywhere cancels with nothing written.
 
 `/makina-repair` is a server command that immediately spawns a visible
-`Developer: Makina repair` subagent using the developer role's model override
-(`[models].developer`, otherwise the main chat's selected model), with the same
-`build` agent used by factory developers and no silent model substitution.
-The subagent receives the request, original attachments, and repair protocol;
-the main chat announces that it was spawned and that an update will follow its
-feedback, then awaits `makina_repair_feedback` instead of doing the repair itself.
-The command returns after admission, not after the repair completes; the
-feedback tool waits for the exact admitted child turn without resubmitting it,
-and the main chat relays its verified outcome or explicit failure.
-Cancellation, admission failure, and plugin unload stop the worker and dispose
-its scratch directory while preserving its transcript; duplicate requests in
-one conversation cannot spawn competing repair workers.
+`Repair orchestrator: Makina repair` child and announces that the main chat will
+update the user from the independently reviewed outcome; the main chat awaits
+`makina_repair_feedback` instead of doing the repair itself.
+Like implementation task orchestrators, the repair coordinator drives the
+host-owned `makina_task` loop: a developer investigates and repairs, then a
+fresh read-only reviewer independently checks the targeted plans, landing and
+dependency evidence, original refusal, and relevant executable proofs.
+A COMPLETE worker report is not acceptance: the host requires an ACCEPT with
+zero findings, named target plans, successful proof records, and an unchanged
+review snapshot; malformed, contradictory, stale, or mutating reviews fail closed.
+Findings and failed approaches return to a fresh developer; repeated identical
+failures or exhausted `developer_retries` transfer actual repair ownership to
+an architect, and the orchestrator can request takeover immediately when
+deadlocked via `makina_task(action="architect")`.
+Architect work still requires a fresh reviewer and is bounded by
+`integration_review_iterations`; an unclosed repair reports a concrete blocker,
+never a fabricated success or an endless retry loop.
+Each role uses its own `[models]` override (or the main chat's selected model),
+with the same `build` agent used by implementation roles and no substitution.
+Original requests and attachments reach the coordinator and its nested workers.
+The command returns after spawning and handing off coordination, not after repair;
+cancellation, admission failure, and plugin unload stop coordinators and nested
+workers and dispose scratch space while retaining their transcripts.
+Duplicate requests in one conversation cannot spawn competing repair workflows.
 The protocol covers legacy `SCOPE.md` plans, missing markers, stale task progress,
 real landing OIDs (including squash evidence), and dependency-release rules,
 without weakening approved requirements or manually changing factory state.
@@ -140,7 +152,7 @@ git repository.
 /makina-plan-approve 12                              # publishes docs/plans/0012-... and commits
 /makina-implement docs/plans/0012-retry-budget
 /makina-implement 12
-/makina-repair                                        # developer-role audit and repair, feedback in this conversation
+/makina-repair                                        # orchestrated repair + independent review, feedback here
 /makina-repair check why plan 18 is blocked by 17; inspect Git history and run the relevant task proofs
 ```
 

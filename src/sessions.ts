@@ -1,5 +1,6 @@
 /** Session helpers for orchestrator-owned commands and isolated factory roles. */
 
+import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { executionEnvironment } from "./execution.ts"
 import { modelReferencePattern } from "./patterns.ts"
 
@@ -34,7 +35,10 @@ export interface SessionApi {
   remove: (input: { sessionID: string }, options?: { signal?: AbortSignal }) => Promise<void>
   /** Admit a prompt; callers must wait separately for the assistant's completed turn. */
   prompt: (
-    input: { sessionID: string; text: string; id?: string; delivery?: "steer" | "queue" },
+    input: { sessionID: string; text: string; id?: string; delivery?: "steer" | "queue" } & Pick<
+      CommandInvocation["prompt"],
+      "files" | "skills" | "agents"
+    >,
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
   /** Wait for the session's current turn to finish before extracting a reply. */
@@ -64,8 +68,8 @@ export interface SessionApi {
 }
 
 /**
- * The chat-side contract of every makina command: plan authoring uses a
- * visible orchestrator child, while the invoking session coordinates factory
+ * The chat-side contract of every makina command: authoring and repair use
+ * visible orchestrator children, while the invoking session coordinates factory
  * control; implementation work always runs in task-orchestrator children,
  * which delegate to nested role children pinned to a model override or the
  * main chat's selection.
@@ -479,6 +483,8 @@ async function interruptRole(api: SessionApi, sessionId: string, timeoutMs: numb
 
 /** Retry and delivery policy for a prompt; retries count attempts after the initial submission. */
 export interface PromptOptions {
+  /** Forward original request attachments without changing their text offsets. */
+  attachments?: Pick<CommandInvocation["prompt"], "files" | "skills" | "agents">
   /** Transient (model/network) retries; these do not consume gate/review caps. */
   retries: number
   backoffMs: number
@@ -546,28 +552,6 @@ export function promptAndExtract(
       admissionId: `msg_${crypto.randomUUID()}`,
       submitted: false,
       baselineCaptured: false,
-      previousIds: new Set(),
-    },
-  })
-}
-
-/** Await a previously admitted child prompt without submitting duplicate work. */
-export function awaitSessionReply(
-  api: SessionApi,
-  sessionId: string,
-  prompt: { text: string; id: string },
-  options: PromptOptions,
-): Promise<string> {
-  return promptAttempt({
-    api,
-    sessionId,
-    text: prompt.text,
-    options,
-    state: {
-      admissionId: prompt.id,
-      admitted: { id: prompt.id },
-      submitted: true,
-      baselineCaptured: true,
       previousIds: new Set(),
     },
   })
@@ -668,6 +652,7 @@ async function readTurnMessages(
   }
   if (!state.submitted) {
     const input: Parameters<SessionApi["prompt"]>[0] = {
+      ...options.attachments,
       sessionID: sessionId,
       id: state.admissionId,
       text,

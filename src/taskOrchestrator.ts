@@ -30,6 +30,8 @@ export interface TaskOrchestrator {
   spawn: SpawnOptions
   architectModel: string
   turns: PromptOptions
+  /** Repair coordinators reuse the scoped driver with a workflow-specific contract. */
+  protocol?: string
 }
 
 /** Host-verified state returned after one task-orchestrator tool call. */
@@ -44,6 +46,8 @@ export interface TaskProgress {
 export interface TaskDriver {
   initial: TaskProgress
   advance: (instructions: string, signal: AbortSignal) => Promise<TaskProgress>
+  /** Optional repair takeover; ordinary implementation tasks retain their read-only consultation. */
+  escalate?: (instructions: string, signal: AbortSignal) => Promise<TaskProgress>
 }
 
 interface ActiveTask {
@@ -117,6 +121,11 @@ async function performTaskAction(
   signal: AbortSignal,
 ): Promise<TaskProgress> {
   if (request.action === "architect") {
+    if (entry.driver.escalate) {
+      const progress = await entry.driver.escalate(request.instructions, signal)
+      entry.progress = progress
+      return progress
+    }
     if (entry.progress.stage !== "develop" || entry.consulted) {
       throw new Error("refused: one architect consultation is allowed before each developer pass")
     }
@@ -162,7 +171,9 @@ export async function driveTaskOrchestrator(
 
 async function driveBoundTask(entry: ActiveTask) {
   const { task } = entry
-  const prompt = `You are the task orchestrator for ${task.slug}, reporting to the main chat; own this task from start to finish in this conversation.
+  const prompt =
+    task.protocol ??
+    `You are the task orchestrator for ${task.slug}, reporting to the main chat; own this task from start to finish in this conversation.
 Call makina_task with action="advance" to run the next host-authorized stage, then read its evidence and call it again until done=true; remain in this model/tool loop and do not end your turn before a terminal result.
 The tool spawns and awaits YOUR developer/reviewer children, runs gates, and lands accepted work; the main chat only schedules tasks and waits for your final report.
 Before a developer pass, optionally call makina_task with action="architect" and a focused question for one read-only architecture consultation.
@@ -187,7 +198,7 @@ ${task.brief}`
         task.api,
         task.id,
         `Your task is still at ${entry.progress.stage}, not finished; continue calling makina_task(action="advance") until done=true, then report its verified outcome.`,
-        task.turns,
+        { ...task.turns, attachments: undefined },
       )
     }
   } catch (error) {

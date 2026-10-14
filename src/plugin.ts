@@ -70,12 +70,12 @@ function addRepairFeedbackTool(editor: ToolEditor, repairs: RepairAgents): void 
   editor.add({
     name: "repair_feedback",
     description:
-      "Await this conversation's already-spawned developer-role repair subagent and return its verified feedback; cancels the child on interruption and retains its transcript; never starts implementation or another repair.",
+      "Drive this conversation's repair orchestrator and its nested developer/reviewer/architect loop, returning success only after independent targeted-plan validation; cancels all roles on interruption and retains transcripts, without starting implementation.",
     input: { type: "object", properties: {}, additionalProperties: false },
     options: { namespace: "makina", permission: "makina_repair_feedback" },
     execute: async (_input, execution) => {
       try {
-        await execution.progress({ status: "awaiting developer repair feedback" })
+        await execution.progress({ status: "awaiting independently reviewed repair feedback" })
         return toolResult({
           ok: true,
           feedback: await repairs.feedback(execution.sessionID, execution.signal),
@@ -294,7 +294,7 @@ function addTaskTool(editor: ToolEditor): void {
   editor.add({
     name: "task",
     description:
-      "Task-orchestrator control: advance this caller's bound task through its next authorized developer, architect takeover, gate, reviewer, or landing stage, spawning and awaiting nested role children; failed attempts return diagnostics that must guide retries, and exhausted developer retries transfer implementation to the architect with the complete failure history; optionally ask an architect before a developer pass; done=true requires a verified terminal outcome; other sessions cannot use it.",
+      "Task/repair-orchestrator control: advance this caller's bound workflow through its next host-authorized developer, architect, gate, reviewer, or landing stage, spawning and awaiting nested role children; failures guide retries and exhausted developer retries transfer actual work to the architect with full history; action=architect requests a task consultation or deadlocked repair takeover; done=true requires a verified terminal outcome; other sessions cannot use it.",
     input: {
       type: "object",
       properties: {
@@ -369,7 +369,7 @@ function addRepairCommand(
   editor.add({
     name: "makina-repair",
     description:
-      "Spawn a developer-role subagent to investigate, repair, and verify Makina plan records, then update this conversation based on its feedback; optional instructions focus the repair without starting implementation.",
+      "Spawn a repair orchestrator that delegates developer repairs, independent reviewer validation, and architect takeover for failures or deadlocks, then reports the verified outcome here without starting implementation.",
     execute: (input) => repairCommand(api, log, repairs, input),
   })
 }

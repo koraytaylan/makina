@@ -2,28 +2,34 @@ import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { repairCommandPrefixPattern } from "./patterns.ts"
 import { repairPacket } from "./prompts.ts"
+import { RepairDriver, type RepairRole, repairPermissions } from "./repairDriver.ts"
 import {
   admitSessionPrompt,
-  awaitSessionReply,
   finishRoleSession,
-  parseModelRef,
   type SessionApi,
+  type SpawnOptions,
   selectedSessionModel,
   spawnSession,
 } from "./sessions.ts"
+import { driveTaskOrchestrator, type TaskOrchestrator } from "./taskOrchestrator.ts"
+import type { FactoryConfig } from "./types.ts"
 
 interface RepairRun {
   child?: string
-  text: string
-  admissionId: string
   busy: boolean
-  admitted: boolean
   cancellation: AbortController
-  retries: number
-  backoffMs: number
+  root: string
+  prompt: CommandInvocation["prompt"]
+  brief: string
+  config?: FactoryConfig
+  models?: Record<RepairRole, string>
+  spawn?: SpawnOptions
+  driver?: RepairDriver
 }
 
-/** Visible developer-role repair sessions, bound to their invoking conversation until feedback is consumed. */
+const ROLES: RepairRole[] = ["orchestrator", "developer", "reviewer", "architect"]
+
+/** Visible repair orchestrators, with host-owned nested roles and independent acceptance. */
 export class RepairAgents {
   private readonly runs = new Map<string, RepairRun>()
   private readonly api: SessionApi
@@ -35,36 +41,26 @@ export class RepairAgents {
     this.modelExists = modelExists
   }
 
-  /** Spawn and admit work, then hand the parent coordination only; never wait inside the command. */
+  /** Spawn the coordinator and return promptly; the parent feedback tool owns its execution lifetime. */
   async start(root: string, input: CommandInvocation): Promise<void> {
     this.shutdown.signal.throwIfAborted()
     if (this.runs.has(input.sessionID))
       throw new Error("refused: a repair subagent is already pending in this conversation")
     const run: RepairRun = {
-      text: "",
-      admissionId: `msg_${crypto.randomUUID()}`,
+      root,
+      prompt: input.prompt,
+      brief: "",
       busy: false,
-      admitted: false,
       cancellation: new AbortController(),
-      retries: 0,
-      backoffMs: 0,
     }
     this.runs.set(input.sessionID, run)
     try {
-      await this.spawn(root, input, run)
+      await this.spawn(input.sessionID, run)
       run.cancellation.signal.throwIfAborted()
-      await admitSessionPrompt(this.api, {
-        ...input.prompt,
-        sessionID: run.child ?? "",
-        id: run.admissionId,
-        text: run.text,
-        delivery: "steer",
-      })
-      run.admitted = true
       await admitSessionPrompt(this.api, {
         sessionID: input.sessionID,
         delivery: input.delivery ?? "steer",
-        text: `A developer-role Makina repair subagent has been spawned (${run.child}). Tell the user that it is investigating and repairing the requested records and that you will update them based on its feedback, then call makina_repair_feedback exactly once to await its result. Do not investigate, repair, spawn alternative workers, or start implementation yourself; the subagent owns the repair and verification. Relay its actual findings, verified changes, checks, and any remaining blockers after the tool completes; a failed or blocked result is not success.`,
+        text: `A Makina repair orchestrator has been spawned (${run.child}); it will delegate repairs to a developer, obtain independent reviewer validation of the targeted plans, and escalate failures or deadlocks to an architect. Tell the user that you will update them based on this workflow's verified feedback, then call makina_repair_feedback exactly once. Do not investigate, repair, spawn alternative workers, or start implementation yourself. Relay the host-verified outcome and remaining blockers after the tool completes; an orchestrator or worker's unsupported success claim is not acceptance.`,
       })
     } catch (error) {
       await this.cancel(input.sessionID)
@@ -72,77 +68,90 @@ export class RepairAgents {
     }
   }
 
-  private async spawn(root: string, input: CommandInvocation, run: RepairRun): Promise<void> {
-    const config = parseFactoryConfig(await readFactoryConfigText(root))
-    const model = config.models.developer || (await selectedSessionModel(this.api, input.sessionID))
-    parseModelRef(model)
-    if (!(await this.modelExists(model, root)))
-      throw new Error(
-        `refused: developer model ${model} is unavailable; fix the developer override or main-chat selection`,
-      )
-    run.retries = config.agentRetries
-    run.backoffMs = config.agentRetryBackoffMs
-    const instructions = (input.prompt.text ?? "")
+  private async spawn(parentId: string, run: RepairRun): Promise<void> {
+    const config = parseFactoryConfig(await readFactoryConfigText(run.root))
+    const inherited = ROLES.some((role) => !config.models[role])
+      ? await selectedSessionModel(this.api, parentId)
+      : ""
+    const models = Object.fromEntries(
+      ROLES.map((role) => [role, config.models[role] || inherited]),
+    ) as Record<RepairRole, string>
+    await Promise.all(
+      ROLES.map(async (role) => {
+        if (!(await this.modelExists(models[role], run.root)))
+          throw new Error(
+            `refused: ${role} model ${models[role]} is unavailable; fix its override or main-chat selection`,
+          )
+      }),
+    )
+    run.config = config
+    run.models = models
+    const instructions = (run.prompt.text ?? "")
       .trim()
       .replace(repairCommandPrefixPattern, "")
       .trim()
-    run.text = `${input.prompt.text ?? ""}\n\n${repairPacket({ root, instructions })}`
-    run.cancellation.signal.throwIfAborted()
-    run.child = await spawnSession(this.api, {
-      parentID: input.sessionID,
-      title: "Developer: Makina repair",
-      directory: root,
+    run.brief = `${run.prompt.text ?? ""}\n\n${repairPacket({ root: run.root, instructions })}`
+    run.spawn = {
+      parentID: parentId,
+      title: "Repair orchestrator: Makina repair",
+      directory: run.root,
       agent: "build",
-      model,
-      startedMessage: `A developer-role repair subagent has been spawned on ${model}; this conversation will update you based on its feedback.`,
-      permissions: [
-        { action: "edit", resource: "*", effect: "deny" },
-        { action: "edit", resource: `${root}/docs/plans/**`, effect: "allow" },
-        { action: "makina_repair", resource: "*", effect: "allow" },
-        ...["makina_implement", "makina_task", "makina_repair_feedback", "subagent"].map(
-          (action) => ({ action, resource: "*", effect: "deny" }),
-        ),
-        ...[
-          "push",
-          "stash",
-          "reset",
-          "clean",
-          "checkout",
-          "switch",
-          "merge",
-          "branch",
-          "worktree",
-          "rebase",
-          "cherry-pick",
-          "revert",
-        ].map((command) => ({ action: "shell", resource: `git ${command}*`, effect: "deny" })),
-      ],
-    })
+      model: models.orchestrator,
+      permissions: repairPermissions(run.root, "orchestrator"),
+      startedMessage:
+        "A repair orchestrator has been spawned; its developer will repair the targeted plans, an independent reviewer will validate them, and an architect will take over failures or deadlocks; this conversation will update you based on verified feedback.",
+    }
+    run.cancellation.signal.throwIfAborted()
+    run.child = await spawnSession(this.api, run.spawn)
     if (run.cancellation.signal.aborted) {
-      await finishRoleSession(this.api, input.sessionID, run.child)
+      await finishRoleSession(this.api, parentId, run.child)
       run.child = undefined
       run.cancellation.signal.throwIfAborted()
     }
   }
 
-  /** Return only the invoking parent's child result, retaining its transcript and disposing its scratch space. */
+  /** Drive the scoped orchestration loop; only host-verified reviewer acceptance can return success. */
   async feedback(parentId: string, signal: AbortSignal): Promise<string> {
     const run = this.runs.get(parentId)
-    if (!(run?.child && run.admitted))
+    if (!(run?.child && run.config && run.models && run.spawn))
       throw new Error("refused: this conversation has no admitted repair subagent")
     if (run.busy) throw new Error("refused: repair feedback is already being awaited")
     run.busy = true
+    const turns = {
+      retries: run.config.agentRetries,
+      backoffMs: run.config.agentRetryBackoffMs,
+      signal: AbortSignal.any([signal, run.cancellation.signal]),
+      attachments: {
+        files: run.prompt.files,
+        skills: run.prompt.skills,
+        agents: run.prompt.agents,
+      },
+    }
+    const task: TaskOrchestrator = {
+      api: this.api,
+      id: run.child,
+      parentId,
+      slug: "Makina repair",
+      brief: run.brief,
+      worktree: run.root,
+      spawn: run.spawn,
+      architectModel: run.models.architect,
+      turns,
+      protocol: repairOrchestration(run.prompt.text ?? "", run.brief),
+    }
+    run.driver = new RepairDriver({
+      api: this.api,
+      root: run.root,
+      parentId: run.child,
+      brief: run.brief,
+      config: run.config,
+      models: run.models,
+      turns,
+    })
     try {
-      return await awaitSessionReply(
-        this.api,
-        run.child,
-        { text: run.text, id: run.admissionId },
-        {
-          retries: run.retries,
-          backoffMs: run.backoffMs,
-          signal: AbortSignal.any([signal, run.cancellation.signal]),
-        },
-      )
+      const result = await driveTaskOrchestrator(task, run.driver)
+      if (!result.outcome.ok) throw new Error(result.outcome.detail)
+      return `${result.outcome.detail}\n${result.summary}`
     } finally {
       await this.cancel(parentId)
     }
@@ -152,11 +161,12 @@ export class RepairAgents {
     const run = this.runs.get(parentId)
     if (!run) return
     run.cancellation.abort()
+    await run.driver?.dispose()
     if (run.child) await finishRoleSession(this.api, parentId, run.child)
     this.runs.delete(parentId)
   }
 
-  /** Stop pending repairs on plugin unload, including workers awaiting parent feedback. */
+  /** Stop coordinators and every nested role on plugin unload, retaining all transcripts. */
   async dispose(): Promise<void> {
     this.shutdown.abort()
     const results = await Promise.allSettled([...this.runs.keys()].map((id) => this.cancel(id)))
@@ -167,4 +177,20 @@ export class RepairAgents {
         "repair subagent cleanup failed",
       )
   }
+}
+
+function repairOrchestration(original: string, brief: string): string {
+  return `${original}\n\nYou are the Makina repair orchestrator, reporting to the main chat; own the targeted repair from diagnosis to independently verified closure.
+Call makina_task(action="advance", instructions="focused direction") to spawn and await YOUR developer, then call it again for an independent reviewer; stay in this model/tool loop until done=true.
+Read every worker report, failed proof, and reviewer finding and use them to guide the next pass; never blindly retry. The host escalates repeated failures or exhausted developer retries to stage="architect"; advance then delegates the actual repair to the architect, not another developer.
+If the repair is deadlocked or out of control, call makina_task(action="architect", instructions="root cause, failed approaches, and what must change") to request architect takeover directly; takeover still requires a fresh independent reviewer afterward.
+The host owns role spawning, retry budgets, scope boundaries, and acceptance; never edit, run shell commands, call lifecycle recovery directly, spawn native subagents, or claim success yourself.
+Only a terminal host result with outcome.ok=true means the targeted plans were repaired; if blocked, relay the concrete evidence and never fabricate completion or weaken requirements.
+After done=true, report the verified outcome, changes/commits, actual proofs, review result, and any blockers, then stop without starting implementation.
+
+# Initial stage
+develop
+
+# Worker repair protocol (reference only; delegate this checklist, do not execute it yourself)
+${brief}`
 }

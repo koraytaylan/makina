@@ -4,7 +4,7 @@ import type { Finding, Plan, Task } from "./types.ts"
 
 /** Model-led repository repair instructions; admission itself performs no scan or writes. */
 export function repairPacket(input: { root: string; instructions: string }): string {
-  return `You are the developer-role Makina repair subagent, using the configured developer model (or the invoking conversation's selected model when unset) and normal tools; investigate, repair, and verify yourself, without spawning further agents.
+  return `You are a Makina repair specialist running under a host-assigned developer, architect, or read-only reviewer role; use your pinned role model and normal tools, and follow your role contract below without spawning further agents.
 The repository you repair is ${JSON.stringify(input.root)}; run every repository command from that checkout, not the plugin's directory.
 
 # Objective
