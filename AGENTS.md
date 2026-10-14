@@ -1,0 +1,131 @@
+# Agent guide
+
+## Start here
+
+- Follow inherited workspace instructions first; this file does not replace them.
+- Read `CONTRIBUTING.md` for contribution rules and `README.md` for command behavior,
+  installation, and the plan authoring contract; use the implementation and tests to
+  resolve stale or contradictory documentation.
+- Inspect `git status --short` before editing; preserve unrelated changes and stage
+  only your work, never the whole checkout indiscriminately.
+- Use this map to read the relevant modules and matching tests instead of scanning
+  dependencies, runtime state, or the whole repository.
+
+## Project and entrypoints
+
+This is a Bun-hosted, strict TypeScript ESM plugin for OpenCode V2, not the
+OpenCode server itself; there is no separate build script.
+
+- `src/index.ts` exports the server plugin; `src/plugin.ts` registers commands,
+  tools, hooks, and implementation/repair coordination.
+- `src/tui.ts` exports the separate CLI/TUI plugin; OpenTUI and Solid render its
+  pages and footer, not React or browser DOM components.
+- `package.json` exports the TypeScript entrypoints directly; `tsconfig.json`,
+  `bunfig.toml`, and `biome.json` define the supported toolchain.
+
+## Where to change behavior
+
+| Concern | Start with |
+| --- | --- |
+| Plan drafting, staging, explicit approval | `src/author.ts`, `src/drafts.ts` |
+| Plan parsing, authoring validation, DAG and path resolution | `src/plan.ts`, `src/resolvePlanDir.ts`, `src/patterns.ts`, `src/types.ts` |
+| Factory scheduling, retries, conflict handling, integration and landing | `src/factory.ts`, `src/taskOrchestrator.ts` |
+| Native session adapter, role lifecycle, model selection and delivery | `src/pluginSessions.ts`, `src/sessions.ts` |
+| Role packets and instruction discovery | `src/prompts.ts` |
+| Worker reports and independent review verdicts | `src/developerReport.ts`, `src/verdict.ts` |
+| Gate execution, role authority and proof caching | `src/gates.ts`, `src/verification.ts`, `src/runShell.ts`, `src/execution.ts` |
+| Git operations, locks, checkpoints and cooperative stop | `src/git.ts`, `src/checkpoint.ts` |
+| Approved plan integrity and completion roll-up | `src/planRecord.ts`, `src/status.ts` |
+| In-run record repair and stopped-run baseline recovery | `src/repair.ts`, `src/recover.ts` |
+| Model-led repair workflow | `src/repairAgent.ts`, `src/repairDriver.ts` |
+| Factory settings and narrowly scoped config edits | `src/config.ts`, `src/configEdit.ts`, `src/configModelEdit.ts` |
+| Dashboard, draft review, role pickers and progress display | `src/dashboard.ts`, `src/tuiDashboard.tsx`, `src/tuiPlan.tsx`, `src/tuiModel.ts`, `src/tuiProgress.ts`, `src/factoryProgress.ts`, `src/factoryProgressView.tsx` |
+
+Most modules have corresponding `test/<module>.test.ts` files; look at the
+directory before assuming an exact match.
+
+## Safety invariants
+
+These are implementation contracts to preserve, not substitutes for actual
+host permission enforcement:
+
+- The host owns Git branches/worktrees, commits, task transitions, landing OIDs,
+  checkpoint state, and completion records; do not move authority into prompts or
+  let model reports directly mark work accepted or complete.
+- Drafting stays outside the repository; only explicit approval validates,
+  publishes under `docs/plans/`, and commits a draft; reject unsafe paths and
+  invalid input before repository mutation or model spend.
+- Approved plan requirements are immutable during execution; record repair must
+  preserve approved scope and verified progress without touching implementation
+  files or other plans.
+- Reviews are fresh, independent, and read-only; acceptance requires a valid
+  verdict with zero findings and actual host evidence, not a worker's `COMPLETE`.
+- Developer/reviewer factory roles request only configured lightweight task
+  checks through `makina_verify`, not raw shell; host-authorized architects may
+  diagnose with shell/full checks but cannot bypass Git, plan-record, read-only,
+  or acceptance boundaries.
+- Role models are explicitly pinned to the corresponding override or invoking
+  chat's selected model, including variant; never silently use a catalog default.
+- Bind role sessions to the correct checkout before prompting; preserve bounded
+  host requests, idempotent admission, cancellation, cleanup, and transcripts;
+  do not re-submit admitted work merely because waiting or extraction failed.
+- Shared retry budgets survive intermediate successes and checkpoint resumes;
+  exhausted development transfers actual ownership to the architect rather than
+  starting an unbounded retry loop.
+- Completion must agree in the plan's own `STATUS.md` and the published roll-up;
+  disagreement or unverified landing evidence fails closed.
+- Cache only successful, unchanged proofs with a declared complete input closure;
+  never reuse failures, cancellations, or results from another checkout.
+
+## Verification without wasted work
+
+For documentation-only changes, check the diff and verify referenced paths and
+commands; do not run the full behavioral suite unless the change warrants it.
+For code changes, complete a related edit group, run focused proofs as useful,
+then run the required checks once for that group:
+
+```sh
+bun run check
+bun run test
+bunx --no-install tsc --noEmit
+```
+
+- Install dependencies with `bun install` only when needed; do not change package
+  versions or dependency ranges without explicit user authorization.
+- A focused proof is `bun test test/plan.test.ts` (substitute the relevant file);
+  it does not replace the full suite's coverage check.
+- `bun run test` invokes `scripts/test.ts`, which enforces at least 80% aggregate
+  function **and** line coverage; plain `bun test` does not enforce that wrapper.
+- Before memory-intensive tests, check RAM/swap per workspace instructions and
+  run expensive jobs sequentially; use bounded commands and task-private
+  `TMPDIR` scratch under `~/.cache`, then clean up your scratch.
+- Tests must be deterministic and offline: fake `SessionApi`/model responses,
+  while executing real Git, worktree, gate, and filesystem behavior in isolated
+  fixtures with cleanup; never call live models or require a running server.
+- `test/factory.e2e.test.ts` and `test/author.e2e.test.ts` cover host lifecycles;
+  plugin tests cover command/hook wiring; `test/refusal.test.ts` and
+  `test/validate.test.ts` cover refusal/validation contracts.
+- TUI render tests use OpenTUI's headless renderer; keep the
+  `@opentui/solid/preload` setup in `bunfig.toml` so tests use Solid's reactive
+  runtime rather than its server stub.
+
+## Editing and delivery
+
+- Match surrounding style: explicit `.ts` imports, two-space indentation,
+  semicolons only as needed, small functions, and named numeric constants.
+- Biome's full preset is strict; do not add inline suppressions or broaden
+  exceptions to pass a check; follow `CONTRIBUTING.md` for meaningful JSDoc.
+- Prefer targeted formatting; `bun run format` formats the whole checkout, so
+  inspect the diff and avoid rewriting unrelated user work.
+- Use documented OpenCode V2 APIs and installed package types; consult the
+  official V2 docs when changing integrations, never guess private APIs or
+  patch OpenCode itself to make this plugin work.
+- `.makina/`, `node_modules/`, `coverage/`, and `bun.lock` are currently ignored;
+  do not force-add local runtime state, caches, dependencies, or secrets.
+- Do not create repository-local `.claude/` or `CLAUDE.md`; user-level tooling
+  configuration remains outside this checkout.
+- For direct maintenance, commit each meaningful unit on the active branch with
+  a Conventional Commit subject and only its files; factory role workers instead
+  leave committing to the host under their enforced role contract.
+- Report the actual checks run and concrete blockers; never claim completion
+  from inspection alone or silently defer a failing proof.
