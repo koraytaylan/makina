@@ -12,6 +12,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { runFactory } from "./factory.ts"
 import { isGitRepo, repositoryRoot } from "./git.ts"
 import { initializeMakina } from "./init.ts"
+import { moveInitializedSession } from "./initSession.ts"
 import { ignoreMessage } from "./noop.ts"
 import {
   approveCommandPrefixPattern,
@@ -29,7 +30,6 @@ import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.t
 type CommandMode = "steer" | "queue"
 type Log = (message: string) => void
 const initCommandPrefixPattern = /^\/?makina-init(?:\s+|$)/u
-const INIT_MOVE_TIMEOUT_MS = 30_000
 
 /** Install the server-side tools and commands exposed by the Makina plugin. */
 export async function setupMakina(context: PluginContext): Promise<() => Promise<void>> {
@@ -365,7 +365,7 @@ async function registerCommands(
   repairs: RepairAgents,
 ): Promise<void> {
   await context.command.transform((editor) => {
-    addInitCommand(editor, api, log)
+    addInitCommand(editor, context, api, log)
     addImplementCommand(editor, api, log)
     addPlanCommand(editor, context, api, log)
     addApprovalCommand(editor, context, api, log)
@@ -373,7 +373,12 @@ async function registerCommands(
   })
 }
 
-function addInitCommand(editor: CommandEditor, api: SessionApi, log: Log): void {
+function addInitCommand(
+  editor: CommandEditor,
+  context: PluginContext,
+  api: SessionApi,
+  log: Log,
+): void {
   editor.add({
     name: "makina-init",
     description:
@@ -386,7 +391,10 @@ function addInitCommand(editor: CommandEditor, api: SessionApi, log: Log): void 
           throw new Error("refused: host cannot move this session to the initialized directory")
         const directory = await sessionLocation(api, input.sessionID)
         const initialized = await initializeMakina(directory, folder)
-        await moveInitializedSession(api, input.sessionID, initialized.directory)
+        await moveInitializedSession(api, context.event, {
+          sessionId: input.sessionID,
+          directory: initialized.directory,
+        })
         await notify.report(
           `${initialized.report} Current session moved to ${initialized.directory}.`,
           input.delivery ?? "steer",
@@ -399,24 +407,6 @@ function addInitCommand(editor: CommandEditor, api: SessionApi, log: Log): void 
       }
     },
   })
-}
-
-async function moveInitializedSession(
-  api: SessionApi,
-  sessionId: string,
-  directory: string,
-): Promise<void> {
-  try {
-    const signal = AbortSignal.timeout(INIT_MOVE_TIMEOUT_MS)
-    await api.move?.({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
-    const actual = await sessionLocation(api, sessionId, signal)
-    if (actual !== directory) throw new Error(`session is still in ${actual}`)
-  } catch (error) {
-    throw new Error(
-      `repository initialized in ${directory}, but session move failed: ${errorMessage(error)}`,
-      { cause: error },
-    )
-  }
 }
 
 function addRepairCommand(

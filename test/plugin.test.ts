@@ -7,6 +7,7 @@ import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
+import { moveEvents } from "./moveEvents.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 
 let root = ""
@@ -116,16 +117,33 @@ async function initCommandFixture(mode = "success") {
   const commands = new Map<string, CommandDefinition>()
   const prompts: Record<string, unknown>[] = []
   const moves: Record<string, unknown>[] = []
+  const events = moveEvents()
+  let pending = ""
   const context = {
+    event: events.event,
     session: {
-      get: () => Promise.resolve({ location: { directory } }),
+      get: () => {
+        const previous = directory
+        if (pending)
+          queueMicrotask(() => {
+            directory = pending
+            pending = ""
+            events.emit({
+              type: "session.moved",
+              data: { sessionID: "test", location: { directory } },
+            })
+          })
+        return Promise.resolve({ location: { directory: previous } })
+      },
       move:
         mode === "missing"
           ? undefined
           : (input: { sessionID: string; directory: string; delivery: string }) => {
               moves.push(input)
               if (mode === "failure") return Promise.reject(new Error("move unavailable"))
-              if (mode !== "stale") directory = input.directory
+              if (mode === "stale") events.close()
+              else if (mode === "delayed") pending = input.directory
+              else directory = input.directory
               return Promise.resolve()
             },
       prompt: (input: Record<string, unknown>) => {
@@ -143,7 +161,7 @@ async function initCommandFixture(mode = "success") {
     },
   } as unknown as PluginContext
   const dispose = await setupMakina(withPluginHooks(context).context)
-  return { command: commands.get("makina-init")!, prompts, moves, dispose }
+  return { command: commands.get("makina-init")!, prompts, moves, dispose, events }
 }
 
 test("init command uses the raw non-Git session directory, moves it, and reports errors", async () => {
@@ -196,6 +214,23 @@ test("init moves the same session to absolute and session-relative paths", async
     } as never)
     expect(moves[1]?.directory).toBe(join(root, "absolute", "sibling project"))
     expect(String(prompts[1]?.text)).toContain("Current session moved")
+  } finally {
+    await dispose()
+  }
+})
+
+test("init awaits deferred host movement without falsely reporting the stale metadata", async () => {
+  const { command, prompts, moves, dispose, events } = await initCommandFixture("delayed")
+  try {
+    await command.execute({
+      sessionID: "test",
+      prompt: { text: "project" },
+      delivery: "steer",
+    } as never)
+    expect(moves).toHaveLength(1)
+    expect(String(prompts[0]?.text)).toContain(`Current session moved to ${join(root, "project")}`)
+    expect(String(prompts[0]?.text)).not.toContain("failed")
+    expect(events.active()).toBe(0)
   } finally {
     await dispose()
   }

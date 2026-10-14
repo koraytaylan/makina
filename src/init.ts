@@ -1,9 +1,19 @@
 import { lstat, mkdir, realpath, writeFile } from "node:fs/promises"
+import { homedir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { currentBranch, git, gitOk, isGitRepo, repositoryRoot } from "./git.ts"
 import { PLAN_GUIDE } from "./planGuide.ts"
 
 const UNSAFE_PATH = /[\p{Cc}\\]/u
+const HOME_PREFIX = "~/"
+
+/** Expand the current user's home prefix without invoking a shell or expanding other shell syntax. */
+export function expandInitializationPath(path: string): string {
+  if (path === "~") return homedir()
+  if (path.startsWith(HOME_PREFIX)) return join(homedir(), path.slice(HOME_PREFIX.length))
+  if (path.startsWith("~")) throw new Error("refused: use ~ or ~/path, not ~user paths")
+  return path
+}
 
 /** Initialize the current checkout or an explicit path, returning its canonical directory for session movement. */
 export async function initializeMakina(
@@ -61,7 +71,7 @@ async function initializationDirectory(directory: string, folder: string): Promi
     )
   }
   const base = await realpath(directory)
-  const root = await canonicalTarget(resolve(base, folder))
+  const root = await canonicalTarget(resolve(base, expandInitializationPath(folder)))
   if (root.split(sep).includes(".git")) throw new Error("refused: cannot initialize inside .git")
   await mkdir(root, { recursive: true })
   return !folder && (await isGitRepo(root)) ? repositoryRoot(root) : root

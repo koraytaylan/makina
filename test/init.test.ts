@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test"
 import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { homedir, tmpdir } from "node:os"
+import { join, relative } from "node:path"
 import { currentBranch, git, gitOk, revParse } from "../src/git.ts"
-import { initializeMakina } from "../src/init.ts"
+import { expandInitializationPath, initializeMakina } from "../src/init.ts"
 
 const roots: string[] = []
 afterEach(async () => {
@@ -87,9 +87,9 @@ test("existing history, active branch, index, and custom scaffold survive repeat
 test("relative, absolute, and existing non-Git paths initialize the exact target", async () => {
   const root = await fixture()
   await mkdir(join(root, "session"))
-  const relative = await initializeMakina(join(root, "session"), "../nested/project")
-  expect(relative.directory).toBe(join(root, "nested/project"))
-  expect(await currentBranch(relative.directory)).toBe("develop")
+  const relativeResult = await initializeMakina(join(root, "session"), "../nested/project")
+  expect(relativeResult.directory).toBe(join(root, "nested/project"))
+  expect(await currentBranch(relativeResult.directory)).toBe("develop")
   const absolute = await initializeMakina(join(root, "session"), join(root, "absolute/project"))
   expect(absolute.directory).toBe(join(root, "absolute/project"))
   expect(await currentBranch(absolute.directory)).toBe("develop")
@@ -104,6 +104,20 @@ test("explicit dot paths work and file targets are refused", async () => {
   await writeFile(join(root, "file"), "keep")
   await expect(initializeMakina(root, "file")).rejects.toThrow()
   expect(await readFile(join(root, "file"), "utf8")).toBe("keep")
+})
+
+test("home-prefixed paths initialize under home rather than a literal tilde in the session folder", async () => {
+  const root = await fixture()
+  const session = join(root, "session")
+  await mkdir(session)
+  const path = `~/${relative(homedir(), root)}/home project`
+  const result = await initializeMakina(session, path)
+  expect(result.directory).toBe(join(root, "home project"))
+  expect(await currentBranch(result.directory)).toBe("develop")
+  await expect(lstat(join(session, "~"))).rejects.toThrow()
+  expect(expandInitializationPath("~")).toBe(homedir())
+  expect(expandInitializationPath("./~/literal")).toBe("./~/literal")
+  await expect(initializeMakina(session, "~someone/project")).rejects.toThrow("not ~user paths")
 })
 
 test("canonicalizes directory aliases and refuses Git metadata aliases before creating paths", async () => {
