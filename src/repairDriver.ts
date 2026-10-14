@@ -16,8 +16,9 @@ import {
 import type { TaskDriver, TaskProgress } from "./taskOrchestrator.ts"
 import type { FactoryConfig } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
+import { architectVerificationRules } from "./verification.ts"
 
-export type RepairRole = "orchestrator" | "developer" | "reviewer" | "architect"
+export type RepairRole = "orchestrator" | "reviewer" | "architect"
 
 /** One repair scope and its pinned roles; workers never own acceptance or factory lifecycle state. */
 export interface RepairDriverOptions {
@@ -30,10 +31,10 @@ export interface RepairDriverOptions {
   turns: PromptOptions
 }
 
-/** Host-enforced repair/review loop, with bounded architect takeover and independent acceptance. */
+/** Host-enforced architect repair/review loop, with bounded passes and independent acceptance. */
 export class RepairDriver implements TaskDriver {
   readonly initial: TaskProgress = {
-    stage: "develop",
+    stage: "architect",
     done: false,
     evidence:
       "Repair the targeted plans, then obtain independent review of the original refusal and required proofs.",
@@ -41,11 +42,8 @@ export class RepairDriver implements TaskDriver {
   private readonly options: RepairDriverOptions
   private readonly api: SessionApi
   private readonly children = new Set<string>()
-  private stage: TaskProgress["stage"] = "develop"
-  private takeover?: true
-  private failures = 0
+  private stage: TaskProgress["stage"] = "architect"
   private architectPasses = 0
-  private previousFailure = ""
   private readonly history: string[] = []
   private report?: string
   private revision = ""
@@ -72,13 +70,10 @@ export class RepairDriver implements TaskDriver {
     }
   }
 
-  /** Deadlock reports transfer repair ownership to the architect, never bypassing independent review. */
+  /** Redirect a deadlocked repair to a fresh architect pass, never bypassing independent review. */
   escalate(instructions: string, signal: AbortSignal): Promise<TaskProgress> {
     signal.throwIfAborted()
     if (this.terminal) return Promise.resolve(this.terminal)
-    if (this.stage === "architect")
-      throw new Error("refused: architect takeover is already active; advance the repair instead")
-    this.takeover = true
     this.stage = "architect"
     this.history.push(
       `Orchestrator escalation: ${instructions || "Repair is deadlocked; diagnose and take over directly."}`,
@@ -87,13 +82,10 @@ export class RepairDriver implements TaskDriver {
   }
 
   private async repair(instructions: string, signal: AbortSignal): Promise<TaskProgress> {
-    const role = this.takeover ? "architect" : "developer"
-    if (role === "architect") {
-      if (this.architectPasses >= this.options.config.integrationReviewIterations)
-        return this.fail("Architect repair/review budget exhausted")
-      this.architectPasses += 1
-    }
-    this.report = await this.worker(role, instructions, signal)
+    if (this.architectPasses >= this.options.config.integrationReviewIterations)
+      return this.fail("Architect repair/review budget exhausted")
+    this.architectPasses += 1
+    this.report = await this.worker("architect", instructions, signal)
     const report = parseDeveloperReport(this.report)
     if (report?.status !== "COMPLETE")
       return this.reject(`Repair attempt did not complete:\n${this.report}`)
@@ -125,16 +117,12 @@ export class RepairDriver implements TaskDriver {
   }
 
   private reject(evidence: string): TaskProgress {
-    this.failures += 1
     this.history.push(`${this.stage} failure:\n${evidence}`)
-    const repeated = evidence === this.previousFailure
-    this.previousFailure = evidence
-    if (repeated || this.failures > this.options.config.developerRetries) this.takeover = true
-    this.stage = this.takeover ? "architect" : "develop"
-    if (this.takeover && this.architectPasses >= this.options.config.integrationReviewIterations)
+    this.stage = "architect"
+    if (this.architectPasses >= this.options.config.integrationReviewIterations)
       return this.fail("Architect could not close the repair and independent review")
     return this.progress(
-      `${this.history.join("\n\n")}\n${this.takeover ? "Architect takeover: diagnose and repair directly; do not return the work to a developer." : "Use the accumulated failure evidence to correct the repair; do not blindly repeat the prior approach."}`,
+      `${this.history.join("\n\n")}\nUse the accumulated failure evidence to guide the next architect repair; do not blindly repeat the prior approach or delegate to a developer.`,
     )
   }
 
@@ -161,11 +149,13 @@ export class RepairDriver implements TaskDriver {
     const { root, parentId, models, brief, turns } = this.options
     const id = await spawnSession(this.api, {
       parentID: parentId,
-      title: `${role === "reviewer" ? "Reviewer" : role === "architect" ? "Architect" : "Developer"}: Makina repair`,
+      title: `Architect${role === "reviewer" ? " review" : ""}: Makina repair`,
       directory: root,
       agent: "build",
-      model: models[role],
-      permissions: repairPermissions(root, role),
+      model: models.architect,
+      permissions: architectVerificationRules(repairPermissions(root, role)),
+      verification: this.options.config.gates,
+      unrestrictedVerification: true,
     })
     this.children.add(id)
     try {
@@ -193,7 +183,7 @@ export class RepairDriver implements TaskDriver {
   }
 }
 
-/** Role boundaries match implementation: coordinators delegate, reviewers inspect, repairers edit only plan records. */
+/** Coordinators delegate; repair architects edit plan records and independent review architects inspect. */
 export function repairPermissions(
   root: string,
   role: RepairRole,
@@ -242,12 +232,12 @@ export function repairPermissions(
 
 function roleContract(role: Exclude<RepairRole, "orchestrator">): string {
   if (role === "reviewer")
-    return `# Independent read-only repair reviewer
+    return `# Independent read-only repair review architect
 The repair protocol above is your verification checklist, NOT permission to edit or invoke recovery; inspect the actual repository independently, rerun the targeted plans' relevant validation and original refusal checks without starting implementation, and verify landing evidence, completion/dependency consistency, preserved scope, and worker claims against real command exit codes and output.
 Reject incomplete repairs, fabricated completion, weakened requirements, or unexplained edits; a developer saying COMPLETE or passing syntax checks is not evidence the targeted plans are repaired.
 Return only JSON: {"verdict":"ACCEPT"|"REJECT","findings":[{"title":"specific failure","file":"path","fix":"required correction","note":"observed command and output"}],"targets":["targeted plan slug"],"checks":[{"command":"independent proof command actually run","exitCode":0,"output":"actual output (empty if silent)"}]}; ACCEPT requires zero findings, nonempty targets and checks, and successful relevant proofs of the targeted repair and original refusal; never edit, commit, recover lifecycle state, or spawn agents.`
-  return `# ${role === "architect" ? "Architect repair takeover" : "Developer repair worker"}
-${role === "architect" ? "The repair is failing or deadlocked; inspect all prior evidence, diagnose the root cause, and perform the repair yourself, not merely advise or return it to another developer." : "Perform the targeted repair yourself using the protocol above."}
+  return `# Architect repair worker
+Inspect all prior evidence, diagnose the root cause, and perform the repair yourself, not merely advise or return it to another developer.
 Return only JSON with status (COMPLETE or FAILED), summary (targeted plans, actual changes, commits, original refusal check and proof results), attempted (nonempty list of approaches/commands), reason (empty only for COMPLETE), and failed (nonempty failed proofs/blockers for FAILED, otherwise []); COMPLETE is only a worker claim and must still pass independent review.`
 }
 

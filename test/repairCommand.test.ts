@@ -5,6 +5,11 @@ import { gitOk } from "../src/git.ts"
 import { repairPacket } from "../src/prompts.ts"
 import { REPORT_FRAME } from "../src/sessions.ts"
 import { planStatusError } from "../src/status.ts"
+import {
+  roleVerification,
+  verificationBound,
+  verificationShellRestricted,
+} from "../src/verification.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
 import { ACCEPT_REPAIR, repairHarness } from "./repairHarness.ts"
 
@@ -55,8 +60,8 @@ test.each(["", "/makina-repair", "makina-repair", " /MAKINA-REPAIR \n"])(
     expect(h.contextMessages).not.toHaveBeenCalled()
     const coordination = h.prompt.mock.calls[0]?.[0].text
     expect(coordination).toContain("orchestrator has been spawned")
-    expect(coordination).toContain("developer")
-    expect(coordination).toContain("independent reviewer")
+    expect(coordination).not.toContain("developer")
+    expect(coordination).toContain("another architect")
     expect(coordination).toContain("architect")
     expect(coordination).toContain("makina_repair_feedback exactly once")
     expect(h.synthetic.mock.calls[0]?.[0].description).toContain(
@@ -66,7 +71,7 @@ test.each(["", "/makina-repair", "makina-repair", " /MAKINA-REPAIR \n"])(
   },
 )
 
-test("the orchestrator runs developer then independent reviewer children and relays the verified evidence", async () => {
+test("the orchestrator runs repair then independent review architects and relays verified evidence", async () => {
   const h = await fixture()
   await h.invoke("repair plan 4")
   const result = JSON.parse((await h.feedback()).content)
@@ -76,8 +81,8 @@ test("the orchestrator runs developer then independent reviewer children and rel
   const created = h.create.mock.calls.map(([input]) => input)
   expect(created.map((input) => input?.title)).toEqual([
     "Repair orchestrator: Makina repair · test/main#high",
-    "Developer: Makina repair · test/main#high",
-    "Reviewer: Makina repair · test/main#high",
+    "Architect: Makina repair · test/main#high",
+    "Architect review: Makina repair · test/main#high",
   ])
   expect(created.slice(1).every((input) => input?.parentID === "repair-child")).toBe(true)
   expect(created[0]?.permissions).toContainEqual({ action: "shell", resource: "*", effect: "deny" })
@@ -119,14 +124,43 @@ test("each nested role uses its own model override, without needing an inherited
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(h.create.mock.calls.map(([input]) => input?.model)).toEqual([
     { providerID: "test", id: "orchestrator" },
-    { providerID: "test", id: "developer", variant: "careful" },
-    { providerID: "test", id: "reviewer" },
+    { providerID: "test", id: "architect" },
+    { providerID: "test", id: "architect" },
   ])
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
     "Repair orchestrator: Makina repair · test/orchestrator",
-    "Developer: Makina repair · test/developer#careful",
-    "Reviewer: Makina repair · test/reviewer",
+    "Architect: Makina repair · test/architect",
+    "Architect review: Makina repair · test/architect",
   ])
+})
+
+test("repair and review architects can execute shell and integration gates while retaining scoped denials", async () => {
+  const h = await fixture()
+  await h.configure('[[gates]]\nname = "check"\ncommand = "git diff --check"\n')
+  const ids: string[] = []
+  h.setProbe(async (id) => {
+    ids.push(id)
+    expect(verificationShellRestricted(id)).toBe(false)
+    expect(roleVerification(id, "check").gates[0]?.command).toBe("git diff --check")
+    expect((await h.shell(id, "git diff --check", h.root)).content).toBe("")
+  })
+  await h.invoke()
+  expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+  expect(ids).toHaveLength(2)
+  expect(ids.every((id) => !verificationBound(id))).toBe(true)
+  for (const [input] of h.create.mock.calls.slice(1)) {
+    expect(input?.permissions).toContainEqual({ action: "shell", resource: "*", effect: "allow" })
+    expect(input?.permissions).toContainEqual({
+      action: "shell",
+      resource: "git reset*",
+      effect: "deny",
+    })
+  }
+  expect(h.create.mock.calls[2]?.[0]?.permissions).toContainEqual({
+    action: "shell",
+    resource: "git commit*",
+    effect: "deny",
+  })
 })
 
 test.each(["check plan 18 against 17", "/makina-repair check plan 18 against 17"])(
@@ -146,6 +180,8 @@ test.each(["check plan 18 against 17", "/makina-repair check plan 18 against 17"
     }
     await h.invoke(original, "queue", attachments)
     expect(h.prompt.mock.calls[0]?.[0].delivery).toBe("queue")
+    expect(h.prompt.mock.calls[0]?.[0].text).toStartWith(`${original}\n\n`)
+    expect(h.prompt.mock.calls[0]?.[0]).toMatchObject(attachments)
     expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
     const delegated = h.prompt.mock.calls.filter(
       ([input]) => input.sessionID !== "invoking-session",
@@ -180,7 +216,7 @@ test("the reviewer validates real repaired records, not just the developer's com
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
 })
 
-test("review findings return to a fresh developer with the accumulated evidence", async () => {
+test("review findings return to a fresh architect with the accumulated evidence", async () => {
   const h = await fixture()
   let reviews = 0
   h.setWorker((role, text) => {
@@ -192,25 +228,25 @@ test("review findings return to a fresh developer with the accumulated evidence"
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
     "Repair orchestrator: Makina repair · test/main#high",
-    "Developer: Makina repair · test/main#high",
-    "Reviewer: Makina repair · test/main#high",
-    "Developer: Makina repair · test/main#high",
-    "Reviewer: Makina repair · test/main#high",
+    "Architect: Makina repair · test/main#high",
+    "Architect review: Makina repair · test/main#high",
+    "Architect: Makina repair · test/main#high",
+    "Architect review: Makina repair · test/main#high",
   ])
 })
 
-test("repeated review deadlock escalates to architect repair followed by a fresh independent reviewer", async () => {
+test("a rejected architect review guides a fresh repair architect and independent review", async () => {
   const h = await fixture()
   let architect = false
   h.setWorker((role, text) => {
     if (role === "architect") {
+      if (architect) expect(text).toContain("Original refusal remains")
       architect = true
-      expect(text).toContain("Original refusal remains")
       expect(text).toContain("perform the repair yourself")
     }
     return Promise.resolve(
       role === "reviewer"
-        ? architect
+        ? text.includes("Original refusal remains")
           ? ACCEPT_REPAIR
           : REJECT
         : completeReport("Repaired baseline"),
@@ -221,10 +257,10 @@ test("repeated review deadlock escalates to architect repair followed by a fresh
   const roles = h.create.mock.calls.map(([input]) => input?.title)
   expect(roles.slice(-2)).toEqual([
     "Architect: Makina repair · test/main#high",
-    "Reviewer: Makina repair · test/main#high",
+    "Architect review: Makina repair · test/main#high",
   ])
   expect(roles.filter((role) => role === "Developer: Makina repair · test/main#high")).toHaveLength(
-    2,
+    0,
   )
 })
 
@@ -237,7 +273,7 @@ test("an orchestrator can request immediate architect takeover for a deadlock, w
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
     "Repair orchestrator: Makina repair · test/main#high",
     "Architect: Makina repair · test/architect#careful",
-    "Reviewer: Makina repair · test/main#high",
+    "Architect review: Makina repair · test/architect#careful",
   ])
   expect(h.create.mock.calls[1]?.[0]?.model).toEqual({
     providerID: "test",
@@ -246,12 +282,12 @@ test("an orchestrator can request immediate architect takeover for a deadlock, w
   })
 })
 
-test("exhausted developer failures transfer actual repair ownership to the architect", async () => {
+test("failed architect repair exhausts its bounded budget without spawning developers", async () => {
   const h = await fixture()
   await h.configure(FAST_RETRIES)
   let failures = 0
-  h.setWorker((role, text) => {
-    if (role === "developer")
+  h.setWorker((role) => {
+    if (role === "architect")
       return Promise.resolve(
         failedReport(
           `baseline conflict, attempt ${++failures}`,
@@ -259,16 +295,17 @@ test("exhausted developer failures transfer actual repair ownership to the archi
           ["original refusal remains"],
         ),
       )
-    if (role === "architect") expect(text).toContain("baseline conflict")
     return Promise.resolve(
       role === "reviewer" ? ACCEPT_REPAIR : completeReport("Architect fixed the conflict"),
     )
   })
   await h.invoke()
-  expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("baseline conflict")
   expect(h.create.mock.calls.slice(-2).map(([input]) => input?.title)).toEqual([
+    "Repair orchestrator: Makina repair · test/main#high",
     "Architect: Makina repair · test/main#high",
-    "Reviewer: Makina repair · test/main#high",
   ])
 })
 

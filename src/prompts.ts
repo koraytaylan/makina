@@ -7,7 +7,7 @@ const PLAN_PATH_GUIDANCE =
 
 /** Model-led repository repair instructions; admission itself performs no scan or writes. */
 export function repairPacket(input: { root: string; instructions: string }): string {
-  return `You are a Makina repair specialist running under a host-assigned developer, architect, or read-only reviewer role; use your pinned role model and normal tools, and follow your role contract below without spawning further agents.
+  return `You are a Makina repair specialist running under a host-assigned repair architect or independent read-only review architect role; use your pinned architect model and normal tools, and follow your role contract below without spawning further agents.
 The repository you repair is ${JSON.stringify(input.root)}; run every repository command from that checkout, not the plugin's directory.
 
 # Objective

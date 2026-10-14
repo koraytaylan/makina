@@ -53,11 +53,7 @@ async function simulateRepairTurn(
     state.earlySummary = undefined
     state.earlyOnce = false
   }
-  const role = title.startsWith("Reviewer")
-    ? "reviewer"
-    : title.startsWith("Architect")
-      ? "architect"
-      : "developer"
+  const role = title.startsWith("Architect review") ? "reviewer" : "architect"
   if (!title.startsWith("Repair orchestrator")) await state.probe?.(input.sessionID)
   const text = title.startsWith("Repair orchestrator")
     ? (earlySummary ??
@@ -238,6 +234,7 @@ export async function repairHarness(options: { git?: boolean; nested?: boolean }
     root,
     models,
     shellEnvironments: hooks.environments,
+    shell: hooks.shell,
     dispose,
     close: async () => {
       await dispose()

@@ -76,7 +76,7 @@ function addRepairFeedbackTool(editor: ToolEditor, repairs: RepairAgents): void 
   editor.add({
     name: "repair_feedback",
     description:
-      "Drive this conversation's repair orchestrator and its nested developer/reviewer/architect loop, returning success only after independent targeted-plan validation; cancels all roles on interruption and retains transcripts, without starting implementation.",
+      "Drive this conversation's repair orchestrator and its nested repair architect and independent review architect loop, returning success only after independent targeted-plan validation; cancels all roles on interruption and retains transcripts, without starting implementation.",
     input: { type: "object", properties: {}, additionalProperties: false },
     options: { namespace: "makina", permission: "makina_repair_feedback" },
     execute: async (_input, execution) => {
@@ -378,7 +378,7 @@ function addRepairCommand(
   editor.add({
     name: "makina-repair",
     description:
-      "Spawn a repair orchestrator that delegates developer repairs, independent reviewer validation, and architect takeover for failures or deadlocks, then reports the verified outcome here without starting implementation.",
+      "Spawn a repair orchestrator that delegates repairs to an architect and independent read-only validation to another architect, then reports the verified outcome here without starting implementation.",
     execute: (input) => repairCommand(api, log, repairs, input),
   })
 }

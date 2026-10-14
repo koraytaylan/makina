@@ -29,7 +29,7 @@ model, never its work turns).
 | `/makina-architect-model` | **TUI only**: a searchable, provider-grouped model selector, followed by a variant selector when applicable; saves only `models.architect` in `.makina/factory.toml`, without changing the main chat's model or making model calls. Choose **Use main chat model** to remove the override; Escape at either selector cancels without writing. Uses OpenCode's documented `ui.dialog.select()` and model catalog APIs, not its private `/models` picker. |
 | `/makina-developer-model` | **TUI only**: the same model/variant selector, saving only `models.developer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
 | `/makina-reviewer-model` | **TUI only**: the same model/variant selector, saving only `models.reviewer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
-| `/makina-repair [what to check and how]` | Spawns a **repair orchestrator** that delegates developer repairs and independent reviewer validation, escalating repeated failures or deadlocks to an architect who performs the repair directly; the main chat announces the workflow and relays its verified outcome. Optional instructions focus the targeted plans, otherwise it audits published plan records. Missing implementation remains an explicit blocker, never fabricated completion; no implementation factory run is started. |
+| `/makina-repair [what to check and how]` | Preserves the request in the main conversation and spawns a **repair orchestrator** that delegates repairs to an architect and independent read-only validation to another architect; the main chat announces the workflow and relays its verified outcome. Optional instructions focus the targeted plans, otherwise it audits published plan records. Missing implementation remains an explicit blocker, never fabricated completion; no implementation factory run is started. |
 
 No agent files are installed anywhere: everything ships in the plugin.
 
@@ -99,22 +99,25 @@ the factory uses. Escape anywhere cancels with nothing written.
 update the user from the independently reviewed outcome; the main chat awaits
 `makina_repair_feedback` instead of doing the repair itself.
 Like implementation task orchestrators, the repair coordinator drives the
-host-owned `makina_task` loop: a developer investigates and repairs, then a
-fresh read-only reviewer independently checks the targeted plans, landing and
+host-owned `makina_task` loop: an architect investigates and repairs, then a
+fresh read-only architect independently checks the targeted plans, landing and
 dependency evidence, original refusal, and relevant executable proofs.
 A COMPLETE worker report is not acceptance: the host requires an ACCEPT with
 zero findings, named target plans, successful proof records, and an unchanged
 review snapshot; malformed, contradictory, stale, or mutating reviews fail closed.
-Findings and failed approaches return to a fresh developer; repeated identical
-failures or exhausted `developer_retries` transfer actual repair ownership to
-an architect, and the orchestrator can request takeover immediately when
-deadlocked via `makina_task(action="architect")`.
-Architect work still requires a fresh reviewer and is bounded by
+Findings and failed approaches return to a fresh repair architect; the
+orchestrator can redirect a deadlocked repair via `makina_task(action="architect")`.
+Every repair still requires a fresh independent review architect and is bounded by
 `integration_review_iterations`; an unclosed repair reports a concrete blocker,
 never a fabricated success or an endless retry loop.
-Each role uses its own `[models]` override (or the main chat's selected model),
-with the same `build` agent used by implementation roles and no substitution.
-Original requests and attachments reach the coordinator and its nested workers.
+The coordinator uses `models.orchestrator`; both repair and review use
+`models.architect` (or the main chat's selected model), with the same `build`
+agent used by implementation roles and no substitution; developer/reviewer
+overrides are not used for repair.
+Architects can run shell diagnostics and all configured gates while retaining
+plan-only edits, read-only review, and specific Git denials.
+Original requests and attachments remain visible in the main conversation and
+reach the coordinator and its nested workers.
 The command returns after spawning and handing off coordination, not after repair;
 cancellation, admission failure, and plugin unload stop coordinators and nested
 workers and dispose scratch space while retaining their transcripts.

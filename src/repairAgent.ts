@@ -27,7 +27,7 @@ interface RepairRun {
   driver?: RepairDriver
 }
 
-const ROLES: RepairRole[] = ["orchestrator", "developer", "reviewer", "architect"]
+const ROLES = ["orchestrator", "architect"] as const
 
 /** Visible repair orchestrators, with host-owned nested roles and independent acceptance. */
 export class RepairAgents {
@@ -58,9 +58,10 @@ export class RepairAgents {
       await this.spawn(input.sessionID, run)
       run.cancellation.signal.throwIfAborted()
       await admitSessionPrompt(this.api, {
+        ...input.prompt,
         sessionID: input.sessionID,
         delivery: input.delivery ?? "steer",
-        text: `A Makina repair orchestrator has been spawned (${run.child}); it will delegate repairs to a developer, obtain independent reviewer validation of the targeted plans, and escalate failures or deadlocks to an architect. Tell the user that you will update them based on this workflow's verified feedback, then call makina_repair_feedback exactly once. Do not investigate, repair, spawn alternative workers, or start implementation yourself. Relay the host-verified outcome and remaining blockers after the tool completes; an orchestrator or worker's unsupported success claim is not acceptance.`,
+        text: `${input.prompt.text ?? ""}\n\nA Makina repair orchestrator has been spawned (${run.child}); it will delegate repairs to an architect and obtain independent read-only validation from another architect. Tell the user that you will update them based on this workflow's verified feedback, then call makina_repair_feedback exactly once. Do not investigate, repair, spawn alternative workers, or start implementation yourself. Relay the host-verified outcome and remaining blockers after the tool completes; an orchestrator or worker's unsupported success claim is not acceptance.`,
       })
     } catch (error) {
       await this.cancel(input.sessionID)
@@ -73,9 +74,13 @@ export class RepairAgents {
     const inherited = ROLES.some((role) => !config.models[role])
       ? await selectedSessionModel(this.api, parentId)
       : ""
-    const models = Object.fromEntries(
+    const selected = Object.fromEntries(
       ROLES.map((role) => [role, config.models[role] || inherited]),
-    ) as Record<RepairRole, string>
+    ) as Record<(typeof ROLES)[number], string>
+    const models: Record<RepairRole, string> = {
+      ...selected,
+      reviewer: selected.architect,
+    }
     await Promise.all(
       ROLES.map(async (role) => {
         if (!(await this.modelExists(models[role], run.root)))
@@ -99,7 +104,7 @@ export class RepairAgents {
       model: models.orchestrator,
       permissions: repairPermissions(run.root, "orchestrator"),
       startedMessage:
-        "A repair orchestrator has been spawned; its developer will repair the targeted plans, an independent reviewer will validate them, and an architect will take over failures or deadlocks; this conversation will update you based on verified feedback.",
+        "A repair orchestrator has been spawned; an architect will repair the targeted plans and another architect will independently review them; this conversation will update you based on verified feedback.",
     }
     run.cancellation.signal.throwIfAborted()
     run.child = await spawnSession(this.api, run.spawn)
@@ -181,15 +186,15 @@ export class RepairAgents {
 
 function repairOrchestration(original: string, brief: string): string {
   return `${original}\n\nYou are the Makina repair orchestrator, reporting to the main chat; own the targeted repair from diagnosis to independently verified closure.
-Call makina_task(action="advance", instructions="focused direction") to spawn and await YOUR developer, then call it again for an independent reviewer; stay in this model/tool loop until done=true.
-Read every worker report, failed proof, and reviewer finding and use them to guide the next pass; never blindly retry. The host escalates repeated failures or exhausted developer retries to stage="architect"; advance then delegates the actual repair to the architect, not another developer.
-If the repair is deadlocked or out of control, call makina_task(action="architect", instructions="root cause, failed approaches, and what must change") to request architect takeover directly; takeover still requires a fresh independent reviewer afterward.
+Call makina_task(action="advance", instructions="focused direction") to spawn and await YOUR repair architect, then call it again for a fresh independent read-only review architect; stay in this model/tool loop until done=true.
+Read every worker report, failed proof, and reviewer finding and use them to guide the next architect pass; never blindly retry or delegate to developers. Architect repair/review passes are bounded by integration_review_iterations.
+If the repair is deadlocked or out of control, call makina_task(action="architect", instructions="root cause, failed approaches, and what must change") to redirect the next architect repair pass; it still requires a fresh independent review architect afterward.
 The host owns role spawning, retry budgets, scope boundaries, and acceptance; never edit, run shell commands, call lifecycle recovery directly, spawn native subagents, or claim success yourself.
 Only a terminal host result with outcome.ok=true means the targeted plans were repaired; if blocked, relay the concrete evidence and never fabricate completion or weaken requirements.
 After done=true, report the verified outcome, changes/commits, actual proofs, review result, and any blockers, then stop without starting implementation.
 
 # Initial stage
-develop
+architect
 
 # Worker repair protocol (reference only; delegate this checklist, do not execute it yourself)
 ${brief}`
