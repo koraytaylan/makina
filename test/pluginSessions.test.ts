@@ -44,7 +44,7 @@ async function fixture() {
     hooks,
     isolated,
     tools,
-    spawn: async (directory = root, verification?: Gate[]) => {
+    spawn: async (directory = root, verification?: Gate[], unrestrictedVerification = false) => {
       await mkdir(directory, { recursive: true })
       const id = await spawnSession(isolated.api, {
         parentID: "parent",
@@ -54,6 +54,7 @@ async function fixture() {
         model: "test/main",
         permissions: [],
         verification,
+        unrestrictedVerification,
       })
       children.push(id)
       return id
@@ -105,6 +106,26 @@ test("bound factory roles cannot launch shells or request heavyweight or injecte
   await expect(verify({ name: "focused; bun run test" })).rejects.toThrow("not an approved")
   await expect(verify({ name: false })).rejects.toThrow("name must be a string")
   await expect(verify({}, "unrelated-session")).rejects.toThrow("only to active")
+})
+
+test("architect exemption permits real shell diagnostics and heavyweight gates without exempting workers", async () => {
+  const h = await fixture()
+  const gates: Gate[] = [{ name: "heavy", command: "printf heavy-proof", scope: "integration" }]
+  const architect = await h.spawn(h.root, gates, true)
+  const worker = await h.spawn(h.root, gates)
+  const result = await h.hooks.shell(architect, ENV_PROBE)
+  expect(result.content.split("|")[1]).toBe(join(buildDirectory(h.root), "target"))
+  const execution = { sessionID: architect, signal: new AbortController().signal } as ToolContext
+  expect((await h.tools.get("verify")!.execute({}, execution)).content).toContain("heavy")
+  expect((await h.tools.get("verify")!.execute({ name: "heavy" }, execution)).content).toContain(
+    "heavy-proof",
+  )
+  await expect(h.hooks.shell(worker, "true")).rejects.toThrow("cannot run raw shell")
+  await expect(
+    h.tools
+      .get("verify")!
+      .execute({ name: "heavy" }, { ...execution, sessionID: worker } as ToolContext),
+  ).rejects.toThrow("not an approved")
 })
 
 test("concurrent roles at the same checkout keep distinct scratch spaces without changing unrelated shell environments", async () => {

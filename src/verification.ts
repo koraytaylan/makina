@@ -9,6 +9,7 @@ import type { Gate } from "./types.ts"
 interface VerificationPolicy {
   directory: string
   gates: Gate[]
+  allowShell: boolean
 }
 
 interface VerificationRegistry {
@@ -27,12 +28,18 @@ function registry(): VerificationRegistry {
   return value
 }
 
-/** Bind a role to immutable host-selected commands, never model-supplied shell text. */
-export function bindVerification(sessionId: string, directory: string, gates: Gate[]): void {
+/** Bind role checks to host-selected commands, with an explicit host-authorized architect exemption. */
+export function bindVerification(
+  sessionId: string,
+  directory: string,
+  gates: Gate[],
+  allowShell = false,
+): void {
   registry().sessions.set(sessionId, {
     directory,
+    allowShell,
     gates: gates
-      .filter((gate) => gate.scope === "task")
+      .filter((gate) => allowShell || gate.scope === "task")
       .map((gate) => ({
         ...gate,
         ...(gate.inputs ? { inputs: [...gate.inputs] } : {}),
@@ -45,19 +52,36 @@ export function clearVerification(sessionId: string): void {
   registry().sessions.delete(sessionId)
 }
 
-/** Raw shell is unavailable to bound factory roles, including composed commands and interpreters. */
+/** Whether a session has host-bound verification authority. */
 export function verificationBound(sessionId: string): boolean {
   return registry().sessions.has(sessionId)
 }
 
-/** Resolve only a named lightweight gate from this role's host-owned allowlist. */
+/** Architects are exempt from the worker shell restriction, not from their role's other permissions. */
+export function verificationShellRestricted(sessionId: string): boolean {
+  const policy = registry().sessions.get(sessionId)
+  return policy !== undefined && !policy.allowShell
+}
+
+/** Permit architect diagnostics while retaining specific Git denials and read-only/plan-record rules. */
+export function architectVerificationRules(
+  rules: Array<{ action: string; resource: string; effect: string }>,
+): Array<{ action: string; resource: string; effect: string }> {
+  return [
+    ...rules.filter((rule) => rule.action !== "shell"),
+    { action: "shell", resource: "*", effect: "allow" },
+    ...rules.filter((rule) => rule.action === "shell" && rule.resource !== "*"),
+  ]
+}
+
+/** Workers resolve task gates only; architects may resolve any configured gate. */
 export function roleVerification(sessionId: string, name?: string): VerificationPolicy {
   const policy = registry().sessions.get(sessionId)
   if (!policy) throw new Error("verification is available only to active factory roles")
   if (name === undefined) return policy
   const gate = policy.gates.find((candidate) => candidate.name === name)
-  if (!gate) throw new Error(`gate '${name}' is not an approved lightweight task check`)
-  return { directory: policy.directory, gates: [gate] }
+  if (!gate) throw new Error(`gate '${name}' is not an approved check for this role`)
+  return { ...policy, gates: [gate] }
 }
 
 /** Reuse successful proofs only for a declared complete input closure, never failed or interrupted runs. */

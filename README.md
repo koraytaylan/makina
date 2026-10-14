@@ -281,18 +281,26 @@ Subagents are never spawned model-less.
 
 ### Verification ownership
 
-Factory developers, reviewers, and architects cannot execute raw shell commands;
+Factory developers and task reviewers cannot execute raw shell commands;
 they implement using file tools and request a configured lightweight check by
 name through `makina_verify` (without a name, it lists available checks).
 Commands, checkout, and deadlines come from the host, not the model; heavy
-integration gates cannot be requested by workers, even through composed shell
+integration gates cannot be requested by these workers, even through composed shell
 commands or interpreters.
+
+Architects are exempt from this restriction: task consultations, escalated
+takeovers, integration reviews, and integration fixes may use shell diagnostics
+and heavy/full suites when the failure requires them, and `makina_verify` exposes
+all configured gates to them.
+The exemption preserves Git and plan-record write denials, read-only review and
+consultation contracts, bounded execution, memory checks, and independent host
+acceptance; it never grants authority to accept or land their own work.
 
 Existing gates without `scope` now run only at integration, after all tasks land
 on the plan branch; move only genuinely lightweight checks to `scope = "task"`.
 Task Done whens that require execution must be covered by approved task checks,
 otherwise the worker reports a blocker rather than weakening the proof.
-Workers finish related edits before checking, and reviewers consume the actual
+Workers finish related edits before checking, and task reviewers consume the actual
 host evidence instead of running another copy of a full suite.
 
 ```toml
@@ -349,7 +357,7 @@ and may not even be callable).
   between the two records is refused, not resolved.
 - **Isolation**: each task gets a worktree under `.makina/factory/`
   (gitignored, ensured at preflight); every packet forbids git write commands
-  — the host owns the branches and does the committing; reviews run as fresh
+  — the host owns the branches and does the committing; task reviews run as fresh
   read-only role subagents that judge but never build.
 - **Plan-record integrity**: during a run no role subagent may edit the plan
   record — `PLAN.md`, `ARCHITECTURE.md`, `STATUS.md`, or a task packet (the

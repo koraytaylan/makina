@@ -6,10 +6,12 @@ import process from "node:process"
 import { runGates } from "../src/gates.ts"
 import type { Gate } from "../src/types.ts"
 import {
+  architectVerificationRules,
   bindVerification,
   clearVerification,
   roleVerification,
   verificationBound,
+  verificationShellRestricted,
   verifiedGate,
 } from "../src/verification.ts"
 
@@ -18,6 +20,32 @@ const EXECUTABLE_MODE = 0o755
 const SHORT_PROOF_TIMEOUT_MS = 30
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+})
+
+test("architect verification authority allows all gates while preserving specific lifecycle denials", () => {
+  const gates: Gate[] = [{ name: "heavy", command: "true", scope: "integration" }]
+  bindVerification("exempt-architect", "/repo", gates, true)
+  try {
+    expect(verificationBound("exempt-architect")).toBe(true)
+    expect(verificationShellRestricted("exempt-architect")).toBe(false)
+    expect(roleVerification("exempt-architect", "heavy").gates).toEqual(gates)
+    expect(
+      architectVerificationRules([
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "shell", resource: "*", effect: "deny" },
+        { action: "shell", resource: "git commit*", effect: "deny" },
+        { action: "edit", resource: "*", effect: "deny" },
+        { action: "shell", resource: "*", effect: "deny" },
+      ]),
+    ).toEqual([
+      { action: "*", resource: "*", effect: "deny" },
+      { action: "edit", resource: "*", effect: "deny" },
+      { action: "shell", resource: "*", effect: "allow" },
+      { action: "shell", resource: "git commit*", effect: "deny" },
+    ])
+  } finally {
+    clearVerification("exempt-architect")
+  }
 })
 
 async function fixture() {

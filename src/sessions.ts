@@ -348,8 +348,10 @@ export interface SpawnOptions {
   model: string
   /** Optional user-facing startup notice; the host still supplies child and model metadata. */
   startedMessage?: string
-  /** Factory roles may request only these host-approved task gates, never raw shell. */
+  /** Configured gates; workers receive task gates only, while exempt architects receive all gates. */
   verification?: Gate[]
+  /** Host-authorized architect exemption: raw shell and all configured gates remain available. */
+  unrestrictedVerification?: boolean
 }
 
 /** Spawn a role subagent session on the configured model. */
@@ -381,7 +383,13 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
   try {
     await moveSessionToDirectory(api, session.id, options.directory)
     await isolateRoleEnvironment(api, session.id, options.directory)
-    if (options.verification) bindVerification(session.id, options.directory, options.verification)
+    if (options.verification)
+      bindVerification(
+        session.id,
+        options.directory,
+        options.verification,
+        options.unrestrictedVerification,
+      )
     await roleMilestone(
       api,
       options.parentID,

@@ -11,6 +11,8 @@ import {
   taskRoleApi,
   taskSessionTitle,
 } from "./sessions.ts"
+import type { Gate } from "./types.ts"
+import { architectVerificationRules } from "./verification.ts"
 
 /** Bound supplemental coordinator instructions and role summaries independently of task duration. */
 export const TASK_INSTRUCTIONS_LIMIT = 4000
@@ -29,6 +31,8 @@ export interface TaskOrchestrator {
   worktree: string
   spawn: SpawnOptions
   architectModel: string
+  /** Configured gates available without worker scope restrictions during architect diagnostics. */
+  architectGates?: Gate[]
   turns: PromptOptions
   /** Repair coordinators reuse the scoped driver with a workflow-specific contract. */
   protocol?: string
@@ -241,10 +245,10 @@ async function consultArchitect(
     directory: task.worktree,
     title: `Architect: ${task.file ?? task.slug}`,
     model: task.architectModel,
+    verification: task.architectGates ?? [],
+    unrestrictedVerification: true,
     permissions: [
-      ...task.spawn.permissions.filter(
-        (rule) => !(rule.action === "shell" && rule.resource === "*"),
-      ),
+      ...architectVerificationRules(task.spawn.permissions),
       { action: "makina_task", resource: "*", effect: "deny" },
     ],
   })
@@ -252,7 +256,7 @@ async function consultArchitect(
     const reply = await promptAndExtract(
       api,
       id,
-      `You are a read-only task architect advising the task orchestrator; do not implement, edit, approve, or spawn agents.\n\n${task.brief}\n\nQuestion:\n${question}`,
+      `You are a read-only task architect advising the task orchestrator; do not implement, edit, approve, or spawn agents; you are exempt from worker verification restrictions and may run bounded shell diagnostics or heavy checks when needed, preserving host-owned Git and plan-record boundaries.\n\n${task.brief}\n\nQuestion:\n${question}`,
       { ...task.turns, signal },
     )
     const advice = reply.slice(0, MAX_INSTRUCTIONS_CHARACTERS)

@@ -141,11 +141,17 @@ describe("review verdict contract", () => {
       expect(packet).toContain("including hours for approved soak tests")
       expect(packet).toContain("preserve these variables in every command and subprocess")
       expect(packet).toContain("never use sleep-based polling")
-      expect(packet).toContain("Raw shell execution is denied")
-      expect(packet).toContain("reviewers consume host evidence")
       expect(packet).toContain("rather than accepting a zero-test success")
     },
   )
+
+  test("ordinary reviewers remain restricted while integration architects can broaden diagnostics", () => {
+    expect(packets.task).toContain("Raw shell execution is denied")
+    expect(packets.task).toContain("reviewers consume host evidence")
+    expect(packets.integration).toContain("Architect exemption")
+    expect(packets.integration).not.toContain("Raw shell execution is denied")
+    expect(packets.integration).toContain("implementation during read-only review/consultation")
+  })
 })
 
 test("developers report actionable failures and architects take over without redelegation", () => {
@@ -161,6 +167,9 @@ test("developers report actionable failures and architects take over without red
   expect(architect).toContain(task.body)
   expect(architect).toContain("/repo/task")
   expect(architect).toContain("Do NOT run any git command that writes")
+  expect(architect).toContain("Architect exemption")
+  expect(architect).toContain("heavy/full suites")
+  expect(architect).not.toContain("Raw shell execution is denied")
   const diagnosis = developerFailurePacket("proof -> exit 1, missing input")
   expect(diagnosis).toContain("proof -> exit 1, missing input")
   expect(diagnosis).toContain("without editing, running commands, or spawning agents")

@@ -123,7 +123,7 @@ export interface PacketInput {
 }
 
 /** The task body and rules shared by both developer packet variants. */
-function developBody(input: PacketInput): string {
+function developBody(input: PacketInput, architect = false): string {
   return `${instructionBlock(input.instructions, input.root)}
 
 # Task ${input.task.file} — ${input.task.title}
@@ -132,8 +132,8 @@ ${input.task.body.trim()}
 
 # Rules
 - The \`touches\` list is a hint, not a limit; stay within the task's intent.
-- Make the Done when pass; use makina_verify to list and request its approved lightweight check after finishing related edits.
-${workerExecutionRules()}
+- Make the Done when pass after finishing related edits; ${architect ? "run the necessary proof yourself or request any configured gate with makina_verify." : "use makina_verify to list and request its approved lightweight check."}
+${architect ? architectExecutionRules() : workerExecutionRules()}
 - Do NOT run any git command that writes (add, commit, stash, branch, checkout, merge, rebase, reset, worktree) — the host owns the task branch and does the committing.
 - Reply with: files changed, what you did, and the Done when command with its actual output.`
 }
@@ -175,7 +175,7 @@ export function architectTakeoverPacket(input: PacketInput): string {
   return `You are the task architect taking over implementation of task ${input.task.id} after developer retries were exhausted, running in the task worktree: ${input.worktree} — run every command from there.
 Address this task yourself: inspect the accumulated failure history, diagnose the cause, and implement the repair directly; do not merely advise, return it to a developer, or spawn agents.
 
-${developBody(input)}
+${developBody(input, true)}
 
 ${developerReportContract()}`
 }
@@ -200,7 +200,7 @@ For rejection:
 /** Verification may be expensive, but must prove the named tests ran against this checkout. */
 function workerExecutionRules(): string {
   return `- The host sets CARGO_TARGET_DIR to a worktree-specific cache and TMPDIR to private scratch space; preserve these variables in every command and subprocess, never unset them, switch to a shared target directory, or hardlink sibling build artifacts.
-- Raw shell execution is denied for factory roles; use read/grep/glob and edit tools for implementation, and makina_verify for host-approved checks only, never another tool or interpreter to bypass this boundary.
+- Raw shell execution is denied for non-architect factory roles; use read/grep/glob and edit tools for implementation, and makina_verify for host-approved checks only, never another tool or interpreter to bypass this boundary.
 - The host owns every bounded, observable foreground command and configured timeout, including hours for approved soak tests; heavy and instruction-mandated full suites run only at integration, not after each task edit or review.
 - Finish the related edits before verification; run the task's required proof and instruction-mandated checks once through the host, not a full workspace suite after every small edit; makina_verify accepts only a configured task gate's name, not arbitrary command text.
 - List checks with makina_verify before requesting one; if the Done when requires execution not covered by an approved check or supplied host evidence, report it as a blocker, never silently replace or skip that proof.
@@ -212,6 +212,17 @@ function workerExecutionRules(): string {
 
 function reviewExecutionRules(): string {
   return workerExecutionRules()
+}
+
+/** Escalated diagnostics need unrestricted proof selection, not unrestricted lifecycle authority. */
+function architectExecutionRules(): string {
+  return `- Architect exemption: you may run raw shell diagnostics and heavy/full suites when needed, regardless of task/integration scope; makina_verify exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
+- The host sets CARGO_TARGET_DIR and TMPDIR for this checkout; preserve these variables in every command and subprocess, never unset them or use shared sibling build artifacts.
+- Run each proof with a bounded, observable foreground command and an explicit timeout, including hours for approved soak tests; check memory before expensive jobs and avoid concurrent memory-heavy work.
+- Diagnose the serious failure first, finish related edits, then select the proofs needed to establish the repair; reuse valid host evidence when sufficient, but rerun or broaden checks whenever the diagnosis requires it.
+- Report real command output and exit codes; verify expected named tests actually ran rather than accepting a zero-test success.
+- Await all commands before reporting; never use sleep-based polling, and never end your turn with a promise to report later.
+- This exemption never grants Git writes, plan-record edits, implementation during read-only review/consultation, or authority to accept or land your own work.`
 }
 
 /** The review material shared by both reviewer packet variants. */
@@ -390,12 +401,12 @@ function integrationCore(input: {
 - ${join(input.worktree, input.plan.relPath, "PLAN.md")}
 - ${join(input.worktree, input.plan.relPath, "ARCHITECTURE.md")}
 
-# Every task's Done when (verify against the supplied host evidence; never rerun suites)
+# Every task's Done when (verify against host evidence; rerun or broaden proofs when the diagnosis requires it)
 ${doneWhens}
 
 # Range under review
 base..head = ${input.base}..${input.head}
-Inspect the files with read/grep/glob and the supplied diff (search the relevant code, not only the diff); raw shell is denied. Tool lockfile hunks are omitted from diffs.
+Inspect the files and supplied diff (search the relevant code, not only the diff); architect shell diagnostics are available. Tool lockfile hunks are omitted from diffs.
 
 \`\`\`diff
 ${input.diff ?? ""}
@@ -406,7 +417,7 @@ ${input.gatesOutput}
 
 Check: every invariant at every construction and consumer site, state scope and teardown, fail-closed absent cases, untrusted-input bounds, shared-parser compatibility, and that every Done when passes verbatim.
 
-${reviewExecutionRules()}
+${architectExecutionRules()}
 
 ${verdictContract()}`
 }
@@ -422,12 +433,12 @@ export function integrationBriefPacket(input: {
   gatesOutput: string
   diff?: string
 }): string {
-  return `You are the integration reviewer for plan ${input.plan.slug}, running as an isolated subagent. Judge, do not build: you cannot modify the working tree. Your working directory is the plan-branch checkout: ${input.worktree}.
+  return `You are the integration reviewer for plan ${input.plan.slug}, running as an isolated architect subagent. Judge, do not implement: do not edit source or plan records; diagnostic build/test artifacts are permitted in the host-isolated cache. Your working directory is the plan-branch checkout: ${input.worktree}.
 
 ${integrationCore(input)}`
 }
 
-/** Turn integration findings into an edit-only fix pass followed by relevant gate execution. */
+/** Turn integration findings into an architect fix pass with bounded diagnostic execution. */
 export function integrationFixPacket(findings: Finding[], round: number, worktree: string): string {
   const list = findings
     .map(
@@ -435,9 +446,11 @@ export function integrationFixPacket(findings: Finding[], round: number, worktre
         `- [${f.severity ?? "major"}] ${f.title}${f.file ? ` (${f.file})` : ""}${f.fix ? ` — fix: ${f.fix}` : ""}${f.note ? ` — note: ${f.note}` : ""}`,
     )
     .join("\n")
-  return `Integration review round ${round} rejected the plan branch with these findings. Fix each one in the checkout: ${worktree} — finish all related edits, then report the files changed; request only approved lightweight checks with makina_verify, and leave heavy gates to the host's next integration round:
+  return `Integration review round ${round} rejected the plan branch with these findings. Fix each one in the checkout: ${worktree} — finish all related edits, then report the files changed and the necessary proof output; as the architect, you may run heavy gates and shell diagnostics when needed:
 
 ${list}
+
+${architectExecutionRules()}
 
 Do NOT run git commands that write; the host commits.`
 }

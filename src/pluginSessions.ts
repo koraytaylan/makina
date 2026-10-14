@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { runGates } from "./gates.ts"
 import type { SessionApi } from "./sessions.ts"
-import { roleVerification, verificationBound } from "./verification.ts"
+import { roleVerification, verificationShellRestricted } from "./verification.ts"
 
 interface RoleEnvironment {
   owner: symbol
@@ -40,7 +40,7 @@ export async function pluginSessions(context: PluginContext): Promise<{
       editor.add({
         name: "verify",
         description:
-          "List approved lightweight task checks, or run one by name after completing related edits; identical declared inputs reuse host evidence, and integration gates are unavailable.",
+          "List approved checks or run one by name after related edits; workers can request only lightweight task checks, while architects may request any configured gate; identical declared inputs reuse host evidence.",
         input: {
           type: "object",
           properties: { name: { type: "string" } },
@@ -65,9 +65,9 @@ export async function pluginSessions(context: PluginContext): Promise<{
       editor.update("shell", (tool) => {
         const execute = tool.execute
         tool.execute = (input, execution) => {
-          if (verificationBound(execution.sessionID))
+          if (verificationShellRestricted(execution.sessionID))
             throw new Error(
-              "factory roles cannot run raw shell; use makina_verify for an approved lightweight check",
+              "factory workers cannot run raw shell; use makina_verify for an approved lightweight check",
             )
           return registry.execution.run(registry.sessions.get(execution.sessionID)?.variables, () =>
             execute(input, execution),

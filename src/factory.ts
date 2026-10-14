@@ -81,6 +81,7 @@ import type {
   Verdict,
 } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
+import { architectVerificationRules } from "./verification.ts"
 
 const MERGE_CAP = 3
 const MERGE_REFILLS = 3
@@ -145,9 +146,9 @@ function reviewerRules(plan: Plan): Array<{ action: string; resource: string; ef
   return [...developerRules(plan), { action: "edit", resource: "*", effect: "deny" }]
 }
 
-/** Edit pass: edits granted, but the plan record and git writes stay denied. */
+/** Architect edit pass: unrestricted diagnostics, but plan-record and Git writes stay denied. */
 function editPassRules(plan: Plan): Array<{ action: string; resource: string; effect: string }> {
-  return developerRules(plan)
+  return architectVerificationRules(developerRules(plan))
 }
 
 /** Host capabilities and validated inputs for a run rooted on the configured base branch. */
@@ -771,6 +772,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     brief: `Approved plan: ${join(worktree, deps.plan.relPath, "PLAN.md")}\nArchitecture: ${join(worktree, deps.plan.relPath, "ARCHITECTURE.md")}\nTask worktree: ${worktree}\n${instructionBlock(context.instructions, worktree)}\n\n# Task ${task.file} — ${task.title}\n\n${task.body.trim()}`,
     spawn,
     architectModel: deps.config.models.architect ?? "",
+    architectGates: deps.config.gates,
     turns: {
       retries: deps.config.agentRetries,
       backoffMs: deps.config.agentRetryBackoffMs,
@@ -918,8 +920,12 @@ async function developTask(
       title: `${role === "architect" ? "Architect" : "Developer"}: ${task.file}${titleSuffix ?? (role === "architect" ? " — takeover" : "")}`,
       directory: worktree,
       agent: "build",
-      permissions: developerRules(plan),
+      permissions:
+        role === "architect"
+          ? architectVerificationRules(developerRules(plan))
+          : developerRules(plan),
       verification: config.gates,
+      unrestrictedVerification: role === "architect",
       model,
     })
   }
@@ -1884,9 +1890,10 @@ async function integrationVerdict(options: {
     title: `Architect: integration review — round ${round}`,
     directory: worktree,
     agent: "build",
-    permissions: reviewerRules(plan),
+    permissions: architectVerificationRules(reviewerRules(plan)),
     model,
-    verification: [],
+    verification: config.gates,
+    unrestrictedVerification: true,
   })
   try {
     const first = await promptAndExtract(api, sessionId, packet, {
@@ -1937,6 +1944,7 @@ async function integrationFix(
     permissions: editPassRules(plan),
     model: archModel,
     verification: config.gates,
+    unrestrictedVerification: true,
   })
   try {
     const scope = `Read the approved plan and architecture at ${join(integrationWorktree, plan.relPath)} before editing; the plan record is host-owned.\n${plan.tasks

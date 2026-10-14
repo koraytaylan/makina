@@ -687,7 +687,18 @@ test(
     expect(h.logs.filter((line) => line.includes("gate 'heavy': started"))).toHaveLength(1)
     expect(h.logs).toContainEqual(expect.stringContaining("gate 'heavy': reused host proof"))
     for (const role of h.api.created) {
-      expect(role.permissions).toContainEqual({ action: "shell", resource: "*", effect: "deny" })
+      const architect = String(role.title).startsWith("Architect:")
+      expect(role.permissions).toContainEqual({
+        action: "shell",
+        resource: "*",
+        effect: architect ? "allow" : "deny",
+      })
+      if (architect)
+        expect(role.permissions).not.toContainEqual({
+          action: "shell",
+          resource: "*",
+          effect: "deny",
+        })
       expect(role.permissions).toContainEqual({ action: "*", resource: "*", effect: "deny" })
     }
     expect(h.api.prompts).toContainEqual(expect.stringContaining("# Host task gate evidence"))
@@ -1050,6 +1061,17 @@ test("architect takeover uses its configured model while preserving host-owned e
     model: { providerID: "test", id: "arch-model" },
   })
   expect(architect?.permissions).toContainEqual({ action: "edit", resource: "*", effect: "allow" })
+  expect(architect?.permissions).toContainEqual({ action: "shell", resource: "*", effect: "allow" })
+  expect(architect?.permissions).not.toContainEqual({
+    action: "shell",
+    resource: "*",
+    effect: "deny",
+  })
+  expect(architect?.permissions).toContainEqual({
+    action: "shell",
+    resource: "git commit*",
+    effect: "deny",
+  })
   expect(architect?.permissions).toContainEqual({
     action: "subagent",
     resource: "*",

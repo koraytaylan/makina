@@ -9,6 +9,7 @@ import {
   type TaskOrchestrator,
   type TaskProgress,
 } from "../src/taskOrchestrator.ts"
+import { roleVerification, verificationShellRestricted } from "../src/verification.ts"
 
 const OVERSIZED_INSTRUCTIONS = 4001
 const COMPLETE = {
@@ -295,7 +296,11 @@ test("the coordinator can recover from ending early, but only by completing its 
 
 test("architect consultation is a nested, read-only action requested by the task coordinator", async () => {
   const h = fixture(async (_text, id) => {
-    if (id === "architect") return "Use the existing boundary."
+    if (id === "architect") {
+      expect(verificationShellRestricted(id)).toBe(false)
+      expect(roleVerification(id, "heavy").gates[0]?.scope).toBe("integration")
+      return "Use the existing boundary."
+    }
     const advice = await executeTaskAction(
       id,
       { action: "architect", instructions: "Which boundary owns this change?" },
@@ -312,6 +317,7 @@ test("architect consultation is a nested, read-only action requested by the task
     )
     return "Used architecture guidance and completed the task."
   })
+  h.task.architectGates = [{ name: "heavy", command: "true", scope: "integration" }]
   await driveTaskOrchestrator(h.task, driver())
   expect(h.created[0]).toMatchObject({
     parentID: "orchestrator",
@@ -320,6 +326,16 @@ test("architect consultation is a nested, read-only action requested by the task
   })
   expect(h.created[0]?.permissions).toContainEqual({
     action: "makina_task",
+    resource: "*",
+    effect: "deny",
+  })
+  expect(h.created[0]?.permissions).toContainEqual({
+    action: "shell",
+    resource: "*",
+    effect: "allow",
+  })
+  expect(h.created[0]?.permissions).toContainEqual({
+    action: "edit",
     resource: "*",
     effect: "deny",
   })
