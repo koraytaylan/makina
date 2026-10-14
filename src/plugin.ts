@@ -11,6 +11,7 @@ import { editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { runFactory } from "./factory.ts"
 import { isGitRepo, repositoryRoot } from "./git.ts"
+import { initializeMakina } from "./init.ts"
 import { ignoreMessage } from "./noop.ts"
 import {
   approveCommandPrefixPattern,
@@ -27,6 +28,7 @@ import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.t
 
 type CommandMode = "steer" | "queue"
 type Log = (message: string) => void
+const initCommandPrefixPattern = /^\/?makina-init(?:\s+|$)/u
 
 /** Install the server-side tools and commands exposed by the Makina plugin. */
 export async function setupMakina(context: PluginContext): Promise<() => Promise<void>> {
@@ -47,7 +49,7 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
   await registerServerTools(context, log, repairs, api)
   await registerCommands(context, api, log, repairs)
   log(
-    "loaded: /makina-plan, /makina-plan-approve, /makina-implement, /makina-repair, makina_implement, makina_repair, makina_repair_feedback, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
+    "loaded: /makina-init, /makina-plan, /makina-plan-approve, /makina-implement, /makina-repair, makina_implement, makina_repair, makina_repair_feedback, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
   )
   return async () => {
     await repairs.dispose()
@@ -362,10 +364,32 @@ async function registerCommands(
   repairs: RepairAgents,
 ): Promise<void> {
   await context.command.transform((editor) => {
+    addInitCommand(editor, api, log)
     addImplementCommand(editor, api, log)
     addPlanCommand(editor, context, api, log)
     addApprovalCommand(editor, context, api, log)
     addRepairCommand(editor, api, log, repairs)
+  })
+}
+
+function addInitCommand(editor: CommandEditor, api: SessionApi, log: Log): void {
+  editor.add({
+    name: "makina-init",
+    description:
+      "Initialize this folder or a new named child with Git, a plan guide, and runtime ignores.",
+    execute: async (input) => {
+      const folder = (input.prompt.text ?? "").trim().replace(initCommandPrefixPattern, "").trim()
+      const notify = notifier(api, input.sessionID, log)
+      try {
+        const directory = await sessionLocation(api, input.sessionID)
+        await notify.report(await initializeMakina(directory, folder), input.delivery ?? "steer")
+      } catch (error) {
+        await notify.report(
+          `Makina initialization failed: ${errorMessage(error)}`,
+          input.delivery ?? "steer",
+        )
+      }
+    },
   })
 }
 
@@ -568,6 +592,11 @@ async function approvalCommand(
 
 /** Resolve supported host location shapes to a checkout root; missing metadata refuses the command. */
 async function sessionDirectory(api: SessionApi, sessionId: string): Promise<string> {
+  return repositoryRoot(await sessionLocation(api, sessionId))
+}
+
+/** Read the raw session location, including folders that have not been initialized with Git. */
+async function sessionLocation(api: SessionApi, sessionId: string): Promise<string> {
   const info = (await api.get({ sessionID: sessionId })) as {
     location?: { directory?: string } | string
     directory?: { directory?: string }
@@ -577,5 +606,5 @@ async function sessionDirectory(api: SessionApi, sessionId: string): Promise<str
       ? info.location
       : (info.location?.directory ?? info.directory?.directory)
   if (!directory) throw new Error("cannot determine the session's repository directory")
-  return repositoryRoot(directory)
+  return directory
 }

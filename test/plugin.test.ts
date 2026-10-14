@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
@@ -108,6 +108,53 @@ test("config tool rejects malformed values and relative roots without writing", 
   expect(JSON.parse(result.content).error).toBe("values must be an object")
   const relative = await config.execute({ action: "set", root: ".", values: {} })
   expect(JSON.parse(relative.content).ok).toBe(false)
+})
+
+test("init command uses the raw non-Git session directory and reports errors", async () => {
+  root = await mkdtemp(join(tmpdir(), "makina-init-command-"))
+  const commands = new Map<string, CommandDefinition>()
+  const prompts: Record<string, unknown>[] = []
+  const context = {
+    session: {
+      get: () => Promise.resolve({ location: { directory: root } }),
+      prompt: (input: Record<string, unknown>) => {
+        prompts.push(input)
+        return Promise.resolve({})
+      },
+    },
+    tool: {
+      transform: async (callback: (editor: unknown) => void) =>
+        callback({ namespace: () => undefined, add: () => undefined }),
+    },
+    command: {
+      transform: async (callback: (editor: unknown) => void) =>
+        callback({ add: (command: CommandDefinition) => commands.set(command.name, command) }),
+    },
+  } as unknown as PluginContext
+  const dispose = await setupMakina(withPluginHooks(context).context)
+  try {
+    const command = commands.get("makina-init")!
+    await command.execute({
+      sessionID: "test",
+      prompt: { text: "/makina-init new project" },
+      delivery: "queue",
+    } as never)
+    expect(await readFile(join(root, "new project/docs/plans/README.md"), "utf8")).toContain(
+      "Makina plans",
+    )
+    expect(prompts[0]?.delivery).toBe("queue")
+    expect(String(prompts[0]?.text)).toContain("Makina initialized")
+    await command.execute({
+      sessionID: "test",
+      prompt: { text: "../escape" },
+      delivery: "steer",
+    } as never)
+    expect(String(prompts[1]?.text)).toContain("Makina initialization failed")
+    await command.execute({ sessionID: "test", prompt: { text: "" }, delivery: "steer" } as never)
+    expect(String(prompts[2]?.text)).toContain("Makina initialized")
+  } finally {
+    await dispose()
+  }
 })
 
 test("an unreadable existing config does not become the default config", async () => {
