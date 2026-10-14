@@ -1,4 +1,5 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
+import { homedir } from "node:os"
 import { join } from "node:path"
 import { parse as parseYaml } from "yaml"
 import {
@@ -44,7 +45,7 @@ function frontmatter(text: string): Record<string, unknown> | undefined {
 }
 
 /**
- * Append a run line to the plan's STATUS.md under a `## Factory runs` section.
+ * Append a run line to STATUS.md, abbreviating home-directory paths for portable records.
  */
 export async function recordPlanRun(planDir: string, line: string): Promise<void> {
   const path = join(planDir, "STATUS.md")
@@ -56,7 +57,7 @@ export async function recordPlanRun(planDir: string, line: string): Promise<void
     text = "# Plan status\n"
   }
   const heading = "## Factory runs"
-  const entry = `- ${stamp()} — ${line}`
+  const entry = `- ${stamp()} — ${line.replaceAll(`${homedir()}/`, "~/")}`
   if (text.includes(heading)) {
     text = `${text.replace(trailingNewlinesPattern, "\n")}${entry}\n`
   } else {

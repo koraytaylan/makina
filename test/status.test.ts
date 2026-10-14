@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { ensureGitignore } from "../src/checkpoint.ts"
 import {
@@ -26,6 +26,18 @@ async function scratch(): Promise<string> {
 }
 
 describe("plan STATUS.md run records", () => {
+  test("abbreviates home paths without changing sibling or unrelated paths", async () => {
+    const planDir = await scratch()
+    const home = homedir()
+    const line = `checkout ${home}/repo; log ${home}/.cache/run.log; sibling ${home}-other/repo; relative docs/plans; external /opt/repo; existing ~/repo`
+    await recordPlanRun(planDir, line)
+    const text = await readFile(join(planDir, "STATUS.md"), "utf8")
+    expect(text).toContain(
+      `checkout ~/repo; log ~/.cache/run.log; sibling ${home}-other/repo; relative docs/plans; external /opt/repo; existing ~/repo`,
+    )
+    expect(text).not.toContain(`${home}/`)
+  })
+
   test("appends a Factory runs section", async () => {
     const planDir = await scratch()
     await writeFile(join(planDir, "STATUS.md"), "# Plan 0001 — status\n")

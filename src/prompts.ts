@@ -2,6 +2,9 @@ import { access } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
 import type { Finding, Plan, Task } from "./types.ts"
 
+const PLAN_PATH_GUIDANCE =
+  "In plan documents and status updates, prefer repository-relative paths; when a home-directory path is needed, abbreviate the home directory as ~ instead of recording the local username; keep actual filesystem/tool paths unchanged."
+
 /** Model-led repository repair instructions; admission itself performs no scan or writes. */
 export function repairPacket(input: { root: string; instructions: string }): string {
   return `You are a Makina repair specialist running under a host-assigned developer, architect, or read-only reviewer role; use your pinned role model and normal tools, and follow your role contract below without spawning further agents.
@@ -20,6 +23,7 @@ ${input.instructions || "Audit the published plans under docs/plans/ for inconsi
 7. Plan/task frontmatter uses canonical statuses: plans todo/in_progress/completed/failed, tasks todo/in_progress/in_review/done/failed (planned is an alias for todo); runnable tasks exclude gated tasks, and a completed plan requires every runnable task to be done with supported landing evidence plus plan-level integration/acceptance evidence, not merely all task edits living on an unlanded plan branch.
 
 # Repair boundaries
+- ${PLAN_PATH_GUIDANCE}
 - Choose the investigation and minimal repair yourself within the objective, asking only when evidence or authorization is genuinely insufficient; preserve approved scope, architecture, dependencies, task identities, Steps, and Done when requirements, and never change version numbers.
 - For document repairs, edit only relevant plan/task documents and affected docs/plans/STATUS.md rows; recover lost records from Git when justified, preserving legacy SCOPE.md rather than silently migrating or reauthoring it, and align human-readable status/progress text with machine-readable markers without discarding run history.
 - Do not delete unfinished tasks, change gated flags, remove dependencies, weaken proofs, or fabricate completion to make an implementation start; correct falsely completed records only when the evidence supports the correction, otherwise leave them intact and report the contradiction as a blocker.
@@ -371,6 +375,8 @@ Give these requirements to every outline, packet, and final plan reviewer. Revie
 **2. Architecture** — ARCHITECTURE.md with the three declarations, each an H2 section holding a Markdown table or 'None — <reason>': ## Invariants (| id | invariant | guards | enforced at |, ids INV-1, INV-2, ...; guards lists the code patterns that build or read what the invariant protects — grep the repository for every matching site; every site must be owned by a task); ## State (every new piece of mutable state: scope, writers, readers, create/replace/destroy, what a late or concurrent update does); ## Untrusted inputs (every input source the plan does not control, and each resource it can consume, bounded per call, per request, and per process). Every INV id must be cited by the task whose Done when proves it. Give the critic the architecture and your consumer inventory.
 
 **3. Packets** — write the real files: PLAN.md (with its frontmatter: \`objective\`, \`depends_on\`, \`status: todo\`), STATUS.md, and every tasks/WWSS-<id>.md with full frontmatter, closed-packet Steps: (every file, function, type, and command named), exhaustive touches (companion files included), and the Done when citing its INV ids. Intern grain: a junior engineer finishes a task from the document alone in 15-30 minutes; more than six numbered steps is too coarse; kind: chore only for deletions and sweeps.
+
+${PLAN_PATH_GUIDANCE}
 
 **4. Closure** — call the makina_validate_plan tool with your draft directory (path: ${draftDir}); it returns every independent issue at once — layout, frontmatter, DAG, declarations, invariant closure, grain. Fix them all; repeat until ok: true. Then spawn a fresh read-only reviewer on the complete draft. The reviewer checks objective coverage and feasibility, whether the work is already implemented/planned, task breakdown and proofs, dependency/collision conflicts, architecture and invariants, missing work, and blockers; require an explicit ACCEPT with no unresolved findings. For every rejection, fix the draft and repeat validator plus independent review until accepted. Only a clean validator AND an explicit clean reviewer acceptance complete the draft.
 

@@ -6,6 +6,7 @@ import {
   developBriefPacket,
   developerFailurePacket,
   integrationBriefPacket,
+  repairPacket,
   reviewBriefPacket,
   verdictRetryPacket,
 } from "../src/prompts.ts"
@@ -60,6 +61,14 @@ const authoring = authorPacket({
   stagedDrafts: [],
   nextNumber: "0001",
   draftsDir: "/drafts",
+})
+
+test("plan authors and repair agents keep local usernames out of document paths", () => {
+  for (const packet of [authoring, repairPacket({ root: "/repo", instructions: "" })]) {
+    expect(packet).toContain("prefer repository-relative paths")
+    expect(packet).toContain("abbreviate the home directory as ~")
+    expect(packet).toContain("keep actual filesystem/tool paths unchanged")
+  }
 })
 
 describe("plan task breakdown contract", () => {
