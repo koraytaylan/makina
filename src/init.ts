@@ -1,24 +1,21 @@
 import { lstat, mkdir, realpath, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { basename, dirname, join, resolve, sep } from "node:path"
 import { currentBranch, git, gitOk, isGitRepo, repositoryRoot } from "./git.ts"
 import { PLAN_GUIDE } from "./planGuide.ts"
 
-const FOLDER_NAME = /^[^/\\\p{Cc}]+$/u
+const UNSAFE_PATH = /[\p{Cc}\\]/u
 
-/** Initialize the current folder or a new direct child without replacing existing files or history. */
-export async function initializeMakina(directory: string, folder = ""): Promise<string> {
-  if (folder && (!FOLDER_NAME.test(folder) || [".", "..", ".git"].includes(folder))) {
-    throw new Error("folder must be a single new folder name, not a path")
+/** Initialize the current checkout or an explicit path, returning its canonical directory for session movement. */
+export async function initializeMakina(
+  directory: string,
+  folder = "",
+): Promise<{ directory: string; report: string }> {
+  const root = await initializationDirectory(directory, folder)
+  // Explicit paths initialize that folder, not an enclosing repository.
+  const inside = await isGitRepo(root)
+  if (!inside || (await repositoryRoot(root)) !== root) {
+    await gitOk(root, ["init", "-q", "-b", "main"])
   }
-  let root = await realpath(directory)
-  if (folder) {
-    root = join(root, folder)
-    await mkdir(root)
-  } else if (await isGitRepo(root)) {
-    root = await repositoryRoot(root)
-  }
-  // A named child must get its own repository, even inside a parent checkout.
-  if (folder || !(await isGitRepo(root))) await gitOk(root, ["init", "-q", "-b", "main"])
   const head = await git(root, ["rev-parse", "--verify", "HEAD"])
   if (head.code !== 0) {
     await gitOk(root, ["symbolic-ref", "HEAD", "refs/heads/main"])
@@ -51,7 +48,32 @@ export async function initializeMakina(directory: string, folder = ""): Promise<
       ...paths,
     ])
   }
-  return `Makina initialized in ${root}; docs/plans/README.md ${guide}, .makina/.gitignore ${ignore}; newly created scaffold files committed on develop. Open this directory in OpenCode before authoring or implementing plans.`
+  return {
+    directory: root,
+    report: `Makina initialized in ${root}; docs/plans/README.md ${guide}, .makina/.gitignore ${ignore}; newly created scaffold files committed on develop.`,
+  }
+}
+
+async function initializationDirectory(directory: string, folder: string): Promise<string> {
+  if (UNSAFE_PATH.test(folder) || folder.split(sep).includes(".git")) {
+    throw new Error(
+      "refused: initialization path contains control characters, backslashes, or .git",
+    )
+  }
+  const base = await realpath(directory)
+  const root = await canonicalTarget(resolve(base, folder))
+  if (root.split(sep).includes(".git")) throw new Error("refused: cannot initialize inside .git")
+  await mkdir(root, { recursive: true })
+  return !folder && (await isGitRepo(root)) ? repositoryRoot(root) : root
+}
+
+async function canonicalTarget(path: string): Promise<string> {
+  try {
+    return await realpath(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    return join(await canonicalTarget(dirname(path)), basename(path))
+  }
 }
 
 async function ensureDirectory(path: string): Promise<void> {

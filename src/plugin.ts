@@ -29,6 +29,7 @@ import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.t
 type CommandMode = "steer" | "queue"
 type Log = (message: string) => void
 const initCommandPrefixPattern = /^\/?makina-init(?:\s+|$)/u
+const INIT_MOVE_TIMEOUT_MS = 30_000
 
 /** Install the server-side tools and commands exposed by the Makina plugin. */
 export async function setupMakina(context: PluginContext): Promise<() => Promise<void>> {
@@ -376,13 +377,20 @@ function addInitCommand(editor: CommandEditor, api: SessionApi, log: Log): void 
   editor.add({
     name: "makina-init",
     description:
-      "Initialize this folder or a new named child with Git, a plan guide, and runtime ignores.",
+      "Initialize this folder or a relative/absolute path, commit the scaffold on develop, and move this session there.",
     execute: async (input) => {
       const folder = (input.prompt.text ?? "").trim().replace(initCommandPrefixPattern, "").trim()
       const notify = notifier(api, input.sessionID, log)
       try {
+        if (!api.move)
+          throw new Error("refused: host cannot move this session to the initialized directory")
         const directory = await sessionLocation(api, input.sessionID)
-        await notify.report(await initializeMakina(directory, folder), input.delivery ?? "steer")
+        const initialized = await initializeMakina(directory, folder)
+        await moveInitializedSession(api, input.sessionID, initialized.directory)
+        await notify.report(
+          `${initialized.report} Current session moved to ${initialized.directory}.`,
+          input.delivery ?? "steer",
+        )
       } catch (error) {
         await notify.report(
           `Makina initialization failed: ${errorMessage(error)}`,
@@ -391,6 +399,24 @@ function addInitCommand(editor: CommandEditor, api: SessionApi, log: Log): void 
       }
     },
   })
+}
+
+async function moveInitializedSession(
+  api: SessionApi,
+  sessionId: string,
+  directory: string,
+): Promise<void> {
+  try {
+    const signal = AbortSignal.timeout(INIT_MOVE_TIMEOUT_MS)
+    await api.move?.({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
+    const actual = await sessionLocation(api, sessionId, signal)
+    if (actual !== directory) throw new Error(`session is still in ${actual}`)
+  } catch (error) {
+    throw new Error(
+      `repository initialized in ${directory}, but session move failed: ${errorMessage(error)}`,
+      { cause: error },
+    )
+  }
 }
 
 function addRepairCommand(
@@ -596,8 +622,12 @@ async function sessionDirectory(api: SessionApi, sessionId: string): Promise<str
 }
 
 /** Read the raw session location, including folders that have not been initialized with Git. */
-async function sessionLocation(api: SessionApi, sessionId: string): Promise<string> {
-  const info = (await api.get({ sessionID: sessionId })) as {
+async function sessionLocation(
+  api: SessionApi,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const info = (await api.get({ sessionID: sessionId }, { signal })) as {
     location?: { directory?: string } | string
     directory?: { directory?: string }
   }

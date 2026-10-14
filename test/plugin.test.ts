@@ -110,13 +110,24 @@ test("config tool rejects malformed values and relative roots without writing", 
   expect(JSON.parse(relative.content).ok).toBe(false)
 })
 
-test("init command uses the raw non-Git session directory and reports errors", async () => {
+async function initCommandFixture(mode = "success") {
   root = await mkdtemp(join(tmpdir(), "makina-init-command-"))
+  let directory = root
   const commands = new Map<string, CommandDefinition>()
   const prompts: Record<string, unknown>[] = []
+  const moves: Record<string, unknown>[] = []
   const context = {
     session: {
-      get: () => Promise.resolve({ location: { directory: root } }),
+      get: () => Promise.resolve({ location: { directory } }),
+      move:
+        mode === "missing"
+          ? undefined
+          : (input: { sessionID: string; directory: string; delivery: string }) => {
+              moves.push(input)
+              if (mode === "failure") return Promise.reject(new Error("move unavailable"))
+              if (mode !== "stale") directory = input.directory
+              return Promise.resolve()
+            },
       prompt: (input: Record<string, unknown>) => {
         prompts.push(input)
         return Promise.resolve({})
@@ -132,8 +143,12 @@ test("init command uses the raw non-Git session directory and reports errors", a
     },
   } as unknown as PluginContext
   const dispose = await setupMakina(withPluginHooks(context).context)
+  return { command: commands.get("makina-init")!, prompts, moves, dispose }
+}
+
+test("init command uses the raw non-Git session directory, moves it, and reports errors", async () => {
+  const { command, prompts, moves, dispose } = await initCommandFixture()
   try {
-    const command = commands.get("makina-init")!
     await command.execute({
       sessionID: "test",
       prompt: { text: "/makina-init new project" },
@@ -144,18 +159,71 @@ test("init command uses the raw non-Git session directory and reports errors", a
     )
     expect(prompts[0]?.delivery).toBe("queue")
     expect(String(prompts[0]?.text)).toContain("Makina initialized")
+    expect(moves[0]).toEqual({
+      sessionID: "test",
+      directory: join(root, "new project"),
+      delivery: "steer",
+    })
+    expect(String(prompts[0]?.text)).toContain("Current session moved")
     await command.execute({
       sessionID: "test",
-      prompt: { text: "../escape" },
+      prompt: { text: ".git" },
       delivery: "steer",
     } as never)
     expect(String(prompts[1]?.text)).toContain("Makina initialization failed")
+    expect(moves).toHaveLength(1)
     await command.execute({ sessionID: "test", prompt: { text: "" }, delivery: "steer" } as never)
     expect(String(prompts[2]?.text)).toContain("Makina initialized")
   } finally {
     await dispose()
   }
 })
+
+test("init moves the same session to absolute and session-relative paths", async () => {
+  const { command, prompts, moves, dispose } = await initCommandFixture()
+  try {
+    const target = join(root, "absolute", "project")
+    await command.execute({
+      sessionID: "test",
+      prompt: { text: target },
+      delivery: "steer",
+    } as never)
+    expect(moves[0]?.directory).toBe(target)
+    await command.execute({
+      sessionID: "test",
+      prompt: { text: "../sibling project" },
+      delivery: "steer",
+    } as never)
+    expect(moves[1]?.directory).toBe(join(root, "absolute", "sibling project"))
+    expect(String(prompts[1]?.text)).toContain("Current session moved")
+  } finally {
+    await dispose()
+  }
+})
+
+test.each(["failure", "stale", "missing"])(
+  "init reports unsuccessful session movement: %s",
+  async (mode) => {
+    const { command, prompts, dispose } = await initCommandFixture(mode)
+    try {
+      await command.execute({
+        sessionID: "test",
+        prompt: { text: "project" },
+        delivery: "steer",
+      } as never)
+      expect(String(prompts[0]?.text)).toContain("Makina initialization failed")
+      expect(String(prompts[0]?.text)).not.toContain("Current session moved")
+      if (mode === "missing") {
+        await expect(readFile(join(root, "project/docs/plans/README.md"))).rejects.toThrow()
+      } else {
+        expect(String(prompts[0]?.text)).toContain("repository initialized")
+        expect(String(prompts[0]?.text)).toContain("session move failed")
+      }
+    } finally {
+      await dispose()
+    }
+  },
+)
 
 test("an unreadable existing config does not become the default config", async () => {
   const config = await fixture()

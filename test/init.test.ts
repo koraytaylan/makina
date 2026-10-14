@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { currentBranch, git, gitOk, revParse } from "../src/git.ts"
@@ -19,7 +19,7 @@ async function fixture(): Promise<string> {
 test("initializes a plain folder with an empty conventional commit and develop from main", async () => {
   const root = await fixture()
   await writeFile(join(root, "keep.txt"), "user work")
-  expect(await initializeMakina(root)).toContain("Makina initialized")
+  expect((await initializeMakina(root)).report).toContain("Makina initialized")
   expect(await currentBranch(root)).toBe("develop")
   expect(await revParse(root, "main")).toBe(await revParse(root, "develop^"))
   expect((await gitOk(root, ["log", "-1", "--format=%s", "main"])).trim()).toBe(
@@ -59,10 +59,10 @@ test("creates a named child with its own repository even inside an existing repo
   await initializeMakina(root, "new project")
   expect(await currentBranch(root)).toBe("feature")
   expect(await currentBranch(join(root, "new project"))).toBe("develop")
-  await expect(initializeMakina(root, "new project")).rejects.toThrow()
+  expect((await initializeMakina(root, "new project")).directory).toBe(join(root, "new project"))
   await Promise.all(
-    ["../escape", "/absolute", ".", "..", ".git", "bad\\path", "bad\nname"].map((folder) =>
-      expect(initializeMakina(root, folder)).rejects.toThrow("folder must"),
+    [".git", "nested/.git/repo", ".git/../escape", "bad\\path", "bad\nname"].map((folder) =>
+      expect(initializeMakina(root, folder)).rejects.toThrow("initialization path"),
     ),
   )
 })
@@ -76,12 +76,46 @@ test("existing history, active branch, index, and custom scaffold survive repeat
   await writeFile(join(root, "docs/plans/README.md"), "custom guide")
   await writeFile(join(root, ".makina/.gitignore"), "custom ignores")
   await mkdir(join(root, "nested"))
-  expect(await initializeMakina(join(root, "nested"))).toContain("preserved")
+  expect((await initializeMakina(join(root, "nested"))).report).toContain("preserved")
   expect(await revParse(root, "HEAD")).toBe(head)
   expect(await currentBranch(root)).toBe("develop")
   expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("staged.txt\n")
   expect(await readFile(join(root, "docs/plans/README.md"), "utf8")).toBe("custom guide")
   expect(await readFile(join(root, ".makina/.gitignore"), "utf8")).toBe("custom ignores")
+})
+
+test("relative, absolute, and existing non-Git paths initialize the exact target", async () => {
+  const root = await fixture()
+  await mkdir(join(root, "session"))
+  const relative = await initializeMakina(join(root, "session"), "../nested/project")
+  expect(relative.directory).toBe(join(root, "nested/project"))
+  expect(await currentBranch(relative.directory)).toBe("develop")
+  const absolute = await initializeMakina(join(root, "session"), join(root, "absolute/project"))
+  expect(absolute.directory).toBe(join(root, "absolute/project"))
+  expect(await currentBranch(absolute.directory)).toBe("develop")
+  await writeFile(join(root, "session/keep"), "user data")
+  expect((await initializeMakina(root, "./session")).directory).toBe(join(root, "session"))
+  expect(await readFile(join(root, "session/keep"), "utf8")).toBe("user data")
+})
+
+test("explicit dot paths work and file targets are refused", async () => {
+  const root = await fixture()
+  expect((await initializeMakina(root, ".")).directory).toBe(root)
+  await writeFile(join(root, "file"), "keep")
+  await expect(initializeMakina(root, "file")).rejects.toThrow()
+  expect(await readFile(join(root, "file"), "utf8")).toBe("keep")
+})
+
+test("canonicalizes directory aliases and refuses Git metadata aliases before creating paths", async () => {
+  const root = await fixture()
+  await mkdir(join(root, "target"))
+  await symlink(join(root, "target"), join(root, "alias"))
+  expect((await initializeMakina(root, "alias/new project")).directory).toBe(
+    join(root, "target/new project"),
+  )
+  await symlink(join(root, "target/new project/.git"), join(root, "metadata"))
+  await expect(initializeMakina(root, "metadata/forbidden")).rejects.toThrow("inside .git")
+  await expect(lstat(join(root, "metadata/forbidden"))).rejects.toThrow()
 })
 
 test("unborn repositories get an empty commit without consuming staged files", async () => {
