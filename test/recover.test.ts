@@ -306,18 +306,19 @@ test("repair drives a partial success back to an architect, fixes the run, and o
   sessions.setWorker(async (role, text) => {
     if (role === "reviewer") {
       await gitOk(h.root, ["diff", "--check"])
-      return JSON.stringify({
+      const review = JSON.stringify({
         verdict: "ACCEPT",
         findings: [],
         targets: [SLUG],
         checks: [{ command: "git diff --check", exitCode: 0, output: "" }],
       })
+      return `Independently verified.\n\`\`\`json\n${review}\n\`\`\`\nReview finished.`
     }
     if (passes++ > 0) {
       expect(text).toContain("Implementation cannot resume safely")
       await recoverFactoryRun(h.root, "4")
     }
-    return completeReport("Document fix complete")
+    return `All verification passed.\n\`\`\`json\n${completeReport("Document fix complete")}\n\`\`\``
   })
   const driver = new RepairDriver({
     api: {

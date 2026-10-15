@@ -326,7 +326,7 @@ test("failed architect repair exhausts its bounded budget without spawning devel
   ])
 })
 
-test.each(["bare", "fenced", "negative test"])(
+test.each(["bare", "fenced", "prose wrapped", "negative test"])(
   "%s proof-bearing independent review can close repair",
   async (kind) => {
     const h = await fixture()
@@ -335,6 +335,8 @@ test.each(["bare", "fenced", "negative test"])(
       if (role !== "reviewer")
         return completeReport("Recovered baseline with implementation preserved")
       if (kind === "fenced") return `\`\`\`json\n${ACCEPT_REPAIR}\n\`\`\``
+      if (kind === "prose wrapped")
+        return `Independent proofs passed.\n\`\`\`json\n${ACCEPT_REPAIR}\n\`\`\`\nReview complete.`
       if (kind === "negative test") {
         const verdict = JSON.parse(ACCEPT_REPAIR)
         verdict.checks.push({
@@ -351,6 +353,47 @@ test.each(["bare", "fenced", "negative test"])(
     expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   },
 )
+
+test("prose-wrapped architect completion reaches a real independent reviewer within one repair pass", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  h.setWorker((role, text) => {
+    if (role === "reviewer") {
+      expect(text).toEndWith("never edit, commit, recover lifecycle state, or spawn agents.")
+      return Promise.resolve(`Review complete.\n\`\`\`json\n${ACCEPT_REPAIR}\n\`\`\``)
+    }
+    return Promise.resolve(
+      `All verification passed.\n\`\`\`json\n${completeReport("Original refusal cleared")}\n\`\`\``,
+    )
+  })
+  await h.invoke("repair plan 11 and onwards")
+  expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+  expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
+    "Repair orchestrator: Makina repair · test/main#high",
+    "Architect: Makina repair · test/main#high",
+    "Architect review: Makina repair · test/main#high",
+  ])
+})
+
+test("malformed completion stays in repair and tells the next architect which contract failed", async () => {
+  const h = await fixture()
+  let attempts = 0
+  h.setWorker((role, text) => {
+    if (role === "reviewer") return Promise.resolve(ACCEPT_REPAIR)
+    if (attempts++ === 0) return Promise.resolve('{"status":"COMPLETE"}')
+    expect(text).toContain("Invalid repair report")
+    expect(text).toContain("status, summary, attempted, reason, and failed")
+    return Promise.resolve(completeReport("Recovered baseline"))
+  })
+  await h.invoke()
+  expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+  expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
+    "Repair orchestrator: Makina repair · test/main#high",
+    "Architect: Makina repair · test/main#high",
+    "Architect: Makina repair · test/main#high",
+    "Architect review: Makina repair · test/main#high",
+  ])
+})
 
 test.each([
   "contradictory",
@@ -399,6 +442,25 @@ test.each([
     true,
   )
 })
+
+test.each([REJECT, '{"verdict":"ACCEPT","findings":[]}'])(
+  "review cannot split authoritative decisions and proofs between payloads: %s",
+  async (second) => {
+    const h = await fixture()
+    await h.configure(FAST_RETRIES)
+    h.setWorker((role) =>
+      Promise.resolve(
+        role === "reviewer"
+          ? `\`\`\`json\n${ACCEPT_REPAIR}\n\`\`\`\n\`\`\`json\n${second}\n\`\`\``
+          : completeReport("Claimed repair complete"),
+      ),
+    )
+    await h.invoke()
+    const result = JSON.parse((await h.feedback()).content)
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain("Independent review did not accept")
+  },
+)
 
 test("a self-declared orchestrator success cannot replace a terminal host-reviewed result", async () => {
   const h = await fixture()

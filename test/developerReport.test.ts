@@ -22,6 +22,37 @@ test("failed reports preserve the cause, everything tried, and specific failed c
   expect(parseDeveloperReport(`\`\`\`json\n${report}\n\`\`\``)).toEqual(JSON.parse(report))
 })
 
+test.each(["COMPLETE", "FAILED"] as const)(
+  "prose around a fenced %s report preserves the validated diagnostics",
+  (status) => {
+    const report =
+      status === "COMPLETE"
+        ? completeReport("The named proof passed: 1 passed, 0 failed")
+        : failedReport("Run is not resumable", ["Checked baseline"], ["Baseline differs"])
+    expect(
+      parseDeveloperReport(
+        `All verification finished.\n\n\`\`\`json\n${report}\n\`\`\`\n\nFinal report above.`,
+      ),
+    ).toEqual(JSON.parse(report))
+  },
+)
+
+test("multiple fenced decisions cannot select a convenient success or hide malformed diagnostics", () => {
+  const complete = completeReport("Proof passed")
+  for (const final of [
+    failedReport("Blocked", ["Checked baseline"], ["Baseline differs"]),
+    '{"status":"COMPLETE"}',
+    "not JSON",
+  ]) {
+    expect(
+      parseDeveloperReport(`\`\`\`json\n${complete}\n\`\`\`\n\`\`\`json\n${final}\n\`\`\``),
+    ).toBeNull()
+  }
+  const failed = failedReport("Blocked", ["Checked baseline"], ["Baseline differs"])
+  expect(parseDeveloperReport(`${failed}\n\`\`\`json\n${complete}\n\`\`\``)).toBeNull()
+  expect(parseDeveloperReport(`\`\`\`json\n${complete}\n\`\`\`\n${failed}`)).toBeNull()
+})
+
 test.each([
   "not JSON",
   "null",

@@ -142,6 +142,10 @@ dependency evidence, original refusal, and relevant executable proofs.
 A COMPLETE worker report is not acceptance: the host requires an ACCEPT with
 zero findings, named target plans, successful proof records, and an unchanged
 review snapshot; malformed, contradictory, stale, or mutating reviews fail closed.
+Reports may include prose around one fenced JSON payload; multiple payloads are
+ambiguous and rejected, and review decisions and proofs must share that payload.
+The returned host stage determines the next role: a rejected repair stays in
+`architect`, not `review`, regardless of how many calls the coordinator made.
 Repair aims to make implementation safe to continue, not merely fix a document:
 before accepting a targeted saved run, the host independently verifies its current
 baseline, owned clean checkouts, preserved accepted task work, and plan records.

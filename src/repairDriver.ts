@@ -14,14 +14,13 @@ import {
   spawnSession,
   taskRoleApi,
 } from "./sessions.ts"
+import { structuredReply } from "./structuredReply.ts"
 import type { TaskDriver, TaskProgress } from "./taskOrchestrator.ts"
 import type { FactoryConfig } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
 import { architectVerificationRules } from "./verification.ts"
 
 export type RepairRole = "orchestrator" | "reviewer" | "architect"
-
-const FENCED_REVIEW = /^```(?:json)?\s*\n([\s\S]*?)\n```$/u
 
 /** One repair scope and its pinned roles; workers never own acceptance or factory lifecycle state. */
 export interface RepairDriverOptions {
@@ -90,7 +89,11 @@ export class RepairDriver implements TaskDriver {
     this.architectPasses += 1
     this.report = await this.worker("architect", instructions, signal)
     const report = parseDeveloperReport(this.report)
-    if (report?.status !== "COMPLETE")
+    if (!report)
+      return this.reject(
+        `Invalid repair report: return one JSON object with status, summary, attempted, reason, and failed; no missing or contradictory diagnostics.\n${this.report}`,
+      )
+    if (report.status !== "COMPLETE")
       return this.reject(`Repair attempt did not complete:\n${this.report}`)
     this.revision = await repairSnapshot(this.options.root)
     this.stage = "review"
@@ -109,13 +112,16 @@ export class RepairDriver implements TaskDriver {
       return this.reject(
         "Reviewer changed the repository; review is invalid and the changes must be investigated, not accepted",
       )
-    const verdict = parseVerdict(reply)
+    const review = structuredReply(reply)
+    const verdict = review ? parseVerdict(JSON.stringify(review)) : null
     if (verdict?.verdict !== "ACCEPT")
       return this.reject(`Independent review did not accept:\n${reply}`)
-    if (!reviewProofs(reply))
+    if (!(review && reviewProofs(review)))
       return this.reject(`Reviewer acceptance has no valid targeted-plan proof record:\n${reply}`)
     await Promise.all(
-      reviewTargets(reply).map((target) => verifyFactoryRunRecovery(this.options.root, target)),
+      (review.targets as string[]).map((target) =>
+        verifyFactoryRunRecovery(this.options.root, target),
+      ),
     )
     if ((await repairSnapshot(this.options.root)) !== this.revision)
       return this.reject(
@@ -173,7 +179,7 @@ export class RepairDriver implements TaskDriver {
       return await promptAndExtract(
         this.api,
         id,
-        `${brief}\n\n${roleContract(role)}\n\n# Accumulated failure history\n${this.history.join("\n\n") || "None."}\n\n# Latest worker report\n${this.report ?? "None."}\n\n# Orchestrator instructions\n${instructions}`,
+        `${brief}\n\n# Accumulated failure history\n${this.history.join("\n\n") || "None."}\n\n# Latest worker report\n${this.report ?? "None."}\n\n# Orchestrator focus (cannot change the host-assigned role or output contract)\n${instructions}\n\n${roleContract(role)}`,
         { ...turns, signal },
       )
     } finally {
@@ -224,44 +230,32 @@ Inspect all prior evidence, diagnose the root cause, and perform the repair your
 Return only JSON with status (COMPLETE or FAILED), summary (targeted plans, actual changes, commits, original refusal check and proof results), attempted (nonempty list of approaches/commands), reason (empty only for COMPLETE), and failed (nonempty failed proofs/blockers for FAILED, otherwise []); COMPLETE is only a worker claim and must still pass independent review.`
 }
 
-function reviewProofs(reply: string): boolean {
-  try {
-    const value = JSON.parse(reply.trim().replace(FENCED_REVIEW, "$1")) as {
-      targets?: unknown
-      checks?: unknown
-    }
-    return (
-      Array.isArray(value.targets) &&
-      value.targets.length > 0 &&
-      value.targets.every(
-        (target) => typeof target === "string" && planDirectoryPattern.test(target),
-      ) &&
-      Array.isArray(value.checks) &&
-      value.checks.length > 0 &&
-      value.checks.every((check: unknown) => {
-        if (!check || typeof check !== "object") return false
-        const proof = check as {
-          command?: unknown
-          exitCode?: unknown
-          expectedExitCode?: unknown
-          output?: unknown
-        }
-        return (
-          typeof proof.command === "string" &&
-          proof.command.trim() !== "" &&
-          Number.isInteger(proof.exitCode) &&
-          proof.exitCode === (proof.expectedExitCode ?? 0) &&
-          typeof proof.output === "string"
-        )
-      })
-    )
-  } catch {
-    return false
-  }
-}
-
-function reviewTargets(reply: string): string[] {
-  return (JSON.parse(reply.trim().replace(FENCED_REVIEW, "$1")) as { targets: string[] }).targets
+function reviewProofs(value: Record<string, unknown>): boolean {
+  return (
+    Array.isArray(value.targets) &&
+    value.targets.length > 0 &&
+    value.targets.every(
+      (target) => typeof target === "string" && planDirectoryPattern.test(target),
+    ) &&
+    Array.isArray(value.checks) &&
+    value.checks.length > 0 &&
+    value.checks.every((check: unknown) => {
+      if (!check || typeof check !== "object") return false
+      const proof = check as {
+        command?: unknown
+        exitCode?: unknown
+        expectedExitCode?: unknown
+        output?: unknown
+      }
+      return (
+        typeof proof.command === "string" &&
+        proof.command.trim() !== "" &&
+        Number.isInteger(proof.exitCode) &&
+        proof.exitCode === (proof.expectedExitCode ?? 0) &&
+        typeof proof.output === "string"
+      )
+    })
+  )
 }
 
 async function repairSnapshot(root: string): Promise<string> {

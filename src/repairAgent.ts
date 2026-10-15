@@ -186,7 +186,7 @@ export class RepairAgents {
 
 function repairOrchestration(original: string, brief: string): string {
   return `${original}\n\nYou are the Makina repair orchestrator, reporting to the main chat; own the targeted repair from diagnosis to independently verified closure.
-Call makina_task(action="advance", instructions="focused direction") to spawn and await YOUR repair architect, then call it again for a fresh independent read-only review architect; stay in this model/tool loop until done=true.
+Call makina_task(action="advance", instructions="focused direction") to run the next host-authorized stage; stay in this model/tool loop until done=true. Follow the returned stage, never the number of calls: stage="architect" spawns a repair architect, stage="review" spawns a fresh independent read-only review architect; a rejected or malformed repair report stays at architect and is NOT an independent review. Never claim review or resumability from a worker's COMPLETE report.
 Read every worker report, failed proof, and reviewer finding and use them to guide the next architect pass; never blindly retry or delegate to developers. Architect repair/review passes are bounded by integration_review_iterations.
 If the repair is deadlocked or out of control, call makina_task(action="architect", instructions="root cause, failed approaches, and what must change") to redirect the next architect repair pass; it still requires a fresh independent review architect afterward.
 The host owns role spawning, retry budgets, scope boundaries, and acceptance; never edit, run shell commands, call lifecycle recovery directly, spawn native subagents, or claim success yourself.
