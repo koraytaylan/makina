@@ -48,14 +48,13 @@ test("commands invoked from a subdirectory resolve the repository root", async (
   let childDirectory = nested
   const context = {
     session: {
-      get: (input: Record<string, unknown>) => {
-        let directory = nested
-        if (input.sessionID === "plan-orchestrator") directory = childDirectory
-        return Promise.resolve({
-          location: { directory },
+      get: (input: Record<string, unknown>) =>
+        Promise.resolve({
+          location: {
+            directory: input.sessionID === "plan-orchestrator" ? childDirectory : nested,
+          },
           model: { providerID: "test", id: "model" },
-        })
-      },
+        }),
       create: () => Promise.resolve({ id: "plan-orchestrator" }),
       move: (input: { directory: string }) => {
         childDirectory = input.directory
@@ -89,13 +88,17 @@ test("commands invoked from a subdirectory resolve the repository root", async (
     await setupMakina(withPluginHooks(context).context)
     await commands.get("makina-plan")!.execute({
       sessionID: "test-session",
-      prompt: { text: "review the client" },
+      prompt: {
+        text: "review the client",
+        files: [{ uri: "file:///project/goal.md", mention: { start: 0, end: 6, text: "review" } }],
+      },
       delivery: "queue",
     } as never)
-    expect(prompts[0]?.sessionID).toBe("plan-orchestrator")
-    expect(String(prompts[0]?.text)).toContain(`repository you plan for is ${root}:`)
-    expect(String(prompts[0]?.text)).toContain("fresh read-only reviewer subagent")
+    expect(prompts[0]?.sessionID).toBe("test-session")
+    expect(String(prompts[0]?.text)).toContain("planning orchestrator IN THIS MAIN CONVERSATION")
+    expect(String(prompts[0]?.text)).toContain("perform preflight YOURSELF")
     expect(prompts[0]?.delivery).toBe("queue")
+    expect(prompts[0]?.files).toEqual([{ uri: "file:///project/goal.md", mention: undefined }])
   } finally {
     if (original === undefined) delete process.env.MAKINA_DRAFTS_DIR
     else process.env.MAKINA_DRAFTS_DIR = original

@@ -1,0 +1,736 @@
+import { afterEach, expect, test } from "bun:test"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { CommandDefinition } from "@opencode/plugin/promise/command"
+import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
+import { currentBranch, gitOk, revParse, statusClean } from "../src/git.ts"
+import { Planning, planningFindings } from "../src/planning.ts"
+import {
+  approvePlanningBranch,
+  createPlanningBranch,
+  listPlanningRecords,
+  numberPlanBriefs,
+  planningDirectory,
+  selectPlanningRecord,
+  validatePlanningSlug,
+} from "../src/planningBranch.ts"
+import { PlanningPool } from "../src/planningPool.ts"
+import type { PlanBrief } from "../src/planningTypes.ts"
+import { setupMakina } from "../src/plugin.ts"
+import type { SessionApi } from "../src/sessions.ts"
+import { withPluginHooks } from "./pluginHooks.ts"
+
+const TEST_TIMEOUT_MS = 30_000
+const packetPathPattern = /ONLY docs\/plans\/([^/]+)\/tasks\/([^\s.]+\.md)/u
+const planOwnerPattern = /OWNER of docs\/plans\/([^/]+)\//u
+const roots: string[] = []
+const planners: Planning[] = []
+const signal = (): AbortSignal => new AbortController().signal
+const briefs: PlanBrief[] = [
+  { slug: "math-core", objective: "Provide integer addition", dependsOn: [] },
+  { slug: "math-ui", objective: "Display the addition result", dependsOn: ["math-core"] },
+]
+
+afterEach(async () => {
+  await Promise.all(planners.splice(0).map((planner) => planner.dispose()))
+  await Promise.all(
+    roots.splice(0).map(async (root) => {
+      await rm(planningDirectory(root), { recursive: true, force: true })
+      await rm(root, { recursive: true, force: true })
+    }),
+  )
+})
+
+async function fixture(concurrency = 1): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "planning-test-"))
+  roots.push(root)
+  await mkdir(join(root, ".makina"))
+  await writeFile(join(root, "README.md"), "# Fixture\n")
+  await writeFile(
+    join(root, ".makina", "factory.toml"),
+    `base_branch = "main"\nconcurrency = ${concurrency}\n[models]\narchitect = "test/architect#high"\nreviewer = "test/reviewer#medium"\n[caps]\nplan_critic_iterations = 2\nintegration_review_iterations = 2\n`,
+  )
+  await gitOk(root, ["init", "-q", "-b", "main"])
+  await gitOk(root, ["config", "user.email", "test@example.invalid"])
+  await gitOk(root, ["config", "user.name", "Test"])
+  await gitOk(root, ["add", "README.md", ".makina/factory.toml"])
+  await gitOk(root, ["commit", "-qm", "chore: fixture"])
+  return root
+}
+
+interface FakeSession {
+  id: string
+  parentID: string
+  title: string
+  directory: string
+  messages: unknown[]
+  model: unknown
+  permissions: unknown
+}
+
+/** Offline models drive real nested tools, file writes, scoped commits and Git landing. */
+class PlanningApi implements SessionApi {
+  readonly sessions = new Map<string, FakeSession>()
+  readonly prompts: string[] = []
+  readonly files: unknown[] = []
+  readonly interrupted: string[] = []
+  planner!: Pick<Planning, "execute">
+  readonly controls = new Set<string>()
+  discoveryStarted?: () => void
+  holdDiscovery?: () => Promise<void>
+
+  constructor(private readonly root: string) {}
+
+  create(input: Record<string, unknown> = {}): Promise<{ id: string }> {
+    const id = crypto.randomUUID()
+    this.sessions.set(id, {
+      id,
+      parentID: String(input.parentID),
+      title: String(input.title),
+      directory: (input.location as { directory: string }).directory,
+      model: input.model,
+      permissions: input.permissions,
+      messages: [],
+    })
+    return Promise.resolve({ id })
+  }
+  get(input: { sessionID: string }): Promise<Record<string, unknown>> {
+    return Promise.resolve({
+      location: { directory: this.sessions.get(input.sessionID)?.directory ?? this.root },
+      model: { providerID: "test", id: "main", variant: "medium" },
+    })
+  }
+  move(input: { sessionID: string; directory: string }): Promise<void> {
+    const session = this.sessions.get(input.sessionID)
+    if (session) session.directory = input.directory
+    return Promise.resolve()
+  }
+  environment(): Promise<void> {
+    return Promise.resolve()
+  }
+  remove(): Promise<void> {
+    return Promise.resolve()
+  }
+  interrupt(input: { sessionID: string }): Promise<void> {
+    this.interrupted.push(input.sessionID)
+    return Promise.resolve()
+  }
+  wait(): Promise<void> {
+    return Promise.resolve()
+  }
+  context(input: { sessionID: string }): Promise<readonly unknown[]> {
+    return Promise.resolve(this.sessions.get(input.sessionID)?.messages ?? [])
+  }
+  async prompt(input: Parameters<SessionApi["prompt"]>[0]): Promise<{ id?: string }> {
+    const session = this.sessions.get(input.sessionID)
+    this.prompts.push(input.text)
+    if (input.files?.length) this.files.push(input.files)
+    if (!session && input.sessionID === "main") return { id: input.id }
+    if (!session) throw new Error("missing fake role")
+    session.messages.push({ type: "user", id: input.id, text: input.text })
+    const reply = await this.respond(session, input.text)
+    session.messages.push({
+      type: "assistant",
+      id: crypto.randomUUID(),
+      content: [{ type: "text", text: reply }],
+    })
+    return { id: input.id }
+  }
+  private async respond(session: FakeSession, text: string): Promise<string> {
+    if (session.title.startsWith("Architect: planning discovery")) {
+      this.discoveryStarted?.()
+      await this.holdDiscovery?.()
+      return "Two plans: math-core owns addition; math-ui consumes it; no material user decision needed."
+    }
+    if (session.title.startsWith("Reviewer packet author:")) {
+      const match = packetPathPattern.exec(text)
+      if (!match) throw new Error("missing packet path")
+      if (this.controls.has("omitPacket")) return "COMPLETE"
+      await writeFile(
+        join(session.directory, "docs", "plans", match[1], "tasks", match[2]),
+        this.controls.has("invalidPacket")
+          ? "invalid task"
+          : this.controls.has("precomplete")
+            ? taskPacket().replace("status: todo", "status: done")
+            : taskPacket(),
+      )
+      return "COMPLETE"
+    }
+    if (session.title.startsWith("Architect review:")) return this.review(session)
+    const match = planOwnerPattern.exec(text)
+    if (!match) throw new Error("missing plan owner")
+    const slug = match[1]
+    const dependency = slug.endsWith("math-ui") ? ["0001-math-core"] : []
+    const path = join(session.directory, "docs", "plans", slug)
+    await writeFile(
+      join(path, "PLAN.md"),
+      `---\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\n---\n# Math\n\nImplement addition only.\n`,
+    )
+    await writeFile(join(path, "ARCHITECTURE.md"), architecture())
+    await writeFile(
+      join(path, "STATUS.md"),
+      this.controls.has("precompletePlan")
+        ? "---\nstatus: completed\n---\n"
+        : "---\nstatus: todo\n---\n# Status\nNot started: 0/1\n",
+    )
+    await this.planner.execute(session.id, { action: "checkpoint" }, signal())
+    await this.planner.execute(
+      session.id,
+      {
+        action: "packet",
+        file: "0101-addition.md",
+        instructions: "Add integer addition to src/math.ts and prove INV-1.",
+      },
+      signal(),
+    )
+    return "COMPLETE"
+  }
+  private async review(session: FakeSession): Promise<string> {
+    if (this.controls.has("mutateReview")) {
+      await writeFile(
+        join(session.directory, "docs", "plans", "0001-math-core", "STATUS.md"),
+        "mutated",
+      )
+    }
+    if (this.controls.has("malformedReview")) return "ACCEPT"
+    const integration = session.title.includes("plan integration")
+    const reject =
+      this.controls.has("failReview") ||
+      this.controls.has(integration ? "rejectIntegrationOnce" : "rejectPlanOnce")
+    this.controls.delete(integration ? "rejectIntegrationOnce" : "rejectPlanOnce")
+    return JSON.stringify({
+      findings: reject
+        ? [
+            {
+              severity: "medium",
+              plan: "0001-math-core",
+              message: "Clarify the public addition interface.",
+            },
+          ]
+        : [],
+    })
+  }
+}
+
+function architecture(): string {
+  return "# Architecture\n\n## Invariants\n\n| id | invariant | guards | enforced at |\n|---|---|---|---|\n| INV-1 | Addition is exact | `export function add(` | checks/math.ts |\n\n## State\n\nNone — pure functions.\n\n## Untrusted inputs\n\nNone — integer inputs only.\n"
+}
+
+function taskPacket(): string {
+  return "---\nid: addition\ntitle: Add integer addition\nworkstream: '0001'\nkind: task\ndepends_on: []\ngated: false\ntouches:\n  - src/math.ts\nstatus: todo\nmerged_as: ''\n---\n# Addition\n\n**Steps:**\n1. Create `src/math.ts` exporting `add(a, b)`.\n\n- **Done when:** `bun run checks/math.ts` exits 0 proving `add(2, 3) === 5`. [INV-1]\n"
+}
+
+function plannerFor(root: string): { api: PlanningApi; planner: Planning } {
+  const api = new PlanningApi(root)
+  const planner = new Planning(api, () => Promise.resolve(true))
+  api.planner = planner
+  planners.push(planner)
+  return { api, planner }
+}
+
+async function author(planner: Planning, plans = briefs): Promise<unknown> {
+  await planner.execute("main", { action: "discover", objective: "Build math" }, signal())
+  return planner.execute("main", { action: "author", slug: "math-tools", plans }, signal())
+}
+
+test(
+  "main-chat pipeline delegates packets with concurrency one, commits incrementally, reviews and squash-lands the batch",
+  async () => {
+    const root = await fixture()
+    const before = await revParse(root, "HEAD")
+    const { planner, api } = plannerFor(root)
+    const result = (await author(planner)) as { branch: string; reviewedCommit: string }
+    expect(result.branch).toBe("plans/math-tools")
+    expect(await revParse(root, "HEAD")).toBe(before)
+    expect(await statusClean(root)).toBe(true)
+    const [record] = await listPlanningRecords(root)
+    expect(record.plans.map((plan) => plan.slug)).toEqual(["0001-math-core", "0002-math-ui"])
+    expect(record.readyOid).toBe(result.reviewedCommit)
+    expect(
+      (await gitOk(root, ["log", "--format=%s", `${before}..${record.branch}`])).trim().split("\n")
+        .length,
+    ).toBeGreaterThan(1)
+    const sessions = [...api.sessions.values()]
+    expect(
+      sessions.filter((session) => session.title.startsWith("Reviewer packet author:")),
+    ).toHaveLength(2)
+    expect(sessions.every((session) => !session.title.toLowerCase().includes("orchestrator"))).toBe(
+      true,
+    )
+    expect(sessions.find((session) => session.title.startsWith("Reviewer packet"))?.model).toEqual({
+      providerID: "test",
+      id: "reviewer",
+      variant: "medium",
+    })
+    expect(api.interrupted).toHaveLength(sessions.length)
+    expect(api.prompts.find((text) => text.includes("HIGH-LEVEL integration"))).toContain(
+      "do not reread or re-review task packets",
+    )
+    const report = await approvePlanningBranch(root, record.branch)
+    expect(report).toContain("squash-merged 2 plan(s) into main")
+    expect(await gitOk(root, ["rev-list", "--count", `${before}..HEAD`])).toBe("1\n")
+    expect(await revParse(root, `refs/heads/${record.branch}`)).toBe(result.reviewedCommit)
+    expect(
+      await readFile(join(root, "docs", "plans", "0001-math-core", "PLAN.md"), "utf8"),
+    ).toContain("objective:")
+    expect(await approvePlanningBranch(root, record.branch)).toContain("Already approved")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "plan and high-level integration findings return to owners, with fresh independent reviews",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("rejectPlanOnce").add("rejectIntegrationOnce")
+    await author(planner, [briefs[0]])
+    expect(api.prompts.filter((text) => text.includes("Feedback for this pass: [{"))).toHaveLength(
+      2,
+    )
+    expect(
+      [...api.sessions.values()].filter((session) =>
+        session.title.startsWith("Architect review: plan integration"),
+      ),
+    ).toHaveLength(2)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "failed or mutating reviews never mark a branch ready and retain committed work",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("failReview")
+    await expect(author(planner, [briefs[0]])).rejects.toThrow("budget exhausted")
+    expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
+    await expect(approvePlanningBranch(root, "math-tools")).rejects.toThrow(
+      "not independently reviewed",
+    )
+    expect(await statusClean(root)).toBe(true)
+    expect(api.interrupted).toHaveLength(api.sessions.size)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "read-only architect mutations and malformed verdicts fail closed",
+  async () => {
+    await Promise.all(
+      (["mutateReview", "malformedReview"] as const).map(async (mode) => {
+        const root = await fixture()
+        const { planner, api } = plannerFor(root)
+        api.controls.add(mode)
+        await expect(author(planner, [briefs[0]])).rejects.toThrow()
+        expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
+      }),
+    )
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "approval refuses dirty or stale branches, and dirty base work is preserved",
+  async () => {
+    const root = await fixture()
+    const { planner } = plannerFor(root)
+    await author(planner, [briefs[0]])
+    const [record] = await listPlanningRecords(root)
+    await writeFile(join(root, "user.txt"), "keep")
+    await expect(approvePlanningBranch(root, record.branch)).rejects.toThrow("clean checkout")
+    expect(await readFile(join(root, "user.txt"), "utf8")).toBe("keep")
+    await writeFile(join(record.directory, "docs", "plans", "0001-math-core", "STATUS.md"), "dirty")
+    await expect(approvePlanningBranch(root, record.branch)).rejects.toThrow("dirty")
+    await gitOk(record.directory, ["add", "docs/plans/0001-math-core/STATUS.md"])
+    await gitOk(record.directory, ["commit", "-qm", "docs: manual change"])
+    await expect(approvePlanningBranch(root, record.branch)).rejects.toThrow(
+      "not independently reviewed",
+    )
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "branch naming, scope selection, dependencies and unsafe paths are validated before model work",
+  async () => {
+    const root = await fixture()
+    const first = await createPlanningBranch(root, "math-tools", "main", [briefs[0]])
+    const second = await createPlanningBranch(root, "math-tools", "main", [briefs[0]])
+    expect(second.branch).toBe("plans/math-tools-2")
+    expect(selectPlanningRecord([first, second], "math-tools-2")).toBe(second)
+    expect(selectPlanningRecord([first], "1")).toBe(first)
+    expect(() => selectPlanningRecord([first, second], "")).toThrow("select one")
+    expect(() => validatePlanningSlug("one-two-three-four")).toThrow("one to three")
+    expect(() => validatePlanningSlug("../escape")).toThrow()
+    expect(() => numberPlanBriefs([], [])).toThrow()
+    expect(() => numberPlanBriefs([briefs[0], briefs[0]], [])).toThrow("unique")
+    expect(() => numberPlanBriefs([{ ...briefs[0], dependsOn: ["missing"] }], [])).toThrow(
+      "unknown",
+    )
+    expect(() => numberPlanBriefs([{ ...briefs[0], dependsOn: ["math-core"] }], [])).toThrow(
+      "cyclic",
+    )
+    expect(
+      numberPlanBriefs([{ ...briefs[0], dependsOn: ["0003-prior"] }], ["0003-prior"])[0].slug,
+    ).toBe("0004-math-core")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "symbolic-link plan parents are refused without changing their targets",
+  async () => {
+    const root = await fixture()
+    await mkdir(join(root, "docs"))
+    await symlink("../.makina", join(root, "docs", "plans"))
+    await gitOk(root, ["add", "docs/plans"])
+    await gitOk(root, ["commit", "-qm", "chore: unsafe fixture"])
+    await expect(createPlanningBranch(root, "unsafe", "main", [briefs[0]])).rejects.toThrow(
+      "unsafe planning directory",
+    )
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test("only structured medium-or-higher findings block acceptance", () => {
+  expect(
+    planningFindings('{"findings":[{"severity":"low","message":"cosmetic"}]}', briefs),
+  ).toEqual([])
+  expect(() => planningFindings("ACCEPT", briefs)).toThrow()
+  expect(() => planningFindings("{}", briefs)).toThrow()
+  expect(() => planningFindings('{"findings":[null]}', briefs)).toThrow()
+  expect(() =>
+    planningFindings('{"findings":[{"severity":"high","plan":"other","message":"bad"}]}', briefs),
+  ).toThrow()
+})
+
+test("shared slots bound active work, release idempotently, and cancel queued workers", async () => {
+  const pool = new PlanningPool(1)
+  const release = await pool.acquire(signal())
+  const controller = new AbortController()
+  const pending = pool.acquire(controller.signal)
+  controller.abort(new Error("cancel queued worker"))
+  await expect(pending).rejects.toThrow("cancel queued worker")
+  release()
+  release()
+  const next = await pool.acquire(signal())
+  const aborted = new AbortController()
+  aborted.abort()
+  await expect(pool.acquire(aborted.signal)).rejects.toThrow()
+  next()
+})
+
+test("discovery rejection, duplicate admission and model unavailability create no branches", async () => {
+  const root = await fixture()
+  const { planner } = plannerFor(root)
+  await expect(planner.execute("main", { action: "author" }, signal())).rejects.toThrow("discovery")
+  await expect(planner.execute("main", { action: "packet" }, signal())).rejects.toThrow(
+    "not authorized",
+  )
+  await expect(
+    planner.execute("main", { action: "discover", objective: "" }, signal()),
+  ).rejects.toThrow("objective")
+  const unavailable = new Planning(new PlanningApi(root), () => Promise.resolve(false))
+  planners.push(unavailable)
+  await expect(
+    unavailable.execute("main", { action: "discover", objective: "math" }, signal()),
+  ).rejects.toThrow("model unavailable")
+  expect(await listPlanningRecords(root)).toEqual([])
+  await planner.execute("main", { action: "discover", objective: "math" }, signal())
+  await expect(
+    planner.execute("main", { action: "discover", objective: "math" }, signal()),
+  ).rejects.toThrow("already completed")
+})
+
+test(
+  "parallel plan owners and nested authors share the budget and serialized index",
+  async () => {
+    const root = await fixture(2)
+    const { planner, api } = plannerFor(root)
+    await author(planner)
+    const [record] = await listPlanningRecords(root)
+    expect(record.readyOid).toBeDefined()
+    expect(await statusClean(record.directory)).toBe(true)
+    const packets = [...api.sessions.values()].filter((session) =>
+      session.title.startsWith("Reviewer packet author:"),
+    )
+    expect(packets).toHaveLength(2)
+    for (const packet of packets) {
+      expect(api.sessions.get(packet.parentID)?.title).toStartWith("Architect: 000")
+      expect(packet.permissions).toContainEqual({ action: "*", resource: "*", effect: "deny" })
+    }
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "unsupported COMPLETE or structural failure cannot make a batch ready",
+  async () => {
+    await Promise.all(
+      ["invalidPacket", "omitPacket", "precomplete", "precompletePlan"].map(async (mode) => {
+        const root = await fixture()
+        const { planner, api } = plannerFor(root)
+        api.controls.add(mode)
+        await expect(author(planner, [briefs[0]])).rejects.toThrow()
+        expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
+        expect(await statusClean(root)).toBe(true)
+      }),
+    )
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "cancellation cleans up admitted roles and allows a new explicit command",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    const started = Promise.withResolvers<void>()
+    const hold = Promise.withResolvers<void>()
+    api.discoveryStarted = () => started.resolve()
+    api.holdDiscovery = () => hold.promise
+    const controller = new AbortController()
+    const pending = planner.execute(
+      "main",
+      { action: "discover", objective: "math" },
+      controller.signal,
+    )
+    await started.promise
+    expect(() => planner.begin("main")).toThrow("already active")
+    const other = plannerFor(root)
+    await expect(
+      other.planner.execute("other", { action: "discover", objective: "math" }, signal()),
+    ).rejects.toThrow("another planning workflow")
+    controller.abort(new Error("user stopped planning"))
+    await expect(pending).rejects.toThrow()
+    hold.resolve()
+    expect(api.interrupted.length).toBeGreaterThan(0)
+    expect(await listPlanningRecords(root)).toEqual([])
+    api.holdDiscovery = undefined
+    planner.begin("main")
+    await planner.execute("main", { action: "discover", objective: "new math goal" }, signal())
+    await planner.dispose()
+    await expect(
+      planner.execute("main", { action: "discover", objective: "math" }, signal()),
+    ).rejects.toThrow("unloaded")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "approval accepts unrelated base advances but refuses plan-number conflicts without base mutation",
+  async () => {
+    const root = await fixture()
+    const { planner } = plannerFor(root)
+    await author(planner, [briefs[0]])
+    await writeFile(join(root, "unrelated.txt"), "base advance")
+    await gitOk(root, ["add", "unrelated.txt"])
+    await gitOk(root, ["commit", "-qm", "chore: unrelated base work"])
+    expect(await approvePlanningBranch(root, "math-tools")).toContain("squash-merged")
+    expect(await readFile(join(root, "unrelated.txt"), "utf8")).toBe("base advance")
+    const second = plannerFor(root)
+    await author(second.planner, [briefs[0]])
+    await mkdir(join(root, "docs", "plans", "0002-other"))
+    await writeFile(
+      join(root, "docs", "plans", "0002-other", "PLAN.md"),
+      "# Existing external plan",
+    )
+    await gitOk(root, ["add", "docs/plans/0002-other/PLAN.md"])
+    await gitOk(root, ["commit", "-qm", "docs: another plan"])
+    const before = await revParse(root, "HEAD")
+    await expect(approvePlanningBranch(root, "math-tools-2")).rejects.toThrow("numbers collide")
+    expect(await revParse(root, "HEAD")).toBe(before)
+    expect(await statusClean(root)).toBe(true)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test("cancelling a just-awakened waiter hands its slot to the next worker", async () => {
+  const pool = new PlanningPool(1)
+  const release = await pool.acquire(signal())
+  const cancelled = new AbortController()
+  const first = pool.acquire(cancelled.signal)
+  const second = pool.acquire(signal())
+  release()
+  cancelled.abort(new Error("cancel after wake"))
+  await expect(first).rejects.toThrow("cancel after wake")
+  const releaseSecond = await second
+  releaseSecond()
+})
+
+test(
+  "invalid decomposition can be corrected without repeating discovery or creating stray branches",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    await planner.execute("main", { action: "discover", objective: "math" }, signal())
+    await expect(
+      planner.execute(
+        "main",
+        { action: "author", slug: "too-many-words-here", plans: [briefs[0]] },
+        signal(),
+      ),
+    ).rejects.toThrow("one to three")
+    expect(await listPlanningRecords(root)).toEqual([])
+    await planner.execute(
+      "main",
+      { action: "author", slug: "math-tools", plans: [briefs[0]] },
+      signal(),
+    )
+    expect(
+      api.prompts.filter((text) => text.includes("discovery architect for Makina")),
+    ).toHaveLength(1)
+    expect(
+      numberPlanBriefs([{ ...briefs[0], slug: "a-long-descriptive-plan-name" }], [])[0].slug,
+    ).toBe("0001-a-long-descriptive-plan-name")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "squash conflicts are isolated and never leave the invoking base dirty",
+  async () => {
+    const root = await fixture()
+    const { planner } = plannerFor(root)
+    await author(planner, [briefs[0]])
+    const path = join(root, "docs", "plans", "0001-math-core")
+    await mkdir(path, { recursive: true })
+    await writeFile(join(path, "PLAN.md"), "# Conflicting user plan\n")
+    await gitOk(root, ["add", "docs/plans/0001-math-core/PLAN.md"])
+    await gitOk(root, ["commit", "-qm", "docs: conflicting user plan"])
+    const before = await revParse(root, "HEAD")
+    await expect(approvePlanningBranch(root, "math-tools")).rejects.toThrow("conflicts")
+    expect(await revParse(root, "HEAD")).toBe(before)
+    expect(await statusClean(root)).toBe(true)
+    expect(await readFile(join(path, "PLAN.md"), "utf8")).toBe("# Conflicting user plan\n")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "authoring preserves the user's active branch and staged work, forwarding request files only to architects",
+  async () => {
+    const root = await fixture()
+    await gitOk(root, ["switch", "-c", "user-work"])
+    await writeFile(join(root, "user.txt"), "preserve staged user work")
+    await gitOk(root, ["add", "user.txt"])
+    const before = await revParse(root, "HEAD")
+    const { planner, api } = plannerFor(root)
+    planner.begin("main", {
+      files: [{ uri: "file:///source/goal.md", mention: { start: 0, end: 4, text: "goal" } }],
+    })
+    await author(planner, [briefs[0]])
+    expect(await currentBranch(root)).toBe("user-work")
+    expect(await revParse(root, "HEAD")).toBe(before)
+    expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("user.txt\n")
+    expect(await readFile(join(root, "user.txt"), "utf8")).toBe("preserve staged user work")
+    expect(api.files).toEqual([
+      [{ uri: "file:///source/goal.md", mention: undefined }],
+      [{ uri: "file:///source/goal.md", mention: undefined }],
+    ])
+    await expect(approvePlanningBranch(root, "math-tools")).rejects.toThrow("clean checkout")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+async function executeRegisteredPlan(
+  tools: Map<string, Info>,
+  sessionId: string,
+  input: unknown,
+  requestSignal: AbortSignal,
+): Promise<unknown> {
+  const tool = tools.get("plan")
+  if (!tool) throw new Error("planning tool was not registered")
+  const output = await tool.execute(input, {
+    sessionID: sessionId,
+    signal: requestSignal,
+  } as ToolContext)
+  if (typeof output.content !== "string") throw new Error("expected JSON tool content")
+  const result = JSON.parse(output.content) as { ok: boolean; result?: unknown; error?: string }
+  if (!result.ok) throw new Error(result.error)
+  return result.result
+}
+
+async function pluginFixture(root: string) {
+  const api = new PlanningApi(root)
+  const tools = new Map<string, Info>()
+  const commands = new Map<string, CommandDefinition>()
+  const context = {
+    session: api,
+    model: {
+      list: () =>
+        Promise.resolve({
+          data: [
+            { enabled: true, providerID: "test", id: "architect", variants: [{ id: "high" }] },
+            { enabled: true, providerID: "test", id: "reviewer", variants: [{ id: "medium" }] },
+          ],
+        }),
+    },
+    tool: {
+      transform: (callback: (editor: unknown) => void) => {
+        callback({ namespace: () => undefined, add: (tool: Info) => tools.set(tool.name, tool) })
+        return Promise.resolve()
+      },
+    },
+    command: {
+      transform: (callback: (editor: unknown) => void) => {
+        callback({ add: (command: CommandDefinition) => commands.set(command.name, command) })
+        return Promise.resolve()
+      },
+    },
+  } as unknown as PluginContext
+  const dispose = await setupMakina(withPluginHooks(context).context)
+  api.planner = {
+    execute: (sessionId, input, requestSignal) =>
+      executeRegisteredPlan(tools, sessionId, input, requestSignal),
+  }
+  return { api, tools, commands, dispose }
+}
+
+test(
+  "registered commands and nested tools complete the planning and approval lifecycle",
+  async () => {
+    const root = await fixture()
+    const wired = await pluginFixture(root)
+    try {
+      const command = wired.commands.get("makina-plan")
+      const approve = wired.commands.get("makina-plan-approve")
+      if (!(command && approve)) throw new Error("planning commands were not registered")
+      await command.execute({
+        sessionID: "main",
+        prompt: { text: "Build math" },
+        delivery: "steer",
+      } as never)
+      expect(wired.api.prompts[0]).toContain("planning orchestrator IN THIS MAIN CONVERSATION")
+      await executeRegisteredPlan(
+        wired.tools,
+        "main",
+        { action: "discover", objective: "Build math" },
+        signal(),
+      )
+      const result = (await executeRegisteredPlan(
+        wired.tools,
+        "main",
+        { action: "author", slug: "math-tools", plans: [briefs[0]] },
+        signal(),
+      )) as { branch: string }
+      expect(result.branch).toBe("plans/math-tools")
+      await approve.execute({
+        sessionID: "main",
+        prompt: { text: "plans/math-tools" },
+        delivery: "steer",
+      } as never)
+      expect(wired.api.prompts.at(-1)).toContain("squash-merged 1 plan(s) into main")
+      expect(await statusClean(root)).toBe(true)
+      expect(
+        await readFile(join(root, "docs", "plans", "0001-math-core", "PLAN.md"), "utf8"),
+      ).toContain("objective:")
+    } finally {
+      await wired.dispose()
+    }
+  },
+  TEST_TIMEOUT_MS,
+)

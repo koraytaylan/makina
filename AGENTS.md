@@ -27,7 +27,7 @@ OpenCode server itself; there is no separate build script.
 
 | Concern | Start with |
 | --- | --- |
-| Plan drafting, staging, explicit approval | `src/author.ts`, `src/drafts.ts` |
+| Main-chat planning, nested authors, concurrency, branch approval | `src/author.ts`, `src/planning.ts`, `src/planningPool.ts`, `src/planningBranch.ts`, `src/planningPrompts.ts`; `src/drafts.ts` retains legacy staging |
 | Plan parsing, authoring validation, DAG and path resolution | `src/plan.ts`, `src/resolvePlanDir.ts`, `src/patterns.ts`, `src/types.ts` |
 | Factory scheduling, retries, conflict handling, integration and landing | `src/factory.ts`, `src/taskOrchestrator.ts` |
 | Native session adapter, role lifecycle, model selection and delivery | `src/pluginSessions.ts`, `src/sessions.ts` |
@@ -52,9 +52,17 @@ host permission enforcement:
 - The host owns Git branches/worktrees, commits, task transitions, landing OIDs,
   checkpoint state, and completion records; do not move authority into prompts or
   let model reports directly mark work accepted or complete.
-- Drafting stays outside the repository; only explicit approval validates,
-  publishes under `docs/plans/`, and commits a draft; reject unsafe paths and
-  invalid input before repository mutation or model spend.
+- Planning stays in the invoking chat, with its own preflight; discovery owns
+  decomposition, per-plan architects own architecture, reviewer-role children
+  author individual packets, and independent architects review only their
+  assigned plan or high-level integration scope, blocking medium-or-higher findings.
+- Planning writes and incrementally commits only assigned plan files on an
+  isolated `plans/<one-to-three-word-slug>` branch; the host serializes commits
+  on workers' behalf, and one total active-worker cap includes nested authors
+  without counting suspended parents; explicit approval validates the exact
+  reviewed commit and squash-merges into the configured base branch, retaining
+  the planning branch and legacy external drafts; invalid input fails before
+  repository mutation or model spend.
 - Approved plan requirements are immutable during execution; record repair must
   preserve approved scope and verified progress without touching implementation
   files or other plans.

@@ -1,0 +1,34 @@
+import type { PlanningPool } from "./planningPool.ts"
+import type { SessionApi } from "./sessions.ts"
+import type { FactoryConfig } from "./types.ts"
+
+/** Agreed scope and dependency names for one plan in a planning batch. */
+export interface PlanBrief {
+  slug: string
+  objective: string
+  dependsOn: string[]
+}
+
+/** Host-owned durable branch record; readiness is bound to an exact reviewed commit. */
+export interface PlanningRecord {
+  branch: string
+  root: string
+  directory: string
+  baseBranch: string
+  baseOid: string
+  plans: PlanBrief[]
+  readyOid?: string
+  approvedOid?: string
+}
+
+/** Live workflow state, kept separate from the durable review/approval record. */
+export interface PlanningRun {
+  attachments?: Pick<Parameters<SessionApi["prompt"]>[0], "files" | "skills" | "agents">
+  repositoryKey: string
+  record: PlanningRecord
+  config: FactoryConfig
+  model: string
+  pool: PlanningPool
+  controller: AbortController
+  operation?: Promise<unknown>
+}

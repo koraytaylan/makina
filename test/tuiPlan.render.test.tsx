@@ -30,6 +30,32 @@ const theme: ReviewTheme = {
 const dirs: string[] = []
 const setups: TestRendererSetup[] = []
 
+test(
+  "branch review shows only its batch documents, not inherited plans",
+  async () => {
+    const dir = await fixture()
+    await mkdir(join(dir, "0001-batch"))
+    await writeFile(join(dir, "0001-batch", "PLAN.md"), "# New branch plan marker")
+    const setup = await testRender(
+      () => (
+        <PlanReview
+          draft="plans/batch"
+          draftDir={dir}
+          planNames={["0001-batch"]}
+          theme={theme}
+          onBack={noop}
+        />
+      ),
+      { width: 100, height: 24 },
+    )
+    setups.push(setup)
+    const frame = await waitFrame(setup, (text) => text.includes("New branch plan marker"))
+    expect(frame).toContain("0001-batch/PLAN.md")
+    expect(frame).not.toContain("Architecture marker")
+  },
+  TUI_RENDER_TEST_TIMEOUT_MS,
+)
+
 afterEach(async () => {
   await Promise.all(setups.splice(0).map((setup) => setup.dispose().catch(noop)))
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))

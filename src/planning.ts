@@ -1,0 +1,631 @@
+import { createHash } from "node:crypto"
+import { lstat, mkdir, readFile, readlink } from "node:fs/promises"
+import { join } from "node:path"
+import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
+import { validatePlan } from "./plan.ts"
+import {
+  createPlanningBranch,
+  initialPlanningIssue,
+  listPlanningRecords,
+  safePlanningParents,
+  savePlanningRecord,
+  validatePlanningRecord,
+} from "./planningBranch.ts"
+import { PlanningPool } from "./planningPool.ts"
+import {
+  discoveryPrompt,
+  packetPrompt,
+  planAuthorPrompt,
+  planningAttachments,
+  planningReviewPrompt,
+} from "./planningPrompts.ts"
+import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
+import {
+  boundedTurn,
+  finishRoleSession,
+  parseModelRef,
+  promptAndExtract,
+  roleMilestone,
+  type SessionApi,
+  selectedSessionModel,
+  spawnSession,
+  taskRoleApi,
+} from "./sessions.ts"
+
+const packetFilePattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u
+const DOCUMENTS = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
+const HOST_REQUEST_TIMEOUT_MS = 30_000
+const activeRepositories = new Set<string>()
+
+interface PlanningBinding {
+  run: PlanningRun
+  plan?: PlanBrief
+  release?: () => void
+  nested: number
+  packets: Set<string>
+}
+
+interface PlanningFinding {
+  severity: "medium" | "high" | "critical"
+  plan: string
+  message: string
+}
+
+interface PlanningRole {
+  title: string
+  prompt: string
+  plan?: PlanBrief
+  files?: string[]
+  reviewerModel?: boolean
+}
+
+/** Fail closed on malformed review output; low-severity observations never enter the fix loop. */
+export function planningFindings(text: string, plans: PlanBrief[]): PlanningFinding[] {
+  const parsed = JSON.parse(text) as { findings?: unknown }
+  if (!Array.isArray(parsed.findings)) throw new Error("review must return a findings array")
+  return parsed.findings.flatMap((raw: unknown) => {
+    if (!raw || typeof raw !== "object") throw new Error("invalid planning finding")
+    const finding = raw as PlanningFinding
+    if (finding.severity === ("low" as string)) return []
+    if (
+      !(
+        ["medium", "high", "critical"].includes(finding.severity) &&
+        plans.some((plan) => plan.slug === finding.plan)
+      ) ||
+      typeof finding.message !== "string" ||
+      !finding.message.trim()
+    )
+      throw new Error("invalid planning finding severity, plan or evidence")
+    return [finding]
+  })
+}
+
+/** Host-managed planning lifecycle; the invoking chat remains the only orchestrator. */
+export class Planning {
+  private readonly runs = new Map<string, PlanningRun>()
+  private readonly bindings = new Map<string, PlanningBinding>()
+  private commits: Promise<unknown> = Promise.resolve()
+  private readonly lifetime = new AbortController()
+  private readonly requests = new Map<string, ReturnType<typeof planningAttachments>>()
+
+  constructor(
+    private readonly api: SessionApi,
+    private readonly modelExists: (
+      model: string,
+      root: string,
+      signal?: AbortSignal,
+    ) => Promise<boolean>,
+  ) {}
+
+  /** A new explicit command replaces only an idle decomposition, never active work or its branch. */
+  begin(sessionId: string, attachments?: ReturnType<typeof planningAttachments>): void {
+    this.lifetime.signal.throwIfAborted()
+    if (this.runs.get(sessionId)?.operation)
+      throw new Error("planning is already active in this conversation")
+    this.runs.delete(sessionId)
+    this.requests.set(sessionId, planningAttachments(attachments))
+  }
+
+  /** Execute only main-chat discovery/authoring or the bound architect's packet/checkpoint operation. */
+  async execute(sessionId: string, raw: unknown, signal: AbortSignal): Promise<unknown> {
+    this.lifetime.signal.throwIfAborted()
+    const input = raw as {
+      action?: string
+      objective?: string
+      slug?: string
+      plans?: PlanBrief[]
+      file?: string
+      instructions?: string
+    }
+    const binding = this.bindings.get(sessionId)
+    if (binding) return await this.boundAction(sessionId, binding, input, signal)
+    if (input.action === "discover")
+      return await this.discover(sessionId, input.objective ?? "", signal)
+    if (input.action === "author") {
+      const run = this.runs.get(sessionId)
+      if (!run) throw new Error("run discovery from the main chat before authoring")
+      if (run.operation) throw new Error("planning operation already active in this conversation")
+      return this.operation(run, signal, () =>
+        this.author(sessionId, run, input.slug ?? "", input.plans ?? []),
+      )
+    }
+    throw new Error("planning action is not authorized for this session")
+  }
+
+  private async discover(
+    sessionId: string,
+    objective: string,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    if (!objective.trim()) throw new Error("objective is required")
+    if (this.runs.has(sessionId))
+      throw new Error("discovery already completed or active; use its proposed decomposition")
+    const info = await boundedTurn(
+      (requestSignal) => this.api.get({ sessionID: sessionId }, { signal: requestSignal }),
+      HOST_REQUEST_TIMEOUT_MS,
+      "planning session lookup timed out",
+      signal,
+    )
+    const location = info.location as { directory?: string } | undefined
+    if (!location?.directory) throw new Error("session directory is unavailable")
+    const root = await repositoryRoot(location.directory)
+    const repositoryKey = (
+      await gitOk(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    ).trim()
+    if (activeRepositories.has(repositoryKey))
+      throw new Error("another planning workflow is active in this repository")
+    activeRepositories.add(repositoryKey)
+    try {
+      const run = await this.prepareRun(sessionId, root, repositoryKey, signal)
+      return await this.discoverRun(sessionId, run, objective, signal)
+    } finally {
+      activeRepositories.delete(repositoryKey)
+    }
+  }
+
+  private async prepareRun(
+    sessionId: string,
+    root: string,
+    repositoryKey: string,
+    signal: AbortSignal,
+  ): Promise<PlanningRun> {
+    const config = parseFactoryConfig(await readFactoryConfigText(root))
+    const model = await selectedSessionModel(this.api, sessionId)
+    await Promise.all(
+      [config.models.architect ?? model, config.models.reviewer ?? model].map(async (selected) => {
+        parseModelRef(selected)
+        if (
+          !(await boundedTurn(
+            (requestSignal) => this.modelExists(selected, root, requestSignal),
+            HOST_REQUEST_TIMEOUT_MS,
+            "planning model lookup timed out",
+            signal,
+          ))
+        )
+          throw new Error(`planning model unavailable: ${selected}`)
+      }),
+    )
+    const run: PlanningRun = {
+      attachments: this.requests.get(sessionId),
+      repositoryKey,
+      record: {
+        root,
+        directory: root,
+        branch: "",
+        baseBranch: config.baseBranch,
+        baseOid: await revParse(root, `refs/heads/${config.baseBranch}`),
+        plans: [],
+      },
+      config,
+      model,
+      pool: new PlanningPool(config.concurrency),
+      controller: new AbortController(),
+    }
+    this.lifetime.signal.throwIfAborted()
+    this.runs.set(sessionId, run)
+    return run
+  }
+
+  private async discoverRun(
+    sessionId: string,
+    run: PlanningRun,
+    objective: string,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    const root = run.record.root
+    try {
+      return await this.operation(run, signal, async () => {
+        const before = await discoverySnapshot(root)
+        const pending = await listPlanningRecords(root)
+        const discovery = await this.role(sessionId, run, {
+          title: "Architect: planning discovery",
+          prompt: discoveryPrompt(
+            objective,
+            pending.map((record) => ({ branch: record.branch, plans: record.plans })),
+          ),
+        })
+        if (before !== (await discoverySnapshot(root)))
+          throw new Error("discovery architect mutated the repository")
+        return {
+          discovery,
+          next: "Ask only for material choices; otherwise call action=author with the proposed plans.",
+        }
+      })
+    } catch (error) {
+      this.runs.delete(sessionId)
+      throw error
+    }
+  }
+
+  private async operation(
+    run: PlanningRun,
+    signal: AbortSignal,
+    work: () => Promise<unknown>,
+  ): Promise<unknown> {
+    signal.throwIfAborted()
+    run.controller = new AbortController()
+    const abort = (): void => run.controller.abort(signal.reason)
+    signal.addEventListener("abort", abort, { once: true })
+    const operation = work()
+    run.operation = operation
+    try {
+      return await operation
+    } finally {
+      signal.removeEventListener("abort", abort)
+      run.operation = undefined
+    }
+  }
+
+  private async author(
+    sessionId: string,
+    run: PlanningRun,
+    slug: string,
+    plans: PlanBrief[],
+  ): Promise<unknown> {
+    const root = run.record.root
+    if (activeRepositories.has(run.repositoryKey))
+      throw new Error("another planning workflow is active in this repository")
+    if (run.record.branch)
+      throw new Error(
+        `planning already attempted on ${run.record.branch}; retained work must not be overwritten`,
+      )
+    activeRepositories.add(run.repositoryKey)
+    try {
+      run.record = await createPlanningBranch(root, slug, run.config.baseBranch, plans)
+      await roleMilestone(
+        this.api,
+        sessionId,
+        `Planning on ${run.record.branch}: ${run.record.plans.length} plans; total worker concurrency ${run.config.concurrency}.`,
+      )
+      await this.parallel(
+        run,
+        run.record.plans.map((plan) => () => this.authorPlan(sessionId, run, plan, "")),
+      )
+      const reviewedHead = await this.integration(sessionId, run)
+      await validatePlanningRecord(run.record)
+      if (!(await statusClean(run.record.directory)))
+        throw new Error("planning checkout contains uncommitted changes")
+      if ((await revParse(run.record.directory, "HEAD")) !== reviewedHead)
+        throw new Error("planning branch changed after integration review")
+      run.record.readyOid = reviewedHead
+      await savePlanningRecord(run.record)
+      return {
+        branch: run.record.branch,
+        directory: run.record.directory,
+        plans: run.record.plans,
+        reviewedCommit: run.record.readyOid,
+        review: "ACCEPT; no medium-or-higher findings",
+        next: `/makina-plan-review ${run.record.branch}; /makina-plan-approve ${run.record.branch}`,
+        implemented: false,
+      }
+    } finally {
+      activeRepositories.delete(run.repositoryKey)
+      if (run.record.branch) this.runs.delete(sessionId)
+    }
+  }
+
+  private async parallel(run: PlanningRun, work: Array<() => Promise<unknown>>): Promise<void> {
+    const settled = await Promise.allSettled(
+      work.map(async (item) => {
+        try {
+          return await item()
+        } catch (error) {
+          run.controller.abort(error)
+          throw error
+        }
+      }),
+    )
+    const failed = settled.find((result) => result.status === "rejected")
+    if (failed?.status === "rejected") throw run.controller.signal.reason ?? failed.reason
+  }
+
+  private async authorPlan(
+    parent: string,
+    run: PlanningRun,
+    plan: PlanBrief,
+    feedback: string,
+  ): Promise<void> {
+    const path = join(run.record.directory, "docs", "plans", plan.slug)
+    await safePlanningParents(run.record.directory, `docs/plans/${plan.slug}/tasks`)
+    await mkdir(join(path, "tasks"), { recursive: true })
+    await this.planPass(parent, run, plan, { feedback, round: 0 })
+  }
+
+  private async planPass(
+    parent: string,
+    run: PlanningRun,
+    plan: PlanBrief,
+    pass: { feedback: string; round: number },
+  ): Promise<void> {
+    if (pass.round >= run.config.planCriticIterations)
+      throw new Error(`plan review budget exhausted for ${plan.slug}: ${pass.feedback}`)
+    const files = DOCUMENTS.map((file) => `docs/plans/${plan.slug}/${file}`)
+    await this.role(parent, run, {
+      title: `Architect: ${plan.slug}`,
+      prompt: planAuthorPrompt(run.record, plan, pass.feedback),
+      plan,
+      files,
+    })
+    await this.commit(run, files, `docs(plans): architect ${plan.slug}`)
+    const { plan: validated, issues } = await validatePlan(
+      join(run.record.directory, "docs", "plans", plan.slug),
+    )
+    let feedback = ""
+    if (!validated) feedback = `Structural validation failed: ${issues.join("; ")}`
+    else if (
+      JSON.stringify([...validated.dependsOn].sort()) === JSON.stringify([...plan.dependsOn].sort())
+    ) {
+      const initialIssue = await initialPlanningIssue(validated)
+      if (initialIssue) feedback = initialIssue
+      else {
+        const findings = await this.review(parent, run, plan, pass.feedback)
+        if (findings.length === 0) return
+        feedback = JSON.stringify(findings)
+      }
+    } else feedback = `Restore agreed plan dependencies: ${JSON.stringify(plan.dependsOn)}`
+    await this.planPass(parent, run, plan, { feedback, round: pass.round + 1 })
+  }
+
+  private async integration(parent: string, run: PlanningRun, round = 0): Promise<string> {
+    const head = await revParse(run.record.directory, "HEAD")
+    const findings = await this.review(parent, run)
+    if ((await revParse(run.record.directory, "HEAD")) !== head)
+      throw new Error("planning branch changed during integration review")
+    if (findings.length === 0) return head
+    if (round + 1 >= run.config.integrationReviewIterations)
+      throw new Error(`integration review budget exhausted: ${JSON.stringify(findings)}`)
+    const affected = run.record.plans.filter((plan) =>
+      findings.some((finding) => finding.plan === plan.slug),
+    )
+    await this.parallel(
+      run,
+      affected.map((plan) => () => this.authorPlan(parent, run, plan, JSON.stringify(findings))),
+    )
+    return await this.integration(parent, run, round + 1)
+  }
+
+  private async review(
+    parent: string,
+    run: PlanningRun,
+    plan?: PlanBrief,
+    feedback = "",
+  ): Promise<PlanningFinding[]> {
+    const scope = plan ? `docs/plans/${plan.slug}` : "docs/plans"
+    const before = await planningSnapshot(run.record.directory, scope)
+    const reply = await this.role(parent, run, {
+      title: plan ? `Architect review: ${plan.slug}` : "Architect review: plan integration",
+      prompt: planningReviewPrompt(run.record, plan, feedback),
+    })
+    if (before !== (await planningSnapshot(run.record.directory, scope)))
+      throw new Error("planning reviewer mutated its read-only review scope")
+    return planningFindings(reply, plan ? [plan] : run.record.plans)
+  }
+
+  private async role(parent: string, run: PlanningRun, options: PlanningRole): Promise<string> {
+    const { title, prompt, plan, files = [], reviewerModel = false } = options
+    const release = await run.pool.acquire(run.controller.signal)
+    const binding: PlanningBinding = { run, plan, release, nested: 0, packets: new Set() }
+    const api = taskRoleApi(this.api, parent)
+    let id: string | undefined
+    try {
+      id = await spawnSession(api, {
+        parentID: parent,
+        title,
+        directory: run.record.directory,
+        agent: "build",
+        model:
+          (reviewerModel ? run.config.models.reviewer : run.config.models.architect) ?? run.model,
+        permissions: planningPermissions(
+          run.record.directory,
+          files,
+          Boolean(plan) && !reviewerModel,
+        ),
+      })
+      this.bindings.set(id, binding)
+      return await promptAndExtract(api, id, prompt, {
+        attachments:
+          plan || title === "Architect: planning discovery" ? run.attachments : undefined,
+        retries: run.config.agentRetries,
+        backoffMs: run.config.agentRetryBackoffMs,
+        signal: run.controller.signal,
+      })
+    } catch (error) {
+      run.controller.abort(error)
+      throw error
+    } finally {
+      if (id) {
+        await this.finish(api, parent, id, binding)
+      } else binding.release?.()
+    }
+  }
+
+  private async finish(
+    api: SessionApi,
+    parent: string,
+    id: string,
+    binding: PlanningBinding,
+  ): Promise<void> {
+    try {
+      await finishRoleSession(api, parent, id)
+    } catch (error) {
+      binding.run.controller.abort(error)
+      throw error
+    } finally {
+      this.bindings.delete(id)
+      binding.release?.()
+    }
+  }
+
+  private async nested(
+    parent: string,
+    binding: PlanningBinding,
+    input: { action?: string; file?: string; instructions?: string },
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    const { run, plan } = binding
+    if (!plan) throw new Error("read-only planning roles cannot delegate or checkpoint")
+    signal.throwIfAborted()
+    if (input.action === "checkpoint") {
+      await this.commit(
+        run,
+        DOCUMENTS.map((document) => `docs/plans/${plan.slug}/${document}`),
+        `docs(plans): checkpoint ${plan.slug}`,
+      )
+      return { committed: true }
+    }
+    if (
+      input.action !== "packet" ||
+      !packetFilePattern.test(input.file ?? "") ||
+      !input.instructions?.trim()
+    )
+      throw new Error("packet requires a WWSS-slug.md file and complete task instructions")
+    const file = input.file as string
+    if (binding.packets.has(file)) throw new Error(`packet is already being authored: ${file}`)
+    binding.packets.add(file)
+    binding.nested += 1
+    binding.release?.()
+    binding.release = undefined
+    try {
+      const path = `docs/plans/${plan.slug}/tasks/${file}`
+      const result = await this.role(parent, run, {
+        title: `Reviewer packet author: ${plan.slug}/${file}`,
+        prompt: packetPrompt(plan.slug, file, input.instructions),
+        files: [path],
+        reviewerModel: true,
+      })
+      await this.commit(run, [path], `docs(plans): author ${plan.slug}/${file}`)
+      return { file, result, committed: true }
+    } finally {
+      binding.packets.delete(file)
+      binding.nested -= 1
+      if (binding.nested === 0) binding.release = await run.pool.acquire(run.controller.signal)
+    }
+  }
+
+  private async boundAction(
+    parent: string,
+    binding: PlanningBinding,
+    input: { action?: string; file?: string; instructions?: string },
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    const abort = (): void => binding.run.controller.abort(signal.reason)
+    signal.addEventListener("abort", abort, { once: true })
+    try {
+      return await this.nested(parent, binding, input, signal)
+    } finally {
+      signal.removeEventListener("abort", abort)
+    }
+  }
+
+  private commit(run: PlanningRun, paths: string[], message: string): Promise<unknown> {
+    const operation = this.commits.then(async () => {
+      run.controller.signal.throwIfAborted()
+      const inspected = await Promise.all(
+        paths.map((path) => inspectPlanningFile(run.record.directory, path)),
+      )
+      const existing = inspected.filter((path) => path !== undefined)
+      if (existing.length === 0) throw new Error("worker produced no owned planning files")
+      await gitOk(run.record.directory, ["add", "--", ...existing])
+      const diff = await gitOk(run.record.directory, [
+        "diff",
+        "--cached",
+        "--name-only",
+        "--",
+        ...existing,
+      ])
+      if (diff.trim())
+        await gitOk(run.record.directory, ["commit", "--only", "-m", message, "--", ...existing])
+    })
+    this.commits = operation.catch(() => undefined)
+    return operation
+  }
+
+  /** Cancel active roles, await cleanup, and retain branches, commits and transcripts. */
+  async dispose(): Promise<void> {
+    this.lifetime.abort(new Error("planning plugin unloaded"))
+    const runs = [...this.runs.values()]
+    for (const run of runs) run.controller.abort(new Error("planning plugin unloaded"))
+    await Promise.allSettled(runs.flatMap((run) => (run.operation ? [run.operation] : [])))
+    this.runs.clear()
+    this.requests.clear()
+  }
+}
+
+function planningPermissions(
+  root: string,
+  paths: string[],
+  delegate: boolean,
+): Array<{ action: string; resource: string; effect: string }> {
+  return [
+    { action: "*", resource: "*", effect: "deny" },
+    ...[
+      "read",
+      "grep",
+      "glob",
+      "webfetch",
+      "websearch",
+      "external_directory",
+      "makina_validate_plan",
+      "execute",
+    ].map((action) => ({ action, resource: "*", effect: "allow" })),
+    ...paths.flatMap((path) =>
+      [path, join(root, path)].map((resource) => ({ action: "edit", resource, effect: "allow" })),
+    ),
+    ...(delegate ? [{ action: "makina_plan", resource: "*", effect: "allow" }] : []),
+  ]
+}
+
+async function planningSnapshot(root: string, scope: string, tracked = true): Promise<string> {
+  const hash = createHash("sha256")
+  const files = (
+    await gitOk(root, [
+      "ls-files",
+      ...(tracked ? ["--cached"] : []),
+      "--others",
+      "--exclude-standard",
+      "-z",
+      "--",
+      scope,
+    ])
+  )
+    .split("\0")
+    .filter(Boolean)
+    .sort()
+  const contents = await Promise.all(
+    [...new Set(files)].map(async (file) => {
+      const path = join(root, file)
+      const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error
+      })
+      if (!info) return { file, mode: "deleted", content: "" }
+      if (info.isDirectory()) return { file, mode: String(info.mode), content: "directory" }
+      const content = info.isSymbolicLink() ? await readlink(path) : await readFile(path)
+      return { file, mode: String(info.mode), content }
+    }),
+  )
+  for (const item of contents) hash.update(item.file).update(item.mode).update(item.content)
+  return hash.digest("hex")
+}
+
+async function discoverySnapshot(root: string): Promise<string> {
+  const evidence = await Promise.all([
+    revParse(root, "HEAD"),
+    gitOk(root, ["diff", "--binary", "HEAD"]),
+    gitOk(root, ["status", "--porcelain"]),
+    planningSnapshot(root, ".", false),
+  ])
+  return createHash("sha256").update(JSON.stringify(evidence)).digest("hex")
+}
+
+async function inspectPlanningFile(root: string, path: string): Promise<string | undefined> {
+  await safePlanningParents(root, path.split("/").slice(0, -1).join("/"))
+  const info = await lstat(join(root, path)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+  })
+  if (info?.isSymbolicLink()) throw new Error(`unsafe planning file: ${path}`)
+  if (info?.isFile()) return path
+  const tracked = await gitOk(root, ["ls-files", "--", path])
+  if (tracked.trim()) return path
+  return undefined
+}

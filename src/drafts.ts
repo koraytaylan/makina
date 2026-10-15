@@ -95,11 +95,13 @@ const PLAN_DOCS = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
 /** Return a sorted copy with plan documents before task packets and other files. */
 export function planDocOrder(paths: string[]): string[] {
   const rank = (path: string): number => {
-    const doc = PLAN_DOCS.indexOf(path)
+    const doc = PLAN_DOCS.indexOf(path.slice(path.lastIndexOf("/") + 1))
     if (doc >= 0) {
       return doc
     }
-    return path.startsWith("tasks/") ? TASK_PACKET_SORT_ORDER : OTHER_FILE_SORT_ORDER
+    return path.startsWith("tasks/") || path.includes("/tasks/")
+      ? TASK_PACKET_SORT_ORDER
+      : OTHER_FILE_SORT_ORDER
   }
   return [...paths].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
 }

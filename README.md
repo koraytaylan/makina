@@ -1,13 +1,16 @@
 # opencode-makina
 
 A plugin for [OpenCode](https://opencode.ai/v2/) that implements Makina's
-plan pipeline in the host, not the prompt: `/makina-plan` starts a visible,
-model-pinned orchestrator that screens the request with a reviewer before
-commissioning an architect to author and review a draft staged outside the
-repository,
-`/makina-plan-review` shows the staged draft as a full TUI page,
-`/makina-plan-approve` publishes the approved draft under `docs/plans/`
-(the only step that writes files or commits), and `/makina-implement`
+plan pipeline in the host, not the prompt: `/makina-plan` makes the invoking
+chat the planning orchestrator, which performs preflight itself and commissions
+a discovery architect to propose one or more plans; meaningful choices return
+to the user, otherwise authoring proceeds automatically.
+Per-plan architects delegate individual task packets to reviewer-role authors,
+then independent architects review each plan and the high-level integration.
+All plans are incrementally committed on an isolated `plans/<slug>` branch;
+`/makina-plan-review` browses that batch as a full TUI page, and
+`/makina-plan-approve` squash-merges it into the configured base branch,
+retaining the planning branch; `/makina-implement`
 executes it with the factory state machine. The invoking conversation remains
 the implementation coordinator; each dependency-ready task gets its own
 orchestrator subagent, titled with its role, numbered task ID, and current stage, which
@@ -21,9 +24,9 @@ model, never its work turns).
 | command | what it does |
 | --- | --- |
 | `/makina-init [path]` | Initializes the current checkout, or a relative/absolute directory path (spaces allowed; missing parent folders are created). `~` and `~/...` expand to your home directory; `~user` is refused rather than treated as a relative folder. Relative paths resolve from the current session directory; an explicit path initializes that exact folder rather than its enclosing repository. New/unborn repositories start with `main`, an empty `chore: initial commit`, then `develop` checked out; existing history and unrelated staged files are preserved, and existing repositories must already be on `develop`. Creates `docs/plans/README.md` with the plan authoring/execution/status contract and `.makina/.gitignore` for runtime artifacts, leaving `factory.toml` trackable; existing scaffold files are never overwritten. Commits only newly created scaffold files on `develop` as `chore(makina): initialize plan scaffold`; reruns with no new files create no commit. Moves the same current session through the host API, confirming visible location or a matching durable `session.moved` event within 30 seconds rather than confusing admission with completion or waiting for the invoking chat to become idle; move failures retain the initialized repository and report a blocker. Requires a configured Git identity. |
-| `/makina-plan <objective>` | Admits a visible, model-pinned orchestrator child and returns after its prompt is accepted. The orchestrator checks feasibility, existing code/plans, and whether the request merits a plan with a fresh read-only reviewer; a rejection stops without a draft. On acceptance, it starts an architect with the review feedback, who researches and authors through outline → architecture → task packets → closure, running independent reviews and `makina_validate_plan` until clean. The staged draft is outside the repository (`~/.local/state/makina/drafts/<repo>-<hash>/`, or `$MAKINA_DRAFTS_DIR`); neither orchestrator nor architect may write repository files or git history. The orchestrator reports the finished draft for user review; `/makina-plan-approve` remains a separate, explicit publish-and-commit step. |
-| `/makina-plan-approve <N or name>` | Approves a staged draft: validates it fail-closed against the authoring contract (nothing publishes on any issue), copies it into `docs/plans/` (renumbering when its number was taken since drafting), commits only the plan directory, and consumes the draft. With no argument, approves the only staged draft or lists the staged ones. This is the only step of plan authoring that writes files or commits in the repository. |
-| `/makina-plan-review <N or name>` | **TUI only**: opens the plan review page — a full-page route showing a staged draft with its files in a left sidebar (plan documents first, then task packets) and the selected file's content in a scrollable main area. `↑↓` select a file / scroll content, `tab` switch pane, `r` reload the draft (it may still be growing while the author works), `esc` go back. Read-only: approval stays `/makina-plan-approve`. |
+| `/makina-plan <objective>` | Records the request and planning role in this chat, returning after admission; the main chat acknowledges and performs preflight itself, then calls `makina_plan` for discovery and authoring. Discovery proposes approach, plan count, boundaries, dependencies and material choices; only meaningful decisions pause for user input. Per-plan architects delegate every task packet to its own reviewer-role author; fresh independent architects resolve medium-or-higher findings in scoped plan reviews, then a separate high-level cross-plan review. One total `concurrency` cap covers all active workers, including nested packet authors; waiting architects release their slots. The host serializes scoped commits on each worker's behalf in a dedicated checkout on `plans/<one-to-three-word-slug>` (`-2`, `-3`, etc. on collisions), without switching or changing the user's checkout. Results return through the main chat's tool, never an idle child-only conversation. |
+| `/makina-plan-approve <branch or N>` | Explicitly approves the entire reviewed batch: validates its exact reviewed commit, clean planning checkout, and all plan contracts, then prepares a squash commit in isolation and fast-forwards the configured `base_branch` checkout to it. Requires the invoking checkout to be clean and on that base branch; conflicts, changed review evidence, and numeric plan collisions refuse without modifying it. Retains the planning branch and worker commits; never implements or deletes an unapproved batch. With no argument, selects the only planning branch; ambiguous selections list branches. |
+| `/makina-plan-review <branch or N>` | **TUI only**: browses only the selected planning branch's batch in a full-page route, with documents first, then task packets, and scrollable contents. `↑↓` select / scroll, `tab` switch pane, `r` reload, `esc` go back; no approval or writes occur. |
 | `/makina-implement <plan-dir or N>` | Records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main coordinator acknowledges it and invokes the host-managed `makina_implement` tool, which spawns a role-and-task-ID-titled orchestrator for each ready task, up to `concurrency`; titles show develop → gate → review → land → done (or failed), without plan slugs. Each task orchestrator delegates to nested developer/reviewer agents and can request read-only architect guidance; task results report upwards as they finish. The tool returns the verified final report directly to the conversation. Every review is independent; the host retains gates, retry caps, serialized landings, and integration review. Native tool interruption requests a safe stop after in-flight tasks finish; the dashboard also supports stopping and resuming. |
 | `/makina-config` | **TUI only**: a short guided editor — base branch prompt, land strategy select, concurrency prompt — applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
 | `/makina-orchestrator-model` | **TUI only**: the same searchable model/variant selector, saving only `models.orchestrator`; this selects the model for task orchestrator subagents, and **Use main chat model** removes the override. |
@@ -33,9 +36,39 @@ model, never its work turns).
 | `/makina-repair [what to check and how]` | Preserves the request in the main conversation and spawns a **repair orchestrator** that delegates repairs to an architect and independent read-only validation to another architect; the main chat announces the workflow and relays its verified outcome. Optional instructions focus the targeted plans, otherwise it audits published plan records. Missing implementation remains an explicit blocker, never fabricated completion; no implementation factory run is started. |
 
 No agent files are installed anywhere: everything ships in the plugin.
-Plan authoring uses OpenCode's built-in `build` agent for its orchestrator role,
-not a project-defined `orchestrator` agent; its linked child remains visible
-without queuing activity messages in the idle invoking conversation.
+Planning keeps the invoking model in its main-chat orchestrator role and uses
+OpenCode's built-in `build` agent for its architect and packet-author children;
+it never requires a project-defined `orchestrator` agent.
+
+### Planning ownership and review hierarchy
+
+- The main chat owns preflight and user decisions; discovery owns the highest-level
+  approach and decomposition, not task details.
+- Each plan architect owns its agreed scope, architecture and task breakdown;
+  separate reviewer-model workers fill in one task packet apiece, researching only
+  the APIs and proofs necessary for that task.
+- Independent plan-review architects check architecture/task alignment, coverage,
+  ownership and proofs; only medium, high or critical correctness findings block,
+  and corrective passes focus on affected findings rather than repeating the audit.
+- The integration architect checks only scope coverage, boundaries, interfaces and
+  cross-plan dependencies, trusting independently reviewed lower-level details unless
+  it finds a concrete cross-boundary contradiction.
+- The host owns branch/worktree creation, packet/document-scoped commits, structural
+  validation, bounded review loops, cancellation, and exact-commit acceptance;
+  model claims alone cannot mark a batch ready or approve it.
+- `models.architect` selects discovery, plan owners and independent architect reviews;
+  `models.reviewer` selects task-packet authors; unset roles inherit the main chat's
+  selected model and variant, while the main chat keeps its own model.
+- Pending batches reserve numeric plan IDs, and remain committed and inspectable on
+  failure or cancellation; no reject command or automatic branch deletion exists.
+
+Planning checkouts and host review records live under
+`~/.local/state/makina/planning/<repo>-<hash>/` (respecting `XDG_STATE_HOME`).
+Existing external drafts are never migrated or deleted by the new flow;
+`/makina-plan-review legacy/<N>` and `/makina-plan-approve legacy/<N>` retain the
+old review/publication behavior explicitly; plain numeric review remains
+compatible when no planning branch exists, while approval always targets a
+branch unless `legacy/` is explicitly requested.
 
 ### Implementation ownership
 
@@ -156,7 +189,7 @@ dependency is reported as still blocked even when its records are consistent.
 
 `/makina-plan-review` runs from the same TUI entry: it registers a
 full-page plugin route (`ui.router`) rendered with OpenTUI/solid JSX
-(`src/tuiPlan.tsx`) — the staged draft's files in a left sidebar, the
+(`src/tuiPlan.tsx`) — the branch batch's files in a left sidebar, the
 selected file's content in a scrollable main area, bound to `tab` (switch
 pane), `r` (reload), and `escape` (back).
 
@@ -168,22 +201,19 @@ spend. `/makina-config` reads settings anywhere but writes them only inside a
 git repository.
 
 ```text
-/makina-plan add a retry budget to the HTTP client   # reviewer preflight → architect; draft staged outside the repo
-/makina-plan-review 12                               # TUI page: draft files + content, read-only
-/makina-plan-approve 12                              # publishes docs/plans/0012-... and commits
+/makina-plan add a retry budget to the HTTP client   # main-chat preflight → discovery → branch-based plan batch
+/makina-plan-review plans/client-retries             # TUI page: batch files + content, read-only
+/makina-plan-approve plans/client-retries            # squash-merges reviewed plans to configured base_branch
 /makina-implement docs/plans/0012-retry-budget
 /makina-implement 12
 /makina-repair                                        # orchestrated repair + independent review, feedback here
 /makina-repair check why plan 18 is blocked by 17; inspect Git history and run the relevant task proofs
 ```
 
-Until a draft is approved, `/makina-plan` creates no files and no commits in
-the repository whatsoever: the draft lives in the staging area
-(`~/.local/state/makina/drafts/<repo>-<hash>/NNNN-slug/`, override the base
-with `MAKINA_DRAFTS_DIR`), where you can read and review it — in the TUI,
-`/makina-plan-review` renders it as a full page (file sidebar + content).
-Only `/makina-plan-approve` writes into the repository, and it validates
-fail-closed before it does.
+Before approval, plan files and incremental worker commits already exist on the
+dedicated planning branch, but the invoking checkout and configured base branch
+remain unchanged; only explicit `/makina-plan-approve` lands the reviewed batch,
+always by squash regardless of the implementation factory's `land_strategy`.
 
 The plan directory follows the Makina authoring contract
 (`PLAN.md` with frontmatter `objective`, `depends_on`, `status`, the plan-level
@@ -275,8 +305,8 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.developer_retries` | `3` | fresh retries after the initial failed implementation, then direct architect takeover |
 | `caps.agent_retries` | `3` | transient model/network retries, backoff doubling |
 | `caps.agent_retry_backoff_ms` | `500` | backoff before the first retry |
-| `caps.plan_critic_iterations` | `3` | accepted (authoring concern) |
-| `caps.integration_review_iterations` | `3` | fix-pass rounds over the plan branch |
+| `caps.plan_critic_iterations` | `3` | bounded author/independent-review passes per plan |
+| `caps.integration_review_iterations` | `3` | high-level planning integration review rounds; also factory/repair integration fix-pass rounds |
 | `[[gates]]` | one `true`/`true` | all gates run on the completed integration checkout |
 | `gates.scope` | `"integration"` | only explicit `"task"` gates also run after task development; designate lightweight proofs, never full suites |
 | `gates.inputs` | absent | optional complete repo-relative input globs for content-addressed reuse of successful proofs; omitted means always execute |

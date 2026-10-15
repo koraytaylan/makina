@@ -15,6 +15,7 @@ import { collectDraftFiles, draftsDir, listDrafts, matchDraftName } from "./draf
 import { errorMessage } from "./errorMessage.ts"
 import { repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
+import { listPlanningRecords, selectPlanningRecord } from "./planningBranch.ts"
 
 /** Host-derived text and surface colors used by the read-only draft review page. */
 export interface ReviewTheme {
@@ -47,6 +48,8 @@ export interface PlanReviewProps {
   draft: string
   /** Absolute staged draft directory. */
   draftDir: string
+  /** A branch review displays only the plans owned by that batch, not inherited plans. */
+  planNames?: string[]
   theme: ReviewTheme
   onBack: () => void
   /** Host context; when present the page binds its own keys (tab, r, escape). */
@@ -82,6 +85,7 @@ export function PlanReview(props: PlanReviewProps) {
       setContents,
       setError,
       loadFile,
+      planNames: props.planNames,
     })
   ignoreRejection(reload())
 
@@ -99,9 +103,7 @@ export function PlanReview(props: PlanReviewProps) {
 
   return (
     <PlanReviewView
-      theme={props.theme}
-      draft={props.draft}
-      draftDir={props.draftDir}
+      {...props}
       files={files}
       selected={selected}
       pane={pane}
@@ -163,10 +165,14 @@ async function reloadPlanReviewFiles(options: {
   setContents: (contents: Record<string, string>) => unknown
   setError: (message: string) => unknown
   loadFile: (path: string) => Promise<void>
+  planNames?: string[]
 }): Promise<void> {
   const { draftDir, selected, setFiles, setSelected, setContents, setError, loadFile } = options
   try {
-    const found = await collectDraftFiles(draftDir)
+    const all = await collectDraftFiles(draftDir)
+    const found = options.planNames
+      ? all.filter((path) => options.planNames?.some((name) => path.startsWith(`${name}/`)))
+      : all
     setFiles(found)
     setSelected((index) => Math.min(index, Math.max(found.length - 1, 0)))
     setContents({})
@@ -270,6 +276,7 @@ export function registerPlanReview(context: TuiContext): () => void {
         root?: string
         draft?: string
         planDir?: string
+        planNames?: string[]
         returnTo?: Destination
       }
       const root =
@@ -279,6 +286,7 @@ export function registerPlanReview(context: TuiContext): () => void {
         <PlanReview
           draft={draft}
           draftDir={info.planDir ?? join(draftsDir(root), draft)}
+          planNames={info.planNames}
           theme={reviewTheme(context.theme)}
           context={context}
           onBack={() => context.ui.router.navigate(info.returnTo ?? { type: "home" })}
@@ -313,6 +321,12 @@ export function registerPlanReview(context: TuiContext): () => void {
 async function openReview(context: TuiContext, input: string): Promise<void> {
   const location = context.location ?? context.data.location.default()
   const root = await repositoryRoot(location.directory)
+  const requested = input.trim()
+  const records = await listPlanningRecords(root)
+  if (records.length > 0 && !requested.startsWith("legacy/")) {
+    await openBranchReview(context, { root, records, arg: requested })
+    return
+  }
   const drafts = await listDrafts(root)
   if (drafts.length === 0) {
     context.ui.toast.show({
@@ -322,7 +336,7 @@ async function openReview(context: TuiContext, input: string): Promise<void> {
     })
     return
   }
-  const arg = input.trim()
+  const arg = requested.startsWith("legacy/") ? requested.slice("legacy/".length) : requested
   let name: string | undefined
   if (arg === "") {
     if (drafts.length === 1) {
@@ -353,5 +367,33 @@ async function openReview(context: TuiContext, input: string): Promise<void> {
     type: "plugin",
     name: "makina-plan-review",
     data: { root, draft: name, returnTo },
+  })
+}
+
+async function openBranchReview(
+  context: TuiContext,
+  options: { root: string; records: Awaited<ReturnType<typeof listPlanningRecords>>; arg: string },
+): Promise<void> {
+  const { root, records } = options
+  let arg = options.arg
+  if (!arg && records.length > 1) {
+    const selected = await context.ui.dialog.select({
+      title: "Review a planning branch",
+      options: records.map((entry) => ({ title: entry.branch, value: entry.branch })),
+    })
+    if (!selected) return
+    arg = selected
+  }
+  const record = selectPlanningRecord(records, arg)
+  context.ui.router.navigate({
+    type: "plugin",
+    name: "makina-plan-review",
+    data: {
+      root,
+      draft: record.branch,
+      planDir: join(record.directory, "docs", "plans"),
+      planNames: record.plans.map((plan) => plan.slug),
+      returnTo: context.ui.router.current(),
+    },
   })
 }

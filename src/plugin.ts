@@ -20,6 +20,8 @@ import {
   commandPrefixPattern,
 } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
+import { Planning } from "./planning.ts"
+import { approvePlanningBranch } from "./planningBranch.ts"
 import { pluginSessions } from "./pluginSessions.ts"
 import { recoverFactoryRun } from "./recover.ts"
 import { RepairAgents } from "./repairAgent.ts"
@@ -47,12 +49,24 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
         (!ref.variant || entry.variants.some((variant) => variant.id === ref.variant)),
     )
   })
-  await registerServerTools(context, log, repairs, api)
-  await registerCommands(context, api, log, repairs)
+  const planning = new Planning(api, async (model, root, signal) => {
+    const ref = parseModelRef(model)
+    const output = await context.model.list({ location: { directory: root } }, { signal })
+    return output.data.some(
+      (entry) =>
+        entry.enabled &&
+        entry.providerID === ref.providerID &&
+        entry.id === ref.id &&
+        (!ref.variant || entry.variants.some((variant) => variant.id === ref.variant)),
+    )
+  })
+  await registerServerTools(context, log, repairs, { api, planning })
+  await registerCommands(context, api, log, { repairs, planning })
   log(
     "loaded: /makina-init, /makina-plan, /makina-plan-approve, /makina-implement, /makina-repair, makina_implement, makina_repair, makina_repair_feedback, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
   )
   return async () => {
+    await planning.dispose()
     await repairs.dispose()
     await sessions.dispose()
   }
@@ -62,16 +76,62 @@ async function registerServerTools(
   context: PluginContext,
   log: Log,
   repairs: RepairAgents,
-  api: SessionApi,
+  workflows: { api: SessionApi; planning: Planning },
 ): Promise<void> {
+  const { api, planning } = workflows
   await context.tool.transform((editor) => {
     editor.namespace({ name: "makina", description: "Makina plan factory tooling" })
     addValidatePlanTool(editor)
+    addPlanningTool(editor, planning)
     addConfigTool(editor, context, log)
     addImplementTool(editor, { context, log, api })
     addTaskTool(editor)
     addRepairTool(editor, api)
     addRepairFeedbackTool(editor, repairs)
+  })
+}
+
+function addPlanningTool(editor: ToolEditor, planning: Planning): void {
+  editor.add({
+    name: "plan",
+    description:
+      "Main-chat planning control: discover high-level decomposition, then author the agreed plans on one committed branch through nested, concurrency-limited packet authors and scoped independent architect reviews; bound plan architects alone may request packet authors or checkpoints; never approves or implements.",
+    input: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["discover", "author", "packet", "checkpoint"] },
+        objective: { type: "string" },
+        slug: { type: "string" },
+        plans: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              slug: { type: "string" },
+              objective: { type: "string" },
+              dependsOn: { type: "array", items: { type: "string" } },
+            },
+            required: ["slug", "objective", "dependsOn"],
+            additionalProperties: false,
+          },
+        },
+        file: { type: "string" },
+        instructions: { type: "string" },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+    options: { namespace: "makina", permission: "makina_plan" },
+    execute: async (input, execution) => {
+      try {
+        return toolResult({
+          ok: true,
+          result: await planning.execute(execution.sessionID, input, execution.signal),
+        })
+      } catch (error) {
+        return toolResult({ ok: false, error: errorMessage(error) })
+      }
+    },
   })
 }
 
@@ -362,14 +422,14 @@ async function registerCommands(
   context: PluginContext,
   api: SessionApi,
   log: Log,
-  repairs: RepairAgents,
+  workflows: { repairs: RepairAgents; planning: Planning },
 ): Promise<void> {
   await context.command.transform((editor) => {
     addInitCommand(editor, context, api, log)
     addImplementCommand(editor, api, log)
-    addPlanCommand(editor, context, api, log)
+    addPlanCommand(editor, { api, log, planning: workflows.planning })
     addApprovalCommand(editor, context, api, log)
-    addRepairCommand(editor, api, log, repairs)
+    addRepairCommand(editor, api, log, workflows.repairs)
   })
 }
 
@@ -523,25 +583,22 @@ async function prepareFactoryRun(options: {
 
 function addPlanCommand(
   editor: CommandEditor,
-  context: PluginContext,
-  api: SessionApi,
-  log: Log,
+  dependencies: { api: SessionApi; log: Log; planning: Planning },
 ): void {
   editor.add({
     name: "makina-plan",
     description:
-      "Author a new Makina-style plan for an objective right here in this conversation; the draft stays outside the repository until approved.",
-    execute: (input) => authorCommand(context, api, log, input),
+      "Make this chat the planning orchestrator: preflight, discover plan boundaries, and delegate branch-based authoring with scoped independent reviews.",
+    execute: (input) => authorCommand(dependencies, input),
   })
 }
 
 /** Hand authoring to the invoking conversation without publishing or implementing its draft. */
 async function authorCommand(
-  _context: PluginContext,
-  api: SessionApi,
-  log: Log,
+  dependencies: { api: SessionApi; log: Log; planning: Planning },
   input: CommandInvocation,
 ): Promise<void> {
+  const { api, log, planning } = dependencies
   const mode = input.delivery ?? "steer"
   const objective = (input.prompt.text ?? "").trim().replace(authorCommandPrefixPattern, "").trim()
   if (objective === "") {
@@ -552,12 +609,14 @@ async function authorCommand(
     return
   }
   try {
+    planning.begin(input.sessionID, input.prompt)
     await startPlanAuthor({
       api,
       root: await sessionDirectory(api, input.sessionID),
       invokingSessionID: input.sessionID,
       objective,
       delivery: mode,
+      attachments: input.prompt,
       log,
     })
   } catch (error) {
@@ -578,12 +637,12 @@ function addApprovalCommand(
   editor.add({
     name: "makina-plan-approve",
     description:
-      "Approve a staged plan draft: validate it fail-closed, publish it under docs/plans/, and commit it; implementation is not started.",
+      "Approve a reviewed planning branch by squash-merging its entire plan batch into the configured base branch, retaining the planning branch; never starts implementation.",
     execute: (input) => approvalCommand(context, api, log, input),
   })
 }
 
-/** Publish the explicitly selected draft and relay its outcome; implementation remains separate. */
+/** Land an explicitly selected reviewed batch; legacy publication requires an explicit prefix. */
 async function approvalCommand(
   _context: PluginContext,
   api: SessionApi,
@@ -594,7 +653,9 @@ async function approvalCommand(
   const arg = (input.prompt.text ?? "").trim().replace(approveCommandPrefixPattern, "").trim()
   try {
     const root = await sessionDirectory(api, input.sessionID)
-    const report = await approvePlan({ root, arg, log })
+    const report = arg.startsWith("legacy/")
+      ? await approvePlan({ root, arg: arg.slice("legacy/".length), log })
+      : await approvePlanningBranch(root, arg)
     log(`plan approval finished: ${report.split("\n")[0]}`)
     await notifier(api, input.sessionID, log).report(report, mode)
   } catch (error) {

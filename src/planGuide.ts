@@ -7,15 +7,24 @@ task packets, and durable progress records; it is not a monolithic checklist.
 
 ## Author, review, approve
 
-1. Run /makina-plan <objective> in this repository: a model-pinned orchestrator
-   screens feasibility with an independent reviewer, then commissions an architect
-   to author and independently review the draft until validation is clean.
-2. Drafts remain outside the repository (normally ~/.local/state/makina/drafts/,
-   overridden by MAKINA_DRAFTS_DIR); authoring must not edit repository files or Git.
-3. Inspect the staged draft with /makina-plan-review <number or name> in the TUI.
-4. Explicitly run /makina-plan-approve <number or name>: only approval validates,
-   publishes under docs/plans/NNNN-slug/, and commits the plan, never implements it.
-   Approval can renumber a draft if its number has been taken.
+1. Run /makina-plan <objective>: this main chat becomes the planning orchestrator
+   and performs preflight itself; a discovery architect proposes the approach,
+   number of plans, boundaries and dependencies, asking the user only for material choices.
+2. Each plan architect owns architecture and task breakdown, delegating each packet's
+   details to a separate reviewer-role author; another architect reviews that plan
+   for medium-or-higher correctness findings, ignoring nitpicks; a final architect
+   reviews only high-level cross-plan coverage, interfaces and dependencies.
+3. One total concurrency cap includes nested authors; waiting architects release slots.
+   Workers' owned files are committed incrementally by the host on their behalf on
+   one isolated plans/<one-to-three-word-slug> branch, suffixed -2, -3, etc. on collisions;
+   plans live under docs/plans/NNNN-slug/ and reserve numbers across pending batches.
+   The invoking checkout and configured base branch stay unchanged while authoring.
+4. Inspect /makina-plan-review <branch or number> in the TUI, then explicitly run
+   /makina-plan-approve <branch or number> to validate and squash-merge the exact
+   independently reviewed batch into configured base_branch; the invoking checkout
+   must be clean and on that branch; approval never implements or deletes the planning
+   branch, and unapproved branches may remain idle indefinitely without rejection.
+   Legacy external drafts are preserved; use legacy/<number> explicitly to approve one.
 
 ## Required layout and authoring rules
 

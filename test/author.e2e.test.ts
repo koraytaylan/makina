@@ -1,9 +1,6 @@
 /**
- * Mock-model tests for the orchestrated plan-authoring flow: the orchestrator
- * receives a reviewer-first protocol in a visible child session, and the
- * scripted architect writes a contract-valid draft into external staging
- * outside the repository, while the repository receives no files
- * and no commits until approval publishes the draft under docs/plans/.
+ * Main-chat command admission and backward-compatible legacy draft publication;
+ * branch-based worker and approval lifecycles are exercised in planning.test.ts.
  * No model calls, no OpenCode server.
  */
 import { afterEach, describe, expect, test } from "bun:test"
@@ -213,39 +210,23 @@ test("draft staging inside a repository is refused without writing", async () =>
 })
 
 const AUTHORING_INSTRUCTIONS = [
-  "You are the architect subagent authoring a Makina-style plan",
-  "fresh read-only reviewer subagent",
-  "If rejected, do not create a draft",
-  "all its findings",
+  "planning orchestrator IN THIS MAIN CONVERSATION",
+  "perform preflight YOURSELF",
+  "without creating a branch",
   "add integer math functions with a unit suite",
-  "0003-existing-thing",
-  "read-only reviewer subagent as the plan critic",
-  "`explore` subagents for research and criticism",
-  "makina_validate_plan",
-  "/makina-plan-review 0004",
-  "/makina-plan-approve 0004",
-  "keep it untouched",
+  "highest-level approach",
+  "agreed decomposition",
+  "Ask the user ONLY",
+  "ONE total concurrency budget",
+  "squash-merges",
 ]
 
 test(
-  "the orchestrator receives reviewer-first authoring instructions and the draft stays outside the repository",
+  "the command records the planning protocol in the main chat without starting workers or branches",
   async () => {
     stagingFor()
     const root = await buildRepo("handoff")
-    const api = new FakeApi(async (repoRoot, prompt) => {
-      expect(prompt).toContain("Your plan number is 0004")
-      const staging = draftsDir(repoRoot)
-      expect(prompt).toContain(staging)
-      const planDir = join(staging, "0004-add-math-functions")
-      await mkdir(join(planDir, "tasks"), { recursive: true })
-      await writeFile(join(planDir, "PLAN.md"), "# Add math functions\n")
-      await writeFile(join(planDir, "ARCHITECTURE.md"), ARCHITECTURE)
-      await writeFile(
-        join(planDir, "STATUS.md"),
-        "# Plan 0004 — status\n\n| Run state | Tasks |\n|---|---|\n| Not started | 0/1 |\n",
-      )
-      await writeFile(join(planDir, "tasks", "0101-add-math-functions.md"), TASK_0101)
-    })
+    const api = new FakeApi()
     api.bindRoot(root)
     const logged: string[] = []
     await startPlanAuthor({
@@ -255,28 +236,18 @@ test(
       objective: "add integer math functions with a unit suite",
       log: (message) => logged.push(message),
     })
-    expect(api.saw.sessionID).toBe("child-1")
+    expect(api.saw.sessionID).toBe("main-1")
     expect(api.saw.delivery).toBe("steer")
-    expect(api.saw.created).toMatchObject({ agent: "build", parentID: "main-1" })
-    expect(api.saw.created?.model).toEqual({ providerID: "test", id: "model" })
-    expect(api.saw.created?.permissions).toContainEqual({
-      action: "shell",
-      resource: "git commit*",
-      effect: "deny",
-    })
+    expect(api.saw.created).toBeUndefined()
     for (const instruction of AUTHORING_INSTRUCTIONS) expect(api.saw.prompt).toContain(instruction)
     expect(api.saw.prompt).not.toContain("git commit")
-    expect(logged).toHaveLength(1)
-    expect(logged[0]).toContain("plan 0004: orchestrator child-1 admitted")
+    expect(logged).toHaveLength(0)
     expect(await existingPlans(root)).toEqual(["0003-existing-thing"])
     const status = await sh(root, "git status --porcelain")
     expect(status.output.trim()).toBe("")
     const log = await sh(root, "git log --oneline")
     expect(log.output.trim().split("\n")).toHaveLength(1)
-    const { plan, issues } = await validatePlan(join(draftsDir(root), "0004-add-math-functions"))
-    expect(issues).toEqual([])
-    expect(plan?.tasks[0].id).toBe("add-math-functions")
-    expect(await listDrafts(root)).toEqual(["0004-add-math-functions"])
+    expect(await listDrafts(root)).toEqual([])
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )
@@ -316,7 +287,7 @@ test("authoring uses the built-in agent without stranding activity in the idle p
   expect(events).toEqual(["admitted"])
 })
 
-test("rejected authoring admission stops the child without reporting startup", async () => {
+test("rejected main-chat admission creates no child or startup notice", async () => {
   stagingFor()
   const root = await buildRepo("rejected-admission")
   const api = new FakeApi(() => Promise.reject(new Error("admission failed")))
@@ -346,19 +317,18 @@ test("rejected authoring admission stops the child without reporting startup", a
       log: noop,
     }),
   ).rejects.toThrow("admission failed")
-  expect(events).toEqual(["interrupted"])
+  expect(events).toEqual([])
   expect((await sh(root, "git status --porcelain")).output.trim()).toBe("")
 })
 
 test(
-  "pending drafts are counted in the numbering",
+  "legacy pending drafts remain untouched by the new planning handoff",
   async () => {
     stagingFor()
     const root = await buildRepo("numbering")
     await stageDraft(root, "0004-add-math-functions")
     const api = new FakeApi((_repoRoot, prompt) => {
-      expect(prompt).toContain("Your plan number is 0005")
-      expect(prompt).toContain("Drafts already staged for approval: 0004-add-math-functions")
+      expect(prompt).toContain("Existing external drafts remain untouched")
       return Promise.resolve()
     })
     api.bindRoot(root)
@@ -369,8 +339,8 @@ test(
       objective: "a second plan",
       log: noop,
     })
-    expect(api.saw.prompt).toContain("Your plan number is 0005")
-    expect(api.saw.created).toMatchObject({ agent: "build" })
+    expect(await listDrafts(root)).toEqual(["0004-add-math-functions"])
+    expect(api.saw.created).toBeUndefined()
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )

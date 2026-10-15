@@ -72,9 +72,9 @@ export interface SessionApi {
 }
 
 /**
- * The chat-side contract of every makina command: authoring and repair use
- * visible orchestrator children, while the invoking session coordinates factory
- * control; implementation work always runs in task-orchestrator children,
+ * The chat-side contract of every makina command: planning uses the invoking
+ * chat as orchestrator, repair uses a visible coordinator child, and the invoking
+ * session coordinates factory control; implementation work runs in task-orchestrator children,
  * which delegate to nested role children pinned to a model override or the
  * main chat's selection.
  * Synthetic milestones do not wake the orchestrator, and completed children
@@ -514,7 +514,7 @@ export interface PromptOptions {
 }
 
 /** Bound an operation, clearing its timer on every outcome. */
-async function boundedTurn<T>(
+export async function boundedTurn<T>(
   work: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,
   message = HOST_REQUEST_TIMEOUT_MESSAGE,
