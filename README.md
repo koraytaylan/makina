@@ -56,6 +56,11 @@ it never requires a project-defined `orchestrator` agent.
 - The host owns branch/worktree creation, packet/document-scoped commits, structural
   validation, bounded review loops, cancellation, and exact-commit acceptance;
   model claims alone cannot mark a batch ready or approve it.
+- Planning tools in other locations route admitted sessions to their owning host,
+  preserving scoped authority and one concurrency budget; disposing that owner
+  cancels its work and revokes bindings, while disposing an unrelated instance
+  does not. Delegation failures stop with their original cause instead of spending
+  the structural-review budget, and missing packets retain the author's blocker.
 - `models.architect` selects discovery, plan owners and independent architect reviews;
   `models.reviewer` selects task-packet authors; unset roles inherit the main chat's
   selected model and variant, while the main chat keeps its own model.

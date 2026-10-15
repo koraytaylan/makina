@@ -127,8 +127,7 @@ class PlanningApi implements SessionApi {
     const session = this.sessions.get(input.sessionID)
     this.prompts.push(input.text)
     if (input.files?.length) this.files.push(input.files)
-    if (!session && input.sessionID === "main") return { id: input.id }
-    if (!session) throw new Error("missing fake role")
+    if (!session) return { id: input.id }
     session.messages.push({ type: "user", id: input.id, text: input.text })
     const reply = await this.respond(session, input.text)
     session.messages.push({
@@ -159,6 +158,9 @@ class PlanningApi implements SessionApi {
       return "COMPLETE"
     }
     if (session.title.startsWith("Architect review:")) return this.review(session)
+    return await this.authorPlan(session, text)
+  }
+  private async authorPlan(session: FakeSession, text: string): Promise<string> {
     const match = planOwnerPattern.exec(text)
     if (!match) throw new Error("missing plan owner")
     const slug = match[1]
@@ -175,6 +177,18 @@ class PlanningApi implements SessionApi {
         ? "---\nstatus: completed\n---\n"
         : "---\nstatus: todo\n---\n# Status\nNot started: 0/1\n",
     )
+    if (this.controls.has("noDelegation")) return "BLOCKED: packet delegation unavailable"
+    if (this.controls.has("failedDelegation")) {
+      try {
+        await this.planner.execute(
+          session.id,
+          { action: "packet", file: "invalid", instructions: "Invalid packet" },
+          signal(),
+        )
+      } catch {
+        return "BLOCKED: host refused packet delegation"
+      }
+    }
     await this.planner.execute(session.id, { action: "checkpoint" }, signal())
     await this.planner.execute(
       session.id,
@@ -230,9 +244,13 @@ function plannerFor(root: string): { api: PlanningApi; planner: Planning } {
   return { api, planner }
 }
 
-async function author(planner: Planning, plans = briefs): Promise<unknown> {
-  await planner.execute("main", { action: "discover", objective: "Build math" }, signal())
-  return planner.execute("main", { action: "author", slug: "math-tools", plans }, signal())
+async function author(
+  planner: Planning,
+  plans = briefs,
+  sessionId: string = crypto.randomUUID(),
+): Promise<unknown> {
+  await planner.execute(sessionId, { action: "discover", objective: "Build math" }, signal())
+  return planner.execute(sessionId, { action: "author", slug: "math-tools", plans }, signal())
 }
 
 test(
@@ -520,6 +538,112 @@ test(
   TEST_TIMEOUT_MS,
 )
 
+test.each(["noDelegation", "failedDelegation"])(
+  "delegation blocker %s stops the first author pass without spending the review budget",
+  async (mode) => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add(mode)
+    await expect(author(planner, [briefs[0]])).rejects.toThrow(
+      mode === "noDelegation"
+        ? "planning author produced no task packets for 0001-math-core: BLOCKED: packet delegation unavailable"
+        : "packet requires a WWSS-slug.md file and complete task instructions",
+    )
+    expect(
+      [...api.sessions.values()].filter((session) => session.title.startsWith("Architect: 000")),
+    ).toHaveLength(1)
+    const [record] = await listPlanningRecords(root)
+    expect(record.readyOid).toBeUndefined()
+    expect(await statusClean(root)).toBe(true)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "disposing a routing instance preserves its owner's active run and stale roles lose authority",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    const peer = new Planning(api, () => Promise.resolve(true))
+    planners.push(peer)
+    const started = Promise.withResolvers<void>()
+    const hold = Promise.withResolvers<void>()
+    api.discoveryStarted = () => started.resolve()
+    api.holdDiscovery = () => hold.promise
+    const pending = planner.execute("main", { action: "discover", objective: "math" }, signal())
+    await started.promise
+    try {
+      expect(() => peer.begin("main")).toThrow("already active")
+      await peer.dispose()
+      hold.resolve()
+      await pending
+      const role = [...api.sessions.values()][0]
+      const router = new Planning(api, () => Promise.resolve(true))
+      planners.push(router)
+      await expect(router.execute(role.id, { action: "checkpoint" }, signal())).rejects.toThrow(
+        "not authorized",
+      )
+      await planner.dispose()
+      await expect(router.execute("main", { action: "author" }, signal())).rejects.toThrow(
+        "run discovery",
+      )
+    } finally {
+      hold.resolve()
+      await pending.catch(() => undefined)
+    }
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a separately loaded module shares ownership and owner disposal cancels routed work",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    const reloaded = (await import(
+      new URL(`../src/planning.ts?instance=${crypto.randomUUID()}`, import.meta.url).href
+    )) as typeof import("../src/planning.ts")
+    const peer = new reloaded.Planning(api, () => Promise.resolve(true))
+    planners.push(peer)
+    api.planner = peer
+    await planner.execute("main", { action: "discover", objective: "math" }, signal())
+    await peer.execute(
+      "main",
+      { action: "author", slug: "math-tools", plans: [briefs[0]] },
+      signal(),
+    )
+    expect((await listPlanningRecords(root))[0].readyOid).toBeDefined()
+    const started = Promise.withResolvers<void>()
+    const hold = Promise.withResolvers<void>()
+    api.discoveryStarted = () => started.resolve()
+    api.holdDiscovery = () => hold.promise
+    const pending = planner.execute("main", { action: "discover", objective: "math" }, signal())
+    const outcome = pending.catch((error: unknown) => error)
+    await started.promise
+    try {
+      await expect(
+        peer.execute("unrelated", { action: "discover", objective: "math" }, signal()),
+      ).rejects.toThrow("another planning workflow")
+      await planner.dispose()
+      expect(await outcome).toMatchObject({ message: "planning plugin unloaded" })
+      await expect(peer.execute("main", { action: "author" }, signal())).rejects.toThrow(
+        "run discovery",
+      )
+      const role = [...api.sessions.values()].at(-1)
+      if (!role) throw new Error("discovery role was not admitted")
+      await expect(peer.execute(role.id, { action: "checkpoint" }, signal())).rejects.toThrow(
+        "not authorized",
+      )
+      api.holdDiscovery = undefined
+      await peer.execute("main", { action: "discover", objective: "new math goal" }, signal())
+    } finally {
+      hold.resolve()
+      await pending.catch(() => undefined)
+    }
+  },
+  TEST_TIMEOUT_MS,
+)
+
 test(
   "approval accepts unrelated base advances but refuses plan-number conflicts without base mutation",
   async () => {
@@ -622,7 +746,7 @@ test(
     planner.begin("main", {
       files: [{ uri: "file:///source/goal.md", mention: { start: 0, end: 4, text: "goal" } }],
     })
-    await author(planner, [briefs[0]])
+    await author(planner, [briefs[0]], "main")
     expect(await currentBranch(root)).toBe("user-work")
     expect(await revParse(root, "HEAD")).toBe(before)
     expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("user.txt\n")
@@ -654,8 +778,7 @@ async function executeRegisteredPlan(
   return result.result
 }
 
-async function pluginFixture(root: string) {
-  const api = new PlanningApi(root)
+async function pluginFixture(root: string, api = new PlanningApi(root)) {
   const tools = new Map<string, Info>()
   const commands = new Map<string, CommandDefinition>()
   const context = {
@@ -730,6 +853,52 @@ test(
       ).toContain("objective:")
     } finally {
       await wired.dispose()
+    }
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "worktree plugin tools route main-chat and nested packet actions to the admitting owner",
+  async () => {
+    const root = await fixture()
+    const origin = await pluginFixture(root)
+    const worktree = await pluginFixture(root, origin.api)
+    try {
+      await executeRegisteredPlan(
+        origin.tools,
+        "main",
+        { action: "discover", objective: "Build math" },
+        signal(),
+      )
+      const result = (await executeRegisteredPlan(
+        worktree.tools,
+        "main",
+        { action: "author", slug: "math-tools", plans: [briefs[0]] },
+        signal(),
+      )) as { reviewedCommit: string }
+      const [record] = await listPlanningRecords(root)
+      expect(record.readyOid).toBe(result.reviewedCommit)
+      expect(await statusClean(record.directory)).toBe(true)
+      expect(
+        await readFile(
+          join(record.directory, "docs/plans/0001-math-core/tasks/0101-addition.md"),
+          "utf8",
+        ),
+      ).toContain("[INV-1]")
+      const packet = [...origin.api.sessions.values()].find((session) =>
+        session.title.startsWith("Reviewer packet author:"),
+      )
+      if (!packet) throw new Error("nested packet author was not admitted")
+      await expect(
+        executeRegisteredPlan(worktree.tools, "unbound-session", { action: "packet" }, signal()),
+      ).rejects.toThrow("not authorized")
+      await expect(
+        executeRegisteredPlan(worktree.tools, packet.id, { action: "checkpoint" }, signal()),
+      ).rejects.toThrow("not authorized")
+    } finally {
+      await worktree.dispose()
+      await origin.dispose()
     }
   },
   TEST_TIMEOUT_MS,

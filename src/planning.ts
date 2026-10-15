@@ -36,7 +36,24 @@ import {
 const packetFilePattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u
 const DOCUMENTS = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
 const HOST_REQUEST_TIMEOUT_MS = 30_000
-const activeRepositories = new Set<string>()
+const REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
+
+interface PlanningRegistry {
+  owners: Map<string, Planning>
+  activeRepositories: Set<string>
+}
+
+// Location-scoped plugin instances must dispatch to the host that admitted the session.
+// Keep ownership across module reloads, but never transfer a disposed owner's authority.
+function planningRegistry(): PlanningRegistry {
+  const host = globalThis as typeof globalThis & Record<symbol, PlanningRegistry | undefined>
+  const registry = host[REGISTRY_KEY] ?? {
+    owners: new Map<string, Planning>(),
+    activeRepositories: new Set<string>(),
+  }
+  host[REGISTRY_KEY] = registry
+  return registry
+}
 
 interface PlanningBinding {
   run: PlanningRun
@@ -101,15 +118,23 @@ export class Planning {
   /** A new explicit command replaces only an idle decomposition, never active work or its branch. */
   begin(sessionId: string, attachments?: ReturnType<typeof planningAttachments>): void {
     this.lifetime.signal.throwIfAborted()
+    const owner = planningRegistry().owners.get(sessionId)
+    if (owner && owner !== this) {
+      owner.begin(sessionId, attachments)
+      return
+    }
     if (this.runs.get(sessionId)?.operation)
       throw new Error("planning is already active in this conversation")
     this.runs.delete(sessionId)
     this.requests.set(sessionId, planningAttachments(attachments))
+    planningRegistry().owners.set(sessionId, this)
   }
 
   /** Execute only main-chat discovery/authoring or the bound architect's packet/checkpoint operation. */
   async execute(sessionId: string, raw: unknown, signal: AbortSignal): Promise<unknown> {
     this.lifetime.signal.throwIfAborted()
+    const owner = planningRegistry().owners.get(sessionId)
+    if (owner && owner !== this) return await owner.execute(sessionId, raw, signal)
     const input = raw as {
       action?: string
       objective?: string
@@ -153,6 +178,7 @@ export class Planning {
     const repositoryKey = (
       await gitOk(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
     ).trim()
+    const { activeRepositories } = planningRegistry()
     if (activeRepositories.has(repositoryKey))
       throw new Error("another planning workflow is active in this repository")
     activeRepositories.add(repositoryKey)
@@ -204,6 +230,7 @@ export class Planning {
     }
     this.lifetime.signal.throwIfAborted()
     this.runs.set(sessionId, run)
+    planningRegistry().owners.set(sessionId, this)
     return run
   }
 
@@ -234,6 +261,7 @@ export class Planning {
       })
     } catch (error) {
       this.runs.delete(sessionId)
+      planningRegistry().owners.delete(sessionId)
       throw error
     }
   }
@@ -251,6 +279,9 @@ export class Planning {
     run.operation = operation
     try {
       return await operation
+    } catch (error) {
+      run.controller.signal.throwIfAborted()
+      throw error
     } finally {
       signal.removeEventListener("abort", abort)
       run.operation = undefined
@@ -264,6 +295,7 @@ export class Planning {
     plans: PlanBrief[],
   ): Promise<unknown> {
     const root = run.record.root
+    const { activeRepositories } = planningRegistry()
     if (activeRepositories.has(run.repositoryKey))
       throw new Error("another planning workflow is active in this repository")
     if (run.record.branch)
@@ -301,7 +333,10 @@ export class Planning {
       }
     } finally {
       activeRepositories.delete(run.repositoryKey)
-      if (run.record.branch) this.runs.delete(sessionId)
+      if (run.record.branch) {
+        this.runs.delete(sessionId)
+        planningRegistry().owners.delete(sessionId)
+      }
     }
   }
 
@@ -341,16 +376,19 @@ export class Planning {
     if (pass.round >= run.config.planCriticIterations)
       throw new Error(`plan review budget exhausted for ${plan.slug}: ${pass.feedback}`)
     const files = DOCUMENTS.map((file) => `docs/plans/${plan.slug}/${file}`)
-    await this.role(parent, run, {
+    const reply = await this.role(parent, run, {
       title: `Architect: ${plan.slug}`,
       prompt: planAuthorPrompt(run.record, plan, pass.feedback),
       plan,
       files,
     })
+    run.controller.signal.throwIfAborted()
     await this.commit(run, files, `docs(plans): architect ${plan.slug}`)
     const { plan: validated, issues } = await validatePlan(
       join(run.record.directory, "docs", "plans", plan.slug),
     )
+    if (issues.includes("plan has no task documents"))
+      throw new Error(`planning author produced no task packets for ${plan.slug}: ${reply}`)
     let feedback = ""
     if (!validated) feedback = `Structural validation failed: ${issues.join("; ")}`
     else if (
@@ -423,6 +461,7 @@ export class Planning {
         ),
       })
       this.bindings.set(id, binding)
+      planningRegistry().owners.set(id, this)
       return await promptAndExtract(api, id, prompt, {
         attachments:
           plan || title === "Architect: planning discovery" ? run.attachments : undefined,
@@ -453,6 +492,7 @@ export class Planning {
       throw error
     } finally {
       this.bindings.delete(id)
+      planningRegistry().owners.delete(id)
       binding.release?.()
     }
   }
@@ -513,6 +553,9 @@ export class Planning {
     signal.addEventListener("abort", abort, { once: true })
     try {
       return await this.nested(parent, binding, input, signal)
+    } catch (error) {
+      binding.run.controller.abort(error)
+      throw error
     } finally {
       signal.removeEventListener("abort", abort)
     }
@@ -549,6 +592,9 @@ export class Planning {
     await Promise.allSettled(runs.flatMap((run) => (run.operation ? [run.operation] : [])))
     this.runs.clear()
     this.requests.clear()
+    for (const [sessionId, owner] of planningRegistry().owners) {
+      if (owner === this) planningRegistry().owners.delete(sessionId)
+    }
   }
 }
 
