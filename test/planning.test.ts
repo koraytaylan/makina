@@ -177,7 +177,17 @@ class PlanningApi implements SessionApi {
         ? "---\nstatus: completed\n---\n"
         : "---\nstatus: todo\n---\n# Status\nNot started: 0/1\n",
     )
+    if (this.controls.has("missingTasksDirectory")) {
+      await rm(join(path, "tasks"), { recursive: true, force: true })
+      return "BLOCKED: packet delegation unavailable"
+    }
+    if (this.controls.has("selfAuthoredPacket")) {
+      await writeFile(join(path, "tasks", "0101-addition.md"), taskPacket())
+      return "BLOCKED: packet delegation unavailable"
+    }
     if (this.controls.has("noDelegation")) return "BLOCKED: packet delegation unavailable"
+    if (this.controls.has("reusePacket") && text.includes("Clarify the public addition interface"))
+      return "COMPLETE"
     if (this.controls.has("failedDelegation")) {
       try {
         await this.planner.execute(
@@ -199,6 +209,13 @@ class PlanningApi implements SessionApi {
       },
       signal(),
     )
+    if (this.controls.has("undelegatedPacket")) {
+      await writeFile(join(path, "tasks", "0102-extra.md"), taskPacket())
+    }
+    if (this.controls.has("removedDelegatedPackets"))
+      await rm(join(path, "tasks"), { recursive: true, force: true })
+    if (this.controls.has("emptyDelegatedPackets"))
+      await rm(join(path, "tasks", "0101-addition.md"))
     return "COMPLETE"
   }
   private async review(session: FakeSession): Promise<string> {
@@ -484,19 +501,15 @@ test(
   TEST_TIMEOUT_MS,
 )
 
-test(
-  "unsupported COMPLETE or structural failure cannot make a batch ready",
-  async () => {
-    await Promise.all(
-      ["invalidPacket", "omitPacket", "precomplete", "precompletePlan"].map(async (mode) => {
-        const root = await fixture()
-        const { planner, api } = plannerFor(root)
-        api.controls.add(mode)
-        await expect(author(planner, [briefs[0]])).rejects.toThrow()
-        expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
-        expect(await statusClean(root)).toBe(true)
-      }),
-    )
+test.each(["invalidPacket", "omitPacket", "precomplete", "precompletePlan"])(
+  "unsupported COMPLETE or structural failure %s cannot make a batch ready",
+  async (mode) => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add(mode)
+    await expect(author(planner, [briefs[0]])).rejects.toThrow()
+    expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
+    expect(await statusClean(root)).toBe(true)
   },
   TEST_TIMEOUT_MS,
 )
@@ -538,23 +551,79 @@ test(
   TEST_TIMEOUT_MS,
 )
 
-test.each(["noDelegation", "failedDelegation"])(
+test.each(["noDelegation", "missingTasksDirectory", "selfAuthoredPacket", "failedDelegation"])(
   "delegation blocker %s stops the first author pass without spending the review budget",
   async (mode) => {
     const root = await fixture()
     const { planner, api } = plannerFor(root)
     api.controls.add(mode)
     await expect(author(planner, [briefs[0]])).rejects.toThrow(
-      mode === "noDelegation"
-        ? "planning author produced no task packets for 0001-math-core: BLOCKED: packet delegation unavailable"
-        : "packet requires a WWSS-slug.md file and complete task instructions",
+      mode === "failedDelegation"
+        ? "packet requires a WWSS-slug.md file and complete task instructions"
+        : "planning author produced no task packets for 0001-math-core: BLOCKED: packet delegation unavailable",
     )
     expect(
       [...api.sessions.values()].filter((session) => session.title.startsWith("Architect: 000")),
     ).toHaveLength(1)
+    expect(
+      [...api.sessions.values()].filter((session) => session.title.startsWith("Architect review:")),
+    ).toHaveLength(0)
     const [record] = await listPlanningRecords(root)
     expect(record.readyOid).toBeUndefined()
     expect(await statusClean(root)).toBe(true)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test.each(["removedDelegatedPackets", "emptyDelegatedPackets"])(
+  "lost delegated output %s stops the first pass without consuming review retries",
+  async (mode) => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add(mode)
+    await expect(author(planner, [briefs[0]])).rejects.toThrow(
+      "planning author produced no task packets for 0001-math-core: COMPLETE",
+    )
+    expect(
+      [...api.sessions.values()].filter((session) => session.title.startsWith("Architect: 000")),
+    ).toHaveLength(1)
+    expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "document correction retains prior delegated packets without reauthoring unaffected work",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("rejectPlanOnce")
+    api.controls.add("reusePacket")
+    await author(planner, [briefs[0]])
+    expect((await listPlanningRecords(root))[0].readyOid).toBeDefined()
+    expect(
+      [...api.sessions.values()].filter((session) => session.title.startsWith("Reviewer packet")),
+    ).toHaveLength(1)
+    expect(
+      [...api.sessions.values()].filter((session) => session.title.startsWith("Architect: 000")),
+    ).toHaveLength(2)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "an extra packet without a successful delegated author fails before structural review retries",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("undelegatedPacket")
+    await expect(author(planner, [briefs[0]])).rejects.toThrow(
+      "task packet has no delegated author: docs/plans/0001-math-core/tasks/0102-extra.md",
+    )
+    expect(
+      [...api.sessions.values()].filter((session) => session.title.startsWith("Architect: 000")),
+    ).toHaveLength(1)
+    expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
   },
   TEST_TIMEOUT_MS,
 )
@@ -880,6 +949,20 @@ test(
       const [record] = await listPlanningRecords(root)
       expect(record.readyOid).toBe(result.reviewedCommit)
       expect(await statusClean(record.directory)).toBe(true)
+      for (const session of origin.api.sessions.values()) {
+        expect(session.permissions).toContainEqual({
+          action: "execute",
+          resource: "*",
+          effect: "allow",
+        })
+        if (session.title.startsWith("Architect: 000")) {
+          expect(session.permissions).toContainEqual({
+            action: "makina_plan",
+            resource: "*",
+            effect: "allow",
+          })
+        }
+      }
       expect(
         await readFile(
           join(record.directory, "docs/plans/0001-math-core/tasks/0101-addition.md"),

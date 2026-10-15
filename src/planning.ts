@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { lstat, mkdir, readFile, readlink } from "node:fs/promises"
+import { lstat, mkdir, readdir, readFile, readlink } from "node:fs/promises"
 import { join } from "node:path"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
@@ -226,6 +226,7 @@ export class Planning {
       config,
       model,
       pool: new PlanningPool(config.concurrency),
+      packetFiles: new Set(),
       controller: new AbortController(),
     }
     this.lifetime.signal.throwIfAborted()
@@ -384,11 +385,10 @@ export class Planning {
     })
     run.controller.signal.throwIfAborted()
     await this.commit(run, files, `docs(plans): architect ${plan.slug}`)
+    await this.requireDelegatedPackets(run, plan, reply)
     const { plan: validated, issues } = await validatePlan(
       join(run.record.directory, "docs", "plans", plan.slug),
     )
-    if (issues.includes("plan has no task documents"))
-      throw new Error(`planning author produced no task packets for ${plan.slug}: ${reply}`)
     let feedback = ""
     if (!validated) feedback = `Structural validation failed: ${issues.join("; ")}`
     else if (
@@ -403,6 +403,30 @@ export class Planning {
       }
     } else feedback = `Restore agreed plan dependencies: ${JSON.stringify(plan.dependsOn)}`
     await this.planPass(parent, run, plan, { feedback, round: pass.round + 1 })
+  }
+
+  private async requireDelegatedPackets(
+    run: PlanningRun,
+    plan: PlanBrief,
+    reply: string,
+  ): Promise<void> {
+    const directory = `docs/plans/${plan.slug}/tasks`
+    if (![...run.packetFiles].some((path) => path.startsWith(`${directory}/`)))
+      throw new Error(`planning author produced no task packets for ${plan.slug}: ${reply}`)
+    const files = await readdir(join(run.record.directory, directory)).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error
+        return [] as string[]
+      },
+    )
+    const packets = files.filter((file) => file.endsWith(".md"))
+    if (packets.length === 0)
+      throw new Error(`planning author produced no task packets for ${plan.slug}: ${reply}`)
+    for (const file of packets) {
+      const path = `${directory}/${file}`
+      if (!run.packetFiles.has(path))
+        throw new Error(`task packet has no delegated author: ${path}`)
+    }
   }
 
   private async integration(parent: string, run: PlanningRun, round = 0): Promise<string> {
@@ -535,6 +559,7 @@ export class Planning {
         reviewerModel: true,
       })
       await this.commit(run, [path], `docs(plans): author ${plan.slug}/${file}`)
+      run.packetFiles.add(path)
       return { file, result, committed: true }
     } finally {
       binding.packets.delete(file)
@@ -613,6 +638,7 @@ function planningPermissions(
       "websearch",
       "external_directory",
       "makina_validate_plan",
+      // Code Mode is the transport for plugin tools; nested calls still enforce their permissions.
       "execute",
     ].map((action) => ({ action, resource: "*", effect: "allow" })),
     ...paths.flatMap((path) =>

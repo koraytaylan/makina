@@ -29,6 +29,8 @@ export interface PlanningRun {
   config: FactoryConfig
   model: string
   pool: PlanningPool
+  /** Packet paths successfully authored and committed through this run's nested workers. */
+  packetFiles: Set<string>
   controller: AbortController
   operation?: Promise<unknown>
 }
