@@ -32,6 +32,7 @@ import {
   spawnSession,
   taskRoleApi,
 } from "./sessions.ts"
+import { structuredReply } from "./structuredReply.ts"
 
 const packetFilePattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u
 const DOCUMENTS = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
@@ -79,8 +80,8 @@ interface PlanningRole {
 
 /** Fail closed on malformed review output; low-severity observations never enter the fix loop. */
 export function planningFindings(text: string, plans: PlanBrief[]): PlanningFinding[] {
-  const parsed = JSON.parse(text) as { findings?: unknown }
-  if (!Array.isArray(parsed.findings)) throw new Error("review must return a findings array")
+  const parsed = structuredReply(text)
+  if (!Array.isArray(parsed?.findings)) throw new Error("review must return a findings array")
   return parsed.findings.flatMap((raw: unknown) => {
     if (!raw || typeof raw !== "object") throw new Error("invalid planning finding")
     const finding = raw as PlanningFinding

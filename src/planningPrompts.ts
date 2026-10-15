@@ -79,5 +79,5 @@ ${scope}
 ${plan ? `Agreed objective: ${plan.objective}; exact plan prerequisites: ${JSON.stringify(plan.dependsOn)}; verify scope against this agreement, not just against the author's own prose.` : ""}
 ${feedback ? `This is a corrective pass: focus on the prior findings and their affected interfaces, trusting unaffected prior work instead of restarting a comprehensive audit; prior feedback: ${feedback}` : "Initial independent review of this scope."}
 Report ONLY medium, high or critical correctness findings; omit cosmetic/low-severity nitpicks entirely. Never edit, commit, delegate, implement, or change requirements to obtain acceptance.
-Return exactly one JSON object, no Markdown fences: {"findings":[{"severity":"medium"|"high"|"critical","plan":"numbered-plan-slug","message":"specific evidence and required correction"}]}; findings:[] means ACCEPT with zero blocking findings. Every finding must name an assigned plan; empty or malformed output is not acceptance.`
+Return exactly one JSON object, bare or in one JSON code fence: {"findings":[{"severity":"medium"|"high"|"critical","plan":"numbered-plan-slug","message":"specific evidence and required correction"}]}; findings:[] means ACCEPT with zero blocking findings. Every finding must name an assigned plan; empty, malformed or multiple payloads are not acceptance.`
 }

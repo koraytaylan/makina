@@ -50,6 +50,8 @@ it never requires a project-defined `orchestrator` agent.
 - Independent plan-review architects check architecture/task alignment, coverage,
   ownership and proofs; only medium, high or critical correctness findings block,
   and corrective passes focus on affected findings rather than repeating the audit.
+  Review replies may wrap one JSON object in a code fence or prose; malformed,
+  ambiguous or multiple payloads fail closed without discarding blocking findings.
 - The integration architect checks only scope coverage, boundaries, interfaces and
   cross-plan dependencies, trusting independently reviewed lower-level details unless
   it finds a concrete cross-boundary contradiction.

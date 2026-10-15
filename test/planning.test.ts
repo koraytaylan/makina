@@ -23,6 +23,7 @@ import type { SessionApi } from "../src/sessions.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 
 const TEST_TIMEOUT_MS = 30_000
+const EMPTY_PLANNING_REVIEW = JSON.stringify({ findings: [] })
 const packetPathPattern = /ONLY docs\/plans\/([^/]+)\/tasks\/([^\s.]+\.md)/u
 const planOwnerPattern = /OWNER of docs\/plans\/([^/]+)\//u
 const roots: string[] = []
@@ -231,7 +232,7 @@ class PlanningApi implements SessionApi {
       this.controls.has("failReview") ||
       this.controls.has(integration ? "rejectIntegrationOnce" : "rejectPlanOnce")
     this.controls.delete(integration ? "rejectIntegrationOnce" : "rejectPlanOnce")
-    return JSON.stringify({
+    const reply = JSON.stringify({
       findings: reject
         ? [
             {
@@ -242,6 +243,9 @@ class PlanningApi implements SessionApi {
           ]
         : [],
     })
+    if (this.controls.has("fencedReview")) return `\`\`\`json\n${reply}\n\`\`\``
+    if (this.controls.has("proseReview")) return `Review complete.\n${reply}\nEnd of review.`
+    return reply
   }
 }
 
@@ -441,6 +445,65 @@ test("only structured medium-or-higher findings block acceptance", () => {
     planningFindings('{"findings":[{"severity":"high","plan":"other","message":"bad"}]}', briefs),
   ).toThrow()
 })
+
+test.each(["bare", "fenced", "prose"])(
+  "planning review %s payload preserves blocking findings and string delimiters",
+  (wrapper) => {
+    const findings: ReturnType<typeof planningFindings> = [
+      { severity: "high", plan: briefs[0].slug, message: 'Use `theme.text` for {"status"}.' },
+      { severity: "medium", plan: briefs[0].slug, message: "Test six status mappings." },
+      { severity: "critical", plan: briefs[1].slug, message: "Resolve the dependency contract." },
+    ]
+    const payload = JSON.stringify({ findings })
+    const wrapped =
+      wrapper === "bare"
+        ? payload
+        : wrapper === "fenced"
+          ? `\`\`\`json\n${payload}\n\`\`\``
+          : `Review complete.\n${payload}\nEnd of review.`
+    expect(planningFindings(wrapped, briefs)).toEqual(findings)
+  },
+)
+
+test.each([
+  "null",
+  "[]",
+  '[{"findings":[]}]',
+  '{"findings":{}}',
+  `${EMPTY_PLANNING_REVIEW}\n${EMPTY_PLANNING_REVIEW}`,
+  `\`\`\`json\n${EMPTY_PLANNING_REVIEW}\n\`\`\`\n\`\`\`json\n${JSON.stringify({ findings: [null] })}\n\`\`\``,
+  `${EMPTY_PLANNING_REVIEW}\n{"findings":`,
+])("ambiguous or invalid planning review fails closed: %s", (reply) => {
+  expect(() => planningFindings(reply, briefs)).toThrow("review must return a findings array")
+})
+
+test.each(["fencedReview", "proseReview"])(
+  "wrapped %s rejections reach correction at both review scopes before readiness",
+  async (mode) => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add(mode)
+    api.controls.add("rejectPlanOnce")
+    api.controls.add("rejectIntegrationOnce")
+    await author(planner, [briefs[0]])
+    const [record] = await listPlanningRecords(root)
+    expect(record.readyOid).toBeDefined()
+    const planReviews = api.prompts.filter((text) => text.includes("Review ONLY docs/plans/"))
+    const integrationReviews = api.prompts.filter((text) => text.includes("HIGH-LEVEL integration"))
+    const initialAndCorrectedPlanReviews = 3
+    expect(planReviews).toHaveLength(initialAndCorrectedPlanReviews)
+    expect(integrationReviews).toHaveLength(2)
+    expect(planReviews[1]).toContain("Clarify the public addition interface.")
+    const corrections = api.prompts.filter(
+      (text) =>
+        text.includes("OWNER of docs/plans/") &&
+        text.includes("Clarify the public addition interface."),
+    )
+    expect(corrections).toHaveLength(2)
+    expect(await statusClean(root)).toBe(true)
+  },
+  TEST_TIMEOUT_MS,
+)
 
 test("shared slots bound active work, release idempotently, and cancel queued workers", async () => {
   const pool = new PlanningPool(1)
