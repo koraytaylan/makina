@@ -375,7 +375,7 @@ test("prose-wrapped architect completion reaches a real independent reviewer wit
   ])
 })
 
-test("malformed completion stays in repair and tells the next architect which contract failed", async () => {
+test("malformed completion is corrected once in the same architect session without repeating repair", async () => {
   const h = await fixture()
   let attempts = 0
   h.setWorker((role, text) => {
@@ -383,6 +383,8 @@ test("malformed completion stays in repair and tells the next architect which co
     if (attempts++ === 0) return Promise.resolve('{"status":"COMPLETE"}')
     expect(text).toContain("Invalid repair report")
     expect(text).toContain("status, summary, attempted, reason, and failed")
+    expect(text).toContain("Format correction only")
+    expect(text).toContain("do not inspect files, call tools, run proofs")
     return Promise.resolve(completeReport("Recovered baseline"))
   })
   await h.invoke()
@@ -390,10 +392,108 @@ test("malformed completion stays in repair and tells the next architect which co
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
     "Repair orchestrator: Makina repair · test/main#high",
     "Architect: Makina repair · test/main#high",
-    "Architect: Makina repair · test/main#high",
     "Architect review: Makina repair · test/main#high",
   ])
 })
+
+test("an annotated negative proof is corrected by its original reviewer, not another repair architect", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  let reviewTurns = 0
+  const review = JSON.parse(ACCEPT_REPAIR)
+  review.checks.push({
+    command: "git merge-base --is-ancestor <unlanded> HEAD",
+    exitCode: 1,
+    output:
+      "silent, exit 1 — intentional negative proof, expectedExitCode=1: implementation is unlanded",
+  })
+  h.setWorker((role, text) => {
+    if (role === "architect")
+      return Promise.resolve(`All proofs are complete: ${completeReport("Run recovered")}`)
+    if (reviewTurns++ === 0) return Promise.resolve(JSON.stringify(review))
+    expect(text).toContain("Format correction only")
+    expect(text).toContain("checks[1]")
+    expect(text).toContain("expectedExitCode must be a JSON field")
+    review.checks[1].expectedExitCode = 1
+    return Promise.resolve(JSON.stringify(review))
+  })
+  await h.invoke("11 and onwards")
+  expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+  expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
+    "Repair orchestrator: Makina repair · test/main#high",
+    "Architect: Makina repair · test/main#high",
+    "Architect review: Makina repair · test/main#high",
+  ])
+  expect(h.prompt.mock.calls.filter(([input]) => input.sessionID === "repair-role-2")).toHaveLength(
+    2,
+  )
+})
+
+test.each(["exit code", "new expectation", "output", "targets", "mutation"])(
+  "format correction cannot hide changed %s or restart an audit",
+  async (kind) => {
+    const h = await fixture()
+    await h.configure(FAST_RETRIES)
+    let turns = 0
+    const review = JSON.parse(ACCEPT_REPAIR)
+    review.checks[0].exitCode = 1
+    review.checks[0].output = "required proof failed"
+    h.setWorker(async (role) => {
+      if (role === "architect") return completeReport("Claimed repair complete")
+      if (turns++ === 0) return JSON.stringify(review)
+      if (kind === "exit code") review.checks[0].exitCode = 0
+      if (kind === "new expectation") review.checks[0].expectedExitCode = 1
+      if (kind === "output") review.checks[0].output = "expectedExitCode=1"
+      if (kind === "targets") review.targets = ["0005-other"]
+      if (kind === "mutation") await writeFile(join(h.root, "mutation.txt"), "unauthorized\n")
+      return JSON.stringify(review)
+    })
+    await h.invoke()
+    expect(JSON.parse((await h.feedback()).content).ok).toBe(false)
+    expect(h.create.mock.calls).toHaveLength(EXPECTED_ROLE_TURNS)
+    expect(turns).toBe(2)
+  },
+)
+
+test("persistent invalid reports stop after one format correction instead of three new repair audits", async () => {
+  const h = await fixture()
+  h.setWorker(() => Promise.resolve('{"status":"COMPLETE"}'))
+  await h.invoke()
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("Invalid repair report")
+  expect(h.create.mock.calls).toHaveLength(2)
+  expect(h.prompt.mock.calls.filter(([input]) => input.sessionID === "repair-role-1")).toHaveLength(
+    2,
+  )
+})
+
+test.each([true, false])(
+  "structured attempted proof records require a lossless format correction: %s",
+  async (lossless) => {
+    const h = await fixture()
+    await h.configure(FAST_RETRIES)
+    const report = JSON.parse(completeReport("Run recovered"))
+    const proof = {
+      verdict: "ACCEPT",
+      findings: [],
+      targets: ["0004-target"],
+      checks: [{ command: "proof", exitCode: 0, output: "" }],
+    }
+    report.attempted.push(proof)
+    let turns = 0
+    h.setWorker((role, text) => {
+      if (role === "reviewer") return Promise.resolve(ACCEPT_REPAIR)
+      if (turns++ === 0) return Promise.resolve(JSON.stringify(report))
+      expect(text).toContain("serialize that object losslessly as a JSON string")
+      report.attempted[1] = lossless ? JSON.stringify(proof) : "review passed"
+      return Promise.resolve(JSON.stringify(report))
+    })
+    await h.invoke()
+    expect(JSON.parse((await h.feedback()).content).ok).toBe(lossless)
+    expect(h.create.mock.calls).toHaveLength(lossless ? EXPECTED_ROLE_TURNS : 2)
+  },
+)
 
 test.each([
   "contradictory",
@@ -458,7 +558,7 @@ test.each([REJECT, '{"verdict":"ACCEPT","findings":[]}'])(
     await h.invoke()
     const result = JSON.parse((await h.feedback()).content)
     expect(result.ok).toBe(false)
-    expect(result.error).toContain("Independent review did not accept")
+    expect(result.error).toContain("Invalid independent review report")
   },
 )
 
@@ -614,14 +714,11 @@ test.each(["cancellation", "plugin unload"])(
   "%s stops nested workers and settles the scoped orchestration loop",
   async (kind) => {
     const h = await fixture()
-    let ready: (() => void) | undefined
-    const started = new Promise<void>((resolve) => {
-      ready = resolve
-    })
+    const { promise: started, resolve: ready } = Promise.withResolvers<void>()
     h.setWorker(
       (_role, _text, signal) =>
         new Promise((_resolve, reject) => {
-          ready?.()
+          ready()
           signal.addEventListener("abort", () => reject(new Error("worker cancelled")), {
             once: true,
           })

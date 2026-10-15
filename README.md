@@ -142,8 +142,13 @@ dependency evidence, original refusal, and relevant executable proofs.
 A COMPLETE worker report is not acceptance: the host requires an ACCEPT with
 zero findings, named target plans, successful proof records, and an unchanged
 review snapshot; malformed, contradictory, stale, or mutating reviews fail closed.
-Reports may include prose around one fenced JSON payload; multiple payloads are
+Reports may include prose around one JSON payload, fenced or unfenced; multiple payloads are
 ambiguous and rejected, and review decisions and proofs must share that payload.
+Invalid reports receive one format-only correction in the same worker session,
+without restarting the audit or consuming another repair pass; persistent format
+errors stop with an explicit blocker rather than commissioning new repair architects.
+Corrections cannot rewrite recorded findings, targets or command results, or relabel
+a failed proof; a negative proof must declare `expectedExitCode` as a JSON field.
 The returned host stage determines the next role: a rejected repair stays in
 `architect`, not `review`, regardless of how many calls the coordinator made.
 Repair aims to make implementation safe to continue, not merely fix a document:

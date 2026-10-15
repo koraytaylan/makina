@@ -54,6 +54,21 @@ test("multiple fenced decisions cannot select a convenient success or hide malfo
 })
 
 test.each([
+  (report: string) => `All proofs are re-run. Emitting one parseable JSON object: ${report}`,
+  (report: string) => `Report follows.\n${report}\nAll evidence is recorded above.`,
+])("unfenced prose-wrapped reports from repair workers retain their diagnostics", (wrap) => {
+  const report = completeReport('Command output includes { braces }, escaped "quotes" and \\ paths')
+  expect(parseDeveloperReport(wrap(report))).toEqual(JSON.parse(report))
+})
+
+test("a nested report in an array or an unfinished competing decision cannot be extracted as success", () => {
+  const complete = completeReport("Proof passed")
+  expect(parseDeveloperReport(`[${complete}]`)).toBeNull()
+  expect(parseDeveloperReport(`${complete}\nFinal decision: {"status":"FAILED"`)).toBeNull()
+  expect(parseDeveloperReport(`${complete}\n{"status":"FAILED"}`)).toBeNull()
+})
+
+test.each([
   "not JSON",
   "null",
   "[]",

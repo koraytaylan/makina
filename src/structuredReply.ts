@@ -1,21 +1,25 @@
-const JSON_FENCE = /^```(?:json)?[^\S\n]*\r?\n([\s\S]*?)^```[^\S\n]*$/gmu
-const OBJECT_DELIMITER = /[{}]/u
+import { jsonSpans } from "./jsonSpans.ts"
 
-/** Read one object, allowing prose around one fenced payload but never choosing between decisions. */
-export function structuredReply(text: string): Record<string, unknown> | null {
-  const trimmed = text.trim()
-  const fences = [...trimmed.matchAll(JSON_FENCE)]
-  if (fences.length > 1) return null
-  const fence = fences[0]
-  if (
-    fence &&
-    OBJECT_DELIMITER.test(
-      trimmed.slice(0, fence.index) + trimmed.slice(fence.index + fence[0].length),
-    )
-  )
-    return null
+const OBJECT_DELIMITER = /[{}]/u
+const JSON_FENCE = /^```(?:json)?[^\S\n]*\r?\n([\s\S]*?)^```[^\S\n]*$/gmu
+
+function replyPayload(text: string): unknown {
+  if ([...text.matchAll(JSON_FENCE)].length > 1) return null
   try {
-    const raw: unknown = JSON.parse(fences[0]?.[1] ?? trimmed)
+    return JSON.parse(text)
+  } catch {
+    const spans = jsonSpans(text)
+    if (spans.length !== 1) return null
+    const [start, end] = spans[0]
+    if (OBJECT_DELIMITER.test(text.slice(0, start) + text.slice(end))) return null
+    return JSON.parse(text.slice(start, end))
+  }
+}
+
+/** Read exactly one complete JSON object in a reply, fenced or not; ambiguous decisions fail closed. */
+export function structuredReply(text: string): Record<string, unknown> | null {
+  try {
+    const raw = replyPayload(text.trim())
     return raw && typeof raw === "object" && !Array.isArray(raw)
       ? (raw as Record<string, unknown>)
       : null

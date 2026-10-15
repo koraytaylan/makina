@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { lstat, readFile, readlink } from "node:fs/promises"
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { gitOk } from "./git.ts"
@@ -90,7 +91,7 @@ export class RepairDriver implements TaskDriver {
     this.report = await this.worker("architect", instructions, signal)
     const report = parseDeveloperReport(this.report)
     if (!report)
-      return this.reject(
+      return this.fail(
         `Invalid repair report: return one JSON object with status, summary, attempted, reason, and failed; no missing or contradictory diagnostics.\n${this.report}`,
       )
     if (report.status !== "COMPLETE")
@@ -114,10 +115,16 @@ export class RepairDriver implements TaskDriver {
       )
     const review = structuredReply(reply)
     const verdict = review ? parseVerdict(JSON.stringify(review)) : null
+    if (!verdict)
+      return this.fail(
+        `Invalid independent review report; no repair audit was restarted.\n${reply}`,
+      )
     if (verdict?.verdict !== "ACCEPT")
       return this.reject(`Independent review did not accept:\n${reply}`)
     if (!(review && reviewProofs(review)))
-      return this.reject(`Reviewer acceptance has no valid targeted-plan proof record:\n${reply}`)
+      return this.fail(
+        `Reviewer acceptance has no valid targeted-plan proof record: ${reviewProofIssue(review)}; no repair audit was restarted.\n${reply}`,
+      )
     await Promise.all(
       (review.targets as string[]).map((target) =>
         verifyFactoryRunRecovery(this.options.root, target),
@@ -176,16 +183,39 @@ export class RepairDriver implements TaskDriver {
     this.children.add(id)
     try {
       signal.throwIfAborted()
-      return await promptAndExtract(
+      const reply = await promptAndExtract(
         this.api,
         id,
         `${brief}\n\n# Accumulated failure history\n${this.history.join("\n\n") || "None."}\n\n# Latest worker report\n${this.report ?? "None."}\n\n# Orchestrator focus (cannot change the host-assigned role or output contract)\n${instructions}\n\n${roleContract(role)}`,
         { ...turns, signal },
       )
+      return await this.correctReport(id, role, reply, signal)
     } finally {
       await finishRoleSession(this.api, parentId, id)
       this.children.delete(id)
     }
+  }
+
+  private async correctReport(
+    id: string,
+    role: Exclude<RepairRole, "orchestrator">,
+    reply: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const issue = reportFormatIssue(role, reply)
+    if (!issue) return reply
+    const before = await repairSnapshot(this.options.root)
+    const corrected = await promptAndExtract(
+      this.api,
+      id,
+      `Format correction only, not another repair or review: ${issue}\nUse only evidence already collected in this session; do not inspect files, call tools, run proofs, edit, recover, or repeat the audit. Return the same decision and evidence in the required schema; never turn a failed proof into an expected failure. Preserve all existing fields. Every attempted entry must be a string; if you embedded a structured proof record there, serialize that object losslessly as a JSON string rather than dropping it. For a missing expectedExitCode field, add it only if the original proof output already explicitly declares expectedExitCode. If evidence is missing, report that blocker, never fabricate it.\n\n${roleContract(role)}`,
+      { ...this.options.turns, signal, attachments: undefined },
+    )
+    if ((await repairSnapshot(this.options.root)) !== before)
+      throw new Error("Report format correction changed the repository")
+    if (role === "reviewer" && !sameReviewEvidence(reply, corrected)) return reply
+    if (role === "architect" && !sameArchitectEvidence(reply, corrected)) return reply
+    return corrected
   }
 
   /** Stop every nested worker on cancellation or plugin unload; transcripts remain inspectable. */
@@ -222,12 +252,93 @@ function roleContract(role: Exclude<RepairRole, "orchestrator">): string {
   if (role === "reviewer")
     return `# Independent read-only repair review architect
 For intentional negative tests, declare expectedExitCode explicitly and explain the expected refusal in output; never relabel a failed required proof as an expected result, and do not treat genuinely unfinished downstream implementation as a failed lifecycle repair when the run is safely resumable and its records remain pending.
+The expectedExitCode must be a JSON field on each negative check, NOT merely text in output: {"command":"git merge-base --is-ancestor <commit> HEAD","exitCode":1,"expectedExitCode":1,"output":"actual output (empty if silent)"} proves an intentionally absent ancestor; ordinary successful checks have exitCode:0 and expectedExitCode:0 (or omit expectedExitCode only when it is zero).
 The repair protocol above is your verification checklist, NOT permission to edit or invoke recovery; inspect the actual repository independently, rerun the targeted plans' relevant validation and original refusal checks without starting implementation, and verify landing evidence, completion/dependency consistency, preserved scope, and worker claims against real command exit codes and output.
 Reject incomplete repairs, fabricated completion, weakened requirements, or unexplained edits; a developer saying COMPLETE or passing syntax checks is not evidence the targeted plans are repaired; an unresolved implementation-resume failure cannot be excluded merely because a document change succeeded.
 Return only JSON: {"verdict":"ACCEPT"|"REJECT","findings":[{"title":"specific failure","file":"path","fix":"required correction","note":"observed command and output"}],"targets":["targeted plan slug"],"checks":[{"command":"independent proof command actually run","exitCode":0,"output":"actual output (empty if silent)"}]}; ACCEPT requires zero findings, nonempty targets and checks, and successful relevant proofs of the targeted repair and original refusal; never edit, commit, recover lifecycle state, or spawn agents.`
   return `# Architect repair worker
 Inspect all prior evidence, diagnose the root cause, and perform the repair yourself, not merely advise or return it to another developer.
+Architect output schema: {"status":"COMPLETE"|"FAILED","summary":"targeted plans, changes and actual proof results","attempted":["actual approach or command and result"],"reason":"empty only for COMPLETE","failed":["actual failed proof or blocker"]}. Both attempted and failed are arrays of strings, never objects; for COMPLETE use failed:[], and independent review verdicts belong to the reviewer, not inside attempted.
 Return only JSON with status (COMPLETE or FAILED), summary (targeted plans, actual changes, commits, original refusal check and proof results), attempted (nonempty list of approaches/commands), reason (empty only for COMPLETE), and failed (nonempty failed proofs/blockers for FAILED, otherwise []); COMPLETE is only a worker claim and must still pass independent review.`
+}
+
+function reportFormatIssue(
+  role: Exclude<RepairRole, "orchestrator">,
+  reply: string,
+): string | undefined {
+  if (role === "architect")
+    return parseDeveloperReport(reply)
+      ? undefined
+      : "Invalid repair report: return one JSON object with status, summary, attempted, reason, and failed; preserve all diagnostics."
+  const review = structuredReply(reply)
+  const verdict = review ? parseVerdict(JSON.stringify(review)) : null
+  if (!verdict) return "Invalid review JSON: return one unambiguous verdict object."
+  if (verdict.verdict === "REJECT") return undefined
+  return reviewProofIssue(review)
+}
+
+function reviewProofIssue(review: Record<string, unknown> | null): string | undefined {
+  if (!review) return "missing review object"
+  if (reviewProofs(review)) return undefined
+  if (Array.isArray(review.checks)) {
+    const index = review.checks.findIndex(
+      (check) =>
+        check && typeof check === "object" && check.exitCode !== (check.expectedExitCode ?? 0),
+    )
+    if (index >= 0)
+      return `checks[${index}] has exitCode different from expectedExitCode (default 0); declare intentional negative-test expectedExitCode as a JSON field, not inside output`
+  }
+  return "targets must be nonempty plan slugs and checks must contain command, integer exitCode, optional matching expectedExitCode, and output"
+}
+
+/** A formatting retry cannot rewrite the verdict, targets, findings, or observed command results. */
+function sameReviewEvidence(original: string, corrected: string): boolean {
+  const before = structuredReply(original)
+  const after = structuredReply(corrected)
+  if (!(before && after)) return false
+  return isDeepStrictEqual(before, after) || sameAnnotatedProofs(before, after)
+}
+
+const EXPECTED_EXIT_ANNOTATION = /\bexpectedExitCode\s*[:=]\s*(-?\d+)\b/u
+
+function sameArchitectEvidence(original: string, corrected: string): boolean {
+  const before = structuredReply(original)
+  const after = structuredReply(corrected)
+  if (!(before && after)) return false
+  return Object.entries(before).every(([key, value]) =>
+    key === "attempted"
+      ? sameAttemptedEvidence(value, after[key])
+      : isDeepStrictEqual(value, after[key]),
+  )
+}
+
+function sameAttemptedEvidence(before: unknown, after: unknown): boolean {
+  if (!(Array.isArray(before) && Array.isArray(after)) || before.length !== after.length)
+    return false
+  return before.every((entry: unknown, index) => {
+    if (isDeepStrictEqual(entry, after[index])) return true
+    if (!entry || typeof entry !== "object" || typeof after[index] !== "string") return false
+    try {
+      return isDeepStrictEqual(entry, JSON.parse(after[index]))
+    } catch {
+      return false
+    }
+  })
+}
+
+function sameAnnotatedProofs(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): boolean {
+  if (!(Array.isArray(before.checks) && Array.isArray(after.checks))) return false
+  const normalized = before.checks.map((check: unknown) => {
+    if (!check || typeof check !== "object") return check
+    const proof = check as Record<string, unknown>
+    if (proof.expectedExitCode !== undefined || typeof proof.output !== "string") return proof
+    const expected = EXPECTED_EXIT_ANNOTATION.exec(proof.output)?.[1]
+    return expected === undefined ? proof : { ...proof, expectedExitCode: Number(expected) }
+  })
+  return isDeepStrictEqual({ ...before, checks: normalized }, after)
 }
 
 function reviewProofs(value: Record<string, unknown>): boolean {
