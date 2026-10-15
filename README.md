@@ -52,6 +52,9 @@ it never requires a project-defined `orchestrator` agent.
   and corrective passes focus on affected findings rather than repeating the audit.
   Review replies may wrap one JSON object in a code fence or prose; malformed,
   ambiguous or multiple payloads fail closed without discarding blocking findings.
+  Symbolic braces in explanatory prose are not extra JSON payloads; other format
+  errors get one correction in the same reviewer session, without a new audit or
+  consuming review iterations, and existing decisions/findings cannot be rewritten.
 - The integration architect checks only scope coverage, boundaries, interfaces and
   cross-plan dependencies, trusting independently reviewed lower-level details unless
   it finds a concrete cross-boundary contradiction.

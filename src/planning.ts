@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto"
 import { lstat, mkdir, readdir, readFile, readlink } from "node:fs/promises"
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { errorMessage } from "./errorMessage.ts"
 import { gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
+import { jsonSpans } from "./jsonSpans.ts"
 import { validatePlan } from "./plan.ts"
 import {
   createPlanningBranch,
@@ -38,6 +41,7 @@ const packetFilePattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u
 const DOCUMENTS = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
 const HOST_REQUEST_TIMEOUT_MS = 30_000
 const REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
+const REJECT_DECISION = /\bREJECT\b/u
 
 interface PlanningRegistry {
   owners: Map<string, Planning>
@@ -76,6 +80,43 @@ interface PlanningRole {
   plan?: PlanBrief
   files?: string[]
   reviewerModel?: boolean
+  review?: {
+    plans: PlanBrief[]
+    assertUnchanged: () => Promise<void>
+  }
+}
+
+function reviewFormatIssue(reply: string, plans: PlanBrief[]): string | undefined {
+  try {
+    planningFindings(reply, plans)
+    return undefined
+  } catch (error) {
+    return errorMessage(error)
+  }
+}
+
+function assertReviewEvidence(original: string, corrected: string): void {
+  const before = structuredReply(original)
+  const after = structuredReply(corrected)
+  if (!before) {
+    const candidates = jsonSpans(original).some(([start, end]) =>
+      structuredReply(original.slice(start, end)),
+    )
+    if (candidates) throw new Error("ambiguous planning review cannot select a convenient payload")
+    if (
+      REJECT_DECISION.test(original) &&
+      Array.isArray(after?.findings) &&
+      after.findings.length === 0
+    )
+      throw new Error("planning review format correction discarded a rejection")
+    return
+  }
+  if (
+    !(after && Object.entries(before).every(([key, value]) => isDeepStrictEqual(value, after[key])))
+  )
+    throw new Error("planning review format correction changed existing decision or findings")
+  if (before.verdict === "REJECT" && Array.isArray(after.findings) && after.findings.length === 0)
+    throw new Error("planning review format correction discarded a rejection")
 }
 
 /** Fail closed on malformed review output; low-severity observations never enter the fix loop. */
@@ -456,13 +497,45 @@ export class Planning {
   ): Promise<PlanningFinding[]> {
     const scope = plan ? `docs/plans/${plan.slug}` : "docs/plans"
     const before = await planningSnapshot(run.record.directory, scope)
+    const assertUnchanged = async (): Promise<void> => {
+      if (before !== (await planningSnapshot(run.record.directory, scope)))
+        throw new Error("planning reviewer mutated its read-only review scope")
+    }
     const reply = await this.role(parent, run, {
       title: plan ? `Architect review: ${plan.slug}` : "Architect review: plan integration",
       prompt: planningReviewPrompt(run.record, plan, feedback),
+      review: { plans: plan ? [plan] : run.record.plans, assertUnchanged },
     })
-    if (before !== (await planningSnapshot(run.record.directory, scope)))
-      throw new Error("planning reviewer mutated its read-only review scope")
+    await assertUnchanged()
     return planningFindings(reply, plan ? [plan] : run.record.plans)
+  }
+
+  private async correctReview(
+    api: SessionApi,
+    id: string,
+    run: PlanningRun,
+    context: { review: NonNullable<PlanningRole["review"]>; reply: string },
+  ): Promise<string> {
+    const { review, reply } = context
+    await review.assertUnchanged()
+    const issue = reviewFormatIssue(reply, review.plans)
+    if (!issue) return reply
+    const corrected = await promptAndExtract(
+      api,
+      id,
+      `Format correction only, not another audit: ${issue}\nReturn exactly one JSON object with a findings array, bare or in one JSON code fence; each finding has severity medium/high/critical, an assigned plan slug, and a nonempty message. Assigned plans: ${JSON.stringify(review.plans.map((plan) => plan.slug))}. Preserve the decision and ALL existing findings and evidence from your preceding review; do not drop findings, change their severity, select a convenient competing payload, inspect files, call tools, edit, delegate, or repeat the audit. If you cannot faithfully express the same review, report that blocker rather than claiming acceptance. Empty findings means acceptance only when your original review found no blocking issue.`,
+      {
+        retries: run.config.agentRetries,
+        backoffMs: run.config.agentRetryBackoffMs,
+        signal: run.controller.signal,
+      },
+    )
+    await review.assertUnchanged()
+    const remaining = reviewFormatIssue(corrected, review.plans)
+    if (remaining)
+      throw new Error(`planning review format correction failed in ${id}: ${remaining}`)
+    assertReviewEvidence(reply, corrected)
+    return corrected
   }
 
   private async role(parent: string, run: PlanningRun, options: PlanningRole): Promise<string> {
@@ -487,13 +560,16 @@ export class Planning {
       })
       this.bindings.set(id, binding)
       planningRegistry().owners.set(id, this)
-      return await promptAndExtract(api, id, prompt, {
+      const reply = await promptAndExtract(api, id, prompt, {
         attachments:
           plan || title === "Architect: planning discovery" ? run.attachments : undefined,
         retries: run.config.agentRetries,
         backoffMs: run.config.agentRetryBackoffMs,
         signal: run.controller.signal,
       })
+      return options.review
+        ? await this.correctReview(api, id, run, { review: options.review, reply })
+        : reply
     } catch (error) {
       run.controller.abort(error)
       throw error

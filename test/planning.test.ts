@@ -81,6 +81,9 @@ class PlanningApi implements SessionApi {
   readonly controls = new Set<string>()
   discoveryStarted?: () => void
   holdDiscovery?: () => Promise<void>
+  correctionStarted?: () => void
+  holdCorrection?: () => Promise<void>
+  readonly reviewPayloads = new Map<string, string>()
 
   constructor(private readonly root: string) {}
 
@@ -138,7 +141,31 @@ class PlanningApi implements SessionApi {
     })
     return { id: input.id }
   }
+  private async correctReviewReply(session: FakeSession): Promise<string> {
+    this.correctionStarted?.()
+    await this.holdCorrection?.()
+    if (this.controls.has("malformedReview")) return "ACCEPT"
+    if (this.controls.has("mutateCorrection")) {
+      await writeFile(
+        join(session.directory, "docs/plans/0001-math-core/STATUS.md"),
+        "mutated during format correction",
+      )
+    }
+    if (this.controls.has("changeReviewDecision")) return EMPTY_PLANNING_REVIEW
+    const payload = this.reviewPayloads.get(session.id) ?? EMPTY_PLANNING_REVIEW
+    if (this.controls.has("missingFindingsField")) {
+      const review = JSON.parse(payload)
+      return JSON.stringify({
+        verdict: review.findings.length ? "REJECT" : "ACCEPT",
+        recordedFindings: review.findings,
+        findings: review.findings,
+      })
+    }
+    return payload
+  }
   private async respond(session: FakeSession, text: string): Promise<string> {
+    if (text.startsWith("Format correction only, not another audit:"))
+      return await this.correctReviewReply(session)
     if (session.title.startsWith("Architect: planning discovery")) {
       this.discoveryStarted?.()
       await this.holdDiscovery?.()
@@ -243,6 +270,20 @@ class PlanningApi implements SessionApi {
           ]
         : [],
     })
+    this.reviewPayloads.set(session.id, reply)
+    if (this.controls.has("rawRejectionReview")) return "REJECT — blocking findings remain."
+    if (this.controls.has("repairableReview")) return "ACCEPT — zero blocking findings."
+    if (this.controls.has("missingFindingsField")) {
+      const review = JSON.parse(reply)
+      return JSON.stringify({
+        verdict: review.findings.length ? "REJECT" : "ACCEPT",
+        recordedFindings: review.findings,
+      })
+    }
+    if (this.controls.has("ambiguousReview"))
+      return `${reply}\n${JSON.stringify({ findings: [null] })}`
+    if (this.controls.has("braceProseReview"))
+      return `\`\`\`json\n${reply}\n\`\`\`\nVerified theme.text.feedback.{error,warning,success,info}.base.`
     if (this.controls.has("fencedReview")) return `\`\`\`json\n${reply}\n\`\`\``
     if (this.controls.has("proseReview")) return `Review complete.\n${reply}\nEnd of review.`
     return reply
@@ -501,6 +542,115 @@ test.each(["fencedReview", "proseReview"])(
     )
     expect(corrections).toHaveLength(2)
     expect(await statusClean(root)).toBe(true)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test.each(["braceProseReview", "repairableReview", "missingFindingsField"])(
+  "planner completes %s without restarting authors or spending review retries on formatting",
+  async (mode) => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add(mode)
+    const result = (await author(planner, [briefs[0]])) as { reviewedCommit: string }
+    const [record] = await listPlanningRecords(root)
+    expect(record.readyOid).toBe(result.reviewedCommit)
+    expect(await statusClean(record.directory)).toBe(true)
+    const sessions = [...api.sessions.values()]
+    expect(sessions.filter((session) => session.title.startsWith("Architect: 000"))).toHaveLength(1)
+    expect(sessions.filter((session) => session.title.startsWith("Reviewer packet"))).toHaveLength(
+      1,
+    )
+    const reviewers = sessions.filter((session) => session.title.startsWith("Architect review:"))
+    expect(reviewers).toHaveLength(2)
+    for (const reviewer of reviewers) {
+      const prompts = api.sessions
+        .get(reviewer.id)
+        ?.messages.filter((message) => (message as { type?: string }).type === "user")
+      expect(prompts).toHaveLength(mode === "braceProseReview" ? 1 : 2)
+    }
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "format correction preserves rejection evidence through real author correction and independent acceptance",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("missingFindingsField")
+    api.controls.add("rejectPlanOnce")
+    await author(planner, [briefs[0]])
+    expect((await listPlanningRecords(root))[0].readyOid).toBeDefined()
+    expect(api.prompts.some((text) => text.includes('Feedback for this pass: [{"severity"'))).toBe(
+      true,
+    )
+    expect(
+      [...api.sessions.values()].filter((session) => session.title.startsWith("Architect: 000")),
+    ).toHaveLength(2)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test.each([
+  { modes: ["malformedReview"] },
+  { modes: ["missingFindingsField", "changeReviewDecision", "failReview"] },
+  { modes: ["repairableReview", "mutateCorrection"] },
+  { modes: ["ambiguousReview"] },
+  { modes: ["rawRejectionReview", "changeReviewDecision"] },
+])(
+  "unsafe or persistently malformed correction %j remains blocked and bounded",
+  async ({ modes }) => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    for (const mode of modes) api.controls.add(mode)
+    await expect(author(planner, [briefs[0]])).rejects.toThrow()
+    expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
+    const reviewers = [...api.sessions.values()].filter((session) =>
+      session.title.startsWith("Architect review:"),
+    )
+    expect(reviewers).toHaveLength(1)
+    expect(
+      reviewers[0].messages.filter((message) => (message as { type?: string }).type === "user"),
+    ).toHaveLength(2)
+    expect(
+      [...api.sessions.values()].filter((session) => session.title.startsWith("Architect: 000")),
+    ).toHaveLength(1)
+  },
+)
+
+test(
+  "cancelling a format correction cleans up its original reviewer and never marks the batch ready",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("repairableReview")
+    const started = Promise.withResolvers<void>()
+    const hold = Promise.withResolvers<void>()
+    api.correctionStarted = () => started.resolve()
+    api.holdCorrection = () => hold.promise
+    const controller = new AbortController()
+    await planner.execute("main", { action: "discover", objective: "math" }, signal())
+    const pending = planner.execute(
+      "main",
+      { action: "author", slug: "math-tools", plans: [briefs[0]] },
+      controller.signal,
+    )
+    const outcome = pending.catch((error: unknown) => error)
+    try {
+      await started.promise
+      controller.abort(new Error("user stopped format correction"))
+      expect(await outcome).toBeInstanceOf(Error)
+      expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
+      const reviewer = [...api.sessions.values()].find((session) =>
+        session.title.startsWith("Architect review:"),
+      )
+      if (!reviewer) throw new Error("format-correction reviewer was not admitted")
+      expect(api.interrupted).toContain(reviewer.id)
+    } finally {
+      hold.resolve()
+      await pending.catch(() => undefined)
+    }
   },
   TEST_TIMEOUT_MS,
 )

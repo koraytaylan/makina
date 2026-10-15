@@ -1,17 +1,27 @@
 import { jsonSpans } from "./jsonSpans.ts"
 
-const OBJECT_DELIMITER = /[{}]/u
 const JSON_FENCE = /^```(?:json)?[^\S\n]*\r?\n([\s\S]*?)^```[^\S\n]*$/gmu
+// Distinguish object fields (including incomplete competing payloads) from prose brace expansions.
+const JSON_OBJECT_START = /\{\s*(?:"|\}|[\w$]+\s*:)/u
 
 function replyPayload(text: string): unknown {
-  if ([...text.matchAll(JSON_FENCE)].length > 1) return null
+  const fences = [...text.matchAll(JSON_FENCE)]
+  if (fences.length > 1) return null
   try {
     return JSON.parse(text)
   } catch {
-    const spans = jsonSpans(text)
+    const fence = fences[0]
+    if (fence) {
+      const outside = text.slice(0, fence.index) + text.slice(fence.index + fence[0].length)
+      if (JSON_OBJECT_START.test(outside)) return null
+      return JSON.parse(fence[1])
+    }
+    const spans = jsonSpans(text).filter(([candidateStart, candidateEnd]) =>
+      JSON_OBJECT_START.test(text.slice(candidateStart, candidateEnd)),
+    )
     if (spans.length !== 1) return null
     const [start, end] = spans[0]
-    if (OBJECT_DELIMITER.test(text.slice(0, start) + text.slice(end))) return null
+    if (JSON_OBJECT_START.test(text.slice(0, start) + text.slice(end))) return null
     return JSON.parse(text.slice(start, end))
   }
 }
