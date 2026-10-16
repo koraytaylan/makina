@@ -30,7 +30,7 @@ async function repository(): Promise<void> {
   await writeFile(join(root, ".gitignore"), "/.makina/factory/\n")
   await writeFile(
     join(root, ".makina/factory.toml"),
-    'base_branch = "main"\n[[gates]]\nname = "proof"\ncommand = "test -f src/result.ts"\n',
+    'base_branch = "main"\n[[gates]]\nname = "proof"\nscope = "task"\ncommand = "test -f src/result.ts"\n',
   )
   await writeFile(
     join(plan, "PLAN.md"),
@@ -143,8 +143,8 @@ class CommandSessions implements SessionApi {
       this.onDevelop?.()
       reply = JSON.stringify({
         status: "COMPLETE",
-        summary: "Created src/result.ts; test -f src/result.ts exits 0.",
-        attempted: ["Created src/result.ts and ran test -f src/result.ts"],
+        summary: "Created src/result.ts; test -f src/result.ts pending host execution.",
+        attempted: ["Created src/result.ts for the configured host proof"],
         reason: "",
         failed: [],
       })

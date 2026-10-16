@@ -53,6 +53,19 @@ test("multiple fenced decisions cannot select a convenient success or hide malfo
   expect(parseDeveloperReport(`\`\`\`json\n${complete}\n\`\`\`\n${failed}`)).toBeNull()
 })
 
+test("architect diagnostic gate catalogs do not invalidate the one implementation report", () => {
+  const report = completeReport("18 focused and 627 full tests passed in the task checkout")
+  const reply = `Evidence binding: HEAD cc09d18, clean tree; configured catalog is [{"name":"true","command":"true"}], not a configured proof.\n\n\`\`\`json\n${report}\n\`\`\``
+  expect(parseDeveloperReport(reply)).toEqual(JSON.parse(report))
+})
+
+test("diagnostic context cannot hide competing or incomplete decisions", () => {
+  const report = completeReport("Proof passed")
+  expect(parseDeveloperReport(`${report}\n{"verdict":"REJECT","findings":[]}`)).toBeNull()
+  expect(parseDeveloperReport(`${report}\n{"data":{"status":"FAILED"}}`)).toBeNull()
+  expect(parseDeveloperReport(`${report}\n{"name":"unfinished"`)).toBeNull()
+})
+
 test.each([
   (report: string) => `All proofs are re-run. Emitting one parseable JSON object: ${report}`,
   (report: string) => `Report follows.\n${report}\nAll evidence is recorded above.`,

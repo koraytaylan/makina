@@ -1,4 +1,23 @@
+import { jsonSpans } from "./jsonSpans.ts"
 import { structuredReply } from "./structuredReply.ts"
+
+const REPORT_FIELD = /"(?:status|summary|attempted|reason|failed|verdict|findings)"\s*:/u
+
+/** Ignore balanced diagnostic data, never competing reports or incomplete decision objects. */
+function reportReply(text: string): Record<string, unknown> | null {
+  let cleaned = text
+  for (const [start, end] of jsonSpans(text).reverse()) {
+    const candidate = text.slice(start, end)
+    if (REPORT_FIELD.test(candidate)) continue
+    try {
+      JSON.parse(candidate)
+      cleaned = cleaned.slice(0, start) + cleaned.slice(end)
+    } catch {
+      // Malformed competing payloads still fail closed in structuredReply.
+    }
+  }
+  return structuredReply(cleaned)
+}
 
 /** A worker's own account of its attempt; COMPLETE still requires host gates and independent review. */
 export interface DeveloperReport {
@@ -17,7 +36,7 @@ function stringList(value: unknown): value is string[] {
 
 /** Parse only a complete report, refusing missing diagnostics and contradictory success claims. */
 export function parseDeveloperReport(text: string): DeveloperReport | null {
-  const raw = structuredReply(text)
+  const raw = reportReply(text)
   if (!raw) return null
   const report = raw as unknown as DeveloperReport
   if (

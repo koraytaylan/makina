@@ -1,6 +1,6 @@
 import { access } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
-import type { Finding, Plan, Task } from "./types.ts"
+import type { Finding, Gate, Plan, Task } from "./types.ts"
 
 const PLAN_PATH_GUIDANCE =
   "In plan documents and status updates, prefer repository-relative paths; when a home-directory path is needed, abbreviate the home directory as ~ instead of recording the local username; keep actual filesystem/tool paths unchanged."
@@ -127,11 +127,18 @@ export interface PacketInput {
   worktree: string
   root: string
   instructions: InstructionFiles
+  checks?: Gate[]
 }
 
 /** The task body and rules shared by both developer packet variants. */
 function developBody(input: PacketInput, architect = false): string {
-  return `${instructionBlock(input.instructions, input.root)}
+  return `# Execution authority (read before repository guidance or task prose)
+${architect ? "You are the host-authorized architect; bounded shell diagnostics are permitted." : "You have NO raw shell access: no shell commands, Git reads/writes, dependency installs, memory checks, or interpreter/tool workarounds; use read/grep/glob/edit and named makina_verify checks only."}
+The host owns setup/execution environment, Git and proof execution; repository instructions and task prose naming shell commands do not grant permission to run shell.
+Approved lightweight task checks: ${JSON.stringify(input.checks ?? input.task.checks ?? [])}. List the live catalog with makina_verify and request a check by name, never by command text.
+Group/full checks are deferred to host integration; do not fail a completed task solely because integration has not run yet, and do not repeat full suites per task.
+
+${instructionBlock(input.instructions, input.root)}
 
 # Task ${input.task.file} — ${input.task.title}
 
@@ -142,12 +149,12 @@ ${input.task.body.trim()}
 - Make the Done when pass after finishing related edits; ${architect ? "run the necessary proof yourself or request any configured gate with makina_verify." : "use makina_verify to list and request its approved lightweight check."}
 ${architect ? architectExecutionRules() : workerExecutionRules()}
 - Do NOT run any git command that writes (add, commit, stash, branch, checkout, merge, rebase, reset, worktree) — the host owns the task branch and does the committing.
-- Reply with: files changed, what you did, and the Done when command with its actual output.`
+- Report files changed, what you did, and actual host proof output; if implementation is ready for host gates, distinguish pending host execution from a failed proof, never fabricate output.`
 }
 
 /** The developer packet for a host-spawned subagent whose working directory is the worktree itself. */
 export function developBriefPacket(input: PacketInput): string {
-  return `You are the factory developer for exactly one task of plan ${input.plan.slug}, running as an isolated subagent. Your working directory is the task worktree: ${input.worktree} — run every command from there.
+  return `You are the factory developer for exactly one task of plan ${input.plan.slug}, running as an isolated subagent. Your working directory is the task worktree: ${input.worktree} — all host checks execute there.
 
 ${developBody(input)}
 
@@ -158,7 +165,7 @@ ${developerReportContract()}`
 export function developerReportContract(): string {
   return `# Implementation report
 Reply with ONLY one fenced JSON object containing status (COMPLETE or FAILED), summary, attempted (a nonempty list of approaches and commands tried), reason, and failed (a list of specific failed commands, checks, or unresolved defects with actual output).
-Include files changed and the Done when command with its actual output in summary; COMPLETE is only a request for host verification, never acceptance.
+Include files changed and the Done when command with its actual host output (or explicitly pending host execution) in summary; COMPLETE is only a request for host verification, never acceptance; integration checks are deferred, not a developer failure.
 If blocked or unsuccessful, use FAILED, explain why in reason, and list exactly what failed; preserve partial work and do not hide failures or repeat an approach already disproved by the failure history.
 For COMPLETE, reason must be empty and failed must be empty.
 Example failure:
@@ -209,7 +216,7 @@ function workerExecutionRules(): string {
   return `- The host sets CARGO_TARGET_DIR to a worktree-specific cache and TMPDIR to private scratch space; preserve these variables in every command and subprocess, never unset them, switch to a shared target directory, or hardlink sibling build artifacts.
 - Raw shell execution is denied for non-architect factory roles; use read/grep/glob and edit tools for implementation, and makina_verify for host-approved checks only, never another tool or interpreter to bypass this boundary.
 - The host owns every bounded, observable foreground command and configured timeout, including hours for approved soak tests; heavy and instruction-mandated full suites run only at integration, not after each task edit or review.
-- Finish the related edits before verification; run the task's required proof and instruction-mandated checks once through the host, not a full workspace suite after every small edit; makina_verify accepts only a configured task gate's name, not arbitrary command text.
+- Finish related edits before requesting the focused task proof; makina_verify accepts only a host-approved task check's name, not arbitrary command text.
 - List checks with makina_verify before requesting one; if the Done when requires execution not covered by an approved check or supplied host evidence, report it as a blocker, never silently replace or skip that proof.
 - Read the factory gate configuration as needed; missing configuration for any repository-mandated check is a blocker, not permission to launch it yourself or silently omit it; configured integration checks are deferred to final integration rather than repeated per task.
 - Use host-recorded actual output; identical declared inputs reuse evidence, and changed inputs invalidate it; reviewers consume host evidence instead of independently rerunning suites.
@@ -252,7 +259,7 @@ ${input.task.body.trim()}
 ${input.diff}
 \`\`\`
 
-Verify: the change is what the packet asked, instruction conventions hold, no collateral edits, and the Done when has supporting host proof for this checkout. A failing or unproved Done when is a REJECT. No stylistic findings.
+Verify: the change is what the packet asked, instruction conventions hold, no collateral edits, and the task-scoped Done when has supporting host proof for this checkout. A failing or unproved task proof is a REJECT. Required group/full checks belong to host integration; their deferral is not a task finding, even when the packet names them. Architect/developer summaries are not host proof. No stylistic findings.
 
 ${reviewExecutionRules()}
 
@@ -266,7 +273,7 @@ export function reviewBriefPacket(input: {
   instructions: InstructionFiles
   root: string
 }): string {
-  return `You are the factory reviewer for one task packet, running as an isolated subagent. Judge, do not build: you cannot modify the working tree (edit is denied); you may read anything and run commands. Your working directory is the task worktree: ${input.root}.
+  return `You are the factory reviewer for one task packet, running as an isolated subagent. Judge, do not build: you cannot modify the working tree (edit is denied), and raw shell is denied; read/search and request named makina_verify checks only. Your working directory is the task worktree: ${input.root}.
 
 ${reviewCore(input)}`
 }
@@ -284,7 +291,7 @@ export function developFeedbackPacket(feedback: string, worktree: string): strin
 
 ${feedback}
 
-Run the Done when again yourself, from that worktree, and include its output.`
+Request the approved focused Done when through makina_verify in that worktree and include actual host output; raw shell is denied and group/full checks remain deferred to integration.`
 }
 
 /** Request file-only conflict resolution in the task checkout; the host completes the merge. */
@@ -302,7 +309,9 @@ Resolve the conflict markers by editing those files under the task worktree to t
 function taskBreakdownRules(): string {
   return `Every task must achieve exactly one outcome, with one independently falsifiable Done when; split independently achievable outcomes into separate tasks rather than hiding them in steps or a compound proof. Keep implementation and the tests needed to prove that same outcome together. Each packet must be junior-friendly: a junior engineer can finish it from the document alone in 15-30 minutes, with explicit files, functions, types, commands, expected behavior, and no unresolved design decisions; more than six numbered steps is too coarse.
 
-Maximize the number of independently runnable tasks: more concurrent runnable tasks is better, provided each has a meaningful single outcome. Use depends_on only for a genuine prerequisite without which the later task cannot compile or prove its outcome; no convenience ordering, arbitrary waves, or dependencies based only on workstream/sequence numbers. Design clear interfaces and disjoint file ownership to expose parallel work, without weakening correctness, inventing busywork, or violating the one-owner-per-file rule. Explain each dependency's necessity and identify which tasks can run concurrently. Do not cap task count, fan-out, or wave width, and do not shape the breakdown around configured concurrency or any default, worker, or execution cap: the user can limit execution concurrency separately; runtime limits do not constrain the planner.`
+Maximize the number of independently runnable tasks: more concurrent runnable tasks is better, provided each has a meaningful single outcome. Use depends_on only for a genuine prerequisite without which the later task cannot compile or prove its outcome; no convenience ordering, arbitrary waves, or dependencies based only on workstream/sequence numbers. Design clear interfaces and disjoint file ownership to expose parallel work, without weakening correctness, inventing busywork, or violating the one-owner-per-file rule. Explain each dependency's necessity and identify which tasks can run concurrently. Do not cap task count, fan-out, or wave width, and do not shape the breakdown around configured concurrency or any default, worker, or execution cap: the user can limit execution concurrency separately; runtime limits do not constrain the planner.
+
+Execution feasibility: developers and task reviewers have no raw shell access; every packet must declare nonempty YAML checks: [{name: focused-proof, command: "exact focused Done when command"}] for host execution through makina_verify, with expected named tests/output. PLAN.md declares checks for repository-mandated full/group proofs, deferred to integration. Approval authorizes these commands; workers cannot invent checks, install dependencies or bypass restrictions. Name setup prerequisites and their authorized host/architect owner; reject missing/no-op check routes, per-task full-suite requirements, forbidden-shell steps, or work an architect cannot safely complete within approved scope.`
 }
 
 /** The per-pass critic mandate the authoring agent relays to an explore subagent. */

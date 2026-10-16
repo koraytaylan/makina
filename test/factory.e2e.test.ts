@@ -19,7 +19,7 @@ import { parseFactoryConfig } from "../src/config.ts"
 import { type FactoryDeps, runFactory } from "../src/factory.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
-import { loadPlan } from "../src/plan.ts"
+import { loadPlan, withFrontmatter } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import type { FactoryConfig } from "../src/types.ts"
@@ -40,6 +40,7 @@ const PLAN_RECORD_PATH = "docs/plans/0001-add-math-module"
 const DEFAULT_DEVELOPER_ATTEMPTS = 4
 const LONG_FAILURE_DETAILS = 4500
 const HOURS_LONG_PROOF_MS = 28_800_000
+const WHITESPACE_CHECK = { name: "whitespace", command: "git diff --check", scope: "task" as const }
 
 let roots: string[] = []
 
@@ -521,7 +522,7 @@ async function buildRepo(
   )
   await writeFile(
     join(root, ".makina", "factory.toml"),
-    `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "${gateCommand}"\n`,
+    `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "${gateCommand === "true" ? "git diff --check" : gateCommand}"\n`,
   )
   await writeFile(join(root, "checks", "verify-mathmod.ts"), VERIFY_MATHMOD)
   await writeFile(join(root, "checks", "verify-mathops.ts"), VERIFY_MATHOPS)
@@ -657,6 +658,132 @@ const NEGATIVE_NUMBER_FINDING = {
   note: "the proof checks only positive operands",
   fix: "assert add(-2, 3) === 1",
 }
+
+async function shellFreeWork(prompt: string): Promise<string> {
+  const worktree = checkoutOf(prompt)
+  await mkdir(join(worktree, "src"), { recursive: true })
+  const first = prompt.includes("# Task 0101")
+  await writeFile(
+    join(worktree, "src", first ? "mathmod.ts" : "mathops.ts"),
+    first ? MATHMOD_TS : MATHOPS_TS,
+  )
+  return completeReport(
+    "Implementation ready; focused proof pending host execution, group checks deferred",
+  )
+}
+
+async function approvedCheckFixture(): Promise<string> {
+  const root = await buildRepo("approved-checks", "true")
+  const planDir = join(root, PLAN_RECORD_PATH)
+  await writeFile(join(root, ".makina/factory.toml"), 'base_branch = "main"\n')
+  await writeFile(
+    join(planDir, "PLAN.md"),
+    '---\nobjective: Add math\nstatus: todo\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Math\n',
+  )
+  await Promise.all(
+    [
+      ["0101-add-math-functions", TASK_0101, "mathmod"],
+      ["0102-add-negate-function", TASK_0102, "mathops"],
+    ].map(([file, body, module]) =>
+      writeFile(
+        join(planDir, "tasks", `${file}.md`),
+        withFrontmatter(body, {
+          checks: JSON.stringify([
+            { name: "focused", command: `bun run checks/verify-${module}.ts` },
+          ]),
+        }),
+      ),
+    ),
+  )
+  await gitOk(root, ["add", ".makina/factory.toml", PLAN_RECORD_PATH])
+  await gitOk(root, ["commit", "-qm", "docs(plans): approve executable checks"])
+  return root
+}
+
+test(
+  "approved packet checks drive shell-free workers through real gates, review and landing without local gates",
+  async () => {
+    const root = await approvedCheckFixture()
+    const planDir = join(root, PLAN_RECORD_PATH)
+    const plan = await loadPlan(planDir)
+    plan.relPath = PLAN_RECORD_PATH
+    const api = new FakeApi({
+      develop: ({ prompt }) => {
+        expect(prompt).toContain("You have NO raw shell access")
+        expect(prompt).toContain('"name":"focused"')
+        return shellFreeWork(prompt)
+      },
+      review: ({ prompt }) => {
+        expect(prompt).toContain("# Host task gate evidence")
+        expect(prompt).toContain("Verified task:")
+        expect(prompt).toContain("verified")
+        expect(prompt).toContain("-> exit 0")
+        expect(prompt).not.toContain("gate 'group'")
+        return verdictReply("ACCEPT")
+      },
+      integration: ({ prompt }) => {
+        expect(prompt).toContain("gate 'group' (git diff --check) -> exit 0")
+        expect(prompt).toContain("mathmod verified")
+        expect(prompt).toContain("mathops verified")
+        return verdictReply("ACCEPT")
+      },
+    })
+    const report = await runFactory({
+      api,
+      root,
+      plan,
+      config: parseFactoryConfig('base_branch="main"'),
+      invokingSessionID: "fake-parent",
+      log: noop,
+    })
+    expect(report).toContain("landed")
+    expect(await loadCheckpoint(root, plan.slug)).toMatchObject({ phase: "landed" })
+    expect(
+      (await sh(root, "bun run checks/verify-mathmod.ts && bun run checks/verify-mathops.ts")).code,
+    ).toBe(0)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test("a missing task-proof route refuses before workers, branches, or checkpoints", async () => {
+  const h = await harness("missing-proof-route", "true", {}, { configText: 'base_branch="main"' })
+  const head = await gitOk(h.root, ["rev-parse", "HEAD"])
+  expect(await h.run()).toContain("no approved lightweight proof")
+  expect(h.api.created).toEqual([])
+  expect(await gitOk(h.root, ["rev-parse", "HEAD"])).toBe(head)
+  expect(await loadCheckpoint(h.root, "0001-add-math-module")).toBeUndefined()
+  expect(await gitOk(h.root, ["branch", "--list", "plan/*", "task/*"])).toBe("")
+})
+
+test(
+  "architect takeover reports with diagnostic catalogs reach host proofs and land without another retry",
+  async () => {
+    const h = await harness("architect-context-report", "bun run checks/verify-mathmod.ts", {
+      develop: () =>
+        failedReport(
+          "Implementation needs architect ownership",
+          ["Inspected API"],
+          ["Missing implementation"],
+        ),
+      takeover: async ({ prompt }) => {
+        const report = await shellFreeWork(prompt)
+        return `Configured diagnostic catalog: [{"name":"true","command":"true"}]; not verification evidence.\n\`\`\`json\n${report}\n\`\`\``
+      },
+      review: ({ prompt }) => {
+        expect(prompt).toContain("mathmod verified")
+        expect(prompt).toContain("-> exit 0")
+        return verdictReply("ACCEPT")
+      },
+      integration: ACCEPT,
+    })
+    h.config.developerRetries = 0
+    expect(await h.run()).toStartWith("completed:")
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    expect(checkpoint?.phase).toBe("landed")
+    expect(checkpoint?.tasks["add-math-functions"].developerFailureCount).toBe(1)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 test(
   "heavy gates execute only at integration and unchanged fix rounds reuse the real proof",
@@ -1225,6 +1352,7 @@ test(
       },
     })
     h.config.gates = [
+      WHITESPACE_CHECK,
       {
         name: "integration-defect",
         command: 'if [ "$(basename "$PWD")" = plan ]; then echo integration-defect; exit 1; fi',
@@ -1476,6 +1604,7 @@ test(
         configText: `base_branch = "main"\nconcurrency = 2\n`,
       },
     )
+    h.config.gates.push(WHITESPACE_CHECK)
     const report = await h.run()
 
     expect(report).toStartWith("completed:")
@@ -1855,6 +1984,7 @@ test(
         configText: `base_branch = "main"\nconcurrency = 2\n\n[models]\nspawn = true\ndeveloper = "test/dev-model"\nreviewer = "test/rev-model"\narchitect = "test/arch-model"\n`,
       },
     )
+    h.config.gates.push(WHITESPACE_CHECK)
     const report = await h.run()
 
     expect(report).toStartWith("completed:")
@@ -1907,7 +2037,7 @@ async function writeDependencyFixture(
   )
   await writeFile(
     join(root, ".makina", "factory.toml"),
-    `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\ncommand = "bun run checks/verify-mathmod.ts"\n`,
+    `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "bun run checks/verify-mathmod.ts"\n`,
   )
   await writeFile(join(root, "checks", "verify-mathmod.ts"), VERIFY_MATHMOD)
   await writeFile(join(root, "checks", "verify-mathops.ts"), VERIFY_MATHOPS)
@@ -2131,7 +2261,7 @@ if (process.cwd().endsWith("/wt/plan")) {
   )
   await gitOk(h.root, ["add", "checks/record-gate.ts"])
   await gitOk(h.root, ["commit", "-qm", "test: integration gate fixture"])
-  h.config.gates = [{ name: "record", command: "bun run checks/record-gate.ts" }]
+  h.config.gates = [WHITESPACE_CHECK, { name: "record", command: "bun run checks/record-gate.ts" }]
   expect(await h.run()).toContain("integration review closed after 2 round(s)")
   expect(h.logs.some((line) => line.includes("uncommitted plan-record edits"))).toBe(true)
   expect(
@@ -2214,6 +2344,7 @@ test("parallel conflicts are replayed and staged by the host without losing task
     },
     { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
   )
+  h.config.gates.push(WHITESPACE_CHECK)
   expect(await h.run()).toStartWith("completed:")
   expect(h.api.prompts.some((prompt) => prompt.includes("Resolve the conflict markers"))).toBe(true)
   expect(
@@ -2266,6 +2397,7 @@ test.each(["report", "markers"])(
       },
       { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
     )
+    h.config.gates.push(WHITESPACE_CHECK)
     h.config.developerRetries = 1
     expect(await h.run()).toStartWith("completed:")
     expect(

@@ -436,7 +436,7 @@ export class Planning {
     else if (
       JSON.stringify([...validated.dependsOn].sort()) === JSON.stringify([...plan.dependsOn].sort())
     ) {
-      const initialIssue = await initialPlanningIssue(validated)
+      const initialIssue = await initialPlanningIssue(validated, run.config)
       if (initialIssue) feedback = initialIssue
       else {
         const findings = await this.review(parent, run, plan, pass.feedback)

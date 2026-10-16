@@ -366,9 +366,45 @@ remain workflow contracts; tool access never marks work accepted or landed.
 Existing gates without `scope` now run only at integration, after all tasks land
 on the plan branch; move only genuinely lightweight checks to `scope = "task"`.
 Task Done whens that require execution must be covered by approved task checks,
-otherwise the worker reports a blocker rather than weakening the proof.
+otherwise implementation refuses before creating workers or changing the repository.
 Workers finish related edits before checking, and task reviewers consume the actual
-host evidence instead of running another copy of a full suite.
+host evidence instead of running another copy of a full suite; deferring group/full
+checks to integration is not a task-review finding.
+
+New plans carry executable authority with their approval rather than relying on
+an unconfigured local gate catalog: each task frontmatter declares nonempty
+`checks` for its exact focused Done when, while `PLAN.md` frontmatter declares
+nonempty `checks` for required group/full proofs, for example:
+
+```yaml
+# Task frontmatter (automatically task-scoped)
+checks:
+  - name: focused-proof
+    command: bun test test/example.test.ts
+```
+
+```yaml
+# PLAN.md frontmatter (automatically integration-scoped)
+checks:
+  - name: lint
+    command: bun run check
+  - name: suite
+    command: bun run test
+  - name: types
+    command: bunx --no-install tsc --noEmit
+```
+
+These immutable approved commands use the same `name`, `command`, `timeout_ms`
+and optional complete `inputs` contract as configured gates; conflicting names,
+invalid scopes and no-op packet checks fail closed, and worker-supplied command
+text never grants authority; task-local names may repeat across packets.
+The host supplies their actual checkout-bound output to task review and reruns
+packet proofs with the group checks on the combined integration tree.
+Planning authors and reviewers must establish a permitted focused proof route,
+expected named tests/output, authorized setup ownership, and feasible architect
+takeover without changing approved scope; shell access, dependency installs or
+full-suite execution must never be assigned to developers/reviewers.
+Existing approved plans can continue using explicitly configured task gates.
 
 ```toml
 [[gates]]

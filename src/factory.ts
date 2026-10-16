@@ -29,6 +29,7 @@ import {
 } from "./git.ts"
 import { noop } from "./noop.ts"
 import { loadPlan, withFrontmatter } from "./plan.ts"
+import { integrationChecks, taskChecks, verificationIssue } from "./planChecks.ts"
 import { planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
 import {
   architectTakeoverPacket,
@@ -352,6 +353,8 @@ async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> 
   if (plan.tasks.filter((task) => !task.gated).every((task) => task.status === "done")) {
     return `nothing to run: every task of ${slug} is already done or gated`
   }
+  const checkIssue = verificationIssue(plan, config)
+  if (checkIssue) return `refused: ${checkIssue}`
   return undefined
 }
 
@@ -629,7 +632,7 @@ async function landCompletedPlan(
   await mergePlan({
     root,
     strategy: config.landStrategy,
-    gates: config.gates,
+    gates: integrationChecks(plan, config),
     planBranch,
     plan,
     runnable,
@@ -767,7 +770,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     brief: `Approved plan: ${join(worktree, deps.plan.relPath, "PLAN.md")}\nArchitecture: ${join(worktree, deps.plan.relPath, "ARCHITECTURE.md")}\nTask worktree: ${worktree}\n${instructionBlock(context.instructions, worktree)}\n\n# Task ${task.file} — ${task.title}\n\n${task.body.trim()}`,
     spawn,
     architectModel: deps.config.models.architect ?? "",
-    architectGates: deps.config.gates,
+    architectGates: integrationChecks(deps.plan, deps.config),
     turns: {
       retries: deps.config.agentRetries,
       backoffMs: deps.config.agentRetryBackoffMs,
@@ -886,7 +889,14 @@ async function claimTask(context: TaskRunContext): Promise<void> {
 function createDevelopPacket(context: TaskRunContext): string {
   const { deps, task, worktree, instructions } = context
   const { plan, root } = deps
-  return developBriefPacket({ plan, task, worktree, root, instructions })
+  return developBriefPacket({
+    plan,
+    task,
+    worktree,
+    root,
+    instructions,
+    checks: taskChecks(task, deps.config),
+  })
 }
 
 /** Persist implementation context; failed workers are retired before a fresh retry or architect takeover. */
@@ -916,7 +926,8 @@ async function developTask(
       directory: worktree,
       agent: "build",
       permissions: role === "architect" ? architectVerificationRules() : developerRules(plan),
-      verification: config.gates,
+      verification:
+        role === "architect" ? integrationChecks(plan, config) : taskChecks(task, config),
       unrestrictedVerification: role === "architect",
       model,
     })
@@ -1206,12 +1217,12 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   await saveCheckpoint(context.deps.root, checkpoint)
   await taskStage(context.deps, "gate")
   const results = await runGates(
-    config.gates.filter((gate) => gate.scope === "task"),
+    taskChecks(context.task, config),
     worktree,
     context.deps.log,
     context.deps.taskSignal,
   )
-  context.gatesOutput = results.map((result) => result.output).join("\n")
+  context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nGroup/full checks are deferred to host integration; their absence at task review is not a finding.`
   await roleMilestone(
     context.deps.api,
     context.deps.invokingSessionID,
@@ -1256,7 +1267,7 @@ async function requestTaskReview(
     directory: worktree,
     agent: "build",
     permissions: reviewerRules(plan),
-    verification: config.gates,
+    verification: taskChecks(task, config),
     model,
   })
   tstate.reviewerSessionID = reviewerSessionId
@@ -1783,7 +1794,11 @@ async function integrationReviewRound(options: {
     return { ok: false, detail: "stop requested before integration round" }
   }
   await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
-  const gateResults = await runGates(deps.config.gates, integrationWorktree, deps.log)
+  const gateResults = await runGates(
+    integrationChecks(deps.plan, deps.config),
+    integrationWorktree,
+    deps.log,
+  )
   if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) return undefined
   if (gateResults.some((result) => !result.passed)) {
     const blocker = gateBlocker(gateResults, failures.previous)
@@ -1884,7 +1899,7 @@ async function integrationVerdict(options: {
     agent: "build",
     permissions: architectVerificationRules(),
     model,
-    verification: config.gates,
+    verification: integrationChecks(deps.plan, config),
     unrestrictedVerification: true,
   })
   try {
@@ -1935,7 +1950,7 @@ async function integrationFix(
     agent: "build",
     permissions: architectVerificationRules(),
     model: archModel,
-    verification: config.gates,
+    verification: integrationChecks(plan, config),
     unrestrictedVerification: true,
   })
   try {

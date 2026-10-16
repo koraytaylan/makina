@@ -148,16 +148,21 @@ function applyCaps(value: unknown, config: FactoryConfig): void {
   apply("integration_review_iterations", "integrationReviewIterations")
 }
 
-function parseGate(gate: unknown, index: number): FactoryConfig["gates"][number] {
+/** Validate a shell gate before binding it to host-owned execution. */
+export function parseGate(
+  gate: unknown,
+  index: number,
+  where = "factory.toml: gates",
+): FactoryConfig["gates"][number] {
   if (typeof gate !== "object" || gate === null) {
-    throw new ConfigError(`factory.toml: gates[${index}] must be a table`)
+    throw new ConfigError(`${where}[${index}] must be a table`)
   }
   const { name, command, timeout_ms: timeoutMs, scope, inputs } = gate as Record<string, unknown>
   if (typeof name !== "string" || name.trim() === "") {
-    throw new ConfigError(`factory.toml: gates[${index}] needs a non-empty name`)
+    throw new ConfigError(`${where}[${index}] needs a non-empty name`)
   }
   if (typeof command !== "string" || command.trim() === "") {
-    throw new ConfigError(`factory.toml: gates[${index}] needs a non-empty command`)
+    throw new ConfigError(`${where}[${index}] needs a non-empty command`)
   }
   if (
     timeoutMs !== undefined &&
@@ -167,13 +172,13 @@ function parseGate(gate: unknown, index: number): FactoryConfig["gates"][number]
       timeoutMs > MAX_GATE_TIMEOUT_MS)
   ) {
     throw new ConfigError(
-      `factory.toml: gates[${index}].timeout_ms must be an integer from 1 to ${MAX_GATE_TIMEOUT_MS}`,
+      `${where}[${index}].timeout_ms must be an integer from 1 to ${MAX_GATE_TIMEOUT_MS}`,
     )
   }
-  validateGateScope(scope, index)
+  validateGateScope(scope, index, where)
   if (inputs !== undefined && !validGateInputs(inputs)) {
     throw new ConfigError(
-      `factory.toml: gates[${index}].inputs must be non-empty repo-relative globs without parent traversal`,
+      `${where}[${index}].inputs must be non-empty repo-relative globs without parent traversal`,
     )
   }
   return {
@@ -188,9 +193,10 @@ function parseGate(gate: unknown, index: number): FactoryConfig["gates"][number]
 function validateGateScope(
   scope: unknown,
   index: number,
+  where: string,
 ): asserts scope is "task" | "integration" | undefined {
   if (scope !== undefined && scope !== "task" && scope !== "integration") {
-    throw new ConfigError(`factory.toml: gates[${index}].scope must be task or integration`)
+    throw new ConfigError(`${where}[${index}].scope must be task or integration`)
   }
 }
 
@@ -219,7 +225,7 @@ function applyGates(value: unknown, config: FactoryConfig): void {
   if (!Array.isArray(value) || value.length === 0) {
     throw new ConfigError("factory.toml: [[gates]] must be a non-empty array")
   }
-  config.gates = value.map(parseGate)
+  config.gates = value.map((gate, index) => parseGate(gate, index))
   if (new Set(config.gates.map((gate) => gate.name)).size !== config.gates.length) {
     throw new ConfigError("factory.toml: gates must have unique names")
   }

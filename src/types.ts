@@ -26,6 +26,8 @@ export interface Task {
   body: string
   /** The single falsifiable Done when line, without the bullet. */
   doneWhen: string
+  /** Lightweight commands approved with this packet and executed only by the host. */
+  checks?: Gate[]
 }
 
 /**
@@ -50,6 +52,8 @@ export interface Plan {
   scope: string
   architecture: string
   tasks: Task[]
+  /** Full/group checks approved with PLAN.md, deferred to integration. */
+  checks?: Gate[]
 }
 
 /** Named shell proof run in the task or integration worktree; zero exit means success. */

@@ -8,6 +8,7 @@ import {
   planDirectoryPattern,
   workstreamNumberPattern,
 } from "./patterns.ts"
+import { parsePlanChecks } from "./planChecks.ts"
 import type { Plan, PlanStatus, Task, TaskKind, TaskStatus } from "./types.ts"
 
 /** A plan document or task packet fails the factory's executable-input contract. */
@@ -57,6 +58,7 @@ interface PlanDocument {
   status: PlanStatus
   dependsOn: string[]
   issues: string[]
+  checks?: Plan["checks"]
 }
 
 /**
@@ -82,6 +84,12 @@ export async function parsePlanDocument(path: string): Promise<PlanDocument> {
     }
   }
   const issues: string[] = []
+  let checks: Plan["checks"]
+  try {
+    checks = parsePlanChecks(meta.checks, "integration")
+  } catch (error) {
+    issues.push(`PLAN.md: ${(error as Error).message}`)
+  }
   const status = meta.status === undefined ? "todo" : normalizePlanStatus(meta.status)
   if (!status) {
     issues.push(`PLAN.md: status must be one of ${PLAN_STATUSES.join(", ")}`)
@@ -100,6 +108,7 @@ export async function parsePlanDocument(path: string): Promise<PlanDocument> {
     status: status ?? "todo",
     dependsOn: Array.isArray(dependsOn) ? (dependsOn as string[]) : [],
     issues,
+    ...(checks ? { checks } : {}),
   }
 }
 
@@ -170,6 +179,7 @@ export async function validatePlan(planDir: string): Promise<PlanValidation> {
       scope,
       architecture,
       tasks,
+      ...(planDoc.checks ? { checks: planDoc.checks } : {}),
     },
     issues: [],
   }
@@ -439,6 +449,12 @@ async function parseTask(path: string, name: string): Promise<TaskResult> {
   const body = match[2]
   const bodyValidation = validateTaskBody(body, where)
   const issues = [...metadata.issues, ...bodyValidation.issues]
+  let checks: Task["checks"]
+  try {
+    checks = parsePlanChecks(meta.checks, "task")
+  } catch (error) {
+    issues.push(where((error as Error).message))
+  }
   if (issues.length > 0 || !metadata.fields) {
     return { issues }
   }
@@ -447,6 +463,7 @@ async function parseTask(path: string, name: string): Promise<TaskResult> {
     ...metadata.fields,
     body,
     doneWhen: bodyValidation.doneWhen,
+    ...(checks ? { checks } : {}),
   }
   return { task, issues: [] }
 }

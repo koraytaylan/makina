@@ -93,6 +93,32 @@ test("treats planned as the canonical todo status", async () => {
   expect(plan.tasks[0].status).toBe("todo")
 })
 
+test("loads approval-bound task and integration proofs with location-assigned scope", async () => {
+  const planDir = await makePlan(
+    [TASK("0101-a.md", "a", { checks: '[{name: unit, command: "cargo test -p a"}]' })],
+    {
+      plan: '---\nobjective: Prove a\nchecks: [{name: group, command: "cargo test"}]\n---\n# Scope\n',
+    },
+  )
+  const plan = await loadPlan(planDir)
+  expect(plan.tasks[0].checks).toEqual([
+    { name: "unit", command: "cargo test -p a", scope: "task" },
+  ])
+  expect(plan.checks).toEqual([{ name: "group", command: "cargo test", scope: "integration" }])
+})
+
+test("invalid task and integration proof declarations are structural authoring issues", async () => {
+  const planDir = await makePlan([TASK("0101-a.md", "a", { checks: "[]" })], {
+    plan: '---\nchecks: [{name: group, command: "true"}]\n---\n# Scope\n',
+  })
+  const result = await validatePlan(planDir)
+  expect(result.plan).toBeUndefined()
+  expect(result.issues).toContain("PLAN.md: checks must prove an outcome, not run a no-op command")
+  expect(result.issues).toContain(
+    "0101-a.md: checks must be a non-empty list of named executable proofs",
+  )
+})
+
 describe("shared mutation paths", () => {
   const sharedTask = (id: string, overrides: Record<string, string> = {}) => {
     const task = TASK(`0101-${id}.md`, id, overrides)

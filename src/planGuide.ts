@@ -30,7 +30,8 @@ task packets, and durable progress records; it is not a monolithic checklist.
 
 Each numbered plan directory contains:
 
-- PLAN.md: YAML frontmatter objective, depends_on (sibling plan names), and status;
+- PLAN.md: YAML frontmatter objective, depends_on (sibling plan names), status, and
+  nonempty checks (named full/group commands executed by the host at integration);
   the body defines scope, non-goals, constraints, and acceptance requirements.
 - ARCHITECTURE.md: explicit ## Invariants, ## State, and ## Untrusted inputs
   sections, including stable INV identifiers for the guarantees tasks must prove.
@@ -38,7 +39,8 @@ Each numbered plan directory contains:
 - tasks/WWSS-slug.md: one task per packet, ordered by workstream/sequence prefix;
   filename slug matches frontmatter id, with title, workstream, kind (task or chore),
   depends_on (task IDs), gated (boolean), touches (repository-relative file paths),
-  status, and merged_as (initially an empty string).
+  status, merged_as (initially an empty string), and nonempty checks (named lightweight
+  commands proving this task's Done when, executed by the host with task scope).
 
 Start plan status at todo and task status at todo, with no fabricated landing OIDs.
 Every task has ordered **Steps:** (at most six) and exactly one falsifiable
@@ -60,9 +62,15 @@ Validate drafts with makina_validate_plan and resolve every issue before approva
 Initialization commits its newly created scaffold files on develop; commit any
 intended project changes first, ensure Git identity is configured, and use the
 configured base branch (develop by default).
-Configure real project checks in .makina/factory.toml before execution: lightweight
-checks use scope = "task"; full suites use scope = "integration"; the default true
-gate is not a meaningful project proof, and missing required proofs are blockers.
+Author checks as [{name: focused-proof, command: "exact proof command"}] in task
+frontmatter and group/full checks in PLAN.md frontmatter; approval authorizes the
+exact commands, and their document assigns task/integration scope automatically.
+Optional timeout_ms and complete inputs globs follow the factory gate contract.
+Existing project checks in .makina/factory.toml remain supported: lightweight
+checks use scope = "task"; full suites use scope = "integration"; missing task
+proof routes refuse before workers start, and default true is not a project proof.
+Reviews must reject proofs requiring forbidden worker shell access, missing setup
+ownership, and work no authorized architect can safely complete within approved scope.
 Run /makina-implement <number or docs/plans/NNNN-slug> explicitly after approval.
 Plan-level depends_on prerequisites must be completed in both their STATUS.md
 frontmatter and their docs/plans/STATUS.md roll-up row before implementation starts.

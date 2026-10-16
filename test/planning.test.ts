@@ -177,16 +177,24 @@ class PlanningApi implements SessionApi {
       if (this.controls.has("omitPacket")) return "COMPLETE"
       await writeFile(
         join(session.directory, "docs", "plans", match[1], "tasks", match[2]),
-        this.controls.has("invalidPacket")
-          ? "invalid task"
-          : this.controls.has("precomplete")
-            ? taskPacket().replace("status: todo", "status: done")
-            : taskPacket(),
+        this.packetContent(),
       )
       return "COMPLETE"
     }
     if (session.title.startsWith("Architect review:")) return this.review(session)
     return await this.authorPlan(session, text)
+  }
+  private packetContent(): string {
+    if (this.controls.has("invalidPacket")) return "invalid task"
+    if (this.controls.has("precomplete"))
+      return taskPacket().replace("status: todo", "status: done")
+    if (this.controls.has("missingTaskChecks")) {
+      return taskPacket().replace(
+        "checks: [{name: addition, command: 'bun run checks/math.ts'}]\n",
+        "",
+      )
+    }
+    return taskPacket()
   }
   private async authorPlan(session: FakeSession, text: string): Promise<string> {
     const match = planOwnerPattern.exec(text)
@@ -196,7 +204,7 @@ class PlanningApi implements SessionApi {
     const path = join(session.directory, "docs", "plans", slug)
     await writeFile(
       join(path, "PLAN.md"),
-      `---\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\n---\n# Math\n\nImplement addition only.\n`,
+      `---\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\n${this.controls.has("missingGroupChecks") ? "" : 'checks: [{name: group, command: "git diff --check"}]\n'}---\n# Math\n\nImplement addition only.\n`,
     )
     await writeFile(join(path, "ARCHITECTURE.md"), architecture())
     await writeFile(
@@ -295,7 +303,7 @@ function architecture(): string {
 }
 
 function taskPacket(): string {
-  return "---\nid: addition\ntitle: Add integer addition\nworkstream: '0001'\nkind: task\ndepends_on: []\ngated: false\ntouches:\n  - src/math.ts\nstatus: todo\nmerged_as: ''\n---\n# Addition\n\n**Steps:**\n1. Create `src/math.ts` exporting `add(a, b)`.\n\n- **Done when:** `bun run checks/math.ts` exits 0 proving `add(2, 3) === 5`. [INV-1]\n"
+  return "---\nid: addition\ntitle: Add integer addition\nworkstream: '0001'\nkind: task\ndepends_on: []\ngated: false\ntouches:\n  - src/math.ts\nstatus: todo\nmerged_as: ''\nchecks: [{name: addition, command: 'bun run checks/math.ts'}]\n---\n# Addition\n\n**Steps:**\n1. Create `src/math.ts` exporting `add(a, b)`.\n\n- **Done when:** `bun run checks/math.ts` exits 0 proving `add(2, 3) === 5`. [INV-1]\n"
 }
 
 function plannerFor(root: string): { api: PlanningApi; planner: Planning } {
@@ -375,6 +383,41 @@ test(
         session.title.startsWith("Architect review: plan integration"),
       ),
     ).toHaveLength(2)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test.each([
+  ["missingTaskChecks", "must declare approved lightweight checks"],
+  ["missingGroupChecks", "must declare integration checks"],
+])(
+  "planning cannot approve an unexecutable proof route: %s",
+  async (control, message) => {
+    const root = await fixture()
+    const before = await revParse(root, "HEAD")
+    const { planner, api } = plannerFor(root)
+    api.controls.add(control)
+    await expect(author(planner, [briefs[0]])).rejects.toThrow(message)
+    expect(await revParse(root, "HEAD")).toBe(before)
+    expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "planning rejects proof-name conflicts with the invoking repository configuration",
+  async () => {
+    const root = await fixture()
+    const path = join(root, ".makina/factory.toml")
+    await writeFile(
+      path,
+      `${await readFile(path, "utf8")}\n[[gates]]\nname = "group"\ncommand = "bun run test"\nscope = "integration"\n`,
+    )
+    await gitOk(root, ["add", ".makina/factory.toml"])
+    await gitOk(root, ["commit", "-qm", "test: conflicting gate fixture"])
+    const { planner } = plannerFor(root)
+    await expect(author(planner, [briefs[0]])).rejects.toThrow("check 'group' conflicts")
+    expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
   },
   TEST_TIMEOUT_MS,
 )

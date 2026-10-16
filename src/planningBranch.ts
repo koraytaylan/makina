@@ -8,9 +8,10 @@ import { repoKey } from "./drafts.ts"
 import { branchExists, currentBranch, git, gitOk, revParse, statusClean } from "./git.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { validatePlan } from "./plan.ts"
+import { verificationIssue } from "./planChecks.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import { readPlanStatusMarker } from "./status.ts"
-import type { Plan } from "./types.ts"
+import type { FactoryConfig, Plan } from "./types.ts"
 
 const MAX_SLUG_WORDS = 3
 const PLAN_NUMBER_WIDTH = 4
@@ -197,13 +198,14 @@ export async function validatePlanningRecord(
   record: PlanningRecord,
   checkDiff = true,
 ): Promise<void> {
+  const config = parseFactoryConfig(await readFactoryConfigText(record.root))
   await Promise.all(
     record.plans.map(async (brief) => {
       const { plan, issues } = await validatePlan(
         join(record.directory, "docs", "plans", brief.slug),
       )
       if (!plan) throw new Error(`invalid plan ${brief.slug}: ${issues.join("; ")}`)
-      const initialIssue = await initialPlanningIssue(plan)
+      const initialIssue = await initialPlanningIssue(plan, config)
       if (initialIssue) throw new Error(initialIssue)
       if (
         JSON.stringify([...plan.dependsOn].sort()) !== JSON.stringify([...brief.dependsOn].sort())
@@ -224,12 +226,20 @@ export async function validatePlanningRecord(
 }
 
 /** Authoring cannot fabricate execution progress or pre-complete future implementation. */
-export async function initialPlanningIssue(plan: Plan): Promise<string | undefined> {
+export async function initialPlanningIssue(
+  plan: Plan,
+  config?: FactoryConfig,
+): Promise<string | undefined> {
   if (plan.status !== "todo" || plan.tasks.some((task) => task.status !== "todo" || task.mergedAs))
     return `new plan ${plan.slug} must have todo tasks and no landing evidence`
   if ((await readPlanStatusMarker(plan.dir)) !== "todo")
     return `new plan ${plan.slug} STATUS.md must declare status: todo`
-  return undefined
+  if (!plan.checks?.length)
+    return `new plan ${plan.slug} PLAN.md must declare integration checks in frontmatter`
+  const missing = plan.tasks.find((task) => !(task.gated || task.checks?.length))
+  if (missing)
+    return `task '${missing.id}' must declare approved lightweight checks in frontmatter; shell access is unavailable to developers/reviewers`
+  return config ? verificationIssue(plan, config) : undefined
 }
 
 /** Squash a reviewed batch on the configured base, preserving its branch and all worker commits. */
