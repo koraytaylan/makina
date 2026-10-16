@@ -31,6 +31,7 @@ const regexPattern2 = /checkout: (\S+)/u
 const regexPattern3 = /merged_as: "[0-9a-f]{40}"/u
 const regexPattern4 = /task worktree: (\S+)/u
 const CHECKOUT_PUNCTUATION = /\.$/u
+const ORCHESTRATOR_WORKTREE = /^Task worktree: (.+)$/mu
 
 const FACTORY_TEST_TIMEOUT_MS = 180_000
 const EXPECTED_SESSION_OPERATIONS = 7
@@ -609,10 +610,14 @@ async function harness(
 
 /** The checkout a packet names — the conversation's worker needs it in text. */
 function checkoutOf(prompt: string): string {
-  return (regexPattern4.exec(prompt)?.[1] ?? regexPattern2.exec(prompt)?.[1] ?? "").replace(
-    CHECKOUT_PUNCTUATION,
-    "",
-  )
+  const checkout = (
+    regexPattern4.exec(prompt)?.[1] ??
+    regexPattern2.exec(prompt)?.[1] ??
+    ""
+  ).replace(CHECKOUT_PUNCTUATION, "")
+  if (!checkout)
+    throw new Error("Test packet did not name a checkout; refusing relative fixture writes")
+  return checkout
 }
 
 /** The scripted "developer": writes the task's real implementation files. */
@@ -651,6 +656,140 @@ function verdictReply(
 
 const DEVELOP: ScriptHandler = async ({ prompt }) => devWork(prompt)
 const ACCEPT: ScriptHandler = () => verdictReply("ACCEPT")
+
+test(
+  "literal and binary plan fixtures survive startup, task reviews, integration and landing",
+  async () => {
+    const h = await harness("literal-records", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const name = `${PLAN_RECORD_PATH}/NULL-CONFIG-ORIGIN\tWITH\nCONTROLS.gitconfig`
+    const binary = `${PLAN_RECORD_PATH}/binary fixture `
+    const bytes = Buffer.from("00ff80fe0a", "hex")
+    await writeFile(join(h.root, name), "literal fixture\n")
+    await writeFile(join(h.root, binary), bytes)
+    await gitOk(h.root, ["add", "--", PLAN_RECORD_PATH])
+    await gitOk(h.root, ["commit", "-qm", "test: adversarial plan fixture names"])
+    expect(await h.run()).toStartWith("completed:")
+    expect(await readFile(join(h.root, name), "utf8")).toBe("literal fixture\n")
+    expect(await readFile(join(h.root, binary))).toEqual(bytes)
+    expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("landed")
+    expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test("a task reviewer cannot change source and accept its own unverified edit", async () => {
+  const h = await harness("mutating-task-review", "true", {
+    develop: DEVELOP,
+    review: async ({ prompt }) => {
+      await writeFile(join(checkoutOf(prompt), "src/mathmod.ts"), "unverified reviewer edit\n")
+      return verdictReply("ACCEPT")
+    },
+    integration: ACCEPT,
+  })
+  const result = await h.run()
+  expect(result).toStartWith("failed:")
+  expect(result).toContain("Read-only task reviewer changed the checkout")
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  expect(checkpoint?.tasks["add-math-functions"].stage).toBe("failed")
+  expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
+})
+
+test("integration reviewer edits invalidate acceptance and require fresh gates and review", async () => {
+  const h = await harness("mutating-integration-review", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: async ({ prompt, ordinal }) => {
+      if (ordinal === 1) {
+        const worktree = checkoutOf(prompt)
+        await writeFile(join(worktree, "src/mathmod.ts"), `${MATHMOD_TS}\n// Reviewer edit.\n`)
+      }
+      return verdictReply("ACCEPT")
+    },
+    integrationFix: ({ prompt }) => {
+      expect(prompt).toContain("Read-only integration reviewer changed the checkout")
+      return "Preserved the harmless edit for fresh verification."
+    },
+  })
+  expect(await h.run()).toContain("integration review closed after 2 round(s)")
+  const gates = h.logs.filter(
+    (line) => line.includes("gate 'unit': started") && line.endsWith("/wt/plan"),
+  )
+  expect(gates).toHaveLength(2)
+  expect(await readFile(join(h.root, "src/mathmod.ts"), "utf8")).toContain("Reviewer edit")
+})
+
+test("task gates cannot certify a checkout by changing its approved proof artifacts", async () => {
+  const h = await harness("mutating-task-gate", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  h.config.gates = [
+    {
+      name: "record-mutation",
+      scope: "task",
+      command: `printf drift > ${PLAN_RECORD_PATH}/ARCHITECTURE.md`,
+    },
+  ]
+  expect(await h.run()).toContain("Task gate changed the approved plan record")
+  expect(h.api.created.some((entry) => String(entry.title).startsWith("Reviewer:"))).toBe(false)
+})
+
+test("task edits between accepted review and landing cannot bypass verification", async () => {
+  const h = await harness("late-task-edit", "true", {
+    orchestrate: async ({ prompt }) => {
+      if (prompt.includes("# Current stage\nland")) {
+        const worktree = ORCHESTRATOR_WORKTREE.exec(prompt)?.[1]
+        if (!worktree) throw new Error("Missing task worktree in orchestration fixture")
+        await writeFile(join(worktree, "src/mathmod.ts"), "late unverified edit\n")
+      }
+      return JSON.stringify({ role: REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer" })
+    },
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  expect(await h.run()).toContain("Task checkout changed after review")
+  expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
+})
+
+test.each(["user plan edit", "advanced base", "switched branch"])(
+  "landing preserves the checkout when implementation encounters a %s",
+  async (kind) => {
+    const h = await harness(`base-changed-${kind.replaceAll(" ", "-")}`, "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: async () => {
+        if (kind === "user plan edit") {
+          await writeFile(join(h.root, PLAN_RECORD_PATH, "PLAN.md"), "User edit: preserve me.\n")
+        } else if (kind === "advanced base") {
+          await gitOk(h.root, ["commit", "--allow-empty", "-qm", "test: user advanced base"])
+        } else {
+          await gitOk(h.root, ["switch", "-c", "user-branch"])
+        }
+        return verdictReply("ACCEPT")
+      },
+    })
+    await expect(h.run()).rejects.toThrow("Base checkout changed during implementation")
+    if (kind === "user plan edit") {
+      expect(await readFile(join(h.root, PLAN_RECORD_PATH, "PLAN.md"), "utf8")).toBe(
+        "User edit: preserve me.\n",
+      )
+    }
+    if (kind === "advanced base")
+      expect(await gitOk(h.root, ["log", "-1", "--format=%s"])).toContain("user advanced base")
+    if (kind === "switched branch")
+      expect(await gitOk(h.root, ["branch", "--show-current"])).toBe("user-branch\n")
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    expect(checkpoint?.phase).toBe("failed")
+    expect(Object.values(checkpoint?.tasks ?? {}).every((task) => task.stage === "done")).toBe(true)
+    expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
+  },
+)
 const NEGATIVE_NUMBER_FINDING = {
   title: "negative-number behavior has no proof",
   severity: "minor",

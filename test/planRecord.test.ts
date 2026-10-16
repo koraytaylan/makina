@@ -1,11 +1,12 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { git, revParse } from "../src/git.ts"
 import {
+  planRecordFiles,
   planRecordIntegrityIssues,
   repairedPlanDocument,
   restorePlanRecord,
@@ -13,6 +14,9 @@ import {
 
 const PLAN_REL = join("docs", "plans", "0001-test")
 const TASK_FILE = join(PLAN_REL, "tasks", "0101-a.md")
+const EXECUTABLE_MODE = 0o755
+const SCALE_TEST_TIMEOUT_MS = 30_000
+const TASK_NUMBER_WIDTH = 4
 
 const TASK = (id: string) => `---
 id: ${id}
@@ -124,21 +128,112 @@ describe("plan-record integrity: host-owned fields", () => {
   })
 })
 
-describe("plan-record integrity: record shape", () => {
-  test("flags a deleted or added packet", async () => {
-    const root = await makeRepo()
-    const approved = await revParse(root, "HEAD")
-    await rm(join(root, PLAN_REL, "tasks", "0102-b.md"))
-    await writeFile(join(root, PLAN_REL, "tasks", "0103-c.md"), TASK("c"))
-    const issues = await planRecordIntegrityIssues(
+test("preserves literal control, quoted, Unicode and trailing-space filenames", async () => {
+  const root = await makeRepo()
+  const names = ["NULL-CONFIG-ORIGIN\tWITH\nCONTROLS.gitconfig", 'quote"\\name', "évidence "]
+  await Promise.all(names.map((name) => writeFile(join(root, PLAN_REL, name), "fixture\n")))
+  const approved = await commit(root, "test: literal filenames")
+  const paths = await planRecordFiles(root, approved, PLAN_REL)
+  for (const name of names) expect(paths).toContain(`${PLAN_REL}/${name}`)
+  await writeFile(join(root, PLAN_REL, names[0]), "changed\n")
+  const current = await commit(root, "test: changed literal fixture")
+  expect(await planRecordIntegrityIssues(root, PLAN_REL, approved, current)).toEqual([
+    `${PLAN_REL}/${names[0]}: changed beyond the factory's status fields`,
+  ])
+})
+
+test("detects executable mode changes and binary fixture changes", async () => {
+  const root = await makeRepo()
+  const binary = `${PLAN_REL}/fixture.bin`
+  await writeFile(join(root, binary), Buffer.from("00ff80", "hex"))
+  const approved = await commit(root, "test: binary fixture")
+  await writeFile(join(root, binary), Buffer.from("00fe80", "hex"))
+  await chmod(join(root, TASK_FILE), EXECUTABLE_MODE)
+  const current = await commit(root, "test: changed binary and mode")
+  const issues = await planRecordIntegrityIssues(root, PLAN_REL, approved, current)
+  expect(issues).toContain(`${binary}: changed beyond the factory's status fields`)
+  expect(issues).toContain(`${TASK_FILE}: changed plan record file mode`)
+})
+
+test("a missing changed blob is a hard error, never a clean comparison", async () => {
+  const root = await makeRepo()
+  const approved = await revParse(root, "HEAD")
+  await writeFile(join(root, TASK_FILE), `${TASK("a")}\nChanged requirements.\n`)
+  const current = await commit(root, "test: unreadable changed blob")
+  const oid = await revParse(root, `${current}:${TASK_FILE}`)
+  const ObjectDirectoryLength = 2
+  await rm(
+    join(
       root,
-      PLAN_REL,
-      approved,
-      await commit(root, "chore: reshape"),
+      ".git/objects",
+      oid.slice(0, ObjectDirectoryLength),
+      oid.slice(ObjectDirectoryLength),
+    ),
+  )
+  await expect(planRecordIntegrityIssues(root, PLAN_REL, approved, current)).rejects.toThrow(
+    "git show",
+  )
+})
+
+test(
+  "large plans skip unchanged blobs and serialize changed progress reads",
+  async () => {
+    const root = await makeRepo()
+    const LargePlanTasks = 350
+    const paths = Array.from(
+      { length: LargePlanTasks },
+      (_, index) => `${PLAN_REL}/tasks/${String(index).padStart(TASK_NUMBER_WIDTH, "0")}-scale.md`,
     )
-    expect(issues.some((issue) => issue.includes("0102-b.md: deleted"))).toBe(true)
-    expect(issues.some((issue) => issue.includes("0103-c.md: added"))).toBe(true)
-  })
+    await Promise.all(paths.map((path) => writeFile(join(root, path), TASK("scale"))))
+    const approved = await commit(root, "test: large plan")
+    const gitModule = await import("../src/git.ts")
+    const original = gitModule.gitOk
+    let active = 0
+    let maximum = 0
+    let reads = 0
+    const spy = spyOn(gitModule, "gitOk").mockImplementation(async (repo, args) => {
+      if (args[0] !== "show") return original(repo, args)
+      reads += 1
+      active += 1
+      maximum = Math.max(maximum, active)
+      try {
+        return await original(repo, args)
+      } finally {
+        active -= 1
+      }
+    })
+    try {
+      expect(await planRecordIntegrityIssues(root, PLAN_REL, approved, approved)).toEqual([])
+      expect(reads).toBe(0)
+      await Promise.all(
+        paths.map((path) =>
+          writeFile(join(root, path), TASK("scale").replace("status: todo", "status: in_review")),
+        ),
+      )
+      const current = await commit(root, "test: large plan progress")
+      expect(await planRecordIntegrityIssues(root, PLAN_REL, approved, current)).toEqual([])
+      expect(reads).toBe(LargePlanTasks * 2)
+      expect(maximum).toBe(1)
+    } finally {
+      spy.mockRestore()
+    }
+  },
+  SCALE_TEST_TIMEOUT_MS,
+)
+
+test("flags a deleted or added packet", async () => {
+  const root = await makeRepo()
+  const approved = await revParse(root, "HEAD")
+  await rm(join(root, PLAN_REL, "tasks", "0102-b.md"))
+  await writeFile(join(root, PLAN_REL, "tasks", "0103-c.md"), TASK("c"))
+  const issues = await planRecordIntegrityIssues(
+    root,
+    PLAN_REL,
+    approved,
+    await commit(root, "chore: reshape"),
+  )
+  expect(issues.some((issue) => issue.includes("0102-b.md: deleted"))).toBe(true)
+  expect(issues.some((issue) => issue.includes("0103-c.md: added"))).toBe(true)
 })
 
 describe("plan-record restore", () => {

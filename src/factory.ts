@@ -17,6 +17,7 @@ import { type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {
   branchExists,
   commitAll,
+  currentBranch,
   diffOmittingLockfiles,
   git,
   gitOk,
@@ -477,6 +478,7 @@ async function integrateAndLand(deps: FactoryDeps, state: FactoryExecutionState)
     await saveCheckpoint(root, checkpoint)
     return recordIssue
   }
+  await assertLandingBase(deps, checkpoint)
   await recordPlanCompletion(deps, state, integration.detail)
   return landCompletedPlan(deps, state, integration.detail)
 }
@@ -557,7 +559,7 @@ async function recordPlanCompletion(
   state: FactoryExecutionState,
   integrationRounds: string,
 ): Promise<void> {
-  const { root, plan, log } = deps
+  const { plan, log } = deps
   const { checkpoint, integrationWorktree, runnable, skipped } = state
   await restorePlanRecord(integrationWorktree, plan.relPath)
   await recordPlanRun(
@@ -576,7 +578,19 @@ async function recordPlanCompletion(
     log("updated the docs/plans/STATUS.md roll-up row on the plan branch")
   }
   await commitAll(integrationWorktree, `chore: record completion of ${plan.slug}`)
-  await restorePlanRecord(root, plan.relPath)
+}
+
+/** A long implementation must never discard user edits or land against a different base checkout. */
+async function assertLandingBase(deps: FactoryDeps, checkpoint: Checkpoint): Promise<void> {
+  if (
+    (await currentBranch(deps.root)) !== deps.config.baseBranch ||
+    (await revParse(deps.root, "HEAD")) !== checkpoint.base ||
+    !(await statusClean(deps.root))
+  ) {
+    throw new Error(
+      "Base checkout changed during implementation; preserving user work and the unlanded plan branch",
+    )
+  }
 }
 
 /** Land the completed plan, remove its integration checkout, then persist the landed phase. */
@@ -591,6 +605,7 @@ async function landCompletedPlan(
     .filter((task) => !task.gated && statuses.get(task.id) === "done")
     .map((task) => formatLandedTask(task, checkpoint))
     .join("\n")
+  await assertLandingBase(deps, checkpoint)
   await mergePlan({
     root,
     strategy: config.landStrategy,
@@ -949,6 +964,7 @@ interface TaskDriveState {
   context: TaskRunContext
   stage: "develop" | "architect" | "gate" | "review" | "land"
   accepted: boolean
+  acceptedHead?: string
 }
 
 /** Only the task-orchestrator's native tool invokes these transitions; the main scheduler waits. */
@@ -1018,6 +1034,12 @@ async function advanceTaskStage(
     case "land": {
       if (!state.accepted)
         throw new Error("refused: landing requires independent review acceptance")
+      if (
+        (await revParse(state.context.worktree, "HEAD")) !== state.acceptedHead ||
+        !(await statusClean(state.context.worktree))
+      ) {
+        throw new Error("Task checkout changed after review; refusing to land unverified work")
+      }
       return terminalTaskProgress(await acceptTaskReview(state.context))
     }
     default:
@@ -1174,6 +1196,7 @@ async function advanceTaskReview(
   const verdict = await requestTaskReview(state.context, instructions)
   if (verdict?.verdict === "ACCEPT") {
     state.accepted = true
+    state.acceptedHead = await revParse(state.context.worktree, "HEAD")
     state.stage = "land"
     return taskProgress(state, JSON.stringify(verdict))
   }
@@ -1189,12 +1212,24 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   // biome-ignore lint/performance/noAwaitInLoops: Persist each gate attempt before executing commands.
   await saveCheckpoint(context.deps.root, checkpoint)
   await taskStage(context.deps, "gate")
+  await restorePlanRecord(worktree, context.deps.plan.relPath)
+  const gateHead = await revParse(worktree, "HEAD")
   const results = await runGates(
     taskChecks(context.task, config),
     worktree,
     context.deps.log,
     context.deps.taskSignal,
   )
+  const recordChanges = await gitOk(worktree, [
+    "status",
+    "--porcelain",
+    "--",
+    context.deps.plan.relPath,
+  ])
+  if (recordChanges !== "" || (await revParse(worktree, "HEAD")) !== gateHead) {
+    await restorePlanRecord(worktree, context.deps.plan.relPath)
+    throw new Error("Task gate changed the approved plan record; its proof is invalid")
+  }
   context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nGroup/full checks are deferred to host integration; their absence at task review is not a finding.`
   await roleMilestone(
     context.deps.api,
@@ -1245,33 +1280,45 @@ async function requestTaskReview(
   })
   tstate.reviewerSessionID = reviewerSessionId
   await saveCheckpoint(root, checkpoint)
+  const reviewedHead = await revParse(worktree, "HEAD")
+  let verdict: Verdict | null
   try {
-    const text = await promptAndExtract(api, reviewerSessionId, packet, taskTurnOptions(deps))
-    const verdict = parseVerdict(text)
-    if (verdict) {
-      await roleMilestone(
-        api,
-        invokingSessionID,
-        `Task ${task.id}: ${verdict.verdict} (${verdict.findings.length} findings).`,
-        {
-          childSessionID: reviewerSessionId,
-          task: task.id,
-          role: "reviewer",
-          verdict: verdict.verdict,
-        },
-      )
-      return verdict
-    }
-    const retryText = await promptAndExtract(
-      api,
-      reviewerSessionId,
-      verdictRetryPacket(),
-      taskTurnOptions(deps),
-    )
-    return parseVerdict(retryText)
+    verdict = await taskReviewVerdict(context, reviewerSessionId, packet)
   } finally {
     await finishRoleSession(api, invokingSessionID, reviewerSessionId)
   }
+  if ((await revParse(worktree, "HEAD")) !== reviewedHead || !(await statusClean(worktree))) {
+    throw new Error(
+      "Read-only task reviewer changed the checkout; review and prior proofs are invalid",
+    )
+  }
+  return verdict
+}
+
+async function taskReviewVerdict(
+  context: TaskRunContext,
+  sessionId: string,
+  packet: string,
+): Promise<Verdict | null> {
+  const { deps, task } = context
+  const text = await promptAndExtract(deps.api, sessionId, packet, taskTurnOptions(deps))
+  const verdict = parseVerdict(text)
+  if (verdict) {
+    await roleMilestone(
+      deps.api,
+      deps.invokingSessionID,
+      `Task ${task.id}: ${verdict.verdict} (${verdict.findings.length} findings).`,
+      { childSessionID: sessionId, task: task.id, role: "reviewer", verdict: verdict.verdict },
+    )
+    return verdict
+  }
+  const retryText = await promptAndExtract(
+    deps.api,
+    sessionId,
+    verdictRetryPacket(),
+    taskTurnOptions(deps),
+  )
+  return parseVerdict(retryText)
 }
 
 function taskReviewPacket(context: TaskRunContext, diff: string, instructions: string): string {
@@ -1793,20 +1840,9 @@ async function integrationReviewRound(options: {
   }
   failures.previous = undefined
   const gatesOutput = gateResults.map((result) => result.output).join("\n")
-  const packet = await integrationReviewPacket({
-    deps,
-    checkpoint,
-    worktree: integrationWorktree,
-    round,
-    gatesOutput,
-  })
-  const verdict = await integrationVerdict({
-    deps,
-    worktree: integrationWorktree,
-    round,
-    packet,
-  })
-  if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) return undefined
+  const reviewed = await checkedIntegrationVerdict(options, gatesOutput)
+  if (reviewed.changed) return undefined
+  const verdict = reviewed.verdict
   if (verdict?.verdict === "ACCEPT") {
     deps.log(`integration round ${round}: ACCEPT`)
     return { ok: true, detail: String(round) }
@@ -1822,6 +1858,41 @@ async function integrationReviewRound(options: {
   )
   await integrationFix(deps, { integrationWorktree, findings, round })
   return undefined
+}
+
+async function checkedIntegrationVerdict(
+  options: Parameters<typeof integrationReviewRound>[0],
+  gatesOutput: string,
+): Promise<{ changed: boolean; verdict?: Verdict | null }> {
+  const { deps, checkpoint, integrationWorktree, round } = options
+  const packet = await integrationReviewPacket({
+    deps,
+    checkpoint,
+    worktree: integrationWorktree,
+    round,
+    gatesOutput,
+  })
+  const reviewedHead = await revParse(integrationWorktree, "HEAD")
+  const verdict = await integrationVerdict({ deps, worktree: integrationWorktree, round, packet })
+  if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) return { changed: true }
+  if (
+    (await revParse(integrationWorktree, "HEAD")) !== reviewedHead ||
+    !(await statusClean(integrationWorktree))
+  ) {
+    await integrationFix(deps, {
+      integrationWorktree,
+      round,
+      findings: [
+        {
+          title:
+            "Read-only integration reviewer changed the checkout; rerun gates and independent review",
+          severity: "blocker",
+        },
+      ],
+    })
+    return { changed: true }
+  }
+  return { changed: false, verdict }
 }
 
 async function integrationReviewPacket(options: {

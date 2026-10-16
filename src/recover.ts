@@ -8,7 +8,7 @@ import { planDirectoryPattern } from "./patterns.ts"
 import { loadPlan, withFrontmatter } from "./plan.ts"
 import { planRecordIntegrityIssues, repairedPlanDocument } from "./planRecord.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
-import type { Checkpoint, Plan } from "./types.ts"
+import type { Checkpoint, FactoryConfig, Plan } from "./types.ts"
 
 interface RecoveryCheckout {
   path: string
@@ -18,6 +18,33 @@ interface RecoveryCheckout {
 }
 
 const TREE_REQUEST_TIMEOUT_MS = 10_000
+
+/** Refuse stale baselines or hijacked checkouts before ordinary resume can mutate saved work. */
+export async function verifyFactoryRunAdmission(
+  root: string,
+  plan: Plan,
+  config: FactoryConfig,
+): Promise<void> {
+  await assertNoGitOperation(root)
+  const checkpoint = await loadCheckpoint(root, plan.slug)
+  if (!checkpoint || checkpoint.phase === "landed") return
+  if (
+    checkpoint.base !== (await revParse(root, "HEAD")) ||
+    checkpoint.baseBranch !== config.baseBranch
+  ) {
+    throw new Error(
+      `Implementation cannot resume safely for ${plan.slug}; repair its saved run first`,
+    )
+  }
+  const checkouts = recoveryCheckoutPaths(root, plan, checkpoint)
+  await checkouts.reduce(async (previous, checkout) => {
+    await previous
+    const exists = await stat(checkout.path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+    })
+    if (exists) await assertOwnedCheckout(root, checkout)
+  }, Promise.resolve())
+}
 
 /** Read-only acceptance proof: a saved interrupted run must be ready to resume, not merely documented. */
 export async function verifyFactoryRunRecovery(root: string, slug: string): Promise<void> {
@@ -132,27 +159,25 @@ async function verifyProgress(
   heads: { base: string; integration: string },
 ): Promise<void> {
   const tasks = new Map(plan.tasks.map((task) => [task.id, task]))
-  await Promise.all(
-    Object.entries(checkpoint.tasks).map(async ([id, progress]) => {
-      const task = tasks.get(id)
-      if (!task) throw new Error(`refused: saved task ${id} is absent from the published plan`)
-      if (progress.stage !== "done") return
-      if (!progress.landingOid) {
-        throw new Error(`refused: saved completion for ${id} has no landing OID`)
-      }
-      // Task acceptance lands on the integration branch, not the published base.
-      // Publishing these statuses early would falsely release downstream plans.
-      await gitOk(root, ["merge-base", "--is-ancestor", progress.landingOid, heads.integration])
-    }),
-  )
-  await Promise.all(
-    plan.tasks
-      .filter((task) => task.status === "done")
-      .map(async (task) => {
-        if (!task.mergedAs) throw new Error(`refused: completed task ${task.id} has no landing OID`)
-        await gitOk(root, ["merge-base", "--is-ancestor", task.mergedAs, heads.base])
-      }),
-  )
+  await Object.entries(checkpoint.tasks).reduce(async (previous, [id, progress]) => {
+    await previous
+    const task = tasks.get(id)
+    if (!task) throw new Error(`refused: saved task ${id} is absent from the published plan`)
+    if (progress.stage !== "done") return
+    if (!progress.landingOid) {
+      throw new Error(`refused: saved completion for ${id} has no landing OID`)
+    }
+    // Task acceptance lands on the integration branch, not the published base.
+    // Publishing these statuses early would falsely release downstream plans.
+    await gitOk(root, ["merge-base", "--is-ancestor", progress.landingOid, heads.integration])
+  }, Promise.resolve())
+  await plan.tasks
+    .filter((task) => task.status === "done")
+    .reduce(async (previous, task) => {
+      await previous
+      if (!task.mergedAs) throw new Error(`refused: completed task ${task.id} has no landing OID`)
+      await gitOk(root, ["merge-base", "--is-ancestor", task.mergedAs, heads.base])
+    }, Promise.resolve())
 }
 
 async function recoveryCheckouts(
@@ -161,6 +186,35 @@ async function recoveryCheckouts(
   checkpoint: Checkpoint,
   base: string,
 ): Promise<RecoveryCheckout[]> {
+  const candidates = recoveryCheckoutPaths(root, plan, checkpoint)
+  await assertOwnedCheckout(root, candidates[0]!)
+  await verifyProgress(root, plan, checkpoint, {
+    base,
+    integration: await revParse(candidates[0]!.path, "HEAD"),
+  })
+  return candidates.reduce(
+    async (previous, checkout) => {
+      const checkouts = await previous
+      await assertOwnedCheckout(root, checkout)
+      const head = await revParse(checkout.path, "HEAD")
+      const tree = await recoveryTree(root, head, base, { plan, checkpoint })
+      checkouts.push({ ...checkout, head, tree })
+      return checkouts
+    },
+    Promise.resolve([] as RecoveryCheckout[]),
+  )
+}
+
+function recoveryCheckoutPaths(
+  root: string,
+  plan: Plan,
+  checkpoint: Checkpoint,
+): Array<Pick<RecoveryCheckout, "path" | "branch">> {
+  for (const id of Object.keys(checkpoint.tasks)) {
+    if (!plan.tasks.some((task) => task.id === id)) {
+      throw new Error(`refused: saved task ${id} is absent from the published plan`)
+    }
+  }
   const branch = `plan/${plan.slug}`
   const path = join(slugDir(root, plan.slug), "wt", "plan")
   if (
@@ -170,9 +224,7 @@ async function recoveryCheckouts(
   ) {
     throw new Error("refused: saved integration checkout is outside factory ownership")
   }
-  await assertOwnedCheckout(root, { path, branch })
-  await verifyProgress(root, plan, checkpoint, { base, integration: await revParse(path, "HEAD") })
-  const candidates = [
+  return [
     { path, branch },
     ...Object.entries(checkpoint.tasks)
       .filter(([, task]) => task.stage !== "done")
@@ -187,14 +239,6 @@ async function recoveryCheckouts(
         return expected
       }),
   ]
-  return Promise.all(
-    candidates.map(async (checkout) => {
-      await assertOwnedCheckout(root, checkout)
-      const head = await revParse(checkout.path, "HEAD")
-      const tree = await recoveryTree(root, head, base, { plan, checkpoint })
-      return { ...checkout, head, tree }
-    }),
-  )
 }
 
 /** Refresh this plan's records, then merge base changes without landing preserved task work. */

@@ -260,6 +260,41 @@ test("repair refuses nonexistent targets rather than treating absent run state a
   await expect(verifyRepairFeasibility(root, "0005-missing")).rejects.toThrow()
 })
 
+test("admission catches ignored, uncommitted packets before startup or repair acceptance", async () => {
+  const { root } = await fixture()
+  const packet = `docs/plans/${SLUG}/tasks/0101-proof.md`
+  await gitOk(root, ["rm", "--cached", "--", packet])
+  await writeFile(join(root, ".gitignore"), `.makina/\n/${packet}\n`)
+  await gitOk(root, ["add", ".gitignore"])
+  await gitOk(root, ["commit", "-qm", "test: ignored packet is absent from baseline"])
+  expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("document is not committed")
+  expect(await loadCheckpoint(root, SLUG)).toBeUndefined()
+})
+
+test("ordinary admission refuses a stale saved baseline without changing its checkpoint", async () => {
+  const { root } = await fixture()
+  await savedRun(root)
+  const before = await loadCheckpoint(root, SLUG)
+  await writeFile(join(root, "user.txt"), "new baseline\n")
+  await gitOk(root, ["add", "user.txt"])
+  await gitOk(root, ["commit", "-qm", "test: advance baseline"])
+  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("repair its saved run first")
+  expect(await loadCheckpoint(root, SLUG)).toEqual(before)
+})
+
+test("admission refuses a hijacked preserved checkout before any work is dispatched", async () => {
+  const { root } = await fixture()
+  await savedRun(root)
+  const checkpoint = await loadCheckpoint(root, SLUG)
+  if (!checkpoint) throw new Error("missing fixture checkpoint")
+  await gitOk(checkpoint.integrationWorktree, ["switch", "-c", "user-branch"])
+  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("outside factory ownership")
+  expect(await gitOk(checkpoint.integrationWorktree, ["branch", "--show-current"])).toBe(
+    "user-branch\n",
+  )
+})
+
 test("repair independently executes baseline witnesses for never-started plans before accepting", async () => {
   const { root } = await fixture("printf witness >> .makina/witness.log")
   const h = repairSessionHarness(root)

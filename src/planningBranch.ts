@@ -11,6 +11,7 @@ import { planDirectoryPattern } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
+import { verifyPlanRecordReadiness } from "./repair.ts"
 import { readPlanStatusMarker } from "./status.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 
@@ -320,6 +321,7 @@ async function approvalPreflight(record: PlanningRecord, directory: string): Pro
   await record.plans.reduce(async (previous, brief) => {
     await previous
     const plan = await loadPlan(join(directory, "docs/plans", brief.slug))
+    await verifyPlanRecordReadiness(directory, plan)
     await runPlanPreflight(plan, directory, () => undefined)
   }, Promise.resolve())
 }

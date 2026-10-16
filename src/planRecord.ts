@@ -1,6 +1,6 @@
 /** Host-owned plan-record guard: restore and verify the plan documents a run must not rewrite. */
 import { parse as parseYaml } from "yaml"
-import { git, gitOk } from "./git.ts"
+import { gitOk } from "./git.ts"
 import { normalizePlanStatus, normalizeTaskStatus, withFrontmatter } from "./plan.ts"
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u
@@ -26,23 +26,50 @@ export async function restorePlanRecord(
   await gitOk(cwd, ["clean", "-fdq", "--", planRelPath])
 }
 
-/** Every file under `planRelPath` at `ref`, repository-relative and sorted. */
+/** Git tree identity, including mode: ancillary plan artifacts need not be UTF-8 text. */
+export interface PlanRecordEntry {
+  mode: string
+  oid: string
+}
+
+/** Enumerate literal paths and blob identities without Git's display quoting or line splitting. */
+export async function planRecordEntries(
+  repo: string,
+  ref: string,
+  planRelPath: string,
+): Promise<Map<string, PlanRecordEntry>> {
+  const out = await gitOk(repo, ["ls-tree", "-r", "-z", ref, "--", planRelPath])
+  return new Map(
+    out
+      .split("\0")
+      .filter(Boolean)
+      .map((entry) => {
+        const separator = entry.indexOf("\t")
+        const [mode, type, oid] = entry.slice(0, separator).split(" ")
+        if (separator < 0 || !mode || type !== "blob" || !oid) {
+          throw new Error(`unreadable plan record entry at ${ref}: ${entry}`)
+        }
+        return [entry.slice(separator + 1), { mode, oid }]
+      }),
+  )
+}
+
+/** Every file under `planRelPath` at `ref`, repository-relative and sorted, without trimming names. */
 export async function planRecordFiles(
   repo: string,
   ref: string,
   planRelPath: string,
 ): Promise<string[]> {
-  const out = await gitOk(repo, ["ls-tree", "-r", "--name-only", ref, "--", planRelPath])
-  return out
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .sort()
+  return [...(await planRecordEntries(repo, ref, planRelPath)).keys()].sort()
 }
 
-async function fileAt(repo: string, ref: string, path: string): Promise<string | undefined> {
-  const result = await git(repo, ["show", `${ref}:${path}`])
-  return result.code === 0 ? result.stdout : undefined
+/** Only host-owned Markdown progress documents are decoded or have fields masked. */
+export function progressDocument(path: string, planRelPath: string): boolean {
+  return (
+    path === `${planRelPath}/PLAN.md` ||
+    path === `${planRelPath}/STATUS.md` ||
+    (path.startsWith(`${planRelPath}/tasks/`) && path.endsWith(".md"))
+  )
 }
 
 /** Drop the named frontmatter keys (top-level lines) from a document's opening block. */
@@ -132,37 +159,40 @@ export async function planRecordIntegrityIssues(
   currentRef: string,
 ): Promise<string[]> {
   const [approved, current] = await Promise.all([
-    planRecordFiles(repo, approvedRef, planRelPath),
-    planRecordFiles(repo, currentRef, planRelPath),
+    planRecordEntries(repo, approvedRef, planRelPath),
+    planRecordEntries(repo, currentRef, planRelPath),
   ])
-  const currentSet = new Set(current)
-  const approvedSet = new Set(approved)
   const issues: string[] = []
-  for (const path of approved) {
-    if (!currentSet.has(path)) {
+  for (const path of approved.keys()) {
+    if (!current.has(path)) {
       issues.push(`${path}: deleted from the plan record`)
     }
   }
-  for (const path of current) {
-    if (!approvedSet.has(path)) {
+  for (const path of current.keys()) {
+    if (!approved.has(path)) {
       issues.push(`${path}: added to the plan record`)
     }
   }
-  const compared = await Promise.all(
-    approved
-      .filter((entry) => currentSet.has(entry))
-      .map(async (path) => {
-        const [before, after] = await Promise.all([
-          fileAt(repo, approvedRef, path),
-          fileAt(repo, currentRef, path),
-        ])
-        return before !== undefined &&
-          after !== undefined &&
-          maskPlanDocument(path, before) !== maskPlanDocument(path, after)
-          ? `${path}: changed beyond the factory's status fields`
-          : undefined
-      }),
-  )
-  issues.push(...compared.filter((issue): issue is string => issue !== undefined))
+  // Tree identities avoid spawning two Git processes per unchanged file; changed
+  // progress documents are read serially so large plans cannot exhaust process slots.
+  await [...approved].reduce(async (previous, [path, before]) => {
+    await previous
+    const after = current.get(path)
+    if (!after) return
+    if (before.mode !== after.mode) {
+      issues.push(`${path}: changed plan record file mode`)
+      return
+    }
+    if (before.oid === after.oid) return
+    if (!progressDocument(path, planRelPath)) {
+      issues.push(`${path}: changed beyond the factory's status fields`)
+      return
+    }
+    const approvedText = await gitOk(repo, ["show", `${approvedRef}:${path}`])
+    const currentText = await gitOk(repo, ["show", `${currentRef}:${path}`])
+    if (maskPlanDocument(path, approvedText) !== maskPlanDocument(path, currentText)) {
+      issues.push(`${path}: changed beyond the factory's status fields`)
+    }
+  }, Promise.resolve())
   return issues
 }

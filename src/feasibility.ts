@@ -5,6 +5,8 @@ import { runGates } from "./gates.ts"
 import { currentBranch, isGitRepo, revParse, statusClean } from "./git.ts"
 import { loadPlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
+import { verifyFactoryRunAdmission } from "./recover.ts"
+import { verifyPlanRecordReadiness } from "./repair.ts"
 import { planStatusError } from "./status.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 
@@ -123,6 +125,8 @@ export async function implementationReadiness(
   }
   const issue = verificationIssue(plan, config)
   if (issue) return `refused: ${issue}`
+  await verifyPlanRecordReadiness(root, plan)
+  await verifyFactoryRunAdmission(root, plan, config)
   await runPlanPreflight(plan, root, options.log, options.signal)
   return undefined
 }

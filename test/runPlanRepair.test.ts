@@ -1,15 +1,16 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gitOk, revParse } from "../src/git.ts"
-import { repairRunPlanRecord } from "../src/repair.ts"
+import { inspectRunPlanRecord, repairRunPlanRecord } from "../src/repair.ts"
 import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"
 
 const PLAN = { slug: "0001-test", relPath: "docs/plans/0001-test" }
 const TASK_PATH = `${PLAN.relPath}/tasks/0101-a.md`
 const TASK = '---\nid: a\nstatus: todo\nmerged_as: ""\n---\n# Requirements\n\nRun the real proof.\n'
 const roots: string[] = []
+const EXECUTABLE_MODE = 0o755
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
@@ -55,6 +56,31 @@ test("healthy records need no repair or commit", async () => {
   const { root, checkpoint } = await fixture()
   expect(await repairRunPlanRecord(root, PLAN, checkpoint)).toEqual({ changes: [] })
   expect(await revParse(root, "HEAD")).toBe(checkpoint.base)
+})
+
+test("startup and repairs preserve literal names, binary bytes and executable fixture modes", async () => {
+  const { root, checkpoint } = await fixture()
+  const path = `${PLAN.relPath}/NULL-CONFIG-ORIGIN\tWITH\nCONTROLS.gitconfig`
+  const binary = `${PLAN.relPath}/binary fixture `
+  const bytes = Buffer.from("00ff80fe0a", "hex")
+  await writeFile(join(root, path), "approved fixture\n")
+  await writeFile(join(root, binary), bytes)
+  await chmod(join(root, binary), EXECUTABLE_MODE)
+  await gitOk(root, ["add", "--", PLAN.relPath])
+  await gitOk(root, ["update-index", "--chmod=+x", binary])
+  await gitOk(root, ["commit", "-qm", "test: literal and binary fixtures"])
+  checkpoint.base = await revParse(root, "HEAD")
+  expect(await inspectRunPlanRecord(root, PLAN, checkpoint)).toEqual({ changes: [], documents: [] })
+  expect(await repairRunPlanRecord(root, PLAN, checkpoint)).toEqual({ changes: [] })
+  await writeFile(join(root, path), "corrupt fixture\n")
+  await writeFile(join(root, binary), "corrupt binary\n")
+  await writeFile(join(root, PLAN.relPath, "ARCHITECTURE.md"), "corrupt architecture\n")
+  await commit(root)
+  expect((await repairRunPlanRecord(root, PLAN, checkpoint)).commit).toBeDefined()
+  expect(await readFile(join(root, path), "utf8")).toBe("approved fixture\n")
+  expect(await readFile(join(root, binary))).toEqual(bytes)
+  expect(await gitOk(root, ["ls-tree", "HEAD", "--", binary])).toStartWith("100755 blob ")
+  expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
 })
 
 test("repairs committed requirements while preserving host progress and run notes", async () => {
@@ -181,4 +207,21 @@ test("missing or invalid landing evidence fails without rewriting records", asyn
       checkpoint,
     ),
   ).rejects.toThrow("approved plan record is unavailable")
+})
+
+test("matching done metadata still requires the landing commit to be an actual ancestor", async () => {
+  const { root, checkpoint } = await fixture()
+  const orphan = (
+    await gitOk(root, ["commit-tree", "HEAD^{tree}", "-m", "test: unlanded orphan"])
+  ).trim()
+  const progress = TASK.replace("status: todo", "status: done").replace(
+    'merged_as: ""',
+    `merged_as: "${orphan}"`,
+  )
+  await writeFile(join(root, TASK_PATH), progress)
+  const head = await commit(root)
+  checkpoint.tasks.a = done(orphan)
+  await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow("merge-base")
+  expect(await revParse(root, "HEAD")).toBe(head)
+  expect(await readFile(join(root, TASK_PATH), "utf8")).toBe(progress)
 })

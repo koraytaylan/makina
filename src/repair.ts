@@ -1,16 +1,92 @@
 import { readFile, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { parse as parseYaml } from "yaml"
-import { git, gitOk, revParse } from "./git.ts"
+import { gitOk, revParse } from "./git.ts"
 import { frontmatterHeaderPattern } from "./patterns.ts"
 import { withFrontmatter } from "./plan.ts"
-import { planRecordFiles, planRecordIntegrityIssues, repairedPlanDocument } from "./planRecord.ts"
+import {
+  planRecordEntries,
+  planRecordIntegrityIssues,
+  progressDocument,
+  repairedPlanDocument,
+} from "./planRecord.ts"
 import type { Checkpoint, Plan } from "./types.ts"
 
 /** A scoped factory repair; no completion roll-up is written before integration acceptance. */
 export interface RunPlanRepair {
   changes: string[]
   commit?: string
+}
+
+interface RepairDocument {
+  path: string
+  text: string
+  changed: boolean
+}
+
+/** Read the same record preparation used at startup without creating a run or changing a checkout. */
+export async function inspectRunPlanRecord(
+  worktree: string,
+  plan: Pick<Plan, "relPath" | "slug">,
+  checkpoint: Pick<Checkpoint, "base" | "tasks">,
+): Promise<{ changes: string[]; documents: RepairDocument[] }> {
+  const head = await revParse(worktree, "HEAD")
+  const files = await planRecordEntries(worktree, checkpoint.base, plan.relPath)
+  if (files.size === 0) throw new Error(`approved plan record is unavailable: ${plan.relPath}`)
+  const currentFiles = await planRecordEntries(worktree, head, plan.relPath)
+  const documents: RepairDocument[] = []
+  const done = Object.entries(checkpoint.tasks).filter(([, task]) => task.stage === "done")
+  await [...files].reduce(async (previous, [path, entry]) => {
+    await previous
+    if (!progressDocument(path, plan.relPath)) return
+    const current = currentFiles.get(path)
+    const recover = done.some(([id]) => path.endsWith(`-${id}.md`))
+    if (entry.oid === current?.oid && !recover) return
+    const approved = await gitOk(worktree, ["show", `${checkpoint.base}:${path}`])
+    const text = await recoveredTaskProgress({
+      worktree,
+      path,
+      approved,
+      text: repairedPlanDocument(
+        path,
+        approved,
+        current ? await gitOk(worktree, ["show", `${head}:${path}`]) : undefined,
+      ),
+      checkpoint,
+      head,
+    })
+    const working = await readFile(join(worktree, path), "utf8").catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error
+      },
+    )
+    documents.push({ path, text, changed: text !== working })
+  }, Promise.resolve())
+  const dirty = await gitOk(worktree, ["status", "--porcelain", "--", plan.relPath])
+  const changes = await planRecordIntegrityIssues(worktree, plan.relPath, checkpoint.base, head)
+  changes.push(...[...currentFiles.keys()].filter((path) => !files.has(path)))
+  changes.push(...documents.filter((doc) => doc.changed).map((doc) => doc.path))
+  if (dirty.trim() !== "") changes.push("uncommitted plan-record edits")
+  return { changes: [...new Set(changes)], documents }
+}
+
+/** Prove that the committed baseline supplies every document startup will restore and inspect. */
+export async function verifyPlanRecordReadiness(root: string, plan: Plan): Promise<void> {
+  const relPath = relative(root, plan.dir)
+  const base = await revParse(root, "HEAD")
+  const files = await planRecordEntries(root, base, relPath)
+  const required = [
+    "PLAN.md",
+    "ARCHITECTURE.md",
+    "STATUS.md",
+    ...plan.tasks.map((task) => `tasks/${task.file}.md`),
+  ]
+  for (const path of required) {
+    if (!files.has(`${relPath}/${path}`)) {
+      throw new Error(`approved plan document is not committed: ${relPath}/${path}`)
+    }
+  }
+  await inspectRunPlanRecord(root, { ...plan, relPath }, { base, tasks: {} })
 }
 
 async function recoveredTaskProgress(options: {
@@ -35,9 +111,7 @@ async function recoveredTaskProgress(options: {
     status: "done",
     merged_as: JSON.stringify(progress.landingOid),
   })
-  if (text !== recovered) {
-    await gitOk(worktree, ["merge-base", "--is-ancestor", progress.landingOid, head])
-  }
+  await gitOk(worktree, ["merge-base", "--is-ancestor", progress.landingOid, head])
   return recovered
 }
 
@@ -71,40 +145,7 @@ export async function repairRunPlanRecord(
   plan: Pick<Plan, "relPath" | "slug">,
   checkpoint: Pick<Checkpoint, "base" | "tasks">,
 ): Promise<RunPlanRepair> {
-  const head = await revParse(worktree, "HEAD")
-  const files = await planRecordFiles(worktree, checkpoint.base, plan.relPath)
-  if (files.length === 0) throw new Error(`approved plan record is unavailable: ${plan.relPath}`)
-  const currentFiles = await planRecordFiles(worktree, head, plan.relPath)
-  const documents = await Promise.all(
-    files.map(async (path) => {
-      const approved = await gitOk(worktree, ["show", `${checkpoint.base}:${path}`])
-      const current = await git(worktree, ["show", `${head}:${path}`])
-      const rebuilt = repairedPlanDocument(
-        path,
-        approved,
-        current.code === 0 ? current.stdout : undefined,
-      )
-      const text = await recoveredTaskProgress({
-        worktree,
-        path,
-        approved,
-        text: rebuilt,
-        checkpoint,
-        head,
-      })
-      return {
-        path,
-        text,
-        changed: text !== (await readFile(join(worktree, path), "utf8").catch(() => undefined)),
-      }
-    }),
-  )
-  const dirty = await gitOk(worktree, ["status", "--porcelain", "--", plan.relPath])
-  const changes = [
-    ...currentFiles.filter((path) => !files.includes(path)),
-    ...documents.filter((doc) => doc.changed).map((doc) => doc.path),
-  ]
-  if (dirty.trim() !== "") changes.push("uncommitted plan-record edits")
+  const { changes, documents } = await inspectRunPlanRecord(worktree, plan, checkpoint)
   if (changes.length === 0) return { changes }
 
   await gitOk(worktree, [
