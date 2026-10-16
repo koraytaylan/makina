@@ -29,6 +29,7 @@ OpenCode server itself; there is no separate build script.
 | --- | --- |
 | Main-chat planning, nested authors, concurrency, branch approval | `src/author.ts`, `src/planning.ts`, `src/planningPool.ts`, `src/planningBranch.ts`, `src/planningPrompts.ts`; `src/drafts.ts` retains legacy staging |
 | Plan parsing, authoring validation, DAG and path resolution | `src/plan.ts`, `src/resolvePlanDir.ts`, `src/patterns.ts`, `src/types.ts` |
+| Complete execution contracts, fresh-checkout witnesses and original-blocker replay | `src/executionContract.ts`, `src/lifecycle.ts`, `src/feasibility.ts` |
 | Factory scheduling, retries, conflict handling, integration and landing | `src/factory.ts`, `src/taskOrchestrator.ts` |
 | Native session adapter, role lifecycle, model selection and delivery | `src/pluginSessions.ts`, `src/sessions.ts` |
 | Role packets and instruction discovery | `src/prompts.ts` |
@@ -62,6 +63,16 @@ directory before assuming an exact match.
   material scope or user-visible behavior changes still require explicit approval.
 - Readiness is an evidence-backed decision, never a claim that arbitrary future code
   or environments are infallible; fail closed when required evidence is absent or red.
+- Baseline compatibility alone cannot establish readiness: audit every pending task's
+  role, prerequisites, setup, proof, review and joint acceptance route; planning and
+  repair require execution witnesses for every pending task plus integration, using
+  approved fixtures and actual preparation in fresh checkouts, and repair must replay
+  saved structural blockers against the preserved implementation's real gates.
+- Assign architect-owned implementation directly for bootstrap/install/native work
+  that requires shell authority; do not spend developer retries to acquire privileges.
+  Approved setup commands prepare ignored dependency/build output for each checkout
+  but cannot change project files or Git state; initial lockfile creation is architect
+  implementation, not read-only preparation or a manual prerequisite for the user.
 
 These are implementation contracts to preserve, not substitutes for actual
 host permission enforcement:

@@ -34,7 +34,7 @@ async function repository(): Promise<void> {
   )
   await writeFile(
     join(plan, "PLAN.md"),
-    "---\nobjective: Create the result module\ndepends_on: []\nstatus: todo\n---\n# Result\n",
+    '---\nobjective: Create the result module\ndepends_on: []\nstatus: todo\nexecution_checks: [{name: execution, tasks: [result], role: developer, command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Result\n',
   )
   await writeFile(
     join(plan, "ARCHITECTURE.md"),

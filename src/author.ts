@@ -4,6 +4,7 @@ import { ensureDraftsDir, listDrafts, matchDraftName } from "./drafts.ts"
 import { executionEnvironment } from "./execution.ts"
 import { runPlanPreflight } from "./feasibility.ts"
 import { gitOk, isGitRepo, revParse } from "./git.ts"
+import { runExecutionChecks } from "./lifecycle.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { validatePlan } from "./plan.ts"
 import { planningAttachments, planningCoordinator } from "./planningPrompts.ts"
@@ -174,6 +175,7 @@ async function verifyDraftPublication(
     await gitOk(directory, ["commit", "-m", `docs(plans): verify legacy ${publishAs}`])
     await verifyPlanRecordReadiness(directory, plan)
     await runPlanPreflight(plan, directory, log)
+    if (plan.executionChecks) await runExecutionChecks(directory, plan, log)
   } finally {
     try {
       if (attached) await gitOk(root, ["worktree", "remove", "--force", directory])

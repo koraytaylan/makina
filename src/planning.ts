@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { verifyPlanningExecution } from "./feasibility.ts"
 import { gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
 import { jsonSpans } from "./jsonSpans.ts"
 import { validatePlan } from "./plan.ts"
@@ -440,12 +441,12 @@ export class Planning {
   ): Promise<void> {
     if (pass.round >= run.config.planCriticIterations)
       throw new Error(`plan review budget exhausted for ${plan.slug}: ${pass.feedback}`)
-    const files = DOCUMENTS.map((file) => `docs/plans/${plan.slug}/${file}`)
+    const files = planDocumentPaths(plan.slug)
     const reply = await this.role(parent, run, {
       title: `Architect: ${plan.slug}`,
       prompt: planAuthorPrompt(run.record, plan, pass.feedback),
       plan,
-      files,
+      files: [...files, `docs/plans/${plan.slug}/execution/**`],
     })
     run.controller.signal.throwIfAborted()
     await this.commit(run, files, `docs(plans): architect ${plan.slug}`)
@@ -461,9 +462,24 @@ export class Planning {
       const initialIssue = await initialPlanningIssue(validated, run.config)
       if (initialIssue) feedback = initialIssue
       else {
-        const findings = await this.review(parent, run, plan, pass.feedback)
-        if (findings.length === 0) return
-        feedback = JSON.stringify(findings)
+        try {
+          const proof = await verifyPlanningExecution(
+            run.record.directory,
+            validated,
+            run.controller.signal,
+          )
+          const findings = await this.review(
+            parent,
+            run,
+            plan,
+            `${pass.feedback}\nHost execution evidence:\n${proof.join("\n")}`,
+          )
+          if (findings.length === 0) return
+          feedback = JSON.stringify(findings)
+        } catch (error) {
+          run.controller.signal.throwIfAborted()
+          feedback = `Execution readiness failed: ${errorMessage(error)}`
+        }
       }
     } else feedback = `Restore agreed plan dependencies: ${JSON.stringify(plan.dependsOn)}`
     await this.planPass(parent, run, plan, { feedback, round: pass.round + 1 })
@@ -630,11 +646,7 @@ export class Planning {
     if (!plan) throw new Error("read-only planning roles cannot delegate or checkpoint")
     signal.throwIfAborted()
     if (input.action === "checkpoint") {
-      await this.commit(
-        run,
-        DOCUMENTS.map((document) => `docs/plans/${plan.slug}/${document}`),
-        `docs(plans): checkpoint ${plan.slug}`,
-      )
+      await this.commit(run, planDocumentPaths(plan.slug), `docs(plans): checkpoint ${plan.slug}`)
       return { committed: true }
     }
     const file = input.file
@@ -793,7 +805,21 @@ async function inspectPlanningFile(root: string, path: string): Promise<string |
   })
   if (info?.isSymbolicLink()) throw new Error(`unsafe planning file: ${path}`)
   if (info?.isFile()) return path
+  if (info?.isDirectory()) {
+    return (await inspectPlanningTree(root, path)) ? path : undefined
+  }
   const tracked = await gitOk(root, ["ls-files", "--", path])
   if (tracked.trim()) return path
   return undefined
+}
+
+function planDocumentPaths(slug: string): string[] {
+  return [...DOCUMENTS.map((file) => `docs/plans/${slug}/${file}`), `docs/plans/${slug}/execution`]
+}
+
+async function inspectPlanningTree(root: string, path: string): Promise<boolean> {
+  return (await readdir(join(root, path))).reduce(async (previous, name) => {
+    const found = await previous
+    return Boolean(await inspectPlanningFile(root, `${path}/${name}`)) || found
+  }, Promise.resolve(false))
 }

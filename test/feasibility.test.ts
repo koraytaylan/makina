@@ -15,6 +15,7 @@ import { repairSessionHarness } from "./repairHarness.ts"
 const roots: string[] = []
 const SLUG = "0004-target"
 const REFUSAL_PREFIX = /^refused: /u
+const EXECUTION_LINE = /^execution_checks:.*\n/mu
 const signal = () => new AbortController().signal
 const models = {
   architect: "test/architect",
@@ -36,7 +37,7 @@ async function fixture(command = "git diff --check") {
   await writeFile(join(root, ".makina/factory.toml"), 'base_branch="main"\n')
   await writeFile(
     join(path, "PLAN.md"),
-    `---\nobjective: Prove task\nstatus: todo\npreflight_checks: [{name: budget, command: ${JSON.stringify(command)}}]\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Scope\n`,
+    `---\nobjective: Prove task\nstatus: todo\npreflight_checks: [{name: budget, command: ${JSON.stringify(command)}}]\nexecution_checks: [{name: execution, tasks: [proof], role: developer, command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Scope\n`,
   )
   await writeFile(join(path, "STATUS.md"), "---\nstatus: todo\n---\nPending\n")
   await writeFile(
@@ -180,6 +181,12 @@ async function refusedFixture(kind: string) {
   if (kind === "undeclared witness") {
     await replaceRecord(root, "ARCHITECTURE.md", "| budget |", "| R+U+T |")
   }
+  if (kind === "missing execution route") {
+    const path = join(root, "docs/plans", SLUG, "PLAN.md")
+    await writeFile(path, (await readFile(path, "utf8")).replace(EXECUTION_LINE, ""))
+    await gitOk(root, ["add", "--", path])
+    await gitOk(root, ["commit", "-qm", "test: absent execution contract"])
+  }
   if (kind === "missing proof") {
     await replaceRecord(
       root,
@@ -211,6 +218,7 @@ async function refusedFixture(kind: string) {
 
 test.each([
   ["undeclared witness", "unavailable preflight check"],
+  ["missing execution route", "execution_checks covering every pending task"],
   ["failed baseline", "Plan feasibility failed"],
   ["missing proof", "no approved lightweight proof"],
   ["conflicting proof", "conflicts with factory configuration"],

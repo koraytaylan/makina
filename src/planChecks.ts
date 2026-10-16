@@ -28,9 +28,12 @@ export function parsePlanChecks(value: unknown, scope: "task" | "integration"): 
 
 /** Merge approved packet and configured task checks without replacing conflicting commands. */
 export function taskChecks(task: Task, config: FactoryConfig): Gate[] {
-  return mergeChecks(
-    config.gates.filter((gate) => gate.scope === "task"),
-    task.checks ?? [],
+  return withSetup(
+    mergeChecks(
+      config.gates.filter((gate) => gate.scope === "task"),
+      task.checks ?? [],
+    ),
+    task.setupChecks,
   )
 }
 
@@ -40,9 +43,21 @@ export function integrationChecks(plan: Plan, config: FactoryConfig): Gate[] {
   const packetChecks = plan.tasks
     .filter((task) => !task.gated)
     .flatMap((task) =>
-      (task.checks ?? []).map((gate) => ({ ...gate, name: `${task.id}/${gate.name}` })),
+      withSetup(task.checks ?? [], task.setupChecks).map((gate) => ({
+        ...gate,
+        name: `${task.id}/${gate.name}`,
+      })),
     )
-  return mergeChecks(mergeChecks(config.gates, plan.checks ?? []), packetChecks)
+  return withSetup(
+    mergeChecks(mergeChecks(config.gates, plan.checks ?? []), packetChecks),
+    plan.setupChecks,
+  )
+}
+
+function withSetup(gates: Gate[], setup?: Gate[]): Gate[] {
+  return setup?.length
+    ? gates.map((gate) => ({ ...gate, setup: mergeChecks(setup, gate.setup ?? []) }))
+    : gates
 }
 
 /** Takeover architects retain the current packet's advertised names as well as broader proofs. */
@@ -57,7 +72,10 @@ function mergeChecks(configured: Gate[], approved: Gate[]): Gate[] {
   const gates = new Map(configured.map((gate) => [gate.name, gate]))
   for (const gate of approved) {
     const existing = gates.get(gate.name)
-    if (existing && !isDeepStrictEqual(existing, gate)) {
+    if (
+      existing &&
+      !isDeepStrictEqual({ ...existing, setup: undefined }, { ...gate, setup: undefined })
+    ) {
       throw new Error(`check '${gate.name}' conflicts with factory configuration`)
     }
     gates.set(gate.name, gate)

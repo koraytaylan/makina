@@ -40,10 +40,7 @@ export function bindVerification(
     allowShell,
     gates: gates
       .filter((gate) => allowShell || gate.scope === "task")
-      .map((gate) => ({
-        ...gate,
-        ...(gate.inputs ? { inputs: [...gate.inputs] } : {}),
-      })),
+      .map((gate) => structuredClone(gate)),
   })
 }
 

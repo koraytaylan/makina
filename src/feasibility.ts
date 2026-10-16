@@ -1,8 +1,10 @@
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { executionIssue } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
 import { currentBranch, isGitRepo, revParse, statusClean } from "./git.ts"
+import { isolatedCheckout, replayPlanBlockers, runExecutionChecks } from "./lifecycle.ts"
 import { loadPlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
 import { verifyFactoryRunAdmission } from "./recover.ts"
@@ -127,7 +129,10 @@ export async function implementationReadiness(
   if (issue) return `refused: ${issue}`
   await verifyPlanRecordReadiness(root, plan)
   await verifyFactoryRunAdmission(root, plan, config)
+  const executionError = executionIssue(plan)
+  if (executionError) return `refused: ${executionError}`
   await runPlanPreflight(plan, root, options.log, options.signal)
+  await runExecutionChecks(root, plan, options.log, options.signal)
   return undefined
 }
 
@@ -137,18 +142,39 @@ export async function verifyRepairFeasibility(
   slug: string,
   signal?: AbortSignal,
   modelExists?: ReadinessModelLookup,
-): Promise<void> {
+): Promise<string[]> {
   const checkpoint = await loadCheckpoint(root, slug)
   const plan = await loadPlan(join(root, "docs", "plans", slug))
   if (checkpoint && checkpoint.phase !== "landed") {
     const issue = feasibilityIssue(plan)
     if (issue) throw new Error(issue)
   }
-  const refusal = await implementationReadiness(
-    root,
-    plan,
-    parseFactoryConfig(await readFactoryConfigText(root)),
-    { log: () => undefined, signal, modelExists },
-  )
+  const config = parseFactoryConfig(await readFactoryConfigText(root))
+  const evidence: string[] = []
+  const refusal = await implementationReadiness(root, plan, config, {
+    log: (line) => {
+      if (line.startsWith("Execution '")) evidence.push(line)
+    },
+    signal,
+    modelExists,
+  })
   if (refusal && !refusal.startsWith("nothing to run:")) throw new Error(refusal)
+  evidence.push(...(await replayPlanBlockers(root, plan, config, signal)))
+  return evidence
+}
+
+/** Planning workers may be concurrent; run the committed plan's proofs in isolation and deliver host evidence to review. */
+export async function verifyPlanningExecution(
+  root: string,
+  plan: Plan,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const evidence: string[] = []
+  await isolatedCheckout(root, "HEAD", async (directory) => {
+    const relPath = relative(root, plan.dir)
+    const isolated = { ...plan, dir: join(directory, relPath), relPath }
+    await runPlanPreflight(isolated, directory, (line) => evidence.push(line), signal)
+    evidence.push(...(await runExecutionChecks(directory, isolated, () => undefined, signal)))
+  })
+  return evidence
 }

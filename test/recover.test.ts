@@ -356,7 +356,7 @@ test("repair drives a partial success back to an architect, fixes the run, and o
 async function repairFeasibilityManifest(root: string): Promise<void> {
   await writeFile(
     join(root, REL, "PLAN.md"),
-    '---\nobjective: Restore exports\npreflight_checks: [{name: baseline, command: "git diff --check"}]\n---\n# Published execution manifest\n',
+    '---\nobjective: Restore exports\npreflight_checks: [{name: baseline, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [a, b], role: developer, command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Published execution manifest\n',
   )
   const path = join(root, REL, "ARCHITECTURE.md")
   await writeFile(

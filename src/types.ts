@@ -4,6 +4,8 @@ export type TaskKind = "task" | "chore"
 
 export type TaskStatus = "todo" | "in_progress" | "in_review" | "done" | "failed"
 
+export type ImplementationRole = "developer" | "architect"
+
 /** Validated task packet whose execution status and landing revision are host-owned. */
 export interface Task {
   /** Filename stem, e.g. `0101-add-add-function`. */
@@ -13,6 +15,8 @@ export interface Task {
   title: string
   workstream: string
   kind: TaskKind
+  /** Implementation owner selected in the approved packet; omitted means developer. */
+  role?: ImplementationRole
   /** Task IDs that must be done before this task can run. */
   dependsOn: string[]
   /** Excludes this task from automatic execution. */
@@ -28,6 +32,8 @@ export interface Task {
   doneWhen: string
   /** Lightweight commands approved with this packet and executed only by the host. */
   checks?: Gate[]
+  /** Host-owned preparation rerun in this checkout before any named task proof. */
+  setupChecks?: Gate[]
 }
 
 /**
@@ -56,6 +62,19 @@ export interface Plan {
   checks?: Gate[]
   /** Baseline-only feasibility proofs, executable before product implementation exists. */
   preflightChecks?: Gate[]
+  /** Preparation for combined-tree integration proofs. */
+  setupChecks?: Gate[]
+  /** Fresh-checkout execution witnesses covering every pending task's role and setup route. */
+  executionChecks?: ExecutionCheck[]
+}
+
+/** Approval-bound witness, never product acceptance: fixtures model prerequisites in a fresh checkout. */
+export interface ExecutionCheck extends Gate {
+  tasks: string[]
+  role: ImplementationRole
+  fixtures?: Array<{ source: string; target: string }>
+  /** Explicit shell steps are allowed only for architect-owned witnesses/tasks. */
+  actions?: Gate[]
 }
 
 /** Named shell proof run in the task or integration worktree; zero exit means success. */
@@ -68,6 +87,8 @@ export interface Gate {
   inputs?: string[]
   /** Execution deadline in milliseconds; absent uses the host default. */
   timeoutMs?: number
+  /** Host-resolved preparation, not a directly authorable/configurable gate field. */
+  setup?: Gate[]
 }
 
 /**
@@ -98,7 +119,7 @@ export interface FactoryConfig {
   /** Legacy caps retained for configuration compatibility; task failures share developerRetries. */
   gateIterations: number
   reviewerIterations: number
-  /** Fresh developer retries after the initial failed implementation; exhausted budgets transfer ownership to the architect. */
+  /** Fresh implementation retries; developers transfer to takeover when exhausted, assigned architects retain ownership. */
   developerRetries: number
   agentRetries: number
   /** Initial transient retry delay in milliseconds, doubled on each retry. */
@@ -127,7 +148,7 @@ export interface TaskImplementation {
 /** Resumable task lifecycle and retry counters within a run's gitignored checkpoint. */
 export interface TaskCheckpoint {
   stage: "registered" | "develop" | "architect" | "gate" | "review" | "land" | "done" | "failed"
-  /** Optional for checkpoints written before failure-aware retries were introduced. */
+  /** Shared implementation-failure count (legacy field name), including assigned architect corrections. */
   developerFailureCount?: number
   developerFailures?: DeveloperFailure[]
   implementation?: TaskImplementation

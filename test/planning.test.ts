@@ -206,7 +206,7 @@ class PlanningApi implements SessionApi {
     const path = join(session.directory, "docs", "plans", slug)
     await writeFile(
       join(path, "PLAN.md"),
-      `---\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\npreflight_checks: [{name: baseline, command: "${this.baselineCommand()}"}]\n${this.controls.has("missingGroupChecks") ? "" : 'checks: [{name: group, command: "git diff --check"}]\n'}---\n# Math\n\nImplement addition only.\n`,
+      `---\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\npreflight_checks: [{name: baseline, command: "${this.baselineCommand()}"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n${this.controls.has("missingGroupChecks") ? "" : 'checks: [{name: group, command: "git diff --check"}]\n'}---\n# Math\n\nImplement addition only.\n`,
     )
     await writeFile(join(path, "ARCHITECTURE.md"), architecture())
     await writeFile(
@@ -247,6 +247,7 @@ class PlanningApi implements SessionApi {
     return "COMPLETE"
   }
   private baselineCommand(): string {
+    if (this.controls.has("baseSensitivePreflight")) return "test ! -f baseline-blocker"
     return this.controls.has("failedPreflight") ? "test 24 -ge 31" : "git diff --check"
   }
   private async review(session: FakeSession): Promise<string> {
@@ -298,13 +299,35 @@ function architecture(): string {
 }
 
 test(
-  "approval executes the feasibility witness against the merged baseline before publishing",
+  "planning refuses a failed feasibility witness before independent review or readiness",
   async () => {
     const root = await fixture()
     const before = await revParse(root, "HEAD")
     const { planner, api } = plannerFor(root)
     api.controls.add("failedPreflight")
+    await expect(author(planner, [briefs[0]])).rejects.toThrow("Plan feasibility failed")
+    expect(await revParse(root, "HEAD")).toBe(before)
+    expect(await statusClean(root)).toBe(true)
+    expect((await listPlanningRecords(root))[0].approvedOid).toBeUndefined()
+    expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
+    expect(
+      [...api.sessions.values()].filter((session) => session.title.startsWith("Architect review:")),
+    ).toHaveLength(0)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "approval rechecks feasibility against a changed merged baseline without publishing",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("baseSensitivePreflight")
     const result = (await author(planner, [briefs[0]])) as { branch: string }
+    await writeFile(join(root, "baseline-blocker"), "new baseline condition\n")
+    await gitOk(root, ["add", "baseline-blocker"])
+    await gitOk(root, ["commit", "-qm", "test: changed baseline"])
+    const before = await revParse(root, "HEAD")
     await expect(approvePlanningBranch(root, result.branch)).rejects.toThrow(
       "Plan feasibility failed",
     )

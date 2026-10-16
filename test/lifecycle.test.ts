@@ -1,0 +1,372 @@
+import { afterEach, expect, test } from "bun:test"
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { parseFactoryConfig } from "../src/config.ts"
+import { executionIssue, parseExecutionChecks } from "../src/executionContract.ts"
+import { runPlanPreflight, verifyRepairFeasibility } from "../src/feasibility.ts"
+import { runGates } from "../src/gates.ts"
+import { gitOk, revParse } from "../src/git.ts"
+import { runExecutionChecks } from "../src/lifecycle.ts"
+import { loadPlan, withFrontmatter } from "../src/plan.ts"
+import { taskChecks } from "../src/planChecks.ts"
+import { RepairDriver } from "../src/repairDriver.ts"
+import type { Gate, Plan } from "../src/types.ts"
+import {
+  bindVerification,
+  clearVerification,
+  roleVerification,
+  verificationShellRestricted,
+} from "../src/verification.ts"
+import { completeReport } from "./developerReport.ts"
+import { repairSessionHarness } from "./repairHarness.ts"
+
+const SLUG = "0001-lifecycle"
+const REL = `docs/plans/${SLUG}`
+const roots: string[] = []
+const EXPECTED_EXECUTION_ROUTES = 3
+const EXECUTABLE_MODE = 0o755
+const SETUP_LINE = /^setup_checks:.*\n/mu
+const INSTALLER = `import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+if (!existsSync('package.json')) throw new Error('missing manifest');
+if (process.argv.includes('--frozen') && !existsSync('bun.lock')) throw new Error('missing lock');
+mkdirSync('node_modules/fixture-dependency', {recursive:true});
+writeFileSync('node_modules/fixture-dependency/package.json', JSON.stringify({name:'fixture-dependency',type:'module',exports:'./index.js'}));
+writeFileSync('node_modules/fixture-dependency/index.js','export const ready = 42');
+if (!existsSync('bun.lock')) writeFileSync('bun.lock','fixture-lock');`
+const PROBE =
+  "import { test, expect } from 'bun:test'; import { ready } from 'fixture-dependency'; test('dependency is ready', () => expect(ready).toBe(42));"
+const INITIAL: Gate = { name: "initial-install", command: `bun ${REL}/install.ts`, scope: "task" }
+const FROZEN: Gate = {
+  name: "dependencies",
+  command: `bun ${REL}/install.ts --frozen`,
+  scope: "task",
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+})
+
+async function commit(root: string): Promise<void> {
+  await gitOk(root, ["add", "."])
+  await gitOk(root, ["commit", "-qm", "test: execution contract"])
+}
+
+function packet(id: string, architect: boolean): string {
+  return `---\nid: ${id}\ntitle: Prepare ${id}\nworkstream: '0100'\nkind: task\nrole: ${architect ? "architect" : "developer"}\ndepends_on: ${architect ? "[]" : "[bootstrap]"}\ngated: false\ntouches: ${architect ? "[package.json, bun.lock, tests/bootstrap.test.ts]" : "[tests/consumer.test.ts]"}\nstatus: todo\nmerged_as: ''\nchecks: [{name: focused, command: 'bun test ./tests/${id === "bootstrap" ? "bootstrap" : "consumer"}.test.ts'}]\n${architect ? "" : `setup_checks: ${JSON.stringify([FROZEN])}\n`}---\n# Prepare\n\n**Steps:**\n1. Implement and prove the owned outcome.\n\n- **Done when:** the owned dependency-linked Bun proof succeeds.\n`
+}
+
+function executionChecks() {
+  const artifact = (target: string, source: string) => ({
+    source: `${REL}/fixtures/${source}`,
+    target,
+  })
+  const packageFixture = artifact("package.json", "manifest.json")
+  const lock = artifact("bun.lock", "lock")
+  return [
+    {
+      name: "bootstrap-route",
+      tasks: ["bootstrap"],
+      role: "architect",
+      actions: [INITIAL],
+      command: "bun test ./tests/bootstrap.test.ts",
+      fixtures: [packageFixture, artifact("tests/bootstrap.test.ts", "probe.ts")],
+    },
+    {
+      name: "consumer-route",
+      tasks: ["consumer"],
+      role: "developer",
+      command: "bun test ./tests/consumer.test.ts",
+      fixtures: [packageFixture, lock, artifact("tests/consumer.test.ts", "probe.ts")],
+    },
+    {
+      name: "integration-route",
+      tasks: ["$integration"],
+      role: "architect",
+      command: "bun test ./.makina/lifecycle/probe.test.ts",
+      fixtures: [packageFixture, lock, artifact(".makina/lifecycle/probe.test.ts", "probe.ts")],
+    },
+  ]
+}
+
+async function manifest(root: string, checks = executionChecks()): Promise<Plan> {
+  await writeFile(
+    join(root, REL, "PLAN.md"),
+    `---\nobjective: Prove dependency lifecycle\nstatus: todo\npreflight_checks: [{name: baseline, command: 'git diff --check'}]\nsetup_checks: ${JSON.stringify([FROZEN])}\nexecution_checks: ${JSON.stringify(checks)}\nchecks: [{name: integration, command: 'bun test ./.makina/lifecycle/probe.test.ts'}]\n---\n# Plan\n`,
+  )
+  await commit(root)
+  const plan = await loadPlan(join(root, REL))
+  plan.relPath = REL
+  return plan
+}
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "makina-lifecycle-"))
+  roots.push(root)
+  await mkdir(join(root, REL, "tasks"), { recursive: true })
+  await mkdir(join(root, REL, "fixtures"))
+  await mkdir(join(root, ".makina"))
+  await writeFile(join(root, ".makina/factory.toml"), 'base_branch="main"\n')
+  await writeFile(join(root, ".gitignore"), ".makina/\nnode_modules/\n")
+  await writeFile(join(root, REL, "STATUS.md"), "---\nstatus: todo\n---\n")
+  await writeFile(
+    join(root, REL, "ARCHITECTURE.md"),
+    "# Architecture\n\n## Invariants\n\nNone — no shared invariants.\n\n## State\n\nNone — no state.\n\n## Untrusted inputs\n\nNone — no inputs.\n\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| bootstrap | Pinned package | Dependency import | baseline |\n| consumer | Prerequisite lock | Frozen install | baseline |\n",
+  )
+  await writeFile(join(root, REL, "tasks/0101-bootstrap.md"), packet("bootstrap", true))
+  await writeFile(join(root, REL, "tasks/0102-consumer.md"), packet("consumer", false))
+  await writeFile(join(root, REL, "install.ts"), INSTALLER)
+  await writeFile(join(root, REL, "fixtures/manifest.json"), '{"name":"fixture"}\n')
+  await writeFile(join(root, REL, "fixtures/lock"), "fixture-lock")
+  await writeFile(join(root, REL, "fixtures/probe.ts"), PROBE)
+  await gitOk(root, ["init", "-q", "-b", "main"])
+  await gitOk(root, ["config", "user.name", "test"])
+  await gitOk(root, ["config", "user.email", "test@example.invalid"])
+  return { root, plan: await manifest(root) }
+}
+
+test("repair proves bootstrap, sibling worktree setup and integration without retaining artifacts", async () => {
+  const { root, plan } = await fixture()
+  expect(executionIssue(plan)).toBeUndefined()
+  const evidence = await verifyRepairFeasibility(root, SLUG)
+  expect(evidence).toHaveLength(EXPECTED_EXECUTION_ROUTES)
+  expect(evidence.join("\n")).toContain("architect")
+  expect(evidence.join("\n")).toContain("developer")
+  expect(await Bun.file(join(root, "bun.lock")).exists()).toBe(false)
+  expect(await Bun.file(join(root, "node_modules/fixture-dependency/index.js")).exists()).toBe(
+    false,
+  )
+  expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+  expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain("/lifecycle\n")
+})
+
+test("green baseline and warm dependencies cannot hide missing preparation in a fresh worktree", async () => {
+  const { root } = await fixture()
+  const task = join(root, REL, "tasks/0102-consumer.md")
+  await writeFile(task, (await readFile(task, "utf8")).replace(SETUP_LINE, ""))
+  const plan = await manifest(root)
+  await runPlanPreflight(plan, root, () => undefined)
+  await mkdir(join(root, "node_modules/fixture-dependency"), { recursive: true })
+  await writeFile(
+    join(root, "node_modules/fixture-dependency/package.json"),
+    '{"type":"module","exports":"./index.js"}',
+  )
+  await writeFile(join(root, "node_modules/fixture-dependency/index.js"), "export const ready = 42")
+  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("fixture-dependency")
+})
+
+test("execution witnesses do not borrow hidden setup from machine-local checkout hooks", async () => {
+  const { root } = await fixture()
+  const checks = executionChecks().map((check) => ({
+    ...check,
+    command: "test ! -f .makina/automatic-hook",
+  }))
+  const plan = await manifest(root, checks)
+  const hook = join(root, ".git/hooks/post-checkout")
+  await mkdir(join(root, ".git/hooks"), { recursive: true })
+  await writeFile(hook, "#!/bin/sh\nmkdir -p .makina\nprintf marker > .makina/automatic-hook\n")
+  await chmod(hook, EXECUTABLE_MODE)
+  await gitOk(root, ["config", "core.hooksPath", join(root, ".git/hooks")])
+  expect(await runExecutionChecks(root, plan, () => undefined)).toHaveLength(
+    EXPECTED_EXECUTION_ROUTES,
+  )
+})
+
+test("execution contracts cover every task and integration with matching roles and setup", async () => {
+  const { plan } = await fixture()
+  expect(executionIssue({ ...plan, executionChecks: undefined })).toContain("execution_checks")
+  expect(executionIssue({ ...plan, executionChecks: plan.executionChecks!.slice(0, 1) })).toContain(
+    "consumer",
+  )
+  expect(
+    executionIssue({ ...plan, executionChecks: plan.executionChecks!.slice(0, -1) }),
+  ).toContain("$integration")
+  expect(
+    executionIssue({ ...plan, tasks: plan.tasks.map((task) => ({ ...task, role: "developer" })) }),
+  ).toContain("implementation role")
+  expect(() =>
+    parseExecutionChecks([
+      {
+        name: "bad",
+        command: "git diff --check",
+        tasks: ["bootstrap"],
+        role: "developer",
+        actions: [INITIAL],
+      },
+    ]),
+  ).toThrow("architect")
+  for (const fields of [
+    { tasks: [] },
+    { tasks: ["x", "x"] },
+    { role: "reviewer" },
+    { inputs: ["."] },
+    { fixtures: [{ source: "../outside", target: "package.json" }] },
+  ]) {
+    expect(() =>
+      parseExecutionChecks([
+        {
+          name: "bad",
+          command: "git diff --check",
+          tasks: ["bootstrap"],
+          role: "architect",
+          ...fields,
+        },
+      ]),
+    ).toThrow()
+  }
+})
+
+test("grouped witnesses cannot borrow prerequisite artifacts unavailable to one represented task", async () => {
+  const { plan } = await fixture()
+  const tasks = plan.tasks.map((task) => ({
+    ...task,
+    role: "developer" as const,
+    dependsOn: [],
+    setupChecks: [FROZEN],
+  }))
+  const check = {
+    ...plan.executionChecks![0]!,
+    role: "developer" as const,
+    actions: undefined,
+    tasks: tasks.map((task) => task.id),
+  }
+  expect(
+    executionIssue({ ...plan, tasks, executionChecks: [check, plan.executionChecks![2]!] }),
+  ).toContain("prerequisite-owned")
+})
+
+test("approved preparation also runs for an individual named task proof", async () => {
+  const { root, plan } = await fixture()
+  await writeFile(join(root, "package.json"), '{"name":"fixture"}')
+  await writeFile(join(root, "bun.lock"), "fixture-lock")
+  await mkdir(join(root, "tests"))
+  await writeFile(join(root, "tests/consumer.test.ts"), PROBE)
+  const sessionId = "lifecycle-shell-free-worker"
+  bindVerification(sessionId, root, taskChecks(plan.tasks[1]!, parseFactoryConfig("")))
+  try {
+    expect(verificationShellRestricted(sessionId)).toBe(true)
+    const policy = roleVerification(sessionId, "focused")
+    expect(() => roleVerification(sessionId, "initial-install")).toThrow("not an approved check")
+    const results = await runGates(policy.gates, policy.directory, () => undefined)
+    expect(results.every((result) => result.passed)).toBe(true)
+    expect(results[0]?.output).toContain("gate 'dependencies'")
+  } finally {
+    clearVerification(sessionId)
+  }
+})
+
+test("preparation cannot rewrite untracked implementation bytes while passing a proof", async () => {
+  const { root } = await fixture()
+  await writeFile(join(root, "package.json"), '{"name":"preserve-me"}')
+  const result = await runGates(
+    [
+      {
+        name: "proof",
+        command: "git diff --check",
+        setup: [{ name: "bad-setup", command: "printf changed > package.json" }],
+      },
+    ],
+    root,
+    () => undefined,
+  )
+  expect(result[0]?.passed).toBe(false)
+  expect(result[0]?.output).toContain("changed project files")
+})
+
+async function savedBlocker(root: string): Promise<void> {
+  const base = await revParse(root, "HEAD")
+  const integration = join(slugDir(root, SLUG), "wt/plan")
+  const taskPath = join(slugDir(root, SLUG), "wt/bootstrap")
+  await gitOk(root, ["worktree", "add", "-b", `plan/${SLUG}`, integration])
+  await gitOk(root, ["worktree", "add", "-b", `makina/${SLUG}/bootstrap`, taskPath])
+  await writeFile(join(taskPath, "package.json"), '{"name":"fixture"}')
+  await mkdir(join(taskPath, "tests"))
+  await writeFile(
+    join(taskPath, "tests/bootstrap.test.ts"),
+    "throw new Error('original proof still fails')",
+  )
+  await commit(taskPath)
+  await saveCheckpoint(root, {
+    slug: SLUG,
+    planDir: REL,
+    baseBranch: "main",
+    base,
+    phase: "failed",
+    planBranch: `plan/${SLUG}`,
+    integrationWorktree: integration,
+    startedAt: 0,
+    updatedAt: 0,
+    tasks: {
+      bootstrap: {
+        stage: "failed",
+        worktree: taskPath,
+        branch: `makina/${SLUG}/bootstrap`,
+        transientRetries: 0,
+        gateAttempts: 0,
+        reviewAttempts: 0,
+        mergeAttempts: 0,
+        failureReason: "Plan contract blocker: dependency setup missing",
+      },
+    },
+  })
+}
+
+test("repair must clear the actual preserved blocker even when all prototype witnesses pass", async () => {
+  const { root, plan } = await fixture()
+  await savedBlocker(root)
+  await runExecutionChecks(root, plan, () => undefined)
+  const before = await loadCheckpoint(root, SLUG)
+  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("original proof still fails")
+  expect(await loadCheckpoint(root, SLUG)).toEqual(before)
+})
+
+test("independent ACCEPT and green prototypes cannot bypass the host's original-failure replay", async () => {
+  const { root } = await fixture()
+  await savedBlocker(root)
+  const h = repairSessionHarness(root)
+  h.api.environment = () => Promise.resolve()
+  h.sessions.set("coordinator", { title: "coordinator" })
+  h.setWorker((role) =>
+    Promise.resolve(
+      role === "reviewer"
+        ? JSON.stringify({
+            verdict: "ACCEPT",
+            findings: [],
+            targets: [SLUG],
+            checks: [
+              { command: "git diff --check", exitCode: 0, output: "green compatibility witness" },
+            ],
+          })
+        : completeReport("Plan records and compatibility witnesses are green"),
+    ),
+  )
+  const driver = new RepairDriver({
+    api: h.api,
+    root,
+    parentId: "coordinator",
+    brief: "Verify the complete repair",
+    config: { ...parseFactoryConfig('base_branch="main"'), integrationReviewIterations: 1 },
+    models: { architect: "test/architect", reviewer: "test/architect", orchestrator: "test/main" },
+    turns: { retries: 1, backoffMs: 1 },
+  })
+  try {
+    expect((await driver.advance("", new AbortController().signal)).stage).toBe("review")
+    const result = await driver.advance("", new AbortController().signal)
+    expect(result.outcome?.ok).toBe(false)
+    expect(result.evidence).toContain("original proof still fails")
+  } finally {
+    await driver.dispose()
+  }
+})
+
+test("a preserved bootstrap missing dependencies is proved with architect actions, not skipped", async () => {
+  const { root } = await fixture()
+  await savedBlocker(root)
+  const saved = (await loadCheckpoint(root, SLUG))!
+  await writeFile(join(saved.tasks.bootstrap!.worktree, "tests/bootstrap.test.ts"), PROBE)
+  await commit(saved.tasks.bootstrap!.worktree)
+  const evidence = await verifyRepairFeasibility(root, SLUG)
+  expect(evidence.join("\n")).toContain("actual task gates passed against preserved implementation")
+  expect(await Bun.file(join(saved.tasks.bootstrap!.worktree, "bun.lock")).exists()).toBe(false)
+})

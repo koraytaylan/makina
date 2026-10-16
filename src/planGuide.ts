@@ -44,6 +44,8 @@ Each numbered plan directory contains:
   depends_on (task IDs), gated (boolean), touches (repository-relative file paths),
   status, merged_as (initially an empty string), and nonempty checks (named lightweight
   commands proving this task's Done when, executed by the host with task scope).
+- execution/: architect-owned static fixtures and executable lifecycle probes,
+  committed by the host with the three plan documents, never product implementation.
 
 Start plan status at todo and task status at todo, with no fabricated landing OIDs.
 Every task has ordered **Steps:** (at most six) and exactly one falsifiable
@@ -80,6 +82,30 @@ checks use scope = "task"; full suites use scope = "integration"; missing task
 proof routes refuse before workers start, and default true is not a project proof.
 Reviews must reject proofs requiring forbidden worker shell access, missing setup
 ownership, and work no authorized architect can safely complete within approved scope.
+Task role defaults to developer; declare role: architect for bootstrap, initial
+dependency/lockfile creation, native setup or other work requiring raw shell
+authority from the first attempt; assigned architects retain bounded correction
+ownership and independent reviewers without first consuming developer retries.
+Task setup_checks declares exact named task-scoped preparation commands run by
+the host before every named proof; PLAN.md setup_checks prepares integration.
+Preparation is uncached and may change only ignored dependency/build output,
+never project files, index or HEAD; initial lockfile generation belongs to the
+architect implementation, not read-only preparation in later fresh worktrees.
+PLAN.md execution_checks must cover every pending task exactly once and include
+a separate architect tasks: ["$integration"] witness without shell actions.
+Each entry uses name, tasks, role, command, optional fixtures [{source, target}]
+and optional actions (named task-scoped commands, architect-owned tasks only).
+Fixture sources are committed plan artifacts; targets must be owned by every
+represented task/prerequisite chain, or be private .makina/lifecycle/ probes.
+Group tasks only with matching roles and identical setup_checks. The host seeds
+fixtures in fresh disposable checkouts, executes authorized actions and the
+actual task/integration preparation, then the probe; no warmed node_modules or
+installation in an unrelated directory can establish this execution route.
+Planning runs these proofs before independent review and approval; repair must
+audit every pending task's complete dependency, permission, setup, proof, review
+and acceptance path and rerun all witnesses, not merely baseline compatibility.
+Saved structural blockers are additionally checked against their actual preserved
+implementation and approved gates in isolation, without accepting or landing it.
 Run /makina-implement <number or docs/plans/NNNN-slug> explicitly after approval.
 Plan-level depends_on prerequisites must be completed in both their STATUS.md
 frontmatter and their docs/plans/STATUS.md roll-up row before implementation starts.

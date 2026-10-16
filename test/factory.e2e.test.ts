@@ -325,7 +325,10 @@ class FakeApi implements SessionApi {
             )),
       }
     }
-    if (prompt.startsWith("You are the task architect taking over implementation")) {
+    if (
+      prompt.startsWith("You are the task architect taking over implementation") ||
+      prompt.startsWith("You are the assigned implementation architect")
+    ) {
       return { kind: "takeover", handler: this.script.takeover }
     }
     return undefined
@@ -531,7 +534,11 @@ async function buildRepo(
     join(root, "docs", "plans", "STATUS.md"),
     "# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n",
   )
-  await writeFile(join(planDir, "PLAN.md"), "# Add a math module\n")
+  const ids = ["add-math-functions", "add-negate-function", ...(options.fanout ? ["other"] : [])]
+  await writeFile(
+    join(planDir, "PLAN.md"),
+    `---\nexecution_checks: [{name: execution, tasks: ${JSON.stringify(ids)}, role: developer, command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Add a math module\n`,
+  )
   await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")
   await writeFile(join(planDir, "tasks", "0101-add-math-functions.md"), TASK_0101)
@@ -656,6 +663,71 @@ function verdictReply(
 
 const DEVELOP: ScriptHandler = async ({ prompt }) => devWork(prompt)
 const ACCEPT: ScriptHandler = () => verdictReply("ACCEPT")
+
+test("architect-owned tasks start on the architect model and retain ownership through correction", async () => {
+  const h = await harness(
+    "assigned-architect",
+    "true",
+    {
+      develop: DEVELOP,
+      takeover: ({ prompt, ordinal }) => {
+        expect(prompt).toContain("assigned implementation architect")
+        expect(prompt).not.toContain("after developer retries were exhausted")
+        return ordinal === 1
+          ? failedReport(
+              "Architect needs one correction",
+              ["Inspected the scaffold"],
+              ["Implementation incomplete"],
+            )
+          : devWork(prompt)
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    },
+    { configText: MODELS_ALL },
+  )
+  const packet = join(h.root, PLAN_RECORD_PATH, "tasks/0101-add-math-functions.md")
+  await writeFile(packet, withFrontmatter(await readFile(packet, "utf8"), { role: "architect" }))
+  const planFile = join(h.root, PLAN_RECORD_PATH, "PLAN.md")
+  await writeFile(
+    planFile,
+    withFrontmatter(await readFile(planFile, "utf8"), {
+      execution_checks: JSON.stringify([
+        {
+          name: "architect-execution",
+          tasks: ["add-math-functions"],
+          role: "architect",
+          command: "git diff --check",
+        },
+        {
+          name: "developer-execution",
+          tasks: ["add-negate-function"],
+          role: "developer",
+          command: "git diff --check",
+        },
+        {
+          name: "integration-execution",
+          tasks: ["$integration"],
+          role: "architect",
+          command: "git diff --check",
+        },
+      ]),
+    }),
+  )
+  await gitOk(h.root, ["add", "--", packet, planFile])
+  await gitOk(h.root, ["commit", "-qm", "test: assign first task to architect"])
+  expect(await h.run()).toStartWith("completed:")
+  const firstTask = h.api.created.filter((entry) =>
+    String(entry.title).includes("0101-add-math-functions"),
+  )
+  expect(firstTask.filter((entry) => String(entry.title).startsWith("Developer:"))).toHaveLength(0)
+  expect(firstTask.filter((entry) => String(entry.title).startsWith("Architect:"))).toHaveLength(2)
+  for (const entry of firstTask.filter((child) => String(child.title).startsWith("Architect:"))) {
+    expect(entry.model).toEqual({ providerID: "test", id: "arch-model" })
+    expect(entry.permissions).toContainEqual({ action: "*", resource: "*", effect: "allow" })
+  }
+  expect(firstTask.filter((entry) => String(entry.title).startsWith("Reviewer:"))).toHaveLength(1)
+})
 
 test(
   "literal and binary plan fixtures survive startup, task reviews, integration and landing",
@@ -817,7 +889,7 @@ async function approvedCheckFixture(): Promise<string> {
   await writeFile(join(root, ".makina/factory.toml"), 'base_branch = "main"\n')
   await writeFile(
     join(planDir, "PLAN.md"),
-    '---\nobjective: Add math\nstatus: todo\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Math\n',
+    '---\nobjective: Add math\nstatus: todo\nexecution_checks: [{name: execution, tasks: [add-math-functions, add-negate-function], role: developer, command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Math\n',
   )
   await Promise.all(
     [
@@ -2235,10 +2307,7 @@ async function writeDependencyFixture(
     join(root, "docs", "plans", "STATUS.md"),
     `# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n${baseRow}`,
   )
-  const frontmatter =
-    dependency === undefined
-      ? ""
-      : `---\nobjective: add a math module\ndepends_on: [${dependency}]\nstatus: todo\n---\n`
+  const frontmatter = `---\nobjective: add a math module\ndepends_on: ${dependency === undefined ? "[]" : `[${dependency}]`}\nstatus: todo\nexecution_checks: [{name: execution, tasks: [add-math-functions, add-negate-function], role: developer, command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n`
   await writeFile(join(planDir, "PLAN.md"), `${frontmatter}# Add a math module\n`)
   await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")

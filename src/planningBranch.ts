@@ -5,8 +5,10 @@ import process from "node:process"
 import { existingPlans, nextPlanNumber } from "./author.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { repoKey } from "./drafts.ts"
+import { executionIssue } from "./executionContract.ts"
 import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
 import { branchExists, currentBranch, git, gitOk, revParse, statusClean } from "./git.ts"
+import { runExecutionChecks } from "./lifecycle.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
@@ -241,7 +243,11 @@ export async function initialPlanningIssue(
   const missing = plan.tasks.find((task) => !(task.gated || task.checks?.length))
   if (missing)
     return `task '${missing.id}' must declare approved lightweight checks in frontmatter; shell access is unavailable to developers/reviewers`
-  return feasibilityIssue(plan) ?? (config ? verificationIssue(plan, config) : undefined)
+  return (
+    feasibilityIssue(plan) ??
+    executionIssue(plan) ??
+    (config ? verificationIssue(plan, config) : undefined)
+  )
 }
 
 /** Squash a reviewed batch on the configured base, preserving its branch and all worker commits. */
@@ -323,5 +329,6 @@ async function approvalPreflight(record: PlanningRecord, directory: string): Pro
     const plan = await loadPlan(join(directory, "docs/plans", brief.slug))
     await verifyPlanRecordReadiness(directory, plan)
     await runPlanPreflight(plan, directory, () => undefined)
+    await runExecutionChecks(directory, plan, () => undefined)
   }, Promise.resolve())
 }

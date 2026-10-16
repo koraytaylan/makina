@@ -127,16 +127,24 @@ export class RepairDriver implements TaskDriver {
       return this.fail(
         `Reviewer acceptance has no valid targeted-plan proof record: ${reviewProofIssue(review)}; no repair audit was restarted.\n${reply}`,
       )
+    const executionEvidence: string[] = []
     await (review.targets as string[]).reduce(async (previous, target) => {
       await previous
       await verifyFactoryRunRecovery(this.options.root, target)
-      await verifyRepairFeasibility(this.options.root, target, signal, this.options.modelExists)
+      executionEvidence.push(
+        ...(await verifyRepairFeasibility(
+          this.options.root,
+          target,
+          signal,
+          this.options.modelExists,
+        )),
+      )
     }, Promise.resolve())
     if ((await repairSnapshot(this.options.root)) !== this.revision)
       return this.reject(
         "Repository changed during the final continuation proof; obtain fresh review",
       )
-    const evidence = `Targeted plans repaired and independently verified.\n${this.report}\n${reply}`
+    const evidence = `Targeted plans repaired and independently verified.\n${executionEvidence.join("\n")}\n${this.report}\n${reply}`
     this.terminal = { stage: "done", done: true, evidence, outcome: { ok: true, detail: evidence } }
     return this.terminal
   }
@@ -258,6 +266,7 @@ The expectedExitCode must be a JSON field on each negative check, NOT merely tex
 The repair protocol above is your verification checklist, NOT permission to edit or invoke recovery; inspect the actual repository independently, rerun the targeted plans' relevant validation and original refusal checks without starting implementation, and verify landing evidence, completion/dependency consistency, preserved scope, and worker claims against real command exit codes and output.
 Reject incomplete repairs, fabricated completion, weakened requirements, or unexplained edits; a developer saying COMPLETE or passing syntax checks is not evidence the targeted plans are repaired; an unresolved implementation-resume failure cannot be excluded merely because a document change succeeded.
 Audit every pending packet's feasibility, including unstarted tasks: independently derive bounds and units from source, verify compatibility witnesses and baseline preflight_checks, and trace each original failure to its actual correction; lifecycle consistency alone cannot justify ACCEPT, and contradictory acceptance must be repaired within authorized intent or remain a blocker.
+Audit every pending task's complete execution route and the integration route: role assignment and actual permissions, prerequisite/setup ownership, first dependency install and lockfile creation, fresh sibling worktree preparation, exact proof command and its runner/input closure, review and joint acceptance constraints. Require execution_checks covering all pending tasks and $integration with approved static fixtures, real setup_checks and architect-only shell actions where needed; do not accept a manual installation in a different temporary directory as proof the host provisions actual worktrees. Require bootstrap/native/setup tasks to be assigned role: architect directly when developer tools cannot implement them. Verify saved structural failures against the preserved implementation's actual gate, not only a prototype; the host independently repeats that proof. A green baseline compatibility script or an orchestrator reaching dispatch is not full execution readiness.
 Return only JSON: {"verdict":"ACCEPT"|"REJECT","findings":[{"title":"specific failure","file":"path","fix":"required correction","note":"observed command and output"}],"targets":["targeted plan slug"],"checks":[{"command":"independent proof command actually run","exitCode":0,"output":"actual output (empty if silent)"}]}; ACCEPT requires zero findings, nonempty targets and checks, and successful relevant proofs of the targeted repair and original refusal; never edit, commit, recover lifecycle state, or spawn agents.`
   return `# Architect repair worker
 Inspect all prior evidence, diagnose the root cause, and perform the repair yourself, not merely advise or return it to another developer.

@@ -55,6 +55,20 @@ These must run before future product code exists, not demand its implementation.
 A read-only baseline proof may create ignored build artifacts but may not alter
 tracked/untracked project files or HEAD; failure blocks approval/readiness.
 
+Baseline compatibility is only one part of readiness: `PLAN.md execution_checks`
+must cover every pending task plus a separate `$integration` route, proving the
+actual role, prerequisites, fresh-checkout setup and proof-runner path; task
+groups must have the same role and identical `setup_checks`. The host seeds
+approved static plan fixtures into disposable checkouts, runs architect-only
+`actions` where authorized, then actual preparation and the execution probe,
+uncached; independent reviewers audit all acceptance constraints against this
+evidence. Planning runs these proofs before independent review and approval;
+implementation and repair refuse legacy plans without them and repair also reruns the real gates
+of preserved structural failures, not merely a substitute prototype.
+The architect owns the plan's `execution/` probes and fixtures; task/prerequisite
+ownership bounds fixture targets and only private `.makina/lifecycle/` harness
+paths are exempt. These are feasibility proofs, never product acceptance.
+
 Approval and implementation/repair admission also exercise the factory's read-only
 plan-record preparation against the committed baseline, requiring every packet
 and core document to be tracked; ordinary resumes refuse stale baselines,
@@ -131,6 +145,18 @@ approval always targets a branch unless `legacy/` is explicitly requested.
 Task orchestrators use the stable repository location so their own running tool
 never needs to move or wait on its session while its task checkout is removed;
 their developer/reviewer children run in the isolated task worktree.
+
+Packets may declare `role: architect` to assign implementation directly to the
+architect model from the first attempt; omitted `role` means `developer`.
+Bootstrap, first dependency/lockfile creation and native setup needing shell
+authority belong to architects, not developer retries; assigned architects keep
+ownership through bounded corrections while gates and fresh independent review
+remain mandatory. Task `setup_checks` prepares that checkout before every named
+proof (including worker/reviewer `makina_verify` requests); plan `setup_checks`
+prepares integration. Preparation always executes and may only change ignored
+dependency/build output, not project files or Git state: initial lock generation
+is architect implementation, while later worktrees can use an approved frozen
+install without granting developers shell access or assuming shared node_modules.
 
 Developer failures, host gate failures, and review rejections share one task retry
 budget: `caps.developer_retries = 3` permits the initial implementation plus three

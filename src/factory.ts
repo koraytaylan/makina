@@ -876,6 +876,12 @@ function createDevelopPacket(context: TaskRunContext): string {
   })
 }
 
+function implementationRole(context: TaskRunContext): "developer" | "architect" {
+  return context.task.role === "architect" || context.tstate.architectTakenOver
+    ? "architect"
+    : "developer"
+}
+
 /** Persist implementation context; failed workers are retired before a fresh retry or architect takeover. */
 async function developTask(
   context: TaskRunContext,
@@ -885,7 +891,7 @@ async function developTask(
 ): Promise<string> {
   const { deps, checkpoint, task, tstate, worktree } = context
   const { api, config, invokingSessionID, log, plan, root } = deps
-  const role = tstate.architectTakenOver ? "architect" : "developer"
+  const role = implementationRole(context)
   const stage = role === "architect" ? "architect" : "develop"
   const model = config.models[role] ?? ""
   if (!context.developed) {
@@ -899,7 +905,7 @@ async function developTask(
   if (!context.developerSessionId) {
     context.developerSessionId = await spawnSession(api, {
       parentID: invokingSessionID,
-      title: `${role === "architect" ? "Architect" : "Developer"}: ${task.file}${titleSuffix ?? (role === "architect" ? " — takeover" : "")}`,
+      title: `${role === "architect" ? "Architect" : "Developer"}: ${task.file}${titleSuffix ?? (role === "architect" && task.role !== "architect" ? " — takeover" : "")}`,
       directory: worktree,
       agent: "build",
       permissions: role === "architect" ? architectVerificationRules() : developerRules(plan),
@@ -971,11 +977,12 @@ interface TaskDriveState {
 function createTaskDriver(context: TaskRunContext): TaskDriver {
   const state: TaskDriveState = {
     context,
-    stage: context.tstate.architectTakenOver
-      ? "architect"
-      : context.task.status === "in_review"
+    stage:
+      context.task.status === "in_review"
         ? "gate"
-        : "develop",
+        : implementationRole(context) === "architect"
+          ? "architect"
+          : "develop",
     accepted: false,
   }
   return {
@@ -1060,15 +1067,16 @@ async function advanceTaskImplementation(
   instructions: string,
 ): Promise<TaskProgress> {
   const { context } = state
-  const packet = context.tstate.architectTakenOver
-    ? architectTakeoverPacket({
-        plan: context.deps.plan,
-        task: context.task,
-        worktree: context.worktree,
-        root: context.worktree,
-        instructions: context.instructions,
-      })
-    : createDevelopPacket(context)
+  const packet =
+    implementationRole(context) === "architect"
+      ? architectTakeoverPacket({
+          plan: context.deps.plan,
+          task: context.task,
+          worktree: context.worktree,
+          root: context.worktree,
+          instructions: context.instructions,
+        })
+      : createDevelopPacket(context)
   const prompt = focusedPacket(`${packet}\n\n${failureHistoryPacket(context.tstate)}`, instructions)
   let reply: string
   try {
@@ -1144,6 +1152,9 @@ async function retryTaskImplementation(
     evidence,
   })
   tstate.developerFailures = failures
+  if (context.task.role === "architect") {
+    return retryAssignedArchitect(state, evidence)
+  }
   if (tstate.architectTakenOver) {
     await saveCheckpoint(deps.root, checkpoint)
     return terminalTaskProgress(
@@ -1170,6 +1181,34 @@ async function retryTaskImplementation(
 function developerBudgetExhausted(context: TaskRunContext): boolean {
   const { tstate, deps } = context
   return (tstate.developerFailureCount ?? 0) > deps.config.developerRetries
+}
+
+/** Assigned architects retain bounded ownership across proof/review corrections, never spawning a developer. */
+async function retryAssignedArchitect(
+  state: TaskDriveState,
+  evidence: string,
+): Promise<TaskProgress> {
+  const { context } = state
+  const { tstate, deps, checkpoint } = context
+  tstate.developerFailureCount = (tstate.developerFailureCount ?? 0) + 1
+  await saveCheckpoint(deps.root, checkpoint)
+  if (developerBudgetExhausted(context)) {
+    return terminalTaskProgress(
+      await failTask(
+        context,
+        `Assigned architect retry budget exhausted:\n${evidence}\n${failureHistoryPacket(tstate)}`,
+      ),
+    )
+  }
+  state.stage = "architect"
+  tstate.stage = "architect"
+  await saveCheckpoint(deps.root, checkpoint)
+  await removeDeveloper(context)
+  await taskStage(deps, "architect")
+  return taskProgress(
+    state,
+    `Assigned architect correction ${tstate.developerFailureCount}/${deps.config.developerRetries}; retain architect implementation ownership.\n${failureHistoryPacket(tstate)}`,
+  )
 }
 
 async function advanceTaskGates(state: TaskDriveState): Promise<TaskProgress> {
@@ -1678,9 +1717,10 @@ async function runConflictImplementation(
 ): Promise<boolean> {
   const { deps, task, worktree, instructions, tstate } = context
   const input = { plan: deps.plan, task, worktree, root: worktree, instructions }
-  const brief = tstate.architectTakenOver
-    ? architectTakeoverPacket(input)
-    : developBriefPacket(input)
+  const brief =
+    implementationRole(context) === "architect"
+      ? architectTakeoverPacket(input)
+      : developBriefPacket(input)
   const packet = `${resolveConflictPacket(conflicts, worktree)}\n\n${brief}\n\n${failureHistoryPacket(tstate)}`
   let reply: string
   try {

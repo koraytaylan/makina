@@ -1,6 +1,7 @@
 import { lstat, readdir, readFile } from "node:fs/promises"
 import { basename, isAbsolute, join } from "node:path"
 import { parse as parseYaml } from "yaml"
+import { executionIssue, parseExecutionChecks } from "./executionContract.ts"
 import {
   frontmatterDocumentPattern,
   frontmatterHeaderPattern,
@@ -60,6 +61,8 @@ interface PlanDocument {
   issues: string[]
   checks?: Plan["checks"]
   preflightChecks?: Plan["preflightChecks"]
+  setupChecks?: Plan["setupChecks"]
+  executionChecks?: Plan["executionChecks"]
 }
 
 /**
@@ -85,11 +88,9 @@ export async function parsePlanDocument(path: string): Promise<PlanDocument> {
     }
   }
   const issues: string[] = []
-  let checks: Plan["checks"]
-  let preflightChecks: Plan["preflightChecks"]
+  let proofs: Partial<PlanDocument> = {}
   try {
-    checks = parsePlanChecks(meta.checks, "integration")
-    preflightChecks = parsePlanChecks(meta.preflight_checks, "integration")
+    proofs = parseDocumentChecks(meta)
   } catch (error) {
     issues.push(`PLAN.md: ${(error as Error).message}`)
   }
@@ -111,8 +112,20 @@ export async function parsePlanDocument(path: string): Promise<PlanDocument> {
     status: status ?? "todo",
     dependsOn: Array.isArray(dependsOn) ? (dependsOn as string[]) : [],
     issues,
+    ...proofs,
+  }
+}
+
+function parseDocumentChecks(meta: Record<string, unknown>): Partial<PlanDocument> {
+  const checks = parsePlanChecks(meta.checks, "integration")
+  const preflightChecks = parsePlanChecks(meta.preflight_checks, "integration")
+  const setupChecks = parsePlanChecks(meta.setup_checks, "task")
+  const executionChecks = parseExecutionChecks(meta.execution_checks)
+  return {
     ...(checks ? { checks } : {}),
     ...(preflightChecks ? { preflightChecks } : {}),
+    ...(setupChecks ? { setupChecks } : {}),
+    ...(executionChecks ? { executionChecks } : {}),
   }
 }
 
@@ -171,22 +184,30 @@ export async function validatePlan(planDir: string): Promise<PlanValidation> {
     return { issues }
   }
 
-  const scope = entries.includes("PLAN.md") ? await readFile(join(planDir, "PLAN.md"), "utf8") : ""
-  const slug = planDir.split("/").filter(Boolean).pop()!
+  const plan = await materializePlan(planDir, planDoc, architecture, tasks)
+  const executionError = plan.executionChecks ? executionIssue(plan) : undefined
+  return executionError ? { issues: [executionError] } : { plan, issues: [] }
+}
+
+async function materializePlan(
+  planDir: string,
+  planDoc: PlanDocument,
+  architecture: string,
+  tasks: Task[],
+): Promise<Plan> {
   return {
-    plan: {
-      dir: planDir,
-      relPath: planDir,
-      slug,
-      dependsOn: planDoc.dependsOn,
-      status: planDoc.status,
-      scope,
-      architecture,
-      tasks,
-      ...(planDoc.checks ? { checks: planDoc.checks } : {}),
-      ...(planDoc.preflightChecks ? { preflightChecks: planDoc.preflightChecks } : {}),
-    },
-    issues: [],
+    dir: planDir,
+    relPath: planDir,
+    slug: basename(planDir),
+    dependsOn: planDoc.dependsOn,
+    status: planDoc.status,
+    scope: await readFile(join(planDir, "PLAN.md"), "utf8"),
+    architecture,
+    tasks,
+    ...(planDoc.checks ? { checks: planDoc.checks } : {}),
+    ...(planDoc.preflightChecks ? { preflightChecks: planDoc.preflightChecks } : {}),
+    ...(planDoc.setupChecks ? { setupChecks: planDoc.setupChecks } : {}),
+    ...(planDoc.executionChecks ? { executionChecks: planDoc.executionChecks } : {}),
   }
 }
 
@@ -455,8 +476,13 @@ async function parseTask(path: string, name: string): Promise<TaskResult> {
   const bodyValidation = validateTaskBody(body, where)
   const issues = [...metadata.issues, ...bodyValidation.issues]
   let checks: Task["checks"]
+  let setupChecks: Task["setupChecks"]
   try {
     checks = parsePlanChecks(meta.checks, "task")
+    setupChecks = parsePlanChecks(meta.setup_checks, "task")
+    if (meta.role !== undefined && meta.role !== "developer" && meta.role !== "architect") {
+      throw new Error("role must be developer or architect")
+    }
   } catch (error) {
     issues.push(where((error as Error).message))
   }
@@ -469,6 +495,8 @@ async function parseTask(path: string, name: string): Promise<TaskResult> {
     body,
     doneWhen: bodyValidation.doneWhen,
     ...(checks ? { checks } : {}),
+    ...(setupChecks ? { setupChecks } : {}),
+    ...(meta.role ? { role: meta.role as Task["role"] } : {}),
   }
   return { task, issues: [] }
 }

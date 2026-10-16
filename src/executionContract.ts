@@ -1,0 +1,155 @@
+import { isDeepStrictEqual } from "node:util"
+import { parsePlanChecks } from "./planChecks.ts"
+import type { ExecutionCheck, Plan, Task } from "./types.ts"
+
+export const INTEGRATION_EXECUTION = "$integration"
+
+/** Require literal checkout-relative file paths; fixture seeding never writes Git or factory state. */
+export function executionPath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value !== "" &&
+    !value.startsWith("/") &&
+    !value.includes("\\") &&
+    !value.includes("\0") &&
+    value
+      .split("/")
+      .every((part) => part !== "" && part !== "." && part !== ".." && part !== ".git")
+  )
+}
+
+/** Parse approved execution witnesses without allowing developer witnesses to acquire raw shell steps. */
+export function parseExecutionChecks(value: unknown): ExecutionCheck[] | undefined {
+  if (value === undefined) return undefined
+  const gates = parsePlanChecks(value, "integration")!
+  return gates.map((gate, index) => {
+    const raw = (value as Record<string, unknown>[])[index]!
+    if (raw.role !== "developer" && raw.role !== "architect")
+      throw new Error("execution check role must be developer or architect")
+    const tasks = executionTasks(raw.tasks)
+    const actions = parsePlanChecks(raw.actions, "task")
+    if (actions && raw.role !== "architect")
+      throw new Error("execution shell actions require an architect-owned task")
+    if (gate.inputs || actions?.some((action) => action.inputs))
+      throw new Error("execution witnesses and actions must run uncached")
+    const fixtures = parseFixtures(raw.fixtures)
+    return {
+      ...gate,
+      tasks,
+      role: raw.role,
+      ...(actions ? { actions } : {}),
+      ...(fixtures ? { fixtures } : {}),
+    }
+  })
+}
+
+function executionTasks(value: unknown): string[] {
+  if (
+    !(Array.isArray(value) && value.length) ||
+    value.some((id) => typeof id !== "string" || !id) ||
+    new Set(value).size !== value.length
+  ) {
+    throw new Error("execution check tasks must be a nonempty list of unique task ids")
+  }
+  return value as string[]
+}
+
+function parseFixtures(value: unknown): ExecutionCheck["fixtures"] {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value))
+    throw new Error("execution fixtures must be a list of source/target paths")
+  const fixtures = value.map(parseFixture)
+  if (new Set(fixtures.map((fixture) => fixture.target)).size !== fixtures.length)
+    throw new Error("execution fixtures have duplicate targets")
+  return fixtures
+}
+
+function parseFixture(value: unknown): { source: string; target: string } {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new Error("execution fixture must be a source/target object")
+  const { source, target } = value as { source?: unknown; target?: unknown }
+  if (
+    !(executionPath(source) && executionPath(target)) ||
+    (target.startsWith(".makina/") && !target.startsWith(".makina/lifecycle/"))
+  ) {
+    throw new Error(
+      "execution fixtures require safe source/target paths outside Git and factory state",
+    )
+  }
+  return { source, target }
+}
+
+/** Validate the entire pending-task execution route, not merely a baseline compatibility table. */
+export function executionIssue(plan: Plan): string | undefined {
+  const pending = plan.tasks.filter((task) => !task.gated && task.status !== "done")
+  if (!pending.length) return undefined
+  if (!plan.executionChecks?.length)
+    return `plan ${plan.slug} must declare execution_checks covering every pending task's role, preparation and proof route`
+  for (const check of plan.executionChecks) {
+    const issue = executionCheckIssue(plan, check)
+    if (issue) return issue
+  }
+  for (const task of pending) {
+    if (plan.executionChecks.filter((check) => check.tasks.includes(task.id)).length !== 1)
+      return `execution_checks must cover pending task '${task.id}' exactly once`
+  }
+  if (
+    plan.executionChecks.filter((check) => check.tasks.includes(INTEGRATION_EXECUTION)).length !== 1
+  )
+    return "execution_checks must cover $integration exactly once"
+  return undefined
+}
+
+function executionCheckIssue(plan: Plan, check: ExecutionCheck): string | undefined {
+  if (check.actions?.length && check.role !== "architect")
+    return `execution check '${check.name}' requires architect authority for shell actions`
+  if (check.tasks.includes(INTEGRATION_EXECUTION)) {
+    if (check.tasks.length !== 1 || check.role !== "architect" || check.actions?.length)
+      return "integration execution witness must name only $integration, use the architect role and rely on approved setup rather than shell actions"
+    return fixtureOwnershipIssue(plan, check, plan.tasks)
+  }
+  const tasks = check.tasks.map((id) => plan.tasks.find((task) => task.id === id && !task.gated))
+  if (tasks.some((task) => !task))
+    return `execution check '${check.name}' names an unknown or gated task`
+  if (tasks.some((task) => (task!.role === "architect" ? "architect" : "developer") !== check.role))
+    return `execution check '${check.name}' does not match its tasks' implementation role`
+  if (
+    tasks.some((task) => !isDeepStrictEqual(task!.setupChecks ?? [], tasks[0]!.setupChecks ?? []))
+  )
+    return `execution check '${check.name}' groups tasks with different preparation routes`
+  return fixtureOwnershipIssue(plan, check, tasks as Task[])
+}
+
+function fixtureOwnershipIssue(
+  plan: Plan,
+  check: ExecutionCheck,
+  tasks: Task[],
+): string | undefined {
+  const closures = check.tasks.includes(INTEGRATION_EXECUTION)
+    ? [plan.tasks.flatMap((task) => task.touches)]
+    : tasks.map((task) => prerequisitePaths(plan, task))
+  for (const fixture of check.fixtures ?? []) {
+    if (
+      !fixture.source.startsWith(`docs/plans/${plan.slug}/`) ||
+      fixture.target.startsWith("docs/plans/") ||
+      !(
+        fixture.target.startsWith(".makina/lifecycle/") ||
+        closures.every((paths) => paths.some((path) => new Bun.Glob(path).match(fixture.target)))
+      )
+    ) {
+      return `execution check '${check.name}' fixture must use approved plan sources and task/prerequisite-owned targets`
+    }
+  }
+  return undefined
+}
+
+function prerequisitePaths(plan: Plan, root: Task): string[] {
+  const allowed = new Set<string>()
+  const visit = (task: Task): void => {
+    if (allowed.has(task.id)) return
+    allowed.add(task.id)
+    for (const id of task.dependsOn) visit(plan.tasks.find((candidate) => candidate.id === id)!)
+  }
+  visit(root)
+  return plan.tasks.filter((task) => allowed.has(task.id)).flatMap((task) => task.touches)
+}

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { runShell } from "./runShell.ts"
 import type { Gate } from "./types.ts"
 import { verifiedGate } from "./verification.ts"
@@ -22,20 +23,59 @@ export async function runGates(
   signal?: AbortSignal,
 ): Promise<GateResult[]> {
   const results: GateResult[] = []
+  const prepared = new Set<string>()
   for (const gate of gates) {
     signal?.throwIfAborted()
     // biome-ignore lint/performance/noAwaitInLoops: Gate commands can depend on earlier gate effects.
-    const result = await verifiedGate(
-      gate,
-      worktree,
-      () => executeGate(gate, worktree, log, signal),
-      signal,
-    )
+    const result = await preparedGate(gate, worktree, log, { prepared, signal })
     if (result.reused) log(`gate '${gate.name}': reused host proof for identical declared inputs`)
     results.push(result)
     if (!result.passed) break
   }
   return results
+}
+
+async function preparedGate(
+  gate: Gate,
+  worktree: string,
+  log: (message: string) => void,
+  options: { prepared: Set<string>; signal?: AbortSignal },
+): Promise<GateResult> {
+  const { prepared, signal } = options
+  const preparationEvidence: string[] = []
+  const setupResults = await (gate.setup ?? []).reduce(
+    async (previous, setup) => {
+      const failure = await previous
+      const key = JSON.stringify(setup)
+      if (failure || prepared.has(key)) return failure
+      signal?.throwIfAborted()
+      const before = await checkoutSnapshot(worktree)
+      const result = await executeGate(setup, worktree, log, signal)
+      if ((await checkoutSnapshot(worktree)) !== before) {
+        const output = `${result.output}\nPreparation '${setup.name}' changed project files or Git state; only ignored dependency/build output is allowed.`
+        return {
+          ...result,
+          passed: false,
+          output,
+          fingerprint: createHash("sha256").update(output).digest("hex"),
+        }
+      }
+      if (!result.passed) return result
+      prepared.add(key)
+      preparationEvidence.push(result.output)
+    },
+    Promise.resolve(undefined as GateResult | undefined),
+  )
+  if (setupResults) return setupResults
+  const result = await verifiedGate(
+    gate,
+    worktree,
+    () => executeGate(gate, worktree, log, signal),
+    signal,
+  )
+  return preparationEvidence.length
+    ? { ...result, output: `${preparationEvidence.join("\n")}\n${result.output}` }
+    : result
 }
 
 async function executeGate(
