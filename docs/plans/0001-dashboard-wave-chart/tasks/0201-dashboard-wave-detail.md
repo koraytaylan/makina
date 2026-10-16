@@ -6,8 +6,8 @@ kind: task
 depends_on: [project-task-dependencies, pure-wave-layout]
 gated: false
 touches: [src/tuiDashboard.tsx, test/tuiDashboard.render.test.tsx]
-status: todo
-merged_as: ""
+status: done
+merged_as: "32ea65937f5b6c99846f9b77836468daddab2b98"
 checks:
   - name: dashboard-render
     command: bun test test/tuiDashboard.render.test.tsx

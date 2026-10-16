@@ -20,6 +20,10 @@ export interface DashboardTask {
   title: string
   status: TaskStatus | "unknown"
   stage?: string
+  /** Raw string dependency entries in source order; missing or non-array metadata becomes []. */
+  dependsOn: string[]
+  /** Present only for string metadata, preserved verbatim including empty or whitespace values. */
+  workstream?: string
 }
 
 /** Markdown document body paired with its plan-relative path for dashboard selection. */
@@ -99,6 +103,10 @@ async function readTask(
     title: typeof frontmatter.title === "string" ? frontmatter.title : file,
     status: publishedStatus === "done" || !runStage ? publishedStatus : stageStatus[runStage],
     ...(runStage ? { stage: runStage } : {}),
+    dependsOn: Array.isArray(frontmatter.depends_on)
+      ? frontmatter.depends_on.filter((entry) => typeof entry === "string")
+      : [],
+    ...(typeof frontmatter.workstream === "string" ? { workstream: frontmatter.workstream } : {}),
   }
 }
 

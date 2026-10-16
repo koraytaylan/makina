@@ -1,9 +1,10 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { type CliRenderer, type RGBA, SyntaxStyle } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
-import { createSignal, onCleanup, onMount, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { requestStop } from "./checkpoint.ts"
 import { type DashboardPlan, loadDashboardPlans } from "./dashboard.ts"
+import { layoutTaskWaves, truncateLabel, type WaveStatus } from "./dashboardWaves.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
@@ -13,6 +14,7 @@ const SIDEBAR_MIN_WIDTH = 28
 const SIDEBAR_WIDTH_RATIO = 0.34
 const SIDEBAR_LABEL_MIN_WIDTH = 12
 const SIDEBAR_LABEL_PADDING = 5
+const DETAIL_PADDING = 3
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
 
 /** Selectable plan row pointing into the latest dashboard snapshot. */
@@ -49,6 +51,10 @@ interface DashboardTheme {
   raised: RGBA | string
   selected: RGBA | string
   background: RGBA | string
+  success: RGBA | string
+  error: RGBA | string
+  warning: RGBA | string
+  info: RGBA | string
 }
 
 function dashboardTheme(context: TuiContext): DashboardTheme {
@@ -59,6 +65,10 @@ function dashboardTheme(context: TuiContext): DashboardTheme {
     raised: context.theme.background.raised.base,
     selected: context.theme.background.raised.high,
     background: context.theme.background.base,
+    success: context.theme.text.feedback.success.base,
+    error: context.theme.text.feedback.error.base,
+    warning: context.theme.text.feedback.warning.base,
+    info: context.theme.text.feedback.info.base,
   }
 }
 
@@ -71,11 +81,6 @@ function executionLabel(plan: DashboardPlan): string {
     return `${plan.execution}${phase ? ` · ${phase}` : ""}${task ? ` · ${task[0]} (${task[1].stage})` : ""}`
   }
   return plan.execution
-}
-
-function compactLabel(value: string, limit = 26): string {
-  const chars = [...value]
-  return chars.length <= limit ? value : `${chars.slice(0, limit - 1).join("")}…`
 }
 
 /**
@@ -195,6 +200,9 @@ function renderDashboardLayout(options: {
           loading: state.loading,
           error: state.error,
         }),
+        current: selection.current,
+        currentFile: selection.currentFile,
+        detailWidth: () => detailContentWidth(props.panelWidth),
       }}
     />
   )
@@ -344,12 +352,22 @@ function expandDashboardSelection(
   }
 }
 
-function dashboardLabelLimit(panelWidth: number): number {
-  const sidebarWidth = Math.min(
+function dashboardSidebarWidth(panelWidth: number): number {
+  return Math.min(
     SIDEBAR_MAX_WIDTH,
     Math.max(SIDEBAR_MIN_WIDTH, Math.floor(panelWidth * SIDEBAR_WIDTH_RATIO)),
   )
-  return Math.max(SIDEBAR_LABEL_MIN_WIDTH, sidebarWidth - SIDEBAR_LABEL_PADDING)
+}
+
+function dashboardLabelLimit(panelWidth: number): number {
+  return Math.max(
+    SIDEBAR_LABEL_MIN_WIDTH,
+    dashboardSidebarWidth(panelWidth) - SIDEBAR_LABEL_PADDING,
+  )
+}
+
+function detailContentWidth(panelWidth: number): number {
+  return panelWidth - dashboardSidebarWidth(panelWidth) - DETAIL_PADDING
 }
 
 function collapseDashboardSelection(options: {
@@ -399,7 +417,6 @@ function dashboardDetail(options: {
   if (file) {
     return `# ${file.path}\n\n${file.content || "_This file is empty._"}`
   }
-  const scope = plan.scope.trim() || "No PLAN.md available."
   return [
     `# ${plan.title}`,
     `**Plan:** ${plan.slug}`,
@@ -409,19 +426,6 @@ function dashboardDetail(options: {
     `**Execution:** ${executionLabel(plan)}`,
     `**Progress:** ${plan.progress}`,
     plan.outcome === "—" ? "" : `**Outcome:** ${plan.outcome}`,
-    "",
-    "## Tasks",
-    plan.tasks.length > 0
-      ? plan.tasks
-          .map(
-            (task) =>
-              `- **${task.status}** — ${task.id}: ${task.title}${task.stage ? ` (${task.stage})` : ""}`,
-          )
-          .join("\n")
-      : "No task packets found.",
-    "",
-    "## Scope",
-    scope,
   ]
     .filter(Boolean)
     .join("\n")
@@ -455,6 +459,9 @@ interface DashboardLayoutOptions {
   setSelected: (value: number | ((previous: number) => number)) => unknown
   sidebarLabelLimit: () => number
   detail: () => string
+  current: () => DashboardPlan | undefined
+  currentFile: () => DashboardPlan["files"][number] | undefined
+  detailWidth: () => number
 }
 
 function DashboardLayout({ options }: { options: DashboardLayoutOptions }) {
@@ -516,15 +523,15 @@ function dashboardTreeOptions(
     if (item.kind === "file") {
       const file = plans[item.planIndex]?.files[item.fileIndex]
       return {
-        name: compactLabel(`  ${file?.path ?? "unknown file"}`, labelLimit()),
+        name: truncateLabel(`  ${file?.path ?? "unknown file"}`, labelLimit()),
         description: file?.path.startsWith("tasks/") ? "Task packet" : "Plan document",
       }
     }
     const plan = plans[item.planIndex]!
     const marker = expanded.includes(plan.slug) ? "▾" : "▸"
     return {
-      name: compactLabel(`${marker} ${plan.slug}`, labelLimit()),
-      description: compactLabel(
+      name: truncateLabel(`${marker} ${plan.slug}`, labelLimit()),
+      description: truncateLabel(
         `${plan.staged ? "DRAFT" : plan.status} · ${plan.planningBranch ?? executionLabel(plan)}`,
         labelLimit(),
       ),
@@ -543,7 +550,83 @@ function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
       paddingRight={1}
     >
       <markdown content={detail()} syntaxStyle={syntaxStyle} fg={theme.fg} width="100%" />
+      <Show when={!options.currentFile() && options.current()}>
+        {(plan) => (
+          <>
+            <markdown content="## Tasks" syntaxStyle={syntaxStyle} fg={theme.fg} width="100%" />
+            <Show
+              when={plan().tasks.length > 0}
+              fallback={<text fg={theme.fg}>No task packets found.</text>}
+            >
+              <DashboardTaskWaves
+                tasks={() => plan().tasks}
+                width={options.detailWidth}
+                theme={theme}
+              />
+            </Show>
+            <markdown
+              content={`## Scope\n${plan().scope.trim() || "No PLAN.md available."}`}
+              syntaxStyle={syntaxStyle}
+              fg={theme.fg}
+              width="100%"
+            />
+          </>
+        )}
+      </Show>
     </scrollbox>
+  )
+}
+
+function DashboardTaskWaves(props: {
+  tasks: () => DashboardPlan["tasks"]
+  width: () => number
+  theme: DashboardTheme
+}) {
+  const view = createMemo(() => layoutTaskWaves(props.tasks(), props.width()))
+  const colors: Record<WaveStatus, RGBA | string> = {
+    todo: props.theme.muted,
+    in_progress: props.theme.accent,
+    in_review: props.theme.info,
+    done: props.theme.success,
+    failed: props.theme.error,
+    unknown: props.theme.warning,
+  }
+  const spanFg = (fg: RGBA | string) => ({ fg })
+  return (
+    <box flexDirection="column" flexShrink={0}>
+      <Show when={view().subtitle}>
+        <text fg={props.theme.muted}>{view().subtitle}</text>
+      </Show>
+      <Show when={view().header}>
+        <text fg={props.theme.muted}>{view().header}</text>
+      </Show>
+      <For each={view().waves}>
+        {(wave) => (
+          <For each={wave}>
+            {(row) => (
+              <Show
+                when={view().mode === "chart"}
+                fallback={<text fg={colors[row.task.status]}>{row.line}</text>}
+              >
+                <text>
+                  <span {...spanFg(props.theme.fg)}>{row.label}</span>
+                  {/* The bar's offset is absolute; the label has already consumed its columns. */}
+                  <span {...spanFg(colors[row.task.status])}>
+                    {row.bar.slice(row.label.length)}
+                  </span>
+                </text>
+              </Show>
+            )}
+          </For>
+        )}
+      </For>
+      <Show when={view().unresolved.length > 0}>
+        <text fg={props.theme.warning}>Unresolved</text>
+        <For each={view().unresolved}>
+          {(row) => <text fg={props.theme.warning}>{row.line}</text>}
+        </For>
+      </Show>
+    </box>
   )
 }
 

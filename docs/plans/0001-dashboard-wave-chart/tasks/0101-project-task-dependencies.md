@@ -6,8 +6,8 @@ kind: task
 depends_on: []
 gated: false
 touches: [src/dashboard.ts, test/dashboard.test.ts]
-status: todo
-merged_as: ""
+status: done
+merged_as: "163ac8b893280c380fcb3fee6587ee8b5e22ca4d"
 checks:
   - name: dashboard-projection
     command: bun test test/dashboard.test.ts

@@ -46,7 +46,7 @@ objective: >-
   tsc --noEmit; no version changes, dependency changes or suppressions. No automatic approval
   or implementation.
 depends_on: []
-status: todo
+status: completed
 preflight_checks:
   - name: dashboard-feasibility
     command: bun test test/dashboardFeasibility.test.ts

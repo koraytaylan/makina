@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { requestStop } from "../src/checkpoint.ts"
-import { loadDashboardPlans } from "../src/dashboard.ts"
+import { type DashboardTask, loadDashboardPlans } from "../src/dashboard.ts"
 import { repoKey } from "../src/drafts.ts"
 import { gitOk } from "../src/git.ts"
 import { createPlanningBranch, savePlanningRecord } from "../src/planningBranch.ts"
@@ -137,7 +137,9 @@ test("lists published and staged plans with task and execution status", async ()
   const plans = await loadDashboardPlans(root, (sessionId) => sessionId === "run-session")
   expect(plans.map((plan) => plan.slug)).toEqual(["0011-new-widget", "0001-add-widget"])
   expect(plans[0]?.staged).toBe(true)
-  expect(plans[0]?.tasks).toEqual([{ id: "new-widget", title: "Draft widget", status: "todo" }])
+  expect(plans[0]?.tasks).toEqual([
+    { id: "new-widget", title: "Draft widget", status: "todo", dependsOn: [] },
+  ])
   expect(plans[1]).toMatchObject({
     title: "Add widget",
     status: "In progress",
@@ -150,6 +152,7 @@ test("lists published and staged plans with task and execution status", async ()
         title: "Build widget",
         status: "in_progress",
         stage: "develop",
+        dependsOn: [],
       },
     ],
     files: [
@@ -165,9 +168,11 @@ test("lists published and staged plans with task and execution status", async ()
       },
     ],
   })
+  expect(plans[1]?.tasks[0]?.dependsOn).toEqual([])
+  expect(Object.hasOwn(plans[1]?.tasks[0] ?? {}, "workstream")).toBe(false)
 })
 
-test.each([
+const stageCases: Array<[stage: string, status: DashboardTask["status"]]> = [
   ["registered", "todo"],
   ["develop", "in_progress"],
   ["gate", "in_progress"],
@@ -175,25 +180,42 @@ test.each([
   ["land", "in_review"],
   ["done", "done"],
   ["failed", "failed"],
-])("projects checkpoint stage %s over published task status", async (stage, status) => {
-  root = join(tmpdir(), `makina-dashboard-stage-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
-  process.env.MAKINA_DRAFTS_DIR = draftsBase
-  const published = join(root, "docs", "plans", "0001-add-widget")
-  await writeDashboardFixtures(published, join(draftsBase, repoKey(root), "0011-new-widget"), root)
-  await writeFile(
-    join(published, "tasks", "0101-widget.md"),
-    "---\nid: widget\ntitle: Build widget\nstatus: todo\n---\n",
-  )
-  const path = join(root, ".makina", "factory", "0001-add-widget", "state.json")
-  const checkpoint = await Bun.file(path).json()
-  checkpoint.tasks.widget.stage = stage
-  await writeFile(path, JSON.stringify(checkpoint))
+]
 
-  const plan = (await loadDashboardPlans(root)).find((value) => !value.staged)
-  expect(plan?.tasks[0]).toMatchObject({ status, stage })
-  expect(plan?.progress).toBe(`${stage === "done" ? 1 : 0}/1 tasks`)
-})
+test.each(stageCases)(
+  "projects checkpoint stage %s over published task status",
+  async (stage, status) => {
+    root = join(tmpdir(), `makina-dashboard-stage-${crypto.randomUUID()}`)
+    draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
+    process.env.MAKINA_DRAFTS_DIR = draftsBase
+    const published = join(root, "docs", "plans", "0001-add-widget")
+    await writeDashboardFixtures(
+      published,
+      join(draftsBase, repoKey(root), "0011-new-widget"),
+      root,
+    )
+    await writeFile(
+      join(published, "tasks", "0101-widget.md"),
+      '---\nid: widget\ntitle: Build widget\nstatus: todo\ndepends_on: ["known", "unknown", "", "known", " spaced "]\nworkstream: " stream "\n---\n',
+    )
+    const path = join(root, ".makina", "factory", "0001-add-widget", "state.json")
+    const checkpoint = await Bun.file(path).json()
+    checkpoint.tasks.widget.stage = stage
+    await writeFile(path, JSON.stringify(checkpoint))
+
+    const plan = (await loadDashboardPlans(root)).find((value) => !value.staged)
+    expect(plan?.tasks[0]).toMatchObject({ status, stage })
+    expect(plan?.tasks[0]).toEqual({
+      id: "widget",
+      title: "Build widget",
+      status,
+      stage,
+      dependsOn: ["known", "unknown", "", "known", " spaced "],
+      workstream: " stream ",
+    })
+    expect(plan?.progress).toBe(`${stage === "done" ? 1 : 0}/1 tasks`)
+  },
+)
 
 test.each(["{broken", '{"tasks":{"widget":{"stage":"unknown"}}}'])(
   "isolates malformed checkpoint %s without hiding other plans",
@@ -242,7 +264,7 @@ test("preserves previously published completion when a checkpoint task is only r
   await writeDashboardFixtures(published, join(draftsBase, repoKey(root), "0011-new-widget"), root)
   await writeFile(
     join(published, "tasks", "0101-widget.md"),
-    "---\nid: widget\ntitle: Build widget\nstatus: done\n---\n",
+    '---\nid: widget\ntitle: Build widget\nstatus: done\ndepends_on: ["known", "unknown", "", "known", " spaced "]\nworkstream: " stream "\n---\n',
   )
   const path = join(root, ".makina", "factory", "0001-add-widget", "state.json")
   const checkpoint = await Bun.file(path).json()
@@ -251,7 +273,144 @@ test("preserves previously published completion when a checkpoint task is only r
 
   const plan = (await loadDashboardPlans(root)).find((value) => !value.staged)
   expect(plan?.tasks[0]).toMatchObject({ status: "done", stage: "registered" })
+  expect(plan?.tasks[0]).toEqual({
+    id: "widget",
+    title: "Build widget",
+    status: "done",
+    stage: "registered",
+    dependsOn: ["known", "unknown", "", "known", " spaced "],
+    workstream: " stream ",
+  })
   expect(plan?.progress).toBe("1/1 tasks")
+})
+
+const projectionCases: Array<{
+  name: string
+  metadata: string
+  expected: { dependsOn: string[]; workstream?: string }
+}> = [
+  {
+    name: "raw dependency strings and workstream",
+    metadata: 'depends_on: ["known", "unknown", "", "known", " spaced "]\nworkstream: " stream "\n',
+    expected: {
+      dependsOn: ["known", "unknown", "", "known", " spaced "],
+      workstream: " stream ",
+    },
+  },
+  { name: "missing metadata", metadata: "", expected: { dependsOn: [] } },
+  {
+    name: "plain-string dependencies and numeric workstream",
+    metadata: 'depends_on: "known"\nworkstream: 12\n',
+    expected: { dependsOn: [] },
+  },
+  {
+    name: "null dependencies and object workstream",
+    metadata: 'depends_on: null\nworkstream: {name: "stream"}\n',
+    expected: { dependsOn: [] },
+  },
+  {
+    name: "mixed dependency types and empty workstream",
+    metadata: 'depends_on: ["known", 12, "", true, "known", false, " spaced "]\nworkstream: ""\n',
+    expected: { dependsOn: ["known", "", "known", " spaced "], workstream: "" },
+  },
+  {
+    name: "whitespace-only workstream",
+    metadata: 'workstream: "   "\n',
+    expected: { dependsOn: [], workstream: "   " },
+  },
+]
+
+test.each(projectionCases)("tolerantly projects $name", async ({ metadata, expected }) => {
+  root = join(tmpdir(), `makina-dashboard-metadata-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
+  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  const tasks = join(root, "docs", "plans", "0001-metadata", "tasks")
+  await mkdir(tasks, { recursive: true })
+  await writeFile(
+    join(tasks, "0201-subject.md"),
+    `---\nid: "subject"\ntitle: "Subject"\nstatus: todo\n${metadata}---\n`,
+  )
+  await writeFile(
+    join(tasks, "0101-known.md"),
+    '---\nid: "known"\ntitle: "Known"\nstatus: done\n---\n',
+  )
+
+  const plans = await loadDashboardPlans(root)
+  expect(plans).toHaveLength(1)
+  expect(plans[0]?.tasks).toEqual([
+    { id: "known", title: "Known", status: "done", dependsOn: [] },
+    { id: "subject", title: "Subject", status: "todo", ...expected },
+  ])
+  expect(Object.hasOwn(plans[0]?.tasks[0] ?? {}, "workstream")).toBe(false)
+  expect(Object.hasOwn(plans[0]?.tasks[1] ?? {}, "workstream")).toBe(
+    Object.hasOwn(expected, "workstream"),
+  )
+})
+
+const packets: [string, string][] = [
+  [
+    "0601-duplicate.md",
+    '---\nid: "duplicate"\ntitle: "Second duplicate"\nstatus: in_review\ndepends_on: ["unknown", ""]\nworkstream: " second "\n---\n',
+  ],
+  ["0301-legacy.md", '---\nid: "legacy"\nstatus: planned\n---\n'],
+  ["0101-malformed.md", '---\nid: [broken\ntitle: "Unusable"\n---\n'],
+  [
+    "0501-duplicate.md",
+    [
+      "---",
+      'id: "duplicate"',
+      'title: "First duplicate"',
+      "status: todo",
+      'depends_on: ["legacy", "legacy"]',
+      'workstream: "first"',
+      "---",
+      "",
+    ].join("\n"),
+  ],
+  ["0401-invalid.md", '---\nid: 12\ntitle: false\nstatus: "unsupported"\n---\n'],
+  ["0201-missing.md", "# Historical packet without frontmatter\n"],
+]
+
+test("keeps malformed, historical, and duplicate-id packets in filename order", async () => {
+  root = join(tmpdir(), `makina-dashboard-packets-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
+  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  const tasks = join(root, "docs", "plans", "0001-packets", "tasks")
+  await mkdir(tasks, { recursive: true })
+  await Promise.all(packets.map(([file, content]) => writeFile(join(tasks, file), content)))
+
+  const plans = await loadDashboardPlans(root)
+  expect(plans).toHaveLength(1)
+  expect(plans[0]?.tasks).toEqual([
+    {
+      id: "0101-malformed",
+      title: "0101-malformed.md",
+      status: "unknown",
+      dependsOn: [],
+    },
+    { id: "0201-missing", title: "0201-missing.md", status: "unknown", dependsOn: [] },
+    { id: "legacy", title: "0301-legacy.md", status: "todo", dependsOn: [] },
+    { id: "0401-invalid", title: "0401-invalid.md", status: "unknown", dependsOn: [] },
+    {
+      id: "duplicate",
+      title: "First duplicate",
+      status: "todo",
+      dependsOn: ["legacy", "legacy"],
+      workstream: "first",
+    },
+    {
+      id: "duplicate",
+      title: "Second duplicate",
+      status: "in_review",
+      dependsOn: ["unknown", ""],
+      workstream: " second ",
+    },
+  ])
+  for (const task of plans[0]?.tasks ?? []) {
+    if (task.id !== "duplicate") {
+      expect(Object.hasOwn(task, "workstream")).toBe(false)
+    }
+  }
 })
 
 test("requests a safe stop only when a run lock exists", async () => {
