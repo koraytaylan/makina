@@ -35,6 +35,9 @@ Each numbered plan directory contains:
   the body defines scope, non-goals, constraints, and acceptance requirements.
 - ARCHITECTURE.md: explicit ## Invariants, ## State, and ## Untrusted inputs
   sections, including stable INV identifiers for the guarantees tasks must prove.
+  New plans also require ## Feasibility: task | constraints and sources |
+  compatibility witness | preflight check, exactly one row per runnable task;
+  derive compatible boundary values from actual sources, with explicit units/scope.
 - STATUS.md: plan status frontmatter and current progress, verification, and run notes.
 - tasks/WWSS-slug.md: one task per packet, ordered by workstream/sequence prefix;
   filename slug matches frontmatter id, with title, workstream, kind (task or chore),
@@ -66,6 +69,12 @@ Author checks as [{name: focused-proof, command: "exact proof command"}] in task
 frontmatter and group/full checks in PLAN.md frontmatter; approval authorizes the
 exact commands, and their document assigns task/integration scope automatically.
 Optional timeout_ms and complete inputs globs follow the factory gate contract.
+PLAN.md also declares nonempty preflight_checks with that schema: lightweight
+baseline witnesses executable before future product code exists, proving the
+Feasibility table's assumptions; approval, implementation and saved-run repair
+acceptance execute these checks and refuse on failure or checkout mutation.
+Never hand contradictory acceptance requirements to implementation; repairing
+records or saved baselines alone does not establish the pending plan's feasibility.
 Existing project checks in .makina/factory.toml remain supported: lightweight
 checks use scope = "task"; full suites use scope = "integration"; missing task
 proof routes refuse before workers start, and default true is not a project proof.

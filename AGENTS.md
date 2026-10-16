@@ -46,6 +46,23 @@ directory before assuming an exact match.
 
 ## Safety invariants
 
+### Planning and repair conduct
+
+- Do not publish an implementation contract with unresolved contradictory constraints,
+  assumed APIs, unavailable proof authority, or unexplained resource bounds; establish
+  feasibility against actual sources before approval, with explicit units/scopes and
+  executable baseline witnesses covering every runnable task.
+- Repair must repair the plan's ability to be implemented, not merely make its records
+  internally consistent: audit all pending tasks, including unstarted tasks, resolve
+  the actual failed acceptance condition, and independently rerun baseline witnesses;
+  no known implementation blocker may be deferred behind a successful repair report.
+- Correct an erroneous derived acceptance requirement only in a stopped-run repair
+  authorized by the user, preserving the objective and safety constraints and recording
+  the original contradiction, source-backed correction and executable evidence;
+  material scope or user-visible behavior changes still require explicit approval.
+- Readiness is an evidence-backed decision, never a claim that arbitrary future code
+  or environments are infallible; fail closed when required evidence is absent or red.
+
 These are implementation contracts to preserve, not substitutes for actual
 host permission enforcement:
 
@@ -63,9 +80,9 @@ host permission enforcement:
   reviewed commit and squash-merges into the configured base branch, retaining
   the planning branch and legacy external drafts; invalid input fails before
   repository mutation or model spend.
-- Approved plan requirements are immutable during execution; record repair must
-  preserve approved scope and verified progress without touching implementation
-  files or other plans.
+- Approved plan requirements are immutable during execution; authorized stopped-run
+  corrections follow the conduct rules above and preserve user intent and verified
+  progress without touching implementation files or other plans.
 - Reviews are fresh, independent, and read-only; acceptance requires a valid
   verdict with zero findings and actual host evidence, not a worker's `COMPLETE`.
 - Developer/reviewer factory roles request only configured lightweight task

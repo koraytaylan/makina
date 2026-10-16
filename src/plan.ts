@@ -59,6 +59,7 @@ interface PlanDocument {
   dependsOn: string[]
   issues: string[]
   checks?: Plan["checks"]
+  preflightChecks?: Plan["preflightChecks"]
 }
 
 /**
@@ -85,8 +86,10 @@ export async function parsePlanDocument(path: string): Promise<PlanDocument> {
   }
   const issues: string[] = []
   let checks: Plan["checks"]
+  let preflightChecks: Plan["preflightChecks"]
   try {
     checks = parsePlanChecks(meta.checks, "integration")
+    preflightChecks = parsePlanChecks(meta.preflight_checks, "integration")
   } catch (error) {
     issues.push(`PLAN.md: ${(error as Error).message}`)
   }
@@ -109,6 +112,7 @@ export async function parsePlanDocument(path: string): Promise<PlanDocument> {
     dependsOn: Array.isArray(dependsOn) ? (dependsOn as string[]) : [],
     issues,
     ...(checks ? { checks } : {}),
+    ...(preflightChecks ? { preflightChecks } : {}),
   }
 }
 
@@ -180,6 +184,7 @@ export async function validatePlan(planDir: string): Promise<PlanValidation> {
       architecture,
       tasks,
       ...(planDoc.checks ? { checks: planDoc.checks } : {}),
+      ...(planDoc.preflightChecks ? { preflightChecks: planDoc.preflightChecks } : {}),
     },
     issues: [],
   }

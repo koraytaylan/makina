@@ -5,9 +5,10 @@ import process from "node:process"
 import { existingPlans, nextPlanNumber } from "./author.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { repoKey } from "./drafts.ts"
+import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
 import { branchExists, currentBranch, git, gitOk, revParse, statusClean } from "./git.ts"
 import { planDirectoryPattern } from "./patterns.ts"
-import { validatePlan } from "./plan.ts"
+import { loadPlan, validatePlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import { readPlanStatusMarker } from "./status.ts"
@@ -239,7 +240,7 @@ export async function initialPlanningIssue(
   const missing = plan.tasks.find((task) => !(task.gated || task.checks?.length))
   if (missing)
     return `task '${missing.id}' must declare approved lightweight checks in frontmatter; shell access is unavailable to developers/reviewers`
-  return config ? verificationIssue(plan, config) : undefined
+  return feasibilityIssue(plan) ?? (config ? verificationIssue(plan, config) : undefined)
 }
 
 /** Squash a reviewed batch on the configured base, preserving its branch and all worker commits. */
@@ -276,6 +277,7 @@ export async function approvePlanningBranch(root: string, arg: string): Promise<
     if (new Set(numbers).size !== numbers.length)
       throw new Error("plan numbers collide with the base branch; renumber and re-review the batch")
     await gitOk(directory, ["commit", "-m", `docs(plans): approve ${record.branch}`])
+    await approvalPreflight(record, directory)
     const oid = await revParse(directory, "HEAD")
     if (
       (await currentBranch(root)) !== record.baseBranch ||
@@ -312,4 +314,12 @@ async function approvalCheckout(root: string, record: PlanningRecord): Promise<v
     throw new Error(
       `approval requires a clean checkout of configured base branch ${record.baseBranch}`,
     )
+}
+
+async function approvalPreflight(record: PlanningRecord, directory: string): Promise<void> {
+  await record.plans.reduce(async (previous, brief) => {
+    await previous
+    const plan = await loadPlan(join(directory, "docs/plans", brief.slug))
+    await runPlanPreflight(plan, directory, () => undefined)
+  }, Promise.resolve())
 }

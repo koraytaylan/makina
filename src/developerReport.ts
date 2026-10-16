@@ -1,7 +1,7 @@
 import { jsonSpans } from "./jsonSpans.ts"
 import { structuredReply } from "./structuredReply.ts"
 
-const REPORT_FIELD = /"(?:status|summary|attempted|reason|failed|verdict|findings)"\s*:/u
+const REPORT_FIELD = /"(?:status|summary|attempted|reason|failed|blocker|verdict|findings)"\s*:/u
 
 /** Ignore balanced diagnostic data, never competing reports or incomplete decision objects. */
 function reportReply(text: string): Record<string, unknown> | null {
@@ -26,6 +26,8 @@ export interface DeveloperReport {
   attempted: string[]
   reason: string
   failed: string[]
+  /** An acceptance contradiction requires plan repair, not another implementation attempt. */
+  blocker?: "plan"
 }
 
 function stringList(value: unknown): value is string[] {
@@ -46,6 +48,7 @@ export function parseDeveloperReport(text: string): DeveloperReport | null {
     !stringList(report.attempted) ||
     report.attempted.length === 0 ||
     typeof report.reason !== "string" ||
+    (report.blocker !== undefined && (report.blocker !== "plan" || report.status !== "FAILED")) ||
     !stringList(report.failed)
   )
     return null

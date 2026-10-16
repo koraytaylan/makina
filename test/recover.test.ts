@@ -6,7 +6,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { gitOk, revParse } from "../src/git.ts"
-import { loadPlan } from "../src/plan.ts"
+import { loadPlan, withFrontmatter } from "../src/plan.ts"
 import { setupMakina } from "../src/plugin.ts"
 import { recoverFactoryRun, verifyFactoryRunRecovery } from "../src/recover.ts"
 import { repairRunPlanRecord } from "../src/repair.ts"
@@ -301,6 +301,7 @@ test("continuation proof refuses unsafe targets, live locks and user edits witho
 
 test("repair drives a partial success back to an architect, fixes the run, and only then accepts fresh review", async () => {
   const h = await fixture()
+  await repairFeasibilityManifest(h.root)
   const sessions = repairSessionHarness(h.root)
   let passes = 0
   sessions.setWorker(async (role, text) => {
@@ -351,6 +352,30 @@ test("repair drives a partial success back to an architect, fixes the run, and o
     await driver.dispose()
   }
 })
+
+async function repairFeasibilityManifest(root: string): Promise<void> {
+  await writeFile(
+    join(root, REL, "PLAN.md"),
+    '---\nobjective: Restore exports\npreflight_checks: [{name: baseline, command: "git diff --check"}]\n---\n# Published execution manifest\n',
+  )
+  const path = join(root, REL, "ARCHITECTURE.md")
+  await writeFile(
+    path,
+    `${await readFile(path, "utf8")}\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| a | TypeScript named exports | Existing module syntax supports the export | baseline |\n| b | TypeScript named exports | Same independent export with no shared state | baseline |\n`,
+  )
+  await Promise.all(
+    ["a", "b"].map(async (id, index) => {
+      const file = join(root, REL, "tasks", `010${index + 1}-${id}.md`)
+      await writeFile(
+        file,
+        withFrontmatter(await readFile(file, "utf8"), {
+          checks: JSON.stringify([{ name: "exports", command: `test -f src/${id}.ts` }]),
+        }),
+      )
+    }),
+  )
+  await commit(root)
+}
 
 test.each(["base", "plan", "task", "conflict", "completion", "ownership", "active"])(
   "refuses unsafe %s recovery before changing any checkout or checkpoint",

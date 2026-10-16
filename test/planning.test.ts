@@ -204,7 +204,7 @@ class PlanningApi implements SessionApi {
     const path = join(session.directory, "docs", "plans", slug)
     await writeFile(
       join(path, "PLAN.md"),
-      `---\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\n${this.controls.has("missingGroupChecks") ? "" : 'checks: [{name: group, command: "git diff --check"}]\n'}---\n# Math\n\nImplement addition only.\n`,
+      `---\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\npreflight_checks: [{name: baseline, command: "${this.baselineCommand()}"}]\n${this.controls.has("missingGroupChecks") ? "" : 'checks: [{name: group, command: "git diff --check"}]\n'}---\n# Math\n\nImplement addition only.\n`,
     )
     await writeFile(join(path, "ARCHITECTURE.md"), architecture())
     await writeFile(
@@ -254,6 +254,9 @@ class PlanningApi implements SessionApi {
       await rm(join(path, "tasks", "0101-addition.md"))
     return "COMPLETE"
   }
+  private baselineCommand(): string {
+    return this.controls.has("failedPreflight") ? "test 24 -ge 31" : "git diff --check"
+  }
   private async review(session: FakeSession): Promise<string> {
     if (this.controls.has("mutateReview")) {
       await writeFile(
@@ -299,8 +302,26 @@ class PlanningApi implements SessionApi {
 }
 
 function architecture(): string {
-  return "# Architecture\n\n## Invariants\n\n| id | invariant | guards | enforced at |\n|---|---|---|---|\n| INV-1 | Addition is exact | `export function add(` | checks/math.ts |\n\n## State\n\nNone — pure functions.\n\n## Untrusted inputs\n\nNone — integer inputs only.\n"
+  return "# Architecture\n\n## Invariants\n\n| id | invariant | guards | enforced at |\n|---|---|---|---|\n| INV-1 | Addition is exact | `export function add(` | checks/math.ts |\n\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| addition | Integer addition with no shared state | Existing TypeScript arithmetic supports a plus b | baseline |\n\n## State\n\nNone — pure functions.\n\n## Untrusted inputs\n\nNone — integer inputs only.\n"
 }
+
+test(
+  "approval executes the feasibility witness against the merged baseline before publishing",
+  async () => {
+    const root = await fixture()
+    const before = await revParse(root, "HEAD")
+    const { planner, api } = plannerFor(root)
+    api.controls.add("failedPreflight")
+    const result = (await author(planner, [briefs[0]])) as { branch: string }
+    await expect(approvePlanningBranch(root, result.branch)).rejects.toThrow(
+      "Plan feasibility failed",
+    )
+    expect(await revParse(root, "HEAD")).toBe(before)
+    expect(await statusClean(root)).toBe(true)
+    expect((await listPlanningRecords(root))[0].approvedOid).toBeUndefined()
+  },
+  TEST_TIMEOUT_MS,
+)
 
 function taskPacket(): string {
   return "---\nid: addition\ntitle: Add integer addition\nworkstream: '0001'\nkind: task\ndepends_on: []\ngated: false\ntouches:\n  - src/math.ts\nstatus: todo\nmerged_as: ''\nchecks: [{name: addition, command: 'bun run checks/math.ts'}]\n---\n# Addition\n\n**Steps:**\n1. Create `src/math.ts` exporting `add(a, b)`.\n\n- **Done when:** `bun run checks/math.ts` exits 0 proving `add(2, 3) === 5`. [INV-1]\n"

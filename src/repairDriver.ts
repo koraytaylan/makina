@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { verifyRepairFeasibility } from "./feasibility.ts"
 import { gitOk } from "./git.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { verifyFactoryRunRecovery } from "./recover.ts"
@@ -125,11 +126,11 @@ export class RepairDriver implements TaskDriver {
       return this.fail(
         `Reviewer acceptance has no valid targeted-plan proof record: ${reviewProofIssue(review)}; no repair audit was restarted.\n${reply}`,
       )
-    await Promise.all(
-      (review.targets as string[]).map((target) =>
-        verifyFactoryRunRecovery(this.options.root, target),
-      ),
-    )
+    await (review.targets as string[]).reduce(async (previous, target) => {
+      await previous
+      await verifyFactoryRunRecovery(this.options.root, target)
+      await verifyRepairFeasibility(this.options.root, target, signal)
+    }, Promise.resolve())
     if ((await repairSnapshot(this.options.root)) !== this.revision)
       return this.reject(
         "Repository changed during the final continuation proof; obtain fresh review",
@@ -255,6 +256,7 @@ For intentional negative tests, declare expectedExitCode explicitly and explain 
 The expectedExitCode must be a JSON field on each negative check, NOT merely text in output: {"command":"git merge-base --is-ancestor <commit> HEAD","exitCode":1,"expectedExitCode":1,"output":"actual output (empty if silent)"} proves an intentionally absent ancestor; ordinary successful checks have exitCode:0 and expectedExitCode:0 (or omit expectedExitCode only when it is zero).
 The repair protocol above is your verification checklist, NOT permission to edit or invoke recovery; inspect the actual repository independently, rerun the targeted plans' relevant validation and original refusal checks without starting implementation, and verify landing evidence, completion/dependency consistency, preserved scope, and worker claims against real command exit codes and output.
 Reject incomplete repairs, fabricated completion, weakened requirements, or unexplained edits; a developer saying COMPLETE or passing syntax checks is not evidence the targeted plans are repaired; an unresolved implementation-resume failure cannot be excluded merely because a document change succeeded.
+Audit every pending packet's feasibility, including unstarted tasks: independently derive bounds and units from source, verify compatibility witnesses and baseline preflight_checks, and trace each original failure to its actual correction; lifecycle consistency alone cannot justify ACCEPT, and contradictory acceptance must be repaired within authorized intent or remain a blocker.
 Return only JSON: {"verdict":"ACCEPT"|"REJECT","findings":[{"title":"specific failure","file":"path","fix":"required correction","note":"observed command and output"}],"targets":["targeted plan slug"],"checks":[{"command":"independent proof command actually run","exitCode":0,"output":"actual output (empty if silent)"}]}; ACCEPT requires zero findings, nonempty targets and checks, and successful relevant proofs of the targeted repair and original refusal; never edit, commit, recover lifecycle state, or spawn agents.`
   return `# Architect repair worker
 Inspect all prior evidence, diagnose the root cause, and perform the repair yourself, not merely advise or return it to another developer.

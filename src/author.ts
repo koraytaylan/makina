@@ -1,6 +1,7 @@
 import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
 import { ensureDraftsDir, listDrafts, matchDraftName } from "./drafts.ts"
+import { runPlanPreflight } from "./feasibility.ts"
 import { gitOk, isGitRepo, revParse } from "./git.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { validatePlan } from "./plan.ts"
@@ -118,6 +119,7 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
     return `refused: draft ${name} does not satisfy the authoring contract — nothing was written to the repository:\n${issues.map((issue) => `- ${issue}`).join("\n")}`
   }
 
+  await runPlanPreflight(plan, root, log)
   const publishAs = await publicationName(root, name, log)
   const rel = join("docs", "plans", publishAs)
   const dest = join(root, rel)

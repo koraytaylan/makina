@@ -45,6 +45,14 @@ export function integrationChecks(plan: Plan, config: FactoryConfig): Gate[] {
   return mergeChecks(mergeChecks(config.gates, plan.checks ?? []), packetChecks)
 }
 
+/** Takeover architects retain the current packet's advertised names as well as broader proofs. */
+export function architectTaskChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
+  return mergeChecks(
+    mergeChecks(integrationChecks(plan, config), plan.preflightChecks ?? []),
+    taskChecks(task, config),
+  )
+}
+
 function mergeChecks(configured: Gate[], approved: Gate[]): Gate[] {
   const gates = new Map(configured.map((gate) => [gate.name, gate]))
   for (const gate of approved) {
@@ -66,6 +74,7 @@ export function verificationIssue(plan: Plan, config: FactoryConfig): string | u
       if (!taskChecks(task, config).some((gate) => !NO_OP_COMMAND.test(gate.command.trim()))) {
         return `task '${task.id}' has no approved lightweight proof; add checks to its packet or configure a task-scoped gate before implementation`
       }
+      architectTaskChecks(plan, task, config)
     }
     integrationChecks(plan, config)
   } catch (error) {

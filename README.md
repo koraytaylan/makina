@@ -42,6 +42,19 @@ it never requires a project-defined `orchestrator` agent.
 
 ### Planning ownership and review hierarchy
 
+Planning must settle implementability before publication, and repair must restore
+the plan's implementability rather than merely align its records: all runnable
+tasks need source-backed compatibility witnesses, explicit units and resource
+bounds, and executable baseline `preflight_checks` in `PLAN.md` frontmatter.
+`ARCHITECTURE.md` records them in `## Feasibility` with columns `task`,
+`constraints and sources`, `compatibility witness`, and `preflight check`.
+Independent review checks the substance against source; host approval executes
+the approved witnesses on the merged baseline before landing, implementation
+runs them before dispatch, and saved-run repair acceptance reruns them independently.
+These must run before future product code exists, not demand its implementation.
+A read-only baseline proof may create ignored build artifacts but may not alter
+tracked/untracked project files or HEAD; failure blocks approval/readiness.
+
 - The main chat owns preflight and user decisions; discovery owns the highest-level
   approach and decomposition, not task details.
 - Each plan architect owns its agreed scope, architecture and task breakdown;
@@ -167,6 +180,12 @@ The returned host stage determines the next role: a rejected repair stays in
 Repair aims to make implementation safe to continue, not merely fix a document:
 before accepting a targeted saved run, the host independently verifies its current
 baseline, owned clean checkouts, preserved accepted task work, and plan records.
+It also verifies every pending packet's feasibility, including unstarted tasks,
+and executes the plan's approved baseline witnesses; a consistent checkpoint or
+an ACCEPT with only lifecycle proofs cannot hide an impossible acceptance contract.
+Authorized stopped-run repair may correct a demonstrably erroneous derived bound
+while preserving user intent and documenting the contradiction, units and proof;
+material behavior/scope changes still require explicit user approval.
 An unresolved continuation failure returns to the repair architect rather than
 being hidden behind a successful partial edit; user feedback explains whether
 implementation can continue without asking the user to manage internal run state.

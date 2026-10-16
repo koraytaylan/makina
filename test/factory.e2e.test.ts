@@ -755,6 +755,53 @@ test("a missing task-proof route refuses before workers, branches, or checkpoint
   expect(await gitOk(h.root, ["branch", "--list", "plan/*", "task/*"])).toBe("")
 })
 
+test("an explicit plan-contract blocker stops after one worker rather than spending the retry budget", async () => {
+  const h = await harness("terminal-plan-blocker", "git diff --check", {
+    develop: () =>
+      JSON.stringify({
+        ...JSON.parse(
+          failedReport(
+            "A 24-column frame cannot contain a 28-column sidebar and visible detail",
+            ["Derived source dimensions"],
+            ["Available detail columns are zero"],
+          ),
+        ),
+        blocker: "plan",
+      }),
+  })
+  expect(await h.run()).toContain("Plan contract blocker")
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Developer:")),
+  ).toHaveLength(1)
+  expect(h.api.created.some((entry) => String(entry.title).startsWith("Architect:"))).toBe(false)
+  expect(
+    (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+      .developerFailures,
+  ).toHaveLength(1)
+})
+
+test("failed baseline feasibility refuses before dispatch or repository mutation", async () => {
+  const root = await approvedCheckFixture()
+  const plan = await loadPlan(join(root, PLAN_RECORD_PATH))
+  plan.relPath = PLAN_RECORD_PATH
+  plan.preflightChecks = [{ name: "budget", command: "test 24 -ge 31" }]
+  plan.architecture += `\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n${plan.tasks.map((task) => `| ${task.id} | Sidebar minimum from source | Compare outer frame to required columns | budget |`).join("\n")}\n`
+  const api = new FakeApi({})
+  const head = await gitOk(root, ["rev-parse", "HEAD"])
+  const result = await runFactory({
+    api,
+    root,
+    plan,
+    config: parseFactoryConfig('base_branch="main"'),
+    invokingSessionID: "fake-parent",
+    log: noop,
+  })
+  expect(result).toContain("refused: Plan feasibility failed")
+  expect(api.created).toEqual([])
+  expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
+  expect(await loadCheckpoint(root, plan.slug)).toBeUndefined()
+})
+
 test(
   "architect takeover reports with diagnostic catalogs reach host proofs and land without another retry",
   async () => {

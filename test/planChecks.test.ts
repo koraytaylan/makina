@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { parseFactoryConfig } from "../src/config.ts"
 import {
+  architectTaskChecks,
   integrationChecks,
   parsePlanChecks,
   taskChecks,
@@ -51,6 +52,18 @@ test("integration runs combined-tree task proofs as well as required group comma
     group,
     { ...focused, name: "proof/focused" },
   ])
+})
+
+test("architect takeover exposes the current packet check under its advertised local name", () => {
+  const owned = { ...task, checks: [focused] }
+  const gates = architectTaskChecks(
+    { ...plan, tasks: [owned], checks: [group] },
+    owned,
+    parseFactoryConfig(""),
+  )
+  expect(gates.find((gate) => gate.name === "focused")).toEqual(focused)
+  expect(gates.find((gate) => gate.name === "proof/focused")?.command).toBe(focused.command)
+  expect(gates.find((gate) => gate.name === "group")).toEqual(group)
 })
 
 test("malformed, no-op, duplicate and wrong-scope proof declarations fail closed", () => {

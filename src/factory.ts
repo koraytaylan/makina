@@ -12,6 +12,7 @@ import {
 } from "./checkpoint.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { runPlanPreflight } from "./feasibility.ts"
 import { type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {
   branchExists,
@@ -29,7 +30,12 @@ import {
 } from "./git.ts"
 import { noop } from "./noop.ts"
 import { loadPlan, withFrontmatter } from "./plan.ts"
-import { integrationChecks, taskChecks, verificationIssue } from "./planChecks.ts"
+import {
+  architectTaskChecks,
+  integrationChecks,
+  taskChecks,
+  verificationIssue,
+} from "./planChecks.ts"
 import { planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
 import {
   architectTakeoverPacket,
@@ -355,6 +361,11 @@ async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> 
   }
   const checkIssue = verificationIssue(plan, config)
   if (checkIssue) return `refused: ${checkIssue}`
+  try {
+    await runPlanPreflight(plan, root, log, deps.signal)
+  } catch (error) {
+    return `refused: ${errorMessage(error)}`
+  }
   return undefined
 }
 
@@ -770,7 +781,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     brief: `Approved plan: ${join(worktree, deps.plan.relPath, "PLAN.md")}\nArchitecture: ${join(worktree, deps.plan.relPath, "ARCHITECTURE.md")}\nTask worktree: ${worktree}\n${instructionBlock(context.instructions, worktree)}\n\n# Task ${task.file} — ${task.title}\n\n${task.body.trim()}`,
     spawn,
     architectModel: deps.config.models.architect ?? "",
-    architectGates: integrationChecks(deps.plan, deps.config),
+    architectGates: architectTaskChecks(deps.plan, task, deps.config),
     turns: {
       retries: deps.config.agentRetries,
       backoffMs: deps.config.agentRetryBackoffMs,
@@ -927,7 +938,7 @@ async function developTask(
       agent: "build",
       permissions: role === "architect" ? architectVerificationRules() : developerRules(plan),
       verification:
-        role === "architect" ? integrationChecks(plan, config) : taskChecks(task, config),
+        role === "architect" ? architectTaskChecks(plan, task, config) : taskChecks(task, config),
       unrestrictedVerification: role === "architect",
       model,
     })
@@ -1098,6 +1109,17 @@ async function advanceTaskImplementation(
     )
   }
   const report = parseDeveloperReport(reply)
+  if (report?.blocker === "plan") {
+    const failures = context.tstate.developerFailures ?? []
+    failures.push({ stage: "develop", instructions, report: reply, evidence: report.reason })
+    context.tstate.developerFailures = failures
+    return terminalTaskProgress(
+      await failTask(
+        context,
+        `Plan contract blocker: ${report.reason}\n${report.failed.join("\n")}`,
+      ),
+    )
+  }
   if (!report || report.status === "FAILED") {
     return retryTaskImplementation(
       state,

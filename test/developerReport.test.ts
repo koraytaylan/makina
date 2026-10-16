@@ -66,6 +66,26 @@ test("diagnostic context cannot hide competing or incomplete decisions", () => {
   expect(parseDeveloperReport(`${report}\n{"name":"unfinished"`)).toBeNull()
 })
 
+test("explicit plan blockers remain failures and cannot accompany a completion claim", () => {
+  const report = {
+    ...JSON.parse(
+      failedReport(
+        "Incompatible width constraints",
+        ["Derived available viewport"],
+        ["24 < 28 + 3"],
+      ),
+    ),
+    blocker: "plan",
+  }
+  expect(parseDeveloperReport(JSON.stringify(report))?.blocker).toBe("plan")
+  expect(parseDeveloperReport(JSON.stringify({ ...report, blocker: "other" }))).toBeNull()
+  expect(
+    parseDeveloperReport(
+      JSON.stringify({ ...JSON.parse(completeReport("Done")), blocker: "plan" }),
+    ),
+  ).toBeNull()
+})
+
 test.each([
   (report: string) => `All proofs are re-run. Emitting one parseable JSON object: ${report}`,
   (report: string) => `Report follows.\n${report}\nAll evidence is recorded above.`,

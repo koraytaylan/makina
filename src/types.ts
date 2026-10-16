@@ -54,6 +54,8 @@ export interface Plan {
   tasks: Task[]
   /** Full/group checks approved with PLAN.md, deferred to integration. */
   checks?: Gate[]
+  /** Baseline-only feasibility proofs, executable before product implementation exists. */
+  preflightChecks?: Gate[]
 }
 
 /** Named shell proof run in the task or integration worktree; zero exit means success. */
