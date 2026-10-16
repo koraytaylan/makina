@@ -49,7 +49,7 @@ depends_on: []
 status: todo
 ---
 
-# Plan 0005 — Dashboard wave chart
+# Plan 0001 — Dashboard wave chart
 
 ## Scope
 

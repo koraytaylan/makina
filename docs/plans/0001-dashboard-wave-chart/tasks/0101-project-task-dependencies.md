@@ -22,8 +22,8 @@ task consumes this projection. Execution concurrency is not a task-count cap.
 
 **Steps:**
 
-1. Read `CONTRIBUTING.md`, `docs/plans/0005-dashboard-wave-chart/PLAN.md`,
-   `docs/plans/0005-dashboard-wave-chart/ARCHITECTURE.md`, `src/dashboard.ts`
+1. Read `CONTRIBUTING.md`, `docs/plans/0001-dashboard-wave-chart/PLAN.md`,
+   `docs/plans/0001-dashboard-wave-chart/ARCHITECTURE.md`, `src/dashboard.ts`
    (`DashboardTask`, `readTask`, `stageStatus`, `readPlanTasks`), `src/types.ts`
    (`TaskStatus`), `src/plan.ts` (`normalizeTaskStatus`), `src/patterns.ts`, and
    all existing fixtures and exact assertions in `test/dashboard.test.ts`.
