@@ -8,6 +8,7 @@ import { RGBA } from "@opentui/core"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
+import { truncateLabel } from "../src/dashboardWaves.ts"
 import { noop } from "../src/noop.ts"
 import { MakinaDashboard } from "../src/tuiDashboard.tsx"
 import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"
@@ -21,9 +22,46 @@ const COMPACT_WIDTH = 55
 const SMALLEST_WIDTH = 24
 const SLUG = "0001-widget"
 const ACCENT_HUE_STEP = 400
-const SUBTITLE = "Dependency waves — logical order, not elapsed time"
+const SUBTITLE = "Timeline — logical order, not elapsed time"
 const FOOTER =
-  "↑↓ navigate · →/enter expand · ← collapse/close · tab details · i run/resume · s stop · r refresh · esc/q close"
+  "↑↓ navigate · →/enter expand/toggle · ← collapse/close · tab details · i run/resume · s stop · r refresh · esc/q close"
+const MIN_SIDEBAR_WIDTH = 28
+const SIDEBAR_LABEL_PADDING = 5
+const SIDEBAR_LABEL_MIN_WIDTH = 12
+const MIN_SIDEBAR_LABEL_LIMIT = Math.max(
+  SIDEBAR_LABEL_MIN_WIDTH,
+  MIN_SIDEBAR_WIDTH - SIDEBAR_LABEL_PADDING,
+)
+const WORKSTREAM_ROW_INDENT = "    "
+const GROUP_LABEL_LIMIT = 26
+const LONG_WORKSTREAM_LENGTH = GROUP_LABEL_LIMIT + WORKSTREAM_ROW_INDENT.length
+const LONG_WORKSTREAMS = ["A".repeat(LONG_WORKSTREAM_LENGTH), "B".repeat(LONG_WORKSTREAM_LENGTH)]
+const TOGGLE_WORKSTREAM_COUNT = 2
+const GROUPED_UNRESOLVED_COUNT = 3
+const FLAT_TIMELINE_OCCURRENCES = 3
+/** Exact grouped-fixture Timeline page order: subtitle, wave header, groups, rows, and markers. */
+const GROUPED_TIMELINE_ORDER = [
+  SUBTITLE,
+  "W1",
+  "W2",
+  "W3",
+  "▾ B · 3 tasks",
+  "b: Base",
+  "Unresolved",
+  "! duplicate-id · d: First",
+  "! unknown-dependency · u: Missing",
+  "▾ a · 4 tasks",
+  "z: Later",
+  "Unresolved",
+  "! duplicate-id · d: Second",
+  "! cycle, upstream-unresolved · c: Loop",
+  "! ambiguous-dependency · a: Ambiguous",
+  "▾ No workstream · 2 tasks",
+  "f: Fallback",
+  "Unresolved",
+  "! upstream-unresolved · t: Blocked",
+]
+const TREE_COMMANDS = ["tree.expand.right", "tree.expand.enter", "tree.collapse"]
 let root = ""
 let setup: TestRendererSetup | undefined
 
@@ -56,7 +94,7 @@ async function waitFrame(
   await setup.renderOnce()
   const frame = setup.captureCharFrame()
   if (needles.every((value) => frame.includes(value)) && !(absent && frame.includes(absent))) {
-    return frame
+    return visibleFrame(frame)
   }
   if (attempt >= MAX_FRAMES) {
     throw new Error(`Dashboard ${diagnostic} did not show ${needle}: ${visibleFrame(frame)}`)
@@ -99,9 +137,9 @@ function dashboardTokens() {
   return { text, background, markdown, syntax, hue }
 }
 
-function dashboardHarness() {
+function dashboardHarness(running = false) {
   let tick = noop
-  const commands = new Map<string, () => unknown>()
+  const commands = new Map<string, { run: () => unknown; enabled?: boolean | (() => boolean) }>()
   const originalSetInterval = globalThis.setInterval
   spyOn(globalThis, "setInterval").mockImplementation(
     new Proxy(originalSetInterval, {
@@ -118,7 +156,9 @@ function dashboardHarness() {
   const layer: TuiContext["keymap"]["layer"] = (factory) => {
     for (const command of factory().commands ?? []) {
       // Inline commands without ids cannot be captured or run by id.
-      if (command.id && command.run) commands.set(command.id, command.run)
+      if (command.id && command.run) {
+        commands.set(command.id, { run: command.run, enabled: command.enabled })
+      }
     }
     return noop
   }
@@ -126,7 +166,11 @@ function dashboardHarness() {
   const context = {
     theme: dashboardTokens(),
     keymap: { layer },
-    data: { session: { status: () => "idle" } },
+    data: {
+      session: {
+        status: (id: string) => (running && id === "running-session" ? "running" : "idle"),
+      },
+    },
     ui: { format: { path: (path: string) => path } },
   } as unknown as TuiContext
   return {
@@ -135,7 +179,13 @@ function dashboardHarness() {
     run(id: string) {
       const command = commands.get(`makina.dashboard.${id}`)
       if (!command) throw new Error(`Missing command ${id}`)
-      command()
+      command.run()
+    },
+    enabled(id: string) {
+      const command = commands.get(`makina.dashboard.${id}`)
+      if (!command) throw new Error(`Missing command ${id}`)
+      if (typeof command.enabled !== "function") throw new Error(`Missing enabled closure ${id}`)
+      return command.enabled()
     },
   }
 }
@@ -144,7 +194,11 @@ async function fixture(packets: string[] = []) {
   const cache = process.env.TMPDIR ?? join(homedir(), ".cache")
   await mkdir(cache, { recursive: true })
   root = await mkdtemp(join(cache, "makina-dashboard-render-"))
-  const plan = join(root, "docs/plans", SLUG)
+  return addPlan(packets)
+}
+
+async function addPlan(packets: string[], slug = SLUG) {
+  const plan = join(root, "docs/plans", slug)
   await mkdir(join(plan, "tasks"), { recursive: true })
   await writeFile(join(plan, "PLAN.md"), "Build the widget.\n")
   await writeFile(
@@ -157,12 +211,20 @@ async function fixture(packets: string[] = []) {
   return plan
 }
 
-function packet(id: string, title: string, status = "todo", dependencies: string[] = []) {
-  return `---\nid: ${id}\ntitle: ${title}\nstatus: ${status}\ndepends_on: ${JSON.stringify(dependencies)}\n---\nPacket body ${title}.\n`
+/** Task packet frontmatter and body with optional dependencies and workstream grouping. */
+function packet(
+  id: string,
+  title: string,
+  status = "todo",
+  options: { dependencies?: string[]; workstream?: string } = {},
+) {
+  const group =
+    options.workstream === undefined ? "" : `workstream: ${JSON.stringify(options.workstream)}\n`
+  return `---\nid: ${id}\ntitle: ${title}\nstatus: ${status}\ndepends_on: ${JSON.stringify(options.dependencies ?? [])}\n${group}---\nPacket body ${title}.\n`
 }
 
-async function renderDashboard(width = WIDE_WIDTH, panelWidth = () => width) {
-  const harness = dashboardHarness()
+async function renderDashboard(width = WIDE_WIDTH, panelWidth = () => width, running = false) {
+  const harness = dashboardHarness(running)
   setup = await testRender(
     () => (
       <MakinaDashboard
@@ -179,36 +241,127 @@ async function renderDashboard(width = WIDE_WIDTH, panelWidth = () => width) {
   return harness
 }
 
+function selectTimeline(harness: ReturnType<typeof dashboardHarness>) {
+  harness.run("tree.expand.right")
+  harness.run("plan.next")
+}
+
+function checkpointTask(stage: TaskCheckpoint["stage"], id: string): TaskCheckpoint {
+  return {
+    stage,
+    transientRetries: 0,
+    gateAttempts: 0,
+    reviewAttempts: 0,
+    mergeAttempts: 0,
+    worktree: root,
+    branch: `task/${id}`,
+  }
+}
+
 /** Exact substring occurrences; an empty needle would match everywhere and hide regressions. */
 function occurrences(frame: string, substring: string): number {
   if (substring.length === 0) throw new Error("Assertion substring must be non-empty")
   return frame.split(substring).length - 1
 }
 
+/** Run a contiguous sequence of captured dashboard commands in order. */
+function runCommands(harness: ReturnType<typeof dashboardHarness>, ids: string[]): void {
+  for (const id of ids) {
+    harness.run(id)
+  }
+}
+
+/** The frame's global wave header columns and the W1 start offset they sit at. */
+function waveHeaderGeometry(frame: string): { columns: string; w1Start: number } {
+  const headerLine = frame.split("\n").find((line) => line.includes("W1") && line.includes("W2"))!
+  const w1Start = headerLine.indexOf("W1")
+  return { columns: headerLine.slice(w1Start), w1Start }
+}
+
+/** Start offset of W1 on the frame line that carries the given wave columns. */
+function waveHeaderStart(frame: string, columns: string): number {
+  return frame
+    .split("\n")
+    .find((line) => line.includes(columns))!
+    .indexOf("W1")
+}
+
+/** Tree command availability across one details-pane focus round trip. */
+function paneEnabledStates(harness: ReturnType<typeof dashboardHarness>): boolean[] {
+  harness.run("pane")
+  const disabled = TREE_COMMANDS.map((id) => harness.enabled(id))
+  harness.run("pane")
+  const enabled = TREE_COMMANDS.map((id) => harness.enabled(id))
+  return [...disabled, ...enabled]
+}
+
+/** Task packets whose cross-group dependencies exercise independent workstream toggles. */
+function togglePackets(): string[] {
+  return [
+    packet("b", "Base", "todo", { workstream: "B" }),
+    packet("a", "After", "done", { dependencies: ["b"], workstream: "a" }),
+    packet("u", "Missing", "todo", { dependencies: ["absent"], workstream: "B" }),
+  ]
+}
+
 test("dashboard markdown renders using the active OpenTUI runtime", async () => {
-  await fixture()
-  await renderDashboard()
+  const plan = await fixture()
+  const harness = await renderDashboard()
   const frame = await waitFrame("Build the widget")
   expect(frame).toContain("Widget")
   expect(frame).toContain(SLUG)
-  expect(frame).toContain("No task packets found.")
+  for (const absent of ["Tasks", SUBTITLE, "W1", "No task packets found."]) {
+    expect(frame).not.toContain(absent)
+  }
+  for (const value of [
+    "Plan:",
+    "Status:",
+    "Planned",
+    "Execution:",
+    "Progress:",
+    "Ready",
+    "Outcome:",
+    "Visible",
+    "Scope",
+  ]) {
+    expect(frame).toContain(value)
+  }
   expect(frame).toContain(FOOTER)
+  await writeFile(join(plan, "PLAN.md"), " \n")
+  await writeFile(join(plan, "STATUS.md"), "")
+  harness.tick()
+  const fallback = await waitFrame(
+    ["No PLAN.md available.", "Status: —", "Progress: —"],
+    "Outcome:",
+  )
+  expect(fallback).toContain("Execution: not started")
+  expect(fallback).not.toContain("Widget")
+  selectTimeline(harness)
+  harness.run("plan.next")
+  harness.run("plan.next")
+  const emptyFile = await waitFrame("This file is empty.", "Scope")
+  expect(emptyFile).not.toContain(SUBTITLE)
+  expect(emptyFile).not.toContain("Execution:")
 })
 
-test("dependency chain renders six glyphs and waves between metadata and Scope", async () => {
+test("Timeline first child renders six glyphs and waves without overview content", async () => {
   await fixture([
     packet("a", "Alpha", "todo"),
-    packet("b", "Beta", "in_progress", ["a"]),
-    packet("c", "Gamma", "in_review", ["b"]),
-    packet("d", "Delta", "done", ["c"]),
-    packet("e", "Epsilon", "failed", ["d"]),
-    packet("f", "Zeta", "invalid", ["e"]),
+    packet("b", "Beta", "in_progress", { dependencies: ["a"] }),
+    packet("c", "Gamma", "in_review", { dependencies: ["b"] }),
+    packet("d", "Delta", "done", { dependencies: ["c"] }),
+    packet("e", "Epsilon", "failed", { dependencies: ["d"] }),
+    packet("f", "Zeta", "invalid", { dependencies: ["e"] }),
   ])
-  await renderDashboard()
-  const frame = await waitFrame("Build the widget")
+  const harness = await renderDashboard()
+  const overview = await waitFrame("Build the widget")
+  for (const absent of ["Tasks", SUBTITLE, "W1", "No task packets found."]) {
+    expect(overview).not.toContain(absent)
+  }
+  selectTimeline(harness)
+  const frame = await waitFrame([SUBTITLE, "f: Zeta"], "Outcome:")
   const ordered = [
-    "Outcome:",
-    "Tasks",
+    "Timeline",
     SUBTITLE,
     "W1",
     "W2",
@@ -222,8 +375,6 @@ test("dependency chain renders six glyphs and waves between metadata and Scope",
     "d: Delta",
     "e: Epsilon",
     "f: Zeta",
-    "Scope",
-    "Build the widget",
   ]
   let previous = -1
   for (const value of ordered) {
@@ -231,6 +382,12 @@ test("dependency chain renders six glyphs and waves between metadata and Scope",
     expect(position).toBeGreaterThan(previous)
     previous = position
   }
+  for (const absent of ["Scope", "Build the widget", "Outcome:", "Execution:", "Progress:"]) {
+    expect(frame).not.toContain(absent)
+  }
+  expect(frame.indexOf("Timeline")).toBeLessThan(frame.indexOf("PLAN.md"))
+  expect(frame).toContain("6 tasks")
+  expect(occurrences(frame, "Timeline")).toBe(FLAT_TIMELINE_OCCURRENCES)
   for (const glyph of ["░", "▓", "▒", "█", "×", "?"]) expect(frame).toContain(glyph)
   for (const label of ["a: Alpha", "b: Beta", "c: Gamma", "d: Delta", "e: Epsilon", "f: Zeta"]) {
     expect(occurrences(frame, label)).toBe(1)
@@ -238,18 +395,20 @@ test("dependency chain renders six glyphs and waves between metadata and Scope",
 })
 
 test("panel width reactively changes chart to compact without new state", async () => {
-  await fixture([packet("a", "Ash"), packet("b", "Bee", "done", ["a"])])
+  await fixture([packet("a", "Ash"), packet("b", "Bee", "done", { dependencies: ["a"] })])
   const [width, setWidth] = createSignal(WIDE_WIDTH)
-  await renderDashboard(WIDE_WIDTH, width)
+  const harness = await renderDashboard(WIDE_WIDTH, width)
+  selectTimeline(harness)
   expect(await waitFrame(SUBTITLE)).toContain("W1")
   setWidth(NARROW_WIDTH)
   const frame = await waitFrame("W2 · b: Bee [done]")
   expect(occurrences(frame, "W1 · a: Ash [todo]")).toBe(1)
-  expect(frame).not.toContain(SUBTITLE)
+  expect(occurrences(frame, "W2 · b: Bee [done]")).toBe(1)
+  expect(frame).toContain(SUBTITLE)
 })
 
 test("captured dashboard poll updates a rewritten checkpoint stage", async () => {
-  await fixture([packet("a", "Ash")])
+  await fixture([packet("a", "Ash"), packet("d", "Done", "done")])
   const directory = join(root, ".makina/factory", SLUG)
   await mkdir(directory, { recursive: true })
   const checkpoint = (stage: TaskCheckpoint["stage"]) =>
@@ -264,39 +423,37 @@ test("captured dashboard poll updates a rewritten checkpoint stage", async () =>
       startedAt: 0,
       updatedAt: 0,
       tasks: {
-        a: {
-          stage,
-          transientRetries: 0,
-          gateAttempts: 0,
-          reviewAttempts: 0,
-          mergeAttempts: 0,
-          worktree: root,
-          branch: "task/a",
-        },
+        a: checkpointTask(stage, "a"),
+        d: checkpointTask(stage, "d"),
       },
     } satisfies Checkpoint)
   await writeFile(join(directory, "state.json"), checkpoint("develop"))
   const harness = await renderDashboard()
+  selectTimeline(harness)
   expect(await waitFrame("a: Ash (develop)")).toContain("▓")
   await writeFile(join(directory, "state.json"), checkpoint("review"))
   harness.tick()
-  const frame = await waitFrame("a: Ash (review)")
+  const frame = await waitFrame(["a: Ash (review)", "d: Done (review)"])
   expect(occurrences(frame, "a: Ash (review)")).toBe(1)
   expect(frame).toContain("▒")
   expect(frame).not.toContain("a: Ash (develop)")
+  // A published done status remains authoritative even while the checkpoint says review.
+  expect(frame).toContain("█")
+  expect(occurrences(frame, "d: Done (review)")).toBe(1)
 })
 
 test("all unresolved occurrences retain distinct labels and exact reason markers", async () => {
   await fixture([
     packet("d", "First"),
     packet("d", "Second"),
-    packet("u", "Missing", "todo", ["absent"]),
-    packet("c", "Loop", "todo", ["c"]),
-    packet("a", "Ambiguous", "todo", ["d"]),
-    packet("t", "Blocked", "todo", ["u"]),
+    packet("u", "Missing", "todo", { dependencies: ["absent"] }),
+    packet("c", "Loop", "todo", { dependencies: ["c"] }),
+    packet("a", "Ambiguous", "todo", { dependencies: ["d"] }),
+    packet("t", "Blocked", "todo", { dependencies: ["u"] }),
   ])
-  await renderDashboard()
-  const frame = await waitFrame("Build the widget")
+  const harness = await renderDashboard()
+  selectTimeline(harness)
+  const frame = await waitFrame("! upstream-unresolved · t: Blocked [todo]")
   expect(occurrences(frame, "Unresolved")).toBe(1)
   for (const line of [
     "! duplicate-id · d: First [todo]",
@@ -312,8 +469,9 @@ test("all unresolved occurrences retain distinct labels and exact reason markers
 
 test("broken YAML retains filename-stem id and filename title", async () => {
   await fixture(["---\nid: [broken\n---\nBroken packet.\n"])
-  await renderDashboard()
-  const frame = await waitFrame("Build the widget")
+  const harness = await renderDashboard()
+  selectTimeline(harness)
+  const frame = await waitFrame("0-packet: 0-packet.md")
   expect(occurrences(frame, "0-packet: 0-packet.md")).toBe(1)
   expect(frame).toContain("?")
 })
@@ -321,24 +479,29 @@ test("broken YAML retains filename-stem id and filename title", async () => {
 test("expanded plan document and packet remain file-only Markdown", async () => {
   await fixture([packet("a", "Ash")])
   const harness = await renderDashboard()
+  selectTimeline(harness)
   await waitFrame(SUBTITLE)
-  harness.run("tree.expand.right")
   harness.run("plan.next")
   let frame = await waitFrame("Build the widget", "Outcome:")
   expect(frame).toContain("Build the widget")
   expect(frame).not.toContain(SUBTITLE)
   expect(frame).not.toContain("W1")
+  expect(frame).not.toContain("Scope")
+  expect(frame).not.toContain("Execution:")
   harness.run("plan.next")
   harness.run("plan.next")
   frame = await waitFrame("Packet body Ash.")
   expect(frame).toContain("tasks/0-packet.md")
   expect(frame).not.toContain(SUBTITLE)
   expect(frame).not.toContain("W1")
+  expect(frame).not.toContain("Scope")
+  expect(frame).not.toContain("Execution:")
 })
 
 test("compact panel at width 40 retains each wrapped row segment once", async () => {
-  await fixture([packet("a", "Ash"), packet("b", "Bee", "done", ["a"])])
-  await renderDashboard(NARROW_WIDTH)
+  await fixture([packet("a", "Ash"), packet("b", "Bee", "done", { dependencies: ["a"] })])
+  const harness = await renderDashboard(NARROW_WIDTH)
+  selectTimeline(harness)
   // The preserved sidebar and padding leave nine detail columns.
   const segments = ["W1 · a:", "Ash", "todo]", "W2 · b:", "Bee", "done]"]
   const frame = await waitFrame(segments)
@@ -351,11 +514,12 @@ test("compact panel at width 40 retains each wrapped row segment once", async ()
 test("compact panel at width 55 retains all four dependency rows once", async () => {
   await fixture([
     packet("a", "Ash"),
-    packet("b", "Bee", "done", ["a"]),
-    packet("c", "Cat", "failed", ["b"]),
-    packet("d", "Dew", "todo", ["c"]),
+    packet("b", "Bee", "done", { dependencies: ["a"] }),
+    packet("c", "Cat", "failed", { dependencies: ["b"] }),
+    packet("d", "Dew", "todo", { dependencies: ["c"] }),
   ])
-  await renderDashboard(COMPACT_WIDTH)
+  const harness = await renderDashboard(COMPACT_WIDTH)
+  selectTimeline(harness)
   // Four waves require 25 chart columns; the real detail viewport has only 24.
   const rows = [
     "W1 · a: Ash [todo]",
@@ -371,12 +535,222 @@ test("compact panel at width 55 retains all four dependency rows once", async ()
 })
 
 test("terminal width 24 preserves sidebar clipping without a detail viewport or crash", async () => {
-  await fixture([packet("a", "Ash"), packet("b", "Bee", "done", ["a"])])
-  await renderDashboard(SMALLEST_WIDTH)
+  await fixture([packet("a", "Ash"), packet("b", "Bee", "done", { dependencies: ["a"] })])
+  const harness = await renderDashboard(SMALLEST_WIDTH)
+  selectTimeline(harness)
   const frame = await waitFrame([SLUG, "Planned", "↑↓ navigate"])
   expect(occurrences(frame, SLUG)).toBe(1)
   // The preserved 28-column sidebar exceeds the terminal; no detail content can fit.
   for (const detail of ["Outcome:", "Tasks", SUBTITLE, "W1", "W2", "Ash", "Bee", "Scope"]) {
     expect(frame).not.toContain(detail)
   }
+})
+
+test("grouped Timeline preserves deterministic headers and unresolved occurrences", async () => {
+  await fixture([
+    packet("z", "Later", "done", { dependencies: ["b"], workstream: "a" }),
+    packet("b", "Base", "todo", { workstream: "B" }),
+    packet("d", "First", "todo", { workstream: "B" }),
+    packet("d", "Second", "todo", { workstream: "a" }),
+    packet("u", "Missing", "todo", { dependencies: ["absent"], workstream: "B" }),
+    packet("c", "Loop", "todo", { dependencies: ["c"], workstream: "a" }),
+    packet("a", "Ambiguous", "todo", { dependencies: ["d"], workstream: "a" }),
+    packet("t", "Blocked", "todo", { dependencies: ["u"] }),
+    packet("f", "Fallback", "todo", { dependencies: ["z"] }),
+  ])
+  const harness = await renderDashboard()
+  selectTimeline(harness)
+  const frame = await waitFrame("f: Fallback")
+  let previous = -1
+  for (const value of GROUPED_TIMELINE_ORDER) {
+    const index = frame.indexOf(value, previous + 1)
+    expect(index).toBeGreaterThan(previous)
+    previous = index
+  }
+  expect(occurrences(frame, "Unresolved")).toBe(GROUPED_UNRESOLVED_COUNT)
+  for (const label of [
+    "b: Base",
+    "z: Later",
+    "d: First",
+    "d: Second",
+    "u: Missing",
+    "c: Loop",
+    "a: Ambiguous",
+    "f: Fallback",
+    "t: Blocked",
+  ]) {
+    expect(occurrences(frame, label)).toBe(1)
+  }
+})
+
+test("workstream toggles conserve rows independently of Timeline sidebar expansion", async () => {
+  await fixture(togglePackets())
+  const harness = await renderDashboard()
+  selectTimeline(harness)
+  let frame = await waitFrame(["b: Base", "a: After", "! unknown-dependency · u: Missing"])
+  const { columns: waveColumns, w1Start } = waveHeaderGeometry(frame)
+  // Expand-only: neither key closes the Timeline node.
+  runCommands(harness, ["tree.expand.right", "tree.expand.enter"])
+  runCommands(harness, ["plan.next", "tree.expand.right"])
+  frame = await waitFrame("▸ B · 2 tasks", "b: Base")
+  expect(frame).not.toContain("u: Missing")
+  expect(occurrences(frame, "a: After")).toBe(1)
+  expect(occurrences(frame, "Workstream")).toBe(TOGGLE_WORKSTREAM_COUNT)
+  expect(frame).toContain(waveColumns)
+  expect(waveHeaderStart(frame, waveColumns)).toBe(w1Start)
+  harness.run("tree.expand.enter")
+  frame = await waitFrame(["▾ B · 2 tasks", "b: Base", "! unknown-dependency · u: Missing"])
+  expect(occurrences(frame, "b: Base")).toBe(1)
+  expect(occurrences(frame, "u: Missing")).toBe(1)
+  runCommands(harness, ["plan.next", "tree.expand.enter"])
+  frame = await waitFrame("▸ a · 1 task", "a: After")
+  expect(frame).toContain("b: Base")
+  harness.run("tree.collapse") // Workstream left selects Timeline without toggling.
+  expect(paneEnabledStates(harness)).toEqual([false, false, false, true, true, true])
+  harness.run("tree.collapse")
+  frame = await waitFrame("▸ Timeline", "Workstream")
+  expect(frame).toContain("▸ a · 1 task")
+  expect(frame).not.toContain("a: After")
+  harness.run("tree.expand.enter")
+  await waitFrame("Workstream")
+  runCommands(harness, ["tree.collapse", "tree.collapse"])
+  await waitFrame("Build the widget", SUBTITLE)
+  // Plan right never collapses an expanded plan.
+  runCommands(harness, ["tree.expand.right", "plan.next", "tree.expand.right"])
+  runCommands(harness, ["plan.next", "plan.next", "tree.expand.right"])
+  frame = await waitFrame("a: After")
+  for (const label of ["b: Base", "a: After", "u: Missing"])
+    expect(occurrences(frame, label)).toBe(1)
+  expect(frame).toContain(waveColumns)
+  expect(waveHeaderStart(frame, waveColumns)).toBe(w1Start)
+  // File rows cannot expand; left retains the original parent-plan collapse.
+  harness.run("plan.next")
+  await waitFrame("Build the widget", "Scope")
+  expect(harness.enabled("tree.expand.right")).toBe(false)
+  expect(harness.enabled("tree.expand.enter")).toBe(false)
+  harness.run("tree.collapse")
+  await waitFrame("Scope", "PLAN.md")
+  harness.run("plan.previous")
+  expect(await waitFrame("Scope")).toContain("Build the widget")
+})
+
+test("same-named workstreams stay isolated across plans and refresh", async () => {
+  const secondSlug = "0000-other"
+  await fixture([packet("a", "Original", "todo", { workstream: "Shared" })])
+  const other = await addPlan([packet("b", "Other", "todo", { workstream: "Shared" })], secondSlug)
+  const harness = await renderDashboard()
+  selectTimeline(harness)
+  harness.run("tree.expand.right")
+  harness.run("plan.next")
+  harness.run("tree.expand.right")
+  await waitFrame("▸ Shared · 1 task", "a: Original")
+  harness.run("tree.collapse")
+  harness.run("tree.collapse")
+  harness.run("tree.collapse")
+  harness.run("tree.collapse") // Collapse original plan.
+  harness.run("plan.next")
+  selectTimeline(harness)
+  let frame = await waitFrame(["▾ Shared · 1 task", "b: Other"])
+  expect(occurrences(frame, "b: Other")).toBe(1)
+  await writeFile(join(other, "STATUS.md"), "# Plan 0000 — Widget\n- **Status:** Refreshed.\n")
+  harness.tick()
+  frame = await waitFrame(["Refreshed", "b: Other"])
+  expect(frame).toContain("▾ Shared · 1 task")
+  harness.run("tree.collapse")
+  harness.run("tree.collapse")
+  harness.run("plan.previous")
+  selectTimeline(harness)
+  frame = await waitFrame("▸ Shared · 1 task", "a: Original")
+  harness.run("tree.expand.right")
+  harness.run("plan.next")
+  harness.run("tree.expand.enter")
+  frame = await waitFrame("a: Original")
+  expect(occurrences(frame, "a: Original")).toBe(1)
+})
+
+test("long workstream sidebar names truncate exactly once at the minimum label budget", async () => {
+  await fixture([
+    packet("x", "One", "todo", { workstream: LONG_WORKSTREAMS[0] }),
+    packet("y", "Two", "todo", { workstream: LONG_WORKSTREAMS[1] }),
+  ])
+  const harness = await renderDashboard(NARROW_WIDTH)
+  selectTimeline(harness)
+  harness.run("tree.expand.right")
+  const fullNames = LONG_WORKSTREAMS.map(
+    (raw) => WORKSTREAM_ROW_INDENT + truncateLabel(raw, GROUP_LABEL_LIMIT),
+  )
+  const expectedNames = fullNames.map((name) => truncateLabel(name, MIN_SIDEBAR_LABEL_LIMIT))
+  expect(new Set(expectedNames).size).toBe(LONG_WORKSTREAMS.length)
+  const frame = await waitFrame(expectedNames)
+  for (const [index, expected] of expectedNames.entries()) {
+    const fullName = fullNames[index]!
+    expect([...fullName].length).toBeGreaterThan(MIN_SIDEBAR_LABEL_LIMIT)
+    expect([...expected].length).toBe(MIN_SIDEBAR_LABEL_LIMIT)
+    expect(expected.endsWith("…")).toBe(true)
+    expect(expected).toBe(`${[...fullName].slice(0, MIN_SIDEBAR_LABEL_LIMIT - 1).join("")}…`)
+    expect(occurrences(frame, expected)).toBe(1)
+    expect(occurrences(frame, fullName)).toBe(0)
+  }
+  expect(occurrences(frame, "Workstream")).toBe(LONG_WORKSTREAMS.length)
+  expect(occurrences(frame, "2 tasks")).toBe(1)
+})
+
+test("empty plan Timeline shows the exact empty message", async () => {
+  await fixture()
+  const harness = await renderDashboard()
+  selectTimeline(harness)
+  const frame = await waitFrame("No task packets found.", "Outcome:")
+  expect(frame.indexOf("Timeline")).toBeLessThan(frame.indexOf("No task packets found."))
+  expect(occurrences(frame, "No task packets found.")).toBe(1)
+  for (const absent of [SUBTITLE, "W1", "Scope", "Outcome:", "Execution:", "Build the widget"]) {
+    expect(frame).not.toContain(absent)
+  }
+  expect(frame).toContain("0 tasks")
+})
+
+test("run and stop availability follows the owner from every tree row kind", async () => {
+  await fixture([packet("a", "Ash", "todo", { workstream: "Shared" })])
+  const harness = await renderDashboard(WIDE_WIDTH, () => WIDE_WIDTH, true)
+  function assertAvailability(stop: boolean) {
+    expect(harness.enabled("run")).toBe(true)
+    expect(harness.enabled("stop")).toBe(stop)
+  }
+  // Plan, Timeline, workstream, file, then back to the plan.
+  assertAvailability(false)
+  selectTimeline(harness)
+  assertAvailability(false)
+  harness.run("tree.expand.right")
+  harness.run("plan.next")
+  assertAvailability(false)
+  harness.run("plan.next")
+  assertAvailability(false)
+  harness.run("tree.collapse")
+  const directory = join(root, ".makina/factory", SLUG)
+  await mkdir(directory, { recursive: true })
+  await writeFile(
+    join(directory, "state.json"),
+    JSON.stringify({
+      slug: SLUG,
+      phase: "running",
+      invokingSessionID: "running-session",
+      planDir: join(root, "docs/plans", SLUG),
+      baseBranch: "develop",
+      base: "base-oid",
+      planBranch: "plan/widget",
+      integrationWorktree: root,
+      startedAt: 0,
+      updatedAt: 0,
+      tasks: {},
+    } satisfies Checkpoint),
+  )
+  await writeFile(join(directory, "run.lock"), "running-session")
+  harness.tick()
+  await waitFrame("Execution: running")
+  assertAvailability(true)
+  selectTimeline(harness)
+  assertAvailability(true)
+  harness.run("plan.next") // Timeline expansion survives the plan collapse.
+  assertAvailability(true)
+  harness.run("plan.next")
+  assertAvailability(true)
 })

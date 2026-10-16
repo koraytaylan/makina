@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test"
+import { readFile } from "node:fs/promises"
+import type { DashboardTask } from "../src/dashboard.ts"
 import {
   layoutTaskWaves,
   type TaskWaveView,
+  timelineView,
   truncateLabel,
   UNRESOLVED_REASONS,
   type UnresolvedReason,
   WAVE_STATUS_GLYPHS,
+  type WaveRow,
   type WaveTask,
 } from "../src/dashboardWaves.ts"
 
@@ -16,6 +20,10 @@ const STATUS_WIDTH = 19
 const DEEP_WAVE_COUNT = 20
 const UNICODE_LIMIT = 3
 const SHORT_LIMIT = 4
+/** Internal resolver helpers the pinned single-call Timeline body must never use. */
+const LAYOUT_RESOLVER_PATTERN = /\b(?:indexNodes|resolveNodes|assignWaves|displayRow)\s*\(/
+/** Group-filtered projection calls the pinned Timeline body must never make. */
+const TASK_FILTER_PATTERN = /tasks\.(?:filter|map)\s*\(/
 
 function task(id: string, dependsOn: string[] = [], title = id): WaveTask {
   return { id, title, status: "todo", dependsOn }
@@ -380,5 +388,275 @@ describe("truncateLabel", () => {
     expect(truncateLabel("A😀B", UNICODE_LIMIT)).toBe("A😀B")
     expect(truncateLabel("A😀BC", UNICODE_LIMIT)).toBe("A😀…")
     expect(truncateLabel("😀😀😀😀", UNICODE_LIMIT)).toBe("😀😀…")
+  })
+})
+
+function streamed(id: string, workstream: string, dependsOn: string[] = []): WaveTask {
+  return { ...task(id, dependsOn), workstream }
+}
+
+function rowDisplay(row: WaveRow) {
+  return {
+    wave: row.wave,
+    reasons: row.reasons,
+    label: row.label,
+    bar: row.bar,
+    line: row.line,
+  }
+}
+
+/** Collision-free workstream identity of one row, matching the pinned fallback policy. */
+function workstreamIdentityKey(workstream: string | undefined): string {
+  return workstream === undefined || workstream.trim() === ""
+    ? JSON.stringify({ ungrouped: true })
+    : JSON.stringify({ workstream })
+}
+
+/** Whole-plan layout versus partitioned-view agreement observations at one width. */
+function timelinePartitionObservations(inputs: readonly WaveTask[], width: number): boolean[] {
+  const layout = layoutTaskWaves(inputs, width)
+  const view = timelineView(inputs, width)
+  const ordered = [...layout.waves.flat(), ...layout.unresolved]
+  const observations = [view.mode === layout.mode, view.header === layout.header]
+  for (const group of view.groups) {
+    const expected = ordered.filter(
+      (row) => workstreamIdentityKey(row.task.workstream) === group.key,
+    )
+    observations.push(Bun.deepEquals(group.rows.map(rowDisplay), expected.map(rowDisplay)))
+    for (const [index, row] of group.rows.entries()) {
+      observations.push(row.task === expected[index]?.task)
+    }
+  }
+  return observations
+}
+
+describe("timelineView", () => {
+  test("preserves whole-plan geometry and rows before grouping", () => {
+    const inputs = [
+      streamed("join", "B", ["short", "long"]),
+      streamed("right", "a", ["root"]),
+      streamed("short", "B"),
+      streamed("long", "B", ["right"]),
+      streamed("root", "a"),
+      streamed("left", "B", ["root"]),
+      streamed("dup", "a"),
+      streamed("dup", "B"),
+      streamed("ambiguous", "a", ["dup", "missing"]),
+      streamed("cycle-a", "a", ["cycle-b"]),
+      streamed("cycle-b", "B", ["cycle-a"]),
+      streamed("blocked", "tail", ["cycle-a"]),
+    ]
+    for (const width of [WIDE_WIDTH, COMPACT_WIDTH]) {
+      expect(timelinePartitionObservations(inputs, width)).not.toContain(false)
+      const layout = layoutTaskWaves(inputs, width)
+      expect(layout.waves.map((rows) => rows.map((row) => row.task.id))).toEqual([
+        ["short", "root"],
+        ["right", "left"],
+        ["long"],
+        ["join"],
+      ])
+      expect(new Set(layout.unresolved.flatMap((row) => row.reasons))).toEqual(
+        new Set(UNRESOLVED_REASONS),
+      )
+      const changed: WaveTask[] = inputs.map((input) => ({ ...input, workstream: "only" }))
+      const changedRows = timelineView(changed, width).groups.flatMap((group) => group.rows)
+      expect(changedRows.map(rowDisplay)).toEqual(
+        [...layout.waves.flat(), ...layout.unresolved].map(rowDisplay),
+      )
+      const ordered = [...layout.waves.flat(), ...layout.unresolved]
+      for (const [index, row] of changedRows.entries()) {
+        expect(changed.find((input) => input === row.task)).toBe(row.task)
+        expect(row.task.id).toBe(ordered[index]?.task.id)
+      }
+    }
+  })
+})
+
+describe("timelineView", () => {
+  test("uses one whole-plan layout call before partitioning", async () => {
+    const source = await readFile(new URL("../src/dashboardWaves.ts", import.meta.url), "utf8")
+    const signature =
+      "export function timelineView(tasks: readonly WaveTask[], width: number): TimelineView {"
+    const DECLARATION_PARTS = 2
+    expect(source.split(signature)).toHaveLength(DECLARATION_PARTS)
+    const body = source.slice(source.indexOf(signature) + signature.length)
+    expect(body.match(/layoutTaskWaves\s*\(/g)).toEqual(["layoutTaskWaves("])
+    expect(body.trimStart().startsWith("const view = layoutTaskWaves(tasks, width)")).toBe(true)
+    expect(body.indexOf("layoutTaskWaves(tasks, width)")).toBeLessThan(body.indexOf("new Map"))
+    expect(body).toContain("[...view.waves.flat(), ...view.unresolved]")
+    expect(body).not.toMatch(LAYOUT_RESOLVER_PATTERN)
+    expect(body).not.toMatch(TASK_FILTER_PATTERN)
+  })
+})
+
+describe("timelineView", () => {
+  test("orders verbatim groups with a collision-free fallback last", () => {
+    const inputs = [
+      streamed("a", "a"),
+      streamed("B", "B"),
+      streamed("spaced", " a"),
+      streamed("named", "ungrouped"),
+      streamed("json", '{"ungrouped":true}'),
+      task("absent"),
+      streamed("empty", ""),
+      streamed("blank", " \t\n"),
+    ]
+    const view = timelineView(inputs, WIDE_WIDTH)
+    const names = [" a", "B", "a", "ungrouped", '{"ungrouped":true}']
+    const fallbackKey = JSON.stringify({ ungrouped: true })
+    expect(view.grouped).toBe(true)
+    expect(view.groups.map((group) => group.key)).toEqual([
+      ...names.map((workstream) => JSON.stringify({ workstream })),
+      fallbackKey,
+    ])
+    expect(view.groups.map((group) => group.label)).toEqual([...names, "No workstream"])
+    expect(new Set(view.groups.map((group) => group.key)).size).toBe(view.groups.length)
+    expect(view.groups.map((group) => group.rows.map((row) => row.task.id))).toEqual([
+      ["spaced"],
+      ["B"],
+      ["a"],
+      ["named"],
+      ["json"],
+      ["absent", "empty", "blank"],
+    ])
+    expect(timelinePartitionObservations(inputs, WIDE_WIDTH)).not.toContain(false)
+    const namedOnly = timelineView(
+      inputs.filter((input) => input.workstream?.trim()),
+      WIDE_WIDTH,
+    )
+    expect(namedOnly.groups.map((group) => group.label)).toEqual(names)
+    expect(namedOnly.groups.some((group) => group.key === fallbackKey)).toBe(false)
+  })
+})
+
+describe("timelineView", () => {
+  test("conserves every resolved and unresolved occurrence", () => {
+    const repeated = streamed("repeated", "repeat")
+    const inputs = [
+      streamed("same", "A"),
+      streamed("same", "B"),
+      repeated,
+      streamed("child", "children", ["root"]),
+      streamed("bad", "unresolved", ["missing"]),
+      repeated,
+      task("root"),
+    ]
+    const view = timelineView(inputs, WIDE_WIDTH)
+    const rows = view.groups.flatMap((group) => group.rows)
+    expect(rows).toHaveLength(inputs.length)
+    expect(new Set(rows).size).toBe(inputs.length)
+    for (const input of inputs) {
+      expect(rows.filter((row) => row.task === input)).toHaveLength(
+        inputs.filter((candidate) => candidate === input).length,
+      )
+    }
+    expect(timelinePartitionObservations(inputs, WIDE_WIDTH)).not.toContain(false)
+    const unnamed = [task("child", ["root"]), task("bad", ["missing"]), task("root")]
+    const flat = timelineView(unnamed, WIDE_WIDTH)
+    const layout = layoutTaskWaves(unnamed, WIDE_WIDTH)
+    expect(flat.grouped).toBe(false)
+    expect(flat.groups).toHaveLength(1)
+    expect(flat.groups[0]?.key).toBe(JSON.stringify({ ungrouped: true }))
+    expect(flat.groups[0]?.label).toBe("No workstream")
+    expect(flat.groups[0]?.rows).toEqual([...layout.waves.flat(), ...layout.unresolved])
+    expect(timelinePartitionObservations(unnamed, WIDE_WIDTH)).not.toContain(false)
+  })
+})
+
+describe("timelineView", () => {
+  test("truncates named labels at 26 Unicode code points", () => {
+    const LABEL_LIMIT = 26
+    const prefix = "😀".repeat(LABEL_LIMIT - 1)
+    const atLimit = `${prefix}A`
+    const overLimit = `${prefix}AB`
+    const colliding = `${prefix}AC`
+    const names = [atLimit, overLimit, colliding]
+    const view = timelineView(
+      names.map((name) => streamed(name, name)),
+      WIDE_WIDTH,
+    )
+    expect(view.groups.map((group) => group.label)).toEqual([atLimit, `${prefix}…`, `${prefix}…`])
+    expect(view.groups.map((group) => [...group.label].length)).toEqual(
+      names.map(() => LABEL_LIMIT),
+    )
+    expect(view.groups.map((group) => group.key)).toEqual(
+      names.map((workstream) => JSON.stringify({ workstream })),
+    )
+    expect(new Set(view.groups.map((group) => group.key)).size).toBe(names.length)
+  })
+
+  test("returns exact empty output and Timeline subtitles", () => {
+    for (const width of [COMPACT_WIDTH, WIDE_WIDTH, Number.NaN, Infinity, -Infinity]) {
+      expect(timelineView([], width)).toEqual({
+        mode: "compact",
+        subtitle: "",
+        header: "",
+        grouped: false,
+        groups: [],
+      })
+      for (const inputs of [chain, [streamed("bad", "blocked", ["missing"])]]) {
+        const view = timelineView(inputs, width)
+        expect(view.subtitle).toBe("Timeline — logical order, not elapsed time")
+        expect(view.header).toBe(layoutTaskWaves(inputs, width).header)
+        if (view.mode === "compact") {
+          expect(view.header).toBe("")
+        }
+      }
+    }
+  })
+})
+
+describe("timelineView", () => {
+  test("is deterministic without mutating inputs", () => {
+    const inputs = [streamed("a", "B"), streamed("b", "a", ["a"]), task("c", ["b"])]
+    const snapshot = structuredClone(inputs)
+    for (const input of inputs) {
+      Object.freeze(input.dependsOn)
+      Object.freeze(input)
+    }
+    Object.freeze(inputs)
+    const first = timelineView(inputs, WIDE_WIDTH)
+    expect(timelineView(inputs, WIDE_WIDTH)).toEqual(first)
+    timelineView([streamed("other", "unrelated", ["other"])], COMPACT_WIDTH)
+    expect(timelineView(inputs, WIDE_WIDTH)).toEqual(first)
+    expect(inputs).toEqual(snapshot)
+    const FRACTIONAL_FIT = 22.9
+    const FRACTIONAL_MISS = 21.9
+    expect(timelineView(inputs, THREE_WAVE_THRESHOLD).mode).toBe("chart")
+    expect(timelineView(inputs, THREE_WAVE_THRESHOLD - 1).mode).toBe("compact")
+    expect(timelineView(inputs, FRACTIONAL_FIT)).toEqual(timelineView(inputs, THREE_WAVE_THRESHOLD))
+    expect(timelineView(inputs, FRACTIONAL_MISS)).toEqual(
+      timelineView(inputs, THREE_WAVE_THRESHOLD - 1),
+    )
+    const NEGATIVE_WIDTH = -20
+    const SUBUNIT_WIDTH = 0.5
+    for (const width of [0, NEGATIVE_WIDTH, SUBUNIT_WIDTH, Number.NaN, Infinity, -Infinity]) {
+      expect(timelineView(inputs, width)).toEqual(timelineView(inputs, COMPACT_WIDTH))
+    }
+  })
+})
+
+describe("timelineView", () => {
+  test("accepts existing WaveTask and DashboardTask shapes without casts", () => {
+    const existing: WaveTask = task("existing")
+    const loaded: DashboardTask = {
+      id: "loaded",
+      title: "Loaded task",
+      status: "unknown",
+      stage: "gate",
+      dependsOn: ["existing"],
+      workstream: " raw ",
+    }
+    const compatible: WaveTask = loaded
+    expect(compatible).toBe(loaded)
+    const view = timelineView([existing, loaded], WIDE_WIDTH)
+    expect(view.groups.map((group) => group.label)).toEqual([" raw ", "No workstream"])
+    expect(view.groups[0]?.rows[0]?.task).toBe(loaded)
+    expect(view.groups.at(-1)?.rows[0]?.task).toBe(existing)
+    const fallback = timelineView([existing], COMPACT_WIDTH)
+    expect(fallback.grouped).toBe(false)
+    expect(fallback.groups).toHaveLength(1)
+    expect(fallback.groups[0]?.label).toBe("No workstream")
+    expect(fallback.groups[0]?.rows[0]?.task).toBe(existing)
   })
 })

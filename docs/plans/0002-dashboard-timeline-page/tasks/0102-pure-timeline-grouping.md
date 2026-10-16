@@ -6,8 +6,8 @@ kind: task
 depends_on: []
 gated: false
 touches: [src/dashboardWaves.ts, test/dashboardWaves.test.ts]
-status: todo
-merged_as: ""
+status: done
+merged_as: "e4cb2b5e7eb1cc5dd006251fbcb002a6855eb58c"
 checks:
   - name: timeline-waves
     command: bun test test/dashboardWaves.test.ts

@@ -46,7 +46,7 @@ objective: >-
   repair happens in the main chat after this Timeline planning finishes and is not scope of this
   plan.
 depends_on: []
-status: todo
+status: completed
 preflight_checks:
   - name: timeline-witness
     command: bun test test/dashboardFeasibility.test.ts

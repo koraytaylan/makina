@@ -6,8 +6,8 @@ kind: task
 depends_on: []
 gated: false
 touches: [test/dashboardFeasibility.test.ts]
-status: todo
-merged_as: ""
+status: done
+merged_as: "9998aa55877ca8a20a2a3de483f5de836eed158e"
 checks:
   - name: timeline-feasibility
     command: bun test test/dashboardFeasibility.test.ts

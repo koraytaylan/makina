@@ -37,6 +37,8 @@ export interface WaveTask {
   stage?: string
   /** Opaque prerequisite identifiers; repeated strings denote the same edge. */
   dependsOn: string[]
+  /** Verbatim optional presentation metadata; absent or trim-blank values use the fallback group. */
+  workstream?: string
 }
 
 /** One input occurrence with complete mode-specific display strings. */
@@ -74,6 +76,33 @@ const WAVE_COLUMN_MAX = 6
 const LABEL_COLUMN_MIN = 12
 const LABEL_GUTTER = 1
 const COMPACT_LABEL_LIMIT = 26
+
+const TIMELINE_SUBTITLE = "Timeline — logical order, not elapsed time"
+const TIMELINE_UNGROUPED_LABEL = "No workstream"
+
+/** One presentation partition of the whole-plan resolved rows. */
+export interface TimelineGroup {
+  /** Collision-free per-plan collapse-state identity; never displayed. */
+  key: string
+  /** Truncated heading; exactly "No workstream" for the fallback group. */
+  label: string
+  /** Waves ascending in input order within each wave, then unresolved rows in input order. */
+  rows: WaveRow[]
+}
+
+/** Stateless workstream presentation of a complete plan's dependency layout. */
+export interface TimelineView {
+  /** Whole-plan geometry mode, identical to layoutTaskWaves at the same width. */
+  mode: "chart" | "compact"
+  /** Timeline logical-order explanation for nonempty input, otherwise empty. */
+  subtitle: string
+  /** Whole-plan aligned W1..Wn header; empty in compact mode. */
+  header: string
+  /** True exactly when at least one task has a named workstream. */
+  grouped: boolean
+  /** Deterministic full partition; empty for empty input, one fallback if no workstream is named. */
+  groups: TimelineGroup[]
+}
 
 interface Node {
   task: WaveTask
@@ -305,5 +334,49 @@ export function layoutTaskWaves(tasks: readonly WaveTask[], width: number): Task
     header: layout.chart ? " ".repeat(layout.labelWidth + LABEL_GUTTER) + columns.join("") : "",
     waves,
     unresolved,
+  }
+}
+
+/** Resolve the complete plan once, then partition existing rows without mutation or I/O. */
+export function timelineView(tasks: readonly WaveTask[], width: number): TimelineView {
+  const view = layoutTaskWaves(tasks, width)
+  const named = new Map<string, TimelineGroup>()
+  const fallback: TimelineGroup = {
+    key: JSON.stringify({ ungrouped: true }),
+    label: TIMELINE_UNGROUPED_LABEL,
+    rows: [],
+  }
+  for (const row of [...view.waves.flat(), ...view.unresolved]) {
+    const raw = row.task.workstream
+    if (raw === undefined || raw.trim() === "") {
+      fallback.rows.push(row)
+      continue
+    }
+    let group = named.get(raw)
+    if (!group) {
+      group = {
+        key: JSON.stringify({ workstream: raw }),
+        label: truncateLabel(raw, COMPACT_LABEL_LIMIT),
+        rows: [],
+      }
+      named.set(raw, group)
+    }
+    group.rows.push(row)
+  }
+  const groups = [...named.keys()]
+    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+    .flatMap((raw) => {
+      const group = named.get(raw)
+      return group ? [group] : []
+    })
+  if (fallback.rows.length > 0) {
+    groups.push(fallback)
+  }
+  return {
+    mode: view.mode,
+    subtitle: tasks.length > 0 ? TIMELINE_SUBTITLE : "",
+    header: view.header,
+    grouped: named.size > 0,
+    groups,
   }
 }

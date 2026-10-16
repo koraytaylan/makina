@@ -4,7 +4,12 @@ import { useRenderer } from "@opentui/solid"
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { requestStop } from "./checkpoint.ts"
 import { type DashboardPlan, loadDashboardPlans } from "./dashboard.ts"
-import { layoutTaskWaves, truncateLabel, type WaveStatus } from "./dashboardWaves.ts"
+import {
+  type TimelineView,
+  timelineView,
+  truncateLabel,
+  type WaveStatus,
+} from "./dashboardWaves.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
@@ -16,6 +21,14 @@ const SIDEBAR_LABEL_MIN_WIDTH = 12
 const SIDEBAR_LABEL_PADDING = 5
 const DETAIL_PADDING = 3
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
+const TIMELINE_ROW_INDENT = "  "
+const TIMELINE_ROW_NAME = "Timeline"
+const WORKSTREAM_ROW_INDENT = "    "
+const TIMELINE_GROUP_HEADER_TEMPLATE = "{marker} {label} · {count} {taskWord}"
+const TIMELINE_GROUP_MARKER_EXPANDED = "▾"
+const TIMELINE_GROUP_MARKER_COLLAPSED = "▸"
+const DASHBOARD_FOOTER_HINT =
+  "↑↓ navigate · →/enter expand/toggle · ← collapse/close · tab details · i run/resume · s stop · r refresh · esc/q close"
 
 /** Selectable plan row pointing into the latest dashboard snapshot. */
 interface PlanTreeItem {
@@ -28,17 +41,47 @@ interface FileTreeItem {
   planIndex: number
   fileIndex: number
 }
-type TreeItem = PlanTreeItem | FileTreeItem
+type TreeItem = PlanTreeItem | FileTreeItem | TimelineTreeItem | WorkstreamTreeItem
 
-function flattenTree(plans: DashboardPlan[], expanded: string[]): TreeItem[] {
+interface TimelineTreeItem {
+  kind: "timeline"
+  planIndex: number
+}
+
+interface WorkstreamTreeItem {
+  kind: "workstream"
+  planIndex: number
+  groupIndex: number
+}
+
+function workstreamCollapseKey(slug: string, groupKey: string): string {
+  return `${slug}\u0000${groupKey}`
+}
+
+function flattenTree(
+  plans: DashboardPlan[],
+  expanded: string[],
+  timelineExpanded: string[],
+  views: TimelineView[],
+): TreeItem[] {
   return plans.flatMap((plan, planIndex) => [
     { kind: "plan" as const, planIndex },
     ...(expanded.includes(plan.slug)
-      ? plan.files.map((_, fileIndex) => ({
-          kind: "file" as const,
-          planIndex,
-          fileIndex,
-        }))
+      ? [
+          { kind: "timeline" as const, planIndex },
+          ...(views[planIndex]?.grouped && timelineExpanded.includes(plan.slug)
+            ? views[planIndex]!.groups.map((_, groupIndex) => ({
+                kind: "workstream" as const,
+                planIndex,
+                groupIndex,
+              }))
+            : []),
+          ...plan.files.map((_, fileIndex) => ({
+            kind: "file" as const,
+            planIndex,
+            fileIndex,
+          })),
+        ]
       : []),
   ])
 }
@@ -118,23 +161,27 @@ export interface MakinaDashboardProps {
 export function MakinaDashboard(props: MakinaDashboardProps) {
   const renderer = useRenderer()
   const state = createDashboardSignals()
+  const views = createMemo(() =>
+    state.plans().map((plan) => timelineView(plan.tasks, detailContentWidth(props.panelWidth))),
+  )
+  const selection = dashboardSelection({ ...state, views })
   const { theme, syntaxStyle } = dashboardPresentation(props.context, renderer)
-  const reload = dashboardReloader(props, state)
+  const reload = dashboardReloader(props, state, selection.treeItems)
   refreshDashboardPeriodically(reload)
-  const selection = dashboardSelection(state)
-  const actions = dashboardActions({ props, state, selection, reload })
+  const actions = dashboardActions({ props, state, selection, reload, views })
   setupDashboardKeymap({ props, ...selection, ...actions, ...state })
-  return renderDashboardLayout({ props, state, theme, syntaxStyle, selection })
+  return renderDashboardLayout({ props, state, theme, syntaxStyle, selection, views })
 }
 
 function dashboardReloader(
   props: MakinaDashboardProps,
   state: ReturnType<typeof createDashboardSignals>,
+  treeItems: () => TreeItem[],
 ): () => Promise<void> {
   return () =>
     reloadDashboard({
       props,
-      expanded: state.expanded(),
+      treeItems,
       setPlans: state.setPlans,
       setSelected: state.setSelected,
       setError: state.setError,
@@ -147,22 +194,20 @@ function dashboardActions(options: {
   state: ReturnType<typeof createDashboardSignals>
   selection: ReturnType<typeof dashboardSelection>
   reload: () => Promise<void>
+  views: () => TimelineView[]
 }) {
-  const { props, state, selection, reload } = options
+  const { props, state, selection, reload, views } = options
   return {
     reload,
     expandSelected: () =>
-      expandDashboardSelection(
-        selection.activeItem(),
-        state.plans(),
-        state.expanded(),
-        state.setExpanded,
-      ),
+      expandDashboardSelection({ item: selection.activeItem(), state, views: views() }),
     collapseSelected: () =>
       collapseDashboardSelection({
         item: selection.activeItem(),
         plans: state.plans(),
         expanded: state.expanded(),
+        timelineExpanded: state.timelineExpanded(),
+        setTimelineExpanded: state.setTimelineExpanded,
         treeItems: selection.treeItems(),
         setSelected: state.setSelected,
         setExpanded: state.setExpanded,
@@ -179,8 +224,9 @@ function renderDashboardLayout(options: {
   theme: DashboardTheme
   syntaxStyle: SyntaxStyle
   selection: ReturnType<typeof dashboardSelection>
+  views: () => TimelineView[]
 }) {
-  const { props, state, theme, syntaxStyle, selection } = options
+  const { props, state, theme, syntaxStyle, selection, views } = options
   return (
     <DashboardLayout
       options={{
@@ -190,6 +236,10 @@ function renderDashboardLayout(options: {
         plans: state.plans,
         treeItems: selection.treeItems,
         expanded: state.expanded,
+        timelineExpanded: state.timelineExpanded,
+        collapsedWorkstreams: state.collapsedWorkstreams,
+        views,
+        activeItem: selection.activeItem,
         selected: state.selected,
         focusedPane: state.focusedPane,
         setSelected: state.setSelected,
@@ -197,12 +247,12 @@ function renderDashboardLayout(options: {
         detail: createDashboardDetail({
           current: selection.current,
           currentFile: selection.currentFile,
+          activeItem: selection.activeItem,
           loading: state.loading,
           error: state.error,
         }),
         current: selection.current,
         currentFile: selection.currentFile,
-        detailWidth: () => detailContentWidth(props.panelWidth),
       }}
     />
   )
@@ -212,6 +262,8 @@ function createDashboardSignals() {
   const [plans, setPlans] = createSignal<DashboardPlan[]>([])
   const [selected, setSelected] = createSignal(0)
   const [expanded, setExpanded] = createSignal<string[]>([])
+  const [timelineExpanded, setTimelineExpanded] = createSignal<string[]>([])
+  const [collapsedWorkstreams, setCollapsedWorkstreams] = createSignal<string[]>([])
   const [focusedPane, setFocusedPane] = createSignal<"plans" | "details">("plans")
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal("")
@@ -222,6 +274,10 @@ function createDashboardSignals() {
     setSelected,
     expanded,
     setExpanded,
+    timelineExpanded,
+    setTimelineExpanded,
+    collapsedWorkstreams,
+    setCollapsedWorkstreams,
     focusedPane,
     setFocusedPane,
     loading,
@@ -291,10 +347,13 @@ function refreshDashboardPeriodically(reload: () => Promise<void>): void {
 function dashboardSelection(options: {
   plans: () => DashboardPlan[]
   expanded: () => string[]
+  timelineExpanded: () => string[]
+  views: () => TimelineView[]
   selected: () => number
 }) {
   const { plans, expanded, selected } = options
-  const treeItems = (): TreeItem[] => flattenTree(plans(), expanded())
+  const treeItems = (): TreeItem[] =>
+    flattenTree(plans(), expanded(), options.timelineExpanded(), options.views())
   const activeItem = (): TreeItem | undefined => treeItems()[selected()]
   const current = (): DashboardPlan | undefined => {
     const item = activeItem()
@@ -315,20 +374,20 @@ function setupDashboardKeymap(
 
 async function reloadDashboard(options: {
   props: MakinaDashboardProps
-  expanded: string[]
+  treeItems: () => TreeItem[]
   setPlans: (plans: DashboardPlan[]) => unknown
   setSelected: (value: number | ((previous: number) => number)) => unknown
   setError: (message: string) => unknown
   setLoading: (loading: boolean) => unknown
 }): Promise<void> {
-  const { props, expanded, setPlans, setSelected, setError, setLoading } = options
+  const { props, treeItems, setPlans, setSelected, setError, setLoading } = options
   try {
     const plans = await loadDashboardPlans(
       props.root,
       (sessionId) => props.context.data.session.status(sessionId) === "running",
     )
     setPlans(plans)
-    setSelected((index) => Math.min(index, Math.max(0, flattenTree(plans, expanded).length - 1)))
+    setSelected((index) => Math.min(index, Math.max(0, treeItems().length - 1)))
     setError("")
   } catch (cause) {
     setError(errorMessage(cause))
@@ -337,19 +396,27 @@ async function reloadDashboard(options: {
   }
 }
 
-function expandDashboardSelection(
-  item: TreeItem | undefined,
-  plans: DashboardPlan[],
-  expanded: string[],
-  setExpanded: (value: string[] | ((previous: string[]) => string[])) => unknown,
-): void {
-  if (item?.kind !== "plan") {
+function expandDashboardSelection(options: {
+  item: TreeItem | undefined
+  state: ReturnType<typeof createDashboardSignals>
+  views: TimelineView[]
+}): void {
+  const { item, state, views } = options
+  if (!item || item.kind === "file") return
+  const slug = state.plans()[item.planIndex]?.slug
+  if (!slug) return
+  if (item.kind === "workstream") {
+    const group = views[item.planIndex]?.groups[item.groupIndex]
+    if (!group) return
+    const key = workstreamCollapseKey(slug, group.key)
+    state.setCollapsedWorkstreams((keys) =>
+      keys.includes(key) ? keys.filter((entry) => entry !== key) : [...keys, key],
+    )
     return
   }
-  const slug = plans[item.planIndex]?.slug
-  if (slug && !expanded.includes(slug)) {
-    setExpanded((items) => [...items, slug])
-  }
+  const current = item.kind === "plan" ? state.expanded : state.timelineExpanded
+  const update = item.kind === "plan" ? state.setExpanded : state.setTimelineExpanded
+  if (!current().includes(slug)) update((items) => [...items, slug])
 }
 
 function dashboardSidebarWidth(panelWidth: number): number {
@@ -374,6 +441,8 @@ function collapseDashboardSelection(options: {
   item: TreeItem | undefined
   plans: DashboardPlan[]
   expanded: string[]
+  timelineExpanded: string[]
+  setTimelineExpanded: (value: string[] | ((previous: string[]) => string[])) => unknown
   treeItems: TreeItem[]
   setSelected: (value: number | ((previous: number) => number)) => unknown
   setExpanded: (value: string[] | ((previous: string[]) => string[])) => unknown
@@ -387,6 +456,18 @@ function collapseDashboardSelection(options: {
   const plan = plans[item.planIndex]
   if (!plan) {
     onClose()
+    return
+  }
+  if (item.kind === "timeline" && options.timelineExpanded.includes(plan.slug)) {
+    options.setTimelineExpanded((items) => items.filter((slug) => slug !== plan.slug))
+    return
+  }
+  if (item.kind === "timeline" || item.kind === "workstream") {
+    const parentKind = item.kind === "workstream" ? "timeline" : "plan"
+    const parent = treeItems.findIndex(
+      (row) => row.kind === parentKind && row.planIndex === item.planIndex,
+    )
+    if (parent >= 0) setSelected(parent)
     return
   }
   if (!expanded.includes(plan.slug)) {
@@ -407,6 +488,7 @@ function dashboardDetail(options: {
   file: DashboardPlan["files"][number] | undefined
   loading: boolean
   error: string
+  item: TreeItem | undefined
 }): string {
   const { plan, file, loading, error } = options
   if (!plan) {
@@ -416,6 +498,9 @@ function dashboardDetail(options: {
   }
   if (file) {
     return `# ${file.path}\n\n${file.content || "_This file is empty._"}`
+  }
+  if (options.item?.kind === "timeline" || options.item?.kind === "workstream") {
+    return "# Timeline"
   }
   return [
     `# ${plan.title}`,
@@ -434,6 +519,7 @@ function dashboardDetail(options: {
 function createDashboardDetail(options: {
   current: () => DashboardPlan | undefined
   currentFile: () => DashboardPlan["files"][number] | undefined
+  activeItem: () => TreeItem | undefined
   loading: () => boolean
   error: () => string
 }): () => string {
@@ -441,6 +527,7 @@ function createDashboardDetail(options: {
     dashboardDetail({
       plan: options.current(),
       file: options.currentFile(),
+      item: options.activeItem(),
       loading: options.loading(),
       error: options.error(),
     })
@@ -454,6 +541,10 @@ interface DashboardLayoutOptions {
   plans: () => DashboardPlan[]
   treeItems: () => TreeItem[]
   expanded: () => string[]
+  timelineExpanded: () => string[]
+  collapsedWorkstreams: () => string[]
+  views: () => TimelineView[]
+  activeItem: () => TreeItem | undefined
   selected: () => number
   focusedPane: () => "plans" | "details"
   setSelected: (value: number | ((previous: number) => number)) => unknown
@@ -461,7 +552,6 @@ interface DashboardLayoutOptions {
   detail: () => string
   current: () => DashboardPlan | undefined
   currentFile: () => DashboardPlan["files"][number] | undefined
-  detailWidth: () => number
 }
 
 function DashboardLayout({ options }: { options: DashboardLayoutOptions }) {
@@ -496,7 +586,14 @@ function DashboardPlanTree({ options }: { options: DashboardLayoutOptions }) {
     <box width="34%" minWidth={28} maxWidth={52} backgroundColor={theme.raised}>
       <select
         height="100%"
-        options={dashboardTreeOptions(treeItems(), plans(), expanded(), sidebarLabelLimit)}
+        options={dashboardTreeOptions({
+          items: treeItems(),
+          plans: plans(),
+          expanded: expanded(),
+          labelLimit: sidebarLabelLimit,
+          views: options.views(),
+          timelineExpanded: options.timelineExpanded(),
+        })}
         focused={false}
         selectedIndex={selected()}
         backgroundColor={theme.raised}
@@ -513,30 +610,94 @@ function DashboardPlanTree({ options }: { options: DashboardLayoutOptions }) {
   )
 }
 
-function dashboardTreeOptions(
-  items: TreeItem[],
-  plans: DashboardPlan[],
-  expanded: string[],
-  labelLimit: () => number,
-): Array<{ name: string; description: string }> {
+/** One selectable sidebar row presentation produced from the flattened tree. */
+interface DashboardTreeOption {
+  name: string
+  description: string
+}
+
+function dashboardTreeOptions(options: {
+  items: TreeItem[]
+  plans: DashboardPlan[]
+  expanded: string[]
+  labelLimit: () => number
+  views: TimelineView[]
+  timelineExpanded: string[]
+}): DashboardTreeOption[] {
+  const { items, plans, expanded, labelLimit, views, timelineExpanded } = options
   return items.map((item) => {
+    const view = views[item.planIndex]
+    const limit = labelLimit()
+    if (item.kind === "timeline") {
+      const owner = plans[item.planIndex]!
+      return timelineTreeOption(owner, view, timelineExpanded, limit)
+    }
+    if (item.kind === "workstream") {
+      return workstreamTreeOption(view, item.groupIndex, limit)
+    }
     if (item.kind === "file") {
-      const file = plans[item.planIndex]?.files[item.fileIndex]
-      return {
-        name: truncateLabel(`  ${file?.path ?? "unknown file"}`, labelLimit()),
-        description: file?.path.startsWith("tasks/") ? "Task packet" : "Plan document",
-      }
+      return fileTreeOption(plans[item.planIndex], item.fileIndex, limit)
     }
     const plan = plans[item.planIndex]!
-    const marker = expanded.includes(plan.slug) ? "▾" : "▸"
-    return {
-      name: truncateLabel(`${marker} ${plan.slug}`, labelLimit()),
-      description: truncateLabel(
-        `${plan.staged ? "DRAFT" : plan.status} · ${plan.planningBranch ?? executionLabel(plan)}`,
-        labelLimit(),
-      ),
-    }
+    return planTreeOption(plan, expanded.includes(plan.slug), limit)
   })
+}
+
+function timelineTreeOption(
+  owner: DashboardPlan,
+  view: TimelineView | undefined,
+  timelineExpanded: string[],
+  labelLimit: number,
+): DashboardTreeOption {
+  const marker = timelineExpanded.includes(owner.slug) ? "▾" : "▸"
+  return {
+    name: truncateLabel(
+      `${TIMELINE_ROW_INDENT}${view?.grouped ? `${marker} ` : ""}${TIMELINE_ROW_NAME}`,
+      labelLimit,
+    ),
+    description: taskCount(owner.tasks.length),
+  }
+}
+
+function workstreamTreeOption(
+  view: TimelineView | undefined,
+  groupIndex: number,
+  labelLimit: number,
+): DashboardTreeOption {
+  return {
+    name: truncateLabel(
+      `${WORKSTREAM_ROW_INDENT}${view?.groups[groupIndex]?.label ?? ""}`,
+      labelLimit,
+    ),
+    description: "Workstream",
+  }
+}
+
+function fileTreeOption(
+  plan: DashboardPlan | undefined,
+  fileIndex: number,
+  labelLimit: number,
+): DashboardTreeOption {
+  const file = plan?.files[fileIndex]
+  return {
+    name: truncateLabel(`  ${file?.path ?? "unknown file"}`, labelLimit),
+    description: file?.path.startsWith("tasks/") ? "Task packet" : "Plan document",
+  }
+}
+
+function planTreeOption(
+  plan: DashboardPlan,
+  expanded: boolean,
+  labelLimit: number,
+): DashboardTreeOption {
+  const marker = expanded ? "▾" : "▸"
+  return {
+    name: truncateLabel(`${marker} ${plan.slug}`, labelLimit),
+    description: truncateLabel(
+      `${plan.staged ? "DRAFT" : plan.status} · ${plan.planningBranch ?? executionLabel(plan)}`,
+      labelLimit,
+    ),
+  }
 }
 
 function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
@@ -550,39 +711,55 @@ function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
       paddingRight={1}
     >
       <markdown content={detail()} syntaxStyle={syntaxStyle} fg={theme.fg} width="100%" />
-      <Show when={!options.currentFile() && options.current()}>
+      <Show when={options.activeItem()?.kind === "plan" && options.current()}>
         {(plan) => (
-          <>
-            <markdown content="## Tasks" syntaxStyle={syntaxStyle} fg={theme.fg} width="100%" />
-            <Show
-              when={plan().tasks.length > 0}
-              fallback={<text fg={theme.fg}>No task packets found.</text>}
-            >
-              <DashboardTaskWaves
-                tasks={() => plan().tasks}
-                width={options.detailWidth}
-                theme={theme}
-              />
-            </Show>
-            <markdown
-              content={`## Scope\n${plan().scope.trim() || "No PLAN.md available."}`}
-              syntaxStyle={syntaxStyle}
-              fg={theme.fg}
-              width="100%"
-            />
-          </>
+          <markdown
+            content={`## Scope\n${plan().scope.trim() || "No PLAN.md available."}`}
+            syntaxStyle={syntaxStyle}
+            fg={theme.fg}
+            width="100%"
+          />
         )}
+      </Show>
+      <Show
+        when={
+          options.activeItem()?.kind === "timeline" || options.activeItem()?.kind === "workstream"
+        }
+      >
+        <DashboardTimeline
+          view={() => options.views()[options.activeItem()!.planIndex]!}
+          collapsed={(key) =>
+            options
+              .collapsedWorkstreams()
+              .includes(workstreamCollapseKey(options.current()!.slug, key))
+          }
+          theme={theme}
+        />
       </Show>
     </scrollbox>
   )
 }
 
-function DashboardTaskWaves(props: {
-  tasks: () => DashboardPlan["tasks"]
-  width: () => number
+function taskCount(count: number): string {
+  return `${count} ${count === 1 ? "task" : "tasks"}`
+}
+
+function timelineGroupHeader(label: string, count: number, collapsed: boolean): string {
+  return TIMELINE_GROUP_HEADER_TEMPLATE.replace(
+    "{marker}",
+    collapsed ? TIMELINE_GROUP_MARKER_COLLAPSED : TIMELINE_GROUP_MARKER_EXPANDED,
+  )
+    .replace("{count}", String(count))
+    .replace("{taskWord}", count === 1 ? "task" : "tasks")
+    .replace("{label}", () => label)
+}
+
+function DashboardTimeline(props: {
+  view: () => TimelineView
+  collapsed: (key: string) => boolean
   theme: DashboardTheme
 }) {
-  const view = createMemo(() => layoutTaskWaves(props.tasks(), props.width()))
+  const view = props.view
   const colors: Record<WaveStatus, RGBA | string> = {
     todo: props.theme.muted,
     in_progress: props.theme.accent,
@@ -594,38 +771,50 @@ function DashboardTaskWaves(props: {
   const spanFg = (fg: RGBA | string) => ({ fg })
   return (
     <box flexDirection="column" flexShrink={0}>
+      <Show when={view().groups.length === 0}>
+        <text fg={props.theme.fg}>No task packets found.</text>
+      </Show>
       <Show when={view().subtitle}>
         <text fg={props.theme.muted}>{view().subtitle}</text>
       </Show>
       <Show when={view().header}>
         <text fg={props.theme.muted}>{view().header}</text>
       </Show>
-      <For each={view().waves}>
-        {(wave) => (
-          <For each={wave}>
-            {(row) => (
-              <Show
-                when={view().mode === "chart"}
-                fallback={<text fg={colors[row.task.status]}>{row.line}</text>}
-              >
-                <text>
-                  <span {...spanFg(props.theme.fg)}>{row.label}</span>
-                  {/* The bar's offset is absolute; the label has already consumed its columns. */}
-                  <span {...spanFg(colors[row.task.status])}>
-                    {row.bar.slice(row.label.length)}
-                  </span>
-                </text>
+      <For each={view().groups}>
+        {(group) => (
+          <>
+            <Show when={view().grouped}>
+              <text fg={props.theme.accent}>
+                {timelineGroupHeader(group.label, group.rows.length, props.collapsed(group.key))}
+              </text>
+            </Show>
+            <Show when={!(view().grouped && props.collapsed(group.key))}>
+              <For each={group.rows.filter((row) => row.reasons.length === 0)}>
+                {(row) => (
+                  <Show
+                    when={view().mode === "chart"}
+                    fallback={<text fg={colors[row.task.status]}>{row.line}</text>}
+                  >
+                    <text>
+                      <span {...spanFg(props.theme.fg)}>{row.label}</span>
+                      {/* The label has already consumed the bar's absolute offset columns. */}
+                      <span {...spanFg(colors[row.task.status])}>
+                        {row.bar.slice(row.label.length)}
+                      </span>
+                    </text>
+                  </Show>
+                )}
+              </For>
+              <Show when={group.rows.some((row) => row.reasons.length > 0)}>
+                <text fg={props.theme.warning}>Unresolved</text>
+                <For each={group.rows.filter((row) => row.reasons.length > 0)}>
+                  {(row) => <text fg={props.theme.warning}>{row.line}</text>}
+                </For>
               </Show>
-            )}
-          </For>
+            </Show>
+          </>
         )}
       </For>
-      <Show when={view().unresolved.length > 0}>
-        <text fg={props.theme.warning}>Unresolved</text>
-        <For each={view().unresolved}>
-          {(row) => <text fg={props.theme.warning}>{row.line}</text>}
-        </For>
-      </Show>
     </box>
   )
 }
@@ -633,10 +822,7 @@ function DashboardTaskWaves(props: {
 function DashboardFooter({ theme }: { theme: DashboardTheme }) {
   return (
     <box height={1} paddingX={1}>
-      <text fg={theme.muted}>
-        ↑↓ navigate · →/enter expand · ← collapse/close · tab details · i run/resume · s stop · r
-        refresh · esc/q close
-      </text>
+      <text fg={theme.muted}>{DASHBOARD_FOOTER_HINT}</text>
     </box>
   )
 }
@@ -728,20 +914,23 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
       id: "makina.dashboard.tree.expand.right",
       title: "Expand selected plan",
       bind: "right",
-      enabled: () => focusedPane() === "plans" && activeItem()?.kind === "plan",
+      enabled: () =>
+        focusedPane() === "plans" && activeItem() !== undefined && activeItem()?.kind !== "file",
       run: expandSelected,
     },
     {
       id: "makina.dashboard.tree.expand.enter",
       title: "Expand selected plan",
       bind: "enter",
-      enabled: () => focusedPane() === "plans" && activeItem()?.kind === "plan",
+      enabled: () =>
+        focusedPane() === "plans" && activeItem() !== undefined && activeItem()?.kind !== "file",
       run: expandSelected,
     },
     {
       id: "makina.dashboard.tree.collapse",
       title: "Collapse plan or close Makina",
       bind: "left",
+      enabled: () => focusedPane() === "plans",
       run: collapseSelected,
     },
     {

@@ -6,8 +6,8 @@ kind: task
 depends_on: [pure-timeline-grouping]
 gated: false
 touches: [src/tuiDashboard.tsx, test/tuiDashboard.render.test.tsx]
-status: todo
-merged_as: ""
+status: done
+merged_as: "c5dfbcf1aa32489d698a147d77bc0886c852fa7c"
 checks:
   - name: timeline-render
     command: bun test test/tuiDashboard.render.test.tsx
