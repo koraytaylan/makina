@@ -1,11 +1,13 @@
 import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
 import { ensureDraftsDir, listDrafts, matchDraftName } from "./drafts.ts"
+import { executionEnvironment } from "./execution.ts"
 import { runPlanPreflight } from "./feasibility.ts"
 import { gitOk, isGitRepo, revParse } from "./git.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { validatePlan } from "./plan.ts"
 import { planningAttachments, planningCoordinator } from "./planningPrompts.ts"
+import { verifyPlanRecordReadiness } from "./repair.ts"
 import { admitSessionPrompt, type SessionApi } from "./sessions.ts"
 
 const PLAN_NUMBER_WIDTH = 4
@@ -119,8 +121,8 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
     return `refused: draft ${name} does not satisfy the authoring contract — nothing was written to the repository:\n${issues.map((issue) => `- ${issue}`).join("\n")}`
   }
 
-  await runPlanPreflight(plan, root, log)
   const publishAs = await publicationName(root, name, log)
+  if (plan.preflightChecks) await verifyDraftPublication(root, draftPath, publishAs, log)
   const rel = join("docs", "plans", publishAs)
   const dest = join(root, rel)
   await copyDraft(root, draftPath, dest)
@@ -147,6 +149,38 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
     "",
     "Approval only publishes and commits the plan; implementation was not started.",
   ].join("\n")
+}
+
+/** Prove a legacy draft at its final path on a clean committed baseline, without publishing first. */
+async function verifyDraftPublication(
+  root: string,
+  draftPath: string,
+  publishAs: string,
+  log: (message: string) => void,
+): Promise<void> {
+  const environment = await executionEnvironment(root)
+  const directory = join(environment.variables.TMPDIR!, "legacy-approval")
+  let attached = false
+  try {
+    await gitOk(root, ["worktree", "add", "--detach", directory, "HEAD"])
+    attached = true
+    const relPath = join("docs", "plans", publishAs)
+    const dest = join(directory, relPath)
+    await copyDraft(directory, draftPath, dest)
+    await rewritePlanName(dest, draftPath.split("/").pop()!, publishAs)
+    const { plan, issues } = await validatePlan(dest)
+    if (!plan) throw new Error(`invalid approval baseline: ${issues.join("; ")}`)
+    await gitOk(directory, ["add", "--", relPath])
+    await gitOk(directory, ["commit", "-m", `docs(plans): verify legacy ${publishAs}`])
+    await verifyPlanRecordReadiness(directory, plan)
+    await runPlanPreflight(plan, directory, log)
+  } finally {
+    try {
+      if (attached) await gitOk(root, ["worktree", "remove", "--force", directory])
+    } finally {
+      await environment.dispose()
+    }
+  }
 }
 
 /** Remove a copied draft that fails validation so it cannot be committed as approved. */

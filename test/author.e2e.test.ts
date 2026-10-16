@@ -11,6 +11,7 @@ import { join } from "node:path"
 import process from "node:process"
 import { approvePlan, existingPlans, nextPlanNumber, startPlanAuthor } from "../src/author.ts"
 import { draftsDir, ensureDraftsDir, listDrafts } from "../src/drafts.ts"
+import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { validatePlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
@@ -396,6 +397,53 @@ test(
     // Approving again finds nothing staged.
     const again = await approvePlan({ root, arg: "", log: noop })
     expect(again).toStartWith("nothing to approve")
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)
+
+test.each(["passing", "failed", "mutating"])(
+  "legacy approval proves the final published path in isolation: %s witness",
+  async (kind) => {
+    stagingFor()
+    const root = await buildRepo(`legacy-preflight-${kind}`)
+    const name = "0004-add-math-functions"
+    const draft = await stageDraft(root, name)
+    const command =
+      kind === "passing"
+        ? `test -f docs/plans/${name}/witness.txt && git diff --quiet && git diff --cached --quiet`
+        : kind === "failed"
+          ? "exit 1"
+          : "touch unexpected.txt"
+    await writeFile(join(draft, "witness.txt"), "baseline witness\n")
+    await writeFile(
+      join(draft, "PLAN.md"),
+      `---\npreflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
+    )
+    await writeFile(
+      join(draft, "ARCHITECTURE.md"),
+      `${ARCHITECTURE}\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| add-math-functions | Existing baseline | Published fixture is readable | baseline |\n`,
+    )
+    await writeFile(join(root, "notes.txt"), "preserve staged work\n")
+    await gitOk(root, ["add", "notes.txt"])
+    const head = await gitOk(root, ["rev-parse", "HEAD"])
+    const staged = await gitOk(root, ["diff", "--cached", "--binary"])
+    const approval = approvePlan({ root, arg: "0004", log: noop })
+    if (kind === "passing") {
+      expect(await approval).toStartWith("approved:")
+      expect(await Bun.file(join(root, "docs/plans", name, "witness.txt")).text()).toBe(
+        "baseline witness\n",
+      )
+    } else {
+      await expect(approval).rejects.toThrow(
+        kind === "failed" ? "Plan feasibility failed" : "changed the checkout",
+      )
+      expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
+      expect(await listDrafts(root)).toEqual([name])
+      expect(await Bun.file(join(root, "docs/plans", name, "PLAN.md")).exists()).toBe(false)
+    }
+    expect(await gitOk(root, ["diff", "--cached", "--binary"])).toBe(staged)
+    expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain("legacy-approval")
+    expect(await Bun.file(join(root, "unexpected.txt")).exists()).toBe(false)
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )

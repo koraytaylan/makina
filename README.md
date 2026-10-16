@@ -55,6 +55,17 @@ These must run before future product code exists, not demand its implementation.
 A read-only baseline proof may create ignored build artifacts but may not alter
 tracked/untracked project files or HEAD; failure blocks approval/readiness.
 
+Approval and implementation/repair admission also exercise the factory's read-only
+plan-record preparation against the committed baseline, requiring every packet
+and core document to be tracked; ordinary resumes refuse stale baselines,
+unresolved Git operations and wrongly owned or dirty preserved checkouts.
+Plan artifacts retain literal filenames, binary bytes and executable modes;
+unchanged blobs are not reread and changed progress reads are serialized rather
+than spawning an unbounded process per document.
+Legacy draft witnesses run at their final publication path in a disposable,
+committed checkout before publication, preserving the user's checkout and index
+when a proof fails.
+
 - The main chat owns preflight and user decisions; discovery owns the highest-level
   approach and decomposition, not task details.
 - Each plan architect owns its agreed scope, architecture and task breakdown;
@@ -145,6 +156,12 @@ commands or permission resources, or change unrelated sessions' environments.
 Workers preserve those variables, wait for command completion instead of polling
 with sleeps, and run required checks after their related edits rather than after
 each small edit; background commands must finish before a final report.
+Task gates run with restored approved plan artifacts; changing those artifacts
+invalidates the proof, and task/integration reviewers cannot accept a checkout
+they changed without fresh verification and independent review.
+Landing also rechecks the accepted task snapshot and the original clean base
+checkout, preserving user edits, branch changes and advanced base commits rather
+than restoring over them or landing stale evidence.
 Host gates stop at the first failure, log start/exit timing, and default to a
 one-hour execution deadline (override `timeout_ms` on a gate for longer proofs).
 A timeout is an explicit blocker, not an automatic rerun with a larger budget;
