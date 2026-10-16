@@ -8,6 +8,9 @@ gated: false
 touches: [src/dashboard.ts, test/dashboard.test.ts]
 status: todo
 merged_as: ""
+checks:
+  - name: dashboard-projection
+    command: bun test test/dashboard.test.ts
 ---
 
 ## Outcome and boundaries

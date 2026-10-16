@@ -8,6 +8,9 @@ gated: false
 touches: [src/dashboardWaves.ts, test/dashboardWaves.test.ts]
 status: todo
 merged_as: ""
+checks:
+  - name: wave-layout
+    command: bun test test/dashboardWaves.test.ts
 ---
 
 # Add the pure dependency-wave layout module

@@ -8,6 +8,9 @@ gated: false
 touches: [src/tuiDashboard.tsx, test/tuiDashboard.render.test.tsx]
 status: todo
 merged_as: ""
+checks:
+  - name: dashboard-render
+    command: bun test test/tuiDashboard.render.test.tsx
 ---
 
 ## Outcome and ownership

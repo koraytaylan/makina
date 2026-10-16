@@ -47,6 +47,13 @@ objective: >-
   or implementation.
 depends_on: []
 status: todo
+checks:
+  - name: lint
+    command: bun run check
+  - name: suite
+    command: bun run test
+  - name: types
+    command: bunx --no-install tsc --noEmit
 ---
 
 # Plan 0001 — Dashboard wave chart
