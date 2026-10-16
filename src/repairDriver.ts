@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { verifyRepairFeasibility } from "./feasibility.ts"
+import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
 import { gitOk } from "./git.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { verifyFactoryRunRecovery } from "./recover.ts"
@@ -33,6 +33,7 @@ export interface RepairDriverOptions {
   config: FactoryConfig
   models: Record<RepairRole, string>
   turns: PromptOptions
+  modelExists?: ReadinessModelLookup
 }
 
 /** Host-enforced architect repair/review loop, with bounded passes and independent acceptance. */
@@ -129,7 +130,7 @@ export class RepairDriver implements TaskDriver {
     await (review.targets as string[]).reduce(async (previous, target) => {
       await previous
       await verifyFactoryRunRecovery(this.options.root, target)
-      await verifyRepairFeasibility(this.options.root, target, signal)
+      await verifyRepairFeasibility(this.options.root, target, signal, this.options.modelExists)
     }, Promise.resolve())
     if ((await repairSnapshot(this.options.root)) !== this.revision)
       return this.reject(
@@ -395,7 +396,11 @@ async function repairSnapshot(root: string): Promise<string> {
         .filter((slug) => slug !== undefined && planDirectoryPattern.test(slug)),
     ),
   ]
-  const protectedRecords = [...paths, ...slugs.map((slug) => `.makina/factory/${slug}/state.json`)]
+  const protectedRecords = [
+    ...paths,
+    ".makina/factory.toml",
+    ...slugs.map((slug) => `.makina/factory/${slug}/state.json`),
+  ]
   const records = await Promise.all(protectedRecords.map((path) => recordDigest(root, path)))
   return createHash("sha256").update(JSON.stringify({ head, diff, status, records })).digest("hex")
 }

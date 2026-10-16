@@ -152,6 +152,7 @@ export class RepairAgents {
       config: run.config,
       models: run.models,
       turns,
+      modelExists: this.modelExists,
     })
     try {
       const result = await driveTaskOrchestrator(task, run.driver)

@@ -223,6 +223,8 @@ test("the reviewer validates real repaired records, not just the developer's com
   h.setWorker(async (role) => {
     if (role !== "reviewer") {
       await writeFile(path, "repaired\n")
+      await gitOk(h.root, ["add", "--", path])
+      await gitOk(h.root, ["commit", "-qm", "fix(plan): repair status record"])
       return completeReport("Repaired plan 4 status")
     }
     expect(await readFile(path, "utf8")).toBe("repaired\n")
@@ -615,6 +617,47 @@ test("repair rejects a review target outside the published plan namespace", asyn
   expect(result.ok).toBe(false)
   expect(result.error).toContain("no valid targeted-plan proof record")
 })
+
+test("repair rejects a nonexistent published target even when independent review claims acceptance", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  h.setWorker((role) =>
+    Promise.resolve(
+      role === "reviewer"
+        ? ACCEPT_REPAIR.replace("0004-target", "0005-missing")
+        : completeReport("Claimed repair complete"),
+    ),
+  )
+  await h.invoke()
+  expect(JSON.parse((await h.feedback()).content).ok).toBe(false)
+})
+
+test("review cannot change ignored factory configuration to make admission pass", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  h.setWorker(async (role) => {
+    if (role !== "reviewer") return completeReport("Claimed repair complete")
+    await writeFile(join(h.root, ".makina/factory.toml"), 'base_branch="other"\n')
+    return ACCEPT_REPAIR
+  })
+  await h.invoke()
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("Reviewer changed the repository")
+})
+
+test.each(["developer", "reviewer"])(
+  "repair cannot accept an unavailable implementation %s model",
+  async (role) => {
+    const h = await fixture()
+    await h.configure(`${FAST_RETRIES}\n[models]\n${role}="test/unavailable"\n`)
+    await h.invoke()
+    const result = JSON.parse((await h.feedback()).content)
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain(`factory.toml models.${role}`)
+    expect(result.error).toContain("not an available model")
+  },
+)
 
 test("an early coordinator continuation does not reuse attachment offsets against rewritten text", async () => {
   const h = await fixture()

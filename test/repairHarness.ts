@@ -216,6 +216,7 @@ export async function repairHarness(options: { git?: boolean; nested?: boolean }
     await gitOk(root, ["config", "user.email", "test@example.invalid"])
     await gitOk(root, ["config", "user.name", "Test"])
     await gitOk(root, ["commit", "--allow-empty", "-qm", "chore: seed repository"])
+    await seedRepairPlan(root)
   }
   const h = repairSessionHarness(root)
   if (options.nested) {
@@ -242,7 +243,7 @@ export async function repairHarness(options: { git?: boolean; nested?: boolean }
     },
     configure: async (text: string) => {
       await mkdir(join(root, ".makina"), { recursive: true })
-      await writeFile(join(root, ".makina/factory.toml"), text)
+      await writeFile(join(root, ".makina/factory.toml"), `base_branch = "main"\n${text}`)
     },
     feedback: (sessionId = "invoking-session", signal = new AbortController().signal) =>
       tools
@@ -255,4 +256,27 @@ export async function repairHarness(options: { git?: boolean; nested?: boolean }
         delivery,
       } as CommandInvocation),
   }
+}
+
+async function seedRepairPlan(root: string): Promise<void> {
+  const path = join(root, "docs/plans/0004-target")
+  await mkdir(join(path, "tasks"), { recursive: true })
+  await mkdir(join(root, ".makina"))
+  await writeFile(join(root, ".gitignore"), ".makina/\n")
+  await writeFile(join(root, ".makina/factory.toml"), 'base_branch = "main"\n')
+  await writeFile(
+    join(path, "PLAN.md"),
+    "---\nobjective: Repair target\nstatus: todo\n---\n# Scope\n",
+  )
+  await writeFile(join(path, "STATUS.md"), "---\nstatus: todo\n---\n")
+  await writeFile(
+    join(path, "ARCHITECTURE.md"),
+    "# Architecture\n\n## Invariants\n\nNone — no shared invariants.\n\n## State\n\nNone — no state.\n\n## Untrusted inputs\n\nNone — no input.\n",
+  )
+  await writeFile(
+    join(path, "tasks/0101-proof.md"),
+    "---\nid: proof\ntitle: Proof\nworkstream: '0100'\nkind: task\ndepends_on: []\ngated: false\ntouches: [src/proof.ts]\nstatus: todo\nmerged_as: ''\nchecks: [{name: focused, command: 'git diff --check'}]\n---\n# Proof\n\n**Steps:**\n1. Implement the proof.\n\n- **Done when:** `git diff --check` succeeds.\n",
+  )
+  await gitOk(root, ["add", "--", ".gitignore", "docs/plans"])
+  await gitOk(root, ["commit", "-qm", "test: seed published repair target"])
 }

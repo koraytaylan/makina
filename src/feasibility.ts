@@ -2,15 +2,41 @@ import { join } from "node:path"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { runGates } from "./gates.ts"
-import { revParse, statusClean } from "./git.ts"
+import { currentBranch, isGitRepo, revParse, statusClean } from "./git.ts"
 import { loadPlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
-import type { Plan } from "./types.ts"
+import { planStatusError } from "./status.ts"
+import type { FactoryConfig, Plan } from "./types.ts"
 
 const FEASIBILITY_SECTION = /^## Feasibility\s*\n([\s\S]*?)(?=^## |$(?![\s\S]))/mu
 const TABLE_COLUMNS = 4
 const TABLE_HEADER_ROWS = 2
 const TABLE_DELIMITER = /(?<!\\)\|/u
+
+/** Optional host catalog lookup; it never selects a replacement model. */
+export type ReadinessModelLookup = (model: string, root: string) => Promise<boolean>
+
+async function configuredModelIssue(
+  root: string,
+  config: FactoryConfig,
+  modelExists?: ReadinessModelLookup,
+): Promise<string | undefined> {
+  if (!modelExists) return undefined
+  const roles = ["orchestrator", "developer", "reviewer", "architect"] as const
+  const invalidRole = (
+    await Promise.all(
+      roles.map(async (role) => {
+        const value = config.models[role]
+        if (!value) return
+        return (await modelExists(value, root)) ? undefined : { role, value }
+      }),
+    )
+  ).find((result) => result !== undefined)
+  if (invalidRole) {
+    return `refused: factory.toml models.${invalidRole.role} = "${invalidRole.value}" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own`
+  }
+  return undefined
+}
 
 /** Every runnable packet needs a source-backed compatibility witness, not an escape hatch. */
 export function feasibilityIssue(plan: Plan): string | undefined {
@@ -67,18 +93,58 @@ export async function runPlanPreflight(
   if (failed) throw new Error(`Plan feasibility failed before implementation:\n${failed.output}`)
 }
 
-/** Saved-state consistency is insufficient: repair must also prove every pending packet is feasible. */
+/** Shared read-only implementation admission proof; repair must not maintain a weaker copy. */
+export async function implementationReadiness(
+  root: string,
+  plan: Plan,
+  config: FactoryConfig,
+  options: {
+    log: (message: string) => void
+    signal?: AbortSignal
+    modelExists?: ReadinessModelLookup
+  },
+): Promise<string | undefined> {
+  const modelIssue = await configuredModelIssue(root, config, options.modelExists)
+  if (modelIssue) return modelIssue
+  if (!(await isGitRepo(root))) {
+    return `refused: ${root} is not a git repository — the makina factory works inside git repositories only (it creates per-task worktrees, branches, and landings)`
+  }
+  const branch = await currentBranch(root)
+  if (branch !== config.baseBranch) {
+    return `refused: the repository is on '${branch}' but base_branch is '${config.baseBranch}' — check out the base branch first`
+  }
+  if (!(await statusClean(root))) {
+    return "refused: the working tree is not clean — commit or stash before running the factory"
+  }
+  const dependencyError = await planStatusError(root, plan.slug, plan.dependsOn)
+  if (dependencyError) return dependencyError
+  if (plan.tasks.filter((task) => !task.gated).every((task) => task.status === "done")) {
+    return `nothing to run: every task of ${plan.slug} is already done or gated`
+  }
+  const issue = verificationIssue(plan, config)
+  if (issue) return `refused: ${issue}`
+  await runPlanPreflight(plan, root, options.log, options.signal)
+  return undefined
+}
+
+/** Prove admission even when refusal happened before a checkpoint could be created. */
 export async function verifyRepairFeasibility(
   root: string,
   slug: string,
   signal?: AbortSignal,
+  modelExists?: ReadinessModelLookup,
 ): Promise<void> {
   const checkpoint = await loadCheckpoint(root, slug)
-  if (!checkpoint || checkpoint.phase === "landed") return
-  const plan = await loadPlan(join(root, checkpoint.planDir))
-  const issue = feasibilityIssue(plan)
-  if (issue) throw new Error(issue)
-  const proofIssue = verificationIssue(plan, parseFactoryConfig(await readFactoryConfigText(root)))
-  if (proofIssue) throw new Error(proofIssue)
-  await runPlanPreflight(plan, root, () => undefined, signal)
+  const plan = await loadPlan(join(root, "docs", "plans", slug))
+  if (checkpoint && checkpoint.phase !== "landed") {
+    const issue = feasibilityIssue(plan)
+    if (issue) throw new Error(issue)
+  }
+  const refusal = await implementationReadiness(
+    root,
+    plan,
+    parseFactoryConfig(await readFactoryConfigText(root)),
+    { log: () => undefined, signal, modelExists },
+  )
+  if (refusal && !refusal.startsWith("nothing to run:")) throw new Error(refusal)
 }

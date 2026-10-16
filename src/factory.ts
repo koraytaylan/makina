@@ -12,16 +12,14 @@ import {
 } from "./checkpoint.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { runPlanPreflight } from "./feasibility.ts"
+import { implementationReadiness } from "./feasibility.ts"
 import { type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {
   branchExists,
   commitAll,
-  currentBranch,
   diffOmittingLockfiles,
   git,
   gitOk,
-  isGitRepo,
   mergeBase,
   mergeBranch,
   revParse,
@@ -30,12 +28,7 @@ import {
 } from "./git.ts"
 import { noop } from "./noop.ts"
 import { loadPlan, withFrontmatter } from "./plan.ts"
-import {
-  architectTaskChecks,
-  integrationChecks,
-  taskChecks,
-  verificationIssue,
-} from "./planChecks.ts"
+import { architectTaskChecks, integrationChecks, taskChecks } from "./planChecks.ts"
 import { planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
 import {
   architectTakeoverPacket,
@@ -62,13 +55,7 @@ import {
   takeActivityWarnings,
   taskRoleApi,
 } from "./sessions.ts"
-import {
-  planStatusError,
-  ROLLUP_COMPLETE,
-  recordPlanRun,
-  recordRollupRow,
-  writeStatusMarker,
-} from "./status.ts"
+import { ROLLUP_COMPLETE, recordPlanRun, recordRollupRow, writeStatusMarker } from "./status.ts"
 import {
   driveTaskOrchestrator,
   finishTaskOrchestrator,
@@ -319,54 +306,18 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<FactoryDeps> 
 /** Refuse unsafe inputs before dispatch; a missing state ignore rule is committed on the base branch. */
 async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> {
   const { root, plan, config, log } = deps
-  const slug = plan.slug
-  // Configured role models must exist in this opencode instance: a wrong id
-  // would let opencode silently substitute an arbitrary catalog model. The
-  // plugin never picks from the catalog itself — roles run on exactly the
-  // configured model, or unset roles run in the invoking session on its model.
-  if (deps.modelExists) {
-    const roles = ["orchestrator", "developer", "reviewer", "architect"] as const
-    const invalidRole = (
-      await Promise.all(
-        roles.map(async (role) => {
-          const value = config.models[role]
-          if (!value) {
-            return
-          }
-          const ref = parseModelRef(value)
-          return (await deps.modelExists?.(ref, root)) ? undefined : { role, value }
-        }),
-      )
-    ).find((result) => result !== undefined)
-    if (invalidRole) {
-      return `refused: factory.toml models.${invalidRole.role} = "${invalidRole.value}" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own`
-    }
-  }
-  if (!(await isGitRepo(root))) {
-    return `refused: ${root} is not a git repository — the makina factory works inside git repositories only (it creates per-task worktrees, branches, and landings)`
-  }
-  const branch = await currentBranch(root)
-  if (branch !== config.baseBranch) {
-    return `refused: the repository is on '${branch}' but base_branch is '${config.baseBranch}' — check out the base branch first`
-  }
-  if (!(await statusClean(root))) {
-    return "refused: the working tree is not clean — commit or stash before running the factory"
-  }
-  const dependencyError = await planStatusError(root, slug, plan.dependsOn)
-  if (dependencyError) {
-    return dependencyError
-  }
-  if (plan.tasks.filter((task) => !task.gated).every((task) => task.status === "done")) {
-    return `nothing to run: every task of ${slug} is already done or gated`
-  }
-  const checkIssue = verificationIssue(plan, config)
-  if (checkIssue) return `refused: ${checkIssue}`
+  const lookup = deps.modelExists
   try {
-    await runPlanPreflight(plan, root, log, deps.signal)
+    return await implementationReadiness(root, plan, config, {
+      log,
+      signal: deps.signal,
+      modelExists: lookup
+        ? (model, directory) => lookup(parseModelRef(model), directory)
+        : undefined,
+    })
   } catch (error) {
     return `refused: ${errorMessage(error)}`
   }
-  return undefined
 }
 
 /** Run under the caller's lock and persist the failed phase before propagating lifecycle errors. */

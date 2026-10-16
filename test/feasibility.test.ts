@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
+import { runFactory } from "../src/factory.ts"
 import { feasibilityIssue, runPlanPreflight, verifyRepairFeasibility } from "../src/feasibility.ts"
 import { gitOk } from "../src/git.ts"
 import { loadPlan } from "../src/plan.ts"
@@ -13,6 +14,7 @@ import { repairSessionHarness } from "./repairHarness.ts"
 
 const roots: string[] = []
 const SLUG = "0004-target"
+const REFUSAL_PREFIX = /^refused: /u
 const signal = () => new AbortController().signal
 const models = {
   architect: "test/architect",
@@ -164,4 +166,118 @@ test("repair executes passing baseline witnesses without pretending pending prod
   const plan = await loadPlan(join(root, "docs/plans", SLUG))
   expect(plan.tasks[0].status).toBe("todo")
   expect(plan.tasks[0].mergedAs).toBe("")
+})
+
+async function replaceRecord(root: string, file: string, before: string, after: string) {
+  const path = join(root, "docs/plans", SLUG, file)
+  await writeFile(path, (await readFile(path, "utf8")).replace(before, after))
+  await gitOk(root, ["add", "--", path])
+  await gitOk(root, ["commit", "-qm", "test: change admission contract"])
+}
+
+async function refusedFixture(kind: string) {
+  const { root } = await fixture(kind === "failed baseline" ? "test 24 -ge 31" : undefined)
+  if (kind === "undeclared witness") {
+    await replaceRecord(root, "ARCHITECTURE.md", "| budget |", "| R+U+T |")
+  }
+  if (kind === "missing proof") {
+    await replaceRecord(
+      root,
+      "tasks/0101-proof.md",
+      "checks: [{name: focused, command: 'test -f src/proof.ts'}]\n",
+      "",
+    )
+  }
+  if (kind === "conflicting proof") {
+    await writeFile(
+      join(root, ".makina/factory.toml"),
+      ['base_branch="main"', "[[gates]]", 'name="group"', 'command="git status --short"', ""].join(
+        "\n",
+      ),
+    )
+  }
+  if (kind === "dirty checkout") await writeFile(join(root, "user.txt"), "preserve me\n")
+  if (kind === "wrong branch") await gitOk(root, ["switch", "-c", "other"])
+  if (kind === "unfinished dependency") {
+    await replaceRecord(
+      root,
+      "PLAN.md",
+      "status: todo",
+      "status: todo\ndepends_on: [0003-prerequisite]",
+    )
+  }
+  return root
+}
+
+test.each([
+  ["undeclared witness", "unavailable preflight check"],
+  ["failed baseline", "Plan feasibility failed"],
+  ["missing proof", "no approved lightweight proof"],
+  ["conflicting proof", "conflicts with factory configuration"],
+  ["dirty checkout", "working tree is not clean"],
+  ["wrong branch", "check out the base branch first"],
+  ["unfinished dependency", "refused"],
+])("repair and implementation agree before a checkpoint exists: %s", async (kind, message) => {
+  const root = await refusedFixture(kind)
+  const plan = await loadPlan(join(root, "docs/plans", SLUG))
+  const h = repairSessionHarness(root)
+  h.api.environment = () => Promise.resolve()
+  const config = parseFactoryConfig(await readFile(join(root, ".makina/factory.toml"), "utf8"))
+  const refusal = await runFactory({
+    root,
+    plan,
+    config,
+    api: h.api,
+    invokingSessionID: "coordinator",
+    log: () => undefined,
+  })
+  expect(refusal).toContain(message)
+  expect(h.create).not.toHaveBeenCalled()
+  expect(await loadCheckpoint(root, SLUG)).toBeUndefined()
+  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow(
+    refusal.replace(REFUSAL_PREFIX, ""),
+  )
+  h.sessions.set("coordinator", { title: "coordinator" })
+  const driver = new RepairDriver({
+    api: h.api,
+    root,
+    parentId: "coordinator",
+    brief: "Repair original admission refusal",
+    config: { ...config, integrationReviewIterations: 1 },
+    models,
+    turns: { retries: 1, backoffMs: 1 },
+  })
+  expect(await driver.advance("", signal())).toMatchObject({ stage: "review" })
+  const outcome = await driver.advance("", signal())
+  expect(outcome.outcome?.ok).toBe(false)
+  expect(outcome.evidence).toContain(message)
+  expect(await loadCheckpoint(root, SLUG)).toBeUndefined()
+  await driver.dispose()
+})
+
+test("repair refuses nonexistent targets rather than treating absent run state as readiness", async () => {
+  const { root } = await fixture()
+  await expect(verifyRepairFeasibility(root, "0005-missing")).rejects.toThrow()
+})
+
+test("repair independently executes baseline witnesses for never-started plans before accepting", async () => {
+  const { root } = await fixture("printf witness >> .makina/witness.log")
+  const h = repairSessionHarness(root)
+  h.api.environment = () => Promise.resolve()
+  h.sessions.set("coordinator", { title: "coordinator" })
+  const driver = new RepairDriver({
+    api: h.api,
+    root,
+    parentId: "coordinator",
+    brief: "Prove a never-started plan can begin",
+    config: parseFactoryConfig('base_branch="main"'),
+    models,
+    turns: { retries: 1, backoffMs: 1 },
+  })
+  expect(await driver.advance("", signal())).toMatchObject({ stage: "review" })
+  expect((await driver.advance("", signal())).outcome?.ok).toBe(true)
+  expect(await readFile(join(root, ".makina/witness.log"), "utf8")).toBe("witness")
+  expect(await loadCheckpoint(root, SLUG)).toBeUndefined()
+  expect((await loadPlan(join(root, "docs/plans", SLUG))).tasks[0].status).toBe("todo")
+  await driver.dispose()
 })

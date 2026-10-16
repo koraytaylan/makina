@@ -181,7 +181,12 @@ a failed proof; a negative proof must declare `expectedExitCode` as a JSON field
 The returned host stage determines the next role: a rejected repair stays in
 `architect`, not `review`, regardless of how many calls the coordinator made.
 Repair aims to make implementation safe to continue, not merely fix a document:
-before accepting a targeted saved run, the host independently verifies its current
+before accepting any targeted plan, including a plan refused before a saved run
+exists, the host reruns the same repository admission checks as implementation:
+available configured role models, configured base branch, clean checkout,
+completed dependencies, executable proof authority and baseline feasibility
+witnesses; missing targets fail closed.
+For a targeted saved run, the host also independently verifies its current
 baseline, owned clean checkouts, preserved accepted task work, and plan records.
 It also verifies every pending packet's feasibility, including unstarted tasks,
 and executes the plan's approved baseline witnesses; a consistent checkpoint or
