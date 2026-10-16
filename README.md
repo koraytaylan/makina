@@ -243,6 +243,11 @@ focuses its workstream and task rows, where ↑/↓ navigates, →/← expands/c
 workstreams, and → on a task opens its packet (← returns to the timeline).
 From a task row, ← collapses and selects its workstream; another ← returns to
 the sidebar (ungrouped tasks return directly); Escape or q closes the dashboard.
+The sidebar groups packets under **Tasks → Workstream → Task**, using **No workstream**
+for ungrouped tasks, with plan documents alongside Tasks and Timeline.
+Task statuses are shown as readable labels in both the sidebar and timeline,
+including processing/review stages; ← on an already-collapsed sidebar plan closes
+the dashboard.
 
 ## Use
 

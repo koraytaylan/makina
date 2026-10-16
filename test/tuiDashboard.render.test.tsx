@@ -24,7 +24,7 @@ const SLUG = "0001-widget"
 const ACCENT_HUE_STEP = 400
 const SUBTITLE = "Timeline — logical order, not elapsed time"
 const FOOTER =
-  "↑↓ navigate · →/enter expand/open · ← collapse/back · tab pane · i run/resume · s stop · r refresh · esc/q close"
+  "↑↓ navigate · →/enter expand/open · ← collapse/back/close · tab pane · i run/resume · s stop · r refresh · esc/q close"
 const WORKSTREAM_ROW_INDENT = "    "
 const GROUP_LABEL_LIMIT = 26
 const LONG_WORKSTREAM_LENGTH = GROUP_LABEL_LIMIT + WORKSTREAM_ROW_INDENT.length
@@ -166,6 +166,7 @@ function dashboardHarness(running = false) {
   } as unknown as TuiContext
   return {
     context,
+    onClose: mock(noop),
     tick: () => tick(),
     run(id: string) {
       const command = commands.get(`makina.dashboard.${id}`)
@@ -222,7 +223,7 @@ async function renderDashboard(width = WIDE_WIDTH, panelWidth = () => width, run
         root={root}
         sessionID="dashboard"
         panelWidth={panelWidth()}
-        onClose={noop}
+        onClose={harness.onClose}
         context={harness.context}
       />
     ),
@@ -241,6 +242,77 @@ function selectedTimelineText(): string | undefined {
   const row = setup?.renderer.root.findDescendantById("makina.timeline.selected")
   return row instanceof TextRenderable ? row.plainText : undefined
 }
+
+test("Left closes only an already-collapsed sidebar plan", async () => {
+  await fixture([packet("a", "Ash")])
+  const harness = await renderDashboard()
+  harness.run("tree.collapse")
+  expect(harness.onClose).toHaveBeenCalledTimes(1)
+  harness.onClose.mockClear()
+  harness.run("tree.expand.right")
+  harness.run("tree.collapse")
+  await waitFrame("▸ 0001-widget", "Timeline")
+  expect(harness.onClose).not.toHaveBeenCalled()
+  harness.run("tree.collapse")
+  expect(harness.onClose).toHaveBeenCalledTimes(1)
+})
+
+test("sidebar Tasks expands through workstreams to exact packets and collapses one level at a time", async () => {
+  await fixture([
+    packet("a", "Ash", "done", { workstream: "Build" }),
+    packet("b", "Bee", "in_progress", { workstream: "Build" }),
+    packet("c", "Cat", "failed"),
+  ])
+  const harness = await renderDashboard()
+  selectTimeline(harness)
+  harness.run("plan.next")
+  harness.run("tree.expand.right")
+  harness.run("plan.next")
+  await waitFrame("▸ Build")
+  harness.run("tree.expand.right")
+  harness.run("plan.next")
+  let frame = await waitFrame(["a: Ash", "b: Bee", "✓ done", "▶ processing", "Packet body Ash"])
+  expect(frame).not.toContain(SUBTITLE)
+  expect(frame).not.toContain("c: Cat") // Fallback workstream remains collapsed.
+  harness.run("tree.expand.right") // Packet detail focus.
+  expect(harness.enabled("plan.next")).toBe(false)
+  harness.run("tree.collapse") // Back to the sidebar task.
+  harness.run("tree.collapse") // Collapse and select Build.
+  frame = await waitFrame("▸ Build", "Packet body Ash")
+  expect(frame).not.toContain("Packet body Ash")
+  harness.run("tree.collapse") // Tasks root.
+  harness.run("tree.collapse") // Collapse Tasks.
+  await waitFrame("▸ Tasks", "▸ Build")
+  harness.run("tree.collapse") // Plan.
+  harness.run("tree.collapse") // Collapse plan, but do not close.
+  await waitFrame("▸ 0001-widget", "Timeline")
+  expect(harness.onClose).not.toHaveBeenCalled()
+  harness.run("tree.collapse")
+  expect(harness.onClose).toHaveBeenCalledTimes(1)
+})
+
+test("sidebar and chart timeline expose readable statuses for every task state", async () => {
+  await fixture([
+    packet("a", "Todo"),
+    packet("b", "Active", "in_progress"),
+    packet("c", "Review", "in_review"),
+    packet("d", "Done", "done"),
+    packet("e", "Failed", "failed"),
+    packet("f", "Unknown", "invalid"),
+  ])
+  const harness = await renderDashboard()
+  selectTimeline(harness)
+  const statuses = ["○ todo", "▶ processing", "◇ review", "✓ done", "✗ failed", "? unknown"]
+  await waitFrame(statuses)
+  harness.run("plan.next") // Tasks root.
+  harness.run("tree.expand.right")
+  harness.run("plan.next") // No workstream.
+  harness.run("tree.expand.right")
+  harness.run("plan.next") // First task.
+  const frame = await waitFrame([...statuses, "Packet body Todo"])
+  expect(frame).not.toContain(SUBTITLE)
+  for (const status of statuses) expect(occurrences(frame, status)).toBe(1)
+})
 
 function checkpointTask(stage: TaskCheckpoint["stage"], id: string): TaskCheckpoint {
   return {
@@ -324,6 +396,7 @@ test("dashboard markdown renders using the active OpenTUI runtime", async () => 
   expect(fallback).toContain("Execution: not started")
   expect(fallback).not.toContain("Widget")
   selectTimeline(harness)
+  harness.run("plan.next")
   harness.run("plan.next")
   harness.run("plan.next")
   const emptyFile = await waitFrame("This file is empty.", "Scope")
@@ -427,6 +500,15 @@ test("captured dashboard poll updates a rewritten checkpoint stage", async () =>
   // A published done status remains authoritative even while the checkpoint says review.
   expect(frame).toContain("█")
   expect(occurrences(frame, "d: Done (review)")).toBe(1)
+  harness.run("plan.next") // Tasks root.
+  harness.run("tree.expand.right")
+  harness.run("plan.next") // No workstream.
+  harness.run("tree.expand.right")
+  harness.run("plan.next") // First task.
+  await waitFrame(["◇ review (review)", "✓ done (review)", "Packet body Ash"])
+  await writeFile(join(directory, "state.json"), checkpoint("failed"))
+  harness.tick()
+  await waitFrame(["✗ failed (failed)", "✓ done (failed)"], "◇ review (review)")
 })
 
 test("all unresolved occurrences retain distinct labels and exact reason markers", async () => {
@@ -469,14 +551,18 @@ test("expanded plan document and packet remain file-only Markdown", async () => 
   selectTimeline(harness)
   await waitFrame(SUBTITLE)
   harness.run("plan.next")
+  harness.run("plan.next")
   let frame = await waitFrame("Build the widget", "Outcome:")
   expect(frame).toContain("Build the widget")
   expect(frame).not.toContain(SUBTITLE)
   expect(frame).not.toContain("W1")
   expect(frame).not.toContain("Scope")
   expect(frame).not.toContain("Execution:")
-  harness.run("plan.next")
-  harness.run("plan.next")
+  harness.run("plan.previous") // Tasks root.
+  harness.run("tree.expand.right")
+  harness.run("plan.next") // No workstream.
+  harness.run("tree.expand.right")
+  harness.run("plan.next") // Task packet.
   frame = await waitFrame("Packet body Ash.")
   expect(frame).toContain("tasks/0-packet.md")
   expect(frame).not.toContain(SUBTITLE)
@@ -528,7 +614,7 @@ test("terminal width 24 preserves sidebar clipping without a detail viewport or 
   const frame = await waitFrame([SLUG, "Planned", "↑↓ navigate"])
   expect(occurrences(frame, SLUG)).toBe(1)
   // The preserved 28-column sidebar exceeds the terminal; no detail content can fit.
-  for (const detail of ["Outcome:", "Tasks", SUBTITLE, "W1", "W2", "Ash", "Bee", "Scope"]) {
+  for (const detail of ["Outcome:", SUBTITLE, "W1", "W2", "Ash", "Bee", "Scope"]) {
     expect(frame).not.toContain(detail)
   }
 })
@@ -613,6 +699,7 @@ test("timeline arrows navigate rows, open task details, and collapse back to the
   await setup?.renderOnce()
   expect(selectedTimelineText()).toBeUndefined()
   harness.run("plan.next")
+  harness.run("plan.next")
   await waitFrame("Build the widget", SUBTITLE)
   harness.run("tree.collapse")
   await waitFrame("Build the widget", SUBTITLE)
@@ -663,7 +750,7 @@ test("workstream rows stay in the timeline rather than duplicating in the sideba
     expect(occurrences(frame, expected)).toBe(1)
   }
   expect(frame).not.toContain("Workstream")
-  expect(occurrences(frame, "2 tasks")).toBe(1)
+  expect(occurrences(frame, "2 tasks")).toBe(2)
 })
 
 test("empty plan Timeline shows the exact empty message", async () => {
@@ -681,6 +768,7 @@ test("empty plan Timeline shows the exact empty message", async () => {
   harness.run("plan.next")
   harness.run("plan.previous")
   harness.run("tree.collapse")
+  harness.run("plan.next")
   harness.run("plan.next")
   await waitFrame("Build the widget", "No task packets found.")
 })
@@ -704,6 +792,7 @@ test("flat timeline focuses only task rows and opens the exact duplicate-ID pack
   harness.run("tree.collapse")
   await setup?.renderOnce()
   expect(selectedTimelineText()).toBeUndefined()
+  harness.run("plan.next")
   harness.run("plan.next")
   await waitFrame("Build the widget", "same: Second")
 })

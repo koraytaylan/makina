@@ -1,0 +1,125 @@
+import { expect, test } from "bun:test"
+import type { DashboardPlan, DashboardTask } from "../src/dashboard.ts"
+import {
+  flattenTree,
+  type TreeItem,
+  taskTreeOption,
+  treeBranchKey,
+  treeParentIndex,
+} from "../src/dashboardTree.ts"
+import { timelineView } from "../src/dashboardWaves.ts"
+
+const WIDTH = 80
+
+function plan(slug: string, tasks: DashboardTask[]): DashboardPlan {
+  return {
+    slug,
+    tasks,
+    title: slug,
+    status: "planned",
+    progress: "ready",
+    outcome: "—",
+    scope: "Scope",
+    staged: false,
+    execution: "not started",
+    files: [
+      { path: "PLAN.md", content: "Scope" },
+      ...tasks.map((entry) => ({ path: entry.filePath!, content: entry.title })),
+    ],
+  }
+}
+
+function task(title: string, workstream?: string): DashboardTask {
+  return {
+    id: "duplicate",
+    title,
+    filePath: `tasks/${title}.md`,
+    status: "todo",
+    dependsOn: [],
+    workstream,
+  }
+}
+
+function tree(plans: DashboardPlan[], branches: string[] = []) {
+  return flattenTree({
+    plans,
+    branches,
+    expanded: plans.map((entry) => entry.slug),
+    views: plans.map((entry) => timelineView(entry.tasks, WIDTH)),
+  })
+}
+
+function expand(slug: string, item: TreeItem): string {
+  const key = treeBranchKey(slug, item)
+  if (!key) throw new Error("Expected an expandable task branch")
+  return key
+}
+
+test("task hierarchy preserves duplicate occurrences, fallback groups, and source-file identity", () => {
+  const owner = plan("one", [task("First", "Build"), task("Second", "Build"), task("Fallback")])
+  const plans = [owner]
+  const root: TreeItem = { kind: "tasks", planIndex: 0 }
+  expect(tree(plans).map((item) => item.kind)).toEqual(["plan", "timeline", "tasks", "file"])
+  const branches = [expand(owner.slug, root)]
+  const headers = tree(plans, branches).filter((item) => item.kind === "workstream")
+  expect(headers).toHaveLength(2)
+  branches.push(...headers.map((item) => expand(owner.slug, item)))
+  const items = tree(plans, branches)
+  const leaves = items.filter((item) => item.kind === "task")
+  expect(leaves.map((item) => owner.files[item.fileIndex]?.path)).toEqual([
+    "tasks/First.md",
+    "tasks/Second.md",
+    "tasks/Fallback.md",
+  ])
+  for (const leaf of leaves) {
+    const parent = items[treeParentIndex(items, leaf)]
+    expect(parent?.kind).toBe("workstream")
+    expect(parent && "groupKey" in parent ? parent.groupKey : undefined).toBe(leaf.groupKey)
+  }
+  const view = timelineView(owner.tasks, WIDTH)
+  const option = taskTreeOption({ item: headers[1]!, plan: owner, view, branches, limit: WIDTH })
+  expect(option?.name).toBe("    ▾ No workstream")
+  expect(items.filter((item) => item.kind === "file")).toHaveLength(1)
+})
+
+test("same-named workstreams and expansion state stay isolated per plan", () => {
+  const plans = [plan("one", [task("First", "Shared")]), plan("two", [task("Second", "Shared")])]
+  const roots = tree(plans).filter((item) => item.kind === "tasks")
+  const branches = roots.map((item) => expand(plans[item.planIndex]!.slug, item))
+  const headers = tree(plans, branches).filter((item) => item.kind === "workstream")
+  branches.push(expand(plans[0]!.slug, headers[0]!))
+  const items = tree(plans, branches)
+  expect(items.filter((item) => item.kind === "task").map((item) => item.planIndex)).toEqual([0])
+  expect(treeParentIndex(items, headers[1]!)).toBe(
+    items.findIndex((item) => item.kind === "tasks" && item.planIndex === 1),
+  )
+  // A refresh replaces objects, not the stable branch identities.
+  expect(
+    tree(
+      plans.map((entry) => structuredClone(entry)),
+      branches,
+    ),
+  ).toEqual(items)
+  expect(treeBranchKey("one", { kind: "file", planIndex: 0, fileIndex: 0 })).toBeUndefined()
+})
+
+test("empty and entirely ungrouped plans retain an expandable Tasks root", () => {
+  const plans = [plan("empty", []), plan("flat", [task("Only")])]
+  const branches = tree(plans)
+    .filter((item) => item.kind === "tasks")
+    .map((item) => expand(plans[item.planIndex]!.slug, item))
+  const items = tree(plans, branches)
+  expect(items.filter((item) => item.kind === "workstream").map((item) => item.planIndex)).toEqual([
+    1,
+  ])
+  const root = items.find((item) => item.kind === "tasks" && item.planIndex === 0)!
+  expect(
+    taskTreeOption({
+      item: root,
+      plan: plans[0]!,
+      view: timelineView([], WIDTH),
+      branches,
+      limit: WIDTH,
+    }),
+  ).toEqual({ name: "  ▾ Tasks", description: "0 tasks" })
+})
