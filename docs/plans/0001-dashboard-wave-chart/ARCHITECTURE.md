@@ -17,7 +17,7 @@ waves, not elapsed time, durations, or ETAs.
 
 | id | invariant | guards | enforced at |
 | --- | --- | --- | --- |
-| INV-1 | Every input task row of the selected plan renders exactly once: resolved rows occupy labeled wave columns and unresolved rows the unresolved group; no row is dropped, duplicated, or invented, at any width. | `test/dashboardWaves.test.ts` row-conservation assertions (waves + unresolved cover every input row, matched by identity); `test/tuiDashboard.render.test.tsx` frame assertions; layout output derives from the input row list, never from an id-keyed map that discards rows. | `src/dashboardWaves.ts`, `src/tuiDashboard.tsx` |
+| INV-1 | Every input task row is retained exactly once by pure layout at every width: resolved rows occupy logical waves and unresolved rows the unresolved group; no row is dropped, duplicated, or invented; composition displays every row exactly once when the preserved outer layout provides a visible detail viewport. | `test/dashboardWaves.test.ts` unconditional row-conservation assertions (waves + unresolved cover every input row, matched by identity); `test/tuiDashboard.render.test.tsx` feasible narrow-viewport frame assertions and separate no-crash/clipping test when no detail viewport exists. | `src/dashboardWaves.ts`, `src/tuiDashboard.tsx` |
 | INV-2 | One unresolved-and-visible policy end-to-end: duplicate ids, unknown dependencies, edges targeting ambiguous ids, dependency cycles, and transitive dependence on unresolved rows never receive a wave column; each affected row renders exactly once with reason codes in the fixed order `duplicate-id`, `unknown-dependency`, `ambiguous-dependency`, `cycle`, `upstream-unresolved`; never silent first-wins. | `test/dashboardWaves.test.ts` reason-code cases (duplicates, unknown deps, ambiguous edge targets, cycles, transitive blocks) with exact reason-list assertions; `test/tuiDashboard.render.test.tsx` unresolved-marker frames; the projection keeps raw `depends_on` strings so identity ambiguity reaches the layout unsanitized. | `src/dashboard.ts` projection, `src/dashboardWaves.ts` policy, `src/tuiDashboard.tsx` rendering |
 | INV-3 | Wave columns are labeled logical groups by longest prerequisite-chain depth (`W1..Wn`); tasks in the same wave are parallel; the chart conveys logical dependency order only — no elapsed time, durations, or ETAs. | `test/dashboardWaves.test.ts` depth, label, and parallel-grouping assertions with exact strings; `src/dashboardWaves.ts` imports no clock or time source and accepts none in its inputs. | `src/dashboardWaves.ts` |
 | INV-4 | Exactly six statuses — `todo`, `in_progress`, `in_review`, `done`, `failed`, `unknown` (not seven) — render with distinct glyphs and colors mapped only to documented theme tokens (`theme.text.feedback.success/error/warning/info.base`, `theme.hue.accent[400]`, `theme.text.muted`), typed against the installed `@opencode/theme` `ResolvedTheme` without casts; test mocks match the actual token shapes (`text.feedback` entries carry `base` and `muted`). | `bunx --no-install tsc --noEmit` over the typed token reads; `test/tuiDashboard.render.test.tsx` glyph/label frame assertions with theme-shaped mocks; a missing installed token path is an explicit blocker, never a cast or invented hue key (`hue` has only `accent`/`interactive`/`neutral`). | `src/dashboardWaves.ts` (status set, glyphs), `src/tuiDashboard.tsx` (palette) |
@@ -25,6 +25,28 @@ waves, not elapsed time, durations, or ETAs.
 | INV-6 | The detail composition adapts to the available panel width: chart mode when the computed detail content width fits labeled wave columns, compact mode below it; both modes render every row exactly once; mode selection, label truncation, and column geometry are deterministic named-constant functions of width with no division by zero or negative geometry. | `test/dashboardWaves.test.ts` geometry and width-degeneracy cases (0, 1, negative, fractional, non-finite, deep chains); `test/tuiDashboard.render.test.tsx` narrow-width frames. | `src/dashboardWaves.ts` (geometry), `src/tuiDashboard.tsx` (width wiring) |
 | INV-7 | Existing dashboard behavior is preserved: metadata Markdown, Scope Markdown, file-selected Markdown, sidebar expansion and plan/file/task packet browsing, key bindings, run/resume and confirmed cooperative stop, theme usage, 2-second polling, and the empty-tasks message. | `test/tuiDashboard.render.test.tsx` regression frames (metadata, Scope, file browsing via captured keymap commands, footer help line, live status via a ticked poll); `test/dashboard.test.ts` loader assertions; run/resume/stop and footer code paths remain untouched. | `src/tuiDashboard.tsx` |
 | INV-8 | The wave-layout module is pure and deterministic: no filesystem, network, timer, or random access; identical inputs (rows and width) produce identical outputs. | `test/dashboardWaves.test.ts` determinism assertions (repeat-call deep equality); module review — no I/O-capable imports, no `Date`. | `src/dashboardWaves.ts` |
+
+## Feasibility
+
+| task | constraints and sources | compatibility witness | preflight check |
+| --- | --- | --- | --- |
+| project-task-dependencies | Existing `src/dashboard.ts` tolerant task projection and `test/dashboard.test.ts`; no change to authority or status precedence. | Additive string-array/optional-string projection preserves every packet; existing fixtures and per-task proof cover the same loader. | dashboard-feasibility |
+| pure-wave-layout | Task 0102 pins pure input/output, local graph state and width normalization; geometry constants label=12, gutter=1, minimum wave=3. | Row-indexed graph resolution and iterative cycle handling are compatible with longest-chain waves; four waves require 25 content columns for chart mode, so 24 content columns use compact mode without dropping rows. | dashboard-feasibility |
+| dashboard-wave-detail | `src/tuiDashboard.tsx` preserves sidebar min=28/max=52/ratio=0.34, detail padding=2+1; a terminal width is not a detail width. | Terminal 40 supplies 9 detail columns; terminal 55 supplies 24 detail columns; a four-wave fixture is compact at both; terminal 24 has zero usable detail and must preserve clipping rather than promise visible rows. | dashboard-feasibility |
+
+### Acceptance correction
+
+The original task 0201 conflated a 24-column terminal/frame with a 24-column
+detail viewport while also pinning a 28-column sidebar, making its row-visibility
+test impossible; that was a plan defect, not an implementation failure to optimize.
+The repair request authorizes correcting these derived test dimensions without
+changing the user-visible layout or sidebar: retain width-40 whole-frame coverage,
+test a real 24-column detail viewport inside a 55-column terminal with a four-wave
+fixture, and retain a separate 24-column-terminal clipping/no-crash regression.
+Pure layout row conservation remains unconditional at every numeric width;
+visible-frame conservation applies when the preserved layout provides a viewport.
+`bun test test/dashboardFeasibility.test.ts` reads actual baseline source constants
+and task geometry and proves the dimension budget before implementation starts.
 
 ## State
 

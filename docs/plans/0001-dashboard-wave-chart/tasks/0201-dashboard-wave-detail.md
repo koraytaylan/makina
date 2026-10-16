@@ -121,8 +121,15 @@ Both prerequisites must land before implementation:
    height that row counts cannot be clipped or confused with sidebar/metadata.
 5. Add exact substring/count regressions, not whole-frame equality: a dependency
    chain with `W1..` labels and all six glyphs between metadata and Scope in order;
-   compact frames with renderer/panel widths around 40 and 24 retaining each task
-   row exactly once; a reactive panel-width change; a checkpoint-stage rewrite
+    compact frames with real terminal/panel widths 40 and 55 retaining each task
+    row exactly once: the preserved 28-column sidebar and 2+1 padding leave 9 and
+    24 detail-content columns respectively; use a four-row dependency chain at
+    width 55 so its 25-column chart threshold forces compact mode, asserting all
+    four nonempty row lines once, and wrapped nonempty row segments once at width
+    40. Separately render a real 24-column terminal and verify preserved clipping
+    and no crash (no detail viewport exists), not impossible visible row counts;
+    keep renderer and panel widths equal in these cases. A reactive panel-width
+    change; a checkpoint-stage rewrite
    followed by captured poll tick showing the new status without waiting two
    seconds; duplicate-id rows with distinct titles, unknown dependency, cycle,
    edge targeting the duplicate id, and transitively blocked task, every row
@@ -134,10 +141,11 @@ Both prerequisites must land before implementation:
    help at a sufficiently wide size:
    `↑↓ navigate · →/enter expand · ← collapse/close · tab details · i run/resume · s stop · r refresh · esc/q close`.
    Assert non-empty chart/unresolved row substrings per occurrence, not raw id
-   totals; duplicate ids must retain distinct titles. If real narrow rendering
-   clips rows because of the preserved sidebar minimum, report that concrete
-   contract conflict rather than weaken counts, fake available space, or change
-   unrelated layout behavior without architect resolution.
+    totals; duplicate ids must retain distinct titles. The Feasibility amendment
+    resolves the prior width-24-terminal contradiction while preserving the
+    layout: terminal width, available content width and pure-layout normalized
+    width are distinct quantities; never fake available space, remove exact-once
+    assertions for feasible viewports, or change unrelated layout behavior.
 6. After this related edit group, obtain the focused proof
    `bun test test/tuiDashboard.render.test.tsx`, then required group checks
    `bun run check`, `bun run test` (at least 80% aggregate function and line

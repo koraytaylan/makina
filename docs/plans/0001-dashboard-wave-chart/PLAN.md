@@ -47,6 +47,9 @@ objective: >-
   or implementation.
 depends_on: []
 status: todo
+preflight_checks:
+  - name: dashboard-feasibility
+    command: bun test test/dashboardFeasibility.test.ts
 checks:
   - name: lint
     command: bun run check
@@ -115,6 +118,17 @@ checks:
   parallel; `dashboard-wave-detail` (0201, owns `src/tuiDashboard.tsx` +
   `test/tuiDashboard.render.test.tsx`) depends on both and composes their results.
   Execution concurrency is a host limit, never a task-count cap.
+
+## Width-unit clarification from stopped-run repair
+
+Exact-once row conservation is unconditional in the pure layout output and is
+tested in real frames when detail content has a viewport; it cannot mean visible
+pixels inside a zero-column pane while the sidebar remains fixed. The corrected
+narrow acceptance uses 40- and 55-column terminals (9 and 24 detail columns), a
+four-wave compact fixture for the 24-column detail case, and separate 24-column
+terminal clipping/no-crash coverage. No sidebar or other outer-layout behavior
+changes are authorized; see the source-backed Feasibility amendment and baseline
+preflight proof in ARCHITECTURE.md.
 
 ## Non-goals
 
