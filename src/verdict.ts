@@ -2,7 +2,7 @@ import { jsonSpans as scanJsonSpans } from "./jsonSpans.ts"
 import type { Finding, Verdict } from "./types.ts"
 
 /** Every balanced top-level `{...}` span in `text`, in order. */
-function jsonSpans(text: string): [number, number][] {
+export function jsonSpans(text: string): [number, number][] {
   return scanJsonSpans(text)
 }
 
