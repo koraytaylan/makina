@@ -4,7 +4,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { RGBA } from "@opentui/core"
+import { RGBA, TextRenderable } from "@opentui/core"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
@@ -24,19 +24,11 @@ const SLUG = "0001-widget"
 const ACCENT_HUE_STEP = 400
 const SUBTITLE = "Timeline — logical order, not elapsed time"
 const FOOTER =
-  "↑↓ navigate · →/enter expand/toggle · ← collapse/close · tab details · i run/resume · s stop · r refresh · esc/q close"
-const MIN_SIDEBAR_WIDTH = 28
-const SIDEBAR_LABEL_PADDING = 5
-const SIDEBAR_LABEL_MIN_WIDTH = 12
-const MIN_SIDEBAR_LABEL_LIMIT = Math.max(
-  SIDEBAR_LABEL_MIN_WIDTH,
-  MIN_SIDEBAR_WIDTH - SIDEBAR_LABEL_PADDING,
-)
+  "↑↓ navigate · →/enter expand/open · ← collapse/back · tab pane · i run/resume · s stop · r refresh · esc/q close"
 const WORKSTREAM_ROW_INDENT = "    "
 const GROUP_LABEL_LIMIT = 26
 const LONG_WORKSTREAM_LENGTH = GROUP_LABEL_LIMIT + WORKSTREAM_ROW_INDENT.length
 const LONG_WORKSTREAMS = ["A".repeat(LONG_WORKSTREAM_LENGTH), "B".repeat(LONG_WORKSTREAM_LENGTH)]
-const TOGGLE_WORKSTREAM_COUNT = 2
 const GROUPED_UNRESOLVED_COUNT = 3
 const FLAT_TIMELINE_OCCURRENCES = 3
 /** Exact grouped-fixture Timeline page order: subtitle, wave header, groups, rows, and markers. */
@@ -61,7 +53,6 @@ const GROUPED_TIMELINE_ORDER = [
   "Unresolved",
   "! upstream-unresolved · t: Blocked",
 ]
-const TREE_COMMANDS = ["tree.expand.right", "tree.expand.enter", "tree.collapse"]
 let root = ""
 let setup: TestRendererSetup | undefined
 
@@ -246,6 +237,11 @@ function selectTimeline(harness: ReturnType<typeof dashboardHarness>) {
   harness.run("plan.next")
 }
 
+function selectedTimelineText(): string | undefined {
+  const row = setup?.renderer.root.findDescendantById("makina.timeline.selected")
+  return row instanceof TextRenderable ? row.plainText : undefined
+}
+
 function checkpointTask(stage: TaskCheckpoint["stage"], id: string): TaskCheckpoint {
   return {
     stage,
@@ -284,15 +280,6 @@ function waveHeaderStart(frame: string, columns: string): number {
     .split("\n")
     .find((line) => line.includes(columns))!
     .indexOf("W1")
-}
-
-/** Tree command availability across one details-pane focus round trip. */
-function paneEnabledStates(harness: ReturnType<typeof dashboardHarness>): boolean[] {
-  harness.run("pane")
-  const disabled = TREE_COMMANDS.map((id) => harness.enabled(id))
-  harness.run("pane")
-  const enabled = TREE_COMMANDS.map((id) => harness.enabled(id))
-  return [...disabled, ...enabled]
 }
 
 /** Task packets whose cross-group dependencies exercise independent workstream toggles. */
@@ -583,55 +570,52 @@ test("grouped Timeline preserves deterministic headers and unresolved occurrence
   }
 })
 
-test("workstream toggles conserve rows independently of Timeline sidebar expansion", async () => {
+test("timeline arrows navigate rows, open task details, and collapse back to the sidebar", async () => {
   await fixture(togglePackets())
   const harness = await renderDashboard()
   selectTimeline(harness)
   let frame = await waitFrame(["b: Base", "a: After", "! unknown-dependency · u: Missing"])
   const { columns: waveColumns, w1Start } = waveHeaderGeometry(frame)
-  // Expand-only: neither key closes the Timeline node.
+  // Right enters the timeline and repeated right only expands its first group.
   runCommands(harness, ["tree.expand.right", "tree.expand.enter"])
-  runCommands(harness, ["plan.next", "tree.expand.right"])
+  await setup?.renderOnce()
+  expect(selectedTimelineText()).toBe("▾ B · 2 tasks")
+  harness.run("tree.collapse")
   frame = await waitFrame("▸ B · 2 tasks", "b: Base")
   expect(frame).not.toContain("u: Missing")
   expect(occurrences(frame, "a: After")).toBe(1)
-  expect(occurrences(frame, "Workstream")).toBe(TOGGLE_WORKSTREAM_COUNT)
+  expect(frame).not.toContain("Workstream")
   expect(frame).toContain(waveColumns)
   expect(waveHeaderStart(frame, waveColumns)).toBe(w1Start)
   harness.run("tree.expand.enter")
   frame = await waitFrame(["▾ B · 2 tasks", "b: Base", "! unknown-dependency · u: Missing"])
   expect(occurrences(frame, "b: Base")).toBe(1)
   expect(occurrences(frame, "u: Missing")).toBe(1)
-  runCommands(harness, ["plan.next", "tree.expand.enter"])
-  frame = await waitFrame("▸ a · 1 task", "a: After")
-  expect(frame).toContain("b: Base")
-  harness.run("tree.collapse") // Workstream left selects Timeline without toggling.
-  expect(paneEnabledStates(harness)).toEqual([false, false, false, true, true, true])
+  // Down skips subtitle and wave headings and selects the first actual task.
+  runCommands(harness, ["plan.next", "tree.expand.right"])
+  await waitFrame(["tasks/0-packet.md", "Packet body Base"], SUBTITLE)
   harness.run("tree.collapse")
-  frame = await waitFrame("▸ Timeline", "Workstream")
-  expect(frame).toContain("▸ a · 1 task")
-  expect(frame).not.toContain("a: After")
-  harness.run("tree.expand.enter")
-  await waitFrame("Workstream")
-  runCommands(harness, ["tree.collapse", "tree.collapse"])
-  await waitFrame("Build the widget", SUBTITLE)
-  // Plan right never collapses an expanded plan.
-  runCommands(harness, ["tree.expand.right", "plan.next", "tree.expand.right"])
-  runCommands(harness, ["plan.next", "plan.next", "tree.expand.right"])
-  frame = await waitFrame("a: After")
-  for (const label of ["b: Base", "a: After", "u: Missing"])
-    expect(occurrences(frame, label)).toBe(1)
-  expect(frame).toContain(waveColumns)
-  expect(waveHeaderStart(frame, waveColumns)).toBe(w1Start)
-  // File rows cannot expand; left retains the original parent-plan collapse.
+  await waitFrame("b: Base", "Packet body Base")
+  expect(selectedTimelineText()).toContain("b: Base")
+  // Left on a task collapses its workstream and selects the parent header.
+  harness.run("tree.collapse")
+  await waitFrame("▸ B · 2 tasks", "b: Base")
+  expect(selectedTimelineText()).toBe("▸ B · 2 tasks")
+  harness.run("tree.collapse")
+  await setup?.renderOnce()
+  expect(selectedTimelineText()).toBeUndefined()
+  harness.run("tree.expand.right")
   harness.run("plan.next")
-  await waitFrame("Build the widget", "Scope")
-  expect(harness.enabled("tree.expand.right")).toBe(false)
-  expect(harness.enabled("tree.expand.enter")).toBe(false)
   harness.run("tree.collapse")
-  await waitFrame("Scope", "PLAN.md")
-  harness.run("plan.previous")
-  expect(await waitFrame("Scope")).toContain("Build the widget")
+  frame = await waitFrame("▸ a · 1 task", "a: After")
+  expect(frame).not.toContain("b: Base")
+  harness.run("tree.collapse") // Already-collapsed workstream returns to the sidebar.
+  await setup?.renderOnce()
+  expect(selectedTimelineText()).toBeUndefined()
+  harness.run("plan.next")
+  await waitFrame("Build the widget", SUBTITLE)
+  harness.run("tree.collapse")
+  await waitFrame("Build the widget", SUBTITLE)
 })
 
 test("same-named workstreams stay isolated across plans and refresh", async () => {
@@ -641,10 +625,8 @@ test("same-named workstreams stay isolated across plans and refresh", async () =
   const harness = await renderDashboard()
   selectTimeline(harness)
   harness.run("tree.expand.right")
-  harness.run("plan.next")
-  harness.run("tree.expand.right")
-  await waitFrame("▸ Shared · 1 task", "a: Original")
   harness.run("tree.collapse")
+  await waitFrame("▸ Shared · 1 task", "a: Original")
   harness.run("tree.collapse")
   harness.run("tree.collapse")
   harness.run("tree.collapse") // Collapse original plan.
@@ -657,41 +639,30 @@ test("same-named workstreams stay isolated across plans and refresh", async () =
   frame = await waitFrame(["Refreshed", "b: Other"])
   expect(frame).toContain("▾ Shared · 1 task")
   harness.run("tree.collapse")
-  harness.run("tree.collapse")
   harness.run("plan.previous")
   selectTimeline(harness)
   frame = await waitFrame("▸ Shared · 1 task", "a: Original")
   harness.run("tree.expand.right")
-  harness.run("plan.next")
   harness.run("tree.expand.enter")
   frame = await waitFrame("a: Original")
   expect(occurrences(frame, "a: Original")).toBe(1)
 })
 
-test("long workstream sidebar names truncate exactly once at the minimum label budget", async () => {
+test("workstream rows stay in the timeline rather than duplicating in the sidebar", async () => {
   await fixture([
     packet("x", "One", "todo", { workstream: LONG_WORKSTREAMS[0] }),
     packet("y", "Two", "todo", { workstream: LONG_WORKSTREAMS[1] }),
   ])
-  const harness = await renderDashboard(NARROW_WIDTH)
+  const harness = await renderDashboard()
   selectTimeline(harness)
   harness.run("tree.expand.right")
-  const fullNames = LONG_WORKSTREAMS.map(
-    (raw) => WORKSTREAM_ROW_INDENT + truncateLabel(raw, GROUP_LABEL_LIMIT),
-  )
-  const expectedNames = fullNames.map((name) => truncateLabel(name, MIN_SIDEBAR_LABEL_LIMIT))
+  const expectedNames = LONG_WORKSTREAMS.map((raw) => truncateLabel(raw, GROUP_LABEL_LIMIT))
   expect(new Set(expectedNames).size).toBe(LONG_WORKSTREAMS.length)
   const frame = await waitFrame(expectedNames)
-  for (const [index, expected] of expectedNames.entries()) {
-    const fullName = fullNames[index]!
-    expect([...fullName].length).toBeGreaterThan(MIN_SIDEBAR_LABEL_LIMIT)
-    expect([...expected].length).toBe(MIN_SIDEBAR_LABEL_LIMIT)
-    expect(expected.endsWith("…")).toBe(true)
-    expect(expected).toBe(`${[...fullName].slice(0, MIN_SIDEBAR_LABEL_LIMIT - 1).join("")}…`)
+  for (const expected of expectedNames) {
     expect(occurrences(frame, expected)).toBe(1)
-    expect(occurrences(frame, fullName)).toBe(0)
   }
-  expect(occurrences(frame, "Workstream")).toBe(LONG_WORKSTREAMS.length)
+  expect(frame).not.toContain("Workstream")
   expect(occurrences(frame, "2 tasks")).toBe(1)
 })
 
@@ -706,6 +677,52 @@ test("empty plan Timeline shows the exact empty message", async () => {
     expect(frame).not.toContain(absent)
   }
   expect(frame).toContain("0 tasks")
+  harness.run("tree.expand.right")
+  harness.run("plan.next")
+  harness.run("plan.previous")
+  harness.run("tree.collapse")
+  harness.run("plan.next")
+  await waitFrame("Build the widget", "No task packets found.")
+})
+
+test("flat timeline focuses only task rows and opens the exact duplicate-ID packet", async () => {
+  await fixture([packet("same", "First"), packet("same", "Second")])
+  const harness = await renderDashboard()
+  selectTimeline(harness)
+  harness.run("tree.expand.right")
+  await waitFrame("same: First")
+  expect(selectedTimelineText()).toContain("same: First")
+  harness.run("plan.previous")
+  await setup?.renderOnce()
+  expect(selectedTimelineText()).toContain("same: Second")
+  harness.run("tree.expand.right")
+  await waitFrame(["tasks/1-packet.md", "Packet body Second"], "Packet body First")
+  expect(harness.enabled("plan.next")).toBe(false)
+  harness.run("tree.collapse")
+  await waitFrame("same: Second", "Packet body Second")
+  expect(selectedTimelineText()).toContain("same: Second")
+  harness.run("tree.collapse")
+  await setup?.renderOnce()
+  expect(selectedTimelineText()).toBeUndefined()
+  harness.run("plan.next")
+  await waitFrame("Build the widget", "same: Second")
+})
+
+test("timeline selection scrolls into view and survives task detail navigation", async () => {
+  const rowCount = 80
+  await fixture(Array.from({ length: rowCount }, (_, index) => packet(`t${index}`, `Row ${index}`)))
+  const harness = await renderDashboard()
+  selectTimeline(harness)
+  harness.run("tree.expand.right")
+  // Up wraps directly to the final selectable task, not a chart heading.
+  harness.run("plan.previous")
+  await waitFrame("t9: Row 9")
+  expect(selectedTimelineText()).toContain("t9: Row 9")
+  harness.run("tree.expand.right")
+  await waitFrame("Packet body Row 9", SUBTITLE)
+  harness.run("tree.collapse")
+  await waitFrame("t9: Row 9", "Packet body Row 9")
+  expect(selectedTimelineText()).toContain("t9: Row 9")
 })
 
 test("run and stop availability follows the owner from every tree row kind", async () => {
@@ -724,6 +741,8 @@ test("run and stop availability follows the owner from every tree row kind", asy
   assertAvailability(false)
   harness.run("plan.next")
   assertAvailability(false)
+  harness.run("tree.collapse")
+  harness.run("tree.collapse")
   harness.run("tree.collapse")
   const directory = join(root, ".makina/factory", SLUG)
   await mkdir(directory, { recursive: true })

@@ -138,7 +138,13 @@ test("lists published and staged plans with task and execution status", async ()
   expect(plans.map((plan) => plan.slug)).toEqual(["0011-new-widget", "0001-add-widget"])
   expect(plans[0]?.staged).toBe(true)
   expect(plans[0]?.tasks).toEqual([
-    { id: "new-widget", title: "Draft widget", status: "todo", dependsOn: [] },
+    {
+      id: "new-widget",
+      filePath: "tasks/0101-new.md",
+      title: "Draft widget",
+      status: "todo",
+      dependsOn: [],
+    },
   ])
   expect(plans[1]).toMatchObject({
     title: "Add widget",
@@ -149,6 +155,7 @@ test("lists published and staged plans with task and execution status", async ()
     tasks: [
       {
         id: "widget",
+        filePath: "tasks/0101-widget.md",
         title: "Build widget",
         status: "in_progress",
         stage: "develop",
@@ -207,6 +214,7 @@ test.each(stageCases)(
     expect(plan?.tasks[0]).toMatchObject({ status, stage })
     expect(plan?.tasks[0]).toEqual({
       id: "widget",
+      filePath: "tasks/0101-widget.md",
       title: "Build widget",
       status,
       stage,
@@ -275,6 +283,7 @@ test("preserves previously published completion when a checkpoint task is only r
   expect(plan?.tasks[0]).toMatchObject({ status: "done", stage: "registered" })
   expect(plan?.tasks[0]).toEqual({
     id: "widget",
+    filePath: "tasks/0101-widget.md",
     title: "Build widget",
     status: "done",
     stage: "registered",
@@ -338,8 +347,14 @@ test.each(projectionCases)("tolerantly projects $name", async ({ metadata, expec
   const plans = await loadDashboardPlans(root)
   expect(plans).toHaveLength(1)
   expect(plans[0]?.tasks).toEqual([
-    { id: "known", title: "Known", status: "done", dependsOn: [] },
-    { id: "subject", title: "Subject", status: "todo", ...expected },
+    { id: "known", filePath: "tasks/0101-known.md", title: "Known", status: "done", dependsOn: [] },
+    {
+      id: "subject",
+      filePath: "tasks/0201-subject.md",
+      title: "Subject",
+      status: "todo",
+      ...expected,
+    },
   ])
   expect(Object.hasOwn(plans[0]?.tasks[0] ?? {}, "workstream")).toBe(false)
   expect(Object.hasOwn(plans[0]?.tasks[1] ?? {}, "workstream")).toBe(
@@ -384,16 +399,36 @@ test("keeps malformed, historical, and duplicate-id packets in filename order", 
   expect(plans[0]?.tasks).toEqual([
     {
       id: "0101-malformed",
+      filePath: "tasks/0101-malformed.md",
       title: "0101-malformed.md",
       status: "unknown",
       dependsOn: [],
     },
-    { id: "0201-missing", title: "0201-missing.md", status: "unknown", dependsOn: [] },
-    { id: "legacy", title: "0301-legacy.md", status: "todo", dependsOn: [] },
-    { id: "0401-invalid", title: "0401-invalid.md", status: "unknown", dependsOn: [] },
+    {
+      id: "0201-missing",
+      filePath: "tasks/0201-missing.md",
+      title: "0201-missing.md",
+      status: "unknown",
+      dependsOn: [],
+    },
+    {
+      id: "legacy",
+      filePath: "tasks/0301-legacy.md",
+      title: "0301-legacy.md",
+      status: "todo",
+      dependsOn: [],
+    },
+    {
+      id: "0401-invalid",
+      filePath: "tasks/0401-invalid.md",
+      title: "0401-invalid.md",
+      status: "unknown",
+      dependsOn: [],
+    },
     {
       id: "duplicate",
       title: "First duplicate",
+      filePath: "tasks/0501-duplicate.md",
       status: "todo",
       dependsOn: ["legacy", "legacy"],
       workstream: "first",
@@ -401,6 +436,7 @@ test("keeps malformed, historical, and duplicate-id packets in filename order", 
     {
       id: "duplicate",
       title: "Second duplicate",
+      filePath: "tasks/0601-duplicate.md",
       status: "in_review",
       dependsOn: ["unknown", ""],
       workstream: " second ",

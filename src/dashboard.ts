@@ -16,6 +16,8 @@ import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
 
 /** Tolerant task display record; unknown status keeps malformed or historical packets visible. */
 export interface DashboardTask {
+  /** Exact plan-relative packet path, including for duplicate or malformed IDs. */
+  filePath?: string
   id: string
   title: string
   status: TaskStatus | "unknown"
@@ -100,6 +102,7 @@ async function readTask(
   const publishedStatus = taskStatus(frontmatter.status)
   return {
     id,
+    filePath: `tasks/${file}`,
     title: typeof frontmatter.title === "string" ? frontmatter.title : file,
     status: publishedStatus === "done" || !runStage ? publishedStatus : stageStatus[runStage],
     ...(runStage ? { stage: runStage } : {}),
