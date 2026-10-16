@@ -83,6 +83,7 @@ class PlanningApi implements SessionApi {
   holdDiscovery?: () => Promise<void>
   correctionStarted?: () => void
   holdCorrection?: () => Promise<void>
+  invalidRequests?: (sessionId: string) => Promise<void>
   readonly reviewPayloads = new Map<string, string>()
 
   constructor(private readonly root: string) {}
@@ -174,6 +175,7 @@ class PlanningApi implements SessionApi {
     if (session.title.startsWith("Reviewer packet author:")) {
       const match = packetPathPattern.exec(text)
       if (!match) throw new Error("missing packet path")
+      if (this.controls.has("failedDelegation")) throw new Error("packet author unavailable")
       if (this.controls.has("omitPacket")) return "COMPLETE"
       await writeFile(
         join(session.directory, "docs", "plans", match[1], "tasks", match[2]),
@@ -224,17 +226,7 @@ class PlanningApi implements SessionApi {
     if (this.controls.has("noDelegation")) return "BLOCKED: packet delegation unavailable"
     if (this.controls.has("reusePacket") && text.includes("Clarify the public addition interface"))
       return "COMPLETE"
-    if (this.controls.has("failedDelegation")) {
-      try {
-        await this.planner.execute(
-          session.id,
-          { action: "packet", file: "invalid", instructions: "Invalid packet" },
-          signal(),
-        )
-      } catch {
-        return "BLOCKED: host refused packet delegation"
-      }
-    }
+    await this.invalidRequests?.(session.id)
     await this.planner.execute(session.id, { action: "checkpoint" }, signal())
     await this.planner.execute(
       session.id,
@@ -836,7 +828,7 @@ test.each(["noDelegation", "missingTasksDirectory", "selfAuthoredPacket", "faile
     api.controls.add(mode)
     await expect(author(planner, [briefs[0]])).rejects.toThrow(
       mode === "failedDelegation"
-        ? "packet requires a WWSS-slug.md file and complete task instructions"
+        ? "packet author unavailable"
         : "planning author produced no task packets for 0001-math-core: BLOCKED: packet delegation unavailable",
     )
     expect(
@@ -847,6 +839,53 @@ test.each(["noDelegation", "missingTasksDirectory", "selfAuthoredPacket", "faile
     ).toHaveLength(0)
     const [record] = await listPlanningRecords(root)
     expect(record.readyOid).toBeUndefined()
+    expect(await statusClean(root)).toBe(true)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "pre-dispatch action and packet errors can be corrected in the same architect session",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.invalidRequests = async (sessionId) => {
+      await Promise.all(
+        ["discover", "author", "unknown"].map((action) =>
+          expect(
+            planner.execute(sessionId, { action, objective: "placeholder" }, signal()),
+          ).rejects.toThrow("bound plan architects may only request packet or checkpoint actions"),
+        ),
+      )
+      await Promise.all(
+        [
+          { file: "invalid", instructions: "Invalid packet" },
+          { file: "tasks/0101-addition.md", instructions: "Invalid path" },
+          { file: "../0101-addition.md", instructions: "Traversal" },
+          { file: "0101-addition.md", instructions: " " },
+          { file: "0101-addition.md" },
+          { instructions: "Missing file" },
+          { file: 1, instructions: "Invalid file type" },
+          { file: "0101-addition.md", instructions: 1 },
+        ].map((input) =>
+          expect(
+            planner.execute(sessionId, { action: "packet", ...input }, signal()),
+          ).rejects.toThrow("packet requires a WWSS-slug.md file and complete task instructions"),
+        ),
+      )
+    }
+    await author(planner, [briefs[0]])
+    const sessions = [...api.sessions.values()]
+    expect(sessions.filter((session) => session.title.startsWith("Architect: 000"))).toHaveLength(1)
+    expect(sessions.filter((session) => session.title.startsWith("Reviewer packet"))).toHaveLength(
+      1,
+    )
+    expect(sessions.filter((session) => session.title.includes("planning discovery"))).toHaveLength(
+      1,
+    )
+    const [record] = await listPlanningRecords(root)
+    expect(record.readyOid).toBe(await revParse(record.directory, "HEAD"))
+    expect(await statusClean(record.directory)).toBe(true)
     expect(await statusClean(root)).toBe(true)
   },
   TEST_TIMEOUT_MS,

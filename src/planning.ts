@@ -68,6 +68,28 @@ interface PlanningBinding {
   packets: Set<string>
 }
 
+type BoundPlanningInput =
+  | { action: "checkpoint" }
+  | { action: "packet"; file: string; instructions: string }
+
+function boundPlanningInput(input: {
+  action?: string
+  file?: string
+  instructions?: string
+}): BoundPlanningInput {
+  if (input.action === "checkpoint") return { action: "checkpoint" }
+  if (input.action !== "packet")
+    throw new Error("bound plan architects may only request packet or checkpoint actions")
+  if (
+    typeof input.file !== "string" ||
+    !packetFilePattern.test(input.file) ||
+    typeof input.instructions !== "string" ||
+    !input.instructions.trim()
+  )
+    throw new Error("packet requires a WWSS-slug.md file and complete task instructions")
+  return { action: "packet", file: input.file, instructions: input.instructions }
+}
+
 interface PlanningFinding {
   severity: "medium" | "high" | "critical"
   plan: string
@@ -601,7 +623,7 @@ export class Planning {
   private async nested(
     parent: string,
     binding: PlanningBinding,
-    input: { action?: string; file?: string; instructions?: string },
+    input: BoundPlanningInput,
     signal: AbortSignal,
   ): Promise<unknown> {
     const { run, plan } = binding
@@ -615,13 +637,7 @@ export class Planning {
       )
       return { committed: true }
     }
-    if (
-      input.action !== "packet" ||
-      !packetFilePattern.test(input.file ?? "") ||
-      !input.instructions?.trim()
-    )
-      throw new Error("packet requires a WWSS-slug.md file and complete task instructions")
-    const file = input.file as string
+    const file = input.file
     if (binding.packets.has(file)) throw new Error(`packet is already being authored: ${file}`)
     binding.packets.add(file)
     binding.nested += 1
@@ -651,10 +667,13 @@ export class Planning {
     input: { action?: string; file?: string; instructions?: string },
     signal: AbortSignal,
   ): Promise<unknown> {
+    if (!binding.plan) throw new Error("read-only planning roles cannot delegate or checkpoint")
+    // Argument errors must not cancel an otherwise healthy role or its batch.
+    const validated = boundPlanningInput(input)
     const abort = (): void => binding.run.controller.abort(signal.reason)
     signal.addEventListener("abort", abort, { once: true })
     try {
-      return await this.nested(parent, binding, input, signal)
+      return await this.nested(parent, binding, validated, signal)
     } catch (error) {
       binding.run.controller.abort(error)
       throw error
