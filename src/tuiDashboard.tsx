@@ -403,6 +403,8 @@ function dashboardDetail(options: {
   return [
     `# ${plan.title}`,
     `**Plan:** ${plan.slug}`,
+    plan.planningBranch ? `**Planning branch:** ${plan.planningBranch}` : "",
+    plan.planningBranch ? `**Approve:** /makina-plan-approve ${plan.planningBranch}` : "",
     `**Status:** ${plan.status}`,
     `**Execution:** ${executionLabel(plan)}`,
     `**Progress:** ${plan.progress}`,
@@ -523,7 +525,7 @@ function dashboardTreeOptions(
     return {
       name: compactLabel(`${marker} ${plan.slug}`, labelLimit()),
       description: compactLabel(
-        `${plan.staged ? "DRAFT" : plan.status} · ${executionLabel(plan)}`,
+        `${plan.staged ? "DRAFT" : plan.status} · ${plan.planningBranch ?? executionLabel(plan)}`,
         labelLimit(),
       ),
     }

@@ -6,10 +6,13 @@ import process from "node:process"
 import { requestStop } from "../src/checkpoint.ts"
 import { loadDashboardPlans } from "../src/dashboard.ts"
 import { repoKey } from "../src/drafts.ts"
+import { gitOk } from "../src/git.ts"
+import { createPlanningBranch, savePlanningRecord } from "../src/planningBranch.ts"
 
 let root = ""
 let draftsBase = ""
 const oldDraftsDir = process.env.MAKINA_DRAFTS_DIR
+const oldStateHome = process.env.XDG_STATE_HOME
 
 afterEach(async () => {
   if (root) {
@@ -25,6 +28,51 @@ afterEach(async () => {
   } else {
     process.env.MAKINA_DRAFTS_DIR = oldDraftsDir
   }
+  if (oldStateHome === undefined) {
+    delete process.env.XDG_STATE_HOME
+  } else {
+    process.env.XDG_STATE_HOME = oldStateHome
+  }
+})
+
+test("dashboard reviews only pending batch plans and hides approved branch copies", async () => {
+  root = join(tmpdir(), `makina-dashboard-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-state-${crypto.randomUUID()}`)
+  process.env.XDG_STATE_HOME = draftsBase
+  process.env.MAKINA_DRAFTS_DIR = join(draftsBase, "drafts")
+  const inherited = join(root, "docs", "plans", "0001-inherited")
+  await mkdir(inherited, { recursive: true })
+  await writeFile(join(inherited, "PLAN.md"), "# Inherited plan")
+  await gitOk(root, ["init", "-q", "-b", "main"])
+  await gitOk(root, ["config", "user.email", "test@example.com"])
+  await gitOk(root, ["config", "user.name", "Test"])
+  await gitOk(root, ["add", "docs/plans"])
+  await gitOk(root, ["commit", "-qm", "test: seed plan"])
+  const batch = await createPlanningBranch(root, "dashboard", "main", [
+    { slug: "new-plan", objective: "Browse pending documents", dependsOn: [] },
+  ])
+  const slug = batch.plans[0]?.slug ?? ""
+  const pending = join(batch.directory, "docs", "plans", slug)
+  await mkdir(join(pending, "tasks"), { recursive: true })
+  await writeFile(join(pending, "PLAN.md"), "# Pending scope")
+  await writeFile(join(pending, "ARCHITECTURE.md"), "# Pending architecture")
+  await writeFile(join(pending, "tasks", "0101-review.md"), "# Pending task")
+
+  const plans = await loadDashboardPlans(root)
+  expect(plans.map((plan) => plan.slug)).toEqual([slug, "0001-inherited"])
+  expect(plans[0]).toMatchObject({
+    staged: true,
+    planningBranch: batch.branch,
+    execution: "not started",
+    scope: "# Pending scope",
+    files: [
+      { path: "PLAN.md", content: "# Pending scope" },
+      { path: "ARCHITECTURE.md", content: "# Pending architecture" },
+      { path: "tasks/0101-review.md", content: "# Pending task" },
+    ],
+  })
+  await savePlanningRecord({ ...batch, approvedOid: "approved" })
+  expect((await loadDashboardPlans(root)).map((plan) => plan.slug)).toEqual(["0001-inherited"])
 })
 
 async function writeDashboardFixtures(

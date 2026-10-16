@@ -25,6 +25,7 @@ async function fixture(answers: string[] = [], nested = false) {
   const commands = new Map<string, { run: () => void }>()
   const alerts: unknown[] = []
   const created: unknown[] = []
+  const routes: unknown[] = []
   const completion = Promise.withResolvers<unknown>()
   const context = {
     location: { directory },
@@ -50,7 +51,12 @@ async function fixture(answers: string[] = [], nested = false) {
     },
     ui: {
       slot: () => noop,
-      router: { register: () => noop },
+      router: {
+        register: (input: unknown) => {
+          routes.push(input)
+          return noop
+        },
+      },
       model: { current: () => undefined },
       toast: {
         show: (input: unknown) => {
@@ -69,7 +75,7 @@ async function fixture(answers: string[] = [], nested = false) {
     },
   } as unknown as TuiContext
   cleanup = (await plugin.setup(context)) ?? undefined
-  return { commands, alerts, created, completion: completion.promise }
+  return { commands, alerts, created, routes, completion: completion.promise }
 }
 
 test("config picker rejects fractional and partially numeric concurrency", async () => {
@@ -99,4 +105,11 @@ test("the TUI entry installs every role model command", async () => {
 test("the TUI does not shadow the server's model-led repair command", async () => {
   const h = await fixture()
   expect(h.commands.has("makina.repair")).toBe(false)
+})
+
+test("plan browsing uses the dashboard without a standalone review command or route", async () => {
+  const h = await fixture()
+  expect(h.commands.has("makina.dashboard.open")).toBe(true)
+  expect(h.commands.has("makina.plan.review")).toBe(false)
+  expect(h.routes).toEqual([])
 })

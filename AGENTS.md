@@ -39,7 +39,7 @@ OpenCode server itself; there is no separate build script.
 | In-run record repair and stopped-run baseline recovery | `src/repair.ts`, `src/recover.ts` |
 | Model-led repair workflow | `src/repairAgent.ts`, `src/repairDriver.ts` |
 | Factory settings and narrowly scoped config edits | `src/config.ts`, `src/configEdit.ts`, `src/configModelEdit.ts` |
-| Dashboard, draft review, role pickers and progress display | `src/dashboard.ts`, `src/tuiDashboard.tsx`, `src/tuiPlan.tsx`, `src/tuiModel.ts`, `src/tuiProgress.ts`, `src/factoryProgress.ts`, `src/factoryProgressView.tsx` |
+| Dashboard, draft review, role pickers and progress display | `src/dashboard.ts`, `src/tuiDashboard.tsx`, `src/tuiModel.ts`, `src/tuiProgress.ts`, `src/factoryProgress.ts`, `src/factoryProgressView.tsx` |
 
 Most modules have corresponding `test/<module>.test.ts` files; look at the
 directory before assuming an exact match.

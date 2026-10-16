@@ -371,7 +371,7 @@ export class Planning {
         plans: run.record.plans,
         reviewedCommit: run.record.readyOid,
         review: "ACCEPT; no medium-or-higher findings",
-        next: `/makina-plan-review ${run.record.branch}; /makina-plan-approve ${run.record.branch}`,
+        next: `/makina; /makina-plan-approve ${run.record.branch}`,
         implemented: false,
       }
     } finally {

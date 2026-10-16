@@ -11,6 +11,7 @@ import {
   trailingPeriodPattern,
 } from "./patterns.ts"
 import { normalizeTaskStatus } from "./plan.ts"
+import { listPlanningRecords } from "./planningBranch.ts"
 import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
 
 /** Tolerant task display record; unknown status keeps malformed or historical packets visible. */
@@ -37,8 +38,10 @@ export interface DashboardPlan {
   scope: string
   tasks: DashboardTask[]
   files: DashboardFile[]
-  /** True for an external draft that must be approved before it can run. */
+  /** True for any proposal that must be approved before it can run. */
   staged: boolean
+  /** Pending batch's branch; approval remains an explicit command outside the dashboard. */
+  planningBranch?: string
   checkpoint?: Checkpoint
   /** Invalid runtime state is isolated to this plan rather than hiding every plan. */
   checkpointError?: string
@@ -122,9 +125,15 @@ async function readPlan(
   root: string,
   slug: string,
   staged: boolean,
-  sessionIsRunning?: (sessionId: string) => boolean,
+  options: {
+    sessionIsRunning?: (sessionId: string) => boolean
+    source?: { directory: string; branch: string }
+  },
 ): Promise<DashboardPlan> {
-  const dir = join(staged ? draftsDir(root) : join(root, "docs", "plans"), slug)
+  const { source, sessionIsRunning } = options
+  const dir = source
+    ? join(source.directory, "docs", "plans", slug)
+    : join(staged ? draftsDir(root) : join(root, "docs", "plans"), slug)
   const statusText = await readFile(join(dir, "STATUS.md"), "utf8").catch(() => "")
   const scope = await readFile(join(dir, "PLAN.md"), "utf8").catch(() => "")
   const heading = statusText.match(planTitlePattern)
@@ -151,6 +160,7 @@ async function readPlan(
     tasks,
     files,
     staged,
+    ...(source ? { planningBranch: source.branch } : {}),
     checkpoint,
     ...(checkpointError ? { checkpointError } : {}),
     execution,
@@ -223,7 +233,7 @@ async function readPlanFiles(dir: string): Promise<DashboardFile[]> {
   )
 }
 
-/** Load published plans and staged proposals without requiring every historical plan to validate. */
+/** Load published plans, pending branch batches, and legacy drafts without authoring validation. */
 export async function loadDashboardPlans(
   root: string,
   sessionIsRunning?: (sessionId: string) => boolean,
@@ -239,9 +249,17 @@ export async function loadDashboardPlans(
   const staged = await readdir(draftsDir(root))
     .then((entries) => entries.filter((entry) => planDirectoryPattern.test(entry)))
     .catch(() => [] as string[])
+  const batches = await listPlanningRecords(root)
   const plans = await Promise.all([
-    ...published.map((slug) => readPlan(root, slug, false, sessionIsRunning)),
-    ...staged.map((slug) => readPlan(root, slug, true, sessionIsRunning)),
+    ...published.map((slug) => readPlan(root, slug, false, { sessionIsRunning })),
+    ...staged.map((slug) => readPlan(root, slug, true, { sessionIsRunning })),
+    ...batches
+      .filter((batch) => !batch.approvedOid)
+      .flatMap((batch) =>
+        batch.plans.map((plan) =>
+          readPlan(root, plan.slug, true, { sessionIsRunning, source: batch }),
+        ),
+      ),
   ])
   return plans.sort(
     (left, right) =>

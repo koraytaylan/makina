@@ -8,7 +8,7 @@ to the user, otherwise authoring proceeds automatically.
 Per-plan architects delegate individual task packets to reviewer-role authors,
 then independent architects review each plan and the high-level integration.
 All plans are incrementally committed on an isolated `plans/<slug>` branch;
-`/makina-plan-review` browses that batch as a full TUI page, and
+`/makina` browses that batch in the dashboard, and
 `/makina-plan-approve` squash-merges it into the configured base branch,
 retaining the planning branch; `/makina-implement`
 executes it with the factory state machine. The invoking conversation remains
@@ -26,7 +26,7 @@ model, never its work turns).
 | `/makina-init [path]` | Initializes the current checkout, or a relative/absolute directory path (spaces allowed; missing parent folders are created). `~` and `~/...` expand to your home directory; `~user` is refused rather than treated as a relative folder. Relative paths resolve from the current session directory; an explicit path initializes that exact folder rather than its enclosing repository. New/unborn repositories start with `main`, an empty `chore: initial commit`, then `develop` checked out; existing history and unrelated staged files are preserved, and existing repositories must already be on `develop`. Creates `docs/plans/README.md` with the plan authoring/execution/status contract and `.makina/.gitignore` for runtime artifacts, leaving `factory.toml` trackable; existing scaffold files are never overwritten. Commits only newly created scaffold files on `develop` as `chore(makina): initialize plan scaffold`; reruns with no new files create no commit. Moves the same current session through the host API, confirming visible location or a matching durable `session.moved` event within 30 seconds rather than confusing admission with completion or waiting for the invoking chat to become idle; move failures retain the initialized repository and report a blocker. Requires a configured Git identity. |
 | `/makina-plan <objective>` | Records the request and planning role in this chat, returning after admission; the main chat acknowledges and performs preflight itself, then calls `makina_plan` for discovery and authoring. Discovery proposes approach, plan count, boundaries, dependencies and material choices; only meaningful decisions pause for user input. Per-plan architects delegate every task packet to its own reviewer-role author; fresh independent architects resolve medium-or-higher findings in scoped plan reviews, then a separate high-level cross-plan review. One total `concurrency` cap covers all active workers, including nested packet authors; waiting architects release their slots. The host serializes scoped commits on each worker's behalf in a dedicated checkout on `plans/<one-to-three-word-slug>` (`-2`, `-3`, etc. on collisions), without switching or changing the user's checkout. Results return through the main chat's tool, never an idle child-only conversation. |
 | `/makina-plan-approve <branch or N>` | Explicitly approves the entire reviewed batch: validates its exact reviewed commit, clean planning checkout, and all plan contracts, then prepares a squash commit in isolation and fast-forwards the configured `base_branch` checkout to it. Requires the invoking checkout to be clean and on that base branch; conflicts, changed review evidence, and numeric plan collisions refuse without modifying it. Retains the planning branch and worker commits; never implements or deletes an unapproved batch. With no argument, selects the only planning branch; ambiguous selections list branches. |
-| `/makina-plan-review <branch or N>` | **TUI only**: browses only the selected planning branch's batch in a full-page route, with documents first, then task packets, and scrollable contents. `↑↓` select / scroll, `tab` switch pane, `r` reload, `esc` go back; no approval or writes occur. |
+| `/makina` | **TUI only**: opens the dashboard for published plans, pending planning batches, and legacy drafts; expand a plan to browse its documents and task packets. Pending plans show their planning branch and explicit approval command and cannot run before approval. |
 | `/makina-implement <plan-dir or N>` | Records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main coordinator acknowledges it and invokes the host-managed `makina_implement` tool, which spawns a role-and-task-ID-titled orchestrator for each ready task, up to `concurrency`; titles show develop → gate → review → land → done (or failed), without plan slugs. Each task orchestrator delegates to nested developer/reviewer agents and can request read-only architect guidance; task results report upwards as they finish. The tool returns the verified final report directly to the conversation. Every review is independent; the host retains gates, retry caps, serialized landings, and integration review. Native tool interruption requests a safe stop after in-flight tasks finish; the dashboard also supports stopping and resuming. |
 | `/makina-config` | **TUI only**: a short guided editor — base branch prompt, land strategy select, concurrency prompt — applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
 | `/makina-orchestrator-model` | **TUI only**: the same searchable model/variant selector, saving only `models.orchestrator`; this selects the model for task orchestrator subagents, and **Use main chat model** removes the override. |
@@ -79,10 +79,9 @@ it never requires a project-defined `orchestrator` agent.
 Planning checkouts and host review records live under
 `~/.local/state/makina/planning/<repo>-<hash>/` (respecting `XDG_STATE_HOME`).
 Existing external drafts are never migrated or deleted by the new flow;
-`/makina-plan-review legacy/<N>` and `/makina-plan-approve legacy/<N>` retain the
-old review/publication behavior explicitly; plain numeric review remains
-compatible when no planning branch exists, while approval always targets a
-branch unless `legacy/` is explicitly requested.
+the `/makina` dashboard displays them alongside pending batches, and
+`/makina-plan-approve legacy/<N>` retains their publication behavior explicitly;
+approval always targets a branch unless `legacy/` is explicitly requested.
 
 ### Implementation ownership
 
@@ -210,11 +209,8 @@ unrelated staged files, creating branches, or automatically implementing.
 This is model-driven work, not a zero-spend status rewrite; a genuinely unfinished
 dependency is reported as still blocked even when its records are consistent.
 
-`/makina-plan-review` runs from the same TUI entry: it registers a
-full-page plugin route (`ui.router`) rendered with OpenTUI/solid JSX
-(`src/tuiPlan.tsx`) — the branch batch's files in a left sidebar, the
-selected file's content in a scrollable main area, bound to `tab` (switch
-pane), `r` (reload), and `escape` (back).
+`/makina` runs from the same TUI entry using the dashboard session panel
+(`src/tuiDashboard.tsx`); plan review has no separate full-page route or command.
 
 ## Use
 
@@ -225,7 +221,7 @@ git repository.
 
 ```text
 /makina-plan add a retry budget to the HTTP client   # main-chat preflight → discovery → branch-based plan batch
-/makina-plan-review plans/client-retries             # TUI page: batch files + content, read-only
+/makina                                             # dashboard: expand a pending plan to review its files
 /makina-plan-approve plans/client-retries            # squash-merges reviewed plans to configured base_branch
 /makina-implement docs/plans/0012-retry-budget
 /makina-implement 12
@@ -483,8 +479,8 @@ bunx tsc --noEmit
 
 `bunfig.toml` preloads `@opentui/solid/preload`, so Bun compiles the TUI's
 JSX (`.tsx`) with `babel-preset-solid` and runs `solid-js` against the
-reactive runtime instead of its server stub; the review page is tested
-headlessly with OpenTUI's test renderer (`test/tuiPlan.render.test.tsx`).
+reactive runtime instead of its server stub; the dashboard is tested
+headlessly with OpenTUI's test renderer (`test/tuiDashboard.render.test.tsx`).
 
 ## Not implemented (yet)
 

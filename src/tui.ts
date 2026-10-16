@@ -19,16 +19,14 @@ import type { FactoryConfig } from "./types.ts"
 
 const MAX_CONCURRENCY_PROMPTS = 3
 
-import { registerPlanReview } from "./tuiPlan.tsx"
 import { registerFactoryProgress } from "./tuiProgress.ts"
 
-/** TUI entrypoint for guided settings, draft review, and factory dashboards. */
+/** TUI entrypoint for guided settings and the plan/factory dashboard. */
 export default Plugin.define({
   id: "makina.cli",
-  /** Install UI integrations and return cleanup for the registered review route and render slots. */
+  /** Install UI integrations and return cleanup for the registered render slots. */
   setup(context) {
     registerRoleModelPickers(context)
-    const unregisterReview = registerPlanReview(context)
     const unregisterDashboard = registerMakinaDashboard(context)
     const unregisterProgress = registerFactoryProgress(context)
     context.keymap.layer(() => ({
@@ -57,7 +55,6 @@ export default Plugin.define({
       ],
     }))
     return () => {
-      unregisterReview()
       unregisterDashboard()
       unregisterProgress()
     }

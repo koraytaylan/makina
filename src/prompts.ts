@@ -387,7 +387,7 @@ ${PLAN_PATH_GUIDANCE}
 
 1. STATUS.md starts as a small board with closed YAML frontmatter \`status: todo\` (the factory flips it to \`completed\` at landing, which is what releases dependent plans): run state Not started, tasks 0/N.
 2. The draft stays in ${draftDir}. Do NOT write anything inside ${input.root} and do NOT run git commands that write — a human reviews the draft and approves it with /makina-plan-approve; only approval copies it into docs/plans/ and commits it.
-3. Reply with your report and nothing else after it: the draft directory, one line per task (id, title, Done when), the waves (which tasks are parallel), the invariant list, and the validator's final result. Then: "Review it with /makina-plan-review ${input.nextNumber} in the TUI, and approve it with /makina-plan-approve ${input.nextNumber}."`
+3. Reply with your report and nothing else after it: the draft directory, one line per task (id, title, Done when), the waves (which tasks are parallel), the invariant list, and the validator's final result. Then: "Review it in the /makina dashboard in the TUI, and approve it with /makina-plan-approve legacy/${input.nextNumber}."`
 }
 
 /** The integration review material shared by both packet variants. */
