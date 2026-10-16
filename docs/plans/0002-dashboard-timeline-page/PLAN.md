@@ -8,7 +8,8 @@ objective: >-
   prerequisites: the wave-chart implementation has landed and docs/plans/0001-dashboard-wave-chart
   is completed; the failed plans/dashboard-timeline-page branch (0006 empty shell) and the approved
   plans/dashboard-wave-chart branch, records, and reservations stay unchanged with no dependence on
-  them; the host assigned fresh number 0007. A dedicated page means a child row within the existing
+  them; published as number 0002 at the user's request after approval of reviewed plan 0007.
+  A dedicated page means a child row within the existing
   native Solid/OpenTUI sidebar/detail composition: no new command, keymap layer, host route, or
   browser page. The plan overview keeps its metadata and Scope while removing the inline Tasks
   chart; file-selected document/packet Markdown browsing, owner-plan run/resume and confirmed
@@ -62,7 +63,7 @@ checks:
     command: bunx --no-install tsc --noEmit
 ---
 
-# Plan 0007 — Dashboard Timeline page
+# Plan 0002 — Dashboard Timeline page
 
 ## Scope
 

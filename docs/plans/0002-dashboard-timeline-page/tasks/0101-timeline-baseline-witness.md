@@ -50,11 +50,11 @@ inside quoted strings exactly:
 
 | Read-only packet | Required pin | Exact value |
 | --- | --- | --- |
-| `docs/plans/0007-dashboard-timeline-page/tasks/0201-timeline-detail-page.md` | `TIMELINE_ROW_INDENT` | `"  "` (2 spaces) |
+| `docs/plans/0002-dashboard-timeline-page/tasks/0201-timeline-detail-page.md` | `TIMELINE_ROW_INDENT` | `"  "` (2 spaces) |
 | same packet | `TIMELINE_GROUP_MARKER_COLLAPSED` | `"▸"` |
 | same packet | `TIMELINE_ROW_NAME` | `"Timeline"` |
 | same packet | `WORKSTREAM_ROW_INDENT` | `"    "` (4 spaces) |
-| `docs/plans/0007-dashboard-timeline-page/tasks/0102-pure-timeline-grouping.md` | `TIMELINE_UNGROUPED_LABEL` | `"No workstream"` |
+| `docs/plans/0002-dashboard-timeline-page/tasks/0102-pure-timeline-grouping.md` | `TIMELINE_UNGROUPED_LABEL` | `"No workstream"` |
 
 Use an anchored constant-declaration extraction from each packet's constants
 block, not a match against incidental explanatory prose; assert each extracted
