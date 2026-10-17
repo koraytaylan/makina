@@ -73,6 +73,14 @@ directory before assuming an exact match.
   Approved setup commands prepare ignored dependency/build output for each checkout
   but cannot change project files or Git state; initial lockfile creation is architect
   implementation, not read-only preparation or a manual prerequisite for the user.
+- Audit packet steps against explicit execution operations: frozen/large/binary
+  exact copies require architect authority and demonstrated actions, never host
+  fixture seeding presented as proof a developer can copy; exercise real packet
+  gates and frozen policy/AST constraints, not generic environment probes or stubs.
+- Reported plan/authority blockers and exhausted review delivery must reach one
+  bounded architect resolution attempt; architects cannot silently amend plans,
+  substitute models, waive gates or approve their own work, and failed tasks must
+  remain covered by repair replay regardless of their final failure-label prefix.
 
 These are implementation contracts to preserve, not substitutes for actual
 host permission enforcement:

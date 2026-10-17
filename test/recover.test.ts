@@ -301,6 +301,9 @@ test("continuation proof refuses unsafe targets, live locks and user edits witho
 
 test("repair drives a partial success back to an architect, fixes the run, and only then accepts fresh review", async () => {
   const h = await fixture()
+  await mkdir(join(h.taskPath, "src"))
+  await writeFile(join(h.taskPath, "src/b.ts"), "export const b = true\n")
+  await commit(h.taskPath)
   await repairFeasibilityManifest(h.root)
   const sessions = repairSessionHarness(h.root)
   let passes = 0
@@ -356,7 +359,30 @@ test("repair drives a partial success back to an architect, fixes the run, and o
 async function repairFeasibilityManifest(root: string): Promise<void> {
   await writeFile(
     join(root, REL, "PLAN.md"),
-    '---\nobjective: Restore exports\npreflight_checks: [{name: baseline, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [a, b], role: developer, command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Published execution manifest\n',
+    `---\nobjective: Restore exports\npreflight_checks: [{name: baseline, command: "git diff --check"}]\nexecution_checks: ${JSON.stringify(
+      [
+        ...["a", "b"].map((id) => ({
+          name: `${id}-route`,
+          tasks: [id],
+          role: "developer",
+          operations: ["edit"],
+          command: `test -f src/${id}.ts`,
+          fixtures: [{ source: `${REL}/execution/${id}.ts`, target: `src/${id}.ts` }],
+        })),
+        {
+          name: "integration-execution",
+          tasks: ["$integration"],
+          role: "architect",
+          command: "git diff --check",
+        },
+      ],
+    )}\n---\n# Published execution manifest\n`,
+  )
+  await mkdir(join(root, REL, "execution"))
+  await Promise.all(
+    ["a", "b"].map((id) =>
+      writeFile(join(root, REL, `execution/${id}.ts`), `export const ${id} = true\n`),
+    ),
   )
   const path = join(root, REL, "ARCHITECTURE.md")
   await writeFile(

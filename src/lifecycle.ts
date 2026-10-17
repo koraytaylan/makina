@@ -32,7 +32,22 @@ export async function runExecutionChecks(
       await seedFixtures(check, directory)
       commandEvidence.push(...(await prove(check.actions ?? [], directory, log, signal)))
       const setup = integration ? integrationPreparation(plan) : tasks[0]!.setupChecks
-      commandEvidence.push(...(await prove([{ ...check, setup }], directory, log, signal)))
+      // A green environment probe cannot stand in for the packet's frozen policy/acceptance checks.
+      const packetChecks = tasks.flatMap((task) =>
+        (task.checks ?? []).map((gate) => ({
+          ...gate,
+          name: `${task.id}/${gate.name}`,
+          setup: task.setupChecks,
+        })),
+      )
+      const integrationChecks = integration
+        ? (plan.checks ?? []).map((gate) => ({ ...gate, setup }))
+        : []
+      // Preserve actual proof deadlines and scope too; an easier witness budget cannot certify the real gate.
+      const gates = [...packetChecks, ...integrationChecks]
+      commandEvidence.push(
+        ...(await prove(gates.length ? gates : [{ ...check, setup }], directory, log, signal)),
+      )
       await assertWitnessRecord(directory, relative(root, plan.dir))
     })
     const evidence = `Execution '${check.name}': ${check.role}; ${integration ? "integration" : `${tasks.length} pending task(s)`}; approved setup + execution witness passed in a fresh checkout\n${commandEvidence.join("\n")}`
@@ -55,11 +70,7 @@ export async function replayPlanBlockers(
   await Object.entries(checkpoint.tasks).reduce(async (previous, [id, progress]) => {
     await previous
     signal?.throwIfAborted()
-    if (
-      progress.stage !== "failed" ||
-      !progress.failureReason?.startsWith("Plan contract blocker:")
-    )
-      return
+    if (progress.stage !== "failed") return
     const task = plan.tasks.find((candidate) => candidate.id === id)
     if (!task || task.status === "done") return
     const check = plan.executionChecks?.find((candidate) => candidate.tasks.includes(id))

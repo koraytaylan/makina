@@ -53,6 +53,7 @@ import {
   type SessionApi,
   selectedSessionModel,
   spawnSession,
+  TransientError,
   takeActivityWarnings,
   taskRoleApi,
 } from "./sessions.ts"
@@ -1091,14 +1092,10 @@ async function advanceTaskImplementation(
   }
   const report = parseDeveloperReport(reply)
   if (report?.blocker === "plan") {
-    const failures = context.tstate.developerFailures ?? []
-    failures.push({ stage: "develop", instructions, report: reply, evidence: report.reason })
-    context.tstate.developerFailures = failures
-    return terminalTaskProgress(
-      await failTask(
-        context,
-        `Plan contract blocker: ${report.reason}\n${report.failed.join("\n")}`,
-      ),
+    return escalateTaskBlocker(
+      state,
+      "develop",
+      `Plan contract blocker: ${report.reason}\n${report.failed.join("\n")}`,
     )
   }
   if (!report || report.status === "FAILED") {
@@ -1112,6 +1109,44 @@ async function advanceTaskImplementation(
   }
   state.stage = "gate"
   return taskProgress(state, reply)
+}
+
+/** Structural blockers get one editable architect owner, never another developer or implicit plan amendment. */
+async function escalateTaskBlocker(
+  state: TaskDriveState,
+  stage: DeveloperFailure["stage"],
+  evidence: string,
+): Promise<TaskProgress> {
+  const { context } = state
+  const { tstate, deps, checkpoint } = context
+  const failures = tstate.developerFailures ?? []
+  failures.push({
+    stage,
+    instructions: tstate.implementation?.instructions ?? "",
+    report: tstate.implementation?.report ?? "",
+    evidence,
+  })
+  tstate.developerFailures = failures
+  if (implementationRole(context) === "architect") {
+    return terminalTaskProgress(
+      await failTask(
+        context,
+        `${evidence}\nArchitect resolution exhausted; authorized stopped-run repair is required if the approved contract must change.\n${failureHistoryPacket(tstate)}`,
+      ),
+    )
+  }
+  tstate.architectTakenOver = true
+  tstate.stage = "architect"
+  state.stage = "architect"
+  state.accepted = false
+  state.acceptedHead = undefined
+  await saveCheckpoint(deps.root, checkpoint)
+  await removeDeveloper(context)
+  await taskStage(deps, "architect")
+  return taskProgress(
+    state,
+    `Architect resolution required: diagnose the blocker and implement a solution within the approved contract; do not amend requirements, waive gates, change pinned models or approve your own work.\n${failureHistoryPacket(tstate)}`,
+  )
 }
 
 async function collectFailureDiagnosis(context: TaskRunContext, evidence: string): Promise<void> {
@@ -1224,7 +1259,7 @@ async function advanceTaskGates(state: TaskDriveState): Promise<TaskProgress> {
   state.context.tstate.gateFailureFingerprint = results.find(
     (result) => !result.passed,
   )?.fingerprint
-  if (blocker) return terminalTaskProgress(await failTask(state.context, blocker))
+  if (blocker) return escalateTaskBlocker(state, "gate", blocker)
   return retryTaskImplementation(state, "gate", evidence)
 }
 
@@ -1232,7 +1267,24 @@ async function advanceTaskReview(
   state: TaskDriveState,
   instructions: string,
 ): Promise<TaskProgress> {
-  const verdict = await requestTaskReview(state.context, instructions)
+  let verdict: Verdict | null
+  try {
+    verdict = await requestTaskReview(state.context, instructions)
+  } catch (error) {
+    state.context.deps.taskSignal?.throwIfAborted()
+    if (!(error instanceof ReviewDeliveryError)) throw error
+    return escalateTaskBlocker(
+      state,
+      "review",
+      `Independent review session failed: ${errorMessage(error)}`,
+    )
+  }
+  if (!verdict)
+    return escalateTaskBlocker(
+      state,
+      "review",
+      "Independent review returned no valid verdict after format correction",
+    )
   if (verdict?.verdict === "ACCEPT") {
     state.accepted = true
     state.acceptedHead = await revParse(state.context.worktree, "HEAD")
@@ -1283,6 +1335,9 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   return results
 }
 
+/** A failed model turn after successful reviewer cleanup and read-only snapshot validation. */
+class ReviewDeliveryError extends Error {}
+
 /**
  * Commit the task's review snapshot after restoring the approved plan record.
  * Each configured reviewer gets a fresh read-only session, one verdict-format retry, and cleanup.
@@ -1320,18 +1375,31 @@ async function requestTaskReview(
   tstate.reviewerSessionID = reviewerSessionId
   await saveCheckpoint(root, checkpoint)
   const reviewedHead = await revParse(worktree, "HEAD")
-  let verdict: Verdict | null
+  let verdict: Verdict | null = null
+  let deliveryError: TransientError | undefined
   try {
     verdict = await taskReviewVerdict(context, reviewerSessionId, packet)
+  } catch (error) {
+    if (!(error instanceof TransientError)) throw error
+    deliveryError = error
   } finally {
-    await finishRoleSession(api, invokingSessionID, reviewerSessionId)
+    try {
+      await finishRoleSession(api, invokingSessionID, reviewerSessionId)
+    } finally {
+      await assertReadOnlyReview(worktree, reviewedHead)
+    }
   }
+  // Cleanup and snapshot errors must remain terminal, never be mistaken for a recoverable model reply.
+  if (deliveryError) throw new ReviewDeliveryError(deliveryError.message, { cause: deliveryError })
+  return verdict
+}
+
+async function assertReadOnlyReview(worktree: string, reviewedHead: string): Promise<void> {
   if ((await revParse(worktree, "HEAD")) !== reviewedHead || !(await statusClean(worktree))) {
     throw new Error(
       "Read-only task reviewer changed the checkout; review and prior proofs are invalid",
     )
   }
-  return verdict
 }
 
 async function taskReviewVerdict(

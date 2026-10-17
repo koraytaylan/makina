@@ -37,8 +37,10 @@ async function fixture(command = "git diff --check") {
   await writeFile(join(root, ".makina/factory.toml"), 'base_branch="main"\n')
   await writeFile(
     join(path, "PLAN.md"),
-    `---\nobjective: Prove task\nstatus: todo\npreflight_checks: [{name: budget, command: ${JSON.stringify(command)}}]\nexecution_checks: [{name: execution, tasks: [proof], role: developer, command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Scope\n`,
+    `---\nobjective: Prove task\nstatus: todo\npreflight_checks: [{name: budget, command: ${JSON.stringify(command)}}]\nexecution_checks: [{name: execution, tasks: [proof], role: developer, operations: [edit], command: "test -f src/proof.ts", fixtures: [{source: "docs/plans/${SLUG}/execution/proof.ts", target: "src/proof.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Scope\n`,
   )
+  await mkdir(join(path, "execution"))
+  await writeFile(join(path, "execution/proof.ts"), "export const proof = true\n")
   await writeFile(join(path, "STATUS.md"), "---\nstatus: todo\n---\nPending\n")
   await writeFile(
     join(path, "ARCHITECTURE.md"),

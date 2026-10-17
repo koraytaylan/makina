@@ -33,14 +33,28 @@ export function parseExecutionChecks(value: unknown): ExecutionCheck[] | undefin
     if (gate.inputs || actions?.some((action) => action.inputs))
       throw new Error("execution witnesses and actions must run uncached")
     const fixtures = parseFixtures(raw.fixtures)
+    const operations = parseOperations(raw.operations)
     return {
       ...gate,
       tasks,
       role: raw.role,
       ...(actions ? { actions } : {}),
       ...(fixtures ? { fixtures } : {}),
+      ...(operations ? { operations } : {}),
     }
   })
+}
+
+function parseOperations(value: unknown): ExecutionCheck["operations"] {
+  if (value === undefined) return undefined
+  if (
+    !(Array.isArray(value) && value.length) ||
+    value.some((operation) => !["edit", "copy", "shell"].includes(operation)) ||
+    new Set(value).size !== value.length
+  ) {
+    throw new Error("execution operations must be a nonempty unique list of edit, copy or shell")
+  }
+  return value as ExecutionCheck["operations"]
 }
 
 function executionTasks(value: unknown): string[] {
@@ -106,6 +120,8 @@ function executionCheckIssue(plan: Plan, check: ExecutionCheck): string | undefi
   if (check.tasks.includes(INTEGRATION_EXECUTION)) {
     if (check.tasks.length !== 1 || check.role !== "architect" || check.actions?.length)
       return "integration execution witness must name only $integration, use the architect role and rely on approved setup rather than shell actions"
+    if (plan.checks?.length && !plan.checks.some((gate) => gate.command === check.command))
+      return `execution check '${check.name}' must execute an actual approved integration check, not a generic environment probe`
     return fixtureOwnershipIssue(plan, check, plan.tasks)
   }
   const tasks = check.tasks.map((id) => plan.tasks.find((task) => task.id === id && !task.gated))
@@ -117,7 +133,28 @@ function executionCheckIssue(plan: Plan, check: ExecutionCheck): string | undefi
     tasks.some((task) => !isDeepStrictEqual(task!.setupChecks ?? [], tasks[0]!.setupChecks ?? []))
   )
     return `execution check '${check.name}' groups tasks with different preparation routes`
+  const authorityIssue = operationIssue(check)
+  if (authorityIssue) return authorityIssue
+  if (
+    tasks.some(
+      (task) =>
+        task!.checks?.length && !task!.checks.some((gate) => gate.command === check.command),
+    )
+  )
+    return `execution check '${check.name}' must execute an actual approved packet check for each represented task, not a generic environment probe`
   return fixtureOwnershipIssue(plan, check, tasks as Task[])
+}
+
+function operationIssue(check: ExecutionCheck): string | undefined {
+  if (!check.operations?.length)
+    return `execution check '${check.name}' must declare the authoring operations required by its packets; host fixture seeding does not prove worker authority`
+  if (check.role === "developer" && check.operations.some((operation) => operation !== "edit"))
+    return `execution check '${check.name}' requires copy/shell authority: assign its tasks to an architect instead of relying on host-seeded fixtures`
+  if (check.actions?.length && !check.operations.includes("shell"))
+    return `execution check '${check.name}' must declare shell operations for its architect actions`
+  if (check.operations.some((operation) => operation !== "edit") && !check.actions?.length)
+    return `execution check '${check.name}' must demonstrate its copy/shell operations with approved architect actions, not host fixture seeding`
+  return undefined
 }
 
 function fixtureOwnershipIssue(

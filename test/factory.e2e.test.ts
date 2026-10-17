@@ -39,6 +39,7 @@ const REQUIRED_DELEGATE = /# Required delegate\n(developer|reviewer)/u
 const CANCELLATION_POLL_INTERVAL_MS = 150
 const PLAN_RECORD_PATH = "docs/plans/0001-add-math-module"
 const DEFAULT_DEVELOPER_ATTEMPTS = 4
+const REPEATED_GATE_ATTEMPTS_WITH_ARCHITECT = 3
 const LONG_FAILURE_DETAILS = 4500
 const HOURS_LONG_PROOF_MS = 28_800_000
 const WHITESPACE_CHECK = { name: "whitespace", command: "git diff --check", scope: "task" as const }
@@ -537,7 +538,7 @@ async function buildRepo(
   const ids = ["add-math-functions", "add-negate-function", ...(options.fanout ? ["other"] : [])]
   await writeFile(
     join(planDir, "PLAN.md"),
-    `---\nexecution_checks: [{name: execution, tasks: ${JSON.stringify(ids)}, role: developer, command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Add a math module\n`,
+    `---\nexecution_checks: [{name: execution, tasks: ${JSON.stringify(ids)}, role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Add a math module\n`,
   )
   await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")
@@ -686,21 +687,38 @@ test("architect-owned tasks start on the architect model and retain ownership th
     },
     { configText: MODELS_ALL },
   )
-  const packet = join(h.root, PLAN_RECORD_PATH, "tasks/0101-add-math-functions.md")
+  await assignArchitect(h.root)
+  expect(await h.run()).toStartWith("completed:")
+  const firstTask = h.api.created.filter((entry) =>
+    String(entry.title).includes("0101-add-math-functions"),
+  )
+  expect(firstTask.filter((entry) => String(entry.title).startsWith("Developer:"))).toHaveLength(0)
+  expect(firstTask.filter((entry) => String(entry.title).startsWith("Architect:"))).toHaveLength(2)
+  for (const entry of firstTask.filter((child) => String(child.title).startsWith("Architect:"))) {
+    expect(entry.model).toEqual({ providerID: "test", id: "arch-model" })
+    expect(entry.permissions).toContainEqual({ action: "*", resource: "*", effect: "allow" })
+  }
+  expect(firstTask.filter((entry) => String(entry.title).startsWith("Reviewer:"))).toHaveLength(1)
+})
+
+async function assignArchitect(root: string): Promise<void> {
+  const packet = join(root, PLAN_RECORD_PATH, "tasks/0101-add-math-functions.md")
   await writeFile(packet, withFrontmatter(await readFile(packet, "utf8"), { role: "architect" }))
-  const planFile = join(h.root, PLAN_RECORD_PATH, "PLAN.md")
+  const planFile = join(root, PLAN_RECORD_PATH, "PLAN.md")
   await writeFile(
     planFile,
     withFrontmatter(await readFile(planFile, "utf8"), {
       execution_checks: JSON.stringify([
         {
           name: "architect-execution",
+          operations: ["edit"],
           tasks: ["add-math-functions"],
           role: "architect",
           command: "git diff --check",
         },
         {
           name: "developer-execution",
+          operations: ["edit"],
           tasks: ["add-negate-function"],
           role: "developer",
           command: "git diff --check",
@@ -714,20 +732,9 @@ test("architect-owned tasks start on the architect model and retain ownership th
       ]),
     }),
   )
-  await gitOk(h.root, ["add", "--", packet, planFile])
-  await gitOk(h.root, ["commit", "-qm", "test: assign first task to architect"])
-  expect(await h.run()).toStartWith("completed:")
-  const firstTask = h.api.created.filter((entry) =>
-    String(entry.title).includes("0101-add-math-functions"),
-  )
-  expect(firstTask.filter((entry) => String(entry.title).startsWith("Developer:"))).toHaveLength(0)
-  expect(firstTask.filter((entry) => String(entry.title).startsWith("Architect:"))).toHaveLength(2)
-  for (const entry of firstTask.filter((child) => String(child.title).startsWith("Architect:"))) {
-    expect(entry.model).toEqual({ providerID: "test", id: "arch-model" })
-    expect(entry.permissions).toContainEqual({ action: "*", resource: "*", effect: "allow" })
-  }
-  expect(firstTask.filter((entry) => String(entry.title).startsWith("Reviewer:"))).toHaveLength(1)
-})
+  await gitOk(root, ["add", "--", packet, planFile])
+  await gitOk(root, ["commit", "-qm", "test: assign first task to architect"])
+}
 
 test(
   "literal and binary plan fixtures survive startup, task reviews, integration and landing",
@@ -768,6 +775,51 @@ test("a task reviewer cannot change source and accept its own unverified edit", 
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
   expect(checkpoint?.tasks["add-math-functions"].stage).toBe("failed")
   expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
+})
+
+test("reviewer mutation cannot be concealed behind transport failure and architect escalation", async () => {
+  const h = await harness("mutating-review-failure", "true", {
+    develop: DEVELOP,
+    review: async ({ prompt }) => {
+      await writeFile(join(checkoutOf(prompt), "src/mathmod.ts"), "unverified reviewer edit\n")
+      throw new Error("review delivery failed")
+    },
+    takeover: DEVELOP,
+    integration: ACCEPT,
+  })
+  h.config.agentRetries = 1
+  h.config.agentRetryBackoffMs = 1
+  expect(await h.run()).toContain("Read-only task reviewer changed the checkout")
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
+  ).toHaveLength(0)
+  expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
+})
+
+test("failed reviewer cleanup is terminal rather than admitting overlapping architect work", async () => {
+  const h = await harness("review-cleanup-failure", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const interrupt = h.api.interrupt.bind(h.api)
+  const stub = spyOn(h.api, "interrupt").mockImplementation((input) => {
+    if (
+      h.api
+        .promptsOf(input.sessionID)
+        .some((prompt) => prompt.includes("You are the factory reviewer"))
+    )
+      return Promise.reject(new Error("review cleanup unavailable"))
+    return interrupt(input)
+  })
+  try {
+    expect(await h.run()).toContain("review cleanup unavailable")
+    expect(
+      h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
+    ).toHaveLength(0)
+  } finally {
+    stub.mockRestore()
+  }
 })
 
 test("integration reviewer edits invalidate acceptance and require fresh gates and review", async () => {
@@ -889,8 +941,38 @@ async function approvedCheckFixture(): Promise<string> {
   await writeFile(join(root, ".makina/factory.toml"), 'base_branch = "main"\n')
   await writeFile(
     join(planDir, "PLAN.md"),
-    '---\nobjective: Add math\nstatus: todo\nexecution_checks: [{name: execution, tasks: [add-math-functions, add-negate-function], role: developer, command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Math\n',
+    `---\nobjective: Add math\nstatus: todo\nexecution_checks: ${JSON.stringify([
+      {
+        name: "mathmod-route",
+        tasks: ["add-math-functions"],
+        role: "developer",
+        operations: ["edit"],
+        command: "bun run checks/verify-mathmod.ts",
+        fixtures: [
+          { source: `${PLAN_RECORD_PATH}/execution/mathmod.ts`, target: "src/mathmod.ts" },
+        ],
+      },
+      {
+        name: "mathops-route",
+        tasks: ["add-negate-function"],
+        role: "developer",
+        operations: ["edit"],
+        command: "bun run checks/verify-mathops.ts",
+        fixtures: [
+          { source: `${PLAN_RECORD_PATH}/execution/mathops.ts`, target: "src/mathops.ts" },
+        ],
+      },
+      {
+        name: "integration-execution",
+        tasks: ["$integration"],
+        role: "architect",
+        command: "git diff --check",
+      },
+    ])}\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Math\n`,
   )
+  await mkdir(join(planDir, "execution"))
+  await writeFile(join(planDir, "execution/mathmod.ts"), MATHMOD_TS)
+  await writeFile(join(planDir, "execution/mathops.ts"), MATHOPS_TS)
   await Promise.all(
     [
       ["0101-add-math-functions", TASK_0101, "mathmod"],
@@ -966,29 +1048,119 @@ test("a missing task-proof route refuses before workers, branches, or checkpoint
   expect(await gitOk(h.root, ["branch", "--list", "plan/*", "task/*"])).toBe("")
 })
 
-test("an explicit plan-contract blocker stops after one worker rather than spending the retry budget", async () => {
-  const h = await harness("terminal-plan-blocker", "git diff --check", {
-    develop: () =>
-      JSON.stringify({
-        ...JSON.parse(
-          failedReport(
-            "A 24-column frame cannot contain a 28-column sidebar and visible detail",
-            ["Derived source dimensions"],
-            ["Available detail columns are zero"],
-          ),
+test("an explicit plan-contract blocker transfers directly to one architect before requiring authorized repair", async () => {
+  const blocked = () =>
+    JSON.stringify({
+      ...JSON.parse(
+        failedReport(
+          "A 24-column frame cannot contain a 28-column sidebar and visible detail",
+          ["Derived source dimensions"],
+          ["Available detail columns are zero"],
         ),
-        blocker: "plan",
-      }),
+      ),
+      blocker: "plan",
+    })
+  const h = await harness("terminal-plan-blocker", "git diff --check", {
+    develop: blocked,
+    takeover: ({ prompt }) => {
+      expect(prompt).toContain("Available detail columns are zero")
+      return blocked()
+    },
   })
   expect(await h.run()).toContain("Plan contract blocker")
   expect(
     h.api.created.filter((entry) => String(entry.title).startsWith("Developer:")),
   ).toHaveLength(1)
-  expect(h.api.created.some((entry) => String(entry.title).startsWith("Architect:"))).toBe(false)
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Architect:")),
+  ).toHaveLength(1)
   expect(
     (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
       .developerFailures,
+  ).toHaveLength(2)
+})
+
+test("a missing developer operation is resolved by architect takeover with gates and independent review", async () => {
+  const h = await harness("copy-authority", "git diff --check", {
+    develop: ({ prompt }) =>
+      prompt.includes("# Task 0101-")
+        ? JSON.stringify({
+            ...JSON.parse(
+              failedReport(
+                "Exact-copy operation requires shell authority",
+                ["Read frozen artifacts"],
+                ["No authorized copy tool"],
+              ),
+            ),
+            blocker: "plan",
+          })
+        : devWork(prompt),
+    takeover: ({ prompt }) => {
+      expect(prompt).toContain("No authorized copy tool")
+      return devWork(prompt)
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  expect(await h.run()).toStartWith("completed:")
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
   ).toHaveLength(1)
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Reviewer: 010")),
+  ).toHaveLength(2)
+})
+
+test("exhausted reviewer delivery escalates to architect and still needs a fresh pinned independent reviewer", async () => {
+  const h = await harness(
+    "review-delivery",
+    "git diff --check",
+    {
+      develop: DEVELOP,
+      takeover: ({ prompt }) => {
+        expect(prompt).toContain("Independent review session failed")
+        return devWork(prompt)
+      },
+      review: ({ ordinal }) => {
+        if (ordinal <= 2) throw new Error("reviewer transport unavailable")
+        return verdictReply("ACCEPT")
+      },
+      integration: ACCEPT,
+    },
+    { configText: MODELS_ALL },
+  )
+  h.config.agentRetries = 1
+  h.config.agentRetryBackoffMs = 1
+  expect(await h.run()).toStartWith("completed:")
+  const reviewers = h.api.created.filter((entry) =>
+    String(entry.title).startsWith("Reviewer: 0101"),
+  )
+  expect(reviewers).toHaveLength(2)
+  for (const reviewer of reviewers)
+    expect(reviewer.model).toEqual({ providerID: "test", id: "rev-model" })
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
+  ).toHaveLength(1)
+})
+
+test("an unusable review verdict gets one architect resolution and a fresh independent review", async () => {
+  const h = await harness("unusable-review", "git diff --check", {
+    develop: DEVELOP,
+    takeover: ({ prompt }) => {
+      expect(prompt).toContain("no valid verdict")
+      return devWork(prompt)
+    },
+    review: ({ ordinal }) =>
+      ordinal <= 2 ? "I considered the implementation but have no verdict" : verdictReply("ACCEPT"),
+    integration: ACCEPT,
+  })
+  expect(await h.run()).toStartWith("completed:")
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
+  ).toHaveLength(1)
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Reviewer: 0101")),
+  ).toHaveLength(2)
 })
 
 test("failed baseline feasibility refuses before dispatch or repository mutation", async () => {
@@ -1548,7 +1720,7 @@ test(
 )
 
 test(
-  "identical gate failure stops after one corrective pass without waiving the gate",
+  "identical gate failure escalates after one corrective pass and stops if architect resolution also fails",
   async () => {
     const h = await harness("repeated-baseline", "echo baseline-defect; exit 1", {
       develop: DEVELOP,
@@ -1560,14 +1732,16 @@ test(
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
     const task = checkpoint?.tasks["add-math-functions"]
     expect(task?.stage).toBe("failed")
-    expect(task?.gateAttempts).toBe(2)
+    expect(task?.gateAttempts).toBe(REPEATED_GATE_ATTEMPTS_WITH_ARCHITECT)
     expect(task?.gateFailureFingerprint).toBeDefined()
     expect(
       h.api.created.filter(
         (entry) => String(entry.title).split(" · ")[0] === "Developer: 0101-add-math-functions",
       ),
     ).toHaveLength(2)
-    expect(h.api.created.some((entry) => String(entry.title).includes("— takeover · "))).toBe(false)
+    expect(
+      h.api.created.filter((entry) => String(entry.title).startsWith("Architect:")),
+    ).toHaveLength(1)
     expect(task?.landingOid).toBeUndefined()
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -1591,7 +1765,10 @@ test(
     ).toHaveLength(1)
     expect(
       (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"],
-    ).toMatchObject({ stage: "failed", gateAttempts: 1 })
+    ).toMatchObject({ stage: "failed", gateAttempts: 2 })
+    expect(
+      h.api.created.filter((entry) => String(entry.title).startsWith("Architect:")),
+    ).toHaveLength(1)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -2307,7 +2484,7 @@ async function writeDependencyFixture(
     join(root, "docs", "plans", "STATUS.md"),
     `# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n${baseRow}`,
   )
-  const frontmatter = `---\nobjective: add a math module\ndepends_on: ${dependency === undefined ? "[]" : `[${dependency}]`}\nstatus: todo\nexecution_checks: [{name: execution, tasks: [add-math-functions, add-negate-function], role: developer, command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n`
+  const frontmatter = `---\nobjective: add a math module\ndepends_on: ${dependency === undefined ? "[]" : `[${dependency}]`}\nstatus: todo\nexecution_checks: [{name: execution, tasks: [add-math-functions, add-negate-function], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n`
   await writeFile(join(planDir, "PLAN.md"), `${frontmatter}# Add a math module\n`)
   await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")

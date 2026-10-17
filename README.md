@@ -68,6 +68,16 @@ of preserved structural failures, not merely a substitute prototype.
 The architect owns the plan's `execution/` probes and fixtures; task/prerequisite
 ownership bounds fixture targets and only private `.makina/lifecycle/` harness
 paths are exempt. These are feasibility proofs, never product acceptance.
+Task witnesses must declare required authoring `operations` (`edit`, `copy`,
+`shell`): developers may only edit; lossless copying and shell work require an
+architect and approved actions demonstrating the operation. Host-seeded files
+do not prove a worker can create them. Independent planning/repair review must
+audit these declarations against every packet step and real frozen artifacts.
+Each task witness command must match a declared packet check, when present;
+the host also executes every remaining packet check against the fresh candidate
+checkout, so generic dependency/render probes cannot replace real naming/policy
+and acceptance checks. Use actual checkers and exact required external names,
+not stubs; absent source-specific evidence blocks readiness.
 
 Approval and implementation/repair admission also exercise the factory's read-only
 plan-record preparation against the committed baseline, requiring every packet
@@ -169,6 +179,13 @@ or redelegate; gates and a fresh independent reviewer still must accept its work
 An unsuccessful architect takeover fails the task with the full failure history,
 instead of starting another developer loop; explicitly rerunning a failed task
 renews its budget while preserving the previous diagnostics.
+Reported plan/authority blockers, repeated/deadline task-gate failures and
+exhausted or unusable review replies escalate directly to one architect without
+spending more developer retries. The architect may resolve only within the
+approved contract; contradictions requiring amended requirements stop with
+evidence for authorized stopped-run repair. Review delivery recovery still uses
+the pinned reviewer model in a fresh independent session after host gates;
+architect self-approval and silent model substitution remain prohibited.
 
 Verification uses a stable, worktree-specific Cargo target cache under
 `~/.cache/makina/build/`, shared only by that checkout's sequential roles and host
@@ -191,8 +208,9 @@ than restoring over them or landing stale evidence.
 Host gates stop at the first failure, log start/exit timing, and default to a
 one-hour execution deadline (override `timeout_ms` on a gate for longer proofs).
 A timeout is an explicit blocker, not an automatic rerun with a larger budget;
-an identical gate failure after one corrective pass also stops the task or
-integration round without waiving the required proof.
+an identical gate failure after one corrective pass escalates the task to its
+architect (or stops an unsuccessful takeover); integration still stops without
+waiving the required proof.
 
 Progress milestones remain visible, but use `steer` delivery with `resume: false`
 to join the existing main-chat turn rather than queue separate model turns;
@@ -234,6 +252,8 @@ baseline, owned clean checkouts, preserved accepted task work, and plan records.
 It also verifies every pending packet's feasibility, including unstarted tasks,
 and executes the plan's approved baseline witnesses; a consistent checkpoint or
 an ACCEPT with only lifecycle proofs cannot hide an impossible acceptance contract.
+All saved failed tasks' real gates are replayed in isolation, not only failures
+whose first line happens to carry a plan-blocker label.
 Authorized stopped-run repair may correct a demonstrably erroneous derived bound
 while preserving user intent and documenting the contradiction, units and proof;
 material behavior/scope changes still require explicit user approval.

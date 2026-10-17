@@ -72,6 +72,8 @@ export interface Plan {
 export interface ExecutionCheck extends Gate {
   tasks: string[]
   role: ImplementationRole
+  /** Required authoring operations, audited against packet steps; host fixture seeding is not worker authority. */
+  operations?: Array<"edit" | "copy" | "shell">
   fixtures?: Array<{ source: string; target: string }>
   /** Explicit shell steps are allowed only for architect-owned witnesses/tasks. */
   actions?: Gate[]

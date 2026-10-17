@@ -101,11 +101,27 @@ Group tasks only with matching roles and identical setup_checks. The host seeds
 fixtures in fresh disposable checkouts, executes authorized actions and the
 actual task/integration preparation, then the probe; no warmed node_modules or
 installation in an unrelated directory can establish this execution route.
+Task witnesses must declare operations: [edit|copy|shell] matching every packet
+step; developers may only edit, while exact filesystem copies and shell/native
+generation require architect ownership and approved actions demonstrating them.
+Host fixture seeding does not prove that a worker has lossless copy authority.
+Task witness commands must match a declared packet check when present, and the
+host runs all remaining packet checks against the candidate as well: generic
+dependency/render/runner probes cannot substitute for real frozen naming/AST,
+policy and boundary checks. Review must audit every task's actual operation and
+constraint sources, rejecting omissions, checker stubs and incompatible required
+external option/property names before authoring/repair can be called ready.
 Planning runs these proofs before independent review and approval; repair must
 audit every pending task's complete dependency, permission, setup, proof, review
 and acceptance path and rerun all witnesses, not merely baseline compatibility.
 Saved structural blockers are additionally checked against their actual preserved
 implementation and approved gates in isolation, without accepting or landing it.
+All saved failed tasks are replayed regardless of failure label, including tasks
+that reached architect takeover or failed during independent review delivery.
+During implementation, reported plan/authority blockers, repeated/deadline task
+gate failures and exhausted/unusable review delivery transfer directly to one
+architect for in-scope resolution; changing requirements needs authorized
+stopped-run repair, and gates plus fresh pinned independent review remain required.
 Run /makina-implement <number or docs/plans/NNNN-slug> explicitly after approval.
 Plan-level depends_on prerequisites must be completed in both their STATUS.md
 frontmatter and their docs/plans/STATUS.md roll-up row before implementation starts.

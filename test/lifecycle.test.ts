@@ -5,7 +5,11 @@ import { join } from "node:path"
 import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { executionIssue, parseExecutionChecks } from "../src/executionContract.ts"
-import { runPlanPreflight, verifyRepairFeasibility } from "../src/feasibility.ts"
+import {
+  runPlanPreflight,
+  verifyPlanningExecution,
+  verifyRepairFeasibility,
+} from "../src/feasibility.ts"
 import { runGates } from "../src/gates.ts"
 import { gitOk, revParse } from "../src/git.ts"
 import { runExecutionChecks } from "../src/lifecycle.ts"
@@ -27,6 +31,7 @@ const REL = `docs/plans/${SLUG}`
 const roots: string[] = []
 const EXPECTED_EXECUTION_ROUTES = 3
 const EXECUTABLE_MODE = 0o755
+const FROZEN_ARTIFACT_BYTES = 600_000
 const SETUP_LINE = /^setup_checks:.*\n/mu
 const INSTALLER = `import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 if (!existsSync('package.json')) throw new Error('missing manifest');
@@ -67,6 +72,7 @@ function executionChecks() {
   return [
     {
       name: "bootstrap-route",
+      operations: ["edit", "shell"],
       tasks: ["bootstrap"],
       role: "architect",
       actions: [INITIAL],
@@ -75,6 +81,7 @@ function executionChecks() {
     },
     {
       name: "consumer-route",
+      operations: ["edit"],
       tasks: ["consumer"],
       role: "developer",
       command: "bun test ./tests/consumer.test.ts",
@@ -158,11 +165,11 @@ test("green baseline and warm dependencies cannot hide missing preparation in a 
 
 test("execution witnesses do not borrow hidden setup from machine-local checkout hooks", async () => {
   const { root } = await fixture()
-  const checks = executionChecks().map((check) => ({
-    ...check,
-    command: "test ! -f .makina/automatic-hook",
-  }))
-  const plan = await manifest(root, checks)
+  await writeFile(
+    join(root, REL, "fixtures/probe.ts"),
+    `${PROBE}\nif (await Bun.file('.makina/automatic-hook').exists()) throw new Error('hidden setup ran');`,
+  )
+  const plan = await manifest(root)
   const hook = join(root, ".git/hooks/post-checkout")
   await mkdir(join(root, ".git/hooks"), { recursive: true })
   await writeFile(hook, "#!/bin/sh\nmkdir -p .makina\nprintf marker > .makina/automatic-hook\n")
@@ -217,6 +224,109 @@ test("execution contracts cover every task and integration with matching roles a
   }
 })
 
+test("a generic shared environment probe cannot certify distinct approved packet proofs", async () => {
+  const { plan } = await fixture()
+  const check = { ...plan.executionChecks![1]!, command: "git diff --check" }
+  expect(
+    executionIssue({
+      ...plan,
+      executionChecks: [plan.executionChecks![0]!, check, plan.executionChecks![2]!],
+    }),
+  ).toContain("actual approved packet check")
+})
+
+test("host fixture copying cannot grant exact-copy authority to a developer", async () => {
+  const { plan } = await fixture()
+  const check = { ...plan.executionChecks![1]!, operations: ["copy"] as ["copy"] }
+  expect(
+    executionIssue({
+      ...plan,
+      executionChecks: [plan.executionChecks![0]!, check, plan.executionChecks![2]!],
+    }),
+  ).toContain("assign its tasks to an architect")
+  expect(
+    executionIssue({
+      ...plan,
+      executionChecks: plan.executionChecks!.map((entry) => ({ ...entry, operations: undefined })),
+    }),
+  ).toContain("authoring operations")
+  expect(() =>
+    parseExecutionChecks([
+      {
+        name: "invalid",
+        tasks: ["bootstrap"],
+        role: "architect",
+        command: "git diff --check",
+        operations: ["unknown"],
+      },
+    ]),
+  ).toThrow("execution operations")
+})
+
+test("architect copy actions demonstrate byte-exact large artifact handling without changing the source checkout", async () => {
+  const { root } = await fixture()
+  const artifact = Buffer.alloc(FROZEN_ARTIFACT_BYTES, "frozen\0artifact\n")
+  await writeFile(join(root, REL, "fixtures/frozen.bin"), artifact)
+  const packetPath = join(root, REL, "tasks/0102-consumer.md")
+  const command = `cmp -s ${REL}/fixtures/frozen.bin tests/consumer.test.ts`
+  await writeFile(
+    packetPath,
+    withFrontmatter(await readFile(packetPath, "utf8"), {
+      role: "architect",
+      checks: JSON.stringify([{ name: "exact-copy", command }]),
+    }),
+  )
+  const checks = executionChecks()
+  checks[1] = {
+    ...checks[1]!,
+    role: "architect",
+    operations: ["copy", "shell"],
+    command,
+    actions: [
+      {
+        name: "copy-frozen",
+        command: `mkdir -p tests && cp ${REL}/fixtures/frozen.bin tests/consumer.test.ts`,
+        scope: "task",
+      },
+    ],
+    fixtures: checks[1]!.fixtures.filter((entry) => entry.target !== "tests/consumer.test.ts"),
+  }
+  const plan = await manifest(root, checks)
+  expect((await verifyPlanningExecution(root, plan)).join("\n")).toContain("copy-frozen")
+  expect(await Bun.file(join(root, "tests/consumer.test.ts")).exists()).toBe(false)
+  expect(await Bun.file(join(root, REL, "fixtures/frozen.bin")).bytes()).toEqual(
+    new Uint8Array(artifact),
+  )
+})
+
+test("planning and repair run every frozen packet check, catching policy contradictions behind a green runner", async () => {
+  const { root } = await fixture()
+  const path = join(root, REL, "tasks/0102-consumer.md")
+  const task = await readFile(path, "utf8")
+  await writeFile(
+    path,
+    withFrontmatter(task, {
+      checks: JSON.stringify([
+        { name: "focused", command: "bun test ./tests/consumer.test.ts" },
+        { name: "frozen-naming", command: `bun ${REL}/policy.ts` },
+      ]),
+    }),
+  )
+  await writeFile(
+    join(root, REL, "policy.ts"),
+    `const requiredNodeOptions = {bigint:true}; const frozenVocabulary = ['descriptor']; for (const key of Object.keys(requiredNodeOptions)) { if (!frozenVocabulary.includes(key)) throw new Error('Frozen naming policy rejects required Node property: '+key); }`,
+  )
+  const plan = await manifest(root)
+  await runPlanPreflight(plan, root, () => undefined)
+  await expect(verifyPlanningExecution(root, plan)).rejects.toThrow(
+    "Frozen naming policy rejects required Node property: bigint",
+  )
+  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow(
+    "Frozen naming policy rejects required Node property: bigint",
+  )
+  expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+})
+
 test("grouped witnesses cannot borrow prerequisite artifacts unavailable to one represented task", async () => {
   const { plan } = await fixture()
   const tasks = plan.tasks.map((task) => ({
@@ -224,11 +334,13 @@ test("grouped witnesses cannot borrow prerequisite artifacts unavailable to one 
     role: "developer" as const,
     dependsOn: [],
     setupChecks: [FROZEN],
+    checks: plan.tasks[0]!.checks,
   }))
   const check = {
     ...plan.executionChecks![0]!,
     role: "developer" as const,
     actions: undefined,
+    operations: ["edit"] as ["edit"],
     tasks: tasks.map((task) => task.id),
   }
   expect(
@@ -319,6 +431,15 @@ test("repair must clear the actual preserved blocker even when all prototype wit
   const before = await loadCheckpoint(root, SLUG)
   await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("original proof still fails")
   expect(await loadCheckpoint(root, SLUG)).toEqual(before)
+})
+
+test("repair replays failed tasks after architect escalation without relying on a plan-blocker label", async () => {
+  const { root } = await fixture()
+  await savedBlocker(root)
+  const checkpoint = (await loadCheckpoint(root, SLUG))!
+  checkpoint.tasks.bootstrap!.failureReason = "Architect takeover failed at gate"
+  await saveCheckpoint(root, checkpoint)
+  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("original proof still fails")
 })
 
 test("independent ACCEPT and green prototypes cannot bypass the host's original-failure replay", async () => {

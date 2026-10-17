@@ -49,6 +49,11 @@ async function fixture(concurrency = 1): Promise<string> {
   roots.push(root)
   await mkdir(join(root, ".makina"))
   await writeFile(join(root, "README.md"), "# Fixture\n")
+  await mkdir(join(root, "checks"))
+  await writeFile(
+    join(root, "checks/math.ts"),
+    'import { add } from "../src/math.ts"; if (add(2, 3) !== 5) throw new Error("addition is incorrect");\n',
+  )
   await writeFile(
     join(root, ".makina", "factory.toml"),
     `base_branch = "main"\nconcurrency = ${concurrency}\n[models]\narchitect = "test/architect#high"\nreviewer = "test/reviewer#medium"\n[caps]\nplan_critic_iterations = 2\nintegration_review_iterations = 2\n`,
@@ -56,7 +61,7 @@ async function fixture(concurrency = 1): Promise<string> {
   await gitOk(root, ["init", "-q", "-b", "main"])
   await gitOk(root, ["config", "user.email", "test@example.invalid"])
   await gitOk(root, ["config", "user.name", "Test"])
-  await gitOk(root, ["add", "README.md", ".makina/factory.toml"])
+  await gitOk(root, ["add", "README.md", ".makina/factory.toml", "checks/math.ts"])
   await gitOk(root, ["commit", "-qm", "chore: fixture"])
   return root
 }
@@ -206,7 +211,12 @@ class PlanningApi implements SessionApi {
     const path = join(session.directory, "docs", "plans", slug)
     await writeFile(
       join(path, "PLAN.md"),
-      `---\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\npreflight_checks: [{name: baseline, command: "${this.baselineCommand()}"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n${this.controls.has("missingGroupChecks") ? "" : 'checks: [{name: group, command: "git diff --check"}]\n'}---\n# Math\n\nImplement addition only.\n`,
+      `---\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\npreflight_checks: [{name: baseline, command: "${this.baselineCommand()}"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, operations: [edit], command: "bun run checks/math.ts", fixtures: [{source: "docs/plans/${slug}/execution/math.ts", target: "src/math.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n${this.controls.has("missingGroupChecks") ? "" : 'checks: [{name: group, command: "git diff --check"}]\n'}---\n# Math\n\nImplement addition only.\n`,
+    )
+    await mkdir(join(path, "execution"), { recursive: true })
+    await writeFile(
+      join(path, "execution/math.ts"),
+      "export function add(a: number, b: number): number { return a + b }\n",
     )
     await writeFile(join(path, "ARCHITECTURE.md"), architecture())
     await writeFile(
