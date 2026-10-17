@@ -213,6 +213,14 @@ role, preserving that evidence across observation/admission retries and clearing
 at role cleanup. Reply recovery requires a fresh completed compaction and exclusive
 admission evidence; old replies, summary prose, tool-only continuations and another
 user's turn cannot substitute for completion, and terminal failures still propagate.
+If a failed/stopped run has accepted every runnable task but an interrupted
+integration architect left implementation edits, resume fingerprints those edits
+without changing them during admission, then checkpoints them as **unaccepted**
+under the run lock before fresh integration gates and independent review. Staged
+versions remain in ancestry before working-tree edits are committed; binaries,
+deletions, modes and untracked files are preserved. This never publishes task
+completion on the base or skips final acceptance; dirty pending-task checkouts,
+protected plan edits, wrong ownership and active Git operations still fail closed.
 Reported plan/authority blockers, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the

@@ -43,6 +43,7 @@ import {
   reviewBriefPacket,
   verdictRetryPacket,
 } from "./prompts.ts"
+import { preserveIntegrationEdits } from "./recover.ts"
 import { repairRunPlanRecord } from "./repair.ts"
 import { taskReviewDiff } from "./reviewDiff.ts"
 import {
@@ -326,11 +327,17 @@ async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> 
 /** Run under the caller's lock and persist the failed phase before propagating lifecycle errors. */
 async function runLockedFactory(deps: FactoryDeps): Promise<string> {
   const { root, plan, config, invokingSessionID, log } = deps
+  if (deps.signal?.aborted) return "stopped safely before starting: implementation was interrupted"
   const slug = plan.slug
   const previous = await loadCheckpoint(root, slug)
   if (previous?.phase === "landed") {
     return `nothing to run: plan ${slug} is already landed`
   }
+  const preserved = await preserveIntegrationEdits(root, plan, config)
+  if (preserved)
+    log(
+      `Preserved unaccepted interrupted integration edits at ${preserved}; fresh integration gates and independent review remain required`,
+    )
   const planBranch = `plan/${slug}`
   const integrationWorktree = join(slugDir(root, slug), "wt", "plan")
   const checkpoint = await initializeCheckpoint(deps, planBranch, integrationWorktree)

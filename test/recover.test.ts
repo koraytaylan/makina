@@ -8,7 +8,13 @@ import { parseFactoryConfig } from "../src/config.ts"
 import { gitOk, revParse } from "../src/git.ts"
 import { loadPlan, withFrontmatter } from "../src/plan.ts"
 import { setupMakina } from "../src/plugin.ts"
-import { recoverFactoryRun, verifyFactoryRunRecovery } from "../src/recover.ts"
+import {
+  preserveIntegrationEdits,
+  recoverFactoryRun,
+  verifiedExecutionBaseline,
+  verifyFactoryRunAdmission,
+  verifyFactoryRunRecovery,
+} from "../src/recover.ts"
 import { repairRunPlanRecord } from "../src/repair.ts"
 import { RepairDriver } from "../src/repairDriver.ts"
 import type { Checkpoint } from "../src/types.ts"
@@ -150,6 +156,100 @@ test("recovers a legacy saved run, preserves history and progress, and survives 
     JSON.parse(await readFile(join(slugDir(h.root, SLUG), backup), "utf8")).checkpoint,
   ).toEqual(h.checkpoint)
   expect(await recoverFactoryRun(h.root, "4")).toContain("already current")
+})
+
+async function completedFixture() {
+  const h = await fixture()
+  await recoverFactoryRun(h.root, "4")
+  const checkpoint = (await loadCheckpoint(h.root, SLUG))!
+  const landing = await revParse(h.path, "HEAD")
+  checkpoint.tasks.b.stage = "done"
+  checkpoint.tasks.b.landingOid = landing
+  const path = join(h.path, REL, "tasks/0102-b.md")
+  await writeFile(
+    path,
+    withFrontmatter(await readFile(path, "utf8"), { status: "done", merged_as: landing }),
+  )
+  await commit(h.path)
+  await saveCheckpoint(h.root, checkpoint)
+  const plan = await loadPlan(join(h.root, REL))
+  plan.relPath = REL
+  return { ...h, checkpoint, plan, config: parseFactoryConfig("") }
+}
+
+test("read-only admission pins interrupted integration edits and host recovery preserves them without accepting or publishing", async () => {
+  const h = await completedFixture()
+  const head = await revParse(h.path, "HEAD")
+  await writeFile(join(h.path, "staging.ts"), "staged-only preserved bytes\n")
+  await gitOk(h.path, ["add", "staging.ts"])
+  await writeFile(join(h.path, "staging.ts"), "final working bytes\n")
+  await writeFile(join(h.path, "preserved.bin"), Buffer.from([0, 1]))
+  const state = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
+  const baseline = await verifiedExecutionBaseline(h.root, h.plan, h.config)
+  await baseline.unchanged()
+  expect(await revParse(h.path, "HEAD")).toBe(head)
+  await writeFile(join(h.path, "preserved.bin"), Buffer.from([1, 0]))
+  await expect(baseline.unchanged()).rejects.toThrow("edits changed")
+  const release = await acquireLock(h.root, SLUG)
+  try {
+    const preserved = await preserveIntegrationEdits(h.root, h.plan, h.config)
+    expect(preserved).toBe(await revParse(h.path, "HEAD"))
+    expect(await gitOk(h.path, ["status", "--porcelain"])).toBe("")
+    expect(await readFile(join(h.path, "preserved.bin"))).toEqual(Buffer.from([1, 0]))
+    expect(await readFile(join(h.path, "staging.ts"), "utf8")).toBe("final working bytes\n")
+    expect(await gitOk(h.path, ["show", "HEAD^:staging.ts"])).toBe("staged-only preserved bytes\n")
+    expect(await gitOk(h.path, ["log", "-1", "--format=%s"])).toContain("unaccepted interrupted")
+    expect(await preserveIntegrationEdits(h.root, h.plan, h.config)).toBeUndefined()
+  } finally {
+    await release()
+  }
+  expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(state)
+  expect(await revParse(h.root, "HEAD")).toBe(h.published)
+  expect((await loadPlan(join(h.root, REL))).tasks.find((task) => task.id === "b")?.status).toBe(
+    "todo",
+  )
+})
+
+test.each([
+  "protected",
+  "untracked-record",
+  "pending",
+  "active",
+  "wrong-branch",
+  "operation",
+  "missing-landing",
+  "base-dirty",
+  "base-branch",
+])("interrupted integration recovery fails closed for %s", async (kind) => {
+  const h = await completedFixture()
+  const before = await revParse(h.path, "HEAD")
+  await writeFile(join(h.path, "unaccepted.ts"), "preserve this work\n")
+  if (kind === "protected") await writeFile(join(h.path, REL, "SCOPE.md"), "changed scope\n")
+  if (kind === "untracked-record") await writeFile(join(h.path, REL, "extra.md"), "new record\n")
+  if (kind === "pending") h.checkpoint.tasks.b.stage = "failed"
+  if (kind === "active") h.checkpoint.phase = "integrating"
+  if (kind === "wrong-branch") await gitOk(h.path, ["checkout", "-b", "unowned"])
+  if (kind === "operation")
+    await writeFile((await gitOk(h.path, ["rev-parse", "--git-path", "MERGE_HEAD"])).trim(), before)
+  if (kind === "missing-landing") h.checkpoint.tasks.b.landingOid = undefined
+  if (kind === "base-dirty") await writeFile(join(h.root, "user.ts"), "unrelated user work\n")
+  if (kind === "base-branch") await gitOk(h.root, ["checkout", "-b", "other-base"])
+  await saveCheckpoint(h.root, h.checkpoint)
+  await expect(preserveIntegrationEdits(h.root, h.plan, h.config)).rejects.toThrow()
+  expect(await revParse(h.path, "HEAD")).toBe(before)
+  expect(await readFile(join(h.path, "unaccepted.ts"), "utf8")).toBe("preserve this work\n")
+  expect(await revParse(h.root, "HEAD")).toBe(h.published)
+})
+
+test("ordinary pending-task checkouts remain dirty-admission blockers", async () => {
+  const h = await fixture()
+  await recoverFactoryRun(h.root, "4")
+  await writeFile(join(h.taskPath, "pending.ts"), "unaccepted task work\n")
+  const plan = await loadPlan(join(h.root, REL))
+  plan.relPath = REL
+  await expect(verifyFactoryRunAdmission(h.root, plan, parseFactoryConfig(""))).rejects.toThrow(
+    "dirty",
+  )
 })
 
 test("recovery preserves unlanded implementation while refreshing records and allowing an idempotent resume", async () => {

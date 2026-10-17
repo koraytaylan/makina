@@ -14,10 +14,10 @@ import { execFile } from "node:child_process"
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { loadCheckpoint, requestStop, saveCheckpoint } from "../src/checkpoint.ts"
+import { acquireLock, loadCheckpoint, requestStop, saveCheckpoint } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { type FactoryDeps, runFactory } from "../src/factory.ts"
-import { gitOk } from "../src/git.ts"
+import { gitOk, revParse } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { loadPlan, withFrontmatter } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
@@ -2815,6 +2815,69 @@ test("repairs a drifted preserved branch before task loading and resumes only in
   ).toHaveLength(2)
   expect(h.logs.some((line) => line.includes("repaired plan record"))).toBe(true)
 })
+
+test.each(["accept", "gate-failure"])(
+  "interrupted integration edits survive resume and require fresh proof: %s",
+  async (outcome) => {
+    const h = await harness(`dirty-integration-${outcome}`, "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: async ({ ordinal, prompt }) => {
+        if (ordinal === 1)
+          return verdictReply("REJECT", [
+            { title: "missing integration fix", severity: "major", file: "docs/unaccepted.md" },
+          ])
+        expect(prompt).toContain("unaccepted integration fix")
+        expect(await gitOk(checkoutOf(prompt), ["status", "--porcelain"])).toBe("")
+        return verdictReply("ACCEPT")
+      },
+      integrationFix: async ({ prompt }) => {
+        await writeFile(
+          join(checkoutOf(prompt), "docs", "unaccepted.md"),
+          "unaccepted integration fix\n",
+        )
+        throw new Error("simulated interrupted integration report delivery")
+      },
+    })
+    await expect(h.run()).rejects.toThrow("simulated interrupted integration")
+    const checkpoint = (await loadCheckpoint(h.root, "0001-add-math-module"))!
+    expect(checkpoint.phase).toBe("failed")
+    expect(Object.values(checkpoint.tasks).every((task) => task.stage === "done")).toBe(true)
+    const base = await revParse(h.root, "HEAD")
+    if (outcome === "gate-failure") h.config.gates = [{ name: "fresh-proof", command: "false" }]
+    if (outcome === "accept") {
+      const head = await revParse(checkpoint.integrationWorktree, "HEAD")
+      const release = await acquireLock(h.root, "0001-add-math-module")
+      try {
+        await expect(h.run()).rejects.toThrow("appears active")
+        expect(await revParse(checkpoint.integrationWorktree, "HEAD")).toBe(head)
+        expect(await gitOk(checkpoint.integrationWorktree, ["status", "--porcelain"])).not.toBe("")
+      } finally {
+        await release()
+      }
+      expect(await h.run()).toStartWith("completed:")
+      expect(await Bun.file(join(h.root, "docs", "unaccepted.md")).text()).toContain(
+        "unaccepted integration fix",
+      )
+    } else {
+      await expect(h.run()).rejects.toThrow("simulated interrupted integration")
+      expect(await revParse(h.root, "HEAD")).toBe(base)
+      expect(
+        h.api.created.filter((entry) =>
+          String(entry.title).startsWith("Architect: integration review"),
+        ),
+      ).toHaveLength(1)
+    }
+    expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks).toEqual(checkpoint.tasks)
+    expect(
+      h.logs.some((line) => line.includes("Preserved unaccepted interrupted integration edits")),
+    ).toBe(true)
+    expect(
+      h.api.prompts.filter((prompt) => prompt.startsWith("You are the factory developer")),
+    ).toHaveLength(2)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 test("plan edits made by an integration gate trigger repair and fresh gates before review", async () => {
   const marker = "integration-gate-count"

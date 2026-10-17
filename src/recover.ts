@@ -3,7 +3,8 @@ import { stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
-import { currentBranch, gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
+import { commitAll, currentBranch, gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
+import { integrationEditsSnapshot } from "./integrationEdits.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { loadPlan, withFrontmatter } from "./plan.ts"
 import { planRecordIntegrityIssues, repairedPlanDocument } from "./planRecord.ts"
@@ -39,7 +40,8 @@ export async function verifiedExecutionBaseline(
       },
     }
   const checkout = recoveryCheckoutPaths(root, plan, checkpoint)[0]!
-  await assertOwnedCheckout(root, checkout)
+  const allowOverlay = resumableIntegrationEdits(plan, checkpoint, checkout)
+  const overlay = await assertOwnedCheckout(root, checkout, allowOverlay)
   const integration = await revParse(checkout.path, "HEAD")
   await verifyProgress(root, plan, checkpoint, { base, integration })
   const issues = await planRecordIntegrityIssues(
@@ -55,20 +57,13 @@ export async function verifiedExecutionBaseline(
   const integrated = issues.length
     ? undefined
     : await loadPlan(join(checkout.path, checkpoint.planDir))
-  const tasks = plan.tasks.map((task) => {
-    const progress = checkpoint.tasks[task.id]
-    if (progress?.stage !== "done") return task
-    const record = integrated?.tasks.find((candidate) => candidate.id === task.id)
-    if (integrated && (record?.status !== "done" || record.mergedAs !== progress.landingOid))
-      throw new Error(`Saved completion for ${task.id} disagrees with integration records`)
-    return { ...task, status: "done" as const, mergedAs: progress.landingOid! }
-  })
   return {
-    plan: { ...plan, tasks },
+    plan: executionProgressPlan(plan, checkpoint, integrated),
     ref,
     unchanged: async () => {
       await assertBaselineCheckout(root, config.baseBranch, base)
-      await assertOwnedCheckout(root, checkout)
+      if ((await assertOwnedCheckout(root, checkout, allowOverlay)) !== overlay)
+        throw new Error("Interrupted integration edits changed during readiness proof")
       if (
         (await revParse(checkout.path, "HEAD")) !== integration ||
         JSON.stringify(await loadCheckpoint(root, plan.slug)) !== JSON.stringify(checkpoint)
@@ -77,6 +72,18 @@ export async function verifiedExecutionBaseline(
       await verifyFactoryRunAdmission(root, plan, config)
     },
   }
+}
+
+function executionProgressPlan(plan: Plan, checkpoint: Checkpoint, integrated?: Plan): Plan {
+  const tasks = plan.tasks.map((task) => {
+    const progress = checkpoint.tasks[task.id]
+    if (progress?.stage !== "done") return task
+    const record = integrated?.tasks.find((candidate) => candidate.id === task.id)
+    if (integrated && (record?.status !== "done" || record.mergedAs !== progress.landingOid))
+      throw new Error(`Saved completion for ${task.id} disagrees with integration records`)
+    return { ...task, status: "done" as const, mergedAs: progress.landingOid! }
+  })
+  return { ...plan, tasks }
 }
 
 async function projectedExecutionRef(
@@ -130,8 +137,85 @@ export async function verifyFactoryRunAdmission(
     const exists = await stat(checkout.path).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error
     })
-    if (exists) await assertOwnedCheckout(root, checkout)
+    if (exists)
+      await assertOwnedCheckout(
+        root,
+        checkout,
+        resumableIntegrationEdits(plan, checkpoint, checkout),
+      )
   }, Promise.resolve())
+}
+
+function resumableIntegrationEdits(
+  plan: Plan,
+  checkpoint: Checkpoint,
+  checkout: Pick<RecoveryCheckout, "path" | "branch">,
+): boolean {
+  return (
+    ["failed", "stopped"].includes(checkpoint.phase) &&
+    checkout.path === checkpoint.integrationWorktree &&
+    checkout.branch === checkpoint.planBranch &&
+    plan.tasks.some((task) => !task.gated) &&
+    plan.tasks.every((task) => task.gated || checkpoint.tasks[task.id]?.stage === "done") &&
+    Object.values(checkpoint.tasks).every((task) => task.stage === "done")
+  )
+}
+
+/** Under the factory run lock, checkpoint interrupted integration edits as UNACCEPTED before fresh gates/review. */
+export async function preserveIntegrationEdits(
+  root: string,
+  plan: Plan,
+  config: FactoryConfig,
+): Promise<string | undefined> {
+  await verifyFactoryRunAdmission(root, plan, config)
+  const checkpoint = await loadCheckpoint(root, plan.slug)
+  if (!checkpoint || checkpoint.phase === "landed") return
+  await assertBaselineCheckout(root, config.baseBranch, checkpoint.base)
+  const checkout = recoveryCheckoutPaths(root, plan, checkpoint)[0]!
+  const snapshot = await assertOwnedCheckout(
+    root,
+    checkout,
+    resumableIntegrationEdits(plan, checkpoint, checkout),
+  )
+  if (!snapshot) return
+  await verifyProgress(root, plan, checkpoint, {
+    base: checkpoint.base,
+    integration: await revParse(checkout.path, "HEAD"),
+  })
+  if ((await integrationEditsSnapshot(checkout.path)) !== snapshot)
+    throw new Error("Interrupted integration edits changed before checkpointing")
+  await preserveIntegrationIndex(checkout, snapshot)
+  const head = (await statusClean(checkout.path))
+    ? await revParse(checkout.path, "HEAD")
+    : await commitAll(checkout.path, "chore: preserve unaccepted interrupted integration edits")
+  if (!(await statusClean(checkout.path)))
+    throw new Error(
+      "Integration checkout changed while preserving interrupted edits; fresh verification is required",
+    )
+  return head
+}
+
+/** Retain staged-only bytes in ancestry before staging the final working tree; a crash leaves both recoverable. */
+async function preserveIntegrationIndex(
+  checkout: Pick<RecoveryCheckout, "path" | "branch">,
+  snapshot: string,
+): Promise<void> {
+  const head = await revParse(checkout.path, "HEAD")
+  const tree = (await gitOk(checkout.path, ["write-tree"])).trim()
+  if (tree === (await revParse(checkout.path, "HEAD^{tree}"))) return
+  const staged = (
+    await gitOk(checkout.path, [
+      "commit-tree",
+      tree,
+      "-p",
+      head,
+      "-m",
+      "chore: preserve unaccepted integration staging",
+    ])
+  ).trim()
+  if ((await integrationEditsSnapshot(checkout.path)) !== snapshot)
+    throw new Error("Interrupted integration index changed before checkpointing")
+  await gitOk(checkout.path, ["update-ref", `refs/heads/${checkout.branch}`, staged, head])
 }
 
 /** Read-only acceptance proof: a saved interrupted run must be ready to resume, not merely documented. */
@@ -448,12 +532,12 @@ function gitInput(root: string, args: string[], input: string): Promise<string> 
 async function assertOwnedCheckout(
   root: string,
   checkout: Pick<RecoveryCheckout, "path" | "branch">,
-): Promise<void> {
+  allowIntegrationEdits = false,
+): Promise<string | undefined> {
   const commonArgs = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
   if (
     (await repositoryRoot(checkout.path)) !== checkout.path ||
     (await currentBranch(checkout.path)) !== checkout.branch ||
-    !(await statusClean(checkout.path)) ||
     (await gitOk(root, commonArgs)) !== (await gitOk(checkout.path, commonArgs))
   ) {
     throw new Error(
@@ -461,6 +545,11 @@ async function assertOwnedCheckout(
     )
   }
   await assertNoGitOperation(checkout.path)
+  if (await statusClean(checkout.path)) return
+  if (allowIntegrationEdits) return integrationEditsSnapshot(checkout.path)
+  throw new Error(
+    `refused: checkout is dirty and has no resumable integration edits: ${checkout.path}`,
+  )
 }
 
 async function assertNoGitOperation(path: string): Promise<void> {

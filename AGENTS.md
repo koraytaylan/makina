@@ -37,7 +37,7 @@ OpenCode server itself; there is no separate build script.
 | Gate execution, role authority and proof caching | `src/gates.ts`, `src/verification.ts`, `src/runShell.ts`, `src/execution.ts` |
 | Git operations, review diff provenance, locks, checkpoints and cooperative stop | `src/git.ts`, `src/reviewDiff.ts`, `src/checkpoint.ts` |
 | Approved plan integrity and completion roll-up | `src/planRecord.ts`, `src/status.ts` |
-| In-run record repair and stopped-run baseline recovery | `src/repair.ts`, `src/recover.ts` |
+| In-run record repair and stopped-run baseline/edit recovery | `src/repair.ts`, `src/recover.ts`, `src/integrationEdits.ts` |
 | Model-led repair workflow | `src/repairAgent.ts`, `src/repairDriver.ts` |
 | Factory settings and narrowly scoped config edits | `src/config.ts`, `src/configEdit.ts`, `src/configModelEdit.ts` |
 | Dashboard, draft review, role pickers and progress display | `src/dashboard.ts`, `src/tuiDashboard.tsx`, `src/tuiModel.ts`, `src/tuiProgress.ts`, `src/factoryProgress.ts`, `src/factoryProgressView.tsx` |
@@ -135,6 +135,10 @@ host permission enforcement:
   starting an unbounded retry loop.
 - Completion must agree in the plan's own `STATUS.md` and the published roll-up;
   disagreement or unverified landing evidence fails closed.
+- Interrupted integration edits may resume only in an owned failed/stopped run
+  whose runnable tasks all have verified landings; pin the dirty overlay during
+  read-only admission, preserve staging and working versions under the host lock,
+  and rerun integration gates and independent review without publishing acceptance.
 - Cache only successful, unchanged proofs with a declared complete input closure;
   never reuse failures, cancellations, or results from another checkout.
 
