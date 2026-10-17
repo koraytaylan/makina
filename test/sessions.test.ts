@@ -11,6 +11,7 @@ import {
   REPORT_FRAME,
   roleMilestone,
   type SessionApi,
+  SessionTurnError,
   selectedSessionModel,
   spawnSession,
   takeActivityWarnings,
@@ -27,6 +28,24 @@ const HOURS_LONG_PROOF_MS = 28_800_000
 const EXPIRED_WAIT_SLICES = 2
 const EXPECTED_WAIT_SLICES = EXPIRED_WAIT_SLICES + 1
 const LONG_BACKOFF_MS = 60_000
+const HTTP_STATUS = {
+  badRequest: 400,
+  unauthorized: 401,
+  payloadTooLarge: 413,
+  requestTimeout: 408,
+  rateLimited: 429,
+  unavailable: 503,
+}
+const PERMANENT_HTTP_STATUSES = [
+  HTTP_STATUS.badRequest,
+  HTTP_STATUS.unauthorized,
+  HTTP_STATUS.payloadTooLarge,
+]
+const TRANSIENT_HTTP_STATUSES = [
+  HTTP_STATUS.requestTimeout,
+  HTTP_STATUS.rateLimited,
+  HTTP_STATUS.unavailable,
+]
 
 const conversation = (messages: [string, string][]): unknown[] =>
   messages.map(([type, text], index) => ({
@@ -80,6 +99,29 @@ describe("reply extraction", () => {
     const messages = conversation([["user", prompt]])
     expect(extractReplyAfter(messages, prompt)).toBeUndefined()
   })
+})
+
+test("native user text identifies the packet without an admission ID", () => {
+  const prompt = "the packet text"
+  expect(
+    extractReplyAfter(
+      [
+        { type: "user", id: "native-user", text: prompt },
+        {
+          type: "assistant",
+          id: "native-answer",
+          content: [{ type: "text", text: "packet verdict" }],
+        },
+        { type: "user", id: "interjection", text: "something else" },
+        {
+          type: "assistant",
+          id: "other-answer",
+          content: [{ type: "text", text: "unrelated answer" }],
+        },
+      ],
+      prompt,
+    )?.text,
+  ).toBe("packet verdict")
 })
 
 describe("multi-step reply extraction", () => {
@@ -271,6 +313,197 @@ test("ambiguous admission retries reuse one idempotency key", async () => {
   api.failNext = 1
   await promptAndExtract(api, "s1", "edit once", { retries: 1, backoffMs: 1 })
   expect(api.prompts[0]?.id).toBe(api.prompts[1]?.id)
+})
+
+const CONTEXT_ERROR = {
+  type: "provider.invalid-request",
+  status: 400,
+  message: "The prompt is too long: 2285846, model maximum context length: 1048576",
+  response: { body: "do-not-echo-sensitive-response-body" },
+}
+
+test.each(["assistant", "idle"])(
+  "native %s errors retain permanent provider diagnostics without retrying or accepting partial text",
+  async (kind) => {
+    const api = new Fake()
+    let admitted = false
+    let waits = 0
+    api.prompt = (input) => {
+      api.prompts.push(input)
+      admitted = true
+      return Promise.resolve({ id: "submitted" })
+    }
+    api.wait = () => {
+      waits++
+      return Promise.resolve()
+    }
+    api.context = () =>
+      Promise.resolve(
+        admitted
+          ? [
+              { type: "user", id: "submitted", text: "review" },
+              {
+                type: "assistant",
+                id: "partial",
+                content: [{ type: "text", text: "ACCEPT" }],
+                finish: kind === "assistant" ? "error" : "stop",
+                ...(kind === "assistant" ? { error: CONTEXT_ERROR } : {}),
+              },
+              ...(kind === "idle"
+                ? [{ type: "idle", id: "failed", outcome: "failed", error: CONTEXT_ERROR }]
+                : []),
+            ]
+          : [],
+      )
+    const failure = await promptAndExtract(api, "reviewer", "review", {
+      retries: 3,
+      backoffMs: 1,
+    }).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(SessionTurnError)
+    expect(String(failure)).toContain("provider.invalid-request (HTTP 400)")
+    expect(String(failure)).toContain(CONTEXT_ERROR.message)
+    expect(String(failure)).not.toContain(CONTEXT_ERROR.response.body)
+    expect((failure as Error).cause).toBeUndefined()
+    expect(String(failure)).not.toContain("no assistant reply")
+    expect(api.prompts).toHaveLength(1)
+    expect(waits).toBe(1)
+  },
+)
+
+test("permanent admission errors are not retried, while uncertain transport admission remains idempotent", async () => {
+  const api = new Fake()
+  api.prompt = (input) => {
+    api.prompts.push(input)
+    return Promise.reject(CONTEXT_ERROR)
+  }
+  await expect(
+    promptAndExtract(api, "reviewer", "review", { retries: 3, backoffMs: 1 }),
+  ).rejects.toThrow("provider.invalid-request (HTTP 400)")
+  expect(api.prompts).toHaveLength(1)
+})
+
+test.each(PERMANENT_HTTP_STATUSES)(
+  "permanent HTTP %i admission failures do not spend retry budgets",
+  async (status) => {
+    const api = new Fake()
+    api.prompt = (input) => {
+      api.prompts.push(input)
+      return Promise.reject({ status, message: "request rejected" })
+    }
+    await expect(
+      promptAndExtract(api, "reviewer", "review", { retries: 3, backoffMs: 1 }),
+    ).rejects.toThrow(`HTTP ${status}`)
+    expect(api.prompts).toHaveLength(1)
+  },
+)
+
+test.each(TRANSIENT_HTTP_STATUSES)(
+  "HTTP %i transport failures retain bounded idempotent admission retries",
+  async (status) => {
+    const api = new Fake()
+    const prompt = api.prompt.bind(api)
+    let failed = false
+    api.prompt = (input) => {
+      if (failed) return prompt(input)
+      failed = true
+      api.prompts.push(input)
+      return Promise.reject({ status, message: "temporarily unavailable" })
+    }
+    expect(await promptAndExtract(api, "reviewer", "review", { retries: 1, backoffMs: 1 })).toBe(
+      "reply to: review",
+    )
+    expect(api.prompts).toHaveLength(2)
+    expect(api.prompts[0]?.id).toBe(api.prompts[1]?.id)
+  },
+)
+
+test("a native interrupted outcome stops the role without re-admitting its prompt", async () => {
+  const fake = new Fake()
+  const api: SessionApi = fake
+  let admitted = false
+  const interrupted: string[] = []
+  api.prompt = (input) => {
+    fake.prompts.push(input)
+    admitted = true
+    return Promise.resolve({ id: "submitted" })
+  }
+  api.context = () =>
+    Promise.resolve(
+      admitted
+        ? [
+            { type: "user", id: "submitted", text: "review" },
+            { type: "idle", id: "interrupted", outcome: "interrupted" },
+          ]
+        : [],
+    )
+  api.interrupt = (input) => {
+    interrupted.push(input.sessionID)
+    return Promise.resolve()
+  }
+  await expect(
+    promptAndExtract(api, "reviewer", "review", { retries: 3, backoffMs: 1 }),
+  ).rejects.toThrow("session turn interrupted")
+  expect(fake.prompts).toHaveLength(1)
+  expect(interrupted).toEqual(["reviewer"])
+})
+
+test("historical errors and later user-turn failures do not poison a successful native-text prompt", async () => {
+  const api = new Fake()
+  let admitted = false
+  const before = [{ type: "idle", id: "old-error", outcome: "failed", error: CONTEXT_ERROR }]
+  api.prompt = (input) => {
+    api.prompts.push(input)
+    admitted = true
+    return Promise.resolve({ id: "submitted" })
+  }
+  api.context = () =>
+    Promise.resolve(
+      admitted
+        ? [
+            ...before,
+            { type: "user", id: "submitted", text: "review" },
+            {
+              type: "assistant",
+              id: "recovered",
+              finish: "stop",
+              content: [{ type: "text", text: "current valid verdict" }],
+            },
+            { type: "idle", id: "success", outcome: "succeeded" },
+            { type: "user", id: "interjection", text: "unrelated turn" },
+            { type: "idle", id: "unrelated-failure", outcome: "failed", error: CONTEXT_ERROR },
+          ]
+        : before,
+    )
+  expect(await promptAndExtract(api, "reviewer", "review", { retries: 3, backoffMs: 1 })).toBe(
+    "current valid verdict",
+  )
+})
+
+test("a recovered assistant continuation supersedes an earlier failed provider attempt in the same turn", async () => {
+  const api = new Fake()
+  let admitted = false
+  api.prompt = () => {
+    admitted = true
+    return Promise.resolve({ id: "submitted" })
+  }
+  api.context = () =>
+    Promise.resolve(
+      admitted
+        ? [
+            { type: "user", id: "submitted", text: "review" },
+            { type: "assistant", id: "attempt", finish: "error", error: CONTEXT_ERROR },
+            {
+              type: "assistant",
+              id: "success",
+              finish: "stop",
+              content: [{ type: "text", text: "valid recovery" }],
+            },
+          ]
+        : [],
+    )
+  expect(await promptAndExtract(api, "reviewer", "review", { retries: 3, backoffMs: 1 })).toBe(
+    "valid recovery",
+  )
 })
 
 test("explicit cancellation aborts a review request and interrupts the worker without resubmission", async () => {

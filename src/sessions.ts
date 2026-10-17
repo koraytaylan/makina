@@ -126,6 +126,9 @@ export async function admitSessionPrompt(
 /** A session turn exhausted its retries without producing a usable assistant reply. */
 export class TransientError extends Error {}
 
+/** An explicit failed host/model turn: preserve its diagnostic without re-observing or resubmitting it. */
+export class SessionTurnError extends TransientError {}
+
 class SessionInterruptedError extends TransientError {}
 
 const HOST_REQUEST_TIMEOUT_MS = 30_000
@@ -261,9 +264,12 @@ interface Message {
   content?: Array<{ type?: string; text?: string }>
   finish?: string
   error?: unknown
+  text?: string
+  outcome?: string
 }
 
 function messageText(message: Message): string {
+  if (typeof message.text === "string") return message.text
   return (message.content ?? [])
     .filter((part) => part?.type === "text")
     .map((part) => part.text ?? "")
@@ -301,6 +307,19 @@ export function extractReplyAfter(
   promptText: string,
   promptId?: string,
 ): { id: string; text: string } | undefined {
+  const following = promptMessages(messages, promptText, promptId)
+  return following
+    ? extractAssistantText(following)
+    : promptId
+      ? undefined
+      : extractAssistantText(messages)
+}
+
+function promptMessages(
+  messages: readonly unknown[],
+  promptText: string,
+  promptId?: string,
+): readonly unknown[] | undefined {
   const at = messages.findLastIndex((raw) => {
     const message = raw as Message
     return (
@@ -309,11 +328,11 @@ export function extractReplyAfter(
     )
   })
   if (at === -1) {
-    return promptId ? undefined : extractAssistantText(messages)
+    return undefined
   }
   const following = messages.slice(at + 1)
   const nextUser = following.findIndex((raw) => (raw as Message).type === "user")
-  return extractAssistantText(nextUser === -1 ? following : following.slice(0, nextUser))
+  return nextUser === -1 ? following : following.slice(0, nextUser)
 }
 
 /** Parse a `provider/model` (optional `#variant`) id into a session Model.Ref. */
@@ -551,8 +570,10 @@ export async function boundedTurn<T>(
 /**
  * Submit a prompt to a session, wait for the turn to end, and return the
  * reply that answers it (see extractReplyAfter), never a pre-existing reply.
- * Failed turns or unusable replies retry with doubling backoff.
+ * Transport/observation failures retry with doubling backoff without resubmission;
+ * explicit failed-turn diagnostics are surfaced immediately, not retried as missing text.
  * @throws {TransientError} When the initial attempt and all retries fail.
+ * @throws {SessionTurnError} When the host reports a terminal turn failure or rejects a permanent request.
  */
 export function promptAndExtract(
   api: SessionApi,
@@ -597,12 +618,15 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       attempt,
       options.signal ?? new AbortController().signal,
     )
+    assertTurnSucceeded(context, messages)
     const reply = extractReplyAfter(messages, text, state.admitted?.id)
     if (!reply || state.previousIds.has(reply.id) || reply.text.trim() === "") {
       throw new TransientError("session produced no assistant reply")
     }
     return reply.text
   } catch (error) {
+    if (error instanceof SessionTurnError) throw error
+    if (permanentProviderError(error)) throw new SessionTurnError(formatTurnError(error))
     if (error instanceof SessionInterruptedError) {
       await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
       throw error
@@ -613,6 +637,56 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       { cause: error },
     )
   }
+}
+
+function assertTurnSucceeded(context: TurnContext, messages: readonly unknown[]): void {
+  const following = promptMessages(messages, context.text, context.state.admitted?.id)
+  if (!following && context.state.admitted?.id) return
+  const fresh = (following ?? messages).filter(
+    (raw) => !context.state.previousIds.has((raw as Message).id),
+  )
+  for (const raw of fresh.toReversed()) {
+    const message = raw as Message
+    const outcome = messageOutcome(message)
+    if (outcome === "interrupted") throw new SessionInterruptedError("session turn interrupted")
+    if (outcome === "failed") throw new SessionTurnError(formatTurnError(message.error))
+    if (outcome === "succeeded") return
+  }
+}
+
+function messageOutcome(message: Message): string | undefined {
+  if (message.type === "idle") return message.outcome
+  if (message.type === "assistant" && (message.error || message.finish === "error")) return "failed"
+  if (message.type === "assistant" && message.finish === "stop") return "succeeded"
+  return undefined
+}
+
+function permanentProviderError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false
+  const value = error as { type?: unknown; status?: unknown }
+  if (value.type === "provider.invalid-request") return true
+  const ClientErrorStart = 400
+  const ServerErrorStart = 500
+  const RequestTimeout = 408
+  const RateLimited = 429
+  return (
+    typeof value.status === "number" &&
+    value.status >= ClientErrorStart &&
+    value.status < ServerErrorStart &&
+    value.status !== RequestTimeout &&
+    value.status !== RateLimited
+  )
+}
+
+function formatTurnError(error: unknown): string {
+  if (!error || typeof error !== "object")
+    return `Session turn failed: ${typeof error === "string" ? error : "host supplied no diagnostic"}`
+  const value = error as { type?: unknown; message?: unknown; status?: unknown }
+  const type = typeof value.type === "string" ? value.type : "session.failed"
+  const status = typeof value.status === "number" ? ` (HTTP ${value.status})` : ""
+  const message = typeof value.message === "string" ? value.message : "host supplied no diagnostic"
+  // Deliberately exclude response bodies, which may contain credentials or unrelated request data.
+  return `${type}${status}: ${message}`
 }
 
 function turnHostRequest<T>(

@@ -35,7 +35,7 @@ OpenCode server itself; there is no separate build script.
 | Role packets and instruction discovery | `src/prompts.ts` |
 | Worker reports and independent review verdicts | `src/developerReport.ts`, `src/verdict.ts` |
 | Gate execution, role authority and proof caching | `src/gates.ts`, `src/verification.ts`, `src/runShell.ts`, `src/execution.ts` |
-| Git operations, locks, checkpoints and cooperative stop | `src/git.ts`, `src/checkpoint.ts` |
+| Git operations, review diff provenance, locks, checkpoints and cooperative stop | `src/git.ts`, `src/reviewDiff.ts`, `src/checkpoint.ts` |
 | Approved plan integrity and completion roll-up | `src/planRecord.ts`, `src/status.ts` |
 | In-run record repair and stopped-run baseline recovery | `src/repair.ts`, `src/recover.ts` |
 | Model-led repair workflow | `src/repairAgent.ts`, `src/repairDriver.ts` |
@@ -112,6 +112,12 @@ host permission enforcement:
   progress without touching implementation files or other plans.
 - Reviews are fresh, independent, and read-only; acceptance requires a valid
   verdict with zero findings and actual host evidence, not a worker's `COMPLETE`.
+- Review diffs must combine all best common ancestors after recovery, never pick
+  the smallest diff or hide collateral edits by filtering to touches; protected
+  plan records are checked separately, and conflicting inherited source fails closed.
+- Preserve native terminal provider diagnostics and prompt alignment; do not retry
+  permanent request failures as missing assistant text, leak raw response bodies,
+  resubmit admitted work or silently change role models/context limits.
 - Developer/reviewer factory roles request only configured lightweight task
   checks through `makina_verify`, not raw shell; host-authorized architects may
   diagnose with shell/full checks but cannot bypass Git, plan-record, read-only,

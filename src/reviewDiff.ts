@@ -1,0 +1,86 @@
+import { basename } from "node:path"
+import { executionPath } from "./executionContract.ts"
+import { diffOmittingLockfiles, git, gitOk, LOCKFILES, revParse } from "./git.ts"
+
+const OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
+
+/** A pinned, complete implementation diff; protected plan records are independently restored and verified. */
+export interface TaskReviewDiff {
+  head: string
+  base: string
+  bases: string[]
+  diff: string
+}
+
+/** Combine ALL best ancestors, never guess a smaller diff or filter changes to the worker's touches hints. */
+export async function taskReviewDiff(
+  worktree: string,
+  input: { planBranch: string; planPath: string; head?: string },
+): Promise<TaskReviewDiff> {
+  const { planBranch, planPath } = input
+  if (!(executionPath(planPath) && planPath.startsWith("docs/plans/")))
+    throw new Error("Review requires a safe published plan record path")
+  const head = await revParse(worktree, input.head ?? "HEAD")
+  const integration = await revParse(worktree, planBranch)
+  const bases = (await gitOk(worktree, ["merge-base", "--all", integration, head]))
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .sort()
+  if (!bases.length) throw new Error("Review has no common implementation ancestry")
+  const base = await bases
+    .slice(1)
+    .reduce(
+      async (previous, next) => mergeReviewBases(worktree, await previous, next, planPath),
+      Promise.resolve(bases[0]!),
+    )
+  return { head, base, bases, diff: await diffOmittingLockfiles(worktree, base, head, [planPath]) }
+}
+
+/** Git writes disposable objects only: no refs, index, checkout or saved run is moved. */
+async function mergeReviewBases(
+  worktree: string,
+  left: string,
+  right: string,
+  planPath: string,
+): Promise<string> {
+  const result = await git(worktree, [
+    "merge-tree",
+    "--write-tree",
+    "--name-only",
+    "-z",
+    left,
+    right,
+  ])
+  const [tree, ...parts] = result.stdout.split("\0")
+  const end = parts.indexOf("")
+  const conflicts = parts.slice(0, end === -1 ? parts.length : end)
+  if (
+    result.code !== 0 &&
+    (result.code !== 1 ||
+      !conflicts.length ||
+      conflicts.some((path) => !omittedReviewPath(path, planPath)))
+  ) {
+    throw new Error(
+      `Cannot construct an unambiguous review baseline from inherited changes: ${conflicts.join(", ") || result.stderr.trim()}`,
+    )
+  }
+  if (!(tree && OBJECT_ID.test(tree)))
+    throw new Error("Git returned an invalid virtual review tree")
+  return (
+    await gitOk(worktree, [
+      "commit-tree",
+      tree,
+      "-p",
+      left,
+      "-p",
+      right,
+      "-m",
+      "chore: disposable virtual review base",
+    ])
+  ).trim()
+}
+
+function omittedReviewPath(path: string, planPath: string): boolean {
+  return path === planPath || path.startsWith(`${planPath}/`) || LOCKFILES.includes(basename(path))
+}

@@ -76,7 +76,8 @@ export async function branchExists(cwd: string, branch: string): Promise<boolean
 export const mergeBase = (cwd: string, a: string, b: string) =>
   gitOk(cwd, ["merge-base", a, b]).then((out) => out.trim())
 
-const LOCKFILES = [
+/** Tool-generated lockfile names omitted from model diffs, not from host verification. */
+export const LOCKFILES: readonly string[] = [
   "Cargo.lock",
   "package-lock.json",
   "bun.lock",
@@ -90,9 +91,20 @@ export async function diffOmittingLockfiles(
   cwd: string,
   base: string,
   head: string,
+  omittedPaths: string[] = [],
 ): Promise<string> {
   const exclusions = LOCKFILES.flatMap((lock) => [`:(exclude)${lock}`, `:(exclude)**/${lock}`])
-  const out = await gitOk(cwd, ["diff", `${base}..${head}`, "--", ".", ...exclusions])
+  const out = await gitOk(cwd, [
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    `${base}..${head}`,
+    "--",
+    ".",
+    ...exclusions,
+    ...omittedPaths.map((path) => `:(exclude,literal)${path}`),
+  ])
   return out.trim()
 }
 

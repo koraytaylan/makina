@@ -1163,6 +1163,99 @@ test("an unusable review verdict gets one architect resolution and a fresh indep
   ).toHaveLength(2)
 })
 
+test("terminal provider review failures retain their real cause through architect escalation without transient retry churn", async () => {
+  const h = await harness("provider-context-failure", "true", {
+    develop: DEVELOP,
+    takeover: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const context = h.api.context.bind(h.api)
+  const stub = spyOn(h.api, "context").mockImplementation(async (input) => {
+    const messages = await context(input)
+    return h.api
+      .promptsOf(input.sessionID)
+      .some((prompt) => prompt.startsWith("You are the factory reviewer"))
+      ? [
+          ...messages,
+          {
+            type: "idle",
+            id: "terminal-provider-error",
+            outcome: "failed",
+            error: {
+              type: "provider.invalid-request",
+              status: 400,
+              message: "The prompt is too long for the configured context",
+            },
+          },
+        ]
+      : messages
+  })
+  try {
+    const result = await h.run()
+    expect(result).toContain("provider.invalid-request (HTTP 400)")
+    expect(result).toContain("The prompt is too long")
+    expect(result).not.toContain("no assistant reply")
+    expect(result).not.toContain("transient retries")
+    expect(
+      h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
+    ).toHaveLength(1)
+    expect(
+      h.api.created.filter((entry) => String(entry.title).startsWith("Reviewer: 0101")),
+    ).toHaveLength(2)
+    expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
+  } finally {
+    stub.mockRestore()
+  }
+})
+
+test("terminal implementation provider failures transfer directly to the architect without wasting developer retries", async () => {
+  const h = await harness("provider-developer-failure", "true", {
+    develop: DEVELOP,
+    takeover: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const context = h.api.context.bind(h.api)
+  const stub = spyOn(h.api, "context").mockImplementation(async (input) => {
+    const messages = await context(input)
+    return h.api
+      .promptsOf(input.sessionID)
+      .some(
+        (prompt) =>
+          prompt.startsWith("You are the factory developer") && prompt.includes("# Task 0101"),
+      )
+      ? [
+          ...messages,
+          {
+            type: "idle",
+            id: "terminal-provider-error",
+            outcome: "failed",
+            error: {
+              type: "provider.invalid-request",
+              status: 400,
+              message: "provider rejected the request",
+            },
+          },
+        ]
+      : messages
+  })
+  try {
+    expect(await h.run()).toStartWith("completed:")
+    expect(
+      h.api.created.filter((entry) => String(entry.title).startsWith("Developer: 0101")),
+    ).toHaveLength(1)
+    expect(
+      h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
+    ).toHaveLength(1)
+    expect(
+      h.api.created.filter((entry) => String(entry.title).startsWith("Reviewer: 0101")),
+    ).toHaveLength(1)
+  } finally {
+    stub.mockRestore()
+  }
+})
+
 test("failed baseline feasibility refuses before dispatch or repository mutation", async () => {
   const root = await approvedCheckFixture()
   const plan = await loadPlan(join(root, PLAN_RECORD_PATH))

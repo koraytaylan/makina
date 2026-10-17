@@ -21,7 +21,6 @@ import {
   diffOmittingLockfiles,
   git,
   gitOk,
-  mergeBase,
   mergeBranch,
   revParse,
   statusClean,
@@ -45,12 +44,14 @@ import {
   verdictRetryPacket,
 } from "./prompts.ts"
 import { repairRunPlanRecord } from "./repair.ts"
+import { taskReviewDiff } from "./reviewDiff.ts"
 import {
   finishRoleSession,
   parseModelRef,
   promptAndExtract,
   roleMilestone,
   type SessionApi,
+  SessionTurnError,
   selectedSessionModel,
   spawnSession,
   TransientError,
@@ -1085,6 +1086,12 @@ async function advanceTaskImplementation(
     reply = await developTask(context, prompt, instructions)
   } catch (error) {
     context.deps.taskSignal?.throwIfAborted()
+    if (error instanceof SessionTurnError)
+      return escalateTaskBlocker(
+        state,
+        "develop",
+        `Implementation session failed: ${errorMessage(error)}`,
+      )
     return retryTaskImplementation(
       state,
       "develop",
@@ -1357,13 +1364,16 @@ async function requestTaskReview(
   tstate.stage = "review"
   await saveCheckpoint(root, checkpoint)
   await taskStage(deps, "review")
-  const diffBase = await mergeBase(worktree, checkpoint.planBranch, "HEAD")
-  const diff = await diffOmittingLockfiles(worktree, diffBase, "HEAD")
+  const review = await taskReviewDiff(worktree, {
+    planBranch: checkpoint.planBranch,
+    planPath: plan.relPath,
+  })
+  const { diff, head: reviewedHead } = review
   const model = config.models.reviewer ?? ""
   log(
     `task ${task.id}: review round ${tstate.reviewAttempts + 1} — a fresh read-only subagent${model ? ` on ${model}` : ""} judges the diff`,
   )
-  const packet = taskReviewPacket(context, diff, instructions)
+  const packet = `${taskReviewPacket(context, diff, instructions)}\n\n# Host review provenance\nSnapshot: ${reviewedHead}\nAll best common ancestors: ${review.bases.join(", ")}\nComparison base: ${review.base}\nOnly this plan's independently protected records and tool lockfiles are omitted; all implementation changes, including paths outside touches, remain in the diff.`
   const reviewerSessionId = await spawnSession(api, {
     parentID: invokingSessionID,
     title: `Reviewer: ${task.file}`,
@@ -1375,10 +1385,10 @@ async function requestTaskReview(
   })
   tstate.reviewerSessionID = reviewerSessionId
   await saveCheckpoint(root, checkpoint)
-  const reviewedHead = await revParse(worktree, "HEAD")
   let verdict: Verdict | null = null
   let deliveryError: TransientError | undefined
   try {
+    await assertReadOnlyReview(worktree, reviewedHead)
     verdict = await taskReviewVerdict(context, reviewerSessionId, packet)
   } catch (error) {
     if (!(error instanceof TransientError)) throw error

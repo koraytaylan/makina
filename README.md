@@ -194,6 +194,19 @@ instead of starting another developer loop; explicitly rerunning a failed task
 renews its budget while preserving the previous diagnostics.
 Task worktree registration shares the landing queue so Git never scans another
 task's half-written worktree registration; model execution remains concurrent.
+Task review combines all best common ancestors into a disposable virtual base,
+including both accepted prerequisite history and published repairs after recovery;
+it never picks the smallest diff or filters implementation changes to `touches`.
+Only independently protected plan records and tool lockfiles are omitted, and
+conflicting inherited implementation fails closed instead of choosing a base.
+The reviewer receives the pinned snapshot/base provenance; no review calculation
+moves a branch, index, checkout or checkpoint.
+Native assistant/idle failure records retain their error type, HTTP status and
+message rather than becoming “no assistant reply”; terminal turn failures and
+permanent admission rejections are surfaced immediately, without observation
+retry churn or automatic model/context-limit changes. Uncertain transport errors
+still use bounded idempotent admission/observation retries, and failures still
+require bounded architect resolution plus independent acceptance.
 Reported plan/authority blockers, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the
