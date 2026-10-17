@@ -73,11 +73,24 @@ Task witnesses must declare required authoring `operations` (`edit`, `copy`,
 architect and approved actions demonstrating the operation. Host-seeded files
 do not prove a worker can create them. Independent planning/repair review must
 audit these declarations against every packet step and real frozen artifacts.
-Each task witness command must match a declared packet check, when present;
-the host also executes every remaining packet check against the fresh candidate
-checkout, so generic dependency/render probes cannot replace real naming/policy
-and acceptance checks. Use actual checkers and exact required external names,
-not stubs; absent source-specific evidence blocks readiness.
+Witnesses may declare `constraints: [{task, name, sources, checks}]` for every
+represented pending task (and `$integration` for the joint route). Sources must
+be committed regular files; checks exercise real API/policy/AST/boundary and
+proof-runner constraints using baseline code or narrow samples, not checker
+stubs. The host executes these proofs uncached after approved preparation in a
+fresh checkout; it does not automatically run future task/full-product gates or
+require the unfinished product as a fixture. Generic environment probes alone
+cannot stand in for source-specific evidence. Legacy witnesses without this
+field must explicitly match a declared acceptance command when present, opting
+into that command only, not every future acceptance gate.
+
+Structural parsing/`makina_validate_plan` is separate from readiness, so older
+records can be read and recovered before their execution evidence is repaired.
+Saved-run readiness verifies owned clean integration history, landing OIDs and
+matching completion records, then excludes accepted tasks only in an in-memory
+view and uses the pinned integration revision for fresh-checkout witnesses;
+it never publishes those task completions onto the base or reauthors completed
+work. Missing or contradictory evidence still blocks repair acceptance/resume.
 
 Approval and implementation/repair admission also exercise the factory's read-only
 plan-record preparation against the committed baseline, requiring every packet
@@ -179,6 +192,8 @@ or redelegate; gates and a fresh independent reviewer still must accept its work
 An unsuccessful architect takeover fails the task with the full failure history,
 instead of starting another developer loop; explicitly rerunning a failed task
 renews its budget while preserving the previous diagnostics.
+Task worktree registration shares the landing queue so Git never scans another
+task's half-written worktree registration; model execution remains concurrent.
 Reported plan/authority blockers, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the

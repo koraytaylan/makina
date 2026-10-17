@@ -77,6 +77,16 @@ export interface ExecutionCheck extends Gate {
   fixtures?: Array<{ source: string; target: string }>
   /** Explicit shell steps are allowed only for architect-owned witnesses/tasks. */
   actions?: Gate[]
+  /** Source-specific feasibility proofs, not future task or full-product acceptance gates. */
+  constraints?: ExecutionConstraint[]
+}
+
+/** One task's (or $integration's) independently reviewed constraint and its real source closure. */
+export interface ExecutionConstraint {
+  task: string
+  name: string
+  sources: string[]
+  checks: Gate[]
 }
 
 /** Named shell proof run in the task or integration worktree; zero exit means success. */

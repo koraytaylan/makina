@@ -19,6 +19,94 @@ interface RecoveryCheckout {
 
 const TREE_REQUEST_TIMEOUT_MS = 10_000
 
+/** An ephemeral readiness view backed by owned integration history, never published completion. */
+export async function verifiedExecutionBaseline(
+  root: string,
+  plan: Plan,
+  config: FactoryConfig,
+): Promise<{ plan: Plan; ref: string; unchanged: () => Promise<void> }> {
+  await verifyFactoryRunAdmission(root, plan, config)
+  const checkpoint = await loadCheckpoint(root, plan.slug)
+  const base = await revParse(root, "HEAD")
+  if (!checkpoint || checkpoint.phase === "landed")
+    return {
+      plan,
+      ref: base,
+      unchanged: async () => {
+        await assertBaselineCheckout(root, config.baseBranch, base)
+        if (JSON.stringify(await loadCheckpoint(root, plan.slug)) !== JSON.stringify(checkpoint))
+          throw new Error("Execution baseline changed during readiness proof")
+      },
+    }
+  const checkout = recoveryCheckoutPaths(root, plan, checkpoint)[0]!
+  await assertOwnedCheckout(root, checkout)
+  const integration = await revParse(checkout.path, "HEAD")
+  await verifyProgress(root, plan, checkpoint, { base, integration })
+  const issues = await planRecordIntegrityIssues(
+    root,
+    checkpoint.planDir,
+    base,
+    checkpoint.planBranch,
+  )
+  // Startup already repairs committed derived-record drift; prove that exact projection without moving a branch.
+  const ref = issues.length
+    ? await projectedExecutionRef(root, plan, checkpoint, integration)
+    : integration
+  const integrated = issues.length
+    ? undefined
+    : await loadPlan(join(checkout.path, checkpoint.planDir))
+  const tasks = plan.tasks.map((task) => {
+    const progress = checkpoint.tasks[task.id]
+    if (progress?.stage !== "done") return task
+    const record = integrated?.tasks.find((candidate) => candidate.id === task.id)
+    if (integrated && (record?.status !== "done" || record.mergedAs !== progress.landingOid))
+      throw new Error(`Saved completion for ${task.id} disagrees with integration records`)
+    return { ...task, status: "done" as const, mergedAs: progress.landingOid! }
+  })
+  return {
+    plan: { ...plan, tasks },
+    ref,
+    unchanged: async () => {
+      await assertBaselineCheckout(root, config.baseBranch, base)
+      await assertOwnedCheckout(root, checkout)
+      if (
+        (await revParse(checkout.path, "HEAD")) !== integration ||
+        JSON.stringify(await loadCheckpoint(root, plan.slug)) !== JSON.stringify(checkpoint)
+      )
+        throw new Error("Saved execution baseline changed during readiness proof")
+      await verifyFactoryRunAdmission(root, plan, config)
+    },
+  }
+}
+
+async function projectedExecutionRef(
+  root: string,
+  plan: Plan,
+  checkpoint: Checkpoint,
+  head: string,
+): Promise<string> {
+  const tree = await recoveryTree(root, head, checkpoint.base, { plan, checkpoint })
+  return (
+    await gitOk(root, [
+      "commit-tree",
+      tree,
+      "-p",
+      head,
+      "-m",
+      "chore: disposable execution-record projection",
+    ])
+  ).trim()
+}
+
+async function assertBaselineCheckout(root: string, branch: string, head: string): Promise<void> {
+  if (
+    (await revParse(root, "HEAD")) !== head ||
+    (await currentBranch(root)) !== branch ||
+    !(await statusClean(root))
+  )
+    throw new Error("Execution baseline checkout changed during readiness proof")
+}
+
 /** Refuse stale baselines or hijacked checkouts before ordinary resume can mutate saved work. */
 export async function verifyFactoryRunAdmission(
   root: string,

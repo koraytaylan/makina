@@ -187,7 +187,7 @@ function addValidatePlanTool(editor: ToolEditor): void {
   editor.add({
     name: "validate_plan",
     description:
-      "Validate a drafted Makina-style plan directory against the authoring contract (layout, PLAN.md and task frontmatter, the task and plan-level DAGs, architecture declarations, invariant closure, grain). Returns every independent issue at once; ok=true means the plan would publish.",
+      "Validate plan structure (layout, parsed frontmatter, DAGs, architecture, invariants and grain), including older records needing repair. This does not certify execution readiness or publication: planning/approval and repair independently validate permissions, saved progress and executable feasibility evidence.",
     input: {
       type: "object",
       properties: {
@@ -212,7 +212,9 @@ async function validatePlanTool(rawInput: unknown): Promise<{ content: string }>
   try {
     const { plan, issues } = await validatePlan(path)
     return toolResult(
-      plan ? { ok: true, slug: plan.slug, tasks: plan.tasks.length } : { ok: false, issues },
+      plan
+        ? { ok: true, slug: plan.slug, tasks: plan.tasks.length, readiness: "not_evaluated" }
+        : { ok: false, issues },
     )
   } catch (error) {
     return toolResult({ ok: false, issues: [errorMessage(error)] })

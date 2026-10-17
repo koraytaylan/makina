@@ -13,8 +13,9 @@ export async function runExecutionChecks(
   root: string,
   plan: Plan,
   log: (message: string) => void,
-  signal?: AbortSignal,
+  options: { signal?: AbortSignal; baselineRef?: string } = {},
 ): Promise<string[]> {
+  const { signal, baselineRef = "HEAD" } = options
   signal?.throwIfAborted()
   const issue = executionIssue(plan)
   if (issue) throw new Error(issue)
@@ -28,25 +29,33 @@ export async function runExecutionChecks(
     const integration = check.tasks.includes(INTEGRATION_EXECUTION)
     if (!(tasks.length || integration)) return
     const commandEvidence: string[] = []
-    await isolatedCheckout(root, "HEAD", async (directory) => {
+    await isolatedCheckout(root, baselineRef, async (directory) => {
       await seedFixtures(check, directory)
       commandEvidence.push(...(await prove(check.actions ?? [], directory, log, signal)))
       const setup = integration ? integrationPreparation(plan) : tasks[0]!.setupChecks
-      // A green environment probe cannot stand in for the packet's frozen policy/acceptance checks.
-      const packetChecks = tasks.flatMap((task) =>
-        (task.checks ?? []).map((gate) => ({
+      const constraints = (check.constraints ?? []).filter((constraint) =>
+        integration
+          ? constraint.task === INTEGRATION_EXECUTION
+          : tasks.some((task) => task.id === constraint.task),
+      )
+      await constraints.reduce(async (priorConstraint, constraint) => {
+        await priorConstraint
+        await constraint.sources.reduce(async (prior, source) => {
+          await prior
+          await gitOk(directory, ["cat-file", "-e", `HEAD:${source}`])
+          if (!(await lstat(join(directory, source))).isFile())
+            throw new Error(`Constraint source must be a tracked regular file: ${source}`)
+        }, Promise.resolve())
+      }, Promise.resolve())
+      const gates = constraints.flatMap((constraint) =>
+        constraint.checks.map((gate) => ({
           ...gate,
-          name: `${task.id}/${gate.name}`,
-          setup: task.setupChecks,
+          name: `${constraint.task}/${constraint.name}/${gate.name}`,
+          setup,
         })),
       )
-      const integrationChecks = integration
-        ? (plan.checks ?? []).map((gate) => ({ ...gate, setup }))
-        : []
-      // Preserve actual proof deadlines and scope too; an easier witness budget cannot certify the real gate.
-      const gates = [...packetChecks, ...integrationChecks]
       commandEvidence.push(
-        ...(await prove(gates.length ? gates : [{ ...check, setup }], directory, log, signal)),
+        ...(await prove([{ ...check, setup }, ...gates], directory, log, signal)),
       )
       await assertWitnessRecord(directory, relative(root, plan.dir))
     })

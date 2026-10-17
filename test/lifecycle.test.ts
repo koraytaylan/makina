@@ -13,8 +13,9 @@ import {
 import { runGates } from "../src/gates.ts"
 import { gitOk, revParse } from "../src/git.ts"
 import { runExecutionChecks } from "../src/lifecycle.ts"
-import { loadPlan, withFrontmatter } from "../src/plan.ts"
+import { loadPlan, validatePlan, withFrontmatter } from "../src/plan.ts"
 import { taskChecks } from "../src/planChecks.ts"
+import { recoverFactoryRun, verifiedExecutionBaseline } from "../src/recover.ts"
 import { RepairDriver } from "../src/repairDriver.ts"
 import type { Gate, Plan } from "../src/types.ts"
 import {
@@ -97,7 +98,7 @@ function executionChecks() {
   ]
 }
 
-async function manifest(root: string, checks = executionChecks()): Promise<Plan> {
+async function manifest(root: string, checks: unknown = executionChecks()): Promise<Plan> {
   await writeFile(
     join(root, REL, "PLAN.md"),
     `---\nobjective: Prove dependency lifecycle\nstatus: todo\npreflight_checks: [{name: baseline, command: 'git diff --check'}]\nsetup_checks: ${JSON.stringify([FROZEN])}\nexecution_checks: ${JSON.stringify(checks)}\nchecks: [{name: integration, command: 'bun test ./.makina/lifecycle/probe.test.ts'}]\n---\n# Plan\n`,
@@ -299,7 +300,7 @@ test("architect copy actions demonstrate byte-exact large artifact handling with
   )
 })
 
-test("planning and repair run every frozen packet check, catching policy contradictions behind a green runner", async () => {
+test("planning and repair execute source-specific frozen-policy constraints behind a green runner", async () => {
   const { root } = await fixture()
   const path = join(root, REL, "tasks/0102-consumer.md")
   const task = await readFile(path, "utf8")
@@ -316,7 +317,22 @@ test("planning and repair run every frozen packet check, catching policy contrad
     join(root, REL, "policy.ts"),
     `const requiredNodeOptions = {bigint:true}; const frozenVocabulary = ['descriptor']; for (const key of Object.keys(requiredNodeOptions)) { if (!frozenVocabulary.includes(key)) throw new Error('Frozen naming policy rejects required Node property: '+key); }`,
   )
-  const plan = await manifest(root)
+  const checks = executionChecks().map((check) =>
+    check.tasks.includes("consumer")
+      ? {
+          ...check,
+          constraints: [
+            {
+              task: "consumer",
+              name: "external-property-compatibility",
+              sources: [`${REL}/policy.ts`],
+              checks: [{ name: "frozen-naming", command: `bun ${REL}/policy.ts` }],
+            },
+          ],
+        }
+      : check,
+  )
+  const plan = await manifest(root, checks)
   await runPlanPreflight(plan, root, () => undefined)
   await expect(verifyPlanningExecution(root, plan)).rejects.toThrow(
     "Frozen naming policy rejects required Node property: bigint",
@@ -325,6 +341,265 @@ test("planning and repair run every frozen packet check, catching policy contrad
     "Frozen naming policy rejects required Node property: bigint",
   )
   expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+})
+
+test("legacy execution records remain loadable and lifecycle-recoverable but not implicitly ready", async () => {
+  const { root } = await fixture()
+  await savedBlocker(root)
+  const checks = executionChecks().map(({ operations: _operations, ...check }) => check)
+  await manifest(root, checks)
+  expect((await validatePlan(join(root, REL))).plan).toBeDefined()
+  expect(await recoverFactoryRun(root, SLUG)).toContain("implementation was not started")
+  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("authoring operations")
+})
+
+test("new-plan feasibility does not require future task or full integration implementations", async () => {
+  const { root } = await fixture()
+  await Promise.all(
+    ["0101-bootstrap", "0102-consumer"].map(async (file) => {
+      const path = join(root, REL, "tasks", `${file}.md`)
+      await writeFile(
+        path,
+        withFrontmatter(await readFile(path, "utf8"), {
+          checks: JSON.stringify([
+            { name: "future-product", command: "bun scripts/future-product.ts" },
+          ]),
+        }),
+      )
+    }),
+  )
+  const checks = executionChecks().map((check) => ({
+    ...check,
+    constraints: check.tasks.map((task) => ({
+      task,
+      name: "dependency-api-and-runner",
+      sources: [`${REL}/fixtures/probe.ts`],
+      checks: [{ name: "baseline-sample", command: check.command }],
+    })),
+  }))
+  await manifest(root, checks)
+  const path = join(root, REL, "PLAN.md")
+  await writeFile(
+    path,
+    withFrontmatter(await readFile(path, "utf8"), {
+      checks: JSON.stringify([
+        { name: "future-integration", command: "bun scripts/future-integration.ts" },
+      ]),
+    }),
+  )
+  await commit(root)
+  const plan = await loadPlan(join(root, REL))
+  plan.relPath = REL
+  expect((await verifyPlanningExecution(root, plan)).join("\n")).toContain("baseline-sample")
+  expect(await verifyRepairFeasibility(root, SLUG)).toHaveLength(EXPECTED_EXECUTION_ROUTES)
+  expect(plan.tasks.every((task) => task.status === "todo")).toBe(true)
+  const acceptance = await runGates(plan.checks!, root, () => undefined)
+  expect(acceptance[0]?.passed).toBe(false)
+  expect(acceptance[0]?.output).toContain("future-integration.ts")
+})
+
+test("constraint schemas reject absent proofs, unsafe sources and cached evidence", () => {
+  const constraint = {
+    task: "task",
+    name: "API compatibility",
+    sources: ["api.ts"],
+    checks: [{ name: "proof", command: "bun proof.ts" }],
+  }
+  for (const constraints of [
+    [],
+    [null],
+    [{ ...constraint, task: "" }],
+    [{ ...constraint, sources: [] }],
+    [{ ...constraint, sources: ["../outside"] }],
+    [{ ...constraint, checks: undefined }],
+    [{ ...constraint, checks: [{ name: "cached", command: "bun proof.ts", inputs: ["."] }] }],
+  ]) {
+    expect(() =>
+      parseExecutionChecks([
+        {
+          name: "route",
+          tasks: ["task"],
+          role: "developer",
+          operations: ["edit"],
+          command: "bun environment.ts",
+          constraints,
+        },
+      ]),
+    ).toThrow()
+  }
+})
+
+async function acceptedBaseline() {
+  const { root } = await fixture()
+  await writeFile(
+    join(root, REL, "constraints.ts"),
+    `import { ready } from 'fixture-dependency'; if (ready !== 42) throw new Error('dependency contract mismatch'); if (await Bun.file('accepted-contract.txt').text() !== 'accepted prerequisite') throw new Error('missing accepted prerequisite');`,
+  )
+  const packetPath = join(root, REL, "tasks/0102-consumer.md")
+  await writeFile(
+    packetPath,
+    withFrontmatter(await readFile(packetPath, "utf8"), {
+      checks: JSON.stringify([
+        { name: "future-product", command: "bun scripts/not-yet-implemented.ts" },
+      ]),
+    }),
+  )
+  const checks = executionChecks().map((check) =>
+    check.tasks.includes("bootstrap")
+      ? { ...check, operations: undefined }
+      : {
+          ...check,
+          command: `bun ${REL}/constraints.ts`,
+          fixtures: check.fixtures.filter(
+            (entry) =>
+              !(entry.target.includes("probe.test") || entry.target.includes("consumer.test")),
+          ),
+          constraints: [
+            {
+              task: check.tasks[0],
+              name: "dependency-and-prerequisite-contract",
+              sources: [`${REL}/constraints.ts`, "accepted-contract.txt"],
+              checks: [{ name: "contract", command: `bun ${REL}/constraints.ts` }],
+            },
+          ],
+        },
+  )
+  const plan = await manifest(root, checks)
+  await writeFile(
+    join(root, REL, "PLAN.md"),
+    withFrontmatter(await readFile(join(root, REL, "PLAN.md"), "utf8"), {
+      checks: JSON.stringify([
+        { name: "future-integration", command: "bun scripts/not-yet-integrated.ts" },
+      ]),
+    }),
+  )
+  await commit(root)
+  const path = await acceptBootstrap(root)
+  const publishedPlan = await loadPlan(plan.dir)
+  publishedPlan.relPath = REL
+  return { root, path, plan: publishedPlan }
+}
+
+async function acceptBootstrap(root: string): Promise<string> {
+  const base = await revParse(root, "HEAD")
+  const path = join(slugDir(root, SLUG), "wt/plan")
+  const branch = `plan/${SLUG}`
+  await gitOk(root, ["worktree", "add", "-b", branch, path])
+  await writeFile(join(path, "accepted-contract.txt"), "accepted prerequisite")
+  await commit(path)
+  const landingOid = await revParse(path, "HEAD")
+  const acceptedPacket = join(path, REL, "tasks/0101-bootstrap.md")
+  await writeFile(
+    acceptedPacket,
+    withFrontmatter(await readFile(acceptedPacket, "utf8"), {
+      status: "done",
+      merged_as: landingOid,
+    }),
+  )
+  await commit(path)
+  await saveCheckpoint(root, {
+    slug: SLUG,
+    planDir: REL,
+    baseBranch: "main",
+    base,
+    phase: "failed",
+    planBranch: branch,
+    integrationWorktree: path,
+    startedAt: 0,
+    updatedAt: 0,
+    tasks: {
+      bootstrap: {
+        stage: "done",
+        landingOid,
+        worktree: "",
+        branch: "",
+        transientRetries: 0,
+        gateAttempts: 0,
+        reviewAttempts: 0,
+        mergeAttempts: 0,
+      },
+    },
+  })
+  return path
+}
+
+test("saved readiness excludes verified accepted tasks and uses integration code without publishing completion", async () => {
+  const { root, path, plan } = await acceptedBaseline()
+  const checkpoint = await loadCheckpoint(root, SLUG)
+  const published = await readFile(join(root, REL, "tasks/0101-bootstrap.md"), "utf8")
+  const baseline = await verifiedExecutionBaseline(
+    root,
+    plan,
+    parseFactoryConfig('base_branch="main"'),
+  )
+  expect(
+    baseline.plan.tasks.filter((task) => task.status !== "done").map((task) => task.id),
+  ).toEqual(["consumer"])
+  expect(baseline.ref).toBe(await revParse(path, "HEAD"))
+  const proof = await verifyRepairFeasibility(root, SLUG)
+  expect(proof).toHaveLength(2)
+  expect(proof.join("\n")).not.toContain("Execution 'bootstrap-route'")
+  expect(await Bun.file(join(root, "accepted-contract.txt")).exists()).toBe(false)
+  expect(await readFile(join(root, REL, "tasks/0101-bootstrap.md"), "utf8")).toBe(published)
+  expect(await loadCheckpoint(root, SLUG)).toEqual(checkpoint)
+  expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+})
+
+test("saved completion cannot hide a task without matching integration records and reachable landing evidence", async () => {
+  const { root, path, plan } = await acceptedBaseline()
+  const checkpoint = (await loadCheckpoint(root, SLUG))!
+  checkpoint.tasks.bootstrap!.landingOid = "missing-landing"
+  await saveCheckpoint(root, checkpoint)
+  await expect(
+    verifiedExecutionBaseline(root, plan, parseFactoryConfig('base_branch="main"')),
+  ).rejects.toThrow()
+  checkpoint.tasks.bootstrap!.landingOid = await revParse(path, "HEAD")
+  await saveCheckpoint(root, checkpoint)
+  await expect(
+    verifiedExecutionBaseline(root, plan, parseFactoryConfig('base_branch="main"')),
+  ).rejects.toThrow("disagrees with integration records")
+})
+
+test("readiness evidence is invalidated when saved state changes after pinning the integration baseline", async () => {
+  const { root, plan } = await acceptedBaseline()
+  const baseline = await verifiedExecutionBaseline(
+    root,
+    plan,
+    parseFactoryConfig('base_branch="main"'),
+  )
+  const checkpoint = (await loadCheckpoint(root, SLUG))!
+  checkpoint.tasks.bootstrap!.developerFailureCount = 1
+  await saveCheckpoint(root, checkpoint)
+  await expect(baseline.unchanged()).rejects.toThrow("baseline changed")
+})
+
+test("constraint coverage and real committed sources cannot be omitted", async () => {
+  const { root, plan } = await acceptedBaseline()
+  const baseline = await verifiedExecutionBaseline(
+    root,
+    plan,
+    parseFactoryConfig('base_branch="main"'),
+  )
+  expect(
+    executionIssue({
+      ...baseline.plan,
+      executionChecks: baseline.plan.executionChecks!.map((check) =>
+        check.tasks.includes("consumer") ? { ...check, constraints: [] } : check,
+      ),
+    }),
+  ).toContain("source-specific constraints")
+  const changed = baseline.plan.executionChecks!.map((check) => ({
+    ...check,
+    constraints: check.constraints?.map((constraint) => ({
+      ...constraint,
+      sources: ["absent-source.ts"],
+    })),
+  }))
+  await expect(
+    runExecutionChecks(root, { ...baseline.plan, executionChecks: changed }, () => undefined, {
+      baselineRef: baseline.ref,
+    }),
+  ).rejects.toThrow()
 })
 
 test("grouped witnesses cannot borrow prerequisite artifacts unavailable to one represented task", async () => {

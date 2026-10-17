@@ -2734,7 +2734,7 @@ test("recurring plan drift exhausts existing integration rounds and preserves al
   expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
 })
 
-test("unrecoverable landing evidence reports a repair failure and releases the run lock", async () => {
+test("unrecoverable landing evidence is refused before admitting a resumed run", async () => {
   const h = await harness("record-repair-error", "true", {
     develop: DEVELOP,
     review: ACCEPT,
@@ -2747,11 +2747,50 @@ test("unrecoverable landing evidence reports a repair failure and releases the r
   if (!checkpoint) throw new Error("missing fixture checkpoint")
   checkpoint.tasks["add-math-functions"].landingOid = undefined
   await saveCheckpoint(h.root, checkpoint)
-  await expect(h.run()).rejects.toThrow("automatic plan-record repair failed")
+  expect(await h.run()).toContain("saved completion for add-math-functions has no landing OID")
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("failed")
   expect(
     await Bun.file(join(h.root, ".makina/factory/0001-add-math-module/run.lock")).exists(),
   ).toBe(false)
+})
+
+test("parallel task workers serialize shared Git worktree registration", async () => {
+  const h = await harness(
+    "serialized-worktrees",
+    "true",
+    { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+    { independent: true },
+  )
+  h.config.concurrency = 2
+  const gitModule = await import("../src/git.ts")
+  const original = gitModule.gitOk
+  let active = 0
+  let peak = 0
+  let registrations = 0
+  const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args) => {
+    if (
+      cwd !== h.root ||
+      args[0] !== "worktree" ||
+      args[1] !== "add" ||
+      !args.some((arg) => arg.startsWith("makina/"))
+    )
+      return original(cwd, args)
+    registrations++
+    active++
+    peak = Math.max(peak, active)
+    try {
+      return await original(cwd, args)
+    } finally {
+      active--
+    }
+  })
+  try {
+    expect(await h.run()).toStartWith("completed:")
+    expect(registrations).toBe(2)
+    expect(peak).toBe(1)
+  } finally {
+    stub.mockRestore()
+  }
 })
 
 test("parallel conflicts are replayed and staged by the host without losing task records", async () => {

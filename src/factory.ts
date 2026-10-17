@@ -814,7 +814,8 @@ async function prepareTask(
   tstate.worktree = context.worktree
   tstate.branch = context.taskBranch
   await saveCheckpoint(root, checkpoint)
-  await attachTaskWorktree(context)
+  // Git scans the shared worktree registry during add/remove; partial sibling registrations are unsafe.
+  await serialized(() => attachTaskWorktree(context))
   await claimTask(context)
   context.instructions = await collectInstructionFiles(context.worktree, task.touches)
   return context

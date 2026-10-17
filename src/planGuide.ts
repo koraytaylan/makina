@@ -105,12 +105,22 @@ Task witnesses must declare operations: [edit|copy|shell] matching every packet
 step; developers may only edit, while exact filesystem copies and shell/native
 generation require architect ownership and approved actions demonstrating them.
 Host fixture seeding does not prove that a worker has lossless copy authority.
-Task witness commands must match a declared packet check when present, and the
-host runs all remaining packet checks against the candidate as well: generic
-dependency/render/runner probes cannot substitute for real frozen naming/AST,
-policy and boundary checks. Review must audit every task's actual operation and
-constraint sources, rejecting omissions, checker stubs and incompatible required
-external option/property names before authoring/repair can be called ready.
+Prefer execution witness constraints: [{task, name, sources, checks}] covering
+every represented pending task and a separate $integration constraint; sources
+must be tracked regular files and named task-scoped checks must exercise real
+frozen naming/AST/API, boundary, setup and proof-runner constraints on existing
+code or narrow samples. Review must audit each task's actual operations and
+source constraints, rejecting generic environment-only probes, omitted policies,
+checker stubs and incompatible required external option/property names.
+The host executes the witness and these source-specific checks, not automatic
+future task/full-product acceptance gates: do not implement all unfinished tasks
+or fake their tests just to establish feasibility. Legacy witnesses without
+constraints explicitly opt into their matching acceptance command only.
+Structural validation/loading is not readiness: older records remain readable
+for authorized repair, which must still pass independent execution validation.
+Saved-run evidence uses verified integration history and matching landing records
+to exclude accepted tasks only in memory and seed fresh checkout proofs from the
+pinned integration revision, never publishing premature base completion.
 Planning runs these proofs before independent review and approval; repair must
 audit every pending task's complete dependency, permission, setup, proof, review
 and acceptance path and rerun all witnesses, not merely baseline compatibility.

@@ -7,7 +7,7 @@ import { currentBranch, isGitRepo, revParse, statusClean } from "./git.ts"
 import { isolatedCheckout, replayPlanBlockers, runExecutionChecks } from "./lifecycle.ts"
 import { loadPlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
-import { verifyFactoryRunAdmission } from "./recover.ts"
+import { verifiedExecutionBaseline } from "./recover.ts"
 import { verifyPlanRecordReadiness } from "./repair.ts"
 import { planStatusError } from "./status.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
@@ -58,7 +58,9 @@ export function feasibilityIssue(plan: Plan): string | undefined {
         .split(TABLE_DELIMITER)
         .map((cell) => cell.trim().replaceAll("`", "")),
     )
-  for (const task of plan.tasks.filter((candidate) => !candidate.gated)) {
+  for (const task of plan.tasks.filter(
+    (candidate) => !candidate.gated && candidate.status !== "done",
+  )) {
     const matches = rows.slice(TABLE_HEADER_ROWS).filter((candidate) => candidate[0] === task.id)
     const row = matches[0]
     if (matches.length !== 1 || !row || row.length !== TABLE_COLUMNS || row.some((cell) => !cell)) {
@@ -106,6 +108,7 @@ export async function implementationReadiness(
     log: (message: string) => void
     signal?: AbortSignal
     modelExists?: ReadinessModelLookup
+    requireFeasibility?: boolean
   },
 ): Promise<string | undefined> {
   const modelIssue = await configuredModelIssue(root, config, options.modelExists)
@@ -122,17 +125,29 @@ export async function implementationReadiness(
   }
   const dependencyError = await planStatusError(root, plan.slug, plan.dependsOn)
   if (dependencyError) return dependencyError
-  if (plan.tasks.filter((task) => !task.gated).every((task) => task.status === "done")) {
+  const saved = await loadCheckpoint(root, plan.slug)
+  if (
+    (!saved || saved.phase === "landed") &&
+    plan.tasks.filter((task) => !task.gated).every((task) => task.status === "done")
+  ) {
     return `nothing to run: every task of ${plan.slug} is already done or gated`
   }
-  const issue = verificationIssue(plan, config)
-  if (issue) return `refused: ${issue}`
   await verifyPlanRecordReadiness(root, plan)
-  await verifyFactoryRunAdmission(root, plan, config)
-  const executionError = executionIssue(plan)
+  const baseline = await verifiedExecutionBaseline(root, plan, config)
+  if (options.requireFeasibility && saved && saved.phase !== "landed") {
+    const feasibilityError = feasibilityIssue(baseline.plan)
+    if (feasibilityError) return `refused: ${feasibilityError}`
+  }
+  const issue = verificationIssue(baseline.plan, config)
+  if (issue) return `refused: ${issue}`
+  const executionError = executionIssue(baseline.plan)
   if (executionError) return `refused: ${executionError}`
-  await runPlanPreflight(plan, root, options.log, options.signal)
-  await runExecutionChecks(root, plan, options.log, options.signal)
+  await runPlanPreflight(baseline.plan, root, options.log, options.signal)
+  await runExecutionChecks(root, baseline.plan, options.log, {
+    signal: options.signal,
+    baselineRef: baseline.ref,
+  })
+  await baseline.unchanged()
   return undefined
 }
 
@@ -143,12 +158,7 @@ export async function verifyRepairFeasibility(
   signal?: AbortSignal,
   modelExists?: ReadinessModelLookup,
 ): Promise<string[]> {
-  const checkpoint = await loadCheckpoint(root, slug)
   const plan = await loadPlan(join(root, "docs", "plans", slug))
-  if (checkpoint && checkpoint.phase !== "landed") {
-    const issue = feasibilityIssue(plan)
-    if (issue) throw new Error(issue)
-  }
   const config = parseFactoryConfig(await readFactoryConfigText(root))
   const evidence: string[] = []
   const refusal = await implementationReadiness(root, plan, config, {
@@ -157,6 +167,7 @@ export async function verifyRepairFeasibility(
     },
     signal,
     modelExists,
+    requireFeasibility: true,
   })
   if (refusal && !refusal.startsWith("nothing to run:")) throw new Error(refusal)
   evidence.push(...(await replayPlanBlockers(root, plan, config, signal)))
@@ -174,7 +185,7 @@ export async function verifyPlanningExecution(
     const relPath = relative(root, plan.dir)
     const isolated = { ...plan, dir: join(directory, relPath), relPath }
     await runPlanPreflight(isolated, directory, (line) => evidence.push(line), signal)
-    evidence.push(...(await runExecutionChecks(directory, isolated, () => undefined, signal)))
+    evidence.push(...(await runExecutionChecks(directory, isolated, () => undefined, { signal })))
   })
   return evidence
 }

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import { parsePlanChecks } from "./planChecks.ts"
-import type { ExecutionCheck, Plan, Task } from "./types.ts"
+import type { ExecutionCheck, ExecutionConstraint, Plan, Task } from "./types.ts"
 
 export const INTEGRATION_EXECUTION = "$integration"
 
@@ -34,6 +34,7 @@ export function parseExecutionChecks(value: unknown): ExecutionCheck[] | undefin
       throw new Error("execution witnesses and actions must run uncached")
     const fixtures = parseFixtures(raw.fixtures)
     const operations = parseOperations(raw.operations)
+    const constraints = parseConstraints(raw.constraints)
     return {
       ...gate,
       tasks,
@@ -41,7 +42,33 @@ export function parseExecutionChecks(value: unknown): ExecutionCheck[] | undefin
       ...(actions ? { actions } : {}),
       ...(fixtures ? { fixtures } : {}),
       ...(operations ? { operations } : {}),
+      constraints,
     }
+  })
+}
+
+function parseConstraints(value: unknown): ExecutionConstraint[] | undefined {
+  if (value === undefined) return undefined
+  if (!(Array.isArray(value) && value.length))
+    throw new Error("execution constraints must be a nonempty list")
+  return value.map((entry: unknown) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry))
+      throw new Error("execution constraint must be an object")
+    const raw = entry as Record<string, unknown>
+    const checks = parsePlanChecks(raw.checks, "task")
+    if (
+      typeof raw.task !== "string" ||
+      !raw.task ||
+      typeof raw.name !== "string" ||
+      !raw.name.trim() ||
+      !checks
+    )
+      throw new Error("execution constraint requires task, name and executable checks")
+    if (!(Array.isArray(raw.sources) && raw.sources.length && raw.sources.every(executionPath)))
+      throw new Error("execution constraint requires safe, nonempty source paths")
+    if (checks.some((gate) => gate.inputs))
+      throw new Error("execution constraint proofs must run uncached")
+    return { task: raw.task, name: raw.name, sources: raw.sources as string[], checks }
   })
 }
 
@@ -96,7 +123,6 @@ function parseFixture(value: unknown): { source: string; target: string } {
 /** Validate the entire pending-task execution route, not merely a baseline compatibility table. */
 export function executionIssue(plan: Plan): string | undefined {
   const pending = plan.tasks.filter((task) => !task.gated && task.status !== "done")
-  if (!pending.length) return undefined
   if (!plan.executionChecks?.length)
     return `plan ${plan.slug} must declare execution_checks covering every pending task's role, preparation and proof route`
   for (const check of plan.executionChecks) {
@@ -118,15 +144,15 @@ function executionCheckIssue(plan: Plan, check: ExecutionCheck): string | undefi
   if (check.actions?.length && check.role !== "architect")
     return `execution check '${check.name}' requires architect authority for shell actions`
   if (check.tasks.includes(INTEGRATION_EXECUTION)) {
-    if (check.tasks.length !== 1 || check.role !== "architect" || check.actions?.length)
-      return "integration execution witness must name only $integration, use the architect role and rely on approved setup rather than shell actions"
-    if (plan.checks?.length && !plan.checks.some((gate) => gate.command === check.command))
-      return `execution check '${check.name}' must execute an actual approved integration check, not a generic environment probe`
-    return fixtureOwnershipIssue(plan, check, plan.tasks)
+    return integrationIssue(plan, check)
   }
-  const tasks = check.tasks.map((id) => plan.tasks.find((task) => task.id === id && !task.gated))
-  if (tasks.some((task) => !task))
+  const represented = check.tasks.map((id) =>
+    plan.tasks.find((task) => task.id === id && !task.gated),
+  )
+  if (represented.some((task) => !task))
     return `execution check '${check.name}' names an unknown or gated task`
+  const tasks = (represented as Task[]).filter((task) => task.status !== "done")
+  if (!tasks.length) return undefined
   if (tasks.some((task) => (task!.role === "architect" ? "architect" : "developer") !== check.role))
     return `execution check '${check.name}' does not match its tasks' implementation role`
   if (
@@ -135,7 +161,13 @@ function executionCheckIssue(plan: Plan, check: ExecutionCheck): string | undefi
     return `execution check '${check.name}' groups tasks with different preparation routes`
   const authorityIssue = operationIssue(check)
   if (authorityIssue) return authorityIssue
+  const constraintError = constraintIssue(
+    check,
+    tasks.map((task) => task.id),
+  )
+  if (constraintError) return constraintError
   if (
+    !check.constraints &&
     tasks.some(
       (task) =>
         task!.checks?.length && !task!.checks.some((gate) => gate.command === check.command),
@@ -143,6 +175,34 @@ function executionCheckIssue(plan: Plan, check: ExecutionCheck): string | undefi
   )
     return `execution check '${check.name}' must execute an actual approved packet check for each represented task, not a generic environment probe`
   return fixtureOwnershipIssue(plan, check, tasks as Task[])
+}
+
+function integrationIssue(plan: Plan, check: ExecutionCheck): string | undefined {
+  if (check.tasks.length !== 1 || check.role !== "architect" || check.actions?.length)
+    return "integration execution witness must name only $integration, use the architect role and rely on approved setup rather than shell actions"
+  const constraintError = constraintIssue(check, [INTEGRATION_EXECUTION])
+  if (constraintError) return constraintError
+  if (
+    !check.constraints &&
+    plan.checks?.length &&
+    !plan.checks.some((gate) => gate.command === check.command)
+  )
+    return `execution check '${check.name}' must execute an actual approved integration check, not a generic environment probe`
+  return fixtureOwnershipIssue(plan, check, plan.tasks)
+}
+
+function constraintIssue(check: ExecutionCheck, pending: string[]): string | undefined {
+  if (!check.constraints) return undefined // Legacy exact-gate witnesses remain explicit opt-in proofs.
+  if (check.constraints.some((constraint) => !check.tasks.includes(constraint.task)))
+    return `execution check '${check.name}' has a constraint for an unrepresented task`
+  if (
+    new Set(check.constraints.map((constraint) => `${constraint.task}/${constraint.name}`)).size !==
+    check.constraints.length
+  )
+    return `execution check '${check.name}' has duplicate constraint identities`
+  if (pending.some((id) => !check.constraints!.some((constraint) => constraint.task === id)))
+    return `execution check '${check.name}' must supply source-specific constraints for every pending task`
+  return undefined
 }
 
 function operationIssue(check: ExecutionCheck): string | undefined {

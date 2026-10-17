@@ -77,6 +77,14 @@ directory before assuming an exact match.
   exact copies require architect authority and demonstrated actions, never host
   fixture seeding presented as proof a developer can copy; exercise real packet
   gates and frozen policy/AST constraints, not generic environment probes or stubs.
+- Keep structural loading/recovery separate from execution readiness so older
+  contracts remain repairable; scope saved-run proofs to pending tasks only after
+  verifying owned integration history, landing OIDs and matching completion records,
+  using a pinned integration baseline without publishing premature base completion.
+- Feasibility proves source-specific API/policy/bounds/setup/proof-runner constraints
+  on baseline code or narrow samples, not completion of future task/full-product
+  acceptance gates; never require reimplementation of the unfinished product to
+  make a stopped run repairable, and never hide a known saved blocker behind a probe.
 - Reported plan/authority blockers and exhausted review delivery must reach one
   bounded architect resolution attempt; architects cannot silently amend plans,
   substitute models, waive gates or approve their own work, and failed tasks must

@@ -1,7 +1,7 @@
 import { lstat, readdir, readFile } from "node:fs/promises"
 import { basename, isAbsolute, join } from "node:path"
 import { parse as parseYaml } from "yaml"
-import { executionIssue, parseExecutionChecks } from "./executionContract.ts"
+import { parseExecutionChecks } from "./executionContract.ts"
 import {
   frontmatterDocumentPattern,
   frontmatterHeaderPattern,
@@ -185,8 +185,8 @@ export async function validatePlan(planDir: string): Promise<PlanValidation> {
   }
 
   const plan = await materializePlan(planDir, planDoc, architecture, tasks)
-  const executionError = plan.executionChecks ? executionIssue(plan) : undefined
-  return executionError ? { issues: [executionError] } : { plan, issues: [] }
+  // Execution readiness is contextual (including verified saved progress), not a parsing precondition.
+  return { plan, issues: [] }
 }
 
 async function materializePlan(
@@ -436,6 +436,7 @@ function validateTouchClaims(tasks: Task[]): string[] {
  * publish (with the count of the remaining issues).
  */
 export async function loadPlan(planDir: string): Promise<Plan> {
+  // Reading/recovering an older contract must not require that it is already implementation-ready.
   const { plan, issues } = await validatePlan(planDir)
   if (!plan) {
     throw new PlanError(
