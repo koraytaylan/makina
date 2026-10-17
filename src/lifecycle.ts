@@ -8,12 +8,12 @@ import { gitOk, revParse } from "./git.ts"
 import { taskChecks } from "./planChecks.ts"
 import type { ExecutionCheck, FactoryConfig, Gate, Plan } from "./types.ts"
 
-/** Independently exercise every pending execution route in fresh checkouts with only its approved setup. */
+/** Exercise pending task routes on accepted prerequisites and integration feasibility on its approved baseline, not product acceptance. */
 export async function runExecutionChecks(
   root: string,
   plan: Plan,
   log: (message: string) => void,
-  options: { signal?: AbortSignal; baselineRef?: string } = {},
+  options: { signal?: AbortSignal; baselineRef?: string; integrationBaselineRef?: string } = {},
 ): Promise<string[]> {
   const { signal, baselineRef = "HEAD" } = options
   signal?.throwIfAborted()
@@ -29,7 +29,10 @@ export async function runExecutionChecks(
     const integration = check.tasks.includes(INTEGRATION_EXECUTION)
     if (!(tasks.length || integration)) return
     const commandEvidence: string[] = []
-    await isolatedCheckout(root, baselineRef, async (directory) => {
+    const witnessRef = integration ? (options.integrationBaselineRef ?? baselineRef) : baselineRef
+    // Integration feasibility was approved before the product existed; final acceptance
+    // separately runs the real integration gates on the preserved implementation.
+    await isolatedCheckout(root, witnessRef, async (directory) => {
       await seedFixtures(check, directory)
       commandEvidence.push(...(await prove(check.actions ?? [], directory, log, signal)))
       const setup = integration ? integrationPreparation(plan) : tasks[0]!.setupChecks

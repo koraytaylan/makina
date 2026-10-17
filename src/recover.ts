@@ -25,7 +25,7 @@ export async function verifiedExecutionBaseline(
   root: string,
   plan: Plan,
   config: FactoryConfig,
-): Promise<{ plan: Plan; ref: string; unchanged: () => Promise<void> }> {
+): Promise<{ plan: Plan; ref: string; approvalRef: string; unchanged: () => Promise<void> }> {
   await verifyFactoryRunAdmission(root, plan, config)
   const checkpoint = await loadCheckpoint(root, plan.slug)
   const base = await revParse(root, "HEAD")
@@ -33,6 +33,7 @@ export async function verifiedExecutionBaseline(
     return {
       plan,
       ref: base,
+      approvalRef: base,
       unchanged: async () => {
         await assertBaselineCheckout(root, config.baseBranch, base)
         if (JSON.stringify(await loadCheckpoint(root, plan.slug)) !== JSON.stringify(checkpoint))
@@ -60,6 +61,7 @@ export async function verifiedExecutionBaseline(
   return {
     plan: executionProgressPlan(plan, checkpoint, integrated),
     ref,
+    approvalRef: base,
     unchanged: async () => {
       await assertBaselineCheckout(root, config.baseBranch, base)
       if ((await assertOwnedCheckout(root, checkout, allowOverlay)) !== overlay)

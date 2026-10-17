@@ -139,6 +139,9 @@ host permission enforcement:
   whose runnable tasks all have verified landings; pin the dirty overlay during
   read-only admission, preserve staging and working versions under the host lock,
   and rerun integration gates and independent review without publishing acceptance.
+- Keep resumed proof baselines distinct: pending-task witnesses use verified
+  accepted prerequisites, integration feasibility uses the published approval
+  baseline, and final integration acceptance uses the actual saved implementation.
 - Cache only successful, unchanged proofs with a declared complete input closure;
   never reuse failures, cancellations, or results from another checkout.
 

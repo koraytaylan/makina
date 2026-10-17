@@ -221,6 +221,11 @@ versions remain in ancestry before working-tree edits are committed; binaries,
 deletions, modes and untracked files are preserved. This never publishes task
 completion on the base or skips final acceptance; dirty pending-task checkouts,
 protected plan edits, wrong ownership and active Git operations still fail closed.
+On resume, pending-task feasibility witnesses use the pinned accepted integration
+history for their prerequisites, while the `$integration` feasibility witness uses
+the pinned published approval baseline, where its baseline-only assumptions were
+approved. Final integration gates and independent acceptance still run against the
+saved implementation, never the approval baseline or a prototype witness.
 Reported plan/authority blockers, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the

@@ -146,6 +146,7 @@ export async function implementationReadiness(
   await runExecutionChecks(root, baseline.plan, options.log, {
     signal: options.signal,
     baselineRef: baseline.ref,
+    integrationBaselineRef: baseline.approvalRef,
   })
   await baseline.unchanged()
   return undefined
