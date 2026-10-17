@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process"
 import process from "node:process"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import type { SessionPrompt } from "@opencode/plugin/promise/session"
 import type { ShellCreateBefore } from "@opencode/plugin/promise/shell"
 import type { Info, ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
 
@@ -36,13 +37,56 @@ function nativeShell(callbacks: Set<ShellCallback>, environments: ShellEnvironme
   }
 }
 
+function nativeAdmissions(native: PluginContext["session"]) {
+  const admissions = new Set<(event: SessionPrompt) => Promise<void> | void>()
+  const admit = async (sessionId: string, messageId: string) => {
+    const event = {
+      sessionID: sessionId,
+      messageID: messageId,
+      prompt: { text: "native admission" },
+      delivery: "steer",
+    } as SessionPrompt
+    await Promise.all([...admissions].map((callback) => callback(event)))
+  }
+  const session = new Proxy(native, {
+    get(target, key) {
+      if (key === "hook")
+        return (
+          target.hook?.bind(target) ??
+          ((_name: string, callback: (event: SessionPrompt) => Promise<void> | void) => {
+            admissions.add(callback)
+            return Promise.resolve({
+              dispose: () => {
+                admissions.delete(callback)
+                return Promise.resolve()
+              },
+            })
+          })
+        )
+      if (key === "prompt" && !target.hook)
+        return async (
+          input: Parameters<PluginContext["session"]["prompt"]>[0],
+          options?: { signal?: AbortSignal },
+        ) => {
+          await admit(input.sessionID, input.id ?? `msg_${crypto.randomUUID()}`)
+          return target.prompt(input, options)
+        }
+      const value: unknown = Reflect.get(target, key, target)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+  return { session, admit }
+}
+
 /** A native-shaped plugin host: environment changes must flow through public hooks and a real shell. */
 export function withPluginHooks(context: PluginContext) {
   const callbacks = new Set<ShellCallback>()
+  const { session, admit } = nativeAdmissions(context.session)
   const environments: ShellEnvironment[] = []
   const shellTool = nativeShell(callbacks, environments)
   const nativeContext = new Proxy(context, {
     get(target, key) {
+      if (key === "session") return session
       if (key === "shell")
         return {
           hook: (
@@ -90,6 +134,7 @@ export function withPluginHooks(context: PluginContext) {
   return {
     context: nativeContext,
     environments,
+    admit,
     shell: async (sessionId: string, command: string, workdir?: string) => {
       const result = await shellTool.execute({ command, workdir }, {
         sessionID: sessionId,

@@ -118,6 +118,9 @@ host permission enforcement:
 - Preserve native terminal provider diagnostics and prompt alignment; do not retry
   permanent request failures as missing assistant text, leak raw response bodies,
   resubmit admitted work or silently change role models/context limits.
+- Compaction recovery requires host-observed exclusive admission evidence and a
+  fresh completed compaction, never a summary's claims or merely the latest reply;
+  intervening admissions invalidate fallback and retries preserve their evidence.
 - Developer/reviewer factory roles request only configured lightweight task
   checks through `makina_verify`, not raw shell; host-authorized architects may
   diagnose with shell/full checks but cannot bypass Git, plan-record, read-only,

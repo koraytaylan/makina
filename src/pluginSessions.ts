@@ -12,13 +12,19 @@ interface RoleEnvironment {
 interface EnvironmentRegistry {
   sessions: Map<string, RoleEnvironment>
   execution: AsyncLocalStorage<Record<string, string> | undefined>
+  prompts: Map<string, { requestID?: string; observed: Set<string> }>
 }
 
 const REGISTRY_KEY = Symbol.for("opencode-makina.role-shell-environments")
 
 function environmentRegistry(): EnvironmentRegistry {
   const host = globalThis as typeof globalThis & Record<symbol, EnvironmentRegistry | undefined>
-  const registry = host[REGISTRY_KEY] ?? { sessions: new Map(), execution: new AsyncLocalStorage() }
+  const registry = host[REGISTRY_KEY] ?? {
+    sessions: new Map(),
+    execution: new AsyncLocalStorage(),
+    prompts: new Map(),
+  }
+  registry.prompts ??= new Map()
   host[REGISTRY_KEY] = registry
   return registry
 }
@@ -34,6 +40,7 @@ export async function pluginSessions(context: PluginContext): Promise<{
     const variables = registry.execution.getStore()
     if (variables) Object.assign(event.env, variables)
   })
+  const admissions = await registerAdmissions(context, registry, () => shell.dispose())
   try {
     const tools = await context.tool.transform((editor) => {
       editor.namespace({ name: "makina", description: "Makina plan factory tooling" })
@@ -76,25 +83,60 @@ export async function pluginSessions(context: PluginContext): Promise<{
       })
     })
     return {
-      api: sessionAdapter(context.session, registry, owner),
+      api: sessionAdapter(context, registry, owner),
       dispose: async () => {
         await tools.dispose()
+        await admissions.dispose()
         await shell.dispose()
       },
     }
   } catch (error) {
+    await admissions.dispose()
     await shell.dispose()
     throw error
   }
 }
 
+function registerAdmissions(
+  context: PluginContext,
+  registry: EnvironmentRegistry,
+  cleanup: () => Promise<void>,
+) {
+  return context.session
+    .hook("prompt", (event) => {
+      registry.prompts.get(event.sessionID)?.observed.add(event.messageID)
+    })
+    .catch(async (error: unknown) => {
+      await cleanup()
+      throw error
+    })
+}
+
 function sessionAdapter(
-  native: PluginContext["session"],
+  context: PluginContext,
   registry: EnvironmentRegistry,
   owner: symbol,
 ): SessionApi {
-  return new Proxy(native, {
+  return new Proxy(context.session, {
     get(target, key) {
+      if (key === "ownsCompactedTurn")
+        return (input: { sessionID: string; promptID: string }) => {
+          const admission = registry.prompts.get(input.sessionID)
+          return (
+            registry.sessions.has(input.sessionID) &&
+            admission?.observed.size === 1 &&
+            admission.observed.has(input.promptID)
+          )
+        }
+      if (key === "prompt")
+        return (input: Parameters<SessionApi["prompt"]>[0], options?: { signal?: AbortSignal }) => {
+          if (
+            registry.sessions.has(input.sessionID) &&
+            registry.prompts.get(input.sessionID)?.requestID !== input.id
+          )
+            registry.prompts.set(input.sessionID, { requestID: input.id, observed: new Set() })
+          return target.prompt(input, options)
+        }
       if (key === "environment")
         return (
           input: { sessionID: string; variables: Record<string, string> },
@@ -106,8 +148,10 @@ function sessionAdapter(
         }
       if (key === "clearEnvironment")
         return (input: { sessionID: string }) => {
-          if (registry.sessions.get(input.sessionID)?.owner === owner)
+          if (registry.sessions.get(input.sessionID)?.owner === owner) {
             registry.sessions.delete(input.sessionID)
+            registry.prompts.delete(input.sessionID)
+          }
           return Promise.resolve()
         }
       const value: unknown = Reflect.get(target, key, target)

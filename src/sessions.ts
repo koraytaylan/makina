@@ -52,6 +52,8 @@ export interface SessionApi {
     input: { sessionID: string },
     options?: { signal?: AbortSignal },
   ) => Promise<readonly unknown[]>
+  /** Adapter-owned admission evidence, not a model claim or native SessionDomain method. */
+  ownsCompactedTurn?: (input: { sessionID: string; promptID: string }) => boolean
   /** Record a visible milestone without waking the orchestrator's model loop. */
   synthetic?: (
     input: {
@@ -266,6 +268,7 @@ interface Message {
   error?: unknown
   text?: string
   outcome?: string
+  status?: string
 }
 
 function messageText(message: Message): string {
@@ -760,9 +763,38 @@ async function readTurnMessages(
     options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS,
     options.signal,
   )
-  return turnHostRequest(context, (requestSignal) =>
+  const messages = await turnHostRequest(context, (requestSignal) =>
     api.context({ sessionID: sessionId }, { signal: requestSignal }),
   )
+  const promptId = state.admitted?.id
+  if (!promptId || messages.some((raw) => (raw as Message).id === promptId)) return messages
+  return compactedTurnMessages(context, messages, promptId)
+}
+
+/** Restore only a host-proven boundary; never treat summary prose or a merely new reply as correlation. */
+function compactedTurnMessages(
+  context: TurnContext,
+  messages: readonly unknown[],
+  promptId: string,
+): readonly unknown[] {
+  const compacted = messages.findIndex((raw) => {
+    const message = raw as Message
+    return (
+      message.type === "compaction" &&
+      message.status === "completed" &&
+      Boolean(message.id) &&
+      !context.state.previousIds.has(message.id)
+    )
+  })
+  if (
+    compacted === -1 ||
+    messages.some((raw) => (raw as Message).type === "user") ||
+    !context.api.ownsCompactedTurn?.({ sessionID: context.sessionId, promptID: promptId })
+  )
+    return messages
+  // The native admission hook observed this exact prompt and no subsequent prompt;
+  // the fresh completed compaction therefore replaced its boundary, not another turn's.
+  return [{ type: "user", id: promptId, text: context.text }, ...messages.slice(compacted)]
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

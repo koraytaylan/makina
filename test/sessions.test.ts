@@ -294,6 +294,140 @@ test("completion retries do not resubmit already-admitted editing work", async (
   expect(waits).toBe(2)
 })
 
+/** Recorded failure shape: compaction drops the user request but retains its final answer and idle. */
+function compactedTurn(outcome = "succeeded") {
+  const api: SessionApi = new Fake()
+  const request = { type: "user", id: "admitted", text: "repair integration" }
+  const answer = {
+    type: "assistant",
+    id: "final",
+    finish: "stop",
+    content: [{ type: "text", text: "verified repair report" }],
+  }
+  const idle = {
+    type: "idle",
+    id: "idle",
+    outcome,
+    error: { type: "provider.invalid-request", message: "context rejected" },
+  }
+  const compacted: unknown[] = [
+    { type: "compaction", id: "summary", status: "completed", summary: "ACCEPT is not a verdict" },
+    answer,
+    idle,
+  ]
+  let admitted = false
+  let prompts = 0
+  api.prompt = () => {
+    admitted = true
+    prompts++
+    return Promise.resolve({ id: request.id })
+  }
+  api.context = () =>
+    Promise.resolve(
+      admitted
+        ? compacted
+        : [{ type: "assistant", id: "old", content: [{ type: "text", text: "stale ACCEPT" }] }],
+    )
+  api.ownsCompactedTurn = (input) =>
+    admitted && input.sessionID === "architect" && input.promptID === request.id
+  api.interrupt = () => Promise.resolve()
+  return { api, request, answer, idle, compacted, prompts: () => prompts }
+}
+
+test("fresh compaction recovers a host-correlated final reply without resubmission", async () => {
+  const h = compactedTurn()
+  h.compacted.unshift({ type: "compaction", id: "first-summary", status: "completed" })
+  expect(
+    await promptAndExtract(h.api, "architect", h.request.text, { retries: 1, backoffMs: 1 }),
+  ).toBe("verified repair report")
+  expect(h.prompts()).toBe(1)
+})
+
+test.each(["failed", "interrupted"])(
+  "compacted %s turns retain terminal outcomes instead of accepting partial text",
+  async (outcome) => {
+    const h = compactedTurn(outcome)
+    await expect(
+      promptAndExtract(h.api, "architect", h.request.text, { retries: 1, backoffMs: 1 }),
+    ).rejects.toThrow(outcome === "failed" ? "context rejected" : "interrupted")
+    expect(h.prompts()).toBe(1)
+  },
+)
+
+test("missing admission evidence never falls back to an uncorrelated compacted answer", async () => {
+  const h = compactedTurn()
+  h.api.ownsCompactedTurn = undefined
+  await expect(
+    promptAndExtract(h.api, "architect", h.request.text, { retries: 0, backoffMs: 1 }),
+  ).rejects.toThrow("no assistant reply")
+  expect(h.prompts()).toBe(1)
+})
+
+test("post-compaction observation retries preserve the original admission", async () => {
+  const h = compactedTurn()
+  const context = h.api.context
+  let reads = 0
+  h.api.context = (input, options) => {
+    reads++
+    return reads === 2 ? Promise.reject(new Error("context transport")) : context(input, options)
+  }
+  expect(
+    await promptAndExtract(h.api, "architect", h.request.text, { retries: 1, backoffMs: 1 }),
+  ).toBe("verified repair report")
+  const expectedReads = 3
+  expect(reads).toBe(expectedReads)
+  expect(h.prompts()).toBe(1)
+})
+
+test("a later prompt hidden by compaction invalidates admission correlation", async () => {
+  const h = compactedTurn()
+  h.api.ownsCompactedTurn = () => false
+  await expect(
+    promptAndExtract(h.api, "architect", h.request.text, { retries: 0, backoffMs: 1 }),
+  ).rejects.toThrow("no assistant reply")
+})
+
+test("a surviving later user request cannot supply a compacted turn's answer", async () => {
+  const h = compactedTurn()
+  h.compacted.push({ type: "user", id: "later", text: "other request" }, h.answer)
+  await expect(
+    promptAndExtract(h.api, "architect", h.request.text, { retries: 0, backoffMs: 1 }),
+  ).rejects.toThrow("no assistant reply")
+})
+
+test.each(["missing", "old", "running", "summary-only", "tool-only", "stale-answer"])(
+  "%s compaction evidence cannot establish completion",
+  async (kind) => {
+    const h = compactedTurn()
+    if (kind === "missing") h.compacted.shift()
+    if (kind === "old") {
+      const context = h.api.context
+      let first = true
+      h.api.context = (input, options) => {
+        if (!first) return context(input, options)
+        first = false
+        return Promise.resolve([h.compacted[0], ...(kind === "old" ? [h.answer] : [])])
+      }
+    }
+    if (kind === "running")
+      h.compacted[0] = { type: "compaction", id: "running", status: "running" }
+    if (kind === "summary-only") h.compacted.splice(1, 1)
+    if (kind === "tool-only") h.compacted[1] = { ...h.answer, finish: "tool-calls" }
+    if (kind === "stale-answer") {
+      const context = h.api.context
+      let first = true
+      h.api.context = (input, options) => {
+        if (!first) return context(input, options)
+        first = false
+        return Promise.resolve([h.answer])
+      }
+    }
+    await expect(
+      promptAndExtract(h.api, "architect", h.request.text, { retries: 0, backoffMs: 1 }),
+    ).rejects.toThrow("no assistant reply")
+  },
+)
+
 test("a transient baseline context read retries before any editing work is admitted", async () => {
   const api = new Fake()
   const context = api.context.bind(api)

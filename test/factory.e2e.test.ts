@@ -2062,6 +2062,61 @@ test(
 )
 
 test(
+  "compacted integration fixes are host-committed and independently reviewed before landing",
+  async () => {
+    const h = await harness("compacted-integration", "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ({ ordinal }) =>
+        ordinal === 1
+          ? verdictReply("REJECT", [
+              { title: "missing integration note", severity: "major", file: "README.md" },
+            ])
+          : verdictReply("ACCEPT"),
+      integrationFix: async ({ prompt }) => {
+        await writeFile(
+          join(checkoutOf(prompt), "docs", "compacted-note.md"),
+          "Host must verify and review this repair.\n",
+        )
+        return "Fixed; host commits and verifies."
+      },
+    })
+    const originalPrompt = h.api.prompt.bind(h.api)
+    const originalContext = h.api.context.bind(h.api)
+    const repairSessions = new Set<string>()
+    const promptStub = spyOn(h.api, "prompt").mockImplementation(async (input) => {
+      const result = await originalPrompt(input)
+      if (!String(input.text).startsWith("Integration review round")) return result
+      repairSessions.add(String(input.sessionID))
+      return { id: "msg-0" }
+    })
+    const context = spyOn(h.api, "context").mockImplementation(async (input) => {
+      const messages = await originalContext(input)
+      return repairSessions.has(input.sessionID)
+        ? [{ type: "compaction", id: "compacted", status: "completed" }, ...messages.slice(1)]
+        : messages
+    })
+    const api: SessionApi = h.api
+    api.ownsCompactedTurn = (input) =>
+      repairSessions.has(input.sessionID) && input.promptID === "msg-0"
+    try {
+      expect(await h.run()).toStartWith("completed:")
+      expect(repairSessions.size).toBe(1)
+      expect(await Bun.file(join(h.root, "docs", "compacted-note.md")).text()).toContain(
+        "verify and review",
+      )
+      expect(
+        h.api.prompts.filter((text) => text.startsWith("Integration review round")),
+      ).toHaveLength(1)
+    } finally {
+      promptStub.mockRestore()
+      context.mockRestore()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "integration review: contradictory ACCEPT routes every finding to fixes before clean acceptance",
   async () => {
     let fixed = false

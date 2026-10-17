@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, spyOn, test } from "bun:test"
 import { access, mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -7,7 +7,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { buildDirectory } from "../src/execution.ts"
 import { pluginSessions } from "../src/pluginSessions.ts"
-import { finishRoleSession, spawnSession } from "../src/sessions.ts"
+import { finishRoleSession, promptAndExtract, spawnSession } from "../src/sessions.ts"
 import type { Gate } from "../src/types.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
@@ -77,6 +77,74 @@ test("a native plugin without session.environment starts roles and isolates real
   await expect(access(scratch)).rejects.toThrow()
   const after = await h.hooks.shell(id, ENV_PROBE)
   expect(after.content).toBe(`${process.env.TMPDIR ?? ""}|${process.env.CARGO_TARGET_DIR ?? ""}`)
+})
+
+test("compaction correlation requires the exact latest native admission in a bound role", async () => {
+  const h = await fixture()
+  const id = await h.spawn()
+  const owns = h.isolated.api.ownsCompactedTurn!
+  const prompt = spyOn(h.native.api, "prompt").mockImplementation((input) =>
+    Promise.resolve({ id: input.id }),
+  )
+  cleanups.push(() => {
+    prompt.mockRestore()
+    return Promise.resolve()
+  })
+  expect(owns({ sessionID: id, promptID: "request" })).toBe(false)
+  await h.isolated.api.prompt({ sessionID: id, id: "request", text: "repair" })
+  await h.hooks.admit(id, "request")
+  expect(owns({ sessionID: id, promptID: "request" })).toBe(true)
+  expect(owns({ sessionID: "unbound", promptID: "request" })).toBe(false)
+  await h.hooks.admit(id, "interjection")
+  expect(owns({ sessionID: id, promptID: "request" })).toBe(false)
+  expect(owns({ sessionID: id, promptID: "interjection" })).toBe(false)
+  await h.isolated.api.prompt({ sessionID: id, id: "request", text: "repair" })
+  expect(owns({ sessionID: id, promptID: "request" })).toBe(false)
+  await h.isolated.api.prompt({ sessionID: id, id: "next-request", text: "repair again" })
+  await h.hooks.admit(id, "next-request")
+  expect(owns({ sessionID: id, promptID: "next-request" })).toBe(true)
+  await finishRoleSession(h.isolated.api, "parent", id)
+  expect(owns({ sessionID: id, promptID: "next-request" })).toBe(false)
+})
+
+test("native admission hooks recover a compacted final report through the real session adapter", async () => {
+  const h = await fixture()
+  const id = await h.spawn()
+  let admitted = false
+  const prompt = spyOn(h.native.api, "prompt").mockImplementation((input) => {
+    admitted = true
+    return Promise.resolve({ id: input.id })
+  })
+  const context = spyOn(h.native.api, "context").mockImplementation(() =>
+    Promise.resolve(
+      admitted
+        ? [
+            {
+              type: "compaction",
+              id: "summary",
+              status: "completed",
+              summary: "old request omitted",
+            },
+            {
+              type: "assistant",
+              id: "report",
+              finish: "stop",
+              content: [{ type: "text", text: "repair completed; host must verify" }],
+            },
+            { type: "idle", id: "done", outcome: "succeeded" },
+          ]
+        : [],
+    ),
+  )
+  try {
+    expect(await promptAndExtract(h.isolated.api, id, "repair", { retries: 0, backoffMs: 1 })).toBe(
+      "repair completed; host must verify",
+    )
+    expect(prompt).toHaveBeenCalledTimes(1)
+  } finally {
+    prompt.mockRestore()
+    context.mockRestore()
+  }
 })
 
 test("bound factory roles cannot launch shells or request heavyweight or injected commands", async () => {
@@ -172,7 +240,17 @@ test("an unconfirmed worker interruption retains its environment until the role 
 
 test("failed tool-hook registration removes the shell hook instead of leaving a partial adapter", async () => {
   let disposed = 0
+  let admissionDisposed = false
   const context = {
+    session: {
+      hook: () =>
+        Promise.resolve({
+          dispose: () => {
+            admissionDisposed = true
+            return Promise.resolve()
+          },
+        }),
+    },
     shell: {
       hook: () =>
         Promise.resolve({
@@ -186,4 +264,23 @@ test("failed tool-hook registration removes the shell hook instead of leaving a 
   } as unknown as PluginContext
   await expect(pluginSessions(context)).rejects.toThrow("tool registration failed")
   expect(disposed).toBe(1)
+  expect(admissionDisposed).toBe(true)
+})
+
+test("failed admission-hook registration disposes the existing shell hook", async () => {
+  let disposed = false
+  const context = {
+    shell: {
+      hook: () =>
+        Promise.resolve({
+          dispose: () => {
+            disposed = true
+            return Promise.resolve()
+          },
+        }),
+    },
+    session: { hook: () => Promise.reject(new Error("admission hook unavailable")) },
+  } as unknown as PluginContext
+  await expect(pluginSessions(context)).rejects.toThrow("admission hook unavailable")
+  expect(disposed).toBe(true)
 })

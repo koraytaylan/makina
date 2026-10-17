@@ -207,6 +207,12 @@ permanent admission rejections are surfaced immediately, without observation
 retry churn or automatic model/context-limit changes. Uncertain transport errors
 still use bounded idempotent admission/observation retries, and failures still
 require bounded architect resolution plus independent acceptance.
+Auto-compaction may remove the admitted request from effective context: the native
+prompt hook tracks the exact request and any intervening admissions for each bound
+role, preserving that evidence across observation/admission retries and clearing it
+at role cleanup. Reply recovery requires a fresh completed compaction and exclusive
+admission evidence; old replies, summary prose, tool-only continuations and another
+user's turn cannot substitute for completion, and terminal failures still propagate.
 Reported plan/authority blockers, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the
