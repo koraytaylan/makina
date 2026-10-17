@@ -1,5 +1,6 @@
 import { readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import {
   acquireLock,
   clearStopRequest,
@@ -26,6 +27,14 @@ import {
   statusClean,
   unresolvedPaths,
 } from "./git.ts"
+import {
+  assertIntegrationPacket,
+  boundedIntegrationReview,
+  type IntegrationDecision,
+  type IntegrationReviewRequest,
+  integrationReceiptInstructions,
+  parseIntegrationDecision,
+} from "./integrationReview.ts"
 import { noop } from "./noop.ts"
 import { loadPlan, withFrontmatter } from "./plan.ts"
 import { architectTaskChecks, integrationChecks, taskChecks } from "./planChecks.ts"
@@ -1991,19 +2000,38 @@ async function checkedIntegrationVerdict(
   gatesOutput: string,
 ): Promise<{ changed: boolean; verdict?: Verdict | null }> {
   const { deps, checkpoint, integrationWorktree, round } = options
-  const packet = await integrationReviewPacket({
-    deps,
-    checkpoint,
-    worktree: integrationWorktree,
-    round,
-    gatesOutput,
-  })
   const reviewedHead = await revParse(integrationWorktree, "HEAD")
-  const verdict = await integrationVerdict({ deps, worktree: integrationWorktree, round, packet })
+  const snapshot = await checkoutSnapshot(integrationWorktree)
+  const packet = await integrationReviewPacket({
+    ...options,
+    worktree: integrationWorktree,
+    gatesOutput,
+    head: reviewedHead,
+  })
+  let verdict: Verdict | null
+  try {
+    verdict = await boundedIntegrationReview(
+      {
+        packet,
+        base: checkpoint.base,
+        head: reviewedHead,
+        worktree: integrationWorktree,
+        evidenceRoot: join(slugDir(deps.root, deps.plan.slug), "reviews"),
+        signal: deps.signal,
+        log: deps.log,
+      },
+      (request) => judgeIntegrationScope(options, reviewedHead, snapshot, request),
+    )
+  } catch (error) {
+    if (await runStopRequested(deps)) return { changed: true }
+    if (!(error instanceof IntegrationReviewChangedError)) throw error
+    verdict = null
+  }
   if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) return { changed: true }
   if (
     (await revParse(integrationWorktree, "HEAD")) !== reviewedHead ||
-    !(await statusClean(integrationWorktree))
+    !(await statusClean(integrationWorktree)) ||
+    (await checkoutSnapshot(integrationWorktree)) !== snapshot
   ) {
     await integrationFix(deps, {
       integrationWorktree,
@@ -2021,20 +2049,62 @@ async function checkedIntegrationVerdict(
   return { changed: false, verdict }
 }
 
+class IntegrationReviewChangedError extends Error {}
+class IntegrationReviewStoppedError extends Error {}
+
+async function judgeIntegrationScope(
+  options: Parameters<typeof integrationReviewRound>[0],
+  head: string,
+  snapshot: string,
+  request: IntegrationReviewRequest,
+): Promise<IntegrationDecision | null> {
+  const { deps, integrationWorktree, round } = options
+  if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
+  await assertIntegrationSnapshot(integrationWorktree, head, snapshot)
+  deps.log(
+    `Integration review round ${round}${request.label ? `: ${request.label}` : ""}; ${Buffer.byteLength(request.packet)} UTF-8 packet bytes`,
+  )
+  let decision: IntegrationDecision | null
+  try {
+    decision = await integrationVerdict({ deps, worktree: integrationWorktree, round, ...request })
+  } finally {
+    await assertIntegrationSnapshot(integrationWorktree, head, snapshot)
+  }
+  if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
+  return decision
+}
+
+async function assertIntegrationSnapshot(
+  worktree: string,
+  head: string,
+  snapshot: string,
+): Promise<void> {
+  if (
+    (await revParse(worktree, "HEAD")) !== head ||
+    !(await statusClean(worktree)) ||
+    (await checkoutSnapshot(worktree)) !== snapshot
+  )
+    throw new IntegrationReviewChangedError("Integration reviewer changed the pinned checkout")
+}
+
 async function integrationReviewPacket(options: {
   deps: FactoryDeps
   checkpoint: Checkpoint
   worktree: string
   round: number
   gatesOutput: string
+  head: string
 }): Promise<string> {
   const { deps, checkpoint, worktree, round, gatesOutput } = options
   const { plan, config, log } = deps
-  const head = await revParse(worktree, "HEAD")
-  const instructions = await collectInstructionFiles(
-    worktree,
-    plan.tasks.flatMap((task) => task.touches),
-  )
+  const { head } = options
+  const changedPaths = (await gitOk(worktree, ["diff", "--name-only", "-z", checkpoint.base, head]))
+    .split("\0")
+    .filter(Boolean)
+  const instructions = await collectInstructionFiles(worktree, [
+    ...plan.tasks.flatMap((task) => task.touches),
+    ...changedPaths,
+  ])
   const model = config.models.architect
   log(
     `Factory ${plan.slug}: integration review round ${round} — a fresh read-only subagent${model ? ` on ${model}` : ""} judges ${checkpoint.base.slice(0, 10)}..${head.slice(0, 10)}`,
@@ -2058,13 +2128,16 @@ async function integrationVerdict(options: {
   worktree: string
   round: number
   packet: string
-}): Promise<Verdict | null> {
+  label?: string
+  id?: string
+}): Promise<IntegrationDecision | null> {
   const { deps, worktree, round, packet } = options
   const { api, config, invokingSessionID } = deps
   const model = config.models.architect ?? ""
+  assertIntegrationPacket(packet)
   const sessionId = await spawnSession(api, {
     parentID: invokingSessionID,
-    title: `Architect: integration review — round ${round}`,
+    title: `Architect: integration review — round ${round}${options.label ? ` — ${options.label}` : ""}`,
     directory: worktree,
     agent: "build",
     permissions: architectVerificationRules(),
@@ -2076,22 +2149,29 @@ async function integrationVerdict(options: {
     const first = await promptAndExtract(api, sessionId, packet, {
       retries: config.agentRetries,
       backoffMs: config.agentRetryBackoffMs,
+      signal: deps.signal,
     })
-    const firstVerdict = parseVerdict(first)
+    const firstVerdict = parseIntegrationDecision(first, options.id)
     if (firstVerdict !== null) {
       await roleMilestone(
         api,
         invokingSessionID,
-        `Integration round ${round}: ${firstVerdict.verdict} (${firstVerdict.findings.length} findings).`,
+        `Integration round ${round}${options.label ? ` — ${options.label}` : ""}: ${firstVerdict.verdict} (${firstVerdict.findings.length} findings).`,
         { childSessionID: sessionId, role: "architect", verdict: firstVerdict.verdict },
       )
       return firstVerdict
     }
-    const retry = await promptAndExtract(api, sessionId, verdictRetryPacket(), {
-      retries: config.agentRetries,
-      backoffMs: config.agentRetryBackoffMs,
-    }).catch(() => "")
-    return parseVerdict(retry)
+    const retry = await promptAndExtract(
+      api,
+      sessionId,
+      `${verdictRetryPacket()}${options.id ? `\n${integrationReceiptInstructions(options.id)}` : ""}`,
+      {
+        retries: config.agentRetries,
+        backoffMs: config.agentRetryBackoffMs,
+        signal: deps.signal,
+      },
+    )
+    return parseIntegrationDecision(retry, options.id)
   } finally {
     await finishRoleSession(api, invokingSessionID, sessionId)
   }

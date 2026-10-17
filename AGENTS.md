@@ -34,6 +34,7 @@ OpenCode server itself; there is no separate build script.
 | Native session adapter, role lifecycle, model selection and delivery | `src/pluginSessions.ts`, `src/sessions.ts` |
 | Role packets and instruction discovery | `src/prompts.ts` |
 | Worker reports and independent review verdicts | `src/developerReport.ts`, `src/verdict.ts` |
+| Bounded integration review, complete packet coverage and synthesis | `src/integrationReview.ts`, `src/factory.ts` |
 | Gate execution, role authority and proof caching | `src/gates.ts`, `src/verification.ts`, `src/runShell.ts`, `src/execution.ts` |
 | Git operations, review diff provenance, locks, checkpoints and cooperative stop | `src/git.ts`, `src/reviewDiff.ts`, `src/checkpoint.ts` |
 | Approved plan integrity and completion roll-up | `src/planRecord.ts`, `src/status.ts` |
@@ -112,6 +113,11 @@ host permission enforcement:
   progress without touching implementation files or other plans.
 - Reviews are fresh, independent, and read-only; acceptance requires a valid
   verdict with zero findings and actual host evidence, not a worker's `COMPLETE`.
+- Large integration reviews must partition the complete pinned packet losslessly,
+  require exact scope receipts from every fresh batch, and close a fresh bounded
+  cross-cutting review; hash-check evidence and checkout state between sessions,
+  never truncate logs/diffs, omit collateral edits, reuse partial acceptance or
+  treat batch acceptance as whole-plan acceptance; synthesis must also be bounded.
 - Review diffs must combine all best common ancestors after recovery, never pick
   the smallest diff or hide collateral edits by filtering to touches; protected
   plan records are checked separately, and conflicting inherited source fails closed.

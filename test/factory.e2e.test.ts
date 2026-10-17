@@ -18,6 +18,7 @@ import { acquireLock, loadCheckpoint, requestStop, saveCheckpoint } from "../src
 import { parseFactoryConfig } from "../src/config.ts"
 import { type FactoryDeps, runFactory } from "../src/factory.ts"
 import { gitOk, revParse } from "../src/git.ts"
+import { MAX_INTEGRATION_PACKET_BYTES } from "../src/integrationReview.ts"
 import { noop } from "../src/noop.ts"
 import { loadPlan, withFrontmatter } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
@@ -43,6 +44,8 @@ const REPEATED_GATE_ATTEMPTS_WITH_ARCHITECT = 3
 const LONG_FAILURE_DETAILS = 4500
 const HOURS_LONG_PROOF_MS = 28_800_000
 const WHITESPACE_CHECK = { name: "whitespace", command: "git diff --check", scope: "task" as const }
+const INTEGRATION_SCOPE_ID = /Scope: ([a-f0-9]{64});/u
+const BOUNDED_REVIEW_PREFIX = "You are the integration reviewer for a host-partitioned"
 
 let roots: string[] = []
 
@@ -2057,6 +2060,186 @@ test(
     const log = await sh(h.root, "git log --format='%s' --diff-filter=A -- docs/inv1-note.md")
     expect(log.output).toContain("chore: land plan 0001-add-math-module")
     expect(h.api.promptsOf("fake-parent")).toEqual([])
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+async function largeIntegrationHarness(name: string, integration: ScriptHandler) {
+  const h = await harness(name, "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration,
+    integrationFix: async ({ prompt }) => {
+      await writeFile(
+        join(checkoutOf(prompt), "docs", "large-collateral.md"),
+        "Cross-cutting collateral changes must remain reviewed.\n" +
+          "X".repeat(MAX_INTEGRATION_PACKET_BYTES * 2),
+      )
+      return "Integration fix written; host must independently verify and review."
+    },
+  })
+  h.config.integrationReviewIterations = 2
+  h.config.models.architect = "test/architect#max"
+  return h
+}
+
+function boundedReceipt(prompt: string) {
+  return JSON.stringify({
+    verdict: "ACCEPT",
+    findings: [],
+    review_id: INTEGRATION_SCOPE_ID.exec(prompt)?.[1],
+    summary:
+      "Reviewed concrete math module and collateral changes against INV-1/INV-2, caller boundaries and host gate evidence.",
+  })
+}
+
+function scopedIntegrationActivity(activity: Record<string, unknown>[]) {
+  return {
+    batch: activity.some(
+      (entry) => String(entry.text).includes("batch 1/") && String(entry.text).includes("ACCEPT"),
+    ),
+    final: activity.some((entry) =>
+      String(entry.text).includes("final cross-cutting review: ACCEPT"),
+    ),
+  }
+}
+
+test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
+  "bounded integration review enforces full coverage, isolation and independent final acceptance: %s",
+  async (mode) => {
+    const scopes: string[] = []
+    let finalReviews = 0
+    const h = await largeIntegrationHarness(`bounded-review-${mode}`, async ({ prompt }) => {
+      if (
+        !(
+          prompt.startsWith(BOUNDED_REVIEW_PREFIX) ||
+          prompt.startsWith("Your reply was not a valid verdict")
+        )
+      )
+        return verdictReply("REJECT", [
+          { title: "missing integration collateral", severity: "major" },
+        ])
+      expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(MAX_INTEGRATION_PACKET_BYTES)
+      if (prompt.includes("; final cross-cutting review;")) {
+        finalReviews++
+        if (mode === "final-reject")
+          return verdictReply("REJECT", [
+            { title: "joint invariant violates a cross-batch consumer", severity: "major" },
+          ])
+      }
+      scopes.push(INTEGRATION_SCOPE_ID.exec(prompt)?.[1] ?? "format-retry")
+      if (mode === "mutate")
+        await writeFile(
+          join(checkoutOf(prompt), "src", "collateral-mutation.ts"),
+          "unexpected review edit\n",
+        )
+      return mode === "invalid-scope" ? verdictReply("ACCEPT") : boundedReceipt(prompt)
+    })
+    const result = await h.run()
+    expect(result).toStartWith(mode === "accept" ? "completed:" : "failed: integration review")
+    if (mode === "accept") {
+      expect(scopes.length).toBeGreaterThan(2)
+      expect(new Set(scopes).size).toBe(scopes.length)
+      expect(finalReviews).toBe(1)
+      expect(scopedIntegrationActivity(h.api.activity)).toEqual({ batch: true, final: true })
+      for (const entry of h.api.created.filter((created) =>
+        String(created.title).startsWith("Architect: integration review"),
+      ))
+        expect(entry.model).toEqual({ providerID: "test", id: "architect", variant: "max" })
+      expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
+    } else {
+      expect(await revParse(h.root, "HEAD")).toBe(
+        (await loadCheckpoint(h.root, "0001-add-math-module"))!.base,
+      )
+      expect(await Bun.file(join(h.root, "docs", "large-collateral.md")).exists()).toBe(false)
+      h.api.created.forEach((entry, index) => {
+        if (String(entry.title).includes(" — batch "))
+          expect(h.api.interrupted).toContain(`child-${index + 1}`)
+      })
+      expect(finalReviews).toBe(mode === "final-reject" ? 1 : 0)
+    }
+    expect(h.logs.some((line) => line.startsWith("Integration review evidence:"))).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "cooperative stop ends integration review at a batch boundary and resume reviews every scope afresh",
+  async () => {
+    let stopped = false
+    let finals = 0
+    const scopes: string[] = []
+    const h = await largeIntegrationHarness("bounded-stop", async ({ prompt }) => {
+      if (!prompt.startsWith(BOUNDED_REVIEW_PREFIX))
+        return verdictReply("REJECT", [{ title: "missing collateral", severity: "major" }])
+      scopes.push(INTEGRATION_SCOPE_ID.exec(prompt)![1]!)
+      if (prompt.includes("; final cross-cutting review;")) finals++
+      if (!stopped) {
+        stopped = true
+        await requestStop(h.root, "0001-add-math-module")
+      }
+      return boundedReceipt(prompt)
+    })
+    expect(await h.run()).toStartWith("stopped safely")
+    expect(scopes).toHaveLength(1)
+    expect(finals).toBe(0)
+    const first = scopes[0]
+    expect(await h.run()).toStartWith("completed:")
+    expect(scopes.length).toBeGreaterThan(2)
+    expect(scopes[1]).not.toBe(first)
+    expect(finals).toBe(1)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "permanent batch delivery failure retains its diagnostic, closes the role and never retries or lands partial coverage",
+  async () => {
+    const h = await largeIntegrationHarness("bounded-provider-failure", ({ prompt }) =>
+      prompt.startsWith(BOUNDED_REVIEW_PREFIX)
+        ? boundedReceipt(prompt)
+        : verdictReply("REJECT", [{ title: "missing integration collateral", severity: "major" }]),
+    )
+    const context = h.api.context.bind(h.api)
+    const stub = spyOn(h.api, "context").mockImplementation(async (input) => {
+      const messages = await context(input)
+      return h.api
+        .promptsOf(input.sessionID)
+        .some((prompt) => prompt.startsWith(BOUNDED_REVIEW_PREFIX))
+        ? [
+            ...messages,
+            {
+              type: "idle",
+              id: "permanent-batch-failure",
+              outcome: "failed",
+              error: {
+                type: "provider.invalid-request",
+                status: 413,
+                message: "explicit provider rejection",
+              },
+            },
+          ]
+        : messages
+    })
+    try {
+      await expect(h.run()).rejects.toThrow("provider.invalid-request (HTTP 413)")
+      expect(
+        h.api.prompts.filter((prompt) => prompt.startsWith(BOUNDED_REVIEW_PREFIX)),
+      ).toHaveLength(1)
+      expect(
+        h.api.created.some((entry) => String(entry.title).includes("final cross-cutting")),
+      ).toBe(false)
+      h.api.created.forEach((entry, index) => {
+        if (String(entry.title).includes(" — batch "))
+          expect(h.api.interrupted).toContain(`child-${index + 1}`)
+      })
+      expect(await revParse(h.root, "HEAD")).toBe(
+        (await loadCheckpoint(h.root, "0001-add-math-module"))!.base,
+      )
+      expect(await Bun.file(join(h.root, "docs", "large-collateral.md")).exists()).toBe(false)
+    } finally {
+      stub.mockRestore()
+    }
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

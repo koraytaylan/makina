@@ -226,6 +226,23 @@ history for their prerequisites, while the `$integration` feasibility witness us
 the pinned published approval baseline, where its baseline-only assumptions were
 approved. Final integration gates and independent acceptance still run against the
 saved implementation, never the approval baseline or a prototype witness.
+Integration review packets have a 256 KiB UTF-8 **packet-byte** envelope (not a
+token/context-limit override). Small reviews retain one fresh session; larger
+ones preserve the entire original packet—diff, instructions, every task's
+acceptance criteria and all supplied gate evidence—in private `.makina/factory/<slug>/reviews/`
+artifacts, then deliver exact ordered chunks of at most 192 KiB to fresh pinned
+architect reviewers, sequentially within the configured worker cap. Nothing is
+truncated or filtered to `touches`; long lines, Unicode and binary patches remain
+lossless, including paths outside task ownership hints.
+Every batch must explicitly accept its snapshot-bound scope with zero findings
+and a bounded cross-file summary; the host verifies gap-free coverage and hashes
+the original packet, manifest, chunks and receipts before/after each session.
+Fresh synthesis sessions reduce summaries hierarchically when necessary, followed
+by a fresh cross-cutting review of the complete coverage tree and actual source;
+batch acceptances alone cannot land a plan. Source/Git or evidence mutation,
+missing/stale scope receipts, invalid verdicts, cancellation, provider rejection
+or any finding fails closed; fixes require fresh gates and a new review tree,
+and interrupted partial coverage is never reused as acceptance on resume.
 Reported plan/authority blockers, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the
