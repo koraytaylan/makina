@@ -138,6 +138,14 @@ export class SessionTurnError extends TransientError {}
  */
 export class SessionLostError extends TransientError {}
 
+/**
+ * A bound session stayed alive but never delivered a terminal assistant reply
+ * after the configured observation retries. The conversation may still be
+ * mid-tool-call, so the owning stage retries in a fresh session instead of
+ * failing the whole run.
+ */
+export class SessionNoReplyError extends TransientError {}
+
 class SessionInterruptedError extends TransientError {}
 
 /** Host diagnostic shapes that mean the session itself is gone, never a generic 404. */
@@ -723,7 +731,7 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
     assertTurnSucceeded(context, messages)
     const reply = extractReplyAfter(messages, text, state.admitted?.id)
     if (!reply || state.previousIds.has(reply.id) || reply.text.trim() === "") {
-      throw new TransientError("session produced no assistant reply")
+      throw new SessionNoReplyError("session produced no assistant reply")
     }
     return reply.text
   } catch (error) {
@@ -735,6 +743,7 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       throw error
     }
     if (attempt < options.retries) return promptAttempt(context, attempt + 1)
+    if (error instanceof SessionNoReplyError) throw error
     throw new TransientError(
       `session failed after ${options.retries} transient retries: ${String(error)}`,
       { cause: error },

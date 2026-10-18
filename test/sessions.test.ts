@@ -13,6 +13,7 @@ import {
   roleMilestone,
   type SessionApi,
   SessionLostError,
+  SessionNoReplyError,
   SessionTurnError,
   selectedSessionModel,
   spawnSession,
@@ -292,9 +293,12 @@ test("a session that produced no new answer cannot reuse an earlier acceptance",
   const api = new Fake()
   api.turns = [["assistant", '{"verdict":"ACCEPT","findings":[]}']]
   api.prompt = () => Promise.resolve({})
-  await expect(
-    promptAndExtract(api, "s1", "new packet", { retries: 1, backoffMs: 1 }),
-  ).rejects.toThrow("no assistant reply")
+  const failure = await promptAndExtract(api, "s1", "new packet", {
+    retries: 1,
+    backoffMs: 1,
+  }).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(SessionNoReplyError)
+  expect(String(failure)).toContain("no assistant reply")
 })
 
 test("completion retries do not resubmit already-admitted editing work", async () => {
