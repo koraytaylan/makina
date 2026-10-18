@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { requestStop, runLockIsLive } from "./checkpoint.ts"
+import { loadCheckpoint, requestStop, runLockIsLive } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
@@ -38,15 +38,17 @@ export function registerStopCommand(context: TuiContext): void {
 }
 
 async function runStop(context: TuiContext): Promise<void> {
-  const sessions = context.data.session
-    .list()
-    .filter((session) => context.data.session.status(session.id) === "running")
   const root = await stopRoot(context)
   const plans = root ? await liveFactorySlugs(root) : []
+  const relevant = await relevantSessionIDs(context, root, plans)
+  const sessions = context.data.session
+    .list()
+    .filter((session) => relevant.has(session.id))
+    .filter((session) => context.data.session.status(session.id) === "running")
   if (sessions.length === 0 && plans.length === 0) {
     ignoreRejection(
       context.ui.toast.show({
-        message: "Nothing running; no sessions or Makina runs were stopped",
+        message: "Nothing relevant is running; no sessions or Makina runs were stopped",
         variant: "info",
       }),
     )
@@ -85,6 +87,32 @@ async function runStop(context: TuiContext): Promise<void> {
   )
 }
 
+/** Current session family plus the families that own this repository's live Makina runs. */
+async function relevantSessionIDs(
+  context: TuiContext,
+  root: string | undefined,
+  plans: readonly string[],
+): Promise<Set<string>> {
+  const ids = new Set<string>()
+  const addFamily = (sessionID: string | undefined): void => {
+    if (!sessionID) return
+    try {
+      for (const id of context.data.session.family(sessionID)) ids.add(id)
+    } catch {
+      ids.add(sessionID)
+    }
+  }
+  const route = context.ui.router.current()
+  addFamily(route.type === "session" ? route.sessionID : undefined)
+  const checkpoints = await Promise.all(
+    plans.map((slug) =>
+      root ? loadCheckpoint(root, slug).catch(() => undefined) : Promise.resolve(undefined),
+    ),
+  )
+  for (const checkpoint of checkpoints) addFamily(checkpoint?.invokingSessionID)
+  return ids
+}
+
 function stopMessage(
   sessions: readonly { id: string; title?: string }[],
   plans: readonly string[],
@@ -96,7 +124,7 @@ function stopMessage(
   })
   const remaining = sessions.length - listed.length
   const lines = [
-    `These ${sessions.length} running session(s) will be stopped immediately:`,
+    `These ${sessions.length} relevant running session(s) will be stopped immediately:`,
     ...listed,
     ...(remaining > 0 ? [`- and ${remaining} more`] : []),
     ...(plans.length > 0

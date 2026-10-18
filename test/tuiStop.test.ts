@@ -28,6 +28,8 @@ async function fixture(options: {
   sessions: Session[]
   confirm?: boolean
   git?: boolean
+  currentSessionID?: string
+  families?: Record<string, string[]>
 }): Promise<{
   root: string
   commands: Map<string, KeymapCommand>
@@ -55,6 +57,7 @@ async function fixture(options: {
           })),
         status: (sessionId: string) =>
           options.sessions.find((session) => session.id === sessionId)?.status ?? "idle",
+        family: (sessionId: string) => options.families?.[sessionId] ?? [sessionId],
       },
     },
     client: {
@@ -82,6 +85,12 @@ async function fixture(options: {
           completion.resolve(input)
           return Promise.resolve({})
         },
+      },
+      router: {
+        current: () =>
+          options.currentSessionID
+            ? { type: "session", sessionID: options.currentSessionID }
+            : { type: "home" },
       },
     },
   } as unknown as TuiContext
@@ -112,15 +121,17 @@ test("the kill switch lists running sessions and interrupts them immediately aft
   const h = await fixture({
     sessions: [
       { id: "ses-a", title: "Factory run", status: "running" },
-      { id: "ses-b", title: "Idle chat", status: "idle" },
+      { id: "ses-b", title: "Unrelated chat", status: "running" },
       { id: "ses-c", title: "Reviewer", status: "running" },
     ],
+    currentSessionID: "ses-a",
+    families: { "ses-a": ["ses-a", "ses-c"], "ses-b": ["ses-b"] },
   })
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion)
   expect(h.dialogs[0]?.message).toContain("Factory run (ses-a)")
   expect(h.dialogs[0]?.message).toContain("Reviewer (ses-c)")
-  expect(h.dialogs[0]?.message).not.toContain("Idle chat")
+  expect(h.dialogs[0]?.message).not.toContain("Unrelated chat")
   expect(h.interrupts.toSorted((left, right) => left.localeCompare(right))).toEqual([
     "ses-a",
     "ses-c",
@@ -133,6 +144,7 @@ test("cancelling the confirmation stops nothing", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
     confirm: false,
+    currentSessionID: "ses-a",
   })
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion)
@@ -143,16 +155,18 @@ test("cancelling the confirmation stops nothing", async () => {
 test("reports when nothing is running", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
+    currentSessionID: "ses-b",
   })
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion)
   expect(h.interrupts).toEqual([])
-  expect(toast.message).toContain("Nothing running")
+  expect(toast.message).toContain("Nothing relevant is running")
 })
 
 test("writes a stop marker for a live factory run before interrupting sessions", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
+    currentSessionID: "ses-a",
   })
   const slugDir = join(h.root, ".makina", "factory", "0001-a")
   await mkdir(slugDir, { recursive: true })
