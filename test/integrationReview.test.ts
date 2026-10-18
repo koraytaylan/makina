@@ -3,6 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
+  boundedIntegrationFix,
   boundedIntegrationReview,
   type IntegrationReviewRequest,
   MAX_INTEGRATION_PACKET_BYTES,
@@ -19,6 +20,8 @@ const ID = "bound-scope"
 const SUMMARY =
   "Checked shared parser inputs, consumers and fail-closed ownership boundaries against source and gate evidence."
 const MANIFEST_PATH = /Read the host manifest at (.+?);/u
+const REPORT_PATH = /complete reviewer report and evidence: (.+)$/u
+const FIX_MANIFEST_PATH = /preserved losslessly in (.+?manifest\.json)/u
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
@@ -138,10 +141,76 @@ test.each(["batch", "final"])(
         ? { verdict: "REJECT", findings: [finding] }
         : accept(request)
     })
-    expect(verdict).toEqual({ verdict: "REJECT", findings: [finding] })
-    if (phase === "batch") expect(calls).toHaveLength(1)
+    expect(verdict?.verdict).toBe("REJECT")
+    expect(verdict?.findings.every((item) => item.title === finding.title)).toBe(true)
+    if (phase === "batch") {
+      expect(calls.length).toBeGreaterThan(1)
+      expect(verdict?.findings).toHaveLength(calls.length)
+      expect(calls.some((label) => label.startsWith("final"))).toBe(false)
+    }
   },
 )
+
+test("early and late rejections are both collected on the full snapshot with their original reports intact", async () => {
+  const h = await fixture()
+  const total = splitIntegrationMaterial(h.packet).length
+  let calls = 0
+  const result = await boundedIntegrationReview(h, (request) => {
+    calls++
+    if (calls !== 1 && calls !== total) return accept(request)
+    return parseIntegrationDecision(
+      JSON.stringify({
+        verdict: "REJECT",
+        findings: [
+          { title: `defect-${calls}`, evidence: "Original detailed proof must not be discarded" },
+        ],
+        review_id: request.id,
+      }),
+      request.id,
+    )
+  })
+  expect(calls).toBe(total)
+  expect(result?.findings.map((item) => item.title)).toEqual(["defect-1", `defect-${total}`])
+  const reports = await Promise.all(
+    result!.findings.map((finding) => readFile(REPORT_PATH.exec(finding.note!)![1]!, "utf8")),
+  )
+  expect(
+    reports.every((report) =>
+      JSON.parse(report).decision.report.includes("Original detailed proof"),
+    ),
+  ).toBe(true)
+})
+
+test("an invalid later verdict retains earlier findings but cannot claim full review coverage", async () => {
+  const h = await fixture()
+  let calls = 0
+  const verdict = await boundedIntegrationReview(h, () => {
+    calls++
+    return calls === 1 ? { verdict: "REJECT", findings: [{ title: "known real defect" }] } : null
+  })
+  expect(calls).toBe(2)
+  expect(verdict?.verdict).toBe("REJECT")
+  expect(verdict?.findings[0]?.title).toBe("known real defect")
+  expect(verdict?.findings[1]?.note).toContain("remaining scopes were not reviewed")
+})
+
+test("aggregated fix requests stay bounded without dropping late findings or acceptance requirements", async () => {
+  const h = await fixture()
+  const packet = `${h.packet}\nLAST FINDING: repair the cross-scope consumer\nALL ORIGINAL GATES REMAIN REQUIRED😀`
+  const request = await boundedIntegrationFix({ ...h, packet, round: 2 })
+  expect(Buffer.byteLength(request.packet)).toBeLessThanOrEqual(MAX_INTEGRATION_PACKET_BYTES)
+  const manifest = JSON.parse(await readFile(FIX_MANIFEST_PATH.exec(request.packet)![1]!, "utf8"))
+  const chunks = await Promise.all(
+    manifest.chunks.map((chunk: { file: string }) => readFile(chunk.file, "utf8")),
+  )
+  expect(chunks.join("")).toBe(packet)
+  await request.verify()
+  await writeFile(manifest.chunks[0].file, "waived requirements")
+  await expect(request.verify()).rejects.toThrow("evidence changed")
+  const small = await boundedIntegrationFix({ ...h, packet: "small fix", round: 1 })
+  expect(small.packet).toBe("small fix")
+  await small.verify()
+})
 
 test.each(["missing", "wrong", "oversized"])(
   "%s coverage receipts cannot accept a batch or launch the final review",

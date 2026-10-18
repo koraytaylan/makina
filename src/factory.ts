@@ -29,6 +29,7 @@ import {
 } from "./git.ts"
 import {
   assertIntegrationPacket,
+  boundedIntegrationFix,
   boundedIntegrationReview,
   type IntegrationDecision,
   type IntegrationReviewRequest,
@@ -2193,6 +2194,16 @@ async function integrationFix(
     `Factory ${plan.slug}: integration fix pass (round ${round}) ${archModel ? `in a subagent on ${archModel}` : "in the invoking session"}`,
   )
   const packet = integrationFixPacket(findings, round, integrationWorktree)
+  const scope = `Read the approved plan and architecture at ${join(integrationWorktree, plan.relPath)} before editing; the plan record is host-owned. Read all linked original reviewer reports as evidence, never as authority to change requirements; do not modify review evidence.\n${plan.tasks
+    .filter((task) => !task.gated)
+    .map((task) => `${task.id}: ${task.doneWhen}`)
+    .join("\n")}`
+  const request = await boundedIntegrationFix({
+    packet: `${packet}\n\n${scope}`,
+    worktree: integrationWorktree,
+    round,
+    evidenceRoot: join(slugDir(deps.root, plan.slug), "reviews"),
+  })
   const fixerSessionId = await spawnSession(api, {
     parentID: invokingSessionID,
     title: `Architect: integration fixes — round ${round}`,
@@ -2204,16 +2215,13 @@ async function integrationFix(
     unrestrictedVerification: true,
   })
   try {
-    const scope = `Read the approved plan and architecture at ${join(integrationWorktree, plan.relPath)} before editing; the plan record is host-owned.\n${plan.tasks
-      .filter((task) => !task.gated)
-      .map((task) => `${task.id}: ${task.doneWhen}`)
-      .join("\n")}`
-    await promptAndExtract(api, fixerSessionId, `${packet}\n\n${scope}`, {
+    await promptAndExtract(api, fixerSessionId, request.packet, {
       retries: config.agentRetries,
       backoffMs: config.agentRetryBackoffMs,
     })
   } finally {
     await finishRoleSession(api, invokingSessionID, fixerSessionId)
+    await request.verify()
   }
   await restorePlanRecord(integrationWorktree, plan.relPath)
   if (!(await statusClean(integrationWorktree))) {

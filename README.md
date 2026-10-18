@@ -243,6 +243,15 @@ batch acceptances alone cannot land a plan. Source/Git or evidence mutation,
 missing/stale scope receipts, invalid verdicts, cancellation, provider rejection
 or any finding fails closed; fixes require fresh gates and a new review tree,
 and interrupted partial coverage is never reused as acceptance on resume.
+Within a pinned review pass, valid rejections do not stop the scan: every batch
+at that level is reviewed before one architect fix pass receives the complete
+finding set, including references to unmodified original reviewer reports.
+Synthesis/acceptance cannot proceed while any finding remains. Invalid verdicts,
+transport failures, cancellation and mutation still stop safely; an incomplete
+scan is not represented as complete coverage. Large aggregated fix requests also
+use bounded packets with lossless, hash-checked evidence chunks rather than
+truncating findings or overflowing the provider. Fixes still require fresh gates
+and a new independent review tree, with the configured round cap unchanged.
 Reported plan/authority blockers, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the

@@ -40,12 +40,15 @@ const REQUIRED_DELEGATE = /# Required delegate\n(developer|reviewer)/u
 const CANCELLATION_POLL_INTERVAL_MS = 150
 const PLAN_RECORD_PATH = "docs/plans/0001-add-math-module"
 const DEFAULT_DEVELOPER_ATTEMPTS = 4
+const DEFAULT_INTEGRATION_REVIEW_ROUNDS = 3
 const REPEATED_GATE_ATTEMPTS_WITH_ARCHITECT = 3
 const LONG_FAILURE_DETAILS = 4500
 const HOURS_LONG_PROOF_MS = 28_800_000
 const WHITESPACE_CHECK = { name: "whitespace", command: "git diff --check", scope: "task" as const }
 const INTEGRATION_SCOPE_ID = /Scope: ([a-f0-9]{64});/u
 const BOUNDED_REVIEW_PREFIX = "You are the integration reviewer for a host-partitioned"
+const BOUNDED_BATCH_NUMBER = /; batch (\d+)\/(\d+);/u
+const FIX_EVIDENCE_MANIFEST = /preserved losslessly in (.+?manifest\.json)/u
 
 let roots: string[] = []
 
@@ -2064,19 +2067,25 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
-async function largeIntegrationHarness(name: string, integration: ScriptHandler) {
+async function largeIntegrationHarness(
+  name: string,
+  integration: ScriptHandler,
+  integrationFix?: ScriptHandler,
+) {
   const h = await harness(name, "true", {
     develop: DEVELOP,
     review: ACCEPT,
     integration,
-    integrationFix: async ({ prompt }) => {
-      await writeFile(
-        join(checkoutOf(prompt), "docs", "large-collateral.md"),
-        "Cross-cutting collateral changes must remain reviewed.\n" +
-          "X".repeat(MAX_INTEGRATION_PACKET_BYTES * 2),
-      )
-      return "Integration fix written; host must independently verify and review."
-    },
+    integrationFix:
+      integrationFix ??
+      (async ({ prompt }) => {
+        await writeFile(
+          join(checkoutOf(prompt), "docs", "large-collateral.md"),
+          "Cross-cutting collateral changes must remain reviewed.\n" +
+            "X".repeat(MAX_INTEGRATION_PACKET_BYTES * 2),
+        )
+        return "Integration fix written; host must independently verify and review."
+      }),
   })
   h.config.integrationReviewIterations = 2
   h.config.models.architect = "test/architect#max"
@@ -2103,6 +2112,104 @@ function scopedIntegrationActivity(activity: Record<string, unknown>[]) {
     ),
   }
 }
+
+test(
+  "one integration round scans early and late defect scopes before one fix, then re-verifies the entire new snapshot",
+  async () => {
+    let fixes = 0
+    let scanned = 0
+    let expected = 0
+    let fixed = false
+    let finals = 0
+    const h = await largeIntegrationHarness(
+      "collect-all-findings",
+      ({ prompt }) => {
+        if (!prompt.startsWith(BOUNDED_REVIEW_PREFIX))
+          return verdictReply("REJECT", [{ title: "seed full review", severity: "major" }])
+        const batch = BOUNDED_BATCH_NUMBER.exec(prompt)
+        if (batch && !fixed) {
+          scanned++
+          expected = Number(batch[2])
+          if (Number(batch[1]) === 1 || Number(batch[1]) === expected)
+            return verdictReply("REJECT", [
+              { title: Number(batch[1]) === 1 ? "early defect" : "late defect", severity: "major" },
+            ])
+        }
+        if (prompt.includes("; final cross-cutting review;")) finals++
+        return boundedReceipt(prompt)
+      },
+      async ({ prompt }) => {
+        fixes++
+        if (fixes === 1) {
+          await writeFile(
+            join(checkoutOf(prompt), "docs", "large-collateral.md"),
+            "X".repeat(MAX_INTEGRATION_PACKET_BYTES * 2),
+          )
+        } else {
+          expect(prompt).toContain("early defect")
+          expect(prompt).toContain("late defect")
+          expect(scanned).toBe(expected)
+          expect(finals).toBe(0)
+          fixed = true
+          await writeFile(
+            join(checkoutOf(prompt), "docs", "all-findings-fixed.md"),
+            "both reported defects fixed\n",
+          )
+        }
+        return "Fix complete; the host still owns proof and acceptance."
+      },
+    )
+    h.config.integrationReviewIterations = DEFAULT_INTEGRATION_REVIEW_ROUNDS
+    expect(await h.run()).toStartWith("completed:")
+    expect(fixes).toBe(2)
+    expect(finals).toBe(1)
+    expect(await Bun.file(join(h.root, "docs", "all-findings-fixed.md")).text()).toContain(
+      "both reported defects",
+    )
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "factory delivery bounds an oversized finding set while the architect can read every original obligation",
+  async () => {
+    let fixed = false
+    const late = "very late failing obligation"
+    const h = await harness("large-finding-delivery", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: () =>
+        fixed
+          ? verdictReply("ACCEPT")
+          : JSON.stringify({
+              verdict: "REJECT",
+              findings: [
+                {
+                  title: "large joint finding",
+                  severity: "major",
+                  note: "Z".repeat(MAX_INTEGRATION_PACKET_BYTES * 2) + late,
+                },
+              ],
+            }),
+      integrationFix: async ({ prompt }) => {
+        expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(MAX_INTEGRATION_PACKET_BYTES)
+        const manifest = await Bun.file(FIX_EVIDENCE_MANIFEST.exec(prompt)![1]!).json()
+        const original = await Bun.file(manifest.original.file).text()
+        expect(original).toContain(late)
+        expect(original).toContain("add-math-functions")
+        fixed = true
+        await writeFile(
+          join(checkoutOf(prompt), "docs", "aggregate-fixed.md"),
+          "all obligations read and fixed\n",
+        )
+        return "Complete fix; fresh host gates and review required."
+      },
+    })
+    expect(await h.run()).toStartWith("completed:")
+    expect(fixed).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
   "bounded integration review enforces full coverage, isolation and independent final acceptance: %s",

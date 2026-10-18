@@ -118,6 +118,10 @@ host permission enforcement:
   cross-cutting review; hash-check evidence and checkout state between sessions,
   never truncate logs/diffs, omit collateral edits, reuse partial acceptance or
   treat batch acceptance as whole-plan acceptance; synthesis must also be bounded.
+- Collect every valid rejection across an unchanged review level before fixing,
+  preserving original reports and all findings; invalid/incomplete delivery never
+  establishes coverage, aggregated fix requests remain bounded/lossless, and no
+  accepted old scope may substitute for fresh review after an implementation edit.
 - Review diffs must combine all best common ancestors after recovery, never pick
   the smallest diff or hide collateral edits by filtering to touches; protected
   plan records are checked separately, and conflicting inherited source fails closed.
