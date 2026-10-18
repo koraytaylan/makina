@@ -204,3 +204,14 @@ reviewer = "openrouter/meta-llama/llama-4"
 `).models.reviewer,
   ).toBe("openrouter/meta-llama/llama-4")
 })
+
+test("model ids keep tag characters such as ':' and '~'", () => {
+  expect(
+    parseFactoryConfig(`[models]
+architect = "ollama-cloud/deepseek-v4.1-flash:1017#max"
+`).models.architect,
+  ).toBe("ollama-cloud/deepseek-v4.1-flash:1017#max")
+  expect(parseFactoryConfig('[models]\ndeveloper = "local/qwen3.5:397b"').models.developer).toBe(
+    "local/qwen3.5:397b",
+  )
+})

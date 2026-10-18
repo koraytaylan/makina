@@ -1000,6 +1000,14 @@ describe("model id parsing", () => {
       variant: "high",
     })
   })
+
+  test("keeps tag characters such as ':' in the model id", () => {
+    expect(parseModelRef("ollama-cloud/deepseek-v4.1-flash:1017#max")).toEqual({
+      providerID: "ollama-cloud",
+      id: "deepseek-v4.1-flash:1017",
+      variant: "max",
+    })
+  })
 })
 
 test("spawns a child session with the parsed model ref", async () => {

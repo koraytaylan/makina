@@ -182,6 +182,23 @@ test("creates a models table for a model without variants", async () => {
   expect(parseFactoryConfig(await readFile(h.path, "utf8")).models.architect).toBe("example/small")
 })
 
+test("saves a model id containing a provider tag such as ':'", async () => {
+  const catalog = [
+    {
+      providerID: "ollama-cloud",
+      id: "deepseek-v4.1-flash:1017",
+      name: "DeepSeek Flash",
+      enabled: true,
+      variants: [{ id: "low" }, { id: "max" }],
+    },
+  ]
+  const h = await fixture({ catalog, answers: ["ollama-cloud/deepseek-v4.1-flash:1017", "max"] })
+  expect(await run(h)).toMatchObject({ variant: "success" })
+  expect(parseFactoryConfig(await readFile(h.path, "utf8")).models.architect).toBe(
+    "ollama-cloud/deepseek-v4.1-flash:1017#max",
+  )
+})
+
 test("cancelling the first selector creates no configuration", async () => {
   const h = await fixture()
   expect(await run(h)).toMatchObject({ message: "Cancelled — nothing written" })

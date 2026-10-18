@@ -1,6 +1,7 @@
 const planDirectoryPattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*$/u
 const decimalArgumentPattern = /^\d+$/u
-const modelReferencePattern = /^[a-z0-9._-]+\/[a-z0-9._-]+(?:\/[a-z0-9._-]+)*(?:#[a-z0-9._-]+)?$/iu
+const modelReferencePattern =
+  /^[a-z0-9._~:@-]+\/[a-z0-9._~:@-]+(?:\/[a-z0-9._~:@-]+)*(?:#[a-z0-9._~:@-]+)?$/iu
 const tomlTableHeaderPattern = /^\s*\[/u
 const frontmatterHeaderPattern = /^---\r?\n(?<frontmatter>[\s\S]*?)\r?\n---(?:\r?\n|$)/u
 const frontmatterDocumentPattern =
