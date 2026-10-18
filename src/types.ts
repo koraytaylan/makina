@@ -202,7 +202,15 @@ export interface Checkpoint {
   updatedAt: number
   /** Session that launched /makina-implement; reused by dashboard resume. */
   invokingSessionID?: string
+  /** Integration review effort persisted across interruptions and resumes. */
+  integration?: IntegrationProgress
   tasks: Record<string, TaskCheckpoint>
+}
+
+/** Review rounds already spent and consecutive rounds whose fix pass made no product change. */
+export interface IntegrationProgress {
+  rounds: number
+  stalled: number
 }
 
 export type Severity = "blocker" | "major" | "minor"

@@ -32,6 +32,7 @@ const regexPattern2 = /checkout: (\S+)/u
 const regexPattern3 = /merged_as: "[0-9a-f]{40}"/u
 const regexPattern4 = /task worktree: (\S+)/u
 const CHECKOUT_PUNCTUATION = /\.$/u
+const REVIEW_CHECKOUT = /review checkout pinned to the reviewed plan branch: (\S+)/u
 const ORCHESTRATOR_WORKTREE = /^Task worktree: (.+)$/mu
 
 const FACTORY_TEST_TIMEOUT_MS = 180_000
@@ -625,6 +626,7 @@ async function harness(
 /** The checkout a packet names — the conversation's worker needs it in text. */
 function checkoutOf(prompt: string): string {
   const checkout = (
+    REVIEW_CHECKOUT.exec(prompt)?.[1] ??
     regexPattern4.exec(prompt)?.[1] ??
     regexPattern2.exec(prompt)?.[1] ??
     ""
@@ -2271,7 +2273,8 @@ test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
         if (String(entry.title).includes(" — batch "))
           expect(h.api.interrupted).toContain(`child-${index + 1}`)
       })
-      expect(finalReviews).toBe(mode === "final-reject" ? 1 : 0)
+      if (mode === "final-reject") expect(finalReviews).toBeGreaterThan(0)
+      else expect(finalReviews).toBe(0)
     }
     expect(await danglingReviewWorktrees(h.root)).toEqual([])
     expect(h.logs.some((line) => line.startsWith("Integration review evidence:"))).toBe(true)
@@ -3236,7 +3239,7 @@ test("recurring plan drift exhausts existing integration rounds and preserves al
   })
   h.config.integrationReviewIterations = 2
   expect(await h.run()).toStartWith(
-    "failed: integration review did not close (caps exhausted at 2 rounds)",
+    "failed: integration review did not close (no productive integration fix in 2 consecutive round(s) after 2 total round(s); failing closed instead of retrying)",
   )
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
   if (!checkpoint) throw new Error("missing fixture checkpoint")
@@ -3249,6 +3252,68 @@ test("recurring plan drift exhausts existing integration rounds and preserves al
   ).toBe(false)
   expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
 })
+
+test(
+  "productive integration rounds continue past the configured cap and land in one run",
+  async () => {
+    let fixes = 0
+    let reviews = 0
+    const productiveFixRounds = 3
+    const productiveReviewRounds = 4
+    const h = await harness("integration-productive", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: () => {
+        reviews += 1
+        return fixes >= productiveFixRounds
+          ? verdictReply("ACCEPT")
+          : verdictReply("REJECT", [{ title: `finding ${reviews}`, severity: "major" }])
+      },
+      integrationFix: async ({ prompt }) => {
+        fixes += 1
+        await writeFile(join(checkoutOf(prompt), "docs", `integration-fix-${fixes}.md`), "fixed\n")
+        return "Fix complete; the host still owns proof and acceptance."
+      },
+    })
+    h.config.integrationReviewIterations = 2
+    expect(await h.run()).toStartWith("completed: plan 0001-add-math-module")
+    expect(fixes).toBe(productiveFixRounds)
+    expect(reviews).toBe(productiveReviewRounds)
+    expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.integration?.rounds).toBe(
+      productiveReviewRounds,
+    )
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a failed or stopped integration resumes at the persisted next round instead of restarting",
+  async () => {
+    const behavior: { accept: boolean } = { accept: false }
+    const h = await harness("integration-resume-round", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: () =>
+        behavior.accept
+          ? verdictReply("ACCEPT")
+          : verdictReply("REJECT", [{ title: "persist this round", severity: "major" }]),
+      integrationFix: () => "No edits.",
+    })
+    h.config.integrationReviewIterations = 1
+    expect(await h.run()).toStartWith("failed: integration review")
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    if (!checkpoint) throw new Error("missing fixture checkpoint")
+    checkpoint.phase = "stopped"
+    checkpoint.integration = { rounds: 2, stalled: 0 }
+    await saveCheckpoint(h.root, checkpoint)
+    h.logs.length = 0
+    behavior.accept = true
+    expect(await h.run()).toStartWith("completed: plan 0001-add-math-module")
+    expect(h.logs.some((line) => line.includes("integration round 3"))).toBe(true)
+    expect(h.logs.some((line) => line.includes("integration round 1"))).toBe(false)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 test("unrecoverable landing evidence is refused before admitting a resumed run", async () => {
   const h = await harness("record-repair-error", "true", {

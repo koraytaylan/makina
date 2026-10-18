@@ -95,6 +95,8 @@ import { architectVerificationRules } from "./verification.ts"
 const MERGE_CAP = 3
 const MERGE_REFILLS = 3
 const MERGE_TOTAL_CAP = MERGE_CAP * MERGE_REFILLS
+/** Productive integration rounds beyond the configured no-progress cap remain bounded by this factor. */
+const INTEGRATION_ROUND_CEILING_FACTOR = 4
 const CONFLICT_MARKER_PATTERN = /^(?:<<<<<<< |=======\r?$|>>>>>>> )/mu
 const MAX_ROLE_SUMMARY_CHARACTERS = 4000
 
@@ -395,6 +397,9 @@ async function initializeCheckpoint(
   checkpoint.planBranch = planBranch
   checkpoint.integrationWorktree = integrationWorktree
   checkpoint.invokingSessionID = invokingSessionID
+  // A fresh invocation gets a fresh no-progress budget, while cumulative rounds
+  // still count toward the integration ceiling and are never reset by a rerun.
+  if (checkpoint.integration) checkpoint.integration.stalled = 0
   checkpoint.phase = "running"
   await saveCheckpoint(root, checkpoint)
   return checkpoint
@@ -1909,15 +1914,41 @@ async function verifyReplayRounds(state: TaskDriveState): Promise<void> {
   return verifyReplayRounds(state)
 }
 
-/** Run bounded gate/review/fix rounds; only an explicit ACCEPT closes integration. */
+type IntegrationRound =
+  | { kind: "accept" }
+  | { kind: "stop" }
+  | { kind: "blocked"; detail: string }
+  | { kind: "fix"; changed: boolean }
+
+/**
+ * Keep reviewing and fixing while each round leaves a product change, so a plan
+ * reaches ACCEPT without a fresh invocation; fail closed on repeated no-progress.
+ */
 async function integrationReview(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
   integrationWorktree: string,
 ): Promise<{ ok: boolean; detail: string }> {
-  const { config } = deps
+  const { config, root } = deps
   const failures: { previous?: string } = {}
-  for (let round = 1; round <= config.integrationReviewIterations; round += 1) {
+  const progress = checkpoint.integration ?? { rounds: 0, stalled: 0 }
+  checkpoint.integration = progress
+  const noProgressCap = Math.max(1, config.integrationReviewIterations)
+  const ceiling = noProgressCap * INTEGRATION_ROUND_CEILING_FACTOR
+  for (;;) {
+    if (progress.rounds >= ceiling) {
+      return {
+        ok: false,
+        detail: `reached the ${ceiling}-round integration ceiling at ${progress.rounds} round(s) without ACCEPT; a fresh invocation does not reset this bound`,
+      }
+    }
+    if (progress.stalled >= noProgressCap) {
+      return {
+        ok: false,
+        detail: `no productive integration fix in ${progress.stalled} consecutive round(s) after ${progress.rounds} total round(s); failing closed instead of retrying`,
+      }
+    }
+    const round = progress.rounds + 1
     // biome-ignore lint/performance/noAwaitInLoops: Each review/fix round changes the tree judged by the next.
     const result = await integrationReviewRound({
       deps,
@@ -1926,16 +1957,22 @@ async function integrationReview(
       round,
       failures,
     })
-    if (await runStopRequested(deps)) {
+    progress.rounds = round
+    if (result.kind === "accept") {
+      progress.stalled = 0
+      await saveCheckpoint(root, checkpoint)
+      return { ok: true, detail: String(round) }
+    }
+    if (result.kind === "stop") {
+      await saveCheckpoint(root, checkpoint)
       return { ok: false, detail: "stop requested at an integration round boundary" }
     }
-    if (result) {
-      return result
+    if (result.kind === "blocked") {
+      await saveCheckpoint(root, checkpoint)
+      return { ok: false, detail: result.detail }
     }
-  }
-  return {
-    ok: false,
-    detail: `caps exhausted at ${config.integrationReviewIterations} rounds`,
+    progress.stalled = result.changed ? 0 : progress.stalled + 1
+    await saveCheckpoint(root, checkpoint)
   }
 }
 
@@ -1945,10 +1982,10 @@ async function integrationReviewRound(options: {
   integrationWorktree: string
   round: number
   failures: { previous?: string }
-}): Promise<{ ok: boolean; detail: string } | undefined> {
+}): Promise<IntegrationRound> {
   const { deps, checkpoint, integrationWorktree, round, failures } = options
   if (await runStopRequested(deps)) {
-    return { ok: false, detail: "stop requested before integration round" }
+    return { kind: "stop" }
   }
   await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
   const gateResults = await runGates(
@@ -1956,13 +1993,15 @@ async function integrationReviewRound(options: {
     integrationWorktree,
     deps.log,
   )
-  if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) return undefined
+  if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) {
+    return { kind: "fix", changed: false }
+  }
   if (gateResults.some((result) => !result.passed)) {
     const blocker = gateBlocker(gateResults, failures.previous)
     failures.previous = gateResults.find((result) => !result.passed)?.fingerprint
-    if (blocker) return { ok: false, detail: blocker }
+    if (blocker) return { kind: "blocked", detail: blocker }
     deps.log(`integration round ${round}: gates failed on the plan branch, running a fix pass`)
-    await integrationFix(deps, {
+    const changed = await integrationFix(deps, {
       integrationWorktree,
       findings: [
         {
@@ -1973,16 +2012,17 @@ async function integrationReviewRound(options: {
       ],
       round,
     })
-    return undefined
+    return { kind: "fix", changed }
   }
   failures.previous = undefined
   const gatesOutput = gateResults.map((result) => result.output).join("\n")
   const reviewed = await checkedIntegrationVerdict(options, gatesOutput)
-  if (reviewed.changed) return undefined
+  if (reviewed.kind === "stop") return { kind: "stop" }
+  if (reviewed.kind === "changed") return { kind: "fix", changed: false }
   const verdict = reviewed.verdict
   if (verdict?.verdict === "ACCEPT") {
     deps.log(`integration round ${round}: ACCEPT`)
-    return { ok: true, detail: String(round) }
+    return { kind: "accept" }
   }
   const findings = verdict?.findings ?? [
     {
@@ -1993,14 +2033,19 @@ async function integrationReviewRound(options: {
   deps.log(
     `integration round ${round}: REJECT with ${findings.length} finding(s), running a fix pass`,
   )
-  await integrationFix(deps, { integrationWorktree, findings, round })
-  return undefined
+  const changed = await integrationFix(deps, { integrationWorktree, findings, round })
+  return { kind: "fix", changed }
 }
+
+type CheckedVerdict =
+  | { kind: "stop" }
+  | { kind: "changed" }
+  | { kind: "verdict"; verdict: Verdict | null }
 
 async function checkedIntegrationVerdict(
   options: Parameters<typeof integrationReviewRound>[0],
   gatesOutput: string,
-): Promise<{ changed: boolean; verdict?: Verdict | null }> {
+): Promise<CheckedVerdict> {
   const { deps, checkpoint, integrationWorktree, round } = options
   const reviewedHead = await revParse(integrationWorktree, "HEAD")
   const snapshot = await checkoutSnapshot(integrationWorktree)
@@ -2027,11 +2072,13 @@ async function checkedIntegrationVerdict(
       (request) => judgeIntegrationScope(options, reviewedHead, snapshot, request),
     )
   } catch (error) {
-    if (await runStopRequested(deps)) return { changed: true }
+    if (await runStopRequested(deps)) return { kind: "stop" }
     if (!(error instanceof IntegrationReviewChangedError)) throw error
     verdict = null
   }
-  if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) return { changed: true }
+  if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) {
+    return { kind: "changed" }
+  }
   if (
     (await revParse(integrationWorktree, "HEAD")) !== reviewedHead ||
     !(await statusClean(integrationWorktree)) ||
@@ -2048,9 +2095,9 @@ async function checkedIntegrationVerdict(
         },
       ],
     })
-    return { changed: true }
+    return { kind: "changed" }
   }
-  return { changed: false, verdict }
+  return { kind: "verdict", verdict }
 }
 
 class IntegrationReviewChangedError extends Error {}
@@ -2201,9 +2248,10 @@ async function integrationFix(
     findings: Finding[]
     round: number
   },
-): Promise<void> {
+): Promise<boolean> {
   const { integrationWorktree, findings, round } = options
   const { api, plan, config, invokingSessionID, log } = deps
+  const before = await revParse(integrationWorktree, "HEAD")
   const archModel = config.models.architect ?? ""
   log(
     `Factory ${plan.slug}: integration fix pass (round ${round}) ${archModel ? `in a subagent on ${archModel}` : "in the invoking session"}`,
@@ -2242,4 +2290,5 @@ async function integrationFix(
   if (!(await statusClean(integrationWorktree))) {
     await commitAll(integrationWorktree, `chore: address integration round ${round} findings`)
   }
+  return (await revParse(integrationWorktree, "HEAD")) !== before
 }

@@ -130,6 +130,51 @@ test("failure history and architect ownership persist, while older task checkpoi
   expect((await loadCheckpoint(root, checkpoint.slug))?.tasks.a).toEqual(task)
 })
 
+test("integration review progress survives a snapshot round trip", async () => {
+  await fixture()
+  const checkpoint: Checkpoint = {
+    slug: "0001-a",
+    planDir: "docs/plans/0001-a",
+    baseBranch: "main",
+    base: "abc",
+    phase: "stopped",
+    planBranch: "plan/0001-a",
+    integrationWorktree: join(root, "wt"),
+    startedAt: 0,
+    updatedAt: 0,
+    integration: { rounds: 2, stalled: 1 },
+    tasks: {},
+  }
+  await saveCheckpoint(root, checkpoint)
+  expect((await loadCheckpoint(root, "0001-a"))?.integration).toEqual({ rounds: 2, stalled: 1 })
+})
+
+test.each([
+  { integration: { rounds: -1, stalled: 0 } },
+  { integration: { rounds: 1.5, stalled: 0 } },
+  { integration: { rounds: "1", stalled: 0 } },
+  { integration: { rounds: 1 } },
+  { integration: { rounds: 1, stalled: -1 } },
+  { integration: [] },
+])("malformed integration progress is refused: %j", async (invalid) => {
+  await fixture()
+  const checkpoint: Checkpoint = {
+    slug: "0001-a",
+    planDir: "docs/plans/0001-a",
+    baseBranch: "main",
+    base: "abc",
+    phase: "stopped",
+    planBranch: "plan/0001-a",
+    integrationWorktree: join(root, "wt"),
+    startedAt: 0,
+    updatedAt: 0,
+    tasks: {},
+    ...(invalid as unknown as Partial<Checkpoint>),
+  }
+  await saveCheckpoint(root, checkpoint)
+  await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
+})
+
 test.each([
   { developerFailureCount: -1 },
   { developerFailureCount: "1" },

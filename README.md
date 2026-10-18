@@ -257,7 +257,10 @@ transport failures, cancellation and mutation still stop safely; an incomplete
 scan is not represented as complete coverage. Large aggregated fix requests also
 use bounded packets with lossless, hash-checked evidence chunks rather than
 truncating findings or overflowing the provider. Fixes still require fresh gates
-and a new independent review tree, with the configured round cap unchanged.
+and a new independent review tree. Productive fix rounds continue automatically
+past the configured count while each round changes the plan branch; consecutive
+rounds without a product change are capped, and a hard total ceiling bounds all
+rounds across interruptions and resumes.
 Reported plan/authority blockers, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the
@@ -504,7 +507,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.agent_retries` | `3` | transient model/network retries, backoff doubling |
 | `caps.agent_retry_backoff_ms` | `500` | backoff before the first retry |
 | `caps.plan_critic_iterations` | `3` | bounded author/independent-review passes per plan |
-| `caps.integration_review_iterations` | `3` | high-level planning integration review rounds; also factory/repair integration fix-pass rounds |
+| `caps.integration_review_iterations` | `3` | consecutive integration review rounds allowed without a product change; productive rounds continue up to four times this value in total, shared across resumes |
 | `[[gates]]` | one `true`/`true` | all gates run on the completed integration checkout |
 | `gates.scope` | `"integration"` | only explicit `"task"` gates also run after task development; designate lightweight proofs, never full suites |
 | `gates.inputs` | absent | optional complete repo-relative input globs for content-addressed reuse of successful proofs; omitted means always execute |
@@ -670,8 +673,12 @@ and may not even be callable).
   require gates and fresh independent acceptance before another landing attempt.
 - **Integration review**: after every task lands, gates run on the plan branch
   and a reviewer judges `base..HEAD` against the plan documents and every
-  Done when; findings go to a fix pass; caps exhausted → the plan fails and
-  the branch does not land, but every task stays landed.
+  Done when; findings go to a fix pass. Progress is persisted in the checkpoint:
+  productive rounds continue automatically up to a hard ceiling, while a round
+  whose fix changes nothing counts toward the no-progress cap. Only repeated
+  no-progress or the ceiling fails the plan; the branch does not land, but every
+  task stays landed and a resume continues at the next round instead of
+  restarting the review budget.
 - **Landing**: completion is stamped in both records a dependent plan's start is
   judged on — the plan's own `STATUS.md` (`status: completed`) and its
   `docs/plans/STATUS.md` roll-up row (appended when the board has none) — then

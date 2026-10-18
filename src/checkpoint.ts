@@ -121,7 +121,18 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     typeof record.tasks === "object" &&
     record.tasks !== null &&
     !Array.isArray(record.tasks) &&
+    validIntegrationProgress(record.integration) &&
     Object.values(record.tasks).every(validTaskCheckpoint)
+  )
+}
+
+function validIntegrationProgress(value: unknown): boolean {
+  if (value === undefined) return true
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return ["rounds", "stalled"].every(
+    (key) =>
+      typeof record[key] === "number" && Number.isSafeInteger(record[key]) && record[key] >= 0,
   )
 }
 
