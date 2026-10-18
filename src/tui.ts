@@ -15,6 +15,7 @@ import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
 import { registerMakinaDashboard } from "./tuiDashboard.tsx"
 import { registerRoleModelPickers } from "./tuiModel.ts"
+import { registerStopCommand } from "./tuiStop.ts"
 import type { FactoryConfig } from "./types.ts"
 
 const MAX_CONCURRENCY_PROMPTS = 3
@@ -27,6 +28,7 @@ export default Plugin.define({
   /** Install UI integrations and return cleanup for the registered render slots. */
   setup(context) {
     registerRoleModelPickers(context)
+    registerStopCommand(context)
     const unregisterDashboard = registerMakinaDashboard(context)
     const unregisterProgress = registerFactoryProgress(context)
     context.keymap.layer(() => ({

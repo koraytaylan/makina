@@ -15,7 +15,7 @@ const commandPrefixPattern = /^\/?makina-implement\s+/iu
 const authorCommandPrefixPattern = /^\/?makina-plan\s+/iu
 const approveCommandPrefixPattern = /^\/?makina-plan-approve\s*/iu
 const repairCommandPrefixPattern = /^\/?makina-repair(?:\s+|$)/iu
-const stopCommandPrefixPattern = /^\/?makina-stop(?:\s+|$)/iu
+const stopPlanCommandPrefixPattern = /^\/?makina-stop-plan(?:\s+|$)/iu
 const taskStatusBulletPattern = /^- \*\*Status:\*\*\s*(?<status>.+)$/mu
 const timestampMillisecondsPattern = /\.\d+Z$/u
 const completeStatusPattern = /^(?:✅\s*)?(?:complete|completed|done)$/iu
@@ -37,7 +37,7 @@ export {
   planDirectoryPattern,
   planTitlePattern,
   repairCommandPrefixPattern,
-  stopCommandPrefixPattern,
+  stopPlanCommandPrefixPattern,
   taskStatusBulletPattern,
   timestampMillisecondsPattern,
   tomlTableHeaderPattern,

@@ -28,7 +28,8 @@ model, never its work turns).
 | `/makina-plan-approve <branch or N>` | Explicitly approves the entire reviewed batch: validates its exact reviewed commit, clean planning checkout, and all plan contracts, then prepares a squash commit in isolation and fast-forwards the configured `base_branch` checkout to it. Requires the invoking checkout to be clean and on that base branch; conflicts, changed review evidence, and numeric plan collisions refuse without modifying it. Retains the planning branch and worker commits; never implements or deletes an unapproved batch. With no argument, selects the only planning branch; ambiguous selections list branches. |
 | `/makina` | **TUI only**: opens the dashboard for published plans, pending planning batches, and legacy drafts; expand a plan to browse its documents and task packets. Pending plans show their planning branch and explicit approval command and cannot run before approval. |
 | `/makina-implement <plan-dir or N>` | Records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main coordinator acknowledges it and invokes the host-managed `makina_implement` tool, which starts the factory in the background and returns after admission; a role-and-task-ID-titled orchestrator runs each ready task, up to `concurrency`; titles show develop → gate → review → land → done (or failed), without plan slugs. Each task orchestrator delegates to nested developer/reviewer agents and can request read-only architect guidance; task results report upwards as they finish. The verified final report is delivered to the conversation when the run settles, so a tool-call or session interruption does not discard the run. Every review is independent; the host retains gates, retry caps, serialized landings, and integration review. The dashboard supports stopping and resuming. |
-| `/makina-stop [plan]` | Requests an immediate stop for an active implementation run: resolves the only live run when no plan is passed, refuses an ambiguous selection, then the host interrupts every active role turn and gate through the session cancellation API. Landed work is preserved; the run records `stopped` with its cause and last action. |
+| `/makina-stop` | **TUI only**: lists every currently running session, asks for confirmation naming each one, then interrupts all of them immediately through the host cancellation API; it also writes stop markers for live factory runs in the current repository so they record a stopped run instead of failing. No model turn is started. |
+| `/makina-stop-plan <plan>` | Requests an immediate stop for one specific Makina run without a dialog: the host writes the stop marker, interrupts active role turns and gates, and preserves landed work. Pass the plan explicitly; use `/makina-stop` for the interactive all-session kill switch. |
 | `/makina-config` | **TUI only**: a short guided editor — base branch prompt, land strategy select, concurrency prompt — applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
 | `/makina-orchestrator-model` | **TUI only**: the same searchable model/variant selector, saving only `models.orchestrator`; this selects the model for task orchestrator subagents, and **Use main chat model** removes the override. |
 | `/makina-architect-model` | **TUI only**: a searchable, provider-grouped model selector, followed by a variant selector when applicable; saves only `models.architect` in `.makina/factory.toml`, without changing the main chat's model or making model calls. Choose **Use main chat model** to remove the override; Escape at either selector cancels without writing. Uses OpenCode's documented `ui.dialog.select()` and model catalog APIs, not its private `/models` picker. |
@@ -303,12 +304,13 @@ completion produces one framed final report, not an acknowledgement for each
 milestone. The `makina_implement` tool returns after the run is admitted, so a
 tool-call or session interruption cannot cancel it or discard landed work; the
 final report is delivered through the invoking conversation when the run
-settles. The dashboard stop request is a kill switch: the host interrupts every
-tracked role session (task orchestrators and nested developer, reviewer and
-architect turns), cancels in-flight gates, and aborts prompts immediately rather
-than waiting for a scheduler boundary; landed work is preserved. A tool-call or
-session interruption before the run is admitted still refuses, and plugin unload
-aborts active role work and releases locks.
+settles. The dashboard stop button and interactive `/makina-stop` are kill
+switches: they confirm the named running sessions, then interrupt every one
+immediately through the host cancellation API, cancel in-flight gates and abort
+prompts rather than waiting for a scheduler boundary; landed work is preserved.
+Targeted `/makina-stop-plan <plan>` writes one run's marker without a dialog. A
+tool-call or session interruption before the run is admitted still refuses, and
+plugin unload aborts active role work and releases locks.
 
 `/makina-config` runs from the plugin's TUI entry (`src/tui.ts`, loaded via
 `tui.ts` beside `index.ts`): a base branch prompt, a land strategy select,

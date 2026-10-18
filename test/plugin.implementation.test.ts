@@ -277,7 +277,7 @@ async function command(api: CommandSessions, enabled = true) {
   if (!selected) throw new Error("implementation command missing")
   const tool = tools.get("implement")
   if (!tool) throw new Error("factory tool missing")
-  const stop = commands.get("makina-stop")
+  const stop = commands.get("makina-stop-plan")
   if (!stop) throw new Error("stop command missing")
   api.taskTool = tools.get("task")
   if (!api.taskTool) throw new Error("task tool missing")
@@ -318,7 +318,7 @@ test("implementation command is recorded before returning and never waits for fa
   expect(await Bun.file(join(root, ".makina/factory/0001-result/state.json")).exists()).toBe(false)
 })
 
-test("makina-stop resolves the only active run and writes the kill-switch marker", async () => {
+test("makina-stop-plan writes the kill-switch marker for the requested run", async () => {
   await repository()
   const api = new CommandSessions()
   const { stop } = await command(api)
@@ -326,7 +326,7 @@ test("makina-stop resolves the only active run and writes the kill-switch marker
   try {
     await stop.execute({
       sessionID: "parent",
-      prompt: { text: "/makina-stop" },
+      prompt: { text: "/makina-stop-plan 1" },
       delivery: "steer",
     } as never)
     expect(await Bun.file(stopRequestPath(root, RESULT_SLUG)).exists()).toBe(true)
@@ -336,13 +336,13 @@ test("makina-stop resolves the only active run and writes the kill-switch marker
   }
 })
 
-test("makina-stop refuses when no run is active", async () => {
+test("makina-stop-plan refuses when no run is active", async () => {
   await repository()
   const api = new CommandSessions()
   const { stop } = await command(api)
   await stop.execute({
     sessionID: "parent",
-    prompt: { text: "/makina-stop 1" },
+    prompt: { text: "/makina-stop-plan 1" },
     delivery: "steer",
   } as never)
   expect(await api.waitForReport()).toContain("Makina stop failed: no active Makina run")
