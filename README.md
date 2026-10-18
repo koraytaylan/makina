@@ -309,13 +309,14 @@ milestone. The `makina_implement` tool returns after the run is admitted, so a
 tool-call or session interruption cannot cancel it or discard landed work; the
 final report is delivered through the invoking conversation when the run
 settles. If the host deletes a bound role session (for example by removing the
-invoking session's tree), the factory treats `Session.NotFoundError` as a
-recoverable host state rather than a task or review failure: it retires the dead
-conversation, starts a fresh role session under a live parent (or parentless
-when the original parent is gone), and restarts the same stage or integration
-round without consuming developer, gate or review budgets. Restarts are bounded
-and checkpointed; a host that repeatedly deletes the run's sessions still fails
-closed with that cause named. The dashboard stop button and interactive `/makina-stop` are kill
+invoking session's tree), or a role stays alive but exhausts the observation
+retries without a terminal assistant reply, the factory treats that as a
+recoverable host state rather than a task or review failure: it retires the
+unusable conversation, starts a fresh role session under a live parent (or
+parentless when the original parent is gone), and restarts the same stage or
+integration review scope without consuming developer, gate or review budgets.
+Restarts are bounded and checkpointed; a host that repeatedly deletes or
+silences the run's sessions still fails closed with that cause named. The dashboard stop button and interactive `/makina-stop` are kill
 switches: they confirm the named running sessions, then interrupt every one
 immediately through the host cancellation API, cancel in-flight gates and abort
 prompts rather than waiting for a scheduler boundary; landed work is preserved.
