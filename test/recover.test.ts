@@ -210,9 +210,44 @@ test("read-only admission pins interrupted integration edits and host recovery p
   )
 })
 
+test("interrupted integration plan-record edits are discarded while implementation edits are preserved", async () => {
+  const h = await completedFixture()
+  await writeFile(join(h.path, REL, "SCOPE.md"), "changed scope\n")
+  await writeFile(join(h.path, REL, "extra.md"), "new record\n")
+  await writeFile(join(h.path, "unaccepted.ts"), "preserve this work\n")
+  const logs: string[] = []
+  const release = await acquireLock(h.root, SLUG)
+  try {
+    expect(
+      await preserveIntegrationEdits(h.root, h.plan, h.config, (line) => logs.push(line)),
+    ).toBe(await revParse(h.path, "HEAD"))
+    expect(logs.some((line) => line.includes("Discarded unauthorized plan-record edits"))).toBe(
+      true,
+    )
+  } finally {
+    await release()
+  }
+  expect(await readFile(join(h.path, REL, "SCOPE.md"), "utf8")).toBe("# Approved scope\n")
+  expect(await Bun.file(join(h.path, REL, "extra.md")).exists()).toBe(false)
+  expect(await readFile(join(h.path, "unaccepted.ts"), "utf8")).toBe("preserve this work\n")
+  expect(await gitOk(h.path, ["status", "--porcelain"])).toBe("")
+})
+
+test("plan-record-only interrupted edits are discarded without an empty preservation commit", async () => {
+  const h = await completedFixture()
+  const head = await revParse(h.path, "HEAD")
+  await writeFile(join(h.path, REL, "SCOPE.md"), "changed scope\n")
+  const release = await acquireLock(h.root, SLUG)
+  try {
+    expect(await preserveIntegrationEdits(h.root, h.plan, h.config)).toBeUndefined()
+  } finally {
+    await release()
+  }
+  expect(await revParse(h.path, "HEAD")).toBe(head)
+  expect(await readFile(join(h.path, REL, "SCOPE.md"), "utf8")).toBe("# Approved scope\n")
+})
+
 test.each([
-  "protected",
-  "untracked-record",
   "pending",
   "active",
   "wrong-branch",
@@ -224,8 +259,6 @@ test.each([
   const h = await completedFixture()
   const before = await revParse(h.path, "HEAD")
   await writeFile(join(h.path, "unaccepted.ts"), "preserve this work\n")
-  if (kind === "protected") await writeFile(join(h.path, REL, "SCOPE.md"), "changed scope\n")
-  if (kind === "untracked-record") await writeFile(join(h.path, REL, "extra.md"), "new record\n")
   if (kind === "pending") h.checkpoint.tasks.b.stage = "failed"
   if (kind === "active") h.checkpoint.phase = "integrating"
   if (kind === "wrong-branch") await gitOk(h.path, ["checkout", "-b", "unowned"])

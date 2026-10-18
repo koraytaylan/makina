@@ -448,7 +448,7 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
   if (previous?.phase === "landed") {
     return `nothing to run: plan ${slug} is already landed`
   }
-  const preserved = await preserveIntegrationEdits(root, plan, config)
+  const preserved = await preserveIntegrationEdits(root, plan, config, log)
   if (preserved)
     log(
       `Preserved unaccepted interrupted integration edits at ${preserved}; fresh integration gates and independent review remain required`,

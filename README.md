@@ -223,7 +223,11 @@ under the run lock before fresh integration gates and independent review. Staged
 versions remain in ancestry before working-tree edits are committed; binaries,
 deletions, modes and untracked files are preserved. This never publishes task
 completion on the base or skips final acceptance; dirty pending-task checkouts,
-protected plan edits, wrong ownership and active Git operations still fail closed.
+wrong ownership and active Git operations still fail closed. A lost fixer may
+also leave an unauthorized edit under `docs/plans`; admission pins it with the
+rest of the overlay, then the host restores those committed plan records under
+the lock and preserves only the implementation remainder as unaccepted, so an
+immutable requirement is never amended by recovery.
 On resume, pending-task feasibility witnesses use the pinned accepted integration
 history for their prerequisites, while the `$integration` feasibility witness uses
 the pinned published approval baseline, where its baseline-only assumptions were

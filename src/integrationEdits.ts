@@ -3,6 +3,9 @@ import { lstat, readFile, readlink } from "node:fs/promises"
 import { join } from "node:path"
 import { gitOk } from "./git.ts"
 
+/** Every approved plan document lives here; roles never write it during execution. */
+export const PLAN_RECORDS_ROOT = "docs/plans"
+
 /** Pin unaccepted integration edits, including index state, binary files, modes and untracked files. */
 export async function integrationEditsSnapshot(directory: string): Promise<string> {
   const protectedChanges = await gitOk(directory, [
@@ -10,10 +13,20 @@ export async function integrationEditsSnapshot(directory: string): Promise<strin
     "--porcelain",
     "--untracked-files=all",
     "--",
-    "docs/plans",
+    PLAN_RECORDS_ROOT,
   ])
   if (protectedChanges.trim())
     throw new Error("refused: interrupted integration edits change protected plan records")
+  return integrationEditsFingerprint(directory)
+}
+
+/**
+ * Fingerprint every dirty byte without judging ownership. Read-only admission
+ * uses it to pin an overlay that may still contain a lost fixer's unauthorized
+ * plan-record edit; the host discards those records under its run lock before
+ * preserving the implementation remainder.
+ */
+export async function integrationEditsFingerprint(directory: string): Promise<string> {
   const hash = createHash("sha256")
   const streams = await Promise.all(
     [

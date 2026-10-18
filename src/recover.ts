@@ -4,10 +4,15 @@ import { join } from "node:path"
 import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { commitAll, currentBranch, gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
-import { integrationEditsSnapshot } from "./integrationEdits.ts"
+import {
+  integrationEditsFingerprint,
+  integrationEditsSnapshot,
+  PLAN_RECORDS_ROOT,
+} from "./integrationEdits.ts"
+import { isolatedCheckout } from "./lifecycle.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { loadPlan, withFrontmatter } from "./plan.ts"
-import { planRecordIntegrityIssues, repairedPlanDocument } from "./planRecord.ts"
+import { planRecordIntegrityIssues, repairedPlanDocument, restorePlanRecord } from "./planRecord.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "./types.ts"
 
@@ -57,7 +62,12 @@ export async function verifiedExecutionBaseline(
     : integration
   const integrated = issues.length
     ? undefined
-    : await loadPlan(join(checkout.path, checkpoint.planDir))
+    : await loadIntegratedPlan(
+        root,
+        checkout.path,
+        checkpoint,
+        await planRecordDirty(checkout.path),
+      )
   return {
     plan: executionProgressPlan(plan, checkpoint, integrated),
     ref,
@@ -74,6 +84,34 @@ export async function verifiedExecutionBaseline(
       await verifyFactoryRunAdmission(root, plan, config)
     },
   }
+}
+
+async function planRecordDirty(checkout: string): Promise<boolean> {
+  const status = await gitOk(checkout, [
+    "status",
+    "--porcelain",
+    "--untracked-files=all",
+    "--",
+    PLAN_RECORDS_ROOT,
+  ])
+  return status.trim() !== ""
+}
+
+/**
+ * Read saved task records from the committed plan branch when a lost fixer left
+ * unauthorized plan-record edits. Read-only admission must judge the approved
+ * record, never the dirty overlay that the host will discard under its lock.
+ */
+function loadIntegratedPlan(
+  root: string,
+  checkout: string,
+  checkpoint: Checkpoint,
+  dirty: boolean,
+): Promise<Plan> {
+  if (!dirty) return loadPlan(join(checkout, checkpoint.planDir))
+  return isolatedCheckout(root, checkpoint.planBranch, (directory) =>
+    loadPlan(join(directory, checkpoint.planDir)),
+  )
 }
 
 function executionProgressPlan(plan: Plan, checkpoint: Checkpoint, integrated?: Plan): Plan {
@@ -168,33 +206,45 @@ export async function preserveIntegrationEdits(
   root: string,
   plan: Plan,
   config: FactoryConfig,
+  log?: (message: string) => void,
 ): Promise<string | undefined> {
   await verifyFactoryRunAdmission(root, plan, config)
   const checkpoint = await loadCheckpoint(root, plan.slug)
   if (!checkpoint || checkpoint.phase === "landed") return
   await assertBaselineCheckout(root, config.baseBranch, checkpoint.base)
   const checkout = recoveryCheckoutPaths(root, plan, checkpoint)[0]!
-  const snapshot = await assertOwnedCheckout(
+  const overlay = await assertOwnedCheckout(
     root,
     checkout,
     resumableIntegrationEdits(plan, checkpoint, checkout),
   )
-  if (!snapshot) return
+  if (!overlay) return
   await verifyProgress(root, plan, checkpoint, {
     base: checkpoint.base,
     integration: await revParse(checkout.path, "HEAD"),
   })
-  if ((await integrationEditsSnapshot(checkout.path)) !== snapshot)
+  if ((await integrationEditsFingerprint(checkout.path)) !== overlay)
     throw new Error("Interrupted integration edits changed before checkpointing")
+  if (await discardProtectedPlanEdits(checkout.path))
+    log?.(
+      `Discarded unauthorized plan-record edits in ${checkout.path}; the committed approved record is unchanged`,
+    )
+  if (await statusClean(checkout.path)) return
+  const snapshot = await integrationEditsSnapshot(checkout.path)
   await preserveIntegrationIndex(checkout, snapshot)
-  const head = (await statusClean(checkout.path))
-    ? await revParse(checkout.path, "HEAD")
-    : await commitAll(checkout.path, "chore: preserve unaccepted interrupted integration edits")
+  await commitAll(checkout.path, "chore: preserve unaccepted interrupted integration edits")
   if (!(await statusClean(checkout.path)))
     throw new Error(
       "Integration checkout changed while preserving interrupted edits; fresh verification is required",
     )
-  return head
+  return revParse(checkout.path, "HEAD")
+}
+
+/** Roles never write approved plan records; discard such overlay edits before preserving the remainder. */
+async function discardProtectedPlanEdits(checkout: string): Promise<boolean> {
+  if (!(await planRecordDirty(checkout))) return false
+  await restorePlanRecord(checkout, PLAN_RECORDS_ROOT)
+  return true
 }
 
 /** Retain staged-only bytes in ancestry before staging the final working tree; a crash leaves both recoverable. */
@@ -548,7 +598,7 @@ async function assertOwnedCheckout(
   }
   await assertNoGitOperation(checkout.path)
   if (await statusClean(checkout.path)) return
-  if (allowIntegrationEdits) return integrationEditsSnapshot(checkout.path)
+  if (allowIntegrationEdits) return integrationEditsFingerprint(checkout.path)
   throw new Error(
     `refused: checkout is dirty and has no resumable integration edits: ${checkout.path}`,
   )
