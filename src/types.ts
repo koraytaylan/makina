@@ -219,6 +219,8 @@ export interface IntegrationProgress {
   lastFindings?: number
   /** Last review/fix action, so a stop or failure can name what prevented landing. */
   lastDetail?: string
+  /** Consecutive rounds restarted because a bound role session disappeared. */
+  sessionRecoveries?: number
 }
 
 export type Severity = "blocker" | "major" | "minor"

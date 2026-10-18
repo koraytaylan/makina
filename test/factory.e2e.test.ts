@@ -49,6 +49,7 @@ const PLAN_RECORD_PATH = "docs/plans/0001-add-math-module"
 const DEFAULT_DEVELOPER_ATTEMPTS = 4
 const DEFAULT_INTEGRATION_REVIEW_ROUNDS = 3
 const REPEATED_GATE_ATTEMPTS_WITH_ARCHITECT = 3
+const REVIEWS_WITH_ONE_LOST_SESSION = 3
 const LONG_FAILURE_DETAILS = 4500
 const HOURS_LONG_PROOF_MS = 28_800_000
 const WHITESPACE_CHECK = { name: "whitespace", command: "git diff --check", scope: "task" as const }
@@ -269,6 +270,11 @@ class FakeApi implements SessionApi {
     return this.sessions.get(sessionId)?.prompts ?? []
   }
 
+  /** Simulate the host deleting one session (and, for a parent, its future spawns). */
+  loseSession(sessionId: string): void {
+    this.sessions.delete(sessionId)
+  }
+
   create(input?: Record<string, unknown>): Promise<{ id: string }> {
     const record = input ?? {}
     const id = `child-${this.created.length + 1}`
@@ -288,10 +294,12 @@ class FakeApi implements SessionApi {
 
   get(input: { sessionID: string }): Promise<Record<string, unknown>> {
     const session = this.sessions.get(input.sessionID)
+    if (!session)
+      return Promise.reject(new Error(`Session.NotFoundError: ${input.sessionID} was deleted`))
     return Promise.resolve({
       id: input.sessionID,
       model: this.parentModel,
-      location: { directory: session?.directory ?? "" },
+      location: { directory: session.directory },
     })
   }
 
@@ -858,6 +866,111 @@ test("integration reviewer edits invalidate acceptance and require fresh gates a
   )
   expect(gates).toHaveLength(2)
   expect(await readFile(join(h.root, "src/mathmod.ts"), "utf8")).toContain("Reviewer edit")
+})
+
+test("a vanished integration review session restarts the same round in a fresh session", async () => {
+  let reviews = 0
+  const h = await harness("lost-integration-review", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: () => {
+      reviews++
+      if (reviews === 1) throw new Error("Session.NotFoundError: review session deleted")
+      return verdictReply("ACCEPT")
+    },
+  })
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  expect(reviews).toBe(2)
+  expect(h.logs.some((line) => line.includes("restarting the round in fresh sessions"))).toBe(true)
+  expect(await loadCheckpoint(h.root, "0001-add-math-module")).toMatchObject({
+    phase: "landed",
+    integration: { rounds: 1, sessionRecoveries: 0 },
+  })
+})
+
+test("a vanished reviewer session restarts review without spending a review or developer retry", async () => {
+  let reviews = 0
+  const h = await harness("lost-reviewer-session", "true", {
+    develop: DEVELOP,
+    review: () => {
+      reviews++
+      if (reviews === 1) throw new Error("Session.NotFoundError: reviewer deleted")
+      return verdictReply("ACCEPT")
+    },
+    integration: ACCEPT,
+  })
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  // The first task review is lost and retried once; the second task reviews once.
+  expect(reviews).toBe(REVIEWS_WITH_ONE_LOST_SESSION)
+  const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+  expect(task?.reviewAttempts).toBe(0)
+  expect(task?.developerFailureCount ?? 0).toBe(0)
+  expect(task?.transientRetries).toBe(1)
+})
+
+test("a vanished developer session restarts the stage without spending a developer retry", async () => {
+  let developers = 0
+  const h = await harness("lost-developer-session", "true", {
+    develop: ({ prompt }) => {
+      developers++
+      if (developers === 1) throw new Error("Session.NotFoundError: developer deleted")
+      return devWork(prompt)
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  expect(developers).toBeGreaterThanOrEqual(2)
+  const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+  expect(task?.developerFailureCount ?? 0).toBe(0)
+  expect(task?.developerFailures ?? []).toHaveLength(0)
+  expect(task?.transientRetries).toBe(1)
+  expect(h.logs.some((line) => line.includes("restarting the stage in a fresh session"))).toBe(true)
+})
+
+test("a vanished integration fixer restarts with the same findings and still converges", async () => {
+  let fixers = 0
+  const h = await harness("lost-integration-fixer", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ({ ordinal }) =>
+      ordinal === 1
+        ? verdictReply("REJECT", [{ title: "correct the contract", severity: "minor" }])
+        : verdictReply("ACCEPT"),
+    integrationFix: () => {
+      fixers++
+      if (fixers === 1) throw new Error("Session.NotFoundError: fixer deleted")
+      return "Fixed the reported finding."
+    },
+  })
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  expect(fixers).toBe(2)
+  expect(
+    h.logs.some((line) => line.includes("starting a fresh fixer with the same findings")),
+  ).toBe(true)
+  expect(await loadCheckpoint(h.root, "0001-add-math-module")).toMatchObject({ phase: "landed" })
+})
+
+test("deleting the invoking session mid-run continues integration in durable parentless roles", async () => {
+  let loseParent: (() => void) | undefined
+  const h = await harness("lost-invoking-session", "true", {
+    develop: async ({ prompt }) => {
+      const reply = await devWork(prompt)
+      loseParent?.()
+      return reply
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  loseParent = () => h.api.loseSession("fake-parent")
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  expect(h.api.created.some((entry) => !("parentID" in entry))).toBe(true)
+  expect(await loadCheckpoint(h.root, "0001-add-math-module")).toMatchObject({ phase: "landed" })
 })
 
 test("task gates cannot certify a checkout by changing its approved proof artifacts", async () => {

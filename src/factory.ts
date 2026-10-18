@@ -60,10 +60,12 @@ import { taskReviewDiff } from "./reviewDiff.ts"
 import { startStopMonitor } from "./runControl.ts"
 import {
   finishRoleSession,
+  isSessionLostError,
   parseModelRef,
   promptAndExtract,
   roleMilestone,
   type SessionApi,
+  SessionLostError,
   SessionTurnError,
   type SpawnOptions,
   selectedSessionModel,
@@ -101,6 +103,8 @@ const MERGE_TOTAL_CAP = MERGE_CAP * MERGE_REFILLS
 const INTEGRATION_ROUND_CEILING_FACTOR = 4
 const CONFLICT_MARKER_PATTERN = /^(?:<<<<<<< |=======\r?$|>>>>>>> )/mu
 const MAX_ROLE_SUMMARY_CHARACTERS = 4000
+/** Bound fresh-session restarts for one stage; a lost host session is not a code failure. */
+const MAX_ROLE_SESSION_RECOVERIES = 3
 
 /** Role subagents never spawn their own subagents and never touch git history: the host owns branches and commits. */
 const ROLE_DENIALS = [
@@ -514,9 +518,12 @@ async function initializeCheckpoint(
   checkpoint.invokingSessionID = invokingSessionID
   checkpoint.stopReason = undefined
   checkpoint.failureReason = undefined
-  // A fresh invocation gets a fresh no-progress budget, while cumulative rounds
-  // still count toward the integration ceiling and are never reset by a rerun.
-  if (checkpoint.integration) checkpoint.integration.stalled = 0
+  // A fresh invocation gets a fresh no-progress and session-recovery budget,
+  // while cumulative rounds still count toward the integration ceiling.
+  if (checkpoint.integration) {
+    checkpoint.integration.stalled = 0
+    checkpoint.integration.sessionRecoveries = 0
+  }
   checkpoint.phase = "running"
   await saveCheckpoint(root, checkpoint)
   return checkpoint
@@ -838,15 +845,15 @@ async function runTask(
   },
 ): Promise<TaskOutcome> {
   const context = await prepareTask(deps, options)
-  let outcome: TaskOutcome | undefined
+  let outcome: TaskOutcome = {
+    task: context.task,
+    ok: false,
+    detail: "host lifecycle failed before a task outcome was recorded",
+  }
   let summary = "Task orchestration could not finish."
-  let driven = false
+  const orchestration: { driven?: boolean } = {}
   try {
-    await startTaskOrchestrator(context)
-    const orchestrator = context.deps.taskOrchestrator
-    if (!orchestrator) throw new Error("task orchestrator was not created")
-    driven = true
-    const result = await driveTaskOrchestrator(orchestrator, createTaskDriver(context))
+    const result = await driveFreshOrchestrators(context, orchestration)
     outcome = { task: context.task, ...result.outcome }
     summary = result.summary
     return outcome
@@ -864,17 +871,46 @@ async function runTask(
       await removeDeveloper(context)
     } finally {
       if (context.deps.taskOrchestrator) {
-        if (!driven)
+        if (orchestration.driven !== true)
           await finishTrackedSession(deps, deps.invokingSessionID, context.deps.taskOrchestrator.id)
-        await finishTaskOrchestrator(
-          context.deps.taskOrchestrator,
-          outcome ?? {
-            ok: false,
-            detail: "host lifecycle failed before a task outcome was recorded",
-          },
-          summary,
-        )
+        await finishTaskOrchestrator(context.deps.taskOrchestrator, outcome, summary)
       }
+    }
+  }
+}
+
+/**
+ * Drive a coordinator to a verified outcome, replacing a deleted coordinator
+ * session with a fresh one bound to the persisted task stage.
+ */
+async function driveFreshOrchestrators(
+  context: TaskRunContext,
+  orchestration: { driven?: boolean },
+): Promise<{ outcome: { ok: boolean; detail: string }; summary: string }> {
+  const { deps, checkpoint, tstate } = context
+  for (let attempt = 0; ; attempt++) {
+    // biome-ignore lint/performance/noAwaitInLoops: each replacement coordinator continues the same task.
+    await startTaskOrchestrator(context)
+    const orchestrator = context.deps.taskOrchestrator
+    if (!orchestrator) throw new Error("task orchestrator was not created")
+    orchestration.driven = true
+    try {
+      return await driveTaskOrchestrator(orchestrator, createTaskDriver(context))
+    } catch (error) {
+      // A deleted coordinator is a host-state failure, not a task failure.
+      if (
+        !(error instanceof SessionLostError) ||
+        tstate.stage === "done" ||
+        attempt >= MAX_ROLE_SESSION_RECOVERIES
+      )
+        throw error
+      context.deps.taskOrchestrator = undefined
+      tstate.transientRetries += 1
+      await saveCheckpoint(deps.root, checkpoint)
+      deps.log(
+        `task ${context.task.id}: orchestrator session disappeared; starting a fresh coordinator at ${tstate.stage}`,
+      )
+      await removeDeveloper(context)
     }
   }
 }
@@ -1137,12 +1173,7 @@ interface TaskDriveState {
 function createTaskDriver(context: TaskRunContext): TaskDriver {
   const state: TaskDriveState = {
     context,
-    stage:
-      context.task.status === "in_review"
-        ? "gate"
-        : implementationRole(context) === "architect"
-          ? "architect"
-          : "develop",
+    stage: initialTaskStage(context),
     accepted: false,
   }
   return {
@@ -1154,7 +1185,7 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
       context.deps = { ...context.deps, taskSignal: signal }
       try {
         signal.throwIfAborted()
-        const progress = await advanceTaskStage(state, instructions)
+        const progress = await advanceTaskWithSessionRecovery(state, instructions, signal)
         if (!progress.done) signal.throwIfAborted()
         return progress
       } catch (error) {
@@ -1162,6 +1193,54 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
         return terminalTaskProgress(await failTask(context, errorMessage(error)))
       }
     },
+  }
+}
+
+/** Resume at the persisted stage so a replacement orchestrator cannot replay landed or reviewed work. */
+function initialTaskStage(context: TaskRunContext): TaskDriveState["stage"] {
+  const persisted = context.tstate.stage
+  if (persisted === "review" || persisted === "land") return "review"
+  if (persisted === "gate" || context.task.status === "in_review") return "gate"
+  return implementationRole(context) === "architect" ? "architect" : "develop"
+}
+
+/**
+ * Retry one stage after its role session disappeared. Session recovery uses a
+ * separate bounded budget and never consumes developer, gate or review caps.
+ */
+async function advanceTaskWithSessionRecovery(
+  state: TaskDriveState,
+  instructions: string,
+  signal: AbortSignal,
+): Promise<TaskProgress> {
+  for (;;) {
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: each replacement session continues the same stage.
+      return await advanceTaskStage(state, instructions)
+    } catch (error) {
+      signal.throwIfAborted()
+      if (!(error instanceof SessionLostError)) throw error
+      const { context } = state
+      const { deps, tstate, checkpoint } = context
+      const recoveries = tstate.transientRetries + 1
+      if (recoveries > MAX_ROLE_SESSION_RECOVERIES) throw error
+      tstate.transientRetries = recoveries
+      await saveCheckpoint(deps.root, checkpoint)
+      deps.log(
+        `task ${context.task.id}: role session disappeared at ${state.stage}; restarting the stage in a fresh session (${recoveries}/${MAX_ROLE_SESSION_RECOVERIES})`,
+      )
+      await roleMilestone(
+        deps.api,
+        deps.invokingSessionID,
+        `Task ${context.task.id}: a ${state.stage} role session disappeared; the host is restarting the stage in a fresh session.`,
+        {
+          task: context.task.id,
+          stage: state.stage,
+          recovery: recoveries,
+        },
+      )
+      await removeDeveloper(context)
+    }
   }
 }
 
@@ -1243,6 +1322,7 @@ async function advanceTaskImplementation(
     reply = await developTask(context, prompt, instructions)
   } catch (error) {
     context.deps.taskSignal?.throwIfAborted()
+    if (error instanceof SessionLostError) throw error
     if (error instanceof SessionTurnError)
       return escalateTaskBlocker(
         state,
@@ -1558,6 +1638,8 @@ async function requestTaskReview(
     }
   }
   // Cleanup and snapshot errors must remain terminal, never be mistaken for a recoverable model reply.
+  // A vanished reviewer session is recoverable in a fresh independent session.
+  if (deliveryError instanceof SessionLostError) throw deliveryError
   if (deliveryError) throw new ReviewDeliveryError(deliveryError.message, { cause: deliveryError })
   return verdict
 }
@@ -2151,14 +2233,28 @@ async function integrationReview(
     const budget = integrationBudgetFailure(progress, noProgressCap, ceiling)
     if (budget) return budget
     const round = progress.rounds + 1
-    // biome-ignore lint/performance/noAwaitInLoops: Each review/fix round changes the tree judged by the next.
-    const result = await integrationReviewRound({
-      deps,
-      checkpoint,
-      integrationWorktree,
-      round,
-      failures,
-    })
+    let result: IntegrationRound
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: Each review/fix round changes the tree judged by the next.
+      result = await integrationReviewRound({
+        deps,
+        checkpoint,
+        integrationWorktree,
+        round,
+        failures,
+      })
+    } catch (error) {
+      const recovered = await recoverLostIntegrationSession({
+        deps,
+        checkpoint,
+        progress,
+        round,
+        error,
+      })
+      if (recovered) return recovered
+      continue
+    }
+    progress.sessionRecoveries = 0
     const settled = await settleIntegrationRound({
       deps,
       checkpoint,
@@ -2167,6 +2263,36 @@ async function integrationReview(
       round,
     })
     if (settled) return settled
+  }
+}
+
+/**
+ * A vanished role session is a host-state failure, not a rejected round. Keep
+ * the round and finding budget intact, discard only the dead conversation, and
+ * let the next iteration spawn fresh review/fix sessions. The restart count is
+ * persisted and bounded so a recurring host deletion still fails closed.
+ */
+async function recoverLostIntegrationSession(options: {
+  deps: FactoryDeps
+  checkpoint: Checkpoint
+  progress: NonNullable<Checkpoint["integration"]>
+  round: number
+  error: unknown
+}): Promise<IntegrationOutcome | undefined> {
+  const { deps, checkpoint, progress, round, error } = options
+  if (deps.signal?.aborted) throw error
+  if (!isSessionLostError(error)) throw error
+  const recoveries = (progress.sessionRecoveries ?? 0) + 1
+  progress.sessionRecoveries = recoveries
+  progress.lastDetail = `round ${round}: a role session disappeared; restarting the round in fresh sessions`
+  deps.log(
+    `integration round ${round}: ${progress.lastDetail} (${recoveries}/${MAX_ROLE_SESSION_RECOVERIES}): ${errorMessage(error)}`,
+  )
+  await saveCheckpoint(deps.root, checkpoint)
+  if (recoveries <= MAX_ROLE_SESSION_RECOVERIES) return undefined
+  return {
+    ok: false,
+    detail: `role sessions disappeared ${recoveries} consecutive times at round ${round} after all tasks were accepted; the host keeps deleting the run's session family, so a fresh invocation or a durable host session is required`,
   }
 }
 
@@ -2504,29 +2630,75 @@ async function integrationFix(
     round,
     evidenceRoot: join(slugDir(deps.root, plan.slug), "reviews"),
   })
-  const fixerSessionId = await spawnTrackedSession(deps, {
-    parentID: invokingSessionID,
-    title: `Architect: integration fixes — round ${round}`,
-    directory: integrationWorktree,
-    agent: "build",
-    permissions: architectVerificationRules(),
-    model: archModel,
-    verification: integrationChecks(plan, config),
-    unrestrictedVerification: true,
-  })
+  let failure: unknown
   try {
-    await promptAndExtract(api, fixerSessionId, request.packet, {
-      retries: config.agentRetries,
-      backoffMs: config.agentRetryBackoffMs,
-      signal: deps.signal,
+    await runIntegrationFixer(deps, {
+      integrationWorktree,
+      round,
+      archModel,
+      packet: request.packet,
+      verify: request.verify,
     })
-  } finally {
-    await finishTrackedSession(deps, invokingSessionID, fixerSessionId)
-    await request.verify()
+  } catch (error) {
+    failure = error
   }
-  await restorePlanRecord(integrationWorktree, plan.relPath)
-  if (!(await statusClean(integrationWorktree))) {
-    await commitAll(integrationWorktree, `chore: address integration round ${round} findings`)
+  // A vanished fixer leaves recoverable partial work, so checkpoint it before
+  // restarting. Any other failure keeps the dirty overlay for guarded resume.
+  if (failure === undefined || failure instanceof SessionLostError) {
+    await restorePlanRecord(integrationWorktree, plan.relPath)
+    if (!(await statusClean(integrationWorktree))) {
+      await commitAll(integrationWorktree, `chore: address integration round ${round} findings`)
+    }
   }
+  if (failure) throw failure
   return (await revParse(integrationWorktree, "HEAD")) !== before
+}
+
+/**
+ * Ask a fresh architect to fix the same findings. If its session disappears,
+ * restart only the fixer conversation; the complete findings packet, gate
+ * outputs and any committed partial work remain available to the next one.
+ */
+async function runIntegrationFixer(
+  deps: FactoryDeps,
+  options: {
+    integrationWorktree: string
+    round: number
+    archModel: string
+    packet: string
+    verify: () => Promise<void>
+  },
+): Promise<void> {
+  const { api, plan, config, invokingSessionID, log } = deps
+  const { integrationWorktree, round, archModel, packet, verify } = options
+  for (let attempt = 0; ; attempt++) {
+    // biome-ignore lint/performance/noAwaitInLoops: each replacement fixer session continues the same findings.
+    const fixerSessionId = await spawnTrackedSession(deps, {
+      parentID: invokingSessionID,
+      title: `Architect: integration fixes — round ${round}`,
+      directory: integrationWorktree,
+      agent: "build",
+      permissions: architectVerificationRules(),
+      model: archModel,
+      verification: integrationChecks(plan, config),
+      unrestrictedVerification: true,
+    })
+    try {
+      await promptAndExtract(api, fixerSessionId, packet, {
+        retries: config.agentRetries,
+        backoffMs: config.agentRetryBackoffMs,
+        signal: deps.signal,
+      })
+      return
+    } catch (error) {
+      if (!(error instanceof SessionLostError) || attempt >= MAX_ROLE_SESSION_RECOVERIES)
+        throw error
+      log(
+        `Factory ${plan.slug}: integration fixer session disappeared (${attempt + 1}/${MAX_ROLE_SESSION_RECOVERIES}); starting a fresh fixer with the same findings`,
+      )
+    } finally {
+      await finishTrackedSession(deps, invokingSessionID, fixerSessionId)
+      await verify()
+    }
+  }
 }

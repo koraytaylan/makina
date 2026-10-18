@@ -5,12 +5,14 @@ import { noop } from "../src/noop.ts"
 import {
   extractReplyAfter,
   finishRoleSession,
+  isSessionLostError,
   notifier,
   parseModelRef,
   promptAndExtract,
   REPORT_FRAME,
   roleMilestone,
   type SessionApi,
+  SessionLostError,
   SessionTurnError,
   selectedSessionModel,
   spawnSession,
@@ -267,6 +269,23 @@ test("gives up after exhausting retries", async () => {
   await expect(
     promptAndExtract(api, "s1", "do a thing", { retries: 2, backoffMs: 1 }),
   ).rejects.toThrow(regexPattern2)
+})
+
+test("a deleted role session fails fast as a recoverable session loss", async () => {
+  const api = new Fake()
+  api.context = () => Promise.reject(new Error("Session.NotFoundError: deleted by host"))
+  let prompts = 0
+  api.prompt = () => {
+    prompts++
+    return Promise.resolve({})
+  }
+  const failure = await promptAndExtract(api, "s1", "do a thing", {
+    retries: 3,
+    backoffMs: 1,
+  }).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(SessionLostError)
+  expect(isSessionLostError(failure)).toBe(true)
+  expect(prompts).toBe(0)
 })
 
 test("a session that produced no new answer cannot reuse an earlier acceptance", async () => {
@@ -1051,7 +1070,7 @@ test("spawns a child session with the parsed model ref", async () => {
     model: "test/m#high",
   })
   expect(id).toBe("child-1")
-  expect(operations).toEqual(["create", "move", "wait", "get", "environment"])
+  expect(operations).toEqual(["get", "create", "move", "wait", "get", "environment"])
   expect(variables.CARGO_TARGET_DIR).toBe(`${buildDirectory("/wt")}/target`)
   await access(variables.TMPDIR)
   expect(directory).toBe("/wt")
@@ -1065,6 +1084,51 @@ test("spawns a child session with the parsed model ref", async () => {
   })
   await finishRoleSession(api, "s1", id)
   await expect(access(variables.TMPDIR)).rejects.toThrow()
+})
+
+test("a deleted parent session yields a durable parentless replacement child", async () => {
+  const created: Record<string, unknown>[] = []
+  let directory = ""
+  const api = {
+    create: (input?: Record<string, unknown>) =>
+      Promise.resolve().then(() => {
+        created.push(input ?? {})
+        return { id: `child-${created.length}` }
+      }),
+    move: (input: { directory: string }) => {
+      directory = input.directory
+      return Promise.resolve(undefined)
+    },
+    wait: () => Promise.resolve(undefined),
+    get: (input: { sessionID: string }) => {
+      if (input.sessionID === "lost-parent")
+        return Promise.reject(new Error("Session.NotFoundError: parent deleted"))
+      return Promise.resolve({ location: { directory } })
+    },
+    interrupt: () => Promise.resolve(undefined),
+    environment: () => Promise.resolve(),
+  } as unknown as SessionApi
+  const id = await spawnSession(api, {
+    parentID: "lost-parent",
+    title: "developer",
+    directory: "/wt",
+    agent: "build",
+    permissions: [],
+    model: "test/model",
+  })
+  expect(id).toBe("child-1")
+  expect(created[0]).not.toHaveProperty("parentID")
+  expect(created[0]).toMatchObject({ location: { directory: "/wt" } })
+})
+
+test("finishing an already-deleted role session does not mask its outcome", async () => {
+  const api = {
+    interrupt: () => Promise.reject(new Error("Session.NotFoundError: already gone")),
+    environment: () => Promise.resolve(),
+    clearEnvironment: () => Promise.resolve(),
+    synthetic: () => Promise.resolve({}),
+  } as unknown as SessionApi
+  await finishRoleSession(api, "parent", "deleted-child")
 })
 
 test("refuses a child whose host did not apply its worktree move", async () => {

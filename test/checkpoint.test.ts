@@ -147,6 +147,7 @@ test("integration review progress survives a snapshot round trip", async () => {
       stalled: 1,
       lastFindings: 4,
       lastDetail: "round 2 rejected 4 findings",
+      sessionRecoveries: 1,
     },
     tasks: {},
   }
@@ -156,6 +157,7 @@ test("integration review progress survives a snapshot round trip", async () => {
     stalled: 1,
     lastFindings: 4,
     lastDetail: "round 2 rejected 4 findings",
+    sessionRecoveries: 1,
   })
 })
 
@@ -167,6 +169,8 @@ test.each([
   { integration: { rounds: 1, stalled: -1 } },
   { integration: { rounds: 1, stalled: 0, lastFindings: -1 } },
   { integration: { rounds: 1, stalled: 0, lastFindings: "4" } },
+  { integration: { rounds: 1, stalled: 0, sessionRecoveries: -1 } },
+  { integration: { rounds: 1, stalled: 0, sessionRecoveries: "2" } },
   { integration: [] },
 ])("malformed integration progress is refused: %j", async (invalid) => {
   await fixture()

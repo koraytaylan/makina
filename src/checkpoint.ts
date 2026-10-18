@@ -157,6 +157,10 @@ function validIntegrationProgress(value: unknown): boolean {
       (typeof record.lastFindings === "number" &&
         Number.isSafeInteger(record.lastFindings) &&
         record.lastFindings >= 0)) &&
+    (record.sessionRecoveries === undefined ||
+      (typeof record.sessionRecoveries === "number" &&
+        Number.isSafeInteger(record.sessionRecoveries) &&
+        record.sessionRecoveries >= 0)) &&
     (record.lastDetail === undefined || typeof record.lastDetail === "string")
   )
 }

@@ -131,10 +131,51 @@ export class TransientError extends Error {}
 /** An explicit failed host/model turn: preserve its diagnostic without re-observing or resubmitting it. */
 export class SessionTurnError extends TransientError {}
 
+/**
+ * A bound role session no longer exists (the host deleted or replaced it).
+ * Retrying the same conversation cannot recover it; the owning stage must
+ * retry with a fresh role session instead.
+ */
+export class SessionLostError extends TransientError {}
+
 class SessionInterruptedError extends TransientError {}
+
+/** Host diagnostic shapes that mean the session itself is gone, never a generic 404. */
+export function isSessionLostError(value: unknown): boolean {
+  if (value instanceof SessionLostError) return true
+  if (!value || typeof value !== "object") return false
+  const record = value as Record<string, unknown>
+  for (const key of ["name", "_tag", "type", "code", "message"]) {
+    const field = record[key]
+    if (typeof field === "string" && lostSessionField(field)) return true
+  }
+  if (!("cause" in record) || record.cause === undefined) return false
+  return isSessionLostError(record.cause)
+}
+
+function lostSessionField(field: string): boolean {
+  return (
+    field === "session.not-found" ||
+    field === "session.not_found" ||
+    LOST_SESSION_TAG_PATTERN.test(field) ||
+    LOST_SESSION_MESSAGE_PATTERN.test(field) ||
+    LOST_SESSION_STATE_PATTERN.test(field)
+  )
+}
+
+/** A deleted session will never answer; retrying it would only burn the transport budget. */
+function throwIfSessionLost(error: unknown, sessionId: string): void {
+  if (error instanceof SessionLostError) throw error
+  if (isSessionLostError(error))
+    throw new SessionLostError(`role session ${sessionId} no longer exists`, { cause: error })
+}
 
 const HOST_REQUEST_TIMEOUT_MS = 30_000
 const HOST_REQUEST_TIMEOUT_MESSAGE = "host request timed out"
+const LOST_SESSION_TAG_PATTERN = /Session\.?NotFound(?:Error)?/u
+const LOST_SESSION_MESSAGE_PATTERN = /session\b.*\bnot found\b/iu
+const LOST_SESSION_STATE_PATTERN =
+  /session\b.*(?:does not exist|no longer exists|was deleted|has been deleted)/iu
 const MAX_ACTIVITY_WARNINGS = 5
 const activityWarnings = new WeakMap<SessionApi, Map<string, Set<string>>>()
 const roleEnvironments = new WeakMap<SessionApi, Map<string, () => Promise<void>>>()
@@ -387,53 +428,100 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
   if (!api.interrupt) throw new Error("refused: host cannot cancel role child execution")
   if (!api.environment)
     throw new Error("refused: host cannot isolate role child build environments")
-  const session = await boundedTurn(
-    (signal) =>
-      api.create(
-        {
-          parentID: options.parentID,
-          title: `${options.title} · ${options.model}`,
-          agent: options.agent,
-          location: { directory: options.directory },
-          permissions: options.permissions,
-          model: parseModelRef(options.model),
-        },
-        { signal },
-      ),
-    HOST_REQUEST_TIMEOUT_MS,
-  )
+  const session = await createRoleSession(api, options)
   try {
-    await moveSessionToDirectory(api, session.id, options.directory)
-    await isolateRoleEnvironment(api, session.id, options.directory)
-    if (options.verification)
-      bindVerification(
-        session.id,
-        options.directory,
-        options.verification,
-        options.unrestrictedVerification,
-      )
-    await roleMilestone(
-      api,
-      options.parentID,
-      options.startedMessage ?? `${options.title} started on ${options.model} (${session.id}).`,
-      {
-        childSessionID: session.id,
-        model: options.model,
-        stage: "started",
-      },
-    )
+    await prepareRoleSession(api, options, session.id)
   } catch (error) {
     try {
       await boundedTurn(
         (signal) => api.remove({ sessionID: session.id }, { signal }),
         HOST_REQUEST_TIMEOUT_MS,
       )
+    } catch (cleanupError) {
+      if (!isSessionLostError(cleanupError)) throw cleanupError
     } finally {
       await disposeRoleEnvironment(api, session.id)
     }
+    if (!(error instanceof SessionLostError) && isSessionLostError(error))
+      throw new SessionLostError(`role session ${session.id} disappeared during setup`, {
+        cause: error,
+      })
     throw error
   }
   return session.id
+}
+
+/** Move, isolate, authorize and announce one freshly created role child. */
+async function prepareRoleSession(
+  api: SessionApi,
+  options: SpawnOptions,
+  sessionId: string,
+): Promise<void> {
+  await moveSessionToDirectory(api, sessionId, options.directory)
+  await isolateRoleEnvironment(api, sessionId, options.directory)
+  if (options.verification)
+    bindVerification(
+      sessionId,
+      options.directory,
+      options.verification,
+      options.unrestrictedVerification,
+    )
+  await roleMilestone(
+    api,
+    options.parentID,
+    options.startedMessage ?? `${options.title} started on ${options.model} (${sessionId}).`,
+    {
+      childSessionID: sessionId,
+      model: options.model,
+      stage: "started",
+    },
+  )
+}
+
+/**
+ * Create a role child under its parent when that parent still exists. A host
+ * deletion removes the parent's session tree, so a resumed stage must be able
+ * to spawn a durable replacement instead of failing every new role with
+ * `Session.NotFoundError`.
+ */
+async function createRoleSession(api: SessionApi, options: SpawnOptions): Promise<{ id: string }> {
+  const parentID = await liveParentID(api, options.parentID)
+  try {
+    return await createChildSession(api, options, parentID)
+  } catch (error) {
+    if (!(parentID && isSessionLostError(error))) throw error
+    return createChildSession(api, options, undefined)
+  }
+}
+
+async function liveParentID(api: SessionApi, parentID: string): Promise<string | undefined> {
+  try {
+    await boundedTurn(
+      (signal) => api.get({ sessionID: parentID }, { signal }),
+      HOST_REQUEST_TIMEOUT_MS,
+    )
+    return parentID
+  } catch (error) {
+    // A transient read failure preserves the normal parented spawn; only a
+    // proven missing session authorizes a parentless replacement.
+    return isSessionLostError(error) ? undefined : parentID
+  }
+}
+
+function createChildSession(
+  api: SessionApi,
+  options: SpawnOptions,
+  parentID: string | undefined,
+): Promise<{ id: string }> {
+  const input: Record<string, unknown> = {
+    title: `${options.title} · ${options.model}`,
+    agent: options.agent,
+    location: { directory: options.directory },
+    permissions: options.permissions,
+    model: parseModelRef(options.model),
+  }
+  if (parentID) input.parentID = parentID
+  return boundedTurn((signal) => api.create(input, { signal }), HOST_REQUEST_TIMEOUT_MS)
 }
 
 async function isolateRoleEnvironment(
@@ -468,16 +556,24 @@ export async function moveSessionToDirectory(
   directory: string,
 ): Promise<void> {
   if (!api.move) throw new Error("refused: host cannot move role children into their worktrees")
-  await boundedTurn(async (signal) => {
-    await api.move?.({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
-    await api.wait({ sessionID: sessionId }, { signal })
-    const child = await api.get({ sessionID: sessionId }, { signal })
-    const location = child.location as { directory?: string } | string | undefined
-    const actual = typeof location === "string" ? location : location?.directory
-    if (actual !== directory) {
-      throw new Error(`refused: role child ${sessionId} did not move to ${directory}`)
-    }
-  }, HOST_REQUEST_TIMEOUT_MS)
+  try {
+    await boundedTurn(async (signal) => {
+      await api.move?.({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
+      await api.wait({ sessionID: sessionId }, { signal })
+      const child = await api.get({ sessionID: sessionId }, { signal })
+      const location = child.location as { directory?: string } | string | undefined
+      const actual = typeof location === "string" ? location : location?.directory
+      if (actual !== directory) {
+        throw new Error(`refused: role child ${sessionId} did not move to ${directory}`)
+      }
+    }, HOST_REQUEST_TIMEOUT_MS)
+  } catch (error) {
+    if (isSessionLostError(error))
+      throw new SessionLostError(`role session ${sessionId} disappeared before its work began`, {
+        cause: error,
+      })
+    throw error
+  }
 }
 
 /** Stop a child and retain its inspectable transcript before announcing its completion. */
@@ -513,6 +609,9 @@ async function interruptRole(api: SessionApi, sessionId: string, timeoutMs: numb
       timeoutMs,
     )
   } catch (error) {
+    // The session is already gone: there is no turn left to interrupt, and
+    // cleanup must not replace the stage outcome with a NotFound failure.
+    if (isSessionLostError(error)) return
     throw new TransientError(
       `cannot confirm interruption of role session ${sessionId}: ${String(error)}`,
       { cause: error },
@@ -628,6 +727,7 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
     }
     return reply.text
   } catch (error) {
+    throwIfSessionLost(error, sessionId)
     if (error instanceof SessionTurnError) throw error
     if (permanentProviderError(error)) throw new SessionTurnError(formatTurnError(error))
     if (error instanceof SessionInterruptedError) {
