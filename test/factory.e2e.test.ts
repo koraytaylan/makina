@@ -2113,6 +2113,13 @@ function scopedIntegrationActivity(activity: Record<string, unknown>[]) {
   }
 }
 
+async function danglingReviewWorktrees(root: string): Promise<string[]> {
+  const listing = await sh(root, "git worktree list --porcelain")
+  return listing.output
+    .split("\n")
+    .filter((line) => line.startsWith("worktree ") && line.includes("/lifecycle"))
+}
+
 test(
   "one integration round scans early and late defect scopes before one fix, then re-verifies the entire new snapshot",
   async () => {
@@ -2248,6 +2255,7 @@ test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
       expect(scopes.length).toBeGreaterThan(2)
       expect(new Set(scopes).size).toBe(scopes.length)
       expect(finalReviews).toBe(1)
+      expect(h.api.maxConcurrentSessions).toBeGreaterThan(1)
       expect(scopedIntegrationActivity(h.api.activity)).toEqual({ batch: true, final: true })
       for (const entry of h.api.created.filter((created) =>
         String(created.title).startsWith("Architect: integration review"),
@@ -2265,6 +2273,7 @@ test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
       })
       expect(finalReviews).toBe(mode === "final-reject" ? 1 : 0)
     }
+    expect(await danglingReviewWorktrees(h.root)).toEqual([])
     expect(h.logs.some((line) => line.startsWith("Integration review evidence:"))).toBe(true)
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -2288,13 +2297,16 @@ test(
       return boundedReceipt(prompt)
     })
     expect(await h.run()).toStartWith("stopped safely")
-    expect(scopes).toHaveLength(1)
+    expect(scopes.length).toBeGreaterThanOrEqual(1)
+    expect(scopes.length).toBeLessThanOrEqual(h.config.concurrency)
     expect(finals).toBe(0)
-    const first = scopes[0]
+    const first = scopes[0]!
+    expect(await danglingReviewWorktrees(h.root)).toEqual([])
     expect(await h.run()).toStartWith("completed:")
     expect(scopes.length).toBeGreaterThan(2)
-    expect(scopes[1]).not.toBe(first)
+    expect(scopes.slice(1)).not.toContain(first)
     expect(finals).toBe(1)
+    expect(await danglingReviewWorktrees(h.root)).toEqual([])
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -2330,9 +2342,11 @@ test(
     })
     try {
       await expect(h.run()).rejects.toThrow("provider.invalid-request (HTTP 413)")
-      expect(
-        h.api.prompts.filter((prompt) => prompt.startsWith(BOUNDED_REVIEW_PREFIX)),
-      ).toHaveLength(1)
+      const reviewPrompts = h.api.prompts.filter((prompt) =>
+        prompt.startsWith(BOUNDED_REVIEW_PREFIX),
+      )
+      expect(reviewPrompts.length).toBeGreaterThanOrEqual(1)
+      expect(reviewPrompts.length).toBeLessThanOrEqual(h.config.concurrency)
       expect(
         h.api.created.some((entry) => String(entry.title).includes("final cross-cutting")),
       ).toBe(false)
@@ -2344,6 +2358,7 @@ test(
         (await loadCheckpoint(h.root, "0001-add-math-module"))!.base,
       )
       expect(await Bun.file(join(h.root, "docs", "large-collateral.md")).exists()).toBe(false)
+      expect(await danglingReviewWorktrees(h.root)).toEqual([])
     } finally {
       stub.mockRestore()
     }

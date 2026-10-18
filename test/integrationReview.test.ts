@@ -16,6 +16,10 @@ const LARGE_TEST_TIMEOUT_MS = 60_000
 const MULTILEVEL_MATERIAL_BYTES = 26_000_000
 const LONG_SUMMARY_CHARS = 1800
 const SMALL_SCALAR_BYTES = 4
+const PARALLEL_BATCHES = 3
+const SLOW_REVIEW_MS = 20
+const FAST_REVIEW_MS = 1
+const BATCH_INDEX = /batch (\d+)\//u
 const ID = "bound-scope"
 const SUMMARY =
   "Checked shared parser inputs, consumers and fail-closed ownership boundaries against source and gate evidence."
@@ -126,6 +130,39 @@ test(
   LARGE_TEST_TIMEOUT_MS,
 )
 
+test("batch reviews run concurrently up to the configured limit and findings keep source order", async () => {
+  const h = await fixture("source\n".repeat(MAX_INTEGRATION_PACKET_BYTES * PARALLEL_BATCHES))
+  let active = 0
+  let peak = 0
+  let calls = 0
+  const total = splitIntegrationMaterial(h.packet).length
+  const verdict = await boundedIntegrationReview(
+    { ...h, concurrency: PARALLEL_BATCHES },
+    async (request) => {
+      calls++
+      active++
+      peak = Math.max(peak, active)
+      const index = Number(BATCH_INDEX.exec(request.label)?.[1]) - 1
+      await new Promise((resolve) =>
+        setTimeout(resolve, index === 0 || index === total - 1 ? SLOW_REVIEW_MS : FAST_REVIEW_MS),
+      )
+      active--
+      return index === 0 || index === total - 1
+        ? { verdict: "REJECT", findings: [{ title: `defect-${index}` }] }
+        : accept(request)
+    },
+  )
+  expect(peak).toBe(PARALLEL_BATCHES)
+  expect(calls).toBe(total)
+  expect(verdict?.findings.map((finding) => finding.title)).toEqual([
+    "defect-0",
+    `defect-${total - 1}`,
+  ])
+  expect(verdict?.findings.map((finding) => finding.note)).toEqual(
+    expect.arrayContaining([expect.stringContaining("Host scope")]),
+  )
+})
+
 test.each(["batch", "final"])(
   "a %s rejection stops acceptance without losing the finding",
   async (phase) => {
@@ -188,10 +225,10 @@ test("an invalid later verdict retains earlier findings but cannot claim full re
     calls++
     return calls === 1 ? { verdict: "REJECT", findings: [{ title: "known real defect" }] } : null
   })
-  expect(calls).toBe(2)
+  expect(calls).toBe(splitIntegrationMaterial(h.packet).length)
   expect(verdict?.verdict).toBe("REJECT")
   expect(verdict?.findings[0]?.title).toBe("known real defect")
-  expect(verdict?.findings[1]?.note).toContain("remaining scopes were not reviewed")
+  expect(verdict?.findings[1]?.note).toContain("coverage cannot be accepted")
 })
 
 test("aggregated fix requests stay bounded without dropping late findings or acceptance requirements", async () => {

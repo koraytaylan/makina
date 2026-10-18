@@ -23,7 +23,10 @@ export interface IntegrationReviewRequest {
   packet: string
   label: string
   id?: string
+  directory?: string
 }
+
+type IsolateReview<T> = (work: (directory: string) => Promise<T>) => Promise<T>
 
 interface Evidence {
   file: string
@@ -51,6 +54,7 @@ interface ReviewContext {
   ) => IntegrationDecision | null | Promise<IntegrationDecision | null>
   signal?: AbortSignal
   log?: (message: string) => void
+  isolate?: IsolateReview<IntegrationDecision | null>
 }
 
 /** Preserve the ordinary verdict parser, but fail closed on missing, stale or oversized batch receipts. */
@@ -147,9 +151,14 @@ export function integrationReceiptInstructions(id: string): string {
   return `Return exactly one JSON verdict with "review_id":${JSON.stringify(id)}, "verdict":"ACCEPT" or "REJECT", "findings":[], and "summary":"...". ACCEPT requires zero findings and a nonempty summary of cross-file interfaces, invariants, risks and checks (at most ${SUMMARY_BYTES} UTF-8 bytes as a JSON string); identify actual components, not just "looks good". A receipt for any other scope cannot count as acceptance.`
 }
 
-function scopePacket(context: ReviewContext, node: ReviewNode, kind: string): string {
+function scopePacket(
+  context: ReviewContext,
+  node: ReviewNode,
+  kind: string,
+  directory: string,
+): string {
   return `You are the integration reviewer for a host-partitioned plan review, running as a fresh isolated architect subagent. Judge, do not implement: no source, plan record, Git state or review-evidence writes; ignored diagnostic build output is permitted.
-Your working directory is the plan-branch checkout: ${context.worktree}.
+Your working directory is an isolated review checkout pinned to the reviewed plan branch: ${directory}.
 Pinned range: ${context.base}..${context.head}. Scope: ${node.id}; ${kind}; complete original-packet byte coverage [${node.start},${node.end}).
 Read the host manifest at ${context.manifest}; it locates the complete original review packet, all exact evidence chunks, plan documents, instruction-file paths, task acceptance criteria and unabridged host gate output. Read and obey those instructions; access neighboring chunks and actual source as necessary, using bounded reads rather than dumping the whole packet into context.
 For a batch, review ALL supplied material, including collateral files, partial-file continuations, binary/mode/rename/deletion changes and gate evidence; it is not a standalone whole-product acceptance. For synthesis/final review, independently examine cross-batch construction/consumer sites, shared APIs, dependency boundaries, state lifetime/teardown, untrusted-input bounds, fail-closed cases, joint acceptance and every invariant; accepted child summaries do not replace this analysis. Inspect actual source and broaden diagnostics when needed. Do not accept missing coverage or rely on a worker's completion claims. Every task's original acceptance criteria remain mandatory; no requirement or gate may be waived.
@@ -167,10 +176,10 @@ async function decide(
 ): Promise<IntegrationDecision | null> {
   context.signal?.throwIfAborted()
   await verifyEvidence(context)
-  const packet = scopePacket(context, node, kind)
-  assertIntegrationPacket(packet)
-  try {
-    const decision = await context.judge({ packet, label: kind, id: node.id })
+  const work = async (directory: string): Promise<IntegrationDecision | null> => {
+    const packet = scopePacket(context, node, kind, directory)
+    assertIntegrationPacket(packet)
+    const decision = await context.judge({ packet, label: kind, id: node.id, directory })
     if (
       decision?.verdict === "ACCEPT" &&
       (decision.findings.length ||
@@ -180,6 +189,9 @@ async function decide(
     )
       throw new Error("Integration review acceptance has no valid bounded scope receipt")
     return decision
+  }
+  try {
+    return context.isolate ? await context.isolate(work) : await work(context.worktree)
   } finally {
     await verifyEvidence(context)
   }
@@ -220,51 +232,95 @@ async function receipt(
   return { ...node, evidence, material }
 }
 
-function reviewLevel(
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  work: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const results = new Array<R>(items.length)
+  const width = Math.min(Math.max(1, Math.floor(limit)), items.length)
+  let failed = false
+  let failure: unknown
+  const workers = Array.from({ length: width }, (_, worker) => {
+    const indices: number[] = []
+    for (let index = worker; index < items.length; index += width) indices.push(index)
+    return indices.reduce(async (previous, index) => {
+      await previous
+      if (failed) return
+      try {
+        results[index] = await work(items[index]!, index)
+      } catch (error) {
+        failed = true
+        failure = error
+      }
+    }, Promise.resolve())
+  })
+  await Promise.all(workers)
+  if (failed) throw failure
+  return results
+}
+
+type ScopeOutcome = { node: ReviewNode } | { findings: Finding[]; invalid?: boolean }
+
+async function reviewLevel(
   context: ReviewContext,
   nodes: ReviewNode[],
   kind: string,
+  concurrency: number,
 ): Promise<ReviewNode[] | Verdict | null> {
-  const findings: Finding[] = []
-  return nodes
-    .reduce<Promise<ReviewNode[] | null>>(async (previous, node, index) => {
-      const accepted = await previous
-      if (!accepted) return null
-      const decision = await decide(context, node, `${kind} ${index + 1}/${nodes.length}`)
-      if (!decision) {
-        findings.push({
-          title: `Integration ${kind} scope produced no valid verdict`,
-          severity: "blocker",
-          note: `Scope ${node.id}; remaining scopes were not reviewed. Full acceptance is unavailable.`,
-        })
-        return null
-      }
+  const decisions = await mapLimit(nodes, concurrency, (node, index) => {
+    context.signal?.throwIfAborted()
+    return decide(context, node, `${kind} ${index + 1}/${nodes.length}`)
+  })
+  const outcomes = await Promise.all(
+    decisions.map(async (decision, index): Promise<ScopeOutcome> => {
+      const node = nodes[index]!
+      if (!decision)
+        return {
+          invalid: true,
+          findings: [
+            {
+              title: `Integration ${kind} scope produced no valid verdict`,
+              severity: "blocker",
+              note: `Scope ${node.id}; its coverage cannot be accepted. Full acceptance is unavailable.`,
+            },
+          ],
+        }
       if (decision.verdict === "REJECT") {
-        findings.push(...(await rejectedScope(context, node, decision)))
         context.log?.(
           `Integration ${kind} ${index + 1}/${nodes.length}: findings retained; continuing review of the pinned snapshot`,
         )
-        return accepted
+        return { findings: await rejectedScope(context, node, decision) }
       }
-      accepted.push(await receipt(context, node, decision))
-      return accepted
-    }, Promise.resolve([]))
-    .then(async (accepted) => {
-      if (!findings.length) return accepted
-      const evidence = await store(
-        context,
-        `findings-${digest(kind)}.json`,
-        JSON.stringify(
-          { kind, complete: accepted !== null, scopes: nodes.map((node) => node.id), findings },
-          null,
-          2,
-        ),
-      )
-      context.log?.(
-        `Integration ${kind}: ${findings.length} finding(s) retained at ${evidence.file}; no synthesis or acceptance is permitted`,
-      )
-      return { verdict: "REJECT" as const, findings }
-    })
+      return { node: await receipt(context, node, decision) }
+    }),
+  )
+  const accepted: ReviewNode[] = []
+  const findings: Finding[] = []
+  for (const outcome of outcomes) {
+    if ("node" in outcome) accepted.push(outcome.node)
+    else findings.push(...outcome.findings)
+  }
+  if (!findings.length) return accepted
+  const evidence = await store(
+    context,
+    `findings-${digest(kind)}.json`,
+    JSON.stringify(
+      {
+        kind,
+        complete: !outcomes.some((outcome) => "invalid" in outcome),
+        scopes: nodes.map((node) => node.id),
+        findings,
+      },
+      null,
+      2,
+    ),
+  )
+  context.log?.(
+    `Integration ${kind}: ${findings.length} finding(s) retained at ${evidence.file}; no synthesis or acceptance is permitted`,
+  )
+  return { verdict: "REJECT" as const, findings }
 }
 
 async function rejectedScope(
@@ -355,12 +411,16 @@ function synthesisNodes(
   )
 }
 
-async function finishReview(
-  context: ReviewContext,
-  accepted: ReviewNode[],
-  total: number,
-  tier = 0,
-): Promise<Verdict | null> {
+interface FinishReviewOptions {
+  context: ReviewContext
+  accepted: ReviewNode[]
+  total: number
+  concurrency: number
+  tier?: number
+}
+
+async function finishReview(options: FinishReviewOptions): Promise<Verdict | null> {
+  const { context, accepted, total, concurrency, tier = 0 } = options
   assertCoverage(accepted, 0, total)
   const parents = await synthesisNodes(context, accepted, tier)
   if (parents.length === 1) {
@@ -376,9 +436,9 @@ async function finishReview(
   }
   if (parents.length >= accepted.length)
     throw new Error("Integration review synthesis cannot reduce its input")
-  const reviewed = await reviewLevel(context, parents, `synthesis tier ${tier + 1}`)
+  const reviewed = await reviewLevel(context, parents, `synthesis tier ${tier + 1}`, concurrency)
   if (!Array.isArray(reviewed)) return reviewed
-  return finishReview(context, reviewed, total, tier + 1)
+  return finishReview({ context, accepted: reviewed, total, concurrency, tier: tier + 1 })
 }
 
 /** Exact full-packet coverage, fresh bounded leaf reviews, then bounded reduction and independent cross-cutting acceptance. */
@@ -391,10 +451,13 @@ export async function boundedIntegrationReview(
     evidenceRoot: string
     signal?: AbortSignal
     log?: (message: string) => void
+    isolate?: IsolateReview<IntegrationDecision | null>
+    concurrency?: number
   },
   judge: ReviewContext["judge"],
 ): Promise<Verdict | null> {
   input.signal?.throwIfAborted()
+  const concurrency = Math.max(1, Math.floor(input.concurrency ?? 1))
   if (Buffer.byteLength(input.packet) <= MAX_INTEGRATION_PACKET_BYTES) {
     assertIntegrationPacket(input.packet)
     return judge({ packet: input.packet, label: "" })
@@ -442,7 +505,7 @@ export async function boundedIntegrationReview(
   input.log?.(
     `Integration review evidence: ${context.manifest}; ${original.bytes} original UTF-8 bytes; ${nodes.length} exhaustive batches; pinned ${input.base}..${input.head}`,
   )
-  const leaves = await reviewLevel(context, nodes, "batch")
+  const leaves = await reviewLevel(context, nodes, "batch", concurrency)
   if (!Array.isArray(leaves)) return leaves
-  return finishReview(context, leaves, original.bytes)
+  return finishReview({ context, accepted: leaves, total: original.bytes, concurrency })
 }

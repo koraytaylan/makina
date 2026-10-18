@@ -36,6 +36,7 @@ import {
   integrationReceiptInstructions,
   parseIntegrationDecision,
 } from "./integrationReview.ts"
+import { isolatedCheckout } from "./lifecycle.ts"
 import { noop } from "./noop.ts"
 import { loadPlan, withFrontmatter } from "./plan.ts"
 import { architectTaskChecks, integrationChecks, taskChecks } from "./planChecks.ts"
@@ -2020,6 +2021,8 @@ async function checkedIntegrationVerdict(
         evidenceRoot: join(slugDir(deps.root, deps.plan.slug), "reviews"),
         signal: deps.signal,
         log: deps.log,
+        concurrency: deps.config.concurrency,
+        isolate: (work) => isolatedCheckout(deps.root, reviewedHead, work),
       },
       (request) => judgeIntegrationScope(options, reviewedHead, snapshot, request),
     )
@@ -2062,12 +2065,24 @@ async function judgeIntegrationScope(
   const { deps, integrationWorktree, round } = options
   if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
   await assertIntegrationSnapshot(integrationWorktree, head, snapshot)
+  const worktree = request.directory ?? integrationWorktree
   deps.log(
     `Integration review round ${round}${request.label ? `: ${request.label}` : ""}; ${Buffer.byteLength(request.packet)} UTF-8 packet bytes`,
   )
   let decision: IntegrationDecision | null
   try {
-    decision = await integrationVerdict({ deps, worktree: integrationWorktree, round, ...request })
+    decision = await integrationVerdict({
+      deps,
+      worktree,
+      round,
+      packet: request.packet,
+      label: request.label,
+      id: request.id,
+    })
+    if (!(await statusClean(worktree)))
+      throw new IntegrationReviewChangedError(
+        "Integration reviewer changed its isolated review checkout",
+      )
   } finally {
     await assertIntegrationSnapshot(integrationWorktree, head, snapshot)
   }

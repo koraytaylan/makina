@@ -231,7 +231,7 @@ token/context-limit override). Small reviews retain one fresh session; larger
 ones preserve the entire original packet—diff, instructions, every task's
 acceptance criteria and all supplied gate evidence—in private `.makina/factory/<slug>/reviews/`
 artifacts, then deliver exact ordered chunks of at most 192 KiB to fresh pinned
-architect reviewers, sequentially within the configured worker cap. Nothing is
+architect reviewers, concurrently within the configured worker cap. Nothing is
 truncated or filtered to `touches`; long lines, Unicode and binary patches remain
 lossless, including paths outside task ownership hints.
 Every batch must explicitly accept its snapshot-bound scope with zero findings
@@ -243,9 +243,15 @@ batch acceptances alone cannot land a plan. Source/Git or evidence mutation,
 missing/stale scope receipts, invalid verdicts, cancellation, provider rejection
 or any finding fails closed; fixes require fresh gates and a new review tree,
 and interrupted partial coverage is never reused as acceptance on resume.
-Within a pinned review pass, valid rejections do not stop the scan: every batch
-at that level is reviewed before one architect fix pass receives the complete
-finding set, including references to unmodified original reviewer reports.
+Within a pinned review pass, valid rejections do not stop the scan: batches run
+concurrently up to the configured `concurrency` cap (with deterministic result
+ordering), and every batch at that level is reviewed before one architect fix
+pass receives the complete finding set, including references to unmodified
+original reviewer reports. Each batch and synthesis review runs in its own
+disposable detached checkout pinned to the reviewed plan commit, so diagnostics
+cannot race in the integration checkout. Worktree registration/removal is
+serialized; every checkout is force-removed and pruned in a `finally` path on
+success, rejection, cancellation, provider failure or mutation detection.
 Synthesis/acceptance cannot proceed while any finding remains. Invalid verdicts,
 transport failures, cancellation and mutation still stop safely; an incomplete
 scan is not represented as complete coverage. Large aggregated fix requests also

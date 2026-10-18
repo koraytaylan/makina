@@ -122,6 +122,10 @@ host permission enforcement:
   preserving original reports and all findings; invalid/incomplete delivery never
   establishes coverage, aggregated fix requests remain bounded/lossless, and no
   accepted old scope may substitute for fresh review after an implementation edit.
+- Review batches may run concurrently only within the configured worker cap and
+  in disposable per-batch checkouts; serialize worktree registration/removal and
+  force-remove/prune every isolated checkout in `finally` on success or failure,
+  with deterministic result ordering and no shared diagnostic writes.
 - Review diffs must combine all best common ancestors after recovery, never pick
   the smallest diff or hide collateral edits by filtering to touches; protected
   plan records are checked separately, and conflicting inherited source fails closed.

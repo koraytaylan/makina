@@ -5,6 +5,7 @@ import { buildDirectory, executionEnvironment } from "./execution.ts"
 import { executionIssue, INTEGRATION_EXECUTION } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
 import { gitOk, revParse } from "./git.ts"
+import { noop } from "./noop.ts"
 import { taskChecks } from "./planChecks.ts"
 import type { ExecutionCheck, FactoryConfig, Gate, Plan } from "./types.ts"
 
@@ -166,34 +167,52 @@ async function assertWitnessRecord(directory: string, relPath: string): Promise<
     throw new Error("Execution witness changed the approved plan record")
 }
 
+let worktreeMutations: Promise<void> = Promise.resolve()
+
+/** Git worktree metadata is shared; serialize registration/removal while review work runs concurrently. */
+function serializedWorktree<T>(work: () => Promise<T>): Promise<T> {
+  const next = worktreeMutations.then(work, work)
+  worktreeMutations = next.then(noop, noop)
+  return next
+}
+
 /** Host-owned disposable checkout for lifecycle proofs; no source checkout, index or branch is changed. */
-export async function isolatedCheckout(
+export async function isolatedCheckout<T>(
   root: string,
   ref: string,
-  work: (directory: string) => Promise<void>,
-): Promise<void> {
+  work: (directory: string) => Promise<T>,
+): Promise<T> {
   const base = await revParse(root, ref)
   const environment = await executionEnvironment(root)
   const directory = join(environment.variables.TMPDIR!, "lifecycle")
   let attached = false
   try {
     // Hidden checkout hooks must not provision dependencies and conceal a missing approved setup route.
-    await gitOk(root, [
-      "-c",
-      "core.hooksPath=/dev/null",
-      "worktree",
-      "add",
-      "--detach",
-      directory,
-      base,
-    ])
+    await serializedWorktree(() =>
+      gitOk(root, [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "worktree",
+        "add",
+        "--detach",
+        directory,
+        base,
+      ]),
+    )
     attached = true
-    await work(directory)
+    const result = await work(directory)
     if ((await revParse(directory, "HEAD")) !== base)
       throw new Error("Execution witness changed Git history")
+    return result
   } finally {
     try {
-      if (attached) await gitOk(root, ["worktree", "remove", "--force", directory])
+      await serializedWorktree(async () => {
+        if (attached) await gitOk(root, ["worktree", "remove", "--force", directory]).catch(noop)
+        // A failed add can leave a registered or partial checkout; remove the
+        // disposable directory and prune its metadata in every exit path.
+        await rm(directory, { recursive: true, force: true }).catch(noop)
+        await gitOk(root, ["worktree", "prune"]).catch(noop)
+      })
     } finally {
       try {
         await environment.dispose()
