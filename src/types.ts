@@ -211,10 +211,12 @@ export interface Checkpoint {
   tasks: Record<string, TaskCheckpoint>
 }
 
-/** Review rounds already spent and consecutive rounds whose fix pass made no product change. */
+/** Review rounds already spent and consecutive rounds without converging findings. */
 export interface IntegrationProgress {
   rounds: number
   stalled: number
+  /** Best blocker-or-worse finding count; a later round must reduce it to count as progress. */
+  lastFindings?: number
   /** Last review/fix action, so a stop or failure can name what prevented landing. */
   lastDetail?: string
 }

@@ -146,10 +146,11 @@ host permission enforcement:
   do not re-submit admitted work merely because waiting or extraction failed.
 - Shared retry budgets survive intermediate successes and checkpoint resumes;
   exhausted development transfers actual ownership to the architect rather than
-  starting an unbounded retry loop; integration review progress (total rounds
-  and consecutive no-progress rounds) is checkpointed, productive fix rounds
-  continue automatically under a hard ceiling, and a resume continues at the
-  next round rather than restarting the budget; only repeated no-progress or the
+  starting an unbounded retry loop; integration review progress (total rounds,
+  best finding count and consecutive non-converging rounds) is checkpointed, a
+  round counts as productive only when its fix commits and the next complete
+  review reports strictly fewer findings, and a resume continues at the next
+  round rather than restarting the budget; repeated non-converging rounds or the
   ceiling fails closed.
 - An implementation run is host-owned background work: the tool returns after
   admission, a tool-call or session interruption must not abort the run or

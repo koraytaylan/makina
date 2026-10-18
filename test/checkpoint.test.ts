@@ -142,11 +142,21 @@ test("integration review progress survives a snapshot round trip", async () => {
     integrationWorktree: join(root, "wt"),
     startedAt: 0,
     updatedAt: 0,
-    integration: { rounds: 2, stalled: 1 },
+    integration: {
+      rounds: 2,
+      stalled: 1,
+      lastFindings: 4,
+      lastDetail: "round 2 rejected 4 findings",
+    },
     tasks: {},
   }
   await saveCheckpoint(root, checkpoint)
-  expect((await loadCheckpoint(root, "0001-a"))?.integration).toEqual({ rounds: 2, stalled: 1 })
+  expect((await loadCheckpoint(root, "0001-a"))?.integration).toEqual({
+    rounds: 2,
+    stalled: 1,
+    lastFindings: 4,
+    lastDetail: "round 2 rejected 4 findings",
+  })
 })
 
 test.each([
@@ -155,6 +165,8 @@ test.each([
   { integration: { rounds: "1", stalled: 0 } },
   { integration: { rounds: 1 } },
   { integration: { rounds: 1, stalled: -1 } },
+  { integration: { rounds: 1, stalled: 0, lastFindings: -1 } },
+  { integration: { rounds: 1, stalled: 0, lastFindings: "4" } },
   { integration: [] },
 ])("malformed integration progress is refused: %j", async (invalid) => {
   await fixture()

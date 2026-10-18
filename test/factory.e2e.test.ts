@@ -3285,7 +3285,7 @@ test("recurring plan drift exhausts existing integration rounds and preserves al
   h.config.integrationReviewIterations = 2
   const report = await h.run()
   expect(report).toStartWith(
-    "failed: integration review did not close (no productive integration fix in 2 consecutive round(s)",
+    "failed: integration review did not close (no integration review progress in 2 consecutive round(s)",
   )
   expect(report).toContain("last action:")
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
@@ -3357,14 +3357,22 @@ test(
     let reviews = 0
     const productiveFixRounds = 3
     const productiveReviewRounds = 4
+    const lastConvergedFindings = 1
     const h = await harness("integration-productive", "true", {
       develop: DEVELOP,
       review: ACCEPT,
       integration: () => {
         reviews += 1
-        return fixes >= productiveFixRounds
+        const remaining = productiveFixRounds - fixes
+        return remaining <= 0
           ? verdictReply("ACCEPT")
-          : verdictReply("REJECT", [{ title: `finding ${reviews}`, severity: "major" }])
+          : verdictReply(
+              "REJECT",
+              Array.from({ length: remaining }, (_, index) => ({
+                title: `finding ${reviews}-${index}`,
+                severity: "major" as const,
+              })),
+            )
       },
       integrationFix: async ({ prompt }) => {
         fixes += 1
@@ -3379,6 +3387,46 @@ test(
     expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.integration?.rounds).toBe(
       productiveReviewRounds,
     )
+    expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.integration?.lastFindings).toBe(
+      lastConvergedFindings,
+    )
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "constant review findings stop at the configured cap instead of the hard ceiling",
+  async () => {
+    let reviews = 0
+    let fixes = 0
+    const h = await harness("integration-treadmill", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: () => {
+        reviews += 1
+        return verdictReply("REJECT", [{ title: "same finding", severity: "major" }])
+      },
+      integrationFix: async ({ prompt }) => {
+        fixes += 1
+        await writeFile(join(checkoutOf(prompt), "docs", `treadmill-${fixes}.md`), "fixed\n")
+        return "Fix complete; the host still owns proof and acceptance."
+      },
+    })
+    h.config.integrationReviewIterations = 2
+    const report = await h.run()
+    expect(report).toStartWith(
+      "failed: integration review did not close (no integration review progress in 2 consecutive round(s)",
+    )
+    const expectedRounds = 3
+    const expectedStalled = 2
+    const bestFindings = 1
+    expect(reviews).toBe(expectedRounds)
+    expect(fixes).toBe(expectedRounds)
+    expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.integration).toMatchObject({
+      rounds: expectedRounds,
+      stalled: expectedStalled,
+      lastFindings: bestFindings,
+    })
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

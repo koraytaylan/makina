@@ -153,6 +153,10 @@ function validIntegrationProgress(value: unknown): boolean {
       (key) =>
         typeof record[key] === "number" && Number.isSafeInteger(record[key]) && record[key] >= 0,
     ) &&
+    (record.lastFindings === undefined ||
+      (typeof record.lastFindings === "number" &&
+        Number.isSafeInteger(record.lastFindings) &&
+        record.lastFindings >= 0)) &&
     (record.lastDetail === undefined || typeof record.lastDetail === "string")
   )
 }

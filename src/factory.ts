@@ -1995,36 +1995,104 @@ type IntegrationRound =
   | { kind: "accept" }
   | { kind: "stop" }
   | { kind: "blocked"; detail: string }
-  | { kind: "fix"; changed: boolean; detail: string }
+  | {
+      kind: "fix"
+      changed: boolean
+      detail: string
+      /** Review finding count; absent for gate or record-repair rounds. */
+      findings?: number
+      /** False when the review produced no valid/complete verdict, never progress. */
+      complete?: boolean
+    }
+
+type IntegrationOutcome = { ok: boolean; detail: string }
+
+/** Reject before another expensive round when the ceiling or convergence budget is spent. */
+function integrationBudgetFailure(
+  progress: NonNullable<Checkpoint["integration"]>,
+  noProgressCap: number,
+  ceiling: number,
+): IntegrationOutcome | undefined {
+  if (progress.rounds >= ceiling) {
+    return {
+      ok: false,
+      detail: `reached the ${ceiling}-round integration ceiling at ${progress.rounds} round(s) without ACCEPT; a fresh invocation does not reset this bound`,
+    }
+  }
+  if (progress.stalled >= noProgressCap) {
+    return {
+      ok: false,
+      detail: `no integration review progress in ${progress.stalled} consecutive round(s) after ${progress.rounds} total round(s)${progress.lastFindings !== undefined ? `; best review finding count was ${progress.lastFindings}` : ""}; failing closed instead of retrying`,
+    }
+  }
+  return undefined
+}
+
+/** A round is progress only when its fix commits and a complete review finds strictly fewer issues. */
+function applyRoundProgress(
+  progress: NonNullable<Checkpoint["integration"]>,
+  result: Extract<IntegrationRound, { kind: "fix" }>,
+): boolean {
+  if (result.complete === false) return false
+  if (result.findings === undefined) return result.changed
+  if (!result.changed) return false
+  if (progress.lastFindings !== undefined && result.findings >= progress.lastFindings) return false
+  progress.lastFindings = result.findings
+  return true
+}
+
+/** Persist a round outcome; undefined means the loop may run the next round. */
+async function settleIntegrationRound(options: {
+  deps: FactoryDeps
+  checkpoint: Checkpoint
+  progress: NonNullable<Checkpoint["integration"]>
+  result: IntegrationRound
+  round: number
+}): Promise<IntegrationOutcome | undefined> {
+  const { deps, checkpoint, progress, result, round } = options
+  progress.rounds = round
+  if (result.kind === "accept") {
+    progress.stalled = 0
+    progress.lastDetail = undefined
+    await saveCheckpoint(deps.root, checkpoint)
+    return { ok: true, detail: String(round) }
+  }
+  if (result.kind === "stop") {
+    await saveCheckpoint(deps.root, checkpoint)
+    return {
+      ok: false,
+      detail: `stop requested at an integration round boundary (${stopCause(deps)})`,
+    }
+  }
+  if (result.kind === "blocked") {
+    progress.lastDetail = result.detail
+    await saveCheckpoint(deps.root, checkpoint)
+    return { ok: false, detail: result.detail }
+  }
+  progress.stalled = applyRoundProgress(progress, result) ? 0 : progress.stalled + 1
+  progress.lastDetail = result.detail
+  await saveCheckpoint(deps.root, checkpoint)
+  return undefined
+}
 
 /**
- * Keep reviewing and fixing while each round leaves a product change, so a plan
- * reaches ACCEPT without a fresh invocation; fail closed on repeated no-progress.
+ * Keep reviewing and fixing while rounds converge, so a plan reaches ACCEPT
+ * without a fresh invocation; fail closed on repeated non-converging rounds.
  */
 async function integrationReview(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
   integrationWorktree: string,
-): Promise<{ ok: boolean; detail: string }> {
-  const { config, root } = deps
+): Promise<IntegrationOutcome> {
+  const { config } = deps
   const failures: { previous?: string } = {}
   const progress = checkpoint.integration ?? { rounds: 0, stalled: 0 }
   checkpoint.integration = progress
   const noProgressCap = Math.max(1, config.integrationReviewIterations)
   const ceiling = noProgressCap * INTEGRATION_ROUND_CEILING_FACTOR
   for (;;) {
-    if (progress.rounds >= ceiling) {
-      return {
-        ok: false,
-        detail: `reached the ${ceiling}-round integration ceiling at ${progress.rounds} round(s) without ACCEPT; a fresh invocation does not reset this bound`,
-      }
-    }
-    if (progress.stalled >= noProgressCap) {
-      return {
-        ok: false,
-        detail: `no productive integration fix in ${progress.stalled} consecutive round(s) after ${progress.rounds} total round(s); failing closed instead of retrying`,
-      }
-    }
+    const budget = integrationBudgetFailure(progress, noProgressCap, ceiling)
+    if (budget) return budget
     const round = progress.rounds + 1
     // biome-ignore lint/performance/noAwaitInLoops: Each review/fix round changes the tree judged by the next.
     const result = await integrationReviewRound({
@@ -2034,28 +2102,14 @@ async function integrationReview(
       round,
       failures,
     })
-    progress.rounds = round
-    if (result.kind === "accept") {
-      progress.stalled = 0
-      progress.lastDetail = undefined
-      await saveCheckpoint(root, checkpoint)
-      return { ok: true, detail: String(round) }
-    }
-    if (result.kind === "stop") {
-      await saveCheckpoint(root, checkpoint)
-      return {
-        ok: false,
-        detail: `stop requested at an integration round boundary (${stopCause(deps)})`,
-      }
-    }
-    if (result.kind === "blocked") {
-      progress.lastDetail = result.detail
-      await saveCheckpoint(root, checkpoint)
-      return { ok: false, detail: result.detail }
-    }
-    progress.stalled = result.changed ? 0 : progress.stalled + 1
-    progress.lastDetail = result.detail
-    await saveCheckpoint(root, checkpoint)
+    const settled = await settleIntegrationRound({
+      deps,
+      checkpoint,
+      progress,
+      result,
+      round,
+    })
+    if (settled) return settled
   }
 }
 
@@ -2115,11 +2169,14 @@ async function integrationReviewRound(options: {
   deps.log(
     `integration round ${round}: REJECT with ${findings.length} finding(s), running a fix pass`,
   )
+  const complete = verdict !== null
   const changed = await integrationFix(deps, { integrationWorktree, findings, round })
   return {
     kind: "fix",
     changed,
-    detail: `round ${round}: review rejected ${findings.length} finding(s); fix pass ${changed ? "committed changes" : "made no product change"}`,
+    findings: complete ? findings.length : undefined,
+    complete,
+    detail: `round ${round}: review ${complete ? `rejected ${findings.length} finding(s)` : "produced no valid verdict"}; fix pass ${changed ? "committed changes" : "made no product change"}`,
   }
 }
 
