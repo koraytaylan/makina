@@ -302,8 +302,12 @@ completion produces one framed final report, not an acknowledgement for each
 milestone. The `makina_implement` tool returns after the run is admitted, so a
 tool-call or session interruption cannot cancel it or discard landed work; the
 final report is delivered through the invoking conversation when the run
-settles. A safe stop is requested from the Makina dashboard or by interrupting
-before the run starts; plugin unload aborts active role work and releases locks.
+settles. The dashboard stop request is a kill switch: the host interrupts every
+tracked role session (task orchestrators and nested developer, reviewer and
+architect turns), cancels in-flight gates, and aborts prompts immediately rather
+than waiting for a scheduler boundary; landed work is preserved. A tool-call or
+session interruption before the run is admitted still refuses, and plugin unload
+aborts active role work and releases locks.
 
 `/makina-config` runs from the plugin's TUI entry (`src/tui.ts`, loaded via
 `tui.ts` beside `index.ts`): a base branch prompt, a land strategy select,

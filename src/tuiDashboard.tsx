@@ -1185,7 +1185,7 @@ async function requestDashboardStop(options: {
   const confirmed = await props.context.ui.dialog.confirm({
     title: `Stop ${plan.slug}?`,
     message:
-      "Makina finishes in-flight tasks, preserves landed work, then stops at a safe boundary.",
+      "Makina interrupts active role turns and gates through the host, preserves landed work, then stops.",
     label: { confirm: "Request safe stop", cancel: "Keep running" },
   })
   if (!confirmed) {
@@ -1196,7 +1196,7 @@ async function requestDashboardStop(options: {
     await reload()
     await props.context.ui.toast.show({
       title: "Stop requested",
-      message: `${plan.slug} will stop at a safe task boundary.`,
+      message: `${plan.slug} interrupts active role turns and gates, then stops.`,
       variant: "info",
     })
   } catch (cause) {

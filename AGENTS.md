@@ -156,7 +156,10 @@ host permission enforcement:
   admission, a tool-call or session interruption must not abort the run or
   discard landed work, the verified final report is delivered through the
   invoking conversation when it settles, and only a dashboard stop marker or
-  plugin unload aborts active role work.
+  plugin unload aborts active role work. A dashboard stop is a kill switch:
+  interrupt every tracked role session through the host cancellation API, cancel
+  gates, and abort prompts immediately; never defer a stop to a scheduler
+  boundary.
 - A stopped or failed run must name its actual cause and the last integration
   action in the report and checkpoint; never report only that the run stopped.
 - Local `.makina/factory.toml` settings are ignored by Git by default: a run

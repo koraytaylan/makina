@@ -57,6 +57,7 @@ import {
 import { preserveIntegrationEdits } from "./recover.ts"
 import { repairRunPlanRecord } from "./repair.ts"
 import { taskReviewDiff } from "./reviewDiff.ts"
+import { startStopMonitor } from "./runControl.ts"
 import {
   finishRoleSession,
   parseModelRef,
@@ -64,6 +65,7 @@ import {
   roleMilestone,
   type SessionApi,
   SessionTurnError,
+  type SpawnOptions,
   selectedSessionModel,
   spawnSession,
   TransientError,
@@ -172,8 +174,11 @@ export interface FactoryDeps {
   taskOrchestrator?: TaskOrchestrator
   /** Cancellation of the currently executing task-orchestrator tool. */
   taskSignal?: AbortSignal
-  /** Native tool interruption requests a cooperative stop after in-flight tasks finish. */
+  /** Run cancellation: dashboard stop, plugin unload, or caller interruption. */
   signal?: AbortSignal
+  /** Track every spawned role session so a stop can interrupt it through the host. */
+  trackSession?: (sessionId: string) => void
+  untrackSession?: (sessionId: string) => void
   log: (message: string) => void
   /**
    * Reports whether a model is available to this opencode instance in the
@@ -294,6 +299,22 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   }
   const roleDeps = await resolveRoleDependencies(deps)
   const release = await acquireLock(deps.root, deps.plan.slug)
+  await clearStopRequest(deps.root, deps.plan.slug)
+  const sessions = new Set<string>()
+  const monitor = startStopMonitor({
+    root: deps.root,
+    slug: deps.plan.slug,
+    api: deps.api,
+    sessions,
+    parentSignal: deps.signal,
+    log: deps.log,
+  })
+  const runDeps: FactoryDeps = {
+    ...roleDeps,
+    signal: monitor.controller.signal,
+    trackSession: (sessionId) => sessions.add(sessionId),
+    untrackSession: (sessionId) => sessions.delete(sessionId),
+  }
   const outcome = (async () => {
     try {
       // A fresh run may move the base before its plan branch exists; a resumed
@@ -301,7 +322,7 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
       if (!(await loadCheckpoint(deps.root, deps.plan.slug))) {
         await migrateLocalSettings(deps.root)
       }
-      const result = await runLockedFactory(roleDeps)
+      const result = await runLockedFactory(runDeps)
       const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
       return `${result}${warnings.length > 0 ? `\nActivity delivery warning(s): ${warnings.join("; ")}` : ""}`
     } catch (error) {
@@ -313,6 +334,7 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
         )
       throw error
     } finally {
+      monitor.dispose()
       await release()
     }
   })()
@@ -331,6 +353,26 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
   return start.kind === "refused" ? start.message : start.outcome
 }
 
+/** Spawn a role session and register it for immediate host interruption on stop. */
+async function spawnTrackedSession(deps: FactoryDeps, options: SpawnOptions): Promise<string> {
+  const id = await spawnSession(deps.api, options)
+  deps.trackSession?.(id)
+  return id
+}
+
+/** Finish and unregister a role session after its host turn is cancelled. */
+async function finishTrackedSession(
+  deps: FactoryDeps,
+  parentId: string,
+  sessionId: string,
+): Promise<void> {
+  try {
+    await finishRoleSession(deps.api, parentId, sessionId)
+  } finally {
+    deps.untrackSession?.(sessionId)
+  }
+}
+
 function runStopRequested(deps: FactoryDeps): Promise<boolean> {
   if (deps.signal?.aborted) return Promise.resolve(true)
   return stopRequested(deps.root, deps.plan.slug)
@@ -340,6 +382,9 @@ function runStopRequested(deps: FactoryDeps): Promise<boolean> {
 function stopCause(deps: FactoryDeps): string {
   if (deps.signal?.aborted) {
     const reason = deps.signal.reason
+    if (reason instanceof Error && reason.message === "stop requested from the dashboard") {
+      return reason.message
+    }
     if (reason instanceof Error && reason.message) return `interrupted: ${reason.message}`
     if (typeof reason === "string" && reason.trim() !== "") return `interrupted: ${reason}`
     return "interrupted by the host or tool"
@@ -410,6 +455,12 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
   try {
     return await runActiveFactory(deps, checkpoint, planBranch, integrationWorktree)
   } catch (error) {
+    if (await runStopRequested(deps)) {
+      checkpoint.phase = "stopped"
+      checkpoint.stopReason = stopCause(deps)
+      await saveCheckpoint(root, checkpoint)
+      return stoppedCheckpointReport(deps, checkpoint)
+    }
     checkpoint.phase = "failed"
     checkpoint.failureReason = errorMessage(error)
     await saveCheckpoint(root, checkpoint)
@@ -417,14 +468,24 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
   }
 }
 
-/** Reuse only matching run ownership, clear stale stop intent, and persist the new invoking session. */
+/** Name the stop cause, landed tasks and last integration action after an interrupted run. */
+function stoppedCheckpointReport(deps: FactoryDeps, checkpoint: Checkpoint): string {
+  const runnable = deps.plan.tasks.filter((task) => !task.gated)
+  const landed = runnable.filter((task) => checkpoint.tasks[task.id]?.stage === "done").length
+  const progress = checkpoint.integration
+  const attempted = progress
+    ? `; ${progress.rounds} integration round(s) attempted${progress.lastDetail ? `; last action: ${progress.lastDetail}` : ""}`
+    : ""
+  return `stopped safely: ${landed}/${runnable.length} task(s) landed${attempted}; reason: ${checkpoint.stopReason}; the plan is not landed — the plan branch ${checkpoint.planBranch} is preserved; resume with /makina-implement ${deps.plan.slug}`
+}
+
+/** Reuse only matching run ownership and persist the new invoking session. */
 async function initializeCheckpoint(
   deps: FactoryDeps,
   planBranch: string,
   integrationWorktree: string,
 ): Promise<Checkpoint> {
   const { root, plan, config, invokingSessionID } = deps
-  await clearStopRequest(root, plan.slug)
   const base = await revParse(root, config.baseBranch)
   const checkpoint: Checkpoint = (await loadCheckpoint(root, plan.slug)) ?? {
     slug: plan.slug,
@@ -804,11 +865,7 @@ async function runTask(
     } finally {
       if (context.deps.taskOrchestrator) {
         if (!driven)
-          await finishRoleSession(
-            deps.api,
-            deps.invokingSessionID,
-            context.deps.taskOrchestrator.id,
-          )
+          await finishTrackedSession(deps, deps.invokingSessionID, context.deps.taskOrchestrator.id)
         await finishTaskOrchestrator(
           context.deps.taskOrchestrator,
           outcome ?? {
@@ -838,7 +895,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     model: deps.orchestratorModel ?? "",
     verification: [],
   }
-  const id = await spawnSession(deps.api, spawn)
+  const id = await spawnTrackedSession(deps, spawn)
   const taskOrchestrator: TaskOrchestrator = {
     api: deps.api,
     id,
@@ -1006,7 +1063,7 @@ async function developTask(
   await saveCheckpoint(root, checkpoint)
   await taskStage(deps, stage)
   if (!context.developerSessionId) {
-    context.developerSessionId = await spawnSession(api, {
+    context.developerSessionId = await spawnTrackedSession(deps, {
       parentID: invokingSessionID,
       title: `${role === "architect" ? "Architect" : "Developer"}: ${task.file}${titleSuffix ?? (role === "architect" && task.role !== "architect" ? " — takeover" : "")}`,
       directory: worktree,
@@ -1046,7 +1103,7 @@ async function removeDeveloper(context: TaskRunContext): Promise<void> {
   }
   const sessionId = context.developerSessionId
   context.developerSessionId = undefined
-  await finishRoleSession(context.deps.api, context.deps.invokingSessionID, sessionId)
+  await finishTrackedSession(context.deps, context.deps.invokingSessionID, sessionId)
 }
 
 /** Preserve failed work, record failure in the scheduler and checkpoint, and release its developer. */
@@ -1474,7 +1531,7 @@ async function requestTaskReview(
     `task ${task.id}: review round ${tstate.reviewAttempts + 1} — a fresh read-only subagent${model ? ` on ${model}` : ""} judges the diff`,
   )
   const packet = `${taskReviewPacket(context, diff, instructions)}\n\n# Host review provenance\nSnapshot: ${reviewedHead}\nAll best common ancestors: ${review.bases.join(", ")}\nComparison base: ${review.base}\nOnly this plan's independently protected records and tool lockfiles are omitted; all implementation changes, including paths outside touches, remain in the diff.`
-  const reviewerSessionId = await spawnSession(api, {
+  const reviewerSessionId = await spawnTrackedSession(deps, {
     parentID: invokingSessionID,
     title: `Reviewer: ${task.file}`,
     directory: worktree,
@@ -1495,7 +1552,7 @@ async function requestTaskReview(
     deliveryError = error
   } finally {
     try {
-      await finishRoleSession(api, invokingSessionID, reviewerSessionId)
+      await finishTrackedSession(deps, invokingSessionID, reviewerSessionId)
     } finally {
       await assertReadOnlyReview(worktree, reviewedHead)
     }
@@ -2022,7 +2079,7 @@ function integrationBudgetFailure(
   if (progress.stalled >= noProgressCap) {
     return {
       ok: false,
-      detail: `no integration review progress in ${progress.stalled} consecutive round(s) after ${progress.rounds} total round(s)${progress.lastFindings !== undefined ? `; best review finding count was ${progress.lastFindings}` : ""}; failing closed instead of retrying`,
+      detail: `no integration review progress in ${progress.stalled} consecutive round(s) after ${progress.rounds} total round(s)${progress.lastFindings === undefined ? "" : `; best review finding count was ${progress.lastFindings}`}; failing closed instead of retrying`,
     }
   }
   return undefined
@@ -2129,6 +2186,7 @@ async function integrationReviewRound(options: {
     integrationChecks(deps.plan, deps.config),
     integrationWorktree,
     deps.log,
+    deps.signal,
   )
   if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) {
     return {
@@ -2376,7 +2434,7 @@ async function integrationVerdict(options: {
   const { api, config, invokingSessionID } = deps
   const model = config.models.architect ?? ""
   assertIntegrationPacket(packet)
-  const sessionId = await spawnSession(api, {
+  const sessionId = await spawnTrackedSession(deps, {
     parentID: invokingSessionID,
     title: `Architect: integration review — round ${round}${options.label ? ` — ${options.label}` : ""}`,
     directory: worktree,
@@ -2414,7 +2472,7 @@ async function integrationVerdict(options: {
     )
     return parseIntegrationDecision(retry, options.id)
   } finally {
-    await finishRoleSession(api, invokingSessionID, sessionId)
+    await finishTrackedSession(deps, invokingSessionID, sessionId)
   }
 }
 
@@ -2429,6 +2487,7 @@ async function integrationFix(
 ): Promise<boolean> {
   const { integrationWorktree, findings, round } = options
   const { api, plan, config, invokingSessionID, log } = deps
+  if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
   const before = await revParse(integrationWorktree, "HEAD")
   const archModel = config.models.architect ?? ""
   log(
@@ -2445,7 +2504,7 @@ async function integrationFix(
     round,
     evidenceRoot: join(slugDir(deps.root, plan.slug), "reviews"),
   })
-  const fixerSessionId = await spawnSession(api, {
+  const fixerSessionId = await spawnTrackedSession(deps, {
     parentID: invokingSessionID,
     title: `Architect: integration fixes — round ${round}`,
     directory: integrationWorktree,
@@ -2459,9 +2518,10 @@ async function integrationFix(
     await promptAndExtract(api, fixerSessionId, request.packet, {
       retries: config.agentRetries,
       backoffMs: config.agentRetryBackoffMs,
+      signal: deps.signal,
     })
   } finally {
-    await finishRoleSession(api, invokingSessionID, fixerSessionId)
+    await finishTrackedSession(deps, invokingSessionID, fixerSessionId)
     await request.verify()
   }
   await restorePlanRecord(integrationWorktree, plan.relPath)
