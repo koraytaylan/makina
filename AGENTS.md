@@ -146,7 +146,16 @@ host permission enforcement:
   do not re-submit admitted work merely because waiting or extraction failed.
 - Shared retry budgets survive intermediate successes and checkpoint resumes;
   exhausted development transfers actual ownership to the architect rather than
-  starting an unbounded retry loop.
+  starting an unbounded retry loop; integration review progress (total rounds
+  and consecutive no-progress rounds) is checkpointed, productive fix rounds
+  continue automatically under a hard ceiling, and a resume continues at the
+  next round rather than restarting the budget; only repeated no-progress or the
+  ceiling fails closed.
+- An implementation run is host-owned background work: the tool returns after
+  admission, a tool-call or session interruption must not abort the run or
+  discard landed work, the verified final report is delivered through the
+  invoking conversation when it settles, and only a dashboard stop marker or
+  plugin unload aborts active role work.
 - Completion must agree in the plan's own `STATUS.md` and the published roll-up;
   disagreement or unverified landing evidence fails closed.
 - Interrupted integration edits may resume only in an owned failed/stopped run

@@ -5,15 +5,21 @@ import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
 import { approvePlan, startPlanAuthor } from "./author.ts"
+import {
+  abortBackgroundRuns,
+  backgroundRunKey,
+  drainBackgroundRuns,
+  trackBackgroundRun,
+} from "./backgroundRun.ts"
 import { LockHeldError } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { runFactory } from "./factory.ts"
+import { runFactory, startFactory } from "./factory.ts"
 import { isGitRepo, repositoryRoot } from "./git.ts"
 import { initializeMakina } from "./init.ts"
 import { moveInitializedSession } from "./initSession.ts"
-import { ignoreMessage } from "./noop.ts"
+import { ignoreMessage, ignoreRejection } from "./noop.ts"
 import {
   approveCommandPrefixPattern,
   authorCommandPrefixPattern,
@@ -66,9 +72,11 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
     "loaded: /makina-init, /makina-plan, /makina-plan-approve, /makina-implement, /makina-repair, makina_implement, makina_repair, makina_repair_feedback, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
   )
   return async () => {
+    abortBackgroundRuns()
     await planning.dispose()
     await repairs.dispose()
     await sessions.dispose()
+    await drainBackgroundRuns()
   }
 }
 
@@ -346,7 +354,7 @@ function addImplementTool(
   editor.add({
     name: "implement",
     description:
-      "Execute or resume the requested Makina plan through the host-owned factory: isolated task orchestrators, nested role agents, gates, reviews, and safe landing; returns the verified outcome to this conversation, without requiring a long-lived slash-command request.",
+      "Execute or resume the requested Makina plan through the host-owned factory: isolated task orchestrators, nested role agents, gates, reviews, and safe landing. Returns after the background run is admitted; the verified final report is delivered to this conversation when the run settles, so a tool or session interruption does not discard landed work or require restarting the run.",
     input: {
       type: "object",
       properties: {
@@ -402,6 +410,12 @@ async function implementTool(
   if (typeof input.plan !== "string" || input.plan.trim() === "") {
     return { content: "refused: plan is required" }
   }
+  if (execution.signal?.aborted) {
+    return {
+      content:
+        "Makina factory report:\n\nstopped safely before starting: implementation was interrupted",
+    }
+  }
   try {
     const run = await prepareFactoryRun({
       context,
@@ -412,8 +426,28 @@ async function implementTool(
       mode: "steer",
     })
     await execution.progress({ status: "running", plan: run.planPath })
-    const outcome = await runFactory({ ...run.dependencies, signal: execution.signal })
-    return { content: `Makina factory report for ${run.planPath}:\n\n${outcome}` }
+    const controller = new AbortController()
+    const start = await startFactory({ ...run.dependencies, signal: controller.signal })
+    if (start.kind === "refused") {
+      return { content: `Makina factory report for ${run.planPath}:\n\n${start.message}` }
+    }
+    trackBackgroundRun(
+      backgroundRunKey(run.dependencies.root, run.dependencies.plan.slug),
+      controller,
+      start.outcome,
+    )
+    const deliver = (text: string) => notifier(api, execution.sessionID, log).report(text)
+    ignoreRejection(
+      start.outcome
+        .then(
+          (outcome) => deliver(`Makina factory report for ${run.planPath}:\n\n${outcome}`),
+          (error) => deliver(`Makina factory failed: ${errorMessage(error)}`),
+        )
+        .catch((error) => log(`makina background report delivery failed: ${errorMessage(error)}`)),
+    )
+    return {
+      content: `Makina implementation started in the background for ${run.planPath}; progress stays visible in the Makina dashboard, where a safe stop can be requested. The verified final report will arrive in this conversation when the run settles.`,
+    }
   } catch (error) {
     const status = error instanceof LockHeldError ? "refused to start" : "failed"
     return { content: `Makina factory ${status}: ${errorMessage(error)}` }
@@ -533,7 +567,7 @@ async function implementCommand(
     ...input.prompt,
     sessionID: input.sessionID,
     delivery: mode,
-    text: `/makina-implement ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call makina_implement exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. Keep this conversation available for progress and steering, and relay the tool's verified outcome without starting further work. Progress milestones are informational: do not acknowledge them individually; return one final report after the tool completes. A refused or failed result is not success; do not retry automatically.`,
+    text: `/makina-implement ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call makina_implement exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. The tool starts the run in the background and returns after admission; do not wait on it, re-call it, or start alternative work, and keep this conversation available for steering. Progress milestones are informational: do not acknowledge them individually. When the framed final report arrives, relay it without starting further work; a refused or failed outcome is not success, and do not retry automatically.`,
   })
 }
 

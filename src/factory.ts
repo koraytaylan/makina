@@ -248,6 +248,59 @@ async function writeTaskStatus(
 }
 
 /**
+ * Preflight, lock, and begin a run without waiting for task or integration work.
+ * A refusal is returned synchronously so invalid input never starts hidden work;
+ * the started outcome always releases the lock and reports activity warnings.
+ * @throws {Error} When lock acquisition or model resolution fails.
+ */
+export type FactoryStart =
+  | { kind: "refused"; message: string }
+  | { kind: "started"; outcome: Promise<string> }
+
+export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
+  if (deps.signal?.aborted) {
+    return {
+      kind: "refused",
+      message: "stopped safely before starting: implementation was interrupted",
+    }
+  }
+  const refusal = await preflightFactory(deps)
+  if (refusal) {
+    return { kind: "refused", message: refusal }
+  }
+  const roleDeps = await resolveRoleDependencies(deps)
+  const release = await acquireLock(deps.root, deps.plan.slug)
+  const outcome = (async () => {
+    try {
+      if (await ensureGitignore(deps.root)) {
+        await gitOk(deps.root, ["add", "--", ".gitignore"])
+        await gitOk(deps.root, [
+          "commit",
+          "-m",
+          "chore: ignore makina factory state",
+          "--",
+          ".gitignore",
+        ])
+      }
+      const result = await runLockedFactory(roleDeps)
+      const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
+      return `${result}${warnings.length > 0 ? `\nActivity delivery warning(s): ${warnings.join("; ")}` : ""}`
+    } catch (error) {
+      const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
+      if (warnings.length > 0)
+        throw new Error(
+          `${errorMessage(error)}\nActivity delivery warning(s): ${warnings.join("; ")}`,
+          { cause: error },
+        )
+      throw error
+    } finally {
+      await release()
+    }
+  })()
+  return { kind: "started", outcome }
+}
+
+/**
  * Execute or resume an approved plan through development, gates, review, and landing.
  * Requires a clean checkout on the configured base branch and completed plan dependencies.
  * The host owns commits, worktrees, and checkpoint writes; interrupted work is preserved.
@@ -255,38 +308,8 @@ async function writeTaskStatus(
  * @throws {Error} When lock acquisition or host lifecycle operations fail.
  */
 export async function runFactory(deps: FactoryDeps): Promise<string> {
-  if (deps.signal?.aborted) return "stopped safely before starting: implementation was interrupted"
-  const refusal = await preflightFactory(deps)
-  if (refusal) {
-    return refusal
-  }
-  const roleDeps = await resolveRoleDependencies(deps)
-  const release = await acquireLock(deps.root, deps.plan.slug)
-  try {
-    if (await ensureGitignore(deps.root)) {
-      await gitOk(deps.root, ["add", "--", ".gitignore"])
-      await gitOk(deps.root, [
-        "commit",
-        "-m",
-        "chore: ignore makina factory state",
-        "--",
-        ".gitignore",
-      ])
-    }
-    const outcome = await runLockedFactory(roleDeps)
-    const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
-    return `${outcome}${warnings.length > 0 ? `\nActivity delivery warning(s): ${warnings.join("; ")}` : ""}`
-  } catch (error) {
-    const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
-    if (warnings.length > 0)
-      throw new Error(
-        `${errorMessage(error)}\nActivity delivery warning(s): ${warnings.join("; ")}`,
-        { cause: error },
-      )
-    throw error
-  } finally {
-    await release()
-  }
+  const start = await startFactory(deps)
+  return start.kind === "refused" ? start.message : start.outcome
 }
 
 function runStopRequested(deps: FactoryDeps): Promise<boolean> {

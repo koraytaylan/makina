@@ -5,7 +5,13 @@ import { join } from "node:path"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, Info as ToolInfo } from "@opencode/plugin/promise/tool"
-import { acquireLock } from "../src/checkpoint.ts"
+import {
+  backgroundRunKey,
+  backgroundRunOutcome,
+  drainBackgroundRuns,
+} from "../src/backgroundRun.ts"
+import { acquireLock, requestStop } from "../src/checkpoint.ts"
+import { errorMessage } from "../src/errorMessage.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
@@ -14,9 +20,11 @@ import { withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
 
 const EXPECTED_ROLE_CHILDREN = 4
+const RESULT_SLUG = "0001-result"
 let root = ""
 
 afterEach(async () => {
+  await drainBackgroundRuns()
   if (root) await rm(root, { recursive: true, force: true })
 })
 
@@ -76,9 +84,11 @@ class CommandSessions implements SessionApi {
   readonly interrupted: string[] = []
   readonly parentInputs: Record<string, unknown>[] = []
   readonly parentReplies: string[] = []
+  readonly reports: string[] = []
   private readonly queuedNotices: string[] = []
+  private readonly reportWaiters: Array<(text: string) => void> = []
   failAdmission = false
-  onDevelop?: () => void
+  onDevelop?: () => void | Promise<void>
   taskTool?: ToolInfo
   private readonly turns = new Map<string, unknown[]>([["parent", []]])
   private readonly directories = new Map<string, string>()
@@ -123,6 +133,10 @@ class CommandSessions implements SessionApi {
     if (sessionId === "parent") {
       this.parentPrompts.push(text)
       this.parentInputs.push(input)
+      if (text.includes("[makina final report")) {
+        this.reports.push(text)
+        for (const resolve of this.reportWaiters.splice(0)) resolve(text)
+      }
       if (this.admissionUnavailable()) throw new Error("prompt admission unavailable")
       this.turns.get("parent")?.push({ type: "user", content: [{ type: "text", text }] })
       return {}
@@ -138,6 +152,7 @@ class CommandSessions implements SessionApi {
       return this.admitTaskActor(sessionId, text, String(input.id), messages)
     }
     if (text.startsWith("You are the factory developer")) {
+      await this.onDevelop?.()
       await mkdir(join(directory, "src"), { recursive: true })
       await writeFile(join(directory, "src/result.ts"), "export const result = true\n")
       this.onDevelop?.()
@@ -220,6 +235,13 @@ class CommandSessions implements SessionApi {
     this.parentReplies.push(...this.queuedNotices.map((text) => `Noted: ${text}`))
     this.queuedNotices.length = 0
   }
+
+  /** Await the framed final report delivered after a background run settles. */
+  waitForReport(): Promise<string> {
+    const last = this.reports.at(-1)
+    if (last !== undefined) return Promise.resolve(last)
+    return new Promise((resolve) => this.reportWaiters.push(resolve))
+  }
   interrupt({ sessionID }: { sessionID: string }): Promise<unknown> {
     this.interrupted.push(sessionID)
     this.actorSignals.get(sessionID)?.abort()
@@ -269,7 +291,10 @@ async function executeFactory(
     progress: () => Promise.resolve(),
   } as unknown as ToolContext)
   if (typeof result.content !== "string") throw new Error("expected textual factory outcome")
-  return result.content
+  if (!result.content.startsWith("Makina implementation started")) return result.content
+  const outcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  if (!outcome) throw new Error("background factory outcome is missing")
+  return outcome.catch((error) => `Makina factory failed: ${errorMessage(error)}`)
 }
 
 test("implementation command is recorded before returning and never waits for factory work", async () => {
@@ -302,8 +327,9 @@ test("host-managed implementation tool keeps role packets out of the parent and 
   const report = await executeFactory(tool)
   expect(api.children).toHaveLength(EXPECTED_ROLE_CHILDREN)
   expect(api.interrupted).toHaveLength(EXPECTED_ROLE_CHILDREN)
-  expect(api.parentPrompts).toHaveLength(1)
-  expect(api.parentPrompts[0]).toStartWith("/makina-implement 1\n")
+  const commands = api.parentPrompts.filter((text) => !text.startsWith("[makina final report"))
+  expect(commands).toHaveLength(1)
+  expect(commands[0]).toStartWith("/makina-implement 1\n")
   expect(report).toContain("completed: plan 0001-result")
   expect(tool.options?.permission).toBe("makina_implement")
   expect(
@@ -342,7 +368,9 @@ test("visible progress during a running factory produces only its final main-cha
   api.completeMainTurn(report)
   expect(report).toContain("completed: plan 0001-result")
   expect(api.parentReplies).toEqual([report])
-  expect(api.parentPrompts).toHaveLength(1)
+  expect(api.parentPrompts.filter((text) => !text.startsWith("[makina final report"))).toHaveLength(
+    1,
+  )
   expect(
     api.notices.some((notice) => String(notice.description).includes("integration review")),
   ).toBe(true)
@@ -354,7 +382,7 @@ test("visible progress during a running factory produces only its final main-cha
   ).toBe(true)
 })
 
-test("the factory returns its result through the tool even when a separate prompt relay is unavailable", async () => {
+test("a failed final report delivery does not change the verified outcome", async () => {
   await repository()
   const api = new CommandSessions()
   const { command: implement, tool } = await command(api)
@@ -365,7 +393,9 @@ test("the factory returns its result through the tool even when a separate promp
   } as never)
   api.failAdmission = true
   const report = await executeFactory(tool)
-  expect(api.parentPrompts).toHaveLength(1)
+  expect(api.parentPrompts.filter((text) => !text.startsWith("[makina final report"))).toHaveLength(
+    1,
+  )
   expect(report).toContain("completed: plan 0001-result")
   expect(report).not.toContain("Makina factory failed")
   expect(await Bun.file(join(root, "docs/plans/0001-result/STATUS.md")).text()).toContain(
@@ -428,19 +458,39 @@ test("an already interrupted factory tool does not start work or mutate Git", as
   expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)
 })
 
-test("native tool interruption finishes its in-flight task and stops before integration, then resumes", async () => {
+test("a tool-call interruption does not abort the background run or discard its landing", async () => {
   await repository()
   const api = new CommandSessions()
   const { tool } = await command(api)
   const controller = new AbortController()
   api.onDevelop = () => controller.abort()
-  expect(await executeFactory(tool, { signal: controller.signal })).toContain("stopped safely:")
+  expect(await executeFactory(tool, { signal: controller.signal })).toContain(
+    "completed: plan 0001-result",
+  )
+  const state = await Bun.file(join(root, ".makina/factory/0001-result/state.json")).json()
+  expect(state.phase).toBe("landed")
+  expect(state.tasks.result.stage).toBe("done")
+})
+
+test("a dashboard stop request stops the background run at a boundary and resume completes", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { tool } = await command(api)
+  api.onDevelop = () => requestStop(root, RESULT_SLUG)
+  expect(await executeFactory(tool)).toContain("stopped safely:")
   const state = await Bun.file(join(root, ".makina/factory/0001-result/state.json")).json()
   expect(state.phase).toBe("stopped")
-  expect(state.tasks.result.stage).toBe("done")
-  expect(api.children.every((child) => !String(child.title).includes("integration"))).toBe(true)
-  expect(api.interrupted).toHaveLength(api.children.length)
   expect(await executeFactory(tool)).toContain("completed: plan 0001-result")
+})
+
+test("the verified final report is delivered as a framed message after the run settles", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { tool } = await command(api)
+  expect(await executeFactory(tool)).toContain("completed: plan 0001-result")
+  const report = await api.waitForReport()
+  expect(report).toContain("[makina final report")
+  expect(report).toContain("completed: plan 0001-result")
 })
 
 test("an existing run lock refuses a second tool execution without disturbing its owner", async () => {
