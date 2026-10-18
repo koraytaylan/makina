@@ -1,5 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises"
-import { isAbsolute, join, relative, resolve } from "node:path"
+import { mkdir, readdir, writeFile } from "node:fs/promises"
+import { basename, isAbsolute, join, relative, resolve } from "node:path"
 import process from "node:process"
 import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
@@ -11,7 +11,7 @@ import {
   drainBackgroundRuns,
   trackBackgroundRun,
 } from "./backgroundRun.ts"
-import { LockHeldError } from "./checkpoint.ts"
+import { LockHeldError, requestStop, runLockIsLive } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -24,6 +24,7 @@ import {
   approveCommandPrefixPattern,
   authorCommandPrefixPattern,
   commandPrefixPattern,
+  stopCommandPrefixPattern,
 } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { Planning } from "./planning.ts"
@@ -69,7 +70,7 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
   await registerServerTools(context, log, repairs, { api, planning })
   await registerCommands(context, api, log, { repairs, planning })
   log(
-    "loaded: /makina-init, /makina-plan, /makina-plan-approve, /makina-implement, /makina-repair, makina_implement, makina_repair, makina_repair_feedback, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
+    "loaded: /makina-init, /makina-plan, /makina-plan-approve, /makina-implement, /makina-stop, /makina-repair, makina_implement, makina_repair, makina_repair_feedback, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
   )
   return async () => {
     abortBackgroundRuns()
@@ -466,6 +467,7 @@ async function registerCommands(
     addPlanCommand(editor, { api, log, planning: workflows.planning })
     addApprovalCommand(editor, context, api, log)
     addRepairCommand(editor, api, log, workflows.repairs)
+    addStopCommand(editor, api, log)
   })
 }
 
@@ -536,6 +538,50 @@ async function repairCommand(
       mode,
     )
   }
+}
+
+function addStopCommand(editor: CommandEditor, api: SessionApi, log: Log): void {
+  editor.add({
+    name: "makina-stop",
+    description:
+      "Request an immediate stop for an active Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass a plan, or omit it when exactly one run is active.",
+    execute: (input) => stopCommand(api, log, input),
+  })
+}
+
+/** Resolve the active plan and write the stop marker observed by the run's kill switch. */
+async function stopCommand(api: SessionApi, log: Log, input: CommandInvocation): Promise<void> {
+  const mode = input.delivery ?? "steer"
+  const notify = notifier(api, input.sessionID, log)
+  try {
+    const root = await sessionDirectory(api, input.sessionID)
+    const raw = (input.prompt.text ?? "").trim().replace(stopCommandPrefixPattern, "").trim()
+    const slug = raw ? basename(await resolvePlanDir(root, raw)) : await activeFactorySlug(root)
+    await requestStop(root, slug)
+    await notify.report(
+      `Stop requested for ${slug}: the host interrupts active role turns and gates; landed work is preserved.`,
+      mode,
+    )
+  } catch (error) {
+    await notify.report(`Makina stop failed: ${errorMessage(error)}`, mode)
+  }
+}
+
+/** Return the only live factory run, refusing an ambiguous request instead of stopping the wrong plan. */
+async function activeFactorySlug(root: string): Promise<string> {
+  const entries = await readdir(join(root, ".makina", "factory"), {
+    withFileTypes: true,
+  }).catch(() => [])
+  const live = (
+    await Promise.all(
+      entries
+        .filter((entry) => entry.isDirectory())
+        .map(async (entry) => ((await runLockIsLive(root, entry.name)) ? entry.name : undefined)),
+    )
+  ).filter((slug): slug is string => slug !== undefined)
+  if (live.length === 1) return live[0]
+  if (live.length === 0) throw new Error("no active Makina run")
+  throw new Error(`multiple active runs (${live.join(", ")}); pass the plan to stop`)
 }
 
 function addImplementCommand(editor: CommandEditor, api: SessionApi, log: Log): void {
