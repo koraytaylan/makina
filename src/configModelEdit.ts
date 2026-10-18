@@ -77,4 +77,12 @@ function declarationLength(
   throw new ConfigEditError(`Cannot safely edit this ${role} model declaration.`)
 }
 
-export { editedRoleModel, MODEL_ROLES, type ModelRole }
+/**
+ * Remove every role override so all roles inherit the main chat's selected
+ * model, preserving other settings and comments.
+ */
+function editedAllRoleModels(text: string): string {
+  return MODEL_ROLES.reduce((current, role) => editedRoleModel(current, role, null), text)
+}
+
+export { editedAllRoleModels, editedRoleModel, MODEL_ROLES, type ModelRole }

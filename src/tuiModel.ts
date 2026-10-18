@@ -3,7 +3,12 @@ import { join } from "node:path"
 import type { DialogSelectOption, KeymapCommand } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
-import { editedRoleModel, MODEL_ROLES, type ModelRole } from "./configModelEdit.ts"
+import {
+  editedAllRoleModels,
+  editedRoleModel,
+  MODEL_ROLES,
+  type ModelRole,
+} from "./configModelEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
@@ -25,11 +30,14 @@ interface CatalogModel {
   variants: readonly { id: string }[]
 }
 
-/** Register matching per-role pickers using only documented CLI plugin APIs. */
+/** Register matching per-role pickers plus an all-roles reset using documented CLI plugin APIs. */
 function registerRoleModelPickers(context: TuiContext): void {
   context.keymap.layer(() => ({
     mode: "global",
-    commands: MODEL_ROLES.map((role) => roleModelCommand(context, role)),
+    commands: [
+      ...MODEL_ROLES.map((role) => roleModelCommand(context, role)),
+      modelResetCommand(context),
+    ],
   }))
 }
 
@@ -56,12 +64,65 @@ function roleModelCommand(context: TuiContext, role: ModelRole): KeymapCommand {
   }
 }
 
-async function runRoleModelPicker(context: TuiContext, role: ModelRole): Promise<void> {
+function modelResetCommand(context: TuiContext): KeymapCommand {
+  return {
+    id: "makina.model-reset",
+    title: "Makina model reset",
+    group: "Makina",
+    palette: true,
+    slash: { name: "makina-model-reset" },
+    run: () => {
+      ignoreRejection(
+        resetRoleModels(context).catch((error) => {
+          ignoreRejection(
+            context.ui.toast.show({
+              title: "Makina model reset failed",
+              message: errorMessage(error),
+              variant: "error",
+            }),
+          )
+        }),
+      )
+    },
+  }
+}
+
+/** Remove every role override in one edit so all roles inherit the main chat model. */
+async function resetRoleModels(context: TuiContext): Promise<void> {
+  const root = await roleConfigRoot(context)
+  const text = await readFactoryConfigText(root)
+  const next = editedAllRoleModels(text)
+  if (next === text) {
+    ignoreRejection(
+      context.ui.toast.show({
+        message: "No role model preferences to remove; every role already inherits",
+        variant: "info",
+      }),
+    )
+    return
+  }
+  await mkdir(join(root, ".makina"), { recursive: true })
+  await writeFile(join(root, ".makina", "factory.toml"), next.endsWith("\n") ? next : `${next}\n`)
+  ignoreRejection(
+    context.ui.toast.show({
+      title: "Makina models reset",
+      message: "All roles use the main chat selection · chat model unchanged",
+      variant: "success",
+    }),
+  )
+}
+
+async function roleConfigRoot(context: TuiContext): Promise<string> {
   const location = context.location ?? context.data.location.default()
   if (!(await isGitRepo(location.directory))) {
     throw new Error(`refused: ${location.directory} is not a git repository`)
   }
-  const root = await repositoryRoot(location.directory)
+  return repositoryRoot(location.directory)
+}
+
+async function runRoleModelPicker(context: TuiContext, role: ModelRole): Promise<void> {
+  const location = context.location ?? context.data.location.default()
+  const root = await roleConfigRoot(context)
   const config = parseFactoryConfig(await readFactoryConfigText(root))
   await context.data.location.model.sync(location)
   const catalog = context.data.location.model.list(location)

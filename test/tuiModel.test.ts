@@ -322,7 +322,35 @@ test.each(MODEL_ROLES)("%s registers matching slash and palette commands", async
     palette: true,
     slash: { name: `makina-${role}-model` },
   })
-  expect(h.commands.size).toBe(MODEL_ROLES.length)
+  expect(h.commands.size).toBe(MODEL_ROLES.length + 1)
+})
+
+test("registers one command that removes every role model preference", async () => {
+  const h = await fixture({ text: WITH_ALL_MODELS })
+  expect(h.commands.get("makina.model-reset")).toMatchObject({
+    title: "Makina model reset",
+    palette: true,
+    slash: { name: "makina-model-reset" },
+  })
+  h.commands.get("makina.model-reset")?.run()
+  expect(await h.completion).toMatchObject({ title: "Makina models reset", variant: "success" })
+  const config = parseFactoryConfig(await readFile(h.path, "utf8"))
+  expect(config.models).toEqual({ spawn: true })
+  const text = await readFile(h.path, "utf8")
+  expect(text).toContain("[caps] # Keep this")
+  expect(text).not.toContain("architect =")
+  expect(h.context.ui.model.current()).toEqual(CHAT_MODEL)
+  expect(h.setVariant).not.toHaveBeenCalled()
+})
+
+test("model reset is a no-op when no role preferences exist", async () => {
+  const h = await fixture({ text: 'base_branch = "main"\n' })
+  h.commands.get("makina.model-reset")?.run()
+  expect(await h.completion).toMatchObject({
+    message: "No role model preferences to remove; every role already inherits",
+    variant: "info",
+  })
+  expect(await readFile(h.path, "utf8")).toBe('base_branch = "main"\n')
 })
 
 test.each(MODEL_ROLES)(
