@@ -5,6 +5,7 @@ import type { FactoryProgress as FactoryProgressInfo } from "./factoryProgress.t
 import { loadFactoryProgress, renderTaskProgress } from "./factoryProgress.ts"
 
 const REFRESH_INTERVAL_MS = 1000
+const PROGRESS_REASON_LIMIT = 80
 
 /** Poll local session-owned state without letting overlapping or obsolete reads replace the display. */
 function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
@@ -77,7 +78,11 @@ function progressLabel(
     interrupted: " · interrupted",
   }
   const stage = labels[progress.phase]
-  return `Makina ${renderTaskProgress(progress)}${stage}`
+  const reason =
+    progress.reason && ["stopped", "failed", "interrupted"].includes(progress.phase)
+      ? ` · ${progress.reason.slice(0, PROGRESS_REASON_LIMIT)}`
+      : ""
+  return `Makina ${renderTaskProgress(progress)}${stage}${reason}`
 }
 
 export { FactoryProgress, TaskProgressBar }

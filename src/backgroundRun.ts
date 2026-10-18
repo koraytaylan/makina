@@ -38,8 +38,8 @@ export function backgroundRunOutcome(key: string): Promise<string> | undefined {
 }
 
 /** Abort every active run at a safe boundary; role sessions observe the shared signal. */
-export function abortBackgroundRuns(): void {
-  for (const run of active.values()) run.controller.abort()
+export function abortBackgroundRuns(reason = "plugin unloaded"): void {
+  for (const run of active.values()) run.controller.abort(new Error(reason))
 }
 
 /** Await every active run after interrupting role sessions; locks release in their finally blocks. */

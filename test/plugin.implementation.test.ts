@@ -6,6 +6,7 @@ import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, Info as ToolInfo } from "@opencode/plugin/promise/tool"
 import {
+  abortBackgroundRuns,
   backgroundRunKey,
   backgroundRunOutcome,
   drainBackgroundRuns,
@@ -481,6 +482,18 @@ test("a dashboard stop request stops the background run at a boundary and resume
   const state = await Bun.file(join(root, ".makina/factory/0001-result/state.json")).json()
   expect(state.phase).toBe("stopped")
   expect(await executeFactory(tool)).toContain("completed: plan 0001-result")
+})
+
+test("a plugin unload names the interruption in the stop report", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { tool } = await command(api)
+  api.onDevelop = () => abortBackgroundRuns("plugin unloaded")
+  const report = await executeFactory(tool)
+  expect(report).toContain("stopped safely:")
+  expect(report).toContain("reason: interrupted: plugin unloaded")
+  const state = await Bun.file(join(root, ".makina/factory/0001-result/state.json")).json()
+  expect(state.stopReason).toBe("interrupted: plugin unloaded")
 })
 
 test("the verified final report is delivered as a framed message after the run settles", async () => {

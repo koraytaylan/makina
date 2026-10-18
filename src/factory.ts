@@ -257,6 +257,14 @@ export type FactoryStart =
   | { kind: "refused"; message: string }
   | { kind: "started"; outcome: Promise<string> }
 
+/** Stop tracking local factory settings while preserving the user's working copy. */
+async function untrackFactorySettings(root: string): Promise<boolean> {
+  const tracked = await git(root, ["ls-files", "--error-unmatch", "--", ".makina/factory.toml"])
+  if (tracked.code !== 0) return false
+  await gitOk(root, ["rm", "--cached", "-f", "--", ".makina/factory.toml"])
+  return true
+}
+
 export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   if (deps.signal?.aborted) {
     return {
@@ -272,15 +280,14 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   const release = await acquireLock(deps.root, deps.plan.slug)
   const outcome = (async () => {
     try {
-      if (await ensureGitignore(deps.root)) {
+      const ignoreChanged = await ensureGitignore(deps.root)
+      const untracked = await untrackFactorySettings(deps.root)
+      if (ignoreChanged || untracked) {
         await gitOk(deps.root, ["add", "--", ".gitignore"])
-        await gitOk(deps.root, [
-          "commit",
-          "-m",
-          "chore: ignore makina factory state",
-          "--",
-          ".gitignore",
-        ])
+        if (await pathPresent(join(deps.root, ".makina", ".gitignore"))) {
+          await gitOk(deps.root, ["add", "--", ".makina/.gitignore"])
+        }
+        await gitOk(deps.root, ["commit", "-m", "chore: ignore makina factory settings"])
       }
       const result = await runLockedFactory(roleDeps)
       const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
@@ -315,6 +322,17 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
 function runStopRequested(deps: FactoryDeps): Promise<boolean> {
   if (deps.signal?.aborted) return Promise.resolve(true)
   return stopRequested(deps.root, deps.plan.slug)
+}
+
+/** Name the actual stop source so a report never says only that the run stopped. */
+function stopCause(deps: FactoryDeps): string {
+  if (deps.signal?.aborted) {
+    const reason = deps.signal.reason
+    if (reason instanceof Error && reason.message) return `interrupted: ${reason.message}`
+    if (typeof reason === "string" && reason.trim() !== "") return `interrupted: ${reason}`
+    return "interrupted by the host or tool"
+  }
+  return "stop requested from the dashboard"
 }
 
 /** Resolve all role models once; unset roles inherit a deliberate parent selection, never its work. */
@@ -381,6 +399,7 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
     return await runActiveFactory(deps, checkpoint, planBranch, integrationWorktree)
   } catch (error) {
     checkpoint.phase = "failed"
+    checkpoint.failureReason = errorMessage(error)
     await saveCheckpoint(root, checkpoint)
     throw error
   }
@@ -420,6 +439,8 @@ async function initializeCheckpoint(
   checkpoint.planBranch = planBranch
   checkpoint.integrationWorktree = integrationWorktree
   checkpoint.invokingSessionID = invokingSessionID
+  checkpoint.stopReason = undefined
+  checkpoint.failureReason = undefined
   // A fresh invocation gets a fresh no-progress budget, while cumulative rounds
   // still count toward the integration ceiling and are never reset by a rerun.
   if (checkpoint.integration) checkpoint.integration.stalled = 0
@@ -472,19 +493,25 @@ async function taskPoolResult(
   const { root, plan, log } = deps
   const { checkpoint, planBranch, runnable, statuses, failed } = state
   if (await runStopRequested(deps)) {
+    const cause = stopCause(deps)
     checkpoint.phase = "stopped"
+    checkpoint.stopReason = cause
     await saveCheckpoint(root, checkpoint)
     const landed = runnable.filter((task) => statuses.get(task.id) === "done").length
     log(
-      `factory ${plan.slug}: stop completed at a safe task boundary (${landed}/${runnable.length} landed)`,
+      `factory ${plan.slug}: stop completed at a safe task boundary (${landed}/${runnable.length} landed); reason: ${cause}`,
     )
-    return `stopped safely: ${landed}/${runnable.length} task(s) landed; in-flight tasks finished before stopping, and the plan branch ${planBranch} is preserved — resume with /makina-implement ${plan.slug}`
+    return `stopped safely: ${landed}/${runnable.length} task(s) landed; reason: ${cause}; in-flight tasks finished before stopping, and the plan branch ${planBranch} is preserved — resume with /makina-implement ${plan.slug}`
   }
   const unfinished = runnable.filter((task) => statuses.get(task.id) !== "done")
   if (failed.length === 0 && unfinished.length === 0) {
     return undefined
   }
   checkpoint.phase = "failed"
+  checkpoint.failureReason =
+    failed.length > 0
+      ? `task(s) ${failed.join(", ")} did not complete`
+      : `unfinished task(s) ${unfinished.map((task) => task.id).join(", ")} are blocked`
   await saveCheckpoint(root, checkpoint)
   if (failed.length === 0) {
     return `failed: unfinished task(s) ${unfinished.map((task) => task.id).join(", ")} have no runnable dependencies — refusing to complete ${plan.slug}`
@@ -513,9 +540,12 @@ async function integrateAndLand(deps: FactoryDeps, state: FactoryExecutionState)
     return stopAfterReview
   }
   if (!integration.ok) {
+    const last = checkpoint.integration?.lastDetail
+    const detail = last ? `${integration.detail}; last action: ${last}` : integration.detail
     checkpoint.phase = "failed"
+    checkpoint.failureReason = detail
     await saveCheckpoint(root, checkpoint)
-    return `failed: integration review did not close (${integration.detail}) — the plan branch ${planBranch} is not landed; every task stays landed; rerun /makina-implement to restart only this stage`
+    return `failed: integration review did not close (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerun /makina-implement to retry only this stage`
   }
   log(
     `Factory ${plan.slug}: integration review accepted; landing the plan on ${config.baseBranch}.`,
@@ -545,9 +575,11 @@ async function stopBeforeIntegration(
     )
     return undefined
   }
+  const cause = stopCause(deps)
   checkpoint.phase = "stopped"
+  checkpoint.stopReason = cause
   await saveCheckpoint(root, checkpoint)
-  return `stopped safely before integration review; the plan branch ${planBranch} is preserved — resume with /makina-implement ${plan.slug}`
+  return `stopped safely before integration review; reason: ${cause}; the plan is not landed and every task stays landed — the plan branch ${planBranch} is preserved; resume with /makina-implement ${plan.slug}`
 }
 
 async function stopAfterIntegration(
@@ -559,9 +591,14 @@ async function stopAfterIntegration(
   if (!(await runStopRequested(deps))) {
     return undefined
   }
+  const cause = stopCause(deps)
   checkpoint.phase = "stopped"
+  checkpoint.stopReason = cause
   await saveCheckpoint(root, checkpoint)
-  return `stopped safely after integration review; the plan branch ${planBranch} is preserved — resume with /makina-implement ${plan.slug}`
+  const progress = checkpoint.integration
+  const attempted = `${progress?.rounds ?? 0} round(s) attempted`
+  const last = progress?.lastDetail ? `; last action: ${progress.lastDetail}` : ""
+  return `stopped safely after integration review (${attempted}${last}); reason: ${cause}; the plan is not landed and every task stays landed — the plan branch ${planBranch} is preserved; resume with /makina-implement ${plan.slug}`
 }
 
 async function planRecordIssue(
@@ -1941,7 +1978,7 @@ type IntegrationRound =
   | { kind: "accept" }
   | { kind: "stop" }
   | { kind: "blocked"; detail: string }
-  | { kind: "fix"; changed: boolean }
+  | { kind: "fix"; changed: boolean; detail: string }
 
 /**
  * Keep reviewing and fixing while each round leaves a product change, so a plan
@@ -1983,18 +2020,24 @@ async function integrationReview(
     progress.rounds = round
     if (result.kind === "accept") {
       progress.stalled = 0
+      progress.lastDetail = undefined
       await saveCheckpoint(root, checkpoint)
       return { ok: true, detail: String(round) }
     }
     if (result.kind === "stop") {
       await saveCheckpoint(root, checkpoint)
-      return { ok: false, detail: "stop requested at an integration round boundary" }
+      return {
+        ok: false,
+        detail: `stop requested at an integration round boundary (${stopCause(deps)})`,
+      }
     }
     if (result.kind === "blocked") {
+      progress.lastDetail = result.detail
       await saveCheckpoint(root, checkpoint)
       return { ok: false, detail: result.detail }
     }
     progress.stalled = result.changed ? 0 : progress.stalled + 1
+    progress.lastDetail = result.detail
     await saveCheckpoint(root, checkpoint)
   }
 }
@@ -2017,31 +2060,30 @@ async function integrationReviewRound(options: {
     deps.log,
   )
   if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) {
-    return { kind: "fix", changed: false }
+    return {
+      kind: "fix",
+      changed: false,
+      detail: `round ${round}: repaired an unauthorized plan-record edit`,
+    }
   }
-  if (gateResults.some((result) => !result.passed)) {
-    const blocker = gateBlocker(gateResults, failures.previous)
-    failures.previous = gateResults.find((result) => !result.passed)?.fingerprint
-    if (blocker) return { kind: "blocked", detail: blocker }
-    deps.log(`integration round ${round}: gates failed on the plan branch, running a fix pass`)
-    const changed = await integrationFix(deps, {
-      integrationWorktree,
-      findings: [
-        {
-          title: "gates failed on the plan branch",
-          severity: "blocker",
-          note: gateResults.map((result) => result.output).join("\n"),
-        },
-      ],
-      round,
-    })
-    return { kind: "fix", changed }
-  }
-  failures.previous = undefined
+  const gateRound = await integrationGateRound({
+    deps,
+    integrationWorktree,
+    round,
+    gateResults,
+    failures,
+  })
+  if (gateRound) return gateRound
   const gatesOutput = gateResults.map((result) => result.output).join("\n")
   const reviewed = await checkedIntegrationVerdict(options, gatesOutput)
   if (reviewed.kind === "stop") return { kind: "stop" }
-  if (reviewed.kind === "changed") return { kind: "fix", changed: false }
+  if (reviewed.kind === "changed") {
+    return {
+      kind: "fix",
+      changed: false,
+      detail: `round ${round}: reviewer changed its checkout; a fresh review is required`,
+    }
+  }
   const verdict = reviewed.verdict
   if (verdict?.verdict === "ACCEPT") {
     deps.log(`integration round ${round}: ACCEPT`)
@@ -2057,13 +2099,52 @@ async function integrationReviewRound(options: {
     `integration round ${round}: REJECT with ${findings.length} finding(s), running a fix pass`,
   )
   const changed = await integrationFix(deps, { integrationWorktree, findings, round })
-  return { kind: "fix", changed }
+  return {
+    kind: "fix",
+    changed,
+    detail: `round ${round}: review rejected ${findings.length} finding(s); fix pass ${changed ? "committed changes" : "made no product change"}`,
+  }
 }
 
 type CheckedVerdict =
   | { kind: "stop" }
   | { kind: "changed" }
   | { kind: "verdict"; verdict: Verdict | null }
+
+/** Run the gate group and one gate fix pass; undefined means gates passed cleanly. */
+async function integrationGateRound(options: {
+  deps: FactoryDeps
+  integrationWorktree: string
+  round: number
+  gateResults: GateResult[]
+  failures: { previous?: string }
+}): Promise<IntegrationRound | undefined> {
+  const { deps, integrationWorktree, round, gateResults, failures } = options
+  if (!gateResults.some((result) => !result.passed)) {
+    failures.previous = undefined
+    return undefined
+  }
+  const blocker = gateBlocker(gateResults, failures.previous)
+  failures.previous = gateResults.find((result) => !result.passed)?.fingerprint
+  if (blocker) return { kind: "blocked", detail: blocker }
+  deps.log(`integration round ${round}: gates failed on the plan branch, running a fix pass`)
+  const changed = await integrationFix(deps, {
+    integrationWorktree,
+    findings: [
+      {
+        title: "gates failed on the plan branch",
+        severity: "blocker",
+        note: gateResults.map((result) => result.output).join("\n"),
+      },
+    ],
+    round,
+  })
+  return {
+    kind: "fix",
+    changed,
+    detail: `round ${round}: gates failed; fix pass ${changed ? "committed changes" : "made no product change"}`,
+  }
+}
 
 async function checkedIntegrationVerdict(
   options: Parameters<typeof integrationReviewRound>[0],

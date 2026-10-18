@@ -30,6 +30,7 @@ const SIDEBAR_LABEL_MIN_WIDTH = 12
 const SIDEBAR_LABEL_PADDING = 5
 const DETAIL_PADDING = 3
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
+const EXECUTION_REASON_LIMIT = 80
 const TIMELINE_ROW_INDENT = "  "
 const TIMELINE_ROW_NAME = "Timeline"
 const TIMELINE_GROUP_HEADER_TEMPLATE = "{marker} {label} · {count} {taskWord}"
@@ -176,6 +177,8 @@ function executionLabel(plan: DashboardPlan): string {
     )
     return `${plan.execution}${phase ? ` · ${phase}` : ""}${task ? ` · ${task[0]} (${task[1].stage})` : ""}`
   }
+  const reason = plan.checkpoint?.stopReason ?? plan.checkpoint?.failureReason
+  if (reason) return `${plan.execution} · ${reason.slice(0, EXECUTION_REASON_LIMIT)}`
   return plan.execution
 }
 

@@ -49,7 +49,7 @@ test("initializes a plain folder with an empty conventional commit and develop f
   await mkdir(join(root, ".makina/factory"))
   await writeFile(join(root, ".makina/factory/state.json"), "{}")
   expect((await git(root, ["check-ignore", ".makina/factory/state.json"])).code).toBe(0)
-  expect((await git(root, ["check-ignore", ".makina/factory.toml"])).code).toBe(1)
+  expect((await git(root, ["check-ignore", ".makina/factory.toml"])).code).toBe(0)
   expect((await git(root, ["check-ignore", ".makina/.gitignore"])).code).toBe(1)
 })
 

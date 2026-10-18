@@ -171,6 +171,24 @@ function registerInactiveProgressTests(): void {
       }
     },
   )
+
+  test("exposes the terminal stop or failure reason", async () => {
+    const root = await mkdtemp(join(tmpdir(), "makina-progress-reason-"))
+    try {
+      const slug = "0001-progress"
+      await writeProgressFixture(root, slug)
+      await writeCheckpoint(root, slug, {
+        phase: "stopped",
+        stopReason: "stop requested from the dashboard",
+      })
+      expect(await loadFactoryProgress(root, "session-1")).toMatchObject({
+        phase: "stopped",
+        reason: "stop requested from the dashboard",
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 }
 
 function registerLockProgressTests(): void {

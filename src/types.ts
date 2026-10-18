@@ -202,6 +202,10 @@ export interface Checkpoint {
   updatedAt: number
   /** Session that launched /makina-implement; reused by dashboard resume. */
   invokingSessionID?: string
+  /** Why the last run stopped, preserved for the final report and dashboard. */
+  stopReason?: string
+  /** Last terminal failure detail, preserved for diagnosis outside the chat report. */
+  failureReason?: string
   /** Integration review effort persisted across interruptions and resumes. */
   integration?: IntegrationProgress
   tasks: Record<string, TaskCheckpoint>
@@ -211,6 +215,8 @@ export interface Checkpoint {
 export interface IntegrationProgress {
   rounds: number
   stalled: number
+  /** Last review/fix action, so a stop or failure can name what prevented landing. */
+  lastDetail?: string
 }
 
 export type Severity = "blocker" | "major" | "minor"

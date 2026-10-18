@@ -16,14 +16,14 @@ the implementation coordinator; each dependency-ready task gets its own
 orchestrator subagent, titled with its role, numbered task ID, and current stage, which
 requests nested developer, reviewer, and architect subagents (read-only advice or direct takeover)
 through its own session-scoped task tool, running the per-role models configured in
-`.makina/factory.toml [models]` (an unset role inherits the main chat's selected
+`.makina/factory.toml [models]` (local settings, ignored by Git; an unset role inherits the main chat's selected
 model, never its work turns).
 
 ## Commands
 
 | command | what it does |
 | --- | --- |
-| `/makina-init [path]` | Initializes the current checkout, or a relative/absolute directory path (spaces allowed; missing parent folders are created). `~` and `~/...` expand to your home directory; `~user` is refused rather than treated as a relative folder. Relative paths resolve from the current session directory; an explicit path initializes that exact folder rather than its enclosing repository. New/unborn repositories start with `main`, an empty `chore: initial commit`, then `develop` checked out; existing history and unrelated staged files are preserved, and existing repositories must already be on `develop`. Creates `docs/plans/README.md` with the plan authoring/execution/status contract and `.makina/.gitignore` for runtime artifacts, leaving `factory.toml` trackable; existing scaffold files are never overwritten. Commits only newly created scaffold files on `develop` as `chore(makina): initialize plan scaffold`; reruns with no new files create no commit. Moves the same current session through the host API, confirming visible location or a matching durable `session.moved` event within 30 seconds rather than confusing admission with completion or waiting for the invoking chat to become idle; move failures retain the initialized repository and report a blocker. Requires a configured Git identity. |
+| `/makina-init [path]` | Initializes the current checkout, or a relative/absolute directory path (spaces allowed; missing parent folders are created). `~` and `~/...` expand to your home directory; `~user` is refused rather than treated as a relative folder. Relative paths resolve from the current session directory; an explicit path initializes that exact folder rather than its enclosing repository. New/unborn repositories start with `main`, an empty `chore: initial commit`, then `develop` checked out; existing history and unrelated staged files are preserved, and existing repositories must already be on `develop`. Creates `docs/plans/README.md` with the plan authoring/execution/status contract and `.makina/.gitignore` for runtime artifacts and local `factory.toml` settings; existing scaffold files are never overwritten. Commits only newly created scaffold files on `develop` as `chore(makina): initialize plan scaffold`; reruns with no new files create no commit. Moves the same current session through the host API, confirming visible location or a matching durable `session.moved` event within 30 seconds rather than confusing admission with completion or waiting for the invoking chat to become idle; move failures retain the initialized repository and report a blocker. Requires a configured Git identity. |
 | `/makina-plan <objective>` | Records the request and planning role in this chat, returning after admission; the main chat acknowledges and performs preflight itself, then calls `makina_plan` for discovery and authoring. Discovery proposes approach, plan count, boundaries, dependencies and material choices; only meaningful decisions pause for user input. Per-plan architects delegate every task packet to its own reviewer-role author; fresh independent architects resolve medium-or-higher findings in scoped plan reviews, then a separate high-level cross-plan review. One total `concurrency` cap covers all active workers, including nested packet authors; waiting architects release their slots. The host serializes scoped commits on each worker's behalf in a dedicated checkout on `plans/<one-to-three-word-slug>` (`-2`, `-3`, etc. on collisions), without switching or changing the user's checkout. Results return through the main chat's tool, never an idle child-only conversation. |
 | `/makina-plan-approve <branch or N>` | Explicitly approves the entire reviewed batch: validates its exact reviewed commit, clean planning checkout, and all plan contracts, then prepares a squash commit in isolation and fast-forwards the configured `base_branch` checkout to it. Requires the invoking checkout to be clean and on that base branch; conflicts, changed review evidence, and numeric plan collisions refuse without modifying it. Retains the planning branch and worker commits; never implements or deletes an unapproved batch. With no argument, selects the only planning branch; ambiguous selections list branches. |
 | `/makina` | **TUI only**: opens the dashboard for published plans, pending planning batches, and legacy drafts; expand a plan to browse its documents and task packets. Pending plans show their planning branch and explicit approval command and cannot run before approval. |
@@ -33,6 +33,7 @@ model, never its work turns).
 | `/makina-architect-model` | **TUI only**: a searchable, provider-grouped model selector, followed by a variant selector when applicable; saves only `models.architect` in `.makina/factory.toml`, without changing the main chat's model or making model calls. Choose **Use main chat model** to remove the override; Escape at either selector cancels without writing. Uses OpenCode's documented `ui.dialog.select()` and model catalog APIs, not its private `/models` picker. |
 | `/makina-developer-model` | **TUI only**: the same model/variant selector, saving only `models.developer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
 | `/makina-reviewer-model` | **TUI only**: the same model/variant selector, saving only `models.reviewer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
+| `/makina-model-reset` | **TUI only**: removes every role model override (`orchestrator`, `developer`, `reviewer`, `architect`) in one edit, so all roles inherit the main chat's selected model; preserves other settings and never changes the chat model. |
 | `/makina-repair [what to check and how]` | Preserves the request in the main conversation and spawns a **repair orchestrator** that delegates repairs to an architect and independent read-only validation to another architect; the main chat announces the workflow and relays its verified outcome. Optional instructions focus the targeted plans, otherwise it audits published plan records. Missing implementation remains an explicit blocker, never fabricated completion; no implementation factory run is started. |
 
 No agent files are installed anywhere: everything ships in the plugin.
@@ -485,8 +486,10 @@ That is the entire install: `src/index.ts` serves the factory and commands,
 
 ## Factory config
 
-`.makina/factory.toml` (absent → defaults); unknown keys — obsolete keys left
-by an older schema — are ignored so existing files survive
+`.makina/factory.toml` (absent → defaults) is local repository configuration and
+is ignored by Git by default; a run adds the ignore rules and untracks a
+previously committed copy without changing its working content. Unknown keys —
+obsolete keys left by an older schema — are ignored so existing files survive
 schema changes; zero caps, empty gate arrays, and empty gate names/commands
 fail closed, exactly as in Makina.
 
@@ -494,6 +497,8 @@ Use `/makina-orchestrator-model`, `/makina-architect-model`, `/makina-developer-
 in the TUI to set that role's override interactively;
 each picker edits only its key in a conventional `[models]` table and preserves other settings,
 while inline/dotted table representations are refused rather than rewritten.
+`/makina-model-reset` removes every role override at once so all roles inherit
+the main chat's selected model.
 The existing `/makina-config` editor and headless `makina_config` tool still edit
 only base branch, land strategy, and concurrency.
 The selector uses the documented [dialogs](https://opencode.ai/v2/docs/build/plugins/cli#dialogs-and-toasts)

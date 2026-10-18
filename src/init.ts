@@ -41,7 +41,7 @@ export async function initializeMakina(
   const guide = await createFile(join(root, "docs", "plans", "README.md"), PLAN_GUIDE)
   const ignore = await createFile(
     join(root, ".makina", ".gitignore"),
-    "# Local Makina runtime state; keep shared factory settings trackable.\n/*\n!/.gitignore\n!/factory.toml\n",
+    "# Local Makina runtime state and settings.\n/*\n!/.gitignore\n",
   )
   const paths = [
     ...(guide === "created" ? ["docs/plans/README.md"] : []),

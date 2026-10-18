@@ -156,6 +156,11 @@ host permission enforcement:
   discard landed work, the verified final report is delivered through the
   invoking conversation when it settles, and only a dashboard stop marker or
   plugin unload aborts active role work.
+- A stopped or failed run must name its actual cause and the last integration
+  action in the report and checkpoint; never report only that the run stopped.
+- Local `.makina/factory.toml` settings are ignored by Git by default: a run
+  adds the ignore rules and untracks a previously committed copy without
+  changing its content, and settings edits never dirty the checkout.
 - Completion must agree in the plan's own `STATUS.md` and the published roll-up;
   disagreement or unverified landing evidence fails closed.
 - Interrupted integration edits may resume only in an owned failed/stopped run

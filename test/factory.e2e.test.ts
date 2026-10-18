@@ -14,7 +14,13 @@ import { execFile } from "node:child_process"
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { acquireLock, loadCheckpoint, requestStop, saveCheckpoint } from "../src/checkpoint.ts"
+import {
+  acquireLock,
+  loadCheckpoint,
+  requestStop,
+  saveCheckpoint,
+  stopRequestPath,
+} from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { type FactoryDeps, runFactory } from "../src/factory.ts"
 import { gitOk, revParse } from "../src/git.ts"
@@ -3025,6 +3031,24 @@ test("preflight refuses dirty work without changing files, index, or history", a
   expect(h.api.prompts).toEqual([])
 })
 
+test("local factory settings are untracked and ignored instead of failing the run", async () => {
+  const h = await harness("local-settings", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  await writeFile(
+    join(h.root, ".makina", "factory.toml"),
+    'base_branch = "main"\nconcurrency = 2\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "git diff --check"\n',
+  )
+  expect(await h.run()).toStartWith("completed: plan 0001-add-math-module")
+  expect(await gitOk(h.root, ["ls-files", "--", ".makina/factory.toml"])).toBe("")
+  expect((await gitOk(h.root, ["check-ignore", ".makina/factory.toml"])).trim()).toContain(
+    ".makina/factory.toml",
+  )
+  expect(await Bun.file(join(h.root, ".makina/factory.toml")).text()).toContain("concurrency = 2")
+})
+
 test("integration-only retries resume landed tasks and completed runs stay closed", async () => {
   const h = await harness("integration-resume", "true", {
     develop: DEVELOP,
@@ -3238,9 +3262,11 @@ test("recurring plan drift exhausts existing integration rounds and preserves al
     },
   })
   h.config.integrationReviewIterations = 2
-  expect(await h.run()).toStartWith(
-    "failed: integration review did not close (no productive integration fix in 2 consecutive round(s) after 2 total round(s); failing closed instead of retrying)",
+  const report = await h.run()
+  expect(report).toStartWith(
+    "failed: integration review did not close (no productive integration fix in 2 consecutive round(s)",
   )
+  expect(report).toContain("last action:")
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
   if (!checkpoint) throw new Error("missing fixture checkpoint")
   expect(checkpoint.phase).toBe("failed")
@@ -3252,6 +3278,56 @@ test("recurring plan drift exhausts existing integration rounds and preserves al
   ).toBe(false)
   expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
 })
+
+test(
+  "a stop report names the cause and the last integration action",
+  async () => {
+    let fixes = 0
+    const h = await harness("stop-reason", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: () => verdictReply("REJECT", [{ title: "keep finding", severity: "major" }]),
+      integrationFix: async ({ prompt }) => {
+        fixes += 1
+        await writeFile(stopRequestPath(h.root, "0001-add-math-module"), "now\n")
+        await writeFile(join(checkoutOf(prompt), "docs", `stop-fix-${fixes}.md`), "fixed\n")
+        return "Fix committed; the host must review again."
+      },
+    })
+    h.config.integrationReviewIterations = 2
+    const report = await h.run()
+    expect(report).toContain("stopped safely after integration review")
+    expect(report).toContain("reason: stop requested from the dashboard")
+    expect(report).toContain("last action: round 1: review rejected 1 finding(s)")
+    expect(report).toContain("the plan is not landed")
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    expect(checkpoint?.phase).toBe("stopped")
+    expect(checkpoint?.stopReason).toBe("stop requested from the dashboard")
+    expect(checkpoint?.integration?.lastDetail).toContain("review rejected 1 finding(s)")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a task-boundary stop names the cause and the unlanded plan state",
+  async () => {
+    const h = await harness("stop-reason-task", "true", {
+      develop: async ({ prompt }) => {
+        await requestStop(h.root, "0001-add-math-module")
+        return devWork(prompt)
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const report = await h.run()
+    expect(report).toContain("stopped safely:")
+    expect(report).toContain("reason: stop requested from the dashboard")
+    expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.stopReason).toBe(
+      "stop requested from the dashboard",
+    )
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 test(
   "productive integration rounds continue past the configured cap and land in one run",

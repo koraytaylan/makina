@@ -8,6 +8,7 @@ import type { Checkpoint, TaskCheckpoint } from "./types.ts"
 const LOCK_STALE_MINUTES = 30
 const MILLISECONDS_PER_MINUTE = 60_000
 const LOCK_STALE_MS = LOCK_STALE_MINUTES * MILLISECONDS_PER_MINUTE
+const TRAILING_SLASH_PATTERN = /\/$/u
 
 /** Signals an active lock owner or competing lock acquisition; callers must not start a run. */
 export class LockHeldError extends Error {}
@@ -63,25 +64,40 @@ export async function ensureGitignore(root: string): Promise<boolean> {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
     text = ""
   }
-  const covers = text.split("\n").some((line) => {
-    const rule = line.trim()
-    return (
-      rule === "/.makina" ||
-      rule === ".makina" ||
-      rule === "/.makina/factory" ||
-      rule === ".makina/factory" ||
-      rule === "/.makina/factory/" ||
-      rule === ".makina/factory/"
-    )
-  })
-  if (covers) {
-    return false
+  const rules = text.split("\n").map((line) => line.trim().replace(TRAILING_SLASH_PATTERN, ""))
+  const coversState = rules.some((rule) =>
+    [".makina", "/.makina", ".makina/factory", "/.makina/factory"].includes(rule),
+  )
+  const coversSettings = rules.some((rule) =>
+    [".makina/factory.toml", "/.makina/factory.toml"].includes(rule),
+  )
+  let changed = false
+  if (!(coversState && coversSettings)) {
+    const missing = [
+      ...(coversState ? [] : ["/.makina/factory/"]),
+      ...(coversSettings ? [] : ["/.makina/factory.toml"]),
+    ]
+    const next =
+      (text === "" ? "" : text.replace(trailingNewlinesPattern, "\n")) +
+      `\n# Makina factory state and local settings\n${missing.join("\n")}\n`
+    await writeFile(path, next)
+    changed = true
   }
-  const next =
-    (text === "" ? "" : text.replace(trailingNewlinesPattern, "\n")) +
-    "\n# Makina factory state\n/.makina/factory/\n"
-  await writeFile(path, next)
-  return true
+  // Older scaffolds un-ignored the local settings; drop that exception so the
+  // model/role settings never dirty the checkout.
+  const nestedPath = join(root, ".makina", ".gitignore")
+  const nested = await readFile(nestedPath, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+  })
+  if (nested !== undefined) {
+    const lines = nested.split("\n")
+    const filtered = lines.filter((line) => line.trim() !== "!/factory.toml")
+    if (filtered.length !== lines.length) {
+      await writeFile(nestedPath, filtered.join("\n"))
+      changed = true
+    }
+  }
+  return changed
 }
 
 /**
@@ -121,6 +137,8 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     typeof record.tasks === "object" &&
     record.tasks !== null &&
     !Array.isArray(record.tasks) &&
+    (record.stopReason === undefined || typeof record.stopReason === "string") &&
+    (record.failureReason === undefined || typeof record.failureReason === "string") &&
     validIntegrationProgress(record.integration) &&
     Object.values(record.tasks).every(validTaskCheckpoint)
   )
@@ -130,9 +148,12 @@ function validIntegrationProgress(value: unknown): boolean {
   if (value === undefined) return true
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false
   const record = value as Record<string, unknown>
-  return ["rounds", "stalled"].every(
-    (key) =>
-      typeof record[key] === "number" && Number.isSafeInteger(record[key]) && record[key] >= 0,
+  return (
+    ["rounds", "stalled"].every(
+      (key) =>
+        typeof record[key] === "number" && Number.isSafeInteger(record[key]) && record[key] >= 0,
+    ) &&
+    (record.lastDetail === undefined || typeof record.lastDetail === "string")
   )
 }
 

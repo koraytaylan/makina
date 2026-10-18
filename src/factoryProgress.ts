@@ -15,6 +15,8 @@ export interface TaskProgress {
 export interface FactoryProgress extends TaskProgress {
   slug: string
   phase: Exclude<Checkpoint["phase"], "registered"> | "interrupted"
+  /** Last stop or failure cause, so a terminal footer names what happened. */
+  reason?: string
 }
 
 /** Count runnable tasks complete, including landed work from an earlier run. */
@@ -79,6 +81,7 @@ export async function loadFactoryProgress(
     ...taskProgress(plan.tasks, checkpoint.tasks),
     slug: checkpoint.slug,
     phase: await progressPhase(root, checkpoint),
+    reason: checkpoint.stopReason ?? checkpoint.failureReason,
   }
 }
 

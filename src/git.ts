@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const MAX_GIT_BUFFER_BYTES = 67_108_864
+const LOCAL_FACTORY_SETTINGS = ".makina/factory.toml"
 
 /** Captured process exit and output; invocation failures are rejected separately. */
 export interface RunResult {
@@ -60,10 +61,15 @@ export async function repositoryRoot(cwd: string): Promise<string> {
   return (await gitOk(cwd, ["rev-parse", "--show-toplevel"])).trim()
 }
 
-/** Require no staged, unstaged, or untracked changes reported by Git. */
+/** Require no staged, unstaged, or untracked changes; local factory settings never dirty the tree. */
 export async function statusClean(cwd: string): Promise<boolean> {
   const out = await gitOk(cwd, ["status", "--porcelain"])
-  return out.trim() === ""
+  return (
+    out
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "" && !line.includes(LOCAL_FACTORY_SETTINGS)).length === 0
+  )
 }
 
 /** Test a local branch reference, not a remote-tracking branch or tag. */
