@@ -265,6 +265,22 @@ async function untrackFactorySettings(root: string): Promise<boolean> {
   return true
 }
 
+/**
+ * Ignore local settings and untrack a committed copy without moving the base of
+ * an existing run; callers use it only before a run creates its branch or after
+ * landing, so a saved checkpoint never becomes stale.
+ */
+async function migrateLocalSettings(root: string): Promise<void> {
+  const ignoreChanged = await ensureGitignore(root)
+  const untracked = await untrackFactorySettings(root)
+  if (!(ignoreChanged || untracked)) return
+  await gitOk(root, ["add", "--", ".gitignore"])
+  if (await pathPresent(join(root, ".makina", ".gitignore"))) {
+    await gitOk(root, ["add", "--", ".makina/.gitignore"])
+  }
+  await gitOk(root, ["commit", "-m", "chore: ignore makina factory settings"])
+}
+
 export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   if (deps.signal?.aborted) {
     return {
@@ -280,14 +296,10 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   const release = await acquireLock(deps.root, deps.plan.slug)
   const outcome = (async () => {
     try {
-      const ignoreChanged = await ensureGitignore(deps.root)
-      const untracked = await untrackFactorySettings(deps.root)
-      if (ignoreChanged || untracked) {
-        await gitOk(deps.root, ["add", "--", ".gitignore"])
-        if (await pathPresent(join(deps.root, ".makina", ".gitignore"))) {
-          await gitOk(deps.root, ["add", "--", ".makina/.gitignore"])
-        }
-        await gitOk(deps.root, ["commit", "-m", "chore: ignore makina factory settings"])
+      // A fresh run may move the base before its plan branch exists; a resumed
+      // run must never add a base commit because saved landings pin that base.
+      if (!(await loadCheckpoint(deps.root, deps.plan.slug))) {
+        await migrateLocalSettings(deps.root)
       }
       const result = await runLockedFactory(roleDeps)
       const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
@@ -708,6 +720,11 @@ async function landCompletedPlan(
   await git(root, ["worktree", "prune"])
   checkpoint.phase = "landed"
   await saveCheckpoint(root, checkpoint)
+  try {
+    await migrateLocalSettings(root)
+  } catch (error) {
+    deps.log(`Factory ${plan.slug}: local settings migration failed: ${errorMessage(error)}`)
+  }
   return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${skipped.length > 0 ? `, ${skipped.length} gated task(s) skipped` : ""}, integration review closed after ${integrationRounds} round(s), landed on ${config.baseBranch} as ${landed.slice(0, 10)} (${config.landStrategy})`
 }
 

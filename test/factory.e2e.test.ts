@@ -3031,6 +3031,27 @@ test("preflight refuses dirty work without changing files, index, or history", a
   expect(h.api.prompts).toEqual([])
 })
 
+test("a resumed run never moves its base to migrate local settings", async () => {
+  const h = await harness("settings-resume", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: () => verdictReply("REJECT", [{ title: "still open", severity: "major" }]),
+    integrationFix: () => "No edits.",
+  })
+  h.config.integrationReviewIterations = 1
+  expect(await h.run()).toStartWith("failed: integration review")
+  const base = await revParse(h.root, "main")
+  await writeFile(
+    join(h.root, ".makina", "factory.toml"),
+    'base_branch = "main"\nconcurrency = 2\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "git diff --check"\n',
+  )
+  await gitOk(h.root, ["add", "-f", "--", ".makina/factory.toml"])
+  const report = await h.run()
+  expect(report).toStartWith("failed: integration review")
+  expect(report).not.toContain("cannot resume safely")
+  expect(await revParse(h.root, "main")).toBe(base)
+})
+
 test("local factory settings are untracked and ignored instead of failing the run", async () => {
   const h = await harness("local-settings", "true", {
     develop: DEVELOP,

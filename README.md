@@ -487,11 +487,12 @@ That is the entire install: `src/index.ts` serves the factory and commands,
 ## Factory config
 
 `.makina/factory.toml` (absent → defaults) is local repository configuration and
-is ignored by Git by default; a run adds the ignore rules and untracks a
-previously committed copy without changing its working content. Unknown keys —
-obsolete keys left by an older schema — are ignored so existing files survive
-schema changes; zero caps, empty gate arrays, and empty gate names/commands
-fail closed, exactly as in Makina.
+is ignored by Git by default; a fresh run adds the ignore rules and untracks a
+previously committed copy without changing its working content, while a resume
+skips that migration so it never moves the saved base (landing performs it
+afterward). Unknown keys — obsolete keys left by an older schema — are ignored
+so existing files survive schema changes; zero caps, empty gate arrays, and
+empty gate names/commands fail closed, exactly as in Makina.
 
 Use `/makina-orchestrator-model`, `/makina-architect-model`, `/makina-developer-model`, or `/makina-reviewer-model`
 in the TUI to set that role's override interactively;

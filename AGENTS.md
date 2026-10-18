@@ -160,7 +160,8 @@ host permission enforcement:
   action in the report and checkpoint; never report only that the run stopped.
 - Local `.makina/factory.toml` settings are ignored by Git by default: a run
   adds the ignore rules and untracks a previously committed copy without
-  changing its content, and settings edits never dirty the checkout.
+  changing its content, but only before a fresh run's branch exists or after
+  landing, never on a resume where it would move the saved base.
 - Completion must agree in the plan's own `STATUS.md` and the published roll-up;
   disagreement or unverified landing evidence fails closed.
 - Interrupted integration edits may resume only in an owned failed/stopped run
