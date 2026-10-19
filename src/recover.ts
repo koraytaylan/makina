@@ -489,6 +489,19 @@ async function recoveryTree(
   // Recovery always refreshes records from the current published base unless an
   // owner-authorized amendment supplies a later approved revision.
   const approved = checkpoint.planApproved ?? base
+  if (checkpoint.planApproved) {
+    const drift = await planRecordIntegrityIssues(
+      root,
+      plan.relPath,
+      base,
+      `${checkpoint.planApproved}^`,
+    )
+    if (drift.length > 0) {
+      throw new Error(
+        `refused: published plan record changed after the approved amendment; reconcile it before recovery: ${drift.join("; ")}`,
+      )
+    }
+  }
   const records = await revParse(root, `${approved}:docs/plans/${plan.slug}`)
   const aligned = await replaceTree(
     root,
