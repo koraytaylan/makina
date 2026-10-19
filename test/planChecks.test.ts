@@ -4,6 +4,7 @@ import {
   architectTaskChecks,
   integrationChecks,
   parsePlanChecks,
+  SHARED_PROOF_INPUTS,
   taskChecks,
   verificationIssue,
 } from "../src/planChecks.ts"
@@ -50,8 +51,18 @@ test("integration runs combined-tree task proofs as well as required group comma
   expect(integrationChecks(approved, parseFactoryConfig(""))).toEqual([
     { name: "true", command: "true" },
     group,
-    { ...focused, name: "proof/focused" },
+    { ...focused, name: "proof/focused", inputs: [...task.touches, ...SHARED_PROOF_INPUTS] },
   ])
+})
+
+test("integration packet proofs declare their owned and shared input closure", () => {
+  const approved = { ...plan, tasks: [{ ...task, checks: [focused] }] }
+  const gate = integrationChecks(approved, parseFactoryConfig("")).find(
+    (candidate) => candidate.name === "proof/focused",
+  )
+  expect(gate?.inputs).toContain("src/proof.ts")
+  expect(gate?.inputs).toContain("scripts/**")
+  expect(gate?.inputs).toContain("tests/support/**")
 })
 
 test("architect takeover exposes the current packet check under its advertised local name", () => {

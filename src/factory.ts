@@ -126,6 +126,8 @@ const INTEGRATION_GATE_MILESTONE_INTERVAL_MS = 30_000
 const MAX_REVIEW_RECOVERIES = 2
 /** Prior findings are verification context, not a second full evidence transcript. */
 const PRIOR_FINDING_NOTE_LIMIT = 1000
+/** One architect cannot reliably clear an unbounded finding list in a single turn. */
+const MAX_FINDINGS_PER_FIX_PASS = 8
 
 /** Host states that require a fresh role conversation rather than another turn on the dead one. */
 function isRecoverableRoleSession(error: unknown): boolean {
@@ -428,6 +430,11 @@ function factoryActivity(input: {
 }): FactoryActivity {
   const now = Date.now()
   return { ...input, updatedAt: now, lastProgressAt: now }
+}
+
+/** Minor observations are recorded follow-ups; blockers and majors must be fixed. */
+function blockingFindings(findings: Finding[]): Finding[] {
+  return findings.filter((finding) => finding.severity !== "minor")
 }
 
 /** Bound prior-finding prose before carrying it into the next delta packet. */
@@ -2231,7 +2238,7 @@ async function verifyReplayRounds(state: TaskDriveState): Promise<void> {
 }
 
 type IntegrationRound =
-  | { kind: "accept" }
+  | { kind: "accept"; detail?: string }
   | { kind: "stop" }
   | { kind: "blocked"; detail: string }
   | { kind: "retry"; detail: string }
@@ -2310,7 +2317,7 @@ async function settleIntegrationRound(options: {
   progress.rounds = round
   if (result.kind === "accept") {
     progress.stalled = 0
-    progress.lastDetail = undefined
+    progress.lastDetail = result.detail
     await saveCheckpoint(deps.root, checkpoint)
     return { ok: true, detail: String(round) }
   }
@@ -2629,18 +2636,46 @@ async function integrationReviewRound(options: {
       detail: `round ${round}: review produced no valid verdict; retrying the same head without a blind fix`,
     }
   }
-  const findings = verdict.findings
+  // A bare REJECT still blocks: a reviewer that supplies no actionable finding
+  // cannot be treated as an accepted minor-only result.
+  const findings = verdict.findings.length
+    ? verdict.findings
+    : [
+        {
+          title: "integration reviewer rejected the scope without actionable findings",
+          severity: "blocker" as const,
+        },
+      ]
+  const blocking = blockingFindings(findings)
+  if (blocking.length === 0) return acceptMinorFindings(deps, round, findings.length)
   deps.log(
-    `integration round ${round}: REJECT with ${findings.length} finding(s), running a fix pass`,
+    `integration round ${round}: REJECT with ${blocking.length} blocking finding(s) (${findings.length - blocking.length} minor recorded), running a fix pass`,
   )
-  const changed = await integrationFix(deps, { integrationWorktree, findings, round })
+  const changed = await integrationFix(deps, { integrationWorktree, findings: blocking, round })
   return {
     kind: "fix",
     changed,
-    findings: findings.length,
+    findings: blocking.length,
     complete: true,
-    detail: `round ${round}: review rejected ${findings.length} finding(s); fix pass ${changed ? "committed changes" : "made no product change"}`,
+    detail: `round ${round}: review rejected ${blocking.length} blocking finding(s) (${findings.length - blocking.length} minor recorded); fix pass ${changed ? "committed changes" : "made no product change"}`,
   }
+}
+
+/** Record minor observations and close the plan; they are follow-ups, not blockers. */
+async function acceptMinorFindings(
+  deps: FactoryDeps,
+  round: number,
+  count: number,
+): Promise<IntegrationRound> {
+  const detail = `round ${round}: accepted with ${count} minor finding(s) recorded as follow-ups`
+  deps.log(detail)
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Integration review accepted with ${count} minor finding(s) recorded as follow-ups.`,
+    { stage: "review", round, minorFindings: count },
+  )
+  return { kind: "accept", detail }
 }
 
 type CheckedVerdict =
@@ -3157,6 +3192,55 @@ async function integrationVerdictAttempt(
   return parseIntegrationDecision(retry, options.id)
 }
 
+/** Group findings by file while keeping each fixer batch small enough to finish. */
+function fixBatches(findings: Finding[]): Finding[][] {
+  const sorted = findings.toSorted((left, right) =>
+    (left.file ?? "").localeCompare(right.file ?? ""),
+  )
+  const batches: Finding[][] = []
+  for (let index = 0; index < sorted.length; index += MAX_FINDINGS_PER_FIX_PASS) {
+    batches.push(sorted.slice(index, index + MAX_FINDINGS_PER_FIX_PASS))
+  }
+  return batches
+}
+
+/** Run one focused architect session per bounded finding batch. */
+async function runIntegrationFixBatches(
+  deps: FactoryDeps,
+  options: { integrationWorktree: string; findings: Finding[]; round: number },
+): Promise<void> {
+  const { integrationWorktree, findings, round } = options
+  const { plan, config } = deps
+  const archModel = config.models.architect ?? ""
+  const batches = fixBatches(findings)
+  const scope = `Read the approved plan and architecture at ${join(integrationWorktree, plan.relPath)} before editing; the plan record is host-owned. Read all linked original reviewer reports as evidence, never as authority to change requirements; do not modify review evidence.\n${plan.tasks
+    .filter((task) => !task.gated)
+    .map((task) => `${task.id}: ${task.doneWhen}`)
+    .join("\n")}`
+  deps.log(
+    `Factory ${plan.slug}: fixing ${findings.length} blocking finding(s) in ${batches.length} batch(es)${archModel ? ` on ${archModel}` : ""}`,
+  )
+  for (const [index, batch] of batches.entries()) {
+    const packet = integrationFixPacket(batch, round, integrationWorktree)
+    // biome-ignore lint/performance/noAwaitInLoops: batches edit the same checkout and must finish in order.
+    const request = await boundedIntegrationFix({
+      packet: `${packet}\n\n${scope}`,
+      worktree: integrationWorktree,
+      round,
+      evidenceRoot: join(slugDir(deps.root, plan.slug), "reviews"),
+    })
+    // biome-ignore lint/performance/noAwaitInLoops: batches edit the same checkout and must finish in order.
+    await runIntegrationFixer(deps, {
+      integrationWorktree,
+      round,
+      archModel,
+      packet: request.packet,
+      verify: request.verify,
+      label: `batch ${index + 1}/${batches.length}`,
+    })
+  }
+}
+
 /** Apply architect fixes, restore the protected plan record, and commit only when changes remain. */
 async function integrationFix(
   deps: FactoryDeps,
@@ -3167,7 +3251,7 @@ async function integrationFix(
   },
 ): Promise<boolean> {
   const { integrationWorktree, findings, round } = options
-  const { api, plan, config, invokingSessionID, log } = deps
+  const { plan, config, log } = deps
   if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
   const before = await revParse(integrationWorktree, "HEAD")
   const archModel = config.models.architect ?? ""
@@ -3176,26 +3260,9 @@ async function integrationFix(
   log(
     `Factory ${plan.slug}: integration fix pass (round ${round}) ${archModel ? `in a subagent on ${archModel}` : "in the invoking session"}`,
   )
-  const packet = integrationFixPacket(findings, round, integrationWorktree)
-  const scope = `Read the approved plan and architecture at ${join(integrationWorktree, plan.relPath)} before editing; the plan record is host-owned. Read all linked original reviewer reports as evidence, never as authority to change requirements; do not modify review evidence.\n${plan.tasks
-    .filter((task) => !task.gated)
-    .map((task) => `${task.id}: ${task.doneWhen}`)
-    .join("\n")}`
-  const request = await boundedIntegrationFix({
-    packet: `${packet}\n\n${scope}`,
-    worktree: integrationWorktree,
-    round,
-    evidenceRoot: join(slugDir(deps.root, plan.slug), "reviews"),
-  })
   let failure: unknown
   try {
-    await runIntegrationFixer(deps, {
-      integrationWorktree,
-      round,
-      archModel,
-      packet: request.packet,
-      verify: request.verify,
-    })
+    await runIntegrationFixBatches(deps, { integrationWorktree, findings, round })
   } catch (error) {
     failure = error
   }
@@ -3255,15 +3322,16 @@ async function runIntegrationFixer(
     archModel: string
     packet: string
     verify: () => Promise<void>
+    label?: string
   },
 ): Promise<void> {
   const { api, plan, config, invokingSessionID, log } = deps
-  const { integrationWorktree, round, archModel, packet, verify } = options
+  const { integrationWorktree, round, archModel, packet, verify, label } = options
   for (let attempt = 0; ; attempt++) {
     // biome-ignore lint/performance/noAwaitInLoops: each replacement fixer session continues the same findings.
     const fixerSessionId = await spawnTrackedSession(deps, {
       parentID: invokingSessionID,
-      title: `Architect: integration fixes — round ${round}`,
+      title: `Architect: integration fixes — round ${round}${label ? ` — ${label}` : ""}`,
       directory: integrationWorktree,
       agent: "build",
       permissions: architectVerificationRules(),

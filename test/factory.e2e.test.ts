@@ -999,7 +999,7 @@ test("a vanished integration fixer restarts with the same findings and still con
     review: ACCEPT,
     integration: ({ ordinal }) =>
       ordinal === 1
-        ? verdictReply("REJECT", [{ title: "correct the contract", severity: "minor" }])
+        ? verdictReply("REJECT", [{ title: "correct the contract", severity: "major" }])
         : verdictReply("ACCEPT"),
     integrationFix: async ({ prompt }) => {
       fixers++
@@ -1108,7 +1108,7 @@ test.each(["user plan edit", "advanced base", "switched branch"])(
 )
 const NEGATIVE_NUMBER_FINDING = {
   title: "negative-number behavior has no proof",
-  severity: "minor",
+  severity: "major",
   file: "checks/verify-mathmod.ts:4",
   note: "the proof checks only positive operands",
   fix: "assert add(-2, 3) === 1",
@@ -2274,8 +2274,8 @@ test(
     expect(report).toStartWith("completed:")
     expect(report).toContain("integration review closed after 2 round(s)")
     expect(
-      h.api.created.some(
-        (entry) => String(entry.title).split(" · ")[0] === "Architect: integration fixes — round 1",
+      h.api.created.some((entry) =>
+        String(entry.title).startsWith("Architect: integration fixes — round 1"),
       ),
     ).toBe(true)
     const note = await Bun.file(join(h.root, "docs", "inv1-note.md")).text()
@@ -2377,7 +2377,7 @@ function seedFinalIfNeeded(
   state.finalReviews++
   if (mode !== "final-reject" || state.seeded) return undefined
   state.seeded = true
-  return verdictReply("REJECT", [{ title: "seed a fix before final review", severity: "minor" }])
+  return verdictReply("REJECT", [{ title: "seed a fix before final review", severity: "major" }])
 }
 
 function boundedReviewDecision(mode: string, state: BoundedReviewState, prompt: string): string {
@@ -2712,6 +2712,83 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+test("minor-only integration findings are recorded without forcing another round", async () => {
+  const h = await harness("minor-only-integration", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: () =>
+      verdictReply("REJECT", [
+        { title: "typo in a comment", severity: "minor", file: "src/mathmod.ts:1" },
+      ]),
+  })
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  expect(report).toContain("integration review closed after 1 round(s)")
+  expect(
+    h.api.created.some((entry) => String(entry.title).startsWith("Architect: integration fixes")),
+  ).toBe(false)
+  expect(
+    h.api.activity.some((entry) => String(entry.description).includes("minor finding(s) recorded")),
+  ).toBe(true)
+  expect(
+    (await loadCheckpoint(h.root, "0001-add-math-module"))?.integration?.openFindings,
+  ).toMatchObject([{ title: "typo in a comment", severity: "minor" }])
+})
+
+test("only blocking findings are sent to fixers and minor findings converge to acceptance", async () => {
+  const fixPrompts: string[] = []
+  const h = await harness("blocking-only-fix", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ({ ordinal }) =>
+      ordinal === 1
+        ? verdictReply("REJECT", [
+            { title: "real blocker", severity: "blocker", file: "src/mathmod.ts:2" },
+            { title: "stylistic minor", severity: "minor", file: "src/mathmod.ts:3" },
+          ])
+        : verdictReply("REJECT", [
+            { title: "stylistic minor", severity: "minor", file: "src/mathmod.ts:3" },
+          ]),
+    integrationFix: async ({ prompt }) => {
+      fixPrompts.push(prompt)
+      expect(prompt).toContain("real blocker")
+      expect(prompt).not.toContain("stylistic minor")
+      await writeFile(
+        join(checkoutOf(prompt), "docs", "blocking-fixed.md"),
+        "blocking finding fixed\n",
+      )
+      return "Fixed the blocking finding."
+    },
+  })
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  expect(report).toContain("integration review closed after 2 round(s)")
+  expect(fixPrompts).toHaveLength(1)
+})
+
+test("large blocking finding sets are split into focused fixer batches", async () => {
+  let batches = 0
+  const findings = Array.from({ length: 10 }, (_, index) => ({
+    title: `blocking-${index}`,
+    severity: "blocker" as const,
+    file: `src/file-${index}.ts`,
+  }))
+  const h = await harness("batched-integration-fix", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ({ ordinal }) =>
+      ordinal === 1 ? verdictReply("REJECT", findings) : verdictReply("ACCEPT"),
+    integrationFix: async ({ prompt }) => {
+      batches++
+      await writeFile(join(checkoutOf(prompt), "docs", `batch-${batches}.md`), "batch fixed\n")
+      return "Fixed this finding batch."
+    },
+  })
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  expect(batches).toBe(2)
+})
+
 test(
   "integration review: contradictory ACCEPT routes every finding to fixes before clean acceptance",
   async () => {
@@ -2719,7 +2796,7 @@ test(
     const findings = [
       {
         title: "docs do not mention INV-1",
-        severity: "minor",
+        severity: "major",
         file: "README.md:1",
         note: "the integer contract is undocumented",
         fix: "document the INV-1 proof",
@@ -2732,7 +2809,7 @@ test(
       integration: () => (fixed ? verdictReply("ACCEPT") : verdictReply("ACCEPT", findings)),
       integrationFix: async ({ prompt }) => {
         for (const finding of findings) {
-          expect(prompt).toContain(`[minor] ${finding.title} (${finding.file})`)
+          expect(prompt).toContain(`[major] ${finding.title} (${finding.file})`)
           expect(prompt).toContain(finding.note)
           expect(prompt).toContain(finding.fix)
         }
@@ -3601,12 +3678,12 @@ test(
     const report = await h.run()
     expect(report).toContain("stopped safely after integration review")
     expect(report).toContain("reason: stop requested from the dashboard")
-    expect(report).toContain("last action: round 1: review rejected 1 finding(s)")
+    expect(report).toContain("last action: round 1: review rejected 1 blocking finding(s)")
     expect(report).toContain("the plan is not landed")
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
     expect(checkpoint?.phase).toBe("stopped")
     expect(checkpoint?.stopReason).toBe("stop requested from the dashboard")
-    expect(checkpoint?.integration?.lastDetail).toContain("review rejected 1 finding(s)")
+    expect(checkpoint?.integration?.lastDetail).toContain("review rejected 1 blocking finding(s)")
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

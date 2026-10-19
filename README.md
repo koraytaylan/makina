@@ -248,26 +248,37 @@ Fresh synthesis sessions reduce summaries hierarchically when necessary, followe
 by a fresh cross-cutting review of the complete coverage tree and actual source;
 batch acceptances alone cannot land a plan. The first round reviews the complete
 packet exhaustively; after a fix, later rounds review only the delta since the
-last complete review plus every open finding, and a fresh final whole-plan
-review inspects the actual complete final checkout before acceptance. Unchanged
-accepted scopes are not re-read through a redundant whole-diff partition, while
-the final review still verifies every task criterion and cross-cutting invariant;
-the delta and its prior-finding context are losslessly preserved in the review
-evidence. Source/Git or evidence mutation, missing/stale scope receipts, invalid
-verdicts, cancellation, provider rejection or any finding fails closed; a review
-round without a valid verdict is retried without a blind code fix, and
-interrupted partial coverage is never reused as acceptance on resume.
+last complete review plus every open finding, and a fresh bounded closure review
+checks the delta, the open findings and their cross-cutting interactions. It
+does not re-audit unchanged scopes that prior independent reviews accepted; the
+delta and its prior-finding context are losslessly preserved in the review
+evidence. Blockers and majors must reach zero before acceptance; minor findings
+are recorded as follow-ups and cannot force unlimited rounds. A fix pass is
+split into focused architect sessions of at most eight findings so one turn is
+not asked to clear an unbounded list. Source/Git or evidence mutation,
+missing/stale scope receipts, invalid verdicts, cancellation or provider
+rejection still fails closed; a review round without a valid verdict is retried
+without a blind code fix, and interrupted partial coverage is never reused as
+acceptance on resume.
+Integration task proofs are content-addressed: each packet gate derives its
+input closure from the packet's touched files plus the shared proof toolchain
+and configuration, so an unchanged task proof reuses its successful host
+evidence across fix rounds and only gates whose closure changed execute again.
+Plan and aggregate gates still run on each round because their closure is the
+combined tree. This keeps a large plan's integration sweep proportional to the
+changed work rather than to its total task count.
+
 Within a pinned review pass, valid rejections do not stop the scan: batches run
 concurrently up to the configured `concurrency` cap (with deterministic result
-ordering), and every batch at that level is reviewed before one architect fix
-pass receives the complete finding set, including references to unmodified
+ordering), and every batch at that level is reviewed before the blocking
+finding set is split into focused fixer batches with references to unmodified
 original reviewer reports. Each batch and synthesis review runs in its own
 disposable detached checkout pinned to the reviewed plan commit, so diagnostics
 cannot race in the integration checkout. Worktree registration/removal is
 serialized; every checkout is force-removed and pruned in a `finally` path on
 success, rejection, cancellation, provider failure or mutation detection.
-Synthesis/acceptance cannot proceed while any finding remains. Invalid verdicts,
-transport failures, cancellation and mutation still stop safely; an incomplete
+Synthesis/acceptance cannot proceed while any blocking finding remains. Invalid
+verdicts, transport failures, cancellation and mutation still stop safely; an incomplete
 scan is not represented as complete coverage. Large aggregated fix requests also
 use bounded packets with lossless, hash-checked evidence chunks rather than
 truncating findings or overflowing the provider. Fixes still require fresh gates

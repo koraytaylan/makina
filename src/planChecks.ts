@@ -4,6 +4,20 @@ import type { FactoryConfig, Gate, Plan, Task } from "./types.ts"
 
 const NO_OP_COMMAND = /^(?:true|:|exit\s+0)\s*;?$/u
 
+/**
+ * Shared inputs that can invalidate any packet proof even when the packet's own
+ * touched files are unchanged. Keeping this closure explicit lets unchanged
+ * task proofs reuse their host evidence instead of rerunning all 350 checks.
+ */
+export const SHARED_PROOF_INPUTS = [
+  "package.json",
+  "bun.lock",
+  "tsconfig.json",
+  "biome.json",
+  "scripts/**",
+  "tests/support/**",
+]
+
 /** Parse approval-bound commands; packet location, never a worker, assigns their scope. */
 export function parsePlanChecks(value: unknown, scope: "task" | "integration"): Gate[] | undefined {
   if (value === undefined) return undefined
@@ -46,12 +60,18 @@ export function integrationChecks(plan: Plan, config: FactoryConfig): Gate[] {
       withSetup(task.checks ?? [], task.setupChecks).map((gate) => ({
         ...gate,
         name: `${task.id}/${gate.name}`,
+        inputs: gate.inputs ?? proofInputs(task),
       })),
     )
   return withSetup(
     mergeChecks(mergeChecks(config.gates, plan.checks ?? []), packetChecks),
     plan.setupChecks,
   )
+}
+
+/** A packet proof depends on its owned files plus the shared proof toolchain. */
+function proofInputs(task: Task): string[] {
+  return [...new Set([...task.touches, ...SHARED_PROOF_INPUTS])]
 }
 
 function withSetup(gates: Gate[], setup?: Gate[]): Gate[] {

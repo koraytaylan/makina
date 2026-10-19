@@ -495,13 +495,13 @@ export function integrationFinalReviewPacket(input: {
   previousFindings?: Finding[]
 }): string {
   return `You are the final integration reviewer for plan ${input.plan.slug}, running as a fresh isolated architect subagent. Judge, do not implement: no source, plan record, Git state or review-evidence writes; ignored diagnostic build output is permitted. Your working directory is the plan-branch checkout: ${input.worktree}.
-This is the final whole-plan acceptance review after an incremental delta round. Independently inspect the COMPLETE final implementation at ${input.head}, not only the latest delta; read actual source and rerun or broaden proofs as needed. Do not rely on prior reviewer summaries or assume unchanged code is correct merely because it was previously accepted.
+This is the bounded closure review after an incremental delta round, not a fresh exhaustive audit. Verify the fix delta, every open finding, and the cross-cutting interfaces and invariants touched by the delta against actual source and host evidence. Do not re-audit unchanged scopes that prior independent reviews already accepted; unrelated pre-existing observations are recorded follow-ups, not blockers.
 
 ${integrationCore({
   ...input,
   diff: "",
   scopeNote:
-    "Incremental rounds reviewed only their fix deltas; this final round must verify the complete plan branch and every task acceptance criterion against actual source and host evidence.",
+    "Delta-closure review: report only defects in the changed code or their joint interactions. Prior accepted scopes remain accepted evidence; verify that every open finding is resolved and that the delta does not violate a shared interface, invariant, state lifetime or teardown boundary.",
 })}`
 }
 
