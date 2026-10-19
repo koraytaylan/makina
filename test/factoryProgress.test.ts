@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import { loadFactoryProgress, renderTaskProgress, taskProgress } from "../src/factoryProgress.ts"
+import { loadFactoryProgress, renderProgress, taskProgress } from "../src/factoryProgress.ts"
 import { writeFactoryActivity } from "../src/progress.ts"
 import type { Checkpoint } from "../src/types.ts"
 
@@ -88,9 +88,9 @@ function registerCountingTests(): void {
     expect(progress).toEqual({ completed: 2, total: 3 })
   })
 
-  test("renders a bounded bar with the task count", () => {
-    expect(renderTaskProgress({ completed: 3, total: 8 })).toBe("███░░░░░░░ 3/8 tasks")
-    expect(renderTaskProgress({ completed: 20, total: 8 })).toBe("██████████ 8/8 tasks")
+  test("renders a bounded bar with counts", () => {
+    expect(renderProgress({ completed: 3, total: 8 })).toBe("███░░░░░░░ 3/8")
+    expect(renderProgress({ completed: 20, total: 8 })).toBe("██████████ 8/8")
   })
 }
 

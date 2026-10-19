@@ -338,11 +338,12 @@ silences the run's sessions still fails closed with that cause named. Long
 host-only phases report bounded synthetic milestones: baseline validation,
 integration gate start/progress/pass/fail, and independent-review start, so the
 conversation shows real work even while no review subagent exists yet. The TUI
-footer reads a lightweight per-run activity snapshot and shows the current stage
-(`preflight`, `integration gates`, `review batch N/M`, `fix`, `landing`) with a
-live estimate of the remaining wall-clock time; when no unit has completed, the
-total is unknown, or the estimate would exceed six hours, it shows `∞` instead
-of inventing a bound. The estimate is recomputed from completed units, elapsed
+footer reads a lightweight per-run activity snapshot and uses one progress bar:
+task completion until every task is accepted, then the current integration or
+review scope, with a live estimate of the remaining wall-clock time. Stage and
+scope names stay out of the footer; when no unit has completed, the total is
+unknown, or the estimate would exceed six hours, it shows `∞` instead of
+inventing a bound. The estimate is recomputed from completed units, elapsed
 work and time since the last completion on every poll. The dashboard stop button and interactive `/makina-stop` are kill
 switches: they confirm the named running sessions, then interrupt every one
 immediately through the host cancellation API, cancel in-flight gates and abort

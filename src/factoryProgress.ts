@@ -93,13 +93,13 @@ export async function loadFactoryProgress(
   }
 }
 
-/** Render a fixed-width bar and task counts, clamping completion to the non-negative total. */
-export function renderTaskProgress(progress: TaskProgress, width = 10): string {
+/** Render a fixed-width bar and counts, clamping completion to the non-negative total. */
+export function renderProgress(progress: TaskProgress, width = 10): string {
   const total = Math.max(0, progress.total)
   const completed = Math.min(total, Math.max(0, progress.completed))
   let filled = 0
   if (total > 0) {
     filled = Math.floor((completed / total) * width)
   }
-  return `${"█".repeat(filled)}${"░".repeat(width - filled)} ${completed}/${total} tasks`
+  return `${"█".repeat(filled)}${"░".repeat(width - filled)} ${completed}/${total}`
 }

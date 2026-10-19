@@ -126,9 +126,3 @@ export function formatRemaining(activity: FactoryActivity, now = Date.now()): st
   const remaining = estimateRemainingMs(activity, now)
   return remaining === undefined ? "remaining ∞" : `~${formatDuration(remaining)} remaining`
 }
-
-/** Shared activity line used by both the chat milestones and the TUI footer. */
-export function renderActivity(activity: FactoryActivity, now = Date.now()): string {
-  const count = activity.total > 0 ? ` ${activity.completed}/${activity.total}` : ""
-  return `${activity.label}${count} · ${formatRemaining(activity, now)}`
-}

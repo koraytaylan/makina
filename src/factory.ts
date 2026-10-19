@@ -2848,7 +2848,7 @@ async function runDeltaReview(
       stage: "review",
       label: "independent review",
       completed: 0,
-      total: 0,
+      total: 1,
       startedAt: reviewStarted,
     }),
   )
@@ -3336,7 +3336,7 @@ async function beginIntegrationFix(deps: FactoryDeps, started: number): Promise<
       stage: "fix",
       label: "applying integration fixes",
       completed: 0,
-      total: 0,
+      total: 1,
       startedAt: started,
     }),
   )

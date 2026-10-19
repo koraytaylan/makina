@@ -2,8 +2,8 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import type { RGBA } from "@opentui/core"
 import { createEffect, createSignal, onCleanup, Show } from "solid-js"
 import type { FactoryProgress as FactoryProgressInfo } from "./factoryProgress.ts"
-import { loadFactoryProgress, renderTaskProgress } from "./factoryProgress.ts"
-import { renderActivity } from "./progress.ts"
+import { loadFactoryProgress, renderProgress } from "./factoryProgress.ts"
+import { formatRemaining } from "./progress.ts"
 
 const REFRESH_INTERVAL_MS = 1000
 const PROGRESS_REASON_LIMIT = 80
@@ -57,7 +57,7 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   )
 }
 
-/** Render task counts with a lifecycle label for integration, stop, and terminal states. */
+/** Render current progress with a lifecycle label for stop and terminal states. */
 function TaskProgressBar(props: { progress: FactoryProgressInfo; accent: RGBA | string }) {
   return (
     <box paddingX={1}>
@@ -69,25 +69,24 @@ function TaskProgressBar(props: { progress: FactoryProgressInfo; accent: RGBA | 
 function progressLabel(
   progress: NonNullable<Awaited<ReturnType<typeof loadFactoryProgress>>>,
 ): string {
-  const labels: Record<FactoryProgressInfo["phase"], string> = {
-    running: "",
-    integrating: " · integration review",
+  // Once every task is accepted, the same bar tracks the integration work that remains.
+  const activity =
+    progress.activity && progress.completed >= progress.total ? progress.activity : undefined
+  const counts = renderProgress(activity ?? progress)
+  const remaining = activity ? ` · ${formatRemaining(activity)}` : ""
+  const labels: Partial<Record<FactoryProgressInfo["phase"], string>> = {
     stopping: " · stopping",
     stopped: " · stopped",
     failed: " · failed",
     landed: " · landed",
     interrupted: " · interrupted",
   }
-  const stage = labels[progress.phase]
-  const activity =
-    progress.activity && ["running", "integrating"].includes(progress.phase)
-      ? ` · ${renderActivity(progress.activity)}`
-      : ""
+  const stage = labels[progress.phase] ?? ""
   const reason =
     progress.reason && ["stopped", "failed", "interrupted"].includes(progress.phase)
       ? ` · ${progress.reason.slice(0, PROGRESS_REASON_LIMIT)}`
       : ""
-  return `Makina ${renderTaskProgress(progress)}${stage}${activity}${reason}`
+  return `${counts}${stage}${remaining}${reason}`
 }
 
 export { FactoryProgress, TaskProgressBar }

@@ -73,31 +73,65 @@ test("renders the active task count as a progress bar", async () => {
   )
   await setup.renderOnce()
 
-  expect(setup.captureCharFrame()).toContain("Makina ███░░░░░░░ 3/8 tasks")
+  const frame = setup.captureCharFrame()
+  expect(frame).toContain("███░░░░░░░ 3/8")
+  expect(frame).not.toContain("Makina")
 })
 
 test.each([
-  ["integrating", "integration review"],
-  ["stopping", "stopping"],
-  ["stopped", "stopped"],
-  ["failed", "failed"],
-  ["landed", "landed"],
-  ["interrupted", "interrupted"],
+  ["running", ""],
+  ["integrating", ""],
+  ["stopping", " · stopping"],
+  ["stopped", " · stopped"],
+  ["failed", " · failed"],
+  ["landed", " · landed"],
+  ["interrupted", " · interrupted"],
 ] as const)("renders %s lifecycle progress", async (phase, label) => {
   setup = await testRender(
     () => <TaskProgressBar progress={{ ...INITIAL_PROGRESS, phase }} accent="#57a3ff" />,
     { width: 80, height: 3 },
   )
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).toContain(`Makina ███░░░░░░░ 3/8 tasks · ${label}`)
+  const frame = setup.captureCharFrame()
+  expect(frame).toContain(`███░░░░░░░ 3/8${label}`)
+  expect(frame).not.toContain("integration review")
 })
 
-test("renders review progress and remaining time in the footer", async () => {
+test("reuses the bar for review progress once every task is accepted", async () => {
   const now = Date.now()
   const activity = {
     stage: "review" as const,
     label: "batch review",
     completed: 10,
+    total: 70,
+    startedAt: now - REVIEW_OBSERVATION_MS,
+    updatedAt: now,
+    lastProgressAt: now - LAST_PROGRESS_AGO_MS,
+  }
+  setup = await testRender(
+    () => (
+      <TaskProgressBar
+        progress={{ ...INITIAL_PROGRESS, completed: 8, total: 8, phase: "integrating", activity }}
+        accent="#57a3ff"
+      />
+    ),
+    { width: 100, height: 3 },
+  )
+  await setup.renderOnce()
+  const frame = setup.captureCharFrame()
+  expect(frame).toContain("█░░░░░░░░░ 10/70")
+  expect(frame).toContain("remaining")
+  expect(frame).not.toContain("batch review")
+  expect(frame).not.toContain("integration review")
+  expect(frame).not.toContain("8/8")
+})
+
+test("keeps the task bar while tasks are still incomplete", async () => {
+  const now = Date.now()
+  const activity = {
+    stage: "review" as const,
+    label: "batch review",
+    completed: 4,
     total: 70,
     startedAt: now - REVIEW_OBSERVATION_MS,
     updatedAt: now,
@@ -114,8 +148,8 @@ test("renders review progress and remaining time in the footer", async () => {
   )
   await setup.renderOnce()
   const frame = setup.captureCharFrame()
-  expect(frame).toContain("batch review 10/70")
-  expect(frame).toContain("remaining")
+  expect(frame).toContain("███░░░░░░░ 3/8")
+  expect(frame).not.toContain("4/70")
 })
 
 test("preserves the last snapshot while a poll is in flight and ignores overlapping polls", async () => {
@@ -125,7 +159,7 @@ test("preserves the last snapshot while a poll is in flight and ignores overlapp
     height: 3,
   })
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).toContain("3/8 tasks")
+  expect(setup.captureCharFrame()).toContain("3/8")
   expect(harness.load).toHaveBeenCalledWith("session-root", "first")
 
   const pending = deferredProgress()
@@ -134,11 +168,11 @@ test("preserves the last snapshot while a poll is in flight and ignores overlapp
   harness.tick()
   await setup.renderOnce()
   expect(harness.load).toHaveBeenCalledTimes(2)
-  expect(setup.captureCharFrame()).toContain("3/8 tasks")
+  expect(setup.captureCharFrame()).toContain("3/8")
 
   pending.resolve({ ...INITIAL_PROGRESS, completed: 8, phase: "landed" })
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).toContain("8/8 tasks · landed")
+  expect(setup.captureCharFrame()).toContain("8/8 · landed")
 })
 
 test("reloads session props immediately and discards a previous session's late result", async () => {
@@ -161,12 +195,12 @@ test("reloads session props immediately and discards a previous session's late r
   await setup.renderOnce()
   previous.resolve(INITIAL_PROGRESS)
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).toContain("8/8 tasks")
-  expect(setup.captureCharFrame()).not.toContain("3/8 tasks")
+  expect(setup.captureCharFrame()).toContain("8/8")
+  expect(setup.captureCharFrame()).not.toContain("3/8")
 
   setSessionId(undefined)
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).not.toContain("Makina")
+  expect(setup.captureCharFrame()).not.toContain("8/8")
   expect(harness.cleared).toHaveBeenCalledTimes(2)
 })
 
@@ -184,7 +218,7 @@ test("does not restore a missing session's footer when its outstanding read reso
   await setup.renderOnce()
   pending.resolve(INITIAL_PROGRESS)
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).not.toContain("Makina")
+  expect(setup.captureCharFrame()).not.toContain("3/8")
   expect(harness.cleared).toHaveBeenCalledTimes(1)
 })
 
@@ -206,8 +240,8 @@ test("reloads when the session directory changes and ignores the old directory's
   await setup.renderOnce()
   previous.resolve(INITIAL_PROGRESS)
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).toContain("8/8 tasks")
-  expect(setup.captureCharFrame()).not.toContain("3/8 tasks")
+  expect(setup.captureCharFrame()).toContain("8/8")
+  expect(setup.captureCharFrame()).not.toContain("3/8")
 })
 
 test("hides unavailable state after a completed read and recovers on the next poll", async () => {
@@ -217,18 +251,18 @@ test("hides unavailable state after a completed read and recovers on the next po
     height: 3,
   })
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).toContain("3/8 tasks")
+  expect(setup.captureCharFrame()).toContain("3/8")
   harness.load.mockResolvedValueOnce(undefined)
   harness.tick()
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).not.toContain("Makina")
+  expect(setup.captureCharFrame()).not.toContain("3/8")
   harness.load.mockRejectedValueOnce(new Error("unavailable checkpoint"))
   harness.tick()
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).not.toContain("Makina")
+  expect(setup.captureCharFrame()).not.toContain("3/8")
   harness.tick()
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).toContain("3/8 tasks")
+  expect(setup.captureCharFrame()).toContain("3/8")
 })
 
 test("disposes polling on unmount and ignores an outstanding rejected read", async () => {
@@ -252,5 +286,5 @@ test("disposes polling on unmount and ignores an outstanding rejected read", asy
   pending.reject(new Error("unavailable checkpoint"))
   await setup.renderOnce()
   expect(harness.load).toHaveBeenCalledTimes(1)
-  expect(setup.captureCharFrame()).not.toContain("Makina")
+  expect(setup.captureCharFrame()).not.toContain("3/8")
 })

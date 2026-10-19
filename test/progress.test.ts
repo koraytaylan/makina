@@ -9,7 +9,6 @@ import {
   formatDuration,
   formatRemaining,
   readFactoryActivity,
-  renderActivity,
   writeFactoryActivity,
 } from "../src/progress.ts"
 
@@ -76,7 +75,6 @@ test("activity snapshots survive a round trip and clear on demand", async () => 
   const value = activity({ stage: "gates", label: "integration gates", completed: 304, total: 352 })
   await writeFactoryActivity(root, SLUG, value)
   expect(await readFactoryActivity(root, SLUG)).toEqual(value)
-  expect(renderActivity(value, value.updatedAt)).toContain("integration gates 304/352")
   await clearFactoryActivity(root, SLUG)
   expect(await readFactoryActivity(root, SLUG)).toBeUndefined()
 })
