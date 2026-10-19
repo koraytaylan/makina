@@ -2065,6 +2065,33 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+test("changing gate failures do not masquerade as review convergence", async () => {
+  let fixes = 0
+  const h = await harness("gate-nonprogress", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+    integrationFix: async ({ prompt }) => {
+      fixes++
+      await writeFile(
+        join(checkoutOf(prompt), "docs", `gate-fix-${crypto.randomUUID()}.md`),
+        "gate repair that does not make the proof pass\n",
+      )
+      return "Applied a gate repair."
+    },
+  })
+  h.config.gates.push({
+    name: "always-fails",
+    scope: "integration",
+    command: "date +%s%N; exit 1",
+  })
+  h.config.integrationReviewIterations = 1
+  const report = await h.run()
+  expect(report).toContain("no integration review progress in 1 consecutive round(s)")
+  expect(fixes).toBeGreaterThan(0)
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("failed")
+})
+
 test(
   "integration stops an identical gate failure after one fix pass without landing the plan",
   async () => {

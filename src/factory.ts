@@ -2274,7 +2274,9 @@ function applyRoundProgress(
   result: Extract<IntegrationRound, { kind: "fix" }>,
 ): boolean {
   if (result.complete === false) return false
-  if (result.findings === undefined) return result.changed
+  // Gate/record repair commits are not review convergence: only a complete
+  // review with strictly fewer findings may reset the no-progress budget.
+  if (result.findings === undefined) return false
   if (!result.changed) return false
   if (progress.lastFindings !== undefined && result.findings >= progress.lastFindings) return false
   progress.lastFindings = result.findings
