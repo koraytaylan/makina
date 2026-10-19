@@ -1,13 +1,25 @@
 /**
  * Host-owned registry for implementation runs that outlive the tool call that
- * started them. A run keeps its lock and role sessions until it settles; the
- * plugin aborts and drains these runs only when it unloads.
+ * started them. A run keeps its lock and role sessions until it settles; a host
+ * unload aborts the in-process work but leaves a resume marker so the reloaded
+ * plugin can continue the same checkpoint instead of losing the run.
  */
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { noop } from "./noop.ts"
 
 interface BackgroundRun {
   controller: AbortController
   outcome: Promise<string>
+  /** Set when a host unload aborted this run; its resume marker must survive settlement. */
+  reloadAborted?: boolean
+}
+
+/** Persisted proof that a host unload interrupted an active run. */
+export interface AutoResumeMarker {
+  at: number
+  attempts: number
+  reason: string
 }
 
 const active = new Map<string, BackgroundRun>()
@@ -18,16 +30,65 @@ export function backgroundRunKey(root: string, slug: string): string {
   return `${root}\u0000${slug}`
 }
 
+/** Gitignored marker read by the next plugin instance for the same location. */
+export function autoResumePath(root: string, slug: string): string {
+  return join(root, ".makina", "factory", slug, "auto-resume.json")
+}
+
+/** Read a marker without treating malformed local state as a reason to resume. */
+export function readAutoResumeMarker(root: string, slug: string): AutoResumeMarker | undefined {
+  try {
+    const value = JSON.parse(readFileSync(autoResumePath(root, slug), "utf8")) as unknown
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
+    const record = value as Record<string, unknown>
+    if (
+      typeof record.at !== "number" ||
+      !Number.isFinite(record.at) ||
+      typeof record.attempts !== "number" ||
+      !Number.isSafeInteger(record.attempts) ||
+      record.attempts < 0 ||
+      typeof record.reason !== "string"
+    )
+      return undefined
+    return { at: record.at, attempts: record.attempts, reason: record.reason }
+  } catch {
+    return undefined
+  }
+}
+
+/** Replace a resume marker atomically enough for a tiny local state file. */
+export function writeAutoResumeMarker(
+  root: string,
+  slug: string,
+  marker: AutoResumeMarker,
+): boolean {
+  try {
+    mkdirSync(join(root, ".makina", "factory", slug), { recursive: true })
+    writeFileSync(autoResumePath(root, slug), JSON.stringify(marker), { mode: 0o600 })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Remove a marker after a resumed run is admitted or a manual run takes ownership. */
+export function clearAutoResumeMarker(root: string, slug: string): void {
+  rmSync(autoResumePath(root, slug), { force: true })
+}
+
 /** Track a started run so plugin unload can abort it and tests can await its outcome. */
 export function trackBackgroundRun(
   key: string,
   controller: AbortController,
   outcome: Promise<string>,
 ): void {
-  active.set(key, { controller, outcome })
+  const run: BackgroundRun = { controller, outcome }
+  active.set(key, run)
   outcomes.set(key, outcome)
   const settle = (): void => {
-    if (active.get(key)?.outcome === outcome) active.delete(key)
+    if (active.get(key)?.outcome !== outcome) return
+    active.delete(key)
+    if (!run.reloadAborted) clearMarkerForKey(key)
   }
   outcome.then(settle, settle).catch(noop)
 }
@@ -37,9 +98,31 @@ export function backgroundRunOutcome(key: string): Promise<string> | undefined {
   return outcomes.get(key)
 }
 
-/** Abort every active run at a safe boundary; role sessions observe the shared signal. */
+/** Prevent a second setup pass from starting the same plan while its resumed run is active. */
+export function backgroundRunActive(key: string): boolean {
+  return active.has(key)
+}
+
+function clearMarkerForKey(key: string): void {
+  const [root, slug] = key.split("\u0000")
+  if (root && slug) clearAutoResumeMarker(root, slug)
+}
+
+/** Abort every active run at a safe boundary and leave a marker for the reloaded plugin. */
 export function abortBackgroundRuns(reason = "plugin unloaded"): void {
-  for (const run of active.values()) run.controller.abort(new Error(reason))
+  for (const [key, run] of active) {
+    const [root, slug] = key.split("\u0000")
+    if (!(root && slug)) continue
+    const existing = readAutoResumeMarker(root, slug)
+    // A marker failure is best effort; the in-process run must still stop.
+    writeAutoResumeMarker(root, slug, {
+      at: Date.now(),
+      attempts: (existing?.attempts ?? 0) + 1,
+      reason,
+    })
+    run.reloadAborted = true
+    run.controller.abort(new Error(reason))
+  }
 }
 
 /** Await every active run after interrupting role sessions; locks release in their finally blocks. */

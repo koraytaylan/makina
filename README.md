@@ -338,12 +338,18 @@ immediately through the host cancellation API, cancel in-flight gates and abort
 prompts rather than waiting for a scheduler boundary; landed work is preserved.
 Targeted `/makina-stop-plan <plan>` writes one run's marker without a dialog. A
 tool-call or session interruption before the run is admitted still refuses.
-The host unloads this server module on an app restart, a location reboot or a
-live plugin reload; an active background run cannot survive that module being
-torn down, so its checkpoint is saved as stopped with
-`interrupted: plugin unloaded`, landed work and the plan branch are preserved,
-and no role or gate work is left orphaned. Reload freely between runs and
-resume with `/makina-implement`; reloading during a run intentionally stops it.
+The host can unload this server module without user action — an app restart,
+an idle location-service eviction and reboot, or a live plugin reload. An active
+background run cannot survive that module being torn down, so it is aborted,
+its checkpoint is saved as stopped with `interrupted: plugin unloaded`, and a
+gitignored auto-resume marker is written beside the checkpoint; landed work and
+the plan branch are preserved and no role or gate work is left orphaned. The
+next plugin instance for that location reads the marker and automatically
+resumes the saved run through the normal preflight and lock, delivering the
+final report to the original invoking session when it still exists. A user
+stop does not create a marker; repeated host reloads are capped at three
+attempts so a broken location cannot loop forever. Reload freely between runs
+or during one: the run resumes instead of being silently lost.
 
 `/makina-config` runs from the plugin's TUI entry (`src/tui.ts`, loaded via
 `tui.ts` beside `index.ts`): a base branch prompt, a land strategy select,

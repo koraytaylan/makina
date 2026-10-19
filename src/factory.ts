@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { clearAutoResumeMarker } from "./backgroundRun.ts"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import {
   acquireLock,
@@ -343,6 +344,7 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   const release = await acquireLock(deps.root, deps.plan.slug)
   await clearStopRequest(deps.root, deps.plan.slug)
   await clearFactoryActivity(deps.root, deps.plan.slug)
+  clearAutoResumeMarker(deps.root, deps.plan.slug)
   const sessions = new Set<string>()
   const monitor = startStopMonitor({
     root: deps.root,

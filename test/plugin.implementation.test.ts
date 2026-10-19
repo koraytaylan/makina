@@ -10,6 +10,7 @@ import {
   backgroundRunKey,
   backgroundRunOutcome,
   drainBackgroundRuns,
+  readAutoResumeMarker,
 } from "../src/backgroundRun.ts"
 import { acquireLock, requestStop, stopRequestPath } from "../src/checkpoint.ts"
 import { errorMessage } from "../src/errorMessage.ts"
@@ -22,6 +23,8 @@ import { runTaskModel } from "./taskModel.ts"
 
 const EXPECTED_ROLE_CHILDREN = 4
 const RESULT_SLUG = "0001-result"
+const AUTO_RESUME_POLLS = 200
+const AUTO_RESUME_POLL_MS = 25
 let root = ""
 
 afterEach(async () => {
@@ -255,6 +258,7 @@ async function command(api: CommandSessions, enabled = true) {
   const tools = new Map<string, ToolInfo>()
   const context = {
     session: api,
+    location: { directory: root },
     model: {
       list: async () => ({ data: [{ providerID: "test", id: "chosen", enabled, variants: [] }] }),
     },
@@ -523,7 +527,7 @@ test("a dashboard stop request stops the background run at a boundary and resume
   expect(await executeFactory(tool)).toContain("completed: plan 0001-result")
 })
 
-test("a plugin unload names the interruption in the stop report", async () => {
+test("a plugin unload names the interruption and the next plugin instance auto-resumes it", async () => {
   await repository()
   const api = new CommandSessions()
   const { tool } = await command(api)
@@ -533,6 +537,25 @@ test("a plugin unload names the interruption in the stop report", async () => {
   expect(report).toContain("reason: interrupted: plugin unloaded")
   const state = await Bun.file(join(root, ".makina/factory/0001-result/state.json")).json()
   expect(state.stopReason).toBe("interrupted: plugin unloaded")
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+
+  api.onDevelop = undefined
+  const key = backgroundRunKey(root, RESULT_SLUG)
+  const interruptedOutcome = backgroundRunOutcome(key)
+  await command(api)
+  let resumed: Promise<string> | undefined
+  for (let attempt = 0; attempt < AUTO_RESUME_POLLS; attempt++) {
+    const candidate = backgroundRunOutcome(key)
+    if (candidate && candidate !== interruptedOutcome) {
+      resumed = candidate
+      break
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: polling observes the host's asynchronous setup and admission.
+    await new Promise((resolve) => setTimeout(resolve, AUTO_RESUME_POLL_MS))
+  }
+  expect(resumed).toBeDefined()
+  expect(await resumed).toContain("completed: plan 0001-result")
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
 })
 
 test("the verified final report is delivered as a framed message after the run settles", async () => {

@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, readdir, writeFile } from "node:fs/promises"
 import { basename, isAbsolute, join, relative, resolve } from "node:path"
 import process from "node:process"
 import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/command"
@@ -7,15 +7,18 @@ import type { ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
 import { approvePlan, startPlanAuthor } from "./author.ts"
 import {
   abortBackgroundRuns,
+  backgroundRunActive,
   backgroundRunKey,
+  clearAutoResumeMarker,
   drainBackgroundRuns,
+  readAutoResumeMarker,
   trackBackgroundRun,
 } from "./backgroundRun.ts"
-import { LockHeldError, requestStop } from "./checkpoint.ts"
+import { LockHeldError, loadCheckpoint, requestStop } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { runFactory, startFactory } from "./factory.ts"
+import { type FactoryDeps, type runFactory, startFactory } from "./factory.ts"
 import { isGitRepo, repositoryRoot } from "./git.ts"
 import { initializeMakina } from "./init.ts"
 import { moveInitializedSession } from "./initSession.ts"
@@ -35,10 +38,12 @@ import { RepairAgents } from "./repairAgent.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { admitSessionPrompt, notifier, parseModelRef, type SessionApi } from "./sessions.ts"
 import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
+import type { Checkpoint, FactoryConfig, Plan } from "./types.ts"
 
 type CommandMode = "steer" | "queue"
 type Log = (message: string) => void
 const initCommandPrefixPattern = /^\/?makina-init(?:\s+|$)/u
+const MAX_AUTO_RESUME_ATTEMPTS = 3
 
 /** Install the server-side tools and commands exposed by the Makina plugin. */
 export async function setupMakina(context: PluginContext): Promise<() => Promise<void>> {
@@ -69,6 +74,11 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
   })
   await registerServerTools(context, log, repairs, { api, planning })
   await registerCommands(context, api, log, { repairs, planning })
+  ignoreRejection(
+    autoResumeInterruptedRuns(context, api, log).catch((error) =>
+      log(`makina auto-resume failed: ${errorMessage(error)}`),
+    ),
+  )
   log(
     "loaded: /makina-init, /makina-plan, /makina-plan-approve, /makina-implement, /makina-stop-plan, /makina-repair, makina_implement, makina_repair, makina_repair_feedback, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
   )
@@ -78,6 +88,129 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
     await repairs.dispose()
     await sessions.dispose()
     await drainBackgroundRuns()
+  }
+}
+
+/**
+ * Resume runs that a previous plugin instance aborted for a host unload. The
+ * checkpoint already owns the plan, base and accepted work; only admission and
+ * the final report need to be re-established in this plugin instance.
+ */
+async function autoResumeInterruptedRuns(
+  context: PluginContext,
+  api: SessionApi,
+  log: Log,
+): Promise<void> {
+  const root = (context as unknown as { location?: { directory?: string } }).location?.directory
+  if (!root) return
+  const entries = await readdir(join(root, ".makina", "factory"), {
+    withFileTypes: true,
+  }).catch(() => [])
+  await Promise.allSettled(
+    entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => resumeInterruptedRun({ context, api, log, root, slug: entry.name })),
+  )
+}
+
+async function resumeInterruptedRun(input: {
+  context: PluginContext
+  api: SessionApi
+  log: Log
+  root: string
+  slug: string
+}): Promise<void> {
+  const { api, log, root, slug } = input
+  const marker = readAutoResumeMarker(root, slug)
+  if (!marker) return
+  if (marker.attempts >= MAX_AUTO_RESUME_ATTEMPTS) {
+    clearAutoResumeMarker(root, slug)
+    log(`makina auto-resume skipped for ${slug}: ${marker.attempts} host reload attempts`)
+    return
+  }
+  const key = backgroundRunKey(root, slug)
+  if (backgroundRunActive(key)) return
+  const checkpoint = await resumableCheckpoint(root, slug)
+  if (!checkpoint) {
+    clearAutoResumeMarker(root, slug)
+    return
+  }
+  try {
+    const target = await loadResumeTarget(root, checkpoint.planDir)
+    const controller = new AbortController()
+    const start = await startFactory({
+      api,
+      root,
+      plan: target.plan,
+      config: target.config,
+      invokingSessionID: checkpoint.invokingSessionID,
+      delivery: "steer",
+      signal: controller.signal,
+      log,
+      modelExists: resumeModelLookup(input.context),
+    })
+    if (start.kind === "refused") {
+      clearAutoResumeMarker(root, slug)
+      log(`makina auto-resume refused for ${slug}: ${start.message}`)
+      return
+    }
+    trackBackgroundRun(key, controller, start.outcome)
+    const report = notifier(api, checkpoint.invokingSessionID, log)
+    ignoreRejection(
+      start.outcome
+        .then(
+          (outcome) =>
+            report.report(`Makina factory report for ${target.plan.relPath}:\n\n${outcome}`),
+          (error) => report.report(`Makina factory failed: ${errorMessage(error)}`),
+        )
+        .catch((error) => log(`makina auto-resume report failed: ${errorMessage(error)}`)),
+    )
+    log(`makina auto-resumed ${slug} after a host plugin reload`)
+  } catch (error) {
+    // A lock still releasing from the unloaded instance keeps the marker for
+    // the next setup or manual run; every other failure is not retryable.
+    if (!(error instanceof LockHeldError)) clearAutoResumeMarker(root, slug)
+    log(`makina auto-resume failed for ${slug}: ${errorMessage(error)}`)
+  }
+}
+
+/** A saved run is resumable only when a host unload, not a user stop, interrupted it. */
+async function resumableCheckpoint(
+  root: string,
+  slug: string,
+): Promise<(Checkpoint & { invokingSessionID: string }) | undefined> {
+  const checkpoint = await loadCheckpoint(root, slug)
+  if (
+    !checkpoint?.invokingSessionID ||
+    checkpoint.phase === "landed" ||
+    !checkpoint.stopReason?.includes("plugin unloaded")
+  )
+    return undefined
+  return checkpoint as Checkpoint & { invokingSessionID: string }
+}
+
+/** Rehydrate the approved plan and local factory settings for a saved run. */
+async function loadResumeTarget(
+  root: string,
+  planDir: string,
+): Promise<{ plan: Plan; config: FactoryConfig }> {
+  const directory = await resolvePlanDir(root, planDir)
+  const plan = await loadPlan(directory)
+  plan.relPath = planDir
+  return { plan, config: parseFactoryConfig(await readFactoryConfigText(root)) }
+}
+
+/** Host model lookup reused by auto-resumed runs. */
+function resumeModelLookup(context: PluginContext): NonNullable<FactoryDeps["modelExists"]> {
+  return async (ref, directory) => {
+    const output = await context.model.list({ location: { directory } }).catch(() => undefined)
+    return (output?.data ?? []).some(
+      (entry) =>
+        entry.enabled &&
+        entry.providerID === ref.providerID &&
+        entry.id === ref.id &&
+        (!ref.variant || entry.variants.some((variant) => variant.id === ref.variant)),
+    )
   }
 }
 
