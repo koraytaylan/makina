@@ -81,6 +81,7 @@ test("complete packet coverage is lossless and independently acknowledged before
     manifestPath = MANIFEST_PATH.exec(request.packet)![1]!
     expect(Buffer.byteLength(request.packet)).toBeLessThanOrEqual(MAX_INTEGRATION_PACKET_BYTES)
     expect(request.packet).toContain(`${h.base}..${h.head}`)
+    expect(request.packet).toContain("Owner-authorized")
     return accept(request)
   })
   expect(decision?.verdict).toBe("ACCEPT")

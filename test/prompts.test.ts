@@ -72,6 +72,13 @@ test("task developers and reviewers receive the approved plan and frozen-record 
   }
 })
 
+test("integration review treats a recorded owner authorization as approved plan context", () => {
+  expect(packets.integration).toContain("AUTHORIZATION.md")
+  expect(packets.integration).toContain("Owner-authorized")
+  expect(packets.integration).toContain("supersedes the earlier criterion")
+  expect(packets.integration).toContain("Do not report the amendment itself as a finding")
+})
+
 test("plan authors and repair agents keep local usernames out of document paths", () => {
   for (const packet of [authoring, repairPacket({ root: "/repo", instructions: "" })]) {
     expect(packet).toContain("prefer repository-relative paths")

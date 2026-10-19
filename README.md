@@ -291,7 +291,12 @@ Reported plan/authority blockers, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the
 approved contract; contradictions requiring amended requirements stop with
-evidence for authorized stopped-run repair. Review delivery recovery still uses
+evidence for authorized stopped-run repair. When the plan owner explicitly
+authorizes the amendment, the host records the exact authorization in
+`<plan>/AUTHORIZATION.md`, applies it through the repair architect and stopped-run
+baseline recovery, and independent reviews treat the recorded amendment as
+approved context; absent authorization still fails closed. Implementation
+workers never edit a plan record directly. Review delivery recovery still uses
 the pinned reviewer model in a fresh independent session after host gates;
 architect self-approval and silent model substitution remain prohibited.
 

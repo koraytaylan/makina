@@ -108,9 +108,12 @@ host permission enforcement:
   reviewed commit and squash-merges into the configured base branch, retaining
   the planning branch and legacy external drafts; invalid input fails before
   repository mutation or model spend.
-- Approved plan requirements are immutable during execution; authorized stopped-run
-  corrections follow the conduct rules above and preserve user intent and verified
-  progress without touching implementation files or other plans.
+- Approved plan requirements are immutable during execution except an explicit
+  plan-owner authorization recorded in the plan's `AUTHORIZATION.md` and applied
+  through host-owned stopped-run repair and baseline recovery; the recorded
+  amendment is approved context for independent review, which must not demand the
+  superseded criterion. Absent authorization fails closed, and implementation
+  workers never edit a plan record directly.
 - Reviews are fresh, independent, and read-only; acceptance requires a valid
   verdict with zero findings and actual host evidence, not a worker's `COMPLETE`.
 - Large integration reviews must partition the complete pinned packet losslessly,

@@ -141,6 +141,7 @@ function planContext(plan: Plan, root: string): string {
 - Plan: ${join(directory, "PLAN.md")}
 - Architecture: ${join(directory, "ARCHITECTURE.md")}
 - Frozen records this task may depend on: ${join(directory, "API-CONTRACTS.json")}, ${join(directory, "API-IMPORTS.json")}, ${join(directory, "QUALITY-POLICY.json")}, ${join(directory, "EXECUTION-ENVIRONMENT.json")}, ${join(directory, "FACTORY-GATES.json")}, ${join(directory, "TASK-CHECKS.json")}
+- Owner authorizations: ${join(directory, "AUTHORIZATION.md")} (read when present; authorized amendments are approved context and supersede the criterion they replace)
 Read the records this task's packet depends on; they are authoritative contract, not advisory. A task-scoped proof does not excuse contradicting a frozen contract, boundary or documented behavior. Do not edit any plan record.`
 }
 
@@ -456,6 +457,10 @@ function integrationCore(input: {
 # Plan documents (read them)
 - ${join(input.worktree, input.plan.relPath, "PLAN.md")}
 - ${join(input.worktree, input.plan.relPath, "ARCHITECTURE.md")}
+- ${join(input.worktree, input.plan.relPath, "AUTHORIZATION.md")} (owner authorization record; read when present)
+
+# Owner-authorized plan amendments
+The plan owner may explicitly authorize an amendment to a protected plan record through the invoking conversation; the host records the exact authorization in AUTHORIZATION.md and aligns the saved baseline. An authorized amendment is part of the approved plan for this review and supersedes the earlier criterion it replaces. Do not report the amendment itself as a finding or demand the superseded criterion; verify the implementation against the amended record. If a required plan change is not covered there, stop for repair instead of inventing or waiving a criterion.
 
 # Every task's Done when (verify against host evidence; rerun or broaden proofs when the diagnosis requires it)
 ${doneWhens}
@@ -535,7 +540,7 @@ ${list}
 
 ${architectExecutionRules()}
 
-Do NOT run git commands that write; the host commits.`
+Owner-authorized amendments recorded in the plan's AUTHORIZATION.md are approved context; do not edit or revert plan records. Do NOT run git commands that write; the host commits.`
 }
 
 /** Request the single reviewer edit pass allowed after the task's review retry cap is exhausted. */
