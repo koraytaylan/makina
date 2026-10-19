@@ -2712,6 +2712,33 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+test("a review finding on the protected plan record blocks for authorized repair instead of looping", async () => {
+  let fixes = 0
+  const h = await harness("protected-review-finding", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: () =>
+      verdictReply("REJECT", [
+        {
+          title: "frozen policy conflicts with the implementation",
+          severity: "major",
+          file: "docs/plans/0001-add-math-module/ARCHITECTURE.md",
+        },
+      ]),
+    integrationFix: () => {
+      fixes++
+      return "Cannot change the protected plan record."
+    },
+  })
+  const report = await h.run()
+  expect(report).toStartWith("failed: integration review did not close")
+  expect(report).toContain("protected plan-record change")
+  expect(fixes).toBe(0)
+  expect(
+    h.api.created.some((entry) => String(entry.title).startsWith("Architect: integration fixes")),
+  ).toBe(false)
+})
+
 test("minor-only integration findings are recorded without forcing another round", async () => {
   const h = await harness("minor-only-integration", "true", {
     develop: DEVELOP,

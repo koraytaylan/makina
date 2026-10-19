@@ -2627,15 +2627,7 @@ async function integrationReviewRound(options: {
     deps.log(`integration round ${round}: ACCEPT`)
     return { kind: "accept" }
   }
-  if (verdict === null) {
-    deps.log(
-      `integration round ${round}: review produced no valid verdict; retrying without a code change`,
-    )
-    return {
-      kind: "retry",
-      detail: `round ${round}: review produced no valid verdict; retrying the same head without a blind fix`,
-    }
-  }
+  if (verdict === null) return retryIntegrationReview(deps, round)
   // A bare REJECT still blocks: a reviewer that supplies no actionable finding
   // cannot be treated as an accepted minor-only result.
   const findings = verdict.findings.length
@@ -2648,6 +2640,8 @@ async function integrationReviewRound(options: {
       ]
   const blocking = blockingFindings(findings)
   if (blocking.length === 0) return acceptMinorFindings(deps, round, findings.length)
+  const protectedRecord = await protectedRecordBlock(deps, round, blocking)
+  if (protectedRecord) return protectedRecord
   deps.log(
     `integration round ${round}: REJECT with ${blocking.length} blocking finding(s) (${findings.length - blocking.length} minor recorded), running a fix pass`,
   )
@@ -2659,6 +2653,44 @@ async function integrationReviewRound(options: {
     complete: true,
     detail: `round ${round}: review rejected ${blocking.length} blocking finding(s) (${findings.length - blocking.length} minor recorded); fix pass ${changed ? "committed changes" : "made no product change"}`,
   }
+}
+
+/** A review without a verdict is a delivery failure; retry the same head without a blind fix. */
+function retryIntegrationReview(deps: FactoryDeps, round: number): IntegrationRound {
+  deps.log(
+    `integration round ${round}: review produced no valid verdict; retrying without a code change`,
+  )
+  return {
+    kind: "retry",
+    detail: `round ${round}: review produced no valid verdict; retrying the same head without a blind fix`,
+  }
+}
+
+/** Escalate a protected-record finding without spending an integration fixer. */
+async function protectedRecordBlock(
+  deps: FactoryDeps,
+  round: number,
+  blocking: Finding[],
+): Promise<IntegrationRound | undefined> {
+  const finding = blocking.find((candidate) =>
+    findingTouchesPlanRecord(candidate, deps.plan.relPath),
+  )
+  if (!finding) return undefined
+  const detail = `round ${round}: review requires a protected plan-record change (${finding.title}); authorized stopped-run repair is required instead of another integration fix`
+  deps.log(detail)
+  await roleMilestone(deps.api, deps.invokingSessionID, detail, {
+    stage: "review",
+    round,
+    protectedRecord: true,
+  })
+  return { kind: "blocked", detail }
+}
+
+/** A finding that names the protected plan record cannot be fixed by an integration role. */
+function findingTouchesPlanRecord(finding: Finding, planRelPath: string): boolean {
+  return [finding.file, finding.note].some(
+    (text) => typeof text === "string" && text.includes(planRelPath),
+  )
 }
 
 /** Record minor observations and close the plan; they are follow-ups, not blockers. */
