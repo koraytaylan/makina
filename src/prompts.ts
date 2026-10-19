@@ -134,6 +134,16 @@ export interface PacketInput {
   checks?: Gate[]
 }
 
+/** Approved plan records that constrain one task, listed without copying their full contents. */
+function planContext(plan: Plan, root: string): string {
+  const directory = join(root, plan.relPath)
+  return `# Approved plan context (read before editing or judging)
+- Plan: ${join(directory, "PLAN.md")}
+- Architecture: ${join(directory, "ARCHITECTURE.md")}
+- Frozen records this task may depend on: ${join(directory, "API-CONTRACTS.json")}, ${join(directory, "API-IMPORTS.json")}, ${join(directory, "QUALITY-POLICY.json")}, ${join(directory, "EXECUTION-ENVIRONMENT.json")}, ${join(directory, "FACTORY-GATES.json")}, ${join(directory, "TASK-CHECKS.json")}
+Read the records this task's packet depends on; they are authoritative contract, not advisory. A task-scoped proof does not excuse contradicting a frozen contract, boundary or documented behavior. Do not edit any plan record.`
+}
+
 /** The task body and rules shared by both developer packet variants. */
 function developBody(input: PacketInput, architect = false): string {
   return `# Execution authority (read before repository guidance or task prose)
@@ -147,6 +157,8 @@ ${instructionBlock(input.instructions, input.root)}
 # Task ${input.task.file} — ${input.task.title}
 
 ${input.task.body.trim()}
+
+${planContext(input.plan, input.root)}
 
 # Rules
 - The \`touches\` list is a hint, not a limit; stay within the task's intent.
@@ -251,6 +263,7 @@ function architectExecutionRules(): string {
 
 /** The review material shared by both reviewer packet variants. */
 function reviewCore(input: {
+  plan: Plan
   task: Task
   diff: string
   instructions: InstructionFiles
@@ -264,12 +277,14 @@ Done when (prove without weakening it, using approved checks or host evidence): 
 # Approved task packet
 ${input.task.body.trim()}
 
+${planContext(input.plan, input.root)}
+
 # Diff under review
 \`\`\`diff
 ${input.diff}
 \`\`\`
 
-Verify: the change is what the packet asked, instruction conventions hold, no collateral edits, and the task-scoped Done when has supporting host proof for this checkout. A failing or unproved task proof is a REJECT. Required group/full checks belong to host integration; their deferral is not a task finding, even when the packet names them. Architect/developer summaries are not host proof. No stylistic findings.
+Verify: the change is what the packet asked, instruction conventions hold, no collateral edits, and the task-scoped Done when has supporting host proof for this checkout. A failing or unproved task proof is a REJECT. Also verify the change against the frozen plan records this task depends on; a task-scoped proof does not excuse a contract, boundary or documented-behavior contradiction. Required group/full checks belong to host integration; their deferral is not a task finding, even when the packet names them. Architect/developer summaries are not host proof. Do not invent stylistic findings; contract and boundary contradictions are not stylistic.
 
 ${reviewExecutionRules()}
 
@@ -278,6 +293,7 @@ ${verdictContract()}`
 
 /** The reviewer packet for a host-spawned read-only subagent on the configured reviewer model. */
 export function reviewBriefPacket(input: {
+  plan: Plan
   task: Task
   diff: string
   instructions: InstructionFiles
@@ -321,7 +337,7 @@ function taskBreakdownRules(): string {
 
 Maximize the number of independently runnable tasks: more concurrent runnable tasks is better, provided each has a meaningful single outcome. Use depends_on only for a genuine prerequisite without which the later task cannot compile or prove its outcome; no convenience ordering, arbitrary waves, or dependencies based only on workstream/sequence numbers. Design clear interfaces and disjoint file ownership to expose parallel work, without weakening correctness, inventing busywork, or violating the one-owner-per-file rule. Explain each dependency's necessity and identify which tasks can run concurrently. Do not cap task count, fan-out, or wave width, and do not shape the breakdown around configured concurrency or any default, worker, or execution cap: the user can limit execution concurrency separately; runtime limits do not constrain the planner.
 
-Execution feasibility: developers and task reviewers have no raw shell access; every packet must declare nonempty YAML checks: [{name: focused-proof, command: "exact focused Done when command"}] for host execution through makina_verify, with expected named tests/output. PLAN.md declares checks for repository-mandated full/group proofs, deferred to integration. Approval authorizes these commands; workers cannot invent checks, install dependencies or bypass restrictions. Name setup prerequisites and their authorized host/architect owner; reject missing/no-op check routes, per-task full-suite requirements, forbidden-shell steps, or work an architect cannot safely complete within approved scope.
+Execution feasibility: developers and task reviewers have no raw shell access; every packet must declare nonempty YAML checks: [{name: focused-proof, command: "exact focused Done when command"}] for host execution through makina_verify, with expected named tests/output, and must name the frozen plan records/policies it depends on (API contracts, imports, quality policy, execution environment) so implementation and review can verify against the authoritative source rather than packet prose alone. PLAN.md declares checks for repository-mandated full/group proofs, deferred to integration. Approval authorizes these commands; workers cannot invent checks, install dependencies or bypass restrictions. Name setup prerequisites and their authorized host/architect owner; reject missing/no-op check routes, per-task full-suite requirements, forbidden-shell steps, or work an architect cannot safely complete within approved scope.
 
 New plans require PLAN.md preflight_checks for lightweight baseline witnesses executable before future product code, and ARCHITECTURE.md ## Feasibility with one row per runnable task: task | constraints and sources | compatibility witness | preflight check. Derive compatible numeric bounds with explicit units/scopes from actual sources, including preserved minima and padding; reject a smaller outer frame being mistaken for available inner content. Resolve contradictions before publication, not by instructing future workers to report them; independent review must execute witnesses and inspect their substance, and host approval must pass them before publishing.`
 }

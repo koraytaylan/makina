@@ -318,6 +318,20 @@ async function migrateLocalSettings(root: string): Promise<void> {
   await gitOk(root, ["commit", "-m", "chore: ignore makina factory settings"])
 }
 
+/** Make the resolved role models and a shared-reviewer blind spot visible before work starts. */
+function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): void {
+  const models = roleDeps.config.models
+  const sharedReviewModel = Boolean(models.developer && models.developer === models.reviewer)
+  ignoreRejection(
+    roleMilestone(
+      deps.api,
+      deps.invokingSessionID,
+      `Models: orchestrator ${roleDeps.orchestratorModel}; developer ${models.developer ?? "inherited"}; reviewer ${models.reviewer ?? "inherited"}; architect ${models.architect ?? "inherited"}.${sharedReviewModel ? " Developer and reviewer share one model; configure [models].reviewer for a stronger independent review on large plans." : ""}`,
+      { stage: "preflight" },
+    ),
+  )
+}
+
 /** Announce preflight work and return any refusal before the run is admitted. */
 function beginPreflight(deps: FactoryDeps): Promise<string | undefined> {
   ignoreRejection(
@@ -343,6 +357,7 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     return { kind: "refused", message: refusal }
   }
   const roleDeps = await resolveRoleDependencies(deps)
+  announceRoleModels(deps, roleDeps)
   const release = await acquireLock(deps.root, deps.plan.slug)
   await clearStopRequest(deps.root, deps.plan.slug)
   await clearFactoryActivity(deps.root, deps.plan.slug)
@@ -1787,6 +1802,7 @@ async function taskReviewVerdict(
 
 function taskReviewPacket(context: TaskRunContext, diff: string, instructions: string): string {
   const packet = reviewBriefPacket({
+    plan: context.deps.plan,
     task: context.task,
     diff,
     instructions: context.instructions,

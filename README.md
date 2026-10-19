@@ -690,6 +690,14 @@ in that conversation, while `/makina-implement` admits a visible coordination
 prompt and the main model invokes `makina_implement` to delegate work to
 task-orchestrator sessions with nested developer, reviewer, or architect children;
 `[models]` overrides only the corresponding role's model, never whether it delegates.
+Admission reports the resolved orchestrator/developer/reviewer/architect models
+and warns when developer and reviewer share one model; configure a stronger
+`[models].reviewer` for a large plan rather than assuming the inherited model
+will independently catch the same blind spots. Task developers and reviewers
+receive the approved plan, architecture and frozen-record paths; a focused
+task proof never excuses contradicting an API contract, bound or documented
+behavior, and reviewers are told to reject such contradictions even when the
+task gate passes.
 Each review round gets a fresh read-only session — never the author judging
 their own work — and the main chat receives task stages and completion reports
 without doing the role's work; full role results stay in their task coordinator's

@@ -41,7 +41,7 @@ const plan: Plan = {
 const instructions = { agreements: [], readmes: [] }
 const input = { plan, task, instructions, root: "/repo", worktree: "/repo/task" }
 const packets = {
-  task: reviewBriefPacket({ task, diff: "", instructions, root: "/repo" }),
+  task: reviewBriefPacket({ plan, task, diff: "", instructions, root: "/repo" }),
   integration: integrationBriefPacket({
     plan,
     root: "/repo",
@@ -61,6 +61,15 @@ const authoring = authorPacket({
   stagedDrafts: [],
   nextNumber: "0001",
   draftsDir: "/drafts",
+})
+
+test("task developers and reviewers receive the approved plan and frozen-record paths", () => {
+  for (const packet of [developBriefPacket(input), packets.task]) {
+    expect(packet).toContain("/repo/docs/plans/0001-add-proof/PLAN.md")
+    expect(packet).toContain("/repo/docs/plans/0001-add-proof/ARCHITECTURE.md")
+    expect(packet).toContain("API-CONTRACTS.json")
+    expect(packet).toContain("authoritative contract")
+  }
 })
 
 test("plan authors and repair agents keep local usernames out of document paths", () => {
