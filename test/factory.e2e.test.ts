@@ -54,6 +54,8 @@ const LONG_FAILURE_DETAILS = 4500
 const HOURS_LONG_PROOF_MS = 28_800_000
 const WHITESPACE_CHECK = { name: "whitespace", command: "git diff --check", scope: "task" as const }
 const INTEGRATION_SCOPE_ID = /Scope: ([a-f0-9]{64});/u
+const REVIEW_ID_PATTERN = /"review_id":"([a-f0-9]{64})"/u
+const INTEGRATION_REVIEW_SESSIONS_AFTER_REJECTION = 3
 const BOUNDED_REVIEW_PREFIX = "You are the integration reviewer for a host-partitioned"
 const BOUNDED_BATCH_NUMBER = /; batch (\d+)\/(\d+);/u
 const FIX_EVIDENCE_MANIFEST = /preserved losslessly in (.+?manifest\.json)/u
@@ -177,6 +179,7 @@ type Kind =
   | "diagnose"
   | "resolve"
   | "integration"
+  | "finalIntegration"
   | "integrationFix"
   | "orchestrate"
   | "architect"
@@ -203,6 +206,7 @@ interface Script {
   diagnose?: ScriptHandler
   resolve?: ScriptHandler
   integration?: ScriptHandler
+  finalIntegration?: ScriptHandler
   integrationFix?: ScriptHandler
 }
 
@@ -219,6 +223,50 @@ interface FakeSession {
   inFlight: number
   actorTurn?: Promise<void>
   actorSignal?: AbortController
+}
+
+function orchestratorDispatch(
+  script: Script,
+  prompt: string,
+): { kind: Kind; handler: ScriptHandler | undefined } | undefined {
+  if (
+    !(
+      prompt.startsWith("You are the task orchestrator") ||
+      prompt.startsWith("Invalid task delegation") ||
+      prompt.startsWith("Task orchestration finished")
+    )
+  )
+    return undefined
+  return {
+    kind: "orchestrate",
+    handler:
+      script.orchestrate ??
+      (({ prompt: text }) =>
+        JSON.stringify({
+          role: REQUIRED_DELEGATE.exec(text)?.[1] ?? "developer",
+          instructions: "Follow the approved packet and report actual proof output.",
+        })),
+  }
+}
+
+function integrationDispatch(
+  script: Script,
+  prompt: string,
+  lastKind: Kind,
+): { kind: Kind; handler: ScriptHandler | undefined } | undefined {
+  // The verdict retry answers whichever review asked for it in this session.
+  if (prompt.startsWith("Your reply was not a valid verdict"))
+    return { kind: lastKind, handler: script[lastKind] }
+  if (prompt.includes("Integration review round"))
+    return { kind: "integrationFix", handler: script.integrationFix }
+  if (prompt.startsWith("You are the final integration reviewer"))
+    return { kind: "finalIntegration", handler: script.finalIntegration ?? defaultFinalReview }
+  if (
+    prompt.includes("You are the factory integration review") ||
+    prompt.includes("You are the integration reviewer")
+  )
+    return { kind: "integration", handler: script.integration }
+  return undefined
 }
 
 class FakeApi implements SessionApi {
@@ -362,38 +410,13 @@ class FakeApi implements SessionApi {
   ): { kind: Kind; handler: ScriptHandler | undefined } {
     const failureDelegate = this.failureDelegate(prompt)
     if (failureDelegate) return failureDelegate
-    if (
-      prompt.startsWith("You are the task orchestrator") ||
-      prompt.startsWith("Invalid task delegation") ||
-      prompt.startsWith("Task orchestration finished")
-    ) {
-      return {
-        kind: "orchestrate",
-        handler:
-          this.script.orchestrate ??
-          (({ prompt: text }) =>
-            JSON.stringify({
-              role: REQUIRED_DELEGATE.exec(text)?.[1] ?? "developer",
-              instructions: "Follow the approved packet and report actual proof output.",
-            })),
-      }
-    }
+    const taskDispatch = orchestratorDispatch(this.script, prompt)
+    if (taskDispatch) return taskDispatch
     if (prompt.startsWith("You are a read-only task architect")) {
       return { kind: "architect", handler: this.script.architect }
     }
-    // The verdict retry answers whichever review asked for it in this session.
-    if (prompt.startsWith("Your reply was not a valid verdict")) {
-      return { kind: session.lastKind, handler: this.script[session.lastKind] }
-    }
-    if (prompt.includes("Integration review round")) {
-      return { kind: "integrationFix", handler: this.script.integrationFix }
-    }
-    if (
-      prompt.includes("You are the factory integration review") ||
-      prompt.includes("You are the integration reviewer")
-    ) {
-      return { kind: "integration", handler: this.script.integration }
-    }
+    const reviewDispatch = integrationDispatch(this.script, prompt, session.lastKind)
+    if (reviewDispatch) return reviewDispatch
     if (prompt.includes("Resolve the conflict markers")) {
       return { kind: "resolve", handler: this.script.resolve }
     }
@@ -684,6 +707,26 @@ function verdictReply(
   return `\`\`\`json\n${JSON.stringify({ verdict, findings })}\n\`\`\``
 }
 
+/** Final reviews must echo the host scope receipt embedded in their packet. */
+function finalVerdictReply(prompt: string, verdict = "ACCEPT", findings: unknown[] = []): string {
+  const id = REVIEW_ID_PATTERN.exec(prompt)?.[1]
+  return `\`\`\`json\n${JSON.stringify({
+    ...(id ? { review_id: id } : {}),
+    verdict,
+    findings,
+    summary: "Independent final whole-plan review with cross-cutting checks.",
+  })}\n\`\`\``
+}
+
+/** A correct default final reviewer rejects still-open prior findings. */
+function defaultFinalReview({ prompt }: Scripted): string {
+  return prompt.includes("# Open findings from the prior review")
+    ? finalVerdictReply(prompt, "REJECT", [
+        { title: "prior finding remains unresolved", severity: "major" },
+      ])
+    : finalVerdictReply(prompt)
+}
+
 const DEVELOP: ScriptHandler = async ({ prompt }) => devWork(prompt)
 const ACCEPT: ScriptHandler = () => verdictReply("ACCEPT")
 
@@ -958,9 +1001,13 @@ test("a vanished integration fixer restarts with the same findings and still con
       ordinal === 1
         ? verdictReply("REJECT", [{ title: "correct the contract", severity: "minor" }])
         : verdictReply("ACCEPT"),
-    integrationFix: () => {
+    integrationFix: async ({ prompt }) => {
       fixers++
       if (fixers === 1) throw new Error("Session.NotFoundError: fixer deleted")
+      await writeFile(
+        join(checkoutOf(prompt), "docs", "lost-fixer-recovery.md"),
+        "the reported finding was fixed\n",
+      )
       return "Fixed the reported finding."
     },
   })
@@ -1577,7 +1624,9 @@ test(
     expect(activity).toContainEqual(expect.stringContaining("validating the plan, saved baseline"))
     expect(activity).toContainEqual(expect.stringContaining("running 1 approved integration gate"))
     expect(activity).toContainEqual(expect.stringContaining("Integration gates passed: 1/1"))
-    expect(activity).toContainEqual(expect.stringContaining("starting an independent review"))
+    expect(activity).toContainEqual(
+      expect.stringContaining("starting an independent complete review"),
+    )
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -2207,6 +2256,13 @@ test(
     const log = await sh(h.root, "git log --format='%s' --diff-filter=A -- docs/inv1-note.md")
     expect(log.output).toContain("chore: land plan 0001-add-math-module")
     expect(h.api.promptsOf("fake-parent")).toEqual([])
+    expect(h.api.prompts.some((prompt) => prompt.includes("Incremental delta review"))).toBe(true)
+    expect(
+      h.api.prompts.some((prompt) => prompt.includes("You are the final integration reviewer")),
+    ).toBe(true)
+    expect(
+      (await loadCheckpoint(h.root, "0001-add-math-module"))?.integration?.openFindings,
+    ).toEqual([])
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -2215,11 +2271,13 @@ async function largeIntegrationHarness(
   name: string,
   integration: ScriptHandler,
   integrationFix?: ScriptHandler,
+  finalIntegration?: ScriptHandler,
 ) {
   const h = await harness(name, "true", {
     develop: DEVELOP,
     review: ACCEPT,
     integration,
+    finalIntegration,
     integrationFix:
       integrationFix ??
       (async ({ prompt }) => {
@@ -2246,6 +2304,100 @@ function boundedReceipt(prompt: string) {
   })
 }
 
+interface BoundedReviewState {
+  scopes: string[]
+  finalReviews: number
+  seeded: boolean
+}
+
+function boundedReviewHandler(mode: string, state: BoundedReviewState): ScriptHandler {
+  return async ({ prompt }) => {
+    if (!isBoundedReviewPrompt(prompt)) return missingCollateralReview()
+    assertBoundedPacket(prompt)
+    const seeded = seedFinalIfNeeded(mode, state, prompt)
+    if (seeded) return seeded
+    if (mode === "mutate")
+      await writeFile(
+        join(checkoutOf(prompt), "src", "collateral-mutation.ts"),
+        "unexpected review edit\n",
+      )
+    return boundedReviewDecision(mode, state, prompt)
+  }
+}
+
+function isBoundedReviewPrompt(prompt: string): boolean {
+  return (
+    prompt.startsWith(BOUNDED_REVIEW_PREFIX) ||
+    prompt.startsWith("Your reply was not a valid verdict")
+  )
+}
+
+function missingCollateralReview(): string {
+  return verdictReply("REJECT", [{ title: "missing integration collateral", severity: "major" }])
+}
+
+function assertBoundedPacket(prompt: string): void {
+  if (Buffer.byteLength(prompt) > MAX_INTEGRATION_PACKET_BYTES)
+    throw new Error("bounded review packet exceeded its transport envelope")
+}
+
+function seedFinalIfNeeded(
+  mode: string,
+  state: BoundedReviewState,
+  prompt: string,
+): string | undefined {
+  if (!prompt.includes("; final cross-cutting review;")) return undefined
+  state.finalReviews++
+  if (mode !== "final-reject" || state.seeded) return undefined
+  state.seeded = true
+  return verdictReply("REJECT", [{ title: "seed a fix before final review", severity: "minor" }])
+}
+
+function boundedReviewDecision(mode: string, state: BoundedReviewState, prompt: string): string {
+  state.scopes.push(INTEGRATION_SCOPE_ID.exec(prompt)?.[1] ?? "format-retry")
+  return mode === "invalid-scope" ? verdictReply("ACCEPT") : boundedReceipt(prompt)
+}
+
+function boundedFinalHandler(mode: string, state: BoundedReviewState): ScriptHandler {
+  return ({ prompt }) => {
+    state.finalReviews++
+    if (mode === "final-reject")
+      return finalVerdictReply(prompt, "REJECT", [
+        { title: "joint invariant violates a cross-batch consumer", severity: "major" },
+      ])
+    return mode === "invalid-scope" ? verdictReply("ACCEPT") : finalVerdictReply(prompt)
+  }
+}
+
+interface CollectFindingsState {
+  fixes: number
+  scanned: number
+  expected: number
+  fixed: boolean
+}
+
+function collectFindingsReview(state: CollectFindingsState): ScriptHandler {
+  return ({ prompt }) => {
+    if (!prompt.startsWith(BOUNDED_REVIEW_PREFIX)) return seedOrAcceptReview(prompt, state)
+    const batch = BOUNDED_BATCH_NUMBER.exec(prompt)
+    if (!batch) return boundedReceipt(prompt)
+    const index = Number(batch[1])
+    state.expected = Number(batch[2])
+    if (state.fixed) return boundedReceipt(prompt)
+    state.scanned++
+    if (index !== 1 && index !== state.expected) return boundedReceipt(prompt)
+    return verdictReply("REJECT", [
+      { title: index === 1 ? "early defect" : "late defect", severity: "major" },
+    ])
+  }
+}
+
+function seedOrAcceptReview(prompt: string, state: CollectFindingsState): string {
+  if (prompt.startsWith("You are the integration reviewer for plan ") && state.fixes > 0)
+    return verdictReply("ACCEPT")
+  return verdictReply("REJECT", [{ title: "seed full review", severity: "major" }])
+}
+
 function scopedIntegrationActivity(activity: Record<string, unknown>[]) {
   return {
     batch: activity.some(
@@ -2267,31 +2419,14 @@ async function danglingReviewWorktrees(root: string): Promise<string[]> {
 test(
   "one integration round scans early and late defect scopes before one fix, then re-verifies the entire new snapshot",
   async () => {
-    let fixes = 0
-    let scanned = 0
-    let expected = 0
-    let fixed = false
+    const state: CollectFindingsState = { fixes: 0, scanned: 0, expected: 0, fixed: false }
     let finals = 0
     const h = await largeIntegrationHarness(
       "collect-all-findings",
-      ({ prompt }) => {
-        if (!prompt.startsWith(BOUNDED_REVIEW_PREFIX))
-          return verdictReply("REJECT", [{ title: "seed full review", severity: "major" }])
-        const batch = BOUNDED_BATCH_NUMBER.exec(prompt)
-        if (batch && !fixed) {
-          scanned++
-          expected = Number(batch[2])
-          if (Number(batch[1]) === 1 || Number(batch[1]) === expected)
-            return verdictReply("REJECT", [
-              { title: Number(batch[1]) === 1 ? "early defect" : "late defect", severity: "major" },
-            ])
-        }
-        if (prompt.includes("; final cross-cutting review;")) finals++
-        return boundedReceipt(prompt)
-      },
+      collectFindingsReview(state),
       async ({ prompt }) => {
-        fixes++
-        if (fixes === 1) {
+        state.fixes++
+        if (state.fixes === 1) {
           await writeFile(
             join(checkoutOf(prompt), "docs", "large-collateral.md"),
             "X".repeat(MAX_INTEGRATION_PACKET_BYTES * 2),
@@ -2299,9 +2434,9 @@ test(
         } else {
           expect(prompt).toContain("early defect")
           expect(prompt).toContain("late defect")
-          expect(scanned).toBe(expected)
+          expect(state.scanned).toBe(state.expected)
           expect(finals).toBe(0)
-          fixed = true
+          state.fixed = true
           await writeFile(
             join(checkoutOf(prompt), "docs", "all-findings-fixed.md"),
             "both reported defects fixed\n",
@@ -2309,10 +2444,14 @@ test(
         }
         return "Fix complete; the host still owns proof and acceptance."
       },
+      ({ prompt }) => {
+        finals++
+        return finalVerdictReply(prompt)
+      },
     )
     h.config.integrationReviewIterations = DEFAULT_INTEGRATION_REVIEW_ROUNDS
     expect(await h.run()).toStartWith("completed:")
-    expect(fixes).toBe(2)
+    expect(state.fixes).toBe(2)
     expect(finals).toBe(1)
     expect(await Bun.file(join(h.root, "docs", "all-findings-fixed.md")).text()).toContain(
       "both reported defects",
@@ -2365,40 +2504,19 @@ test(
 test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
   "bounded integration review enforces full coverage, isolation and independent final acceptance: %s",
   async (mode) => {
-    const scopes: string[] = []
-    let finalReviews = 0
-    const h = await largeIntegrationHarness(`bounded-review-${mode}`, async ({ prompt }) => {
-      if (
-        !(
-          prompt.startsWith(BOUNDED_REVIEW_PREFIX) ||
-          prompt.startsWith("Your reply was not a valid verdict")
-        )
-      )
-        return verdictReply("REJECT", [
-          { title: "missing integration collateral", severity: "major" },
-        ])
-      expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(MAX_INTEGRATION_PACKET_BYTES)
-      if (prompt.includes("; final cross-cutting review;")) {
-        finalReviews++
-        if (mode === "final-reject")
-          return verdictReply("REJECT", [
-            { title: "joint invariant violates a cross-batch consumer", severity: "major" },
-          ])
-      }
-      scopes.push(INTEGRATION_SCOPE_ID.exec(prompt)?.[1] ?? "format-retry")
-      if (mode === "mutate")
-        await writeFile(
-          join(checkoutOf(prompt), "src", "collateral-mutation.ts"),
-          "unexpected review edit\n",
-        )
-      return mode === "invalid-scope" ? verdictReply("ACCEPT") : boundedReceipt(prompt)
-    })
+    const state: BoundedReviewState = { scopes: [], finalReviews: 0, seeded: false }
+    const h = await largeIntegrationHarness(
+      `bounded-review-${mode}`,
+      boundedReviewHandler(mode, state),
+      undefined,
+      boundedFinalHandler(mode, state),
+    )
     const result = await h.run()
     expect(result).toStartWith(mode === "accept" ? "completed:" : "failed: integration review")
     if (mode === "accept") {
-      expect(scopes.length).toBeGreaterThan(2)
-      expect(new Set(scopes).size).toBe(scopes.length)
-      expect(finalReviews).toBe(1)
+      expect(state.scopes.length).toBeGreaterThan(2)
+      expect(new Set(state.scopes).size).toBe(state.scopes.length)
+      expect(state.finalReviews).toBeGreaterThanOrEqual(1)
       expect(h.api.maxConcurrentSessions).toBeGreaterThan(1)
       expect(scopedIntegrationActivity(h.api.activity)).toEqual({ batch: true, final: true })
       for (const entry of h.api.created.filter((created) =>
@@ -2415,8 +2533,9 @@ test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
         if (String(entry.title).includes(" — batch "))
           expect(h.api.interrupted).toContain(`child-${index + 1}`)
       })
-      if (mode === "final-reject") expect(finalReviews).toBeGreaterThan(0)
-      else expect(finalReviews).toBe(0)
+      if (mode === "final-reject" || mode === "invalid-scope")
+        expect(state.finalReviews).toBeGreaterThan(0)
+      else expect(state.finalReviews).toBe(0)
     }
     expect(await danglingReviewWorktrees(h.root)).toEqual([])
     expect(h.logs.some((line) => line.startsWith("Integration review evidence:"))).toBe(true)
@@ -2616,7 +2735,7 @@ test(
       h.api.created.filter((entry) =>
         String(entry.title).startsWith("Architect: integration review"),
       ),
-    ).toHaveLength(2)
+    ).toHaveLength(INTEGRATION_REVIEW_SESSIONS_AFTER_REJECTION)
     expect(await Bun.file(join(h.root, "README.md")).text()).toContain("INV-1")
     expect(await Bun.file(join(h.root, "checks/verify-mathmod.ts")).text()).toContain("add(-2, 3)")
     expect((await sh(h.root, "bun run checks/verify-mathmod.ts")).code).toBe(0)

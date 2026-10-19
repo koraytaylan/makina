@@ -246,10 +246,17 @@ and a bounded cross-file summary; the host verifies gap-free coverage and hashes
 the original packet, manifest, chunks and receipts before/after each session.
 Fresh synthesis sessions reduce summaries hierarchically when necessary, followed
 by a fresh cross-cutting review of the complete coverage tree and actual source;
-batch acceptances alone cannot land a plan. Source/Git or evidence mutation,
-missing/stale scope receipts, invalid verdicts, cancellation, provider rejection
-or any finding fails closed; fixes require fresh gates and a new review tree,
-and interrupted partial coverage is never reused as acceptance on resume.
+batch acceptances alone cannot land a plan. The first round reviews the complete
+packet exhaustively; after a fix, later rounds review only the delta since the
+last complete review plus every open finding, and a fresh final whole-plan
+review inspects the actual complete final checkout before acceptance. Unchanged
+accepted scopes are not re-read through a redundant whole-diff partition, while
+the final review still verifies every task criterion and cross-cutting invariant;
+the delta and its prior-finding context are losslessly preserved in the review
+evidence. Source/Git or evidence mutation, missing/stale scope receipts, invalid
+verdicts, cancellation, provider rejection or any finding fails closed; a review
+round without a valid verdict is retried without a blind code fix, and
+interrupted partial coverage is never reused as acceptance on resume.
 Within a pinned review pass, valid rejections do not stop the scan: batches run
 concurrently up to the configured `concurrency` cap (with deterministic result
 ordering), and every batch at that level is reviewed before one architect fix

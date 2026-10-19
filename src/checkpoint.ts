@@ -9,6 +9,7 @@ const LOCK_STALE_MINUTES = 30
 const MILLISECONDS_PER_MINUTE = 60_000
 const LOCK_STALE_MS = LOCK_STALE_MINUTES * MILLISECONDS_PER_MINUTE
 const TRAILING_SLASH_PATTERN = /\/$/u
+const COMMIT_OID_PATTERN = /^[0-9a-f]{40}$/u
 
 /** Signals an active lock owner or competing lock acquisition; callers must not start a run. */
 export class LockHeldError extends Error {}
@@ -161,7 +162,29 @@ function validIntegrationProgress(value: unknown): boolean {
       (typeof record.sessionRecoveries === "number" &&
         Number.isSafeInteger(record.sessionRecoveries) &&
         record.sessionRecoveries >= 0)) &&
+    (record.reviewRecoveries === undefined ||
+      (typeof record.reviewRecoveries === "number" &&
+        Number.isSafeInteger(record.reviewRecoveries) &&
+        record.reviewRecoveries >= 0)) &&
+    (record.reviewedHead === undefined ||
+      (typeof record.reviewedHead === "string" && COMMIT_OID_PATTERN.test(record.reviewedHead))) &&
+    (record.openFindings === undefined ||
+      (Array.isArray(record.openFindings) && record.openFindings.every(validFinding))) &&
     (record.lastDetail === undefined || typeof record.lastDetail === "string")
+  )
+}
+
+function validFinding(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  const severities = ["blocker", "major", "minor"]
+  return (
+    typeof record.title === "string" &&
+    record.title.trim() !== "" &&
+    (record.severity === undefined || severities.includes(String(record.severity))) &&
+    ["file", "note", "fix"].every(
+      (key) => record[key] === undefined || typeof record[key] === "string",
+    )
   )
 }
 

@@ -221,6 +221,12 @@ export interface IntegrationProgress {
   lastDetail?: string
   /** Consecutive rounds restarted because a bound role session disappeared. */
   sessionRecoveries?: number
+  /** Head covered by the last complete independent review; later rounds review only the delta. */
+  reviewedHead?: string
+  /** Findings the current fix pass is resolving; the delta reviewer verifies each one. */
+  openFindings?: Finding[]
+  /** Consecutive review restarts after a round supplied no valid verdict. */
+  reviewRecoveries?: number
 }
 
 export type Severity = "blocker" | "major" | "minor"

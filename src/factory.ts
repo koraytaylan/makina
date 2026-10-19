@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
@@ -34,6 +35,7 @@ import {
   type IntegrationDecision,
   type IntegrationReviewRequest,
   integrationReceiptInstructions,
+  MAX_INTEGRATION_PACKET_BYTES,
   parseIntegrationDecision,
 } from "./integrationReview.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
@@ -49,6 +51,7 @@ import {
   type InstructionFiles,
   instructionBlock,
   integrationBriefPacket,
+  integrationFinalReviewPacket,
   integrationFixPacket,
   resolveConflictPacket,
   reviewBriefPacket,
@@ -111,6 +114,10 @@ const MILLISECONDS_PER_SECOND = 1000
 const SECONDS_PER_MINUTE = 60
 /** Long integration gate sweeps report progress often enough to look alive without flooding the chat. */
 const INTEGRATION_GATE_MILESTONE_INTERVAL_MS = 30_000
+/** A review round without a valid verdict retries itself here before failing closed. */
+const MAX_REVIEW_RECOVERIES = 2
+/** Prior findings are verification context, not a second full evidence transcript. */
+const PRIOR_FINDING_NOTE_LIMIT = 1000
 
 /** Host states that require a fresh role conversation rather than another turn on the dead one. */
 function isRecoverableRoleSession(error: unknown): boolean {
@@ -396,6 +403,15 @@ async function finishTrackedSession(
   }
 }
 
+/** Bound prior-finding prose before carrying it into the next delta packet. */
+function compactFindings(findings: Finding[]): Finding[] {
+  return findings.map((finding) =>
+    finding.note && finding.note.length > PRIOR_FINDING_NOTE_LIMIT
+      ? { ...finding, note: `${finding.note.slice(0, PRIOR_FINDING_NOTE_LIMIT)}…` }
+      : finding,
+  )
+}
+
 /** Compact elapsed time for progress milestones without a timer dependency. */
 function formatElapsed(elapsedMs: number): string {
   const seconds = Math.max(0, Math.floor(elapsedMs / MILLISECONDS_PER_SECOND))
@@ -550,6 +566,7 @@ async function initializeCheckpoint(
   if (checkpoint.integration) {
     checkpoint.integration.stalled = 0
     checkpoint.integration.sessionRecoveries = 0
+    checkpoint.integration.reviewRecoveries = 0
   }
   checkpoint.phase = "running"
   await saveCheckpoint(root, checkpoint)
@@ -2167,6 +2184,7 @@ type IntegrationRound =
   | { kind: "accept" }
   | { kind: "stop" }
   | { kind: "blocked"; detail: string }
+  | { kind: "retry"; detail: string }
   | {
       kind: "fix"
       changed: boolean
@@ -2222,6 +2240,21 @@ async function settleIntegrationRound(options: {
   round: number
 }): Promise<IntegrationOutcome | undefined> {
   const { deps, checkpoint, progress, result, round } = options
+  if (result.kind === "retry") {
+    // A review without a valid verdict is a delivery failure, not a code
+    // finding. Retry the same round without advancing the round budget.
+    progress.reviewRecoveries = (progress.reviewRecoveries ?? 0) + 1
+    progress.lastDetail = result.detail
+    await saveCheckpoint(deps.root, checkpoint)
+    if (progress.reviewRecoveries > MAX_REVIEW_RECOVERIES) {
+      return {
+        ok: false,
+        detail: `${result.detail}; no valid independent verdict after ${progress.reviewRecoveries} attempts, so no code fix can be justified`,
+      }
+    }
+    return undefined
+  }
+  progress.reviewRecoveries = 0
   progress.rounds = round
   if (result.kind === "accept") {
     progress.stalled = 0
@@ -2457,23 +2490,26 @@ async function integrationReviewRound(options: {
     deps.log(`integration round ${round}: ACCEPT`)
     return { kind: "accept" }
   }
-  const findings = verdict?.findings ?? [
-    {
-      title: "integration reviewer produced no valid verdict",
-      severity: "blocker" as const,
-    },
-  ]
+  if (verdict === null) {
+    deps.log(
+      `integration round ${round}: review produced no valid verdict; retrying without a code change`,
+    )
+    return {
+      kind: "retry",
+      detail: `round ${round}: review produced no valid verdict; retrying the same head without a blind fix`,
+    }
+  }
+  const findings = verdict.findings
   deps.log(
     `integration round ${round}: REJECT with ${findings.length} finding(s), running a fix pass`,
   )
-  const complete = verdict !== null
   const changed = await integrationFix(deps, { integrationWorktree, findings, round })
   return {
     kind: "fix",
     changed,
-    findings: complete ? findings.length : undefined,
-    complete,
-    detail: `round ${round}: review ${complete ? `rejected ${findings.length} finding(s)` : "produced no valid verdict"}; fix pass ${changed ? "committed changes" : "made no product change"}`,
+    findings: findings.length,
+    complete: true,
+    detail: `round ${round}: review rejected ${findings.length} finding(s); fix pass ${changed ? "committed changes" : "made no product change"}`,
   }
 }
 
@@ -2522,27 +2558,86 @@ async function checkedIntegrationVerdict(
   gatesOutput: string,
 ): Promise<CheckedVerdict> {
   const { deps, checkpoint, integrationWorktree, round } = options
+  const progress = checkpoint.integration ?? { rounds: 0, stalled: 0 }
+  checkpoint.integration = progress
   const reviewedHead = await revParse(integrationWorktree, "HEAD")
   const snapshot = await checkoutSnapshot(integrationWorktree)
-  const packet = await integrationReviewPacket({
+  const reviewBase = progress.reviewedHead ?? checkpoint.base
+  const incremental = reviewBase !== checkpoint.base
+  const hasDelta = reviewBase !== reviewedHead
+  let verdict: Verdict | null = { verdict: "ACCEPT", findings: [] }
+  let instructions: InstructionFiles | undefined
+  if (hasDelta) {
+    const delta = await runDeltaReview(options, {
+      reviewBase,
+      reviewedHead,
+      snapshot,
+      gatesOutput,
+      previousFindings: progress.openFindings ?? [],
+    })
+    if ("kind" in delta) return delta
+    verdict = delta.verdict
+    instructions = delta.instructions
+  }
+  const changed = await verifyReadOnlyReview(options, reviewedHead, snapshot)
+  if (changed) return changed
+  if (verdict !== null) {
+    progress.reviewedHead = reviewedHead
+    // A skipped delta is an unchanged head: retain the open findings until
+    // the final whole-plan review has actually verified them.
+    if (hasDelta)
+      progress.openFindings = verdict.verdict === "REJECT" ? compactFindings(verdict.findings) : []
+    await saveCheckpoint(deps.root, checkpoint)
+  }
+  if (verdict?.verdict === "ACCEPT" && incremental) {
+    return completeIncrementalReview({
+      options,
+      reviewedHead,
+      snapshot,
+      gatesOutput,
+      instructions,
+      progress,
+    })
+  }
+  return { kind: "verdict", verdict }
+}
+
+/** Review only the delta since the last complete review; the initial round remains exhaustive. */
+async function runDeltaReview(
+  options: Parameters<typeof integrationReviewRound>[0],
+  input: {
+    reviewBase: string
+    reviewedHead: string
+    snapshot: string
+    gatesOutput: string
+    previousFindings: Finding[]
+  },
+): Promise<{ verdict: Verdict | null; instructions: InstructionFiles } | { kind: "stop" }> {
+  const { deps, checkpoint, integrationWorktree, round } = options
+  const { reviewBase, reviewedHead, snapshot, gatesOutput, previousFindings } = input
+  const review = await integrationReviewPacket({
     ...options,
     worktree: integrationWorktree,
     gatesOutput,
+    base: reviewBase,
     head: reviewedHead,
+    previousFindings,
+    scopeNote:
+      reviewBase === checkpoint.base
+        ? undefined
+        : `Incremental delta review: prior independent reviews covered ${checkpoint.base.slice(0, 10)}..${reviewBase.slice(0, 10)}; this round reviews only ${reviewBase.slice(0, 10)}..${reviewedHead.slice(0, 10)} after a fix pass. Verify every open finding below and inspect actual source for interactions with the previously reviewed code.`,
   })
-  const packetBytes = Buffer.byteLength(packet)
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Integration review round ${round}: starting an independent review of ${checkpoint.base.slice(0, 10)}..${reviewedHead.slice(0, 10)} (${packetBytes} packet bytes).`,
+    `Integration review round ${round}: starting an independent ${reviewBase === checkpoint.base ? "complete" : "incremental delta"} review of ${reviewBase.slice(0, 10)}..${reviewedHead.slice(0, 10)} (${Buffer.byteLength(review.packet)} packet bytes).`,
     { stage: "review", round },
   )
-  let verdict: Verdict | null
   try {
-    verdict = await boundedIntegrationReview(
+    const verdict = await boundedIntegrationReview(
       {
-        packet,
-        base: checkpoint.base,
+        packet: review.packet,
+        base: reviewBase,
         head: reviewedHead,
         worktree: integrationWorktree,
         evidenceRoot: join(slugDir(deps.root, deps.plan.slug), "reviews"),
@@ -2553,33 +2648,91 @@ async function checkedIntegrationVerdict(
       },
       (request) => judgeIntegrationScope(options, reviewedHead, snapshot, request),
     )
+    return { verdict, instructions: review.instructions }
   } catch (error) {
     if (await runStopRequested(deps)) return { kind: "stop" }
     if (!(error instanceof IntegrationReviewChangedError)) throw error
-    verdict = null
+    return { verdict: null, instructions: review.instructions }
   }
+}
+
+/** Confirm no reviewer mutated the pinned integration checkout before recording its verdict. */
+async function verifyReadOnlyReview(
+  options: Parameters<typeof integrationReviewRound>[0],
+  reviewedHead: string,
+  snapshot: string,
+): Promise<CheckedVerdict | undefined> {
+  const { deps, checkpoint, integrationWorktree, round } = options
   if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) {
     return { kind: "changed" }
   }
   if (
-    (await revParse(integrationWorktree, "HEAD")) !== reviewedHead ||
-    !(await statusClean(integrationWorktree)) ||
-    (await checkoutSnapshot(integrationWorktree)) !== snapshot
-  ) {
+    (await revParse(integrationWorktree, "HEAD")) === reviewedHead &&
+    (await statusClean(integrationWorktree)) &&
+    (await checkoutSnapshot(integrationWorktree)) === snapshot
+  )
+    return undefined
+  await integrationFix(deps, {
+    integrationWorktree,
+    round,
+    findings: [
+      {
+        title:
+          "Read-only integration reviewer changed the checkout; rerun gates and independent review",
+        severity: "blocker",
+      },
+    ],
+  })
+  return { kind: "changed" }
+}
+
+/** Close an incremental round with a fresh final whole-plan review. */
+async function completeIncrementalReview(input: {
+  options: Parameters<typeof integrationReviewRound>[0]
+  reviewedHead: string
+  snapshot: string
+  gatesOutput: string
+  instructions?: InstructionFiles
+  progress: NonNullable<Checkpoint["integration"]>
+}): Promise<CheckedVerdict> {
+  const { options, reviewedHead, snapshot, gatesOutput, instructions, progress } = input
+  const { deps, checkpoint, integrationWorktree, round } = options
+  try {
+    const final = await finalIntegrationVerdict({
+      options,
+      reviewedHead,
+      snapshot,
+      gatesOutput,
+      instructions:
+        instructions ??
+        (await collectReviewInstructions(
+          integrationWorktree,
+          deps.plan,
+          checkpoint.base,
+          reviewedHead,
+        )),
+    })
+    if (final) {
+      progress.openFindings = final.verdict === "REJECT" ? compactFindings(final.findings) : []
+      await saveCheckpoint(deps.root, checkpoint)
+    }
+    return { kind: "verdict", verdict: final }
+  } catch (error) {
+    if (await runStopRequested(deps)) return { kind: "stop" }
+    if (!(error instanceof IntegrationReviewChangedError)) throw error
     await integrationFix(deps, {
       integrationWorktree,
       round,
       findings: [
         {
           title:
-            "Read-only integration reviewer changed the checkout; rerun gates and independent review",
+            "Read-only final integration reviewer changed the checkout; rerun gates and independent review",
           severity: "blocker",
         },
       ],
     })
     return { kind: "changed" }
   }
-  return { kind: "verdict", verdict }
 }
 
 class IntegrationReviewChangedError extends Error {}
@@ -2638,33 +2791,105 @@ async function integrationReviewPacket(options: {
   worktree: string
   round: number
   gatesOutput: string
+  base: string
   head: string
-}): Promise<string> {
-  const { deps, checkpoint, worktree, round, gatesOutput } = options
+  previousFindings?: Finding[]
+  scopeNote?: string
+}): Promise<{ packet: string; instructions: InstructionFiles }> {
+  const { deps, worktree, round, gatesOutput, base, head, previousFindings, scopeNote } = options
   const { plan, config, log } = deps
-  const { head } = options
-  const changedPaths = (await gitOk(worktree, ["diff", "--name-only", "-z", checkpoint.base, head]))
-    .split("\0")
-    .filter(Boolean)
-  const instructions = await collectInstructionFiles(worktree, [
-    ...plan.tasks.flatMap((task) => task.touches),
-    ...changedPaths,
-  ])
+  const instructions = await collectReviewInstructions(worktree, plan, base, head)
   const model = config.models.architect
   log(
-    `Factory ${plan.slug}: integration review round ${round} — a fresh read-only subagent${model ? ` on ${model}` : ""} judges ${checkpoint.base.slice(0, 10)}..${head.slice(0, 10)}`,
+    `Factory ${plan.slug}: integration review round ${round} — a fresh read-only subagent${model ? ` on ${model}` : ""} judges ${base.slice(0, 10)}..${head.slice(0, 10)}`,
   )
-  const packetOptions = {
+  const packet = integrationBriefPacket({
     plan,
     root: worktree,
     worktree,
-    base: checkpoint.base,
+    base,
     head,
     instructions,
     gatesOutput,
-    diff: await diffOmittingLockfiles(worktree, checkpoint.base, head),
+    diff: await diffOmittingLockfiles(worktree, base, head),
+    previousFindings,
+    scopeNote,
+  })
+  return { packet, instructions }
+}
+
+/** Instructions relevant to the complete reviewed plan plus every changed path. */
+async function collectReviewInstructions(
+  worktree: string,
+  plan: Plan,
+  base: string,
+  head: string,
+): Promise<InstructionFiles> {
+  const changedPaths = (await gitOk(worktree, ["diff", "--name-only", "-z", base, head]))
+    .split("\0")
+    .filter(Boolean)
+  return collectInstructionFiles(worktree, [
+    ...plan.tasks.flatMap((task) => task.touches),
+    ...changedPaths,
+  ])
+}
+
+/**
+ * Close an incremental round with a fresh whole-plan review. The reviewer gets
+ * every acceptance criterion and the actual final checkout, not the full diff,
+ * so unchanged files are not re-read through a redundant batch partition.
+ */
+async function finalIntegrationVerdict(input: {
+  options: Parameters<typeof integrationReviewRound>[0]
+  reviewedHead: string
+  snapshot: string
+  gatesOutput: string
+  instructions: InstructionFiles
+}): Promise<IntegrationDecision | null> {
+  const { options, reviewedHead, snapshot, gatesOutput, instructions } = input
+  const { deps, checkpoint, integrationWorktree, round } = options
+  const packet = integrationFinalReviewPacket({
+    plan: deps.plan,
+    root: integrationWorktree,
+    worktree: integrationWorktree,
+    base: checkpoint.base,
+    head: reviewedHead,
+    instructions,
+    gatesOutput,
+    previousFindings: checkpoint.integration?.openFindings,
+  })
+  const id = createHash("sha256").update(packet).digest("hex")
+  if (Buffer.byteLength(packet) > MAX_INTEGRATION_PACKET_BYTES) {
+    deps.log(
+      `Factory ${deps.plan.slug}: final complete-plan review packet is large; using bounded partition`,
+    )
+    return boundedIntegrationReview(
+      {
+        packet,
+        base: checkpoint.base,
+        head: reviewedHead,
+        worktree: integrationWorktree,
+        evidenceRoot: join(slugDir(deps.root, deps.plan.slug), "reviews"),
+        signal: deps.signal,
+        log: deps.log,
+        concurrency: deps.config.concurrency,
+        isolate: (work) => isolatedCheckout(deps.root, reviewedHead, work),
+      },
+      (request) => judgeIntegrationScope(options, reviewedHead, snapshot, request),
+    )
   }
-  return integrationBriefPacket(packetOptions)
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Integration review round ${round}: delta accepted; starting the fresh final whole-plan review at ${reviewedHead.slice(0, 10)}.`,
+    { stage: "review", round },
+  )
+  return judgeIntegrationScope(options, reviewedHead, snapshot, {
+    packet: `${packet}\n${integrationReceiptInstructions(id)}`,
+    label: "final complete-plan review",
+    id,
+    directory: integrationWorktree,
+  })
 }
 
 /** Obtain an independent integration decision with one format retry and configured-session cleanup. */

@@ -420,11 +420,21 @@ function integrationCore(input: {
   instructions: InstructionFiles
   gatesOutput: string
   diff?: string
+  scopeNote?: string
+  previousFindings?: Finding[]
 }): string {
   const doneWhens = input.plan.tasks
     .filter((task) => !task.gated)
     .map((task) => `- ${task.file} (${task.id}): ${task.doneWhen}`)
     .join("\n")
+  const previous = input.previousFindings?.length
+    ? `\n# Open findings from the prior review\nVerify that every one is actually resolved in this range; report any remaining or newly exposed defect.\n${input.previousFindings
+        .map(
+          (finding) =>
+            `- [${finding.severity ?? "major"}] ${finding.title}${finding.file ? ` (${finding.file})` : ""}${finding.note ? ` — ${finding.note}` : ""}`,
+        )
+        .join("\n")}\n`
+    : ""
   return `${instructionBlock(input.instructions, input.worktree)}
 
 # Plan documents (read them)
@@ -434,6 +444,9 @@ function integrationCore(input: {
 # Every task's Done when (verify against host evidence; rerun or broaden proofs when the diagnosis requires it)
 ${doneWhens}
 
+# Review scope
+${input.scopeNote ?? "Review the complete approved range and every task acceptance criterion."}
+${previous}
 # Range under review
 base..head = ${input.base}..${input.head}
 Inspect the files and supplied diff (search the relevant code, not only the diff); architect shell diagnostics are available. Tool lockfile hunks are omitted from diffs.
@@ -462,10 +475,34 @@ export function integrationBriefPacket(input: {
   instructions: InstructionFiles
   gatesOutput: string
   diff?: string
+  scopeNote?: string
+  previousFindings?: Finding[]
 }): string {
   return `You are the integration reviewer for plan ${input.plan.slug}, running as an isolated architect subagent. Judge, do not implement: do not edit source or plan records; diagnostic build/test artifacts are permitted in the host-isolated cache. Your working directory is the plan-branch checkout: ${input.worktree}.
 
 ${integrationCore(input)}`
+}
+
+/** Fresh final acceptance review of the complete final tree after incremental delta rounds. */
+export function integrationFinalReviewPacket(input: {
+  plan: Plan
+  root: string
+  worktree: string
+  base: string
+  head: string
+  instructions: InstructionFiles
+  gatesOutput: string
+  previousFindings?: Finding[]
+}): string {
+  return `You are the final integration reviewer for plan ${input.plan.slug}, running as a fresh isolated architect subagent. Judge, do not implement: no source, plan record, Git state or review-evidence writes; ignored diagnostic build output is permitted. Your working directory is the plan-branch checkout: ${input.worktree}.
+This is the final whole-plan acceptance review after an incremental delta round. Independently inspect the COMPLETE final implementation at ${input.head}, not only the latest delta; read actual source and rerun or broaden proofs as needed. Do not rely on prior reviewer summaries or assume unchanged code is correct merely because it was previously accepted.
+
+${integrationCore({
+  ...input,
+  diff: "",
+  scopeNote:
+    "Incremental rounds reviewed only their fix deltas; this final round must verify the complete plan branch and every task acceptance criterion against actual source and host evidence.",
+})}`
 }
 
 /** Turn integration findings into an architect fix pass with bounded diagnostic execution. */

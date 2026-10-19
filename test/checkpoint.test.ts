@@ -15,6 +15,7 @@ import type { Checkpoint } from "../src/types.ts"
 const OLD_LOCK_TIME = new Date(0)
 const NONEXISTENT_PID = 2_147_483_647
 const CHECKPOINT_WRITES = 20
+const COMMIT_OID_LENGTH = 40
 let root = ""
 
 afterEach(async () => {
@@ -148,6 +149,9 @@ test("integration review progress survives a snapshot round trip", async () => {
       lastFindings: 4,
       lastDetail: "round 2 rejected 4 findings",
       sessionRecoveries: 1,
+      reviewRecoveries: 1,
+      reviewedHead: "a".repeat(COMMIT_OID_LENGTH),
+      openFindings: [{ title: "open finding", severity: "major", file: "src/a.ts" }],
     },
     tasks: {},
   }
@@ -158,6 +162,9 @@ test("integration review progress survives a snapshot round trip", async () => {
     lastFindings: 4,
     lastDetail: "round 2 rejected 4 findings",
     sessionRecoveries: 1,
+    reviewRecoveries: 1,
+    reviewedHead: "a".repeat(COMMIT_OID_LENGTH),
+    openFindings: [{ title: "open finding", severity: "major", file: "src/a.ts" }],
   })
 })
 
@@ -171,6 +178,9 @@ test.each([
   { integration: { rounds: 1, stalled: 0, lastFindings: "4" } },
   { integration: { rounds: 1, stalled: 0, sessionRecoveries: -1 } },
   { integration: { rounds: 1, stalled: 0, sessionRecoveries: "2" } },
+  { integration: { rounds: 1, stalled: 0, reviewRecoveries: -1 } },
+  { integration: { rounds: 1, stalled: 0, reviewedHead: "short" } },
+  { integration: { rounds: 1, stalled: 0, openFindings: [{ severity: "major" }] } },
   { integration: [] },
 ])("malformed integration progress is refused: %j", async (invalid) => {
   await fixture()
