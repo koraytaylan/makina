@@ -286,7 +286,9 @@ and a new independent review tree. A fix round counts as progress only when it
 commits and the fresh review's finding count strictly decreases with complete
 coverage; gate/record repairs and incomplete or invalid reviews do not count.
 Consecutive non-converging rounds are capped, and a hard total ceiling bounds all
-rounds across interruptions and resumes.
+rounds across interruptions and resumes. A host-owned baseline recovery after
+repair starts a fresh integration campaign because the approved contract changed;
+it does not carry the superseded campaign's rounds or findings forward.
 Reported plan/authority blockers, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the

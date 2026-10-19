@@ -583,6 +583,24 @@ test("interrupted recovery resumes from its backed-up checkpoint without rewriti
   expect((await loadCheckpoint(h.root, SLUG))?.base).toBe(h.published)
 })
 
+test("baseline recovery starts a fresh integration campaign for the repaired contract", async () => {
+  const h = await fixture()
+  h.checkpoint.failureReason = "round 12: protected plan-record change"
+  h.checkpoint.integration = {
+    rounds: 12,
+    stalled: 1,
+    lastFindings: 2,
+    reviewedHead: h.oldHead,
+    openFindings: [{ title: "superseded finding", severity: "major" }],
+  }
+  await saveCheckpoint(h.root, h.checkpoint)
+  await recoverFactoryRun(h.root, "4")
+  const saved = await loadCheckpoint(h.root, SLUG)
+  expect(saved?.base).toBe(h.published)
+  expect(saved?.integration).toBeUndefined()
+  expect(saved?.failureReason).toBeUndefined()
+})
+
 test("a clean checkout with an unresolved Git operation is not mutated", async () => {
   const h = await fixture()
   const marker = (await gitOk(h.taskPath, ["rev-parse", "--git-path", "CHERRY_PICK_HEAD"])).trim()

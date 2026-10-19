@@ -377,7 +377,14 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
     await previous
     await advanceCheckout(checkout, base, checkout.tree)
   }, Promise.resolve())
+  const advanced = checkpoint.base !== base
   checkpoint.base = base
+  if (advanced) {
+    // A repaired baseline is a new approved contract: the previous integration
+    // campaign's rounds and findings cannot judge it, so start a complete review.
+    checkpoint.integration = undefined
+    checkpoint.failureReason = undefined
+  }
   await saveCheckpoint(root, checkpoint)
   return `Recovered ${plan.slug} at ${base}; preserved task progress and all prior commits; backup: ${backup}; implementation was not started.`
 }
