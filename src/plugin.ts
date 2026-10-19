@@ -44,6 +44,15 @@ type CommandMode = "steer" | "queue"
 type Log = (message: string) => void
 const initCommandPrefixPattern = /^\/?makina-init(?:\s+|$)/u
 const MAX_AUTO_RESUME_ATTEMPTS = 3
+const AUTO_RESUME_REGISTRY_KEY = Symbol.for("opencode-makina.auto-resumes")
+
+/** One in-process guard shared by every reloaded plugin instance. */
+function autoResumeGuard(): Set<string> {
+  const host = globalThis as typeof globalThis & Record<symbol, Set<string> | undefined>
+  const guard = host[AUTO_RESUME_REGISTRY_KEY] ?? new Set<string>()
+  host[AUTO_RESUME_REGISTRY_KEY] = guard
+  return guard
+}
 
 /** Install the server-side tools and commands exposed by the Makina plugin. */
 export async function setupMakina(context: PluginContext): Promise<() => Promise<void>> {
@@ -109,7 +118,17 @@ async function autoResumeInterruptedRuns(
   await Promise.allSettled(
     entries
       .filter((entry) => entry.isDirectory())
-      .map((entry) => resumeInterruptedRun({ context, api, log, root, slug: entry.name })),
+      .map(async (entry) => {
+        const key = backgroundRunKey(root, entry.name)
+        const guard = autoResumeGuard()
+        if (guard.has(key)) return
+        guard.add(key)
+        try {
+          await resumeInterruptedRun({ context, api, log, root, slug: entry.name })
+        } finally {
+          guard.delete(key)
+        }
+      }),
   )
 }
 
