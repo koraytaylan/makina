@@ -290,15 +290,19 @@ rounds across interruptions and resumes.
 Reported plan/authority blockers, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the
-approved contract; contradictions requiring amended requirements stop with
-evidence for authorized stopped-run repair. When the plan owner explicitly
-authorizes the amendment, the host records the exact authorization in
-`<plan>/AUTHORIZATION.md`, applies it through the repair architect and stopped-run
-baseline recovery, and independent reviews treat the recorded amendment as
-approved context; absent authorization still fails closed. Implementation
-workers never edit a plan record directly. Review delivery recovery still uses
-the pinned reviewer model in a fresh independent session after host gates;
-architect self-approval and silent model substitution remain prohibited.
+approved contract. When an integration review finding requires a protected
+plan-record change, the factory escalates once to a plan-amendment architect;
+that architect may amend the record only within an explicit owner authorization
+already recorded in `<plan>/AUTHORIZATION.md`. The host commits the amendment,
+records it as the approved plan revision, and a fresh complete independent review
+judges the amended contract. A second protected-record finding, or an amendment
+without recorded authorization, stops with evidence for authorized stopped-run
+repair. The plan owner may also authorize a broader correction through the repair
+workflow, where the host records the exact authorization and aligns the saved
+baseline. Implementation workers never edit a plan record directly. Review
+delivery recovery still uses the pinned reviewer model in a fresh independent
+session after host gates; architect self-approval and silent model substitution
+remain prohibited.
 
 Verification uses a stable, worktree-specific Cargo target cache under
 `~/.cache/makina/build/`, shared only by that checkout's sequential roles and host

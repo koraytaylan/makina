@@ -2,12 +2,18 @@
 import { parse as parseYaml } from "yaml"
 import { gitOk } from "./git.ts"
 import { normalizePlanStatus, normalizeTaskStatus, withFrontmatter } from "./plan.ts"
+import type { Checkpoint } from "./types.ts"
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u
 const STATUS_LINE = /^status\s*:/u
 const MERGED_AS_LINE = /^merged_as\s*:/u
 const FACTORY_RUNS_HEADING = /^## Factory runs\s*$/mu
 const LINE_BREAK = /\r?\n/u
+
+/** The latest owner-authorized plan revision; runs without an amendment use the saved base. */
+export function approvedPlanRef(checkpoint: Pick<Checkpoint, "base" | "planApproved">): string {
+  return checkpoint.planApproved ?? checkpoint.base
+}
 
 /**
  * Restore a plan directory in `cwd` to its committed state: every tracked plan

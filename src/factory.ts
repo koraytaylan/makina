@@ -44,7 +44,7 @@ import { isolatedCheckout } from "./lifecycle.ts"
 import { ignoreRejection, noop } from "./noop.ts"
 import { loadPlan, withFrontmatter } from "./plan.ts"
 import { architectTaskChecks, integrationChecks, taskChecks } from "./planChecks.ts"
-import { planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
+import { approvedPlanRef, planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
 import {
   clearFactoryActivity,
   type FactoryActivity,
@@ -61,6 +61,7 @@ import {
   integrationBriefPacket,
   integrationFinalReviewPacket,
   integrationFixPacket,
+  planAmendmentPacket,
   resolveConflictPacket,
   reviewBriefPacket,
   verdictRetryPacket,
@@ -128,6 +129,9 @@ const MAX_REVIEW_RECOVERIES = 2
 const PRIOR_FINDING_NOTE_LIMIT = 1000
 /** One architect cannot reliably clear an unbounded finding list in a single turn. */
 const MAX_FINDINGS_PER_FIX_PASS = 8
+
+/** One owner-authorized amendment escalation per run; a second protected-record finding fails closed. */
+const MAX_PLAN_AMENDMENT_ATTEMPTS = 1
 
 /** Host states that require a fresh role conversation rather than another turn on the dead one. */
 function isRecoverableRoleSession(error: unknown): boolean {
@@ -789,7 +793,7 @@ async function planRecordIssue(
   const issues = await planRecordIntegrityIssues(
     integrationWorktree,
     plan.relPath,
-    checkpoint.base,
+    approvedPlanRef(checkpoint),
     "HEAD",
   )
   return issues.length === 0
@@ -2258,6 +2262,7 @@ type IntegrationRound =
   | { kind: "stop" }
   | { kind: "blocked"; detail: string }
   | { kind: "retry"; detail: string }
+  | { kind: "amend"; detail: string }
   | {
       kind: "fix"
       changed: boolean
@@ -2331,6 +2336,15 @@ async function settleIntegrationRound(options: {
   }
   progress.reviewRecoveries = 0
   progress.rounds = round
+  if (result.kind === "amend") {
+    // An authorized contract change is neither a fix nor a failed review. It
+    // consumes a round but not the no-progress review budget; the amended
+    // contract must receive a complete fresh review, not a delta against it.
+    progress.lastDetail = result.detail
+    progress.reviewedHead = undefined
+    await saveCheckpoint(deps.root, checkpoint)
+    return undefined
+  }
   if (result.kind === "accept") {
     progress.stalled = 0
     progress.lastDetail = result.detail
@@ -2631,13 +2645,7 @@ async function integrationReviewRound(options: {
   const gatesOutput = sweep.results.map((result) => result.output).join("\n")
   const reviewed = await checkedIntegrationVerdict(options, gatesOutput)
   if (reviewed.kind === "stop") return { kind: "stop" }
-  if (reviewed.kind === "changed") {
-    return {
-      kind: "fix",
-      changed: false,
-      detail: `round ${round}: reviewer changed its checkout; a fresh review is required`,
-    }
-  }
+  if (reviewed.kind === "changed") return changedReviewCheckout(round)
   const verdict = reviewed.verdict
   if (verdict?.verdict === "ACCEPT") {
     deps.log(`integration round ${round}: ACCEPT`)
@@ -2656,7 +2664,13 @@ async function integrationReviewRound(options: {
       ]
   const blocking = blockingFindings(findings)
   if (blocking.length === 0) return acceptMinorFindings(deps, round, findings.length)
-  const protectedRecord = await protectedRecordBlock(deps, round, blocking)
+  const protectedRecord = await protectedRecordBlock({
+    deps,
+    checkpoint,
+    integrationWorktree,
+    round,
+    blocking,
+  })
   if (protectedRecord) return protectedRecord
   deps.log(
     `integration round ${round}: REJECT with ${blocking.length} blocking finding(s) (${findings.length - blocking.length} minor recorded), running a fix pass`,
@@ -2671,6 +2685,15 @@ async function integrationReviewRound(options: {
   }
 }
 
+/** A reviewer that mutated its checkout invalidates the snapshot without a code fix. */
+function changedReviewCheckout(round: number): IntegrationRound {
+  return {
+    kind: "fix",
+    changed: false,
+    detail: `round ${round}: reviewer changed its checkout; a fresh review is required`,
+  }
+}
+
 /** A review without a verdict is a delivery failure; retry the same head without a blind fix. */
 function retryIntegrationReview(deps: FactoryDeps, round: number): IntegrationRound {
   deps.log(
@@ -2682,17 +2705,68 @@ function retryIntegrationReview(deps: FactoryDeps, round: number): IntegrationRo
   }
 }
 
-/** Escalate a protected-record finding without spending an integration fixer. */
-async function protectedRecordBlock(
-  deps: FactoryDeps,
-  round: number,
-  blocking: Finding[],
-): Promise<IntegrationRound | undefined> {
+/** Escalate a protected-record finding once to an owner-authorized plan amendment architect. */
+async function protectedRecordBlock(options: {
+  deps: FactoryDeps
+  checkpoint: Checkpoint
+  integrationWorktree: string
+  round: number
+  blocking: Finding[]
+}): Promise<IntegrationRound | undefined> {
+  const { deps, checkpoint, integrationWorktree, round, blocking } = options
   const finding = blocking.find((candidate) =>
     findingTouchesPlanRecord(candidate, deps.plan.relPath),
   )
   if (!finding) return undefined
-  const detail = `round ${round}: review requires a protected plan-record change (${finding.title}); authorized stopped-run repair is required instead of another integration fix`
+  const progress = checkpoint.integration ?? { rounds: 0, stalled: 0 }
+  checkpoint.integration = progress
+  if ((progress.amendmentAttempts ?? 0) >= MAX_PLAN_AMENDMENT_ATTEMPTS) {
+    return blockedPlanAmendment(
+      deps,
+      round,
+      finding,
+      "the run already spent its one owner-authorized amendment escalation",
+    )
+  }
+  progress.amendmentAttempts = (progress.amendmentAttempts ?? 0) + 1
+  await saveCheckpoint(deps.root, checkpoint)
+  const escalation = `round ${round}: review requires a protected plan-record change (${finding.title}); escalating one owner-authorized amendment to the architect`
+  deps.log(escalation)
+  await roleMilestone(deps.api, deps.invokingSessionID, escalation, {
+    stage: "review",
+    round,
+    protectedRecord: true,
+    amendment: true,
+  })
+  const amended = await amendApprovedPlan({
+    deps,
+    checkpoint,
+    integrationWorktree,
+    round,
+    finding,
+  })
+  if (amended.changed) {
+    return {
+      kind: "amend",
+      detail: `round ${round}: architect recorded an owner-authorized plan-record amendment for "${finding.title}"; fresh gates and independent review follow`,
+    }
+  }
+  return blockedPlanAmendment(
+    deps,
+    round,
+    finding,
+    `the architect made no authorized plan-record change${amended.report.trim() ? `: ${amended.report.slice(0, MAX_ROLE_SUMMARY_CHARACTERS)}` : ""}`,
+  )
+}
+
+/** Leave the plan untouched and require a stopped-run repair with the missing owner authorization. */
+async function blockedPlanAmendment(
+  deps: FactoryDeps,
+  round: number,
+  finding: Finding,
+  reason: string,
+): Promise<IntegrationRound> {
+  const detail = `round ${round}: review requires a protected plan-record change (${finding.title}); ${reason}; authorized stopped-run repair is required instead of another integration fix`
   deps.log(detail)
   await roleMilestone(deps.api, deps.invokingSessionID, detail, {
     stage: "review",
@@ -2700,6 +2774,97 @@ async function protectedRecordBlock(
     protectedRecord: true,
   })
   return { kind: "blocked", detail }
+}
+
+/** Run one architect in the integration checkout and commit only an authorized plan-record change. */
+async function amendApprovedPlan(options: {
+  deps: FactoryDeps
+  checkpoint: Checkpoint
+  integrationWorktree: string
+  round: number
+  finding: Finding
+}): Promise<{ changed: boolean; report: string }> {
+  const { deps, checkpoint, integrationWorktree, round, finding } = options
+  const { api, plan, config, invokingSessionID, log } = deps
+  const archModel = config.models.architect ?? ""
+  const packet = planAmendmentPacket({
+    planRelPath: plan.relPath,
+    round,
+    finding,
+    authorizationPath: join(integrationWorktree, plan.relPath, "AUTHORIZATION.md"),
+  })
+  assertIntegrationPacket(packet)
+  for (let attempt = 0; ; attempt++) {
+    // biome-ignore lint/performance/noAwaitInLoops: a vanished amendment architect must be replaced with the same finding.
+    const sessionId = await spawnTrackedSession(deps, {
+      parentID: invokingSessionID,
+      title: `Architect: plan amendment — round ${round}`,
+      directory: integrationWorktree,
+      agent: "build",
+      permissions: architectVerificationRules(),
+      model: archModel,
+      verification: integrationChecks(plan, config),
+      unrestrictedVerification: true,
+    })
+    try {
+      const report = await promptAndExtract(api, sessionId, packet, {
+        retries: config.agentRetries,
+        backoffMs: config.agentRetryBackoffMs,
+        signal: deps.signal,
+      })
+      await assertOnlyPlanRecordChanges(integrationWorktree, plan.relPath)
+      const changed = await commitPlanAmendment(integrationWorktree, plan.relPath, round)
+      if (changed) {
+        checkpoint.planApproved = await revParse(integrationWorktree, "HEAD")
+        await saveCheckpoint(deps.root, checkpoint)
+      }
+      return { changed, report }
+    } catch (error) {
+      if (!isRecoverableRoleSession(error) || attempt >= MAX_ROLE_SESSION_RECOVERIES) throw error
+      log(
+        `Factory ${plan.slug}: plan amendment architect session ${error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"} (${attempt + 1}/${MAX_ROLE_SESSION_RECOVERIES}); starting a fresh architect with the same finding`,
+      )
+    } finally {
+      await finishTrackedSession(deps, invokingSessionID, sessionId)
+    }
+  }
+}
+
+/** A plan amendment may not smuggle in implementation or evidence edits. */
+async function assertOnlyPlanRecordChanges(worktree: string, planRelPath: string): Promise<void> {
+  const [modified, untracked] = await Promise.all([
+    gitOk(worktree, ["diff", "--name-only", "HEAD"]),
+    gitOk(worktree, ["ls-files", "--others", "--exclude-standard"]),
+  ])
+  const outside = [...modified.split("\n"), ...untracked.split("\n")]
+    .map((path) => path.trim())
+    .filter(Boolean)
+    .filter((path) => path !== planRelPath && !path.startsWith(`${planRelPath}/`))
+  if (outside.length > 0) {
+    throw new Error(
+      `Plan amendment architect changed paths outside the plan record: ${outside.join(", ")}`,
+    )
+  }
+}
+
+/** Commit the architect's plan-record change and report whether the approved revision moved. */
+async function commitPlanAmendment(
+  worktree: string,
+  planRelPath: string,
+  round: number,
+): Promise<boolean> {
+  await gitOk(worktree, ["add", "-A", "--", planRelPath])
+  const staged = await gitOk(worktree, ["diff", "--cached", "--name-only", "--", planRelPath])
+  if (staged.trim() === "") return false
+  await gitOk(worktree, [
+    "commit",
+    "--only",
+    "-m",
+    `docs(plan): record owner-authorized amendment for round ${round}`,
+    "--",
+    planRelPath,
+  ])
+  return true
 }
 
 /** A finding that names the protected plan record cannot be fixed by an integration role. */

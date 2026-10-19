@@ -12,7 +12,12 @@ import {
 import { isolatedCheckout } from "./lifecycle.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { loadPlan, withFrontmatter } from "./plan.ts"
-import { planRecordIntegrityIssues, repairedPlanDocument, restorePlanRecord } from "./planRecord.ts"
+import {
+  approvedPlanRef,
+  planRecordIntegrityIssues,
+  repairedPlanDocument,
+  restorePlanRecord,
+} from "./planRecord.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "./types.ts"
 
@@ -50,10 +55,11 @@ export async function verifiedExecutionBaseline(
   const overlay = await assertOwnedCheckout(root, checkout, allowOverlay)
   const integration = await revParse(checkout.path, "HEAD")
   await verifyProgress(root, plan, checkpoint, { base, integration })
+  const approved = approvedPlanRef(checkpoint)
   const issues = await planRecordIntegrityIssues(
     root,
     checkpoint.planDir,
-    base,
+    approved,
     checkpoint.planBranch,
   )
   // Startup already repairs committed derived-record drift; prove that exact projection without moving a branch.
@@ -311,7 +317,7 @@ async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise
   const issues = await planRecordIntegrityIssues(
     root,
     checkpoint.planDir,
-    base,
+    approvedPlanRef(checkpoint),
     checkpoint.planBranch,
   )
   if (issues.length)
@@ -473,7 +479,10 @@ async function recoveryTree(
   progress: { plan: Plan; checkpoint: Checkpoint },
 ): Promise<string> {
   const { plan, checkpoint } = progress
-  const records = await revParse(root, `${base}:docs/plans/${plan.slug}`)
+  // Recovery always refreshes records from the current published base unless an
+  // owner-authorized amendment supplies a later approved revision.
+  const approved = checkpoint.planApproved ?? base
+  const records = await revParse(root, `${approved}:docs/plans/${plan.slug}`)
   const aligned = await replaceTree(
     root,
     await revParse(root, `${head}^{tree}`),
@@ -493,12 +502,12 @@ async function recoveryTree(
   const merged = (await gitOk(root, ["merge-tree", "--write-tree", parent, base]))
     .trim()
     .split("\n")[0]!
-  const tree = await preserveRunNotes(root, { head, base, tree: merged }, plan)
+  const tree = await preserveRunNotes(root, { head, approved, tree: merged }, plan)
   const completed = plan.tasks.filter((task) => checkpoint.tasks[task.id]?.stage === "done")
   return completed.reduce(async (previous, task) => {
     const current = await previous
     const path = ["docs", "plans", plan.slug, "tasks", `${task.file}.md`]
-    const text = await gitOk(root, ["show", `${base}:${path.join("/")}`])
+    const text = await gitOk(root, ["show", `${approved}:${path.join("/")}`])
     const blob = await gitInput(
       root,
       ["hash-object", "-w", "--stdin"],
@@ -513,12 +522,12 @@ async function recoveryTree(
 
 async function preserveRunNotes(
   root: string,
-  revisions: { head: string; base: string; tree: string },
+  revisions: { head: string; approved: string; tree: string },
   plan: Plan,
 ): Promise<string> {
   const path = ["docs", "plans", plan.slug, "STATUS.md"]
   const file = path.join("/")
-  const approved = await gitOk(root, ["show", `${revisions.base}:${file}`])
+  const approved = await gitOk(root, ["show", `${revisions.approved}:${file}`])
   const current = await gitOk(root, ["show", `${revisions.head}:${file}`])
   const text = repairedPlanDocument(file, approved, current)
   const blob = await gitInput(root, ["hash-object", "-w", "--stdin"], text)

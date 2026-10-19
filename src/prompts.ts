@@ -5,6 +5,29 @@ import type { Finding, Gate, Plan, Task } from "./types.ts"
 const PLAN_PATH_GUIDANCE =
   "In plan documents and status updates, prefer repository-relative paths; when a home-directory path is needed, abbreviate the home directory as ~ instead of recording the local username; keep actual filesystem/tool paths unchanged."
 
+/**
+ * Ask one architect to apply only the owner-authorized plan-record amendment
+ * demanded by a protected-record integration finding. The host owns the commit
+ * and a fresh independent review judges the amended contract.
+ */
+export function planAmendmentPacket(input: {
+  planRelPath: string
+  round: number
+  finding: Finding
+  authorizationPath: string
+}): string {
+  const { planRelPath, round, finding, authorizationPath } = input
+  return `You are the host-authorized plan amendment architect for integration review round ${round}.
+An independent integration review requires a protected plan-record change that implementation and fix workers cannot make.
+Title: ${finding.title}
+File: ${finding.file ?? "not specified"}
+Finding: ${finding.note ?? "not specified"}
+
+Read the owner authorization record at ${authorizationPath} and the approved plan records under ${planRelPath}. If, and only if, that record explicitly authorizes this exact amendment, apply the minimal plan-record change now and record the authorization basis in ${authorizationPath} when the owner's authorization exists but is not yet stated there. Preserve the objective, every unrelated requirement, frozen contract, task identity, version and proof; never weaken a requirement merely to pass review. If the recorded authorization does not cover this change, make NO change and report the exact owner authorization that is missing.
+
+Do not edit implementation files, run Git commands that write, change task status, substitute models, approve your own work or spawn further agents. The host commits your plan-record change, records it as the approved plan revision, and runs fresh gates and a new independent review.`
+}
+
 /** Model-led repository repair instructions; admission itself performs no scan or writes. */
 export function repairPacket(input: { root: string; instructions: string }): string {
   return `You are a Makina repair specialist running under a host-assigned repair architect or independent read-only review architect role; use your pinned architect model and normal tools, and follow your role contract below without spawning further agents.

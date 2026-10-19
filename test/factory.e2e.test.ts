@@ -59,6 +59,7 @@ const INTEGRATION_REVIEW_SESSIONS_AFTER_REJECTION = 3
 const BOUNDED_REVIEW_PREFIX = "You are the integration reviewer for a host-partitioned"
 const BOUNDED_BATCH_NUMBER = /; batch (\d+)\/(\d+);/u
 const FIX_EVIDENCE_MANIFEST = /preserved losslessly in (.+?manifest\.json)/u
+const AUTHORIZATION_PATH = /Read the owner authorization record at (\S+)/u
 
 let roots: string[] = []
 
@@ -181,6 +182,7 @@ type Kind =
   | "integration"
   | "finalIntegration"
   | "integrationFix"
+  | "amendment"
   | "orchestrate"
   | "architect"
 
@@ -208,6 +210,7 @@ interface Script {
   integration?: ScriptHandler
   finalIntegration?: ScriptHandler
   integrationFix?: ScriptHandler
+  amendment?: ScriptHandler
 }
 
 /** One scripted conversation: the invoking session or a spawned role subagent. */
@@ -257,6 +260,8 @@ function integrationDispatch(
   // The verdict retry answers whichever review asked for it in this session.
   if (prompt.startsWith("Your reply was not a valid verdict"))
     return { kind: lastKind, handler: script[lastKind] }
+  if (prompt.startsWith("You are the host-authorized plan amendment architect"))
+    return { kind: "amendment", handler: script.amendment }
   if (prompt.includes("Integration review round"))
     return { kind: "integrationFix", handler: script.integrationFix }
   if (prompt.startsWith("You are the final integration reviewer"))
@@ -2734,10 +2739,77 @@ test("a review finding on the protected plan record blocks for authorized repair
   const report = await h.run()
   expect(report).toStartWith("failed: integration review did not close")
   expect(report).toContain("protected plan-record change")
+  expect(report).toContain("made no authorized plan-record change")
   expect(fixes).toBe(0)
   expect(
     h.api.created.some((entry) => String(entry.title).startsWith("Architect: integration fixes")),
   ).toBe(false)
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: plan amendment")),
+  ).toHaveLength(1)
+})
+
+test("an owner-authorized protected-record finding escalates to one plan amendment architect", async () => {
+  let amendments = 0
+  const h = await harness("authorized-plan-amendment", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ({ ordinal }) =>
+      ordinal === 1
+        ? verdictReply("REJECT", [
+            {
+              title: "the approved criterion needs the owner's recorded amendment",
+              severity: "major",
+              file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
+            },
+          ])
+        : verdictReply("ACCEPT"),
+    amendment: async ({ prompt }) => {
+      amendments++
+      expect(prompt).toContain("protected plan-record change")
+      expect(prompt).toContain("AUTHORIZATION.md")
+      const path = AUTHORIZATION_PATH.exec(prompt)?.[1]
+      if (!path) throw new Error("amendment packet did not name the authorization record")
+      await writeFile(path, "# Owner authorization\n\nAmended approved criterion.\n")
+      return "Recorded the owner-authorized amendment; no implementation files changed."
+    },
+  })
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  expect(amendments).toBe(1)
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: plan amendment")),
+  ).toHaveLength(1)
+  const authorization = join(h.root, PLAN_RECORD_PATH, "AUTHORIZATION.md")
+  expect(await readFile(authorization, "utf8")).toContain("Amended approved criterion.")
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeString()
+})
+
+test("a repeated protected-record finding does not spend a second amendment", async () => {
+  let amendments = 0
+  const h = await harness("repeated-protected-amendment", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: () =>
+      verdictReply("REJECT", [
+        {
+          title: "the approved criterion still needs an amendment",
+          severity: "major",
+          file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
+        },
+      ]),
+    amendment: async ({ prompt }) => {
+      amendments++
+      const path = AUTHORIZATION_PATH.exec(prompt)?.[1]
+      if (!path) throw new Error("amendment packet did not name the authorization record")
+      await writeFile(path, `# Owner authorization\n\nAmendment ${amendments}.\n`)
+      return "Recorded the amendment."
+    },
+  })
+  const report = await h.run()
+  expect(report).toStartWith("failed: integration review did not close")
+  expect(report).toContain("already spent its one owner-authorized amendment escalation")
+  expect(amendments).toBe(1)
 })
 
 test("minor-only integration findings are recorded without forcing another round", async () => {

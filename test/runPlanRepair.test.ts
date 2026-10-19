@@ -24,7 +24,7 @@ async function commit(root: string): Promise<string> {
 
 async function fixture(): Promise<{
   root: string
-  checkpoint: Pick<Checkpoint, "base" | "tasks">
+  checkpoint: Pick<Checkpoint, "base" | "planApproved" | "tasks">
 }> {
   const root = join(tmpdir(), `makina-run-repair-${crypto.randomUUID()}`)
   roots.push(root)
@@ -224,4 +224,22 @@ test("matching done metadata still requires the landing commit to be an actual a
   await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow("merge-base")
   expect(await revParse(root, "HEAD")).toBe(head)
   expect(await readFile(join(root, TASK_PATH), "utf8")).toBe(progress)
+})
+
+test("record repair preserves the latest owner-authorized plan revision", async () => {
+  const { root, checkpoint } = await fixture()
+  const authorization = `${PLAN.relPath}/AUTHORIZATION.md`
+  await writeFile(join(root, TASK_PATH), TASK.replace("real proof", "amended proof"))
+  await writeFile(join(root, authorization), "# Owner authorization\n\nAmended bound.\n")
+  checkpoint.planApproved = await commit(root)
+  expect(checkpoint.planApproved).not.toBe(checkpoint.base)
+  expect(await gitOk(root, ["show", `${checkpoint.base}:${TASK_PATH}`])).toContain("real proof")
+
+  await writeFile(join(root, TASK_PATH), TASK.replace("real proof", "corrupt proof"))
+  await commit(root)
+  const repair = await repairRunPlanRecord(root, PLAN, checkpoint)
+  expect(repair.commit).toBeDefined()
+  expect(await readFile(join(root, TASK_PATH), "utf8")).toContain("amended proof")
+  expect(await readFile(join(root, authorization), "utf8")).toContain("Amended bound.")
+  expect(await repairRunPlanRecord(root, PLAN, checkpoint)).toEqual({ changes: [] })
 })

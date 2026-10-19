@@ -110,10 +110,11 @@ host permission enforcement:
   repository mutation or model spend.
 - Approved plan requirements are immutable during execution except an explicit
   plan-owner authorization recorded in the plan's `AUTHORIZATION.md` and applied
-  through host-owned stopped-run repair and baseline recovery; the recorded
-  amendment is approved context for independent review, which must not demand the
-  superseded criterion. Absent authorization fails closed, and implementation
-  workers never edit a plan record directly.
+  either through one host-committed in-run amendment escalation for a
+  protected-record review finding or through host-owned stopped-run repair and
+  baseline recovery; the recorded amendment is approved context for independent
+  review, which must not demand the superseded criterion. Absent authorization
+  fails closed, and implementation workers never edit a plan record directly.
 - Reviews are fresh, independent, and read-only; acceptance requires a valid
   verdict with zero findings and actual host evidence, not a worker's `COMPLETE`.
 - Large integration reviews must partition the complete pinned packet losslessly,

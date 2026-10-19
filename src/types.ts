@@ -193,6 +193,11 @@ export interface Checkpoint {
   baseBranch: string
   /** Approved starting revision used to detect unauthorized plan-record changes. */
   base: string
+  /**
+   * Latest owner-authorized plan-record revision. Absent for a run that has not
+   * amended the approved plan; recovery and record repair then use `base`.
+   */
+  planApproved?: string
   phase: "registered" | "running" | "stopping" | "stopped" | "integrating" | "landed" | "failed"
   planBranch: string
   integrationWorktree: string
@@ -227,6 +232,8 @@ export interface IntegrationProgress {
   openFindings?: Finding[]
   /** Consecutive review restarts after a round supplied no valid verdict. */
   reviewRecoveries?: number
+  /** Protected-record amendment escalations already spent; one per run avoids loops. */
+  amendmentAttempts?: number
 }
 
 export type Severity = "blocker" | "major" | "minor"
