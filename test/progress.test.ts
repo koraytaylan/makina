@@ -18,6 +18,7 @@ const SLUG = "0001-progress"
 const MILLISECONDS_PER_MINUTE = 60_000
 const ONE_SECOND = 1000
 const MILLISECONDS_PER_HOUR = 3_600_000
+const TEN_MINUTES_MS = 600_000
 const EXPECTED_REMAINING_MS = 359_000
 const LONG_DURATION_MS = 3_661_000
 
@@ -57,6 +58,11 @@ test("unknown or unreasonably large estimates render the infinity symbol", () =>
     lastProgressAt: MILLISECONDS_PER_HOUR,
   })
   expect(formatRemaining(tooLong, MILLISECONDS_PER_HOUR + ONE_SECOND)).toBe("remaining ∞")
+})
+
+test("a stalled stage becomes unbounded instead of counting down forever", () => {
+  const stalled = activity({ completed: 10, total: 70, lastProgressAt: 0 })
+  expect(formatRemaining(stalled, TEN_MINUTES_MS)).toBe("remaining ∞")
 })
 
 test("completed work reports no remaining time", () => {

@@ -22,6 +22,9 @@ const MINUTES_PER_HOUR = 60
 const MAX_REASONABLE_ETA_HOURS = 6
 const MAX_REASONABLE_ETA_MS =
   MAX_REASONABLE_ETA_HOURS * MINUTES_PER_HOUR * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
+const STALL_FACTOR = 2
+const MAX_STALL_MINUTES = 5
+const MAX_STALL_MS = MAX_STALL_MINUTES * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
 const STAGES = new Set<FactoryActivity["stage"]>(["preflight", "gates", "review", "fix", "landing"])
 
 /** Repository-local, gitignored activity snapshot for the current run. */
@@ -99,8 +102,9 @@ export function estimateRemainingMs(
   const observed = activity.lastProgressAt - activity.startedAt
   if (!Number.isFinite(observed) || observed < 0) return undefined
   const perUnit = observed / activity.completed
-  const remaining =
-    perUnit * (activity.total - activity.completed) - (now - activity.lastProgressAt)
+  const idle = now - activity.lastProgressAt
+  if (idle > Math.max(perUnit * STALL_FACTOR, MAX_STALL_MS)) return undefined
+  const remaining = perUnit * (activity.total - activity.completed) - idle
   if (!Number.isFinite(remaining) || remaining < 0) return 0
   return remaining <= MAX_REASONABLE_ETA_MS ? remaining : undefined
 }
