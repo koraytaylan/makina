@@ -91,7 +91,7 @@ export async function runPlanPreflight(
   if (!(await statusClean(directory)))
     throw new Error("feasibility checks require a clean checkout")
   const head = await revParse(directory, "HEAD")
-  const results = await runGates(plan.preflightChecks, directory, log, signal)
+  const results = await runGates(plan.preflightChecks, directory, log, { signal })
   if (!(await statusClean(directory)) || (await revParse(directory, "HEAD")) !== head) {
     throw new Error("feasibility proof changed the checkout; nothing can be approved or dispatched")
   }

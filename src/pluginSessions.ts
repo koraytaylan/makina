@@ -60,12 +60,9 @@ export async function pluginSessions(context: PluginContext): Promise<{
             throw new Error("name must be a string")
           const policy = roleVerification(execution.sessionID, name)
           if (name === undefined) return { content: JSON.stringify(policy.gates) }
-          const results = await runGates(
-            policy.gates,
-            policy.directory,
-            () => undefined,
-            execution.signal,
-          )
+          const results = await runGates(policy.gates, policy.directory, () => undefined, {
+            signal: execution.signal,
+          })
           return { content: JSON.stringify(results) }
         },
       })

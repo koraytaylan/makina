@@ -128,7 +128,7 @@ async function prove(
     gates.map((gate) => ({ ...gate, inputs: undefined })),
     directory,
     log,
-    signal,
+    { signal },
   )
   const failure = results.find((result) => !result.passed)
   if (failure) throw new Error(`Execution lifecycle proof failed:\n${failure.output}`)

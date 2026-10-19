@@ -316,13 +316,21 @@ unusable conversation, starts a fresh role session under a live parent (or
 parentless when the original parent is gone), and restarts the same stage or
 integration review scope without consuming developer, gate or review budgets.
 Restarts are bounded and checkpointed; a host that repeatedly deletes or
-silences the run's sessions still fails closed with that cause named. The dashboard stop button and interactive `/makina-stop` are kill
+silences the run's sessions still fails closed with that cause named. Long
+host-only phases report bounded synthetic milestones: baseline validation,
+integration gate start/progress/pass/fail, and independent-review start, so the
+conversation shows real work even while no review subagent exists yet. The dashboard stop button and interactive `/makina-stop` are kill
 switches: they confirm the named running sessions, then interrupt every one
 immediately through the host cancellation API, cancel in-flight gates and abort
 prompts rather than waiting for a scheduler boundary; landed work is preserved.
 Targeted `/makina-stop-plan <plan>` writes one run's marker without a dialog. A
-tool-call or session interruption before the run is admitted still refuses, and
-plugin unload aborts active role work and releases locks.
+tool-call or session interruption before the run is admitted still refuses.
+The host unloads this server module on an app restart, a location reboot or a
+live plugin reload; an active background run cannot survive that module being
+torn down, so its checkpoint is saved as stopped with
+`interrupted: plugin unloaded`, landed work and the plan branch are preserved,
+and no role or gate work is left orphaned. Reload freely between runs and
+resume with `/makina-implement`; reloading during a run intentionally stops it.
 
 `/makina-config` runs from the plugin's TUI entry (`src/tui.ts`, loaded via
 `tui.ts` beside `index.ts`): a base branch prompt, a land strategy select,

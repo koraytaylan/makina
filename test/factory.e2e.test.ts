@@ -1573,6 +1573,11 @@ test(
     const board = await Bun.file(join(h.root, "docs/plans/STATUS.md")).text()
     expect(board).toContain("✅ Complete")
     expect(board).toContain("| 2/2 |")
+    const activity = h.api.activity.map((entry) => String(entry.description))
+    expect(activity).toContainEqual(expect.stringContaining("validating the plan, saved baseline"))
+    expect(activity).toContainEqual(expect.stringContaining("running 1 approved integration gate"))
+    expect(activity).toContainEqual(expect.stringContaining("Integration gates passed: 1/1"))
+    expect(activity).toContainEqual(expect.stringContaining("starting an independent review"))
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

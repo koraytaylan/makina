@@ -375,8 +375,14 @@ test("host-managed implementation tool keeps role packets out of the parent and 
         ),
       ),
   ).toBe(true)
-  expect(api.notices[0]?.text).toContain("started on test/chosen")
-  expect(api.notices[0]?.description).toContain("result started on test/chosen")
+  expect(api.notices.some((notice) => String(notice.text).includes("started on test/chosen"))).toBe(
+    true,
+  )
+  expect(
+    api.notices.some((notice) =>
+      String(notice.description).includes("result started on test/chosen"),
+    ),
+  ).toBe(true)
   expect(api.notices.some((notice) => notice.description === "Task result: develop.")).toBe(true)
   expect(api.notices.some((notice) => notice.description === "Task result: review.")).toBe(true)
   expect(

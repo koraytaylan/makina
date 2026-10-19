@@ -25,6 +25,24 @@ test("ordered gates stop at the first failure and expose timing diagnostics", as
   expect(gateBlocker(results, "different-failure")).toBeUndefined()
 })
 
+test("gate progress reports each ordered gate before it runs", async () => {
+  const seen: Array<[number, number, string]> = []
+  const results = await runGates(
+    [
+      { name: "first", command: "true" },
+      { name: "second", command: "true" },
+    ],
+    process.cwd(),
+    () => undefined,
+    { onProgress: (progress) => seen.push([progress.index, progress.total, progress.gate.name]) },
+  )
+  expect(results.every((result) => result.passed)).toBe(true)
+  expect(seen).toEqual([
+    [1, 2, "first"],
+    [2, 2, "second"],
+  ])
+})
+
 test("gate timeout is terminal evidence rather than an implementation retry", async () => {
   const results = await runGates(
     [{ name: "hung", command: "sleep 60", timeoutMs: SHORT_GATE_TIMEOUT_MS }],

@@ -14,7 +14,7 @@ import {
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { implementationReadiness } from "./feasibility.ts"
-import { type GateResult, gateBlocker, runGates } from "./gates.ts"
+import { type GateProgress, type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {
   branchExists,
   commitAll,
@@ -37,7 +37,7 @@ import {
   parseIntegrationDecision,
 } from "./integrationReview.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
-import { noop } from "./noop.ts"
+import { ignoreRejection, noop } from "./noop.ts"
 import { loadPlan, withFrontmatter } from "./plan.ts"
 import { architectTaskChecks, integrationChecks, taskChecks } from "./planChecks.ts"
 import { planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
@@ -89,6 +89,7 @@ import type {
   DeveloperFailure,
   FactoryConfig,
   Finding,
+  Gate,
   Plan,
   Task,
   TaskCheckpoint,
@@ -106,6 +107,10 @@ const CONFLICT_MARKER_PATTERN = /^(?:<<<<<<< |=======\r?$|>>>>>>> )/mu
 const MAX_ROLE_SUMMARY_CHARACTERS = 4000
 /** Bound fresh-session restarts for one stage; a lost or silent host session is not a code failure. */
 const MAX_ROLE_SESSION_RECOVERIES = 3
+const MILLISECONDS_PER_SECOND = 1000
+const SECONDS_PER_MINUTE = 60
+/** Long integration gate sweeps report progress often enough to look alive without flooding the chat. */
+const INTEGRATION_GATE_MILESTONE_INTERVAL_MS = 30_000
 
 /** Host states that require a fresh role conversation rather than another turn on the dead one. */
 function isRecoverableRoleSession(error: unknown): boolean {
@@ -303,6 +308,14 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
       message: "stopped safely before starting: implementation was interrupted",
     }
   }
+  ignoreRejection(
+    roleMilestone(
+      deps.api,
+      deps.invokingSessionID,
+      "Makina implementation: validating the plan, saved baseline, and approved execution witnesses before admission; this can take a few minutes.",
+      { stage: "preflight" },
+    ),
+  )
   const refusal = await preflightFactory(deps)
   if (refusal) {
     return { kind: "refused", message: refusal }
@@ -381,6 +394,14 @@ async function finishTrackedSession(
   } finally {
     deps.untrackSession?.(sessionId)
   }
+}
+
+/** Compact elapsed time for progress milestones without a timer dependency. */
+function formatElapsed(elapsedMs: number): string {
+  const seconds = Math.max(0, Math.floor(elapsedMs / MILLISECONDS_PER_SECOND))
+  const minutes = Math.floor(seconds / SECONDS_PER_MINUTE)
+  const remainder = seconds % SECONDS_PER_MINUTE
+  return minutes > 0 ? `${minutes}m ${remainder}s` : `${remainder}s`
 }
 
 function runStopRequested(deps: FactoryDeps): Promise<boolean> {
@@ -656,6 +677,13 @@ async function stopBeforeIntegration(
   if (!(await runStopRequested(deps))) {
     checkpoint.phase = "integrating"
     await saveCheckpoint(root, checkpoint)
+    const gates = integrationChecks(plan, deps.config)
+    await roleMilestone(
+      deps.api,
+      deps.invokingSessionID,
+      `Plan ${plan.slug}: all runnable tasks are landed; running ${gates.length} approved integration gate${gates.length === 1 ? "" : "s"} before independent review. This is host work, so review subagents appear only after the gates finish.`,
+      { stage: "integrating" },
+    )
     deps.log(
       `Factory ${plan.slug}: all runnable tasks landed; starting integration gates and review.`,
     )
@@ -1558,12 +1586,9 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   await taskStage(context.deps, "gate")
   await restorePlanRecord(worktree, context.deps.plan.relPath)
   const gateHead = await revParse(worktree, "HEAD")
-  const results = await runGates(
-    taskChecks(context.task, config),
-    worktree,
-    context.deps.log,
-    context.deps.taskSignal,
-  )
+  const results = await runGates(taskChecks(context.task, config), worktree, context.deps.log, {
+    signal: context.deps.taskSignal,
+  })
   const recordChanges = await gitOk(worktree, [
     "status",
     "--porcelain",
@@ -2304,6 +2329,99 @@ async function recoverLostIntegrationSession(options: {
   }
 }
 
+interface IntegrationGateSweep {
+  gates: Gate[]
+  results: GateResult[]
+  outcome?: IntegrationRound
+}
+
+/** Run one round's gates while keeping the invoking chat informed of real progress. */
+async function runIntegrationGateSweep(options: {
+  deps: FactoryDeps
+  checkpoint: Checkpoint
+  integrationWorktree: string
+  round: number
+  failures: { previous?: string }
+}): Promise<IntegrationGateSweep> {
+  const { deps, checkpoint, integrationWorktree, round, failures } = options
+  const gates = integrationChecks(deps.plan, deps.config)
+  const started = Date.now()
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Integration round ${round}: running ${gates.length} approved gate${gates.length === 1 ? "" : "s"} before independent review; host gates run sequentially and review subagents start only after they pass.`,
+    { stage: "gate", round },
+  )
+  const results = await runGates(gates, integrationWorktree, deps.log, {
+    signal: deps.signal,
+    onProgress: integrationGateReporter(deps, round, started),
+  })
+  if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) {
+    return {
+      gates,
+      results,
+      outcome: {
+        kind: "fix",
+        changed: false,
+        detail: `round ${round}: repaired an unauthorized plan-record edit`,
+      },
+    }
+  }
+  const outcome = await integrationGateRound({
+    deps,
+    integrationWorktree,
+    round,
+    gateResults: results,
+    failures,
+  })
+  if (outcome) {
+    const failedGate = gates[results.length - 1]?.name ?? "unknown gate"
+    await roleMilestone(
+      deps.api,
+      deps.invokingSessionID,
+      `Integration round ${round}: gates stopped at ${failedGate} after ${formatElapsed(Date.now() - started)}; ${outcome.kind === "blocked" ? "reporting a terminal blocker" : "starting a fix pass"}.`,
+      { stage: "gate", round, gate: failedGate, passed: false },
+    )
+    return { gates, results, outcome }
+  }
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Integration gates passed: ${gates.length}/${gates.length} in ${formatElapsed(Date.now() - started)}; starting independent review.`,
+    { stage: "gate", round, passed: true },
+  )
+  return { gates, results }
+}
+
+/** Throttle gate progress to one chat milestone every interval, plus the first and last gate. */
+function integrationGateReporter(
+  deps: FactoryDeps,
+  round: number,
+  started: number,
+): (progress: GateProgress) => void {
+  let last = 0
+  return (progress) => {
+    const now = Date.now()
+    if (progress.index < progress.total && now - last < INTEGRATION_GATE_MILESTONE_INTERVAL_MS)
+      return
+    last = now
+    ignoreRejection(
+      roleMilestone(
+        deps.api,
+        deps.invokingSessionID,
+        `Integration gates ${progress.index}/${progress.total} — ${progress.gate.name} (${formatElapsed(now - started)} elapsed).`,
+        {
+          stage: "gate",
+          round,
+          gate: progress.gate.name,
+          index: progress.index,
+          total: progress.total,
+        },
+      ),
+    )
+  }
+}
+
 async function integrationReviewRound(options: {
   deps: FactoryDeps
   checkpoint: Checkpoint
@@ -2316,28 +2434,15 @@ async function integrationReviewRound(options: {
     return { kind: "stop" }
   }
   await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
-  const gateResults = await runGates(
-    integrationChecks(deps.plan, deps.config),
-    integrationWorktree,
-    deps.log,
-    deps.signal,
-  )
-  if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) {
-    return {
-      kind: "fix",
-      changed: false,
-      detail: `round ${round}: repaired an unauthorized plan-record edit`,
-    }
-  }
-  const gateRound = await integrationGateRound({
+  const sweep = await runIntegrationGateSweep({
     deps,
+    checkpoint,
     integrationWorktree,
     round,
-    gateResults,
     failures,
   })
-  if (gateRound) return gateRound
-  const gatesOutput = gateResults.map((result) => result.output).join("\n")
+  if (sweep.outcome) return sweep.outcome
+  const gatesOutput = sweep.results.map((result) => result.output).join("\n")
   const reviewed = await checkedIntegrationVerdict(options, gatesOutput)
   if (reviewed.kind === "stop") return { kind: "stop" }
   if (reviewed.kind === "changed") {
@@ -2425,6 +2530,13 @@ async function checkedIntegrationVerdict(
     gatesOutput,
     head: reviewedHead,
   })
+  const packetBytes = Buffer.byteLength(packet)
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Integration review round ${round}: starting an independent review of ${checkpoint.base.slice(0, 10)}..${reviewedHead.slice(0, 10)} (${packetBytes} packet bytes).`,
+    { stage: "review", round },
+  )
   let verdict: Verdict | null
   try {
     verdict = await boundedIntegrationReview(

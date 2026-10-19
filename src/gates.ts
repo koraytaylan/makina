@@ -15,17 +15,32 @@ export interface GateResult {
   reused?: boolean
 }
 
+/** One ordered gate about to run, exposed for bounded progress reporting. */
+export interface GateProgress {
+  index: number
+  total: number
+  gate: Gate
+}
+
+/** Optional cancellation and observation for one ordered gate sweep. */
+export interface GateRunOptions {
+  signal?: AbortSignal
+  onProgress?: (progress: GateProgress) => void
+}
+
 /** Execute ordered gates until the first failure; later gates cannot accept a failed checkout. */
 export async function runGates(
   gates: Gate[],
   worktree: string,
   log: (message: string) => void,
-  signal?: AbortSignal,
+  options: GateRunOptions = {},
 ): Promise<GateResult[]> {
+  const { signal, onProgress } = options
   const results: GateResult[] = []
   const prepared = new Set<string>()
-  for (const gate of gates) {
+  for (const [offset, gate] of gates.entries()) {
     signal?.throwIfAborted()
+    onProgress?.({ index: offset + 1, total: gates.length, gate })
     // biome-ignore lint/performance/noAwaitInLoops: Gate commands can depend on earlier gate effects.
     const result = await preparedGate(gate, worktree, log, { prepared, signal })
     if (result.reused) log(`gate '${gate.name}': reused host proof for identical declared inputs`)
