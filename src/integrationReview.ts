@@ -26,6 +26,13 @@ export interface IntegrationReviewRequest {
   directory?: string
 }
 
+/** Bounded progress for one review level or final synthesis. */
+export interface IntegrationReviewProgress {
+  completed: number
+  total: number
+  label: string
+}
+
 type IsolateReview<T> = (work: (directory: string) => Promise<T>) => Promise<T>
 
 interface Evidence {
@@ -55,6 +62,7 @@ interface ReviewContext {
   signal?: AbortSignal
   log?: (message: string) => void
   isolate?: IsolateReview<IntegrationDecision | null>
+  progress?: (progress: IntegrationReviewProgress) => void
 }
 
 /** Preserve the ordinary verdict parser, but fail closed on missing, stale or oversized batch receipts. */
@@ -236,12 +244,14 @@ async function mapLimit<T, R>(
   items: readonly T[],
   limit: number,
   work: (item: T, index: number) => Promise<R>,
+  onDone?: (completed: number) => void,
 ): Promise<R[]> {
   if (items.length === 0) return []
   const results = new Array<R>(items.length)
   const width = Math.min(Math.max(1, Math.floor(limit)), items.length)
   let failed = false
   let failure: unknown
+  let completed = 0
   const workers = Array.from({ length: width }, (_, worker) => {
     const indices: number[] = []
     for (let index = worker; index < items.length; index += width) indices.push(index)
@@ -250,6 +260,8 @@ async function mapLimit<T, R>(
       if (failed) return
       try {
         results[index] = await work(items[index]!, index)
+        completed += 1
+        onDone?.(completed)
       } catch (error) {
         failed = true
         failure = error
@@ -269,10 +281,15 @@ async function reviewLevel(
   kind: string,
   concurrency: number,
 ): Promise<ReviewNode[] | Verdict | null> {
-  const decisions = await mapLimit(nodes, concurrency, (node, index) => {
-    context.signal?.throwIfAborted()
-    return decide(context, node, `${kind} ${index + 1}/${nodes.length}`)
-  })
+  const decisions = await mapLimit(
+    nodes,
+    concurrency,
+    (node, index) => {
+      context.signal?.throwIfAborted()
+      return decide(context, node, `${kind} ${index + 1}/${nodes.length}`)
+    },
+    (completed) => context.progress?.({ completed, total: nodes.length, label: kind }),
+  )
   const outcomes = await Promise.all(
     decisions.map(async (decision, index): Promise<ScopeOutcome> => {
       const node = nodes[index]!
@@ -424,7 +441,9 @@ async function finishReview(options: FinishReviewOptions): Promise<Verdict | nul
   assertCoverage(accepted, 0, total)
   const parents = await synthesisNodes(context, accepted, tier)
   if (parents.length === 1) {
+    context.progress?.({ completed: 0, total: 1, label: "final cross-cutting review" })
     const decision = await decide(context, parents[0]!, "final cross-cutting review")
+    context.progress?.({ completed: 1, total: 1, label: "final cross-cutting review" })
     if (decision?.verdict === "ACCEPT") await receipt(context, parents[0]!, decision)
     if (decision?.verdict === "REJECT") {
       const findings = await rejectedScope(context, parents[0]!, decision)
@@ -453,6 +472,7 @@ export async function boundedIntegrationReview(
     log?: (message: string) => void
     isolate?: IsolateReview<IntegrationDecision | null>
     concurrency?: number
+    progress?: (progress: IntegrationReviewProgress) => void
   },
   judge: ReviewContext["judge"],
 ): Promise<Verdict | null> {
@@ -460,7 +480,10 @@ export async function boundedIntegrationReview(
   const concurrency = Math.max(1, Math.floor(input.concurrency ?? 1))
   if (Buffer.byteLength(input.packet) <= MAX_INTEGRATION_PACKET_BYTES) {
     assertIntegrationPacket(input.packet)
-    return judge({ packet: input.packet, label: "" })
+    input.progress?.({ completed: 0, total: 1, label: "complete review" })
+    const verdict = await judge({ packet: input.packet, label: "" })
+    input.progress?.({ completed: 1, total: 1, label: "complete review" })
+    return verdict
   }
   await mkdir(input.evidenceRoot, { recursive: true, mode: 0o700 })
   const directory = await mkdtemp(join(input.evidenceRoot, "review-"))
@@ -505,7 +528,18 @@ export async function boundedIntegrationReview(
   input.log?.(
     `Integration review evidence: ${context.manifest}; ${original.bytes} original UTF-8 bytes; ${nodes.length} exhaustive batches; pinned ${input.base}..${input.head}`,
   )
+  input.progress?.({ completed: 0, total: nodes.length, label: "batch" })
   const leaves = await reviewLevel(context, nodes, "batch", concurrency)
-  if (!Array.isArray(leaves)) return leaves
-  return finishReview({ context, accepted: leaves, total: original.bytes, concurrency })
+  return finishPartitionedReview(context, leaves, original.bytes, concurrency)
+}
+
+/** Close a partitioned review, preserving a level-wide rejection before any synthesis. */
+function finishPartitionedReview(
+  context: ReviewContext,
+  leaves: ReviewNode[] | Verdict | null,
+  total: number,
+  concurrency: number,
+): Promise<Verdict | null> {
+  if (!Array.isArray(leaves)) return Promise.resolve(leaves)
+  return finishReview({ context, accepted: leaves, total, concurrency })
 }

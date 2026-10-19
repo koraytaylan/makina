@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { loadCheckpoint, stopRequested } from "./checkpoint.ts"
 import { lockIsLive } from "./dashboard.ts"
 import { loadPlan } from "./plan.ts"
+import { type FactoryActivity, readFactoryActivity } from "./progress.ts"
 import type { Checkpoint, Task } from "./types.ts"
 
 /** Completion counts for non-gated tasks, combining packet status with checkpoint state. */
@@ -17,6 +18,8 @@ export interface FactoryProgress extends TaskProgress {
   phase: Exclude<Checkpoint["phase"], "registered"> | "interrupted"
   /** Last stop or failure cause, so a terminal footer names what happened. */
   reason?: string
+  /** Current host-only work, when a live run is doing something observable. */
+  activity?: FactoryActivity
 }
 
 /** Count runnable tasks complete, including landed work from an earlier run. */
@@ -77,11 +80,16 @@ export async function loadFactoryProgress(
   if (!checkpoint) return undefined
   const plan = await loadPlan(join(root, checkpoint.planDir)).catch(() => undefined)
   if (!plan) return undefined
+  const phase = await progressPhase(root, checkpoint)
+  const activity = ["running", "integrating"].includes(phase)
+    ? await readFactoryActivity(root, checkpoint.slug)
+    : undefined
   return {
     ...taskProgress(plan.tasks, checkpoint.tasks),
     slug: checkpoint.slug,
-    phase: await progressPhase(root, checkpoint),
+    phase,
     reason: checkpoint.stopReason ?? checkpoint.failureReason,
+    ...(activity ? { activity } : {}),
   }
 }
 

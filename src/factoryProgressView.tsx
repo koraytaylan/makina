@@ -3,6 +3,7 @@ import type { RGBA } from "@opentui/core"
 import { createEffect, createSignal, onCleanup, Show } from "solid-js"
 import type { FactoryProgress as FactoryProgressInfo } from "./factoryProgress.ts"
 import { loadFactoryProgress, renderTaskProgress } from "./factoryProgress.ts"
+import { renderActivity } from "./progress.ts"
 
 const REFRESH_INTERVAL_MS = 1000
 const PROGRESS_REASON_LIMIT = 80
@@ -78,11 +79,15 @@ function progressLabel(
     interrupted: " · interrupted",
   }
   const stage = labels[progress.phase]
+  const activity =
+    progress.activity && ["running", "integrating"].includes(progress.phase)
+      ? ` · ${renderActivity(progress.activity)}`
+      : ""
   const reason =
     progress.reason && ["stopped", "failed", "interrupted"].includes(progress.phase)
       ? ` · ${progress.reason.slice(0, PROGRESS_REASON_LIMIT)}`
       : ""
-  return `Makina ${renderTaskProgress(progress)}${stage}${reason}`
+  return `Makina ${renderTaskProgress(progress)}${stage}${activity}${reason}`
 }
 
 export { FactoryProgress, TaskProgressBar }

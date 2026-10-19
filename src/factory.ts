@@ -33,6 +33,7 @@ import {
   boundedIntegrationFix,
   boundedIntegrationReview,
   type IntegrationDecision,
+  type IntegrationReviewProgress,
   type IntegrationReviewRequest,
   integrationReceiptInstructions,
   MAX_INTEGRATION_PACKET_BYTES,
@@ -43,6 +44,12 @@ import { ignoreRejection, noop } from "./noop.ts"
 import { loadPlan, withFrontmatter } from "./plan.ts"
 import { architectTaskChecks, integrationChecks, taskChecks } from "./planChecks.ts"
 import { planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
+import {
+  clearFactoryActivity,
+  type FactoryActivity,
+  formatRemaining,
+  writeFactoryActivity,
+} from "./progress.ts"
 import {
   architectTakeoverPacket,
   collectInstructionFiles,
@@ -308,13 +315,8 @@ async function migrateLocalSettings(root: string): Promise<void> {
   await gitOk(root, ["commit", "-m", "chore: ignore makina factory settings"])
 }
 
-export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
-  if (deps.signal?.aborted) {
-    return {
-      kind: "refused",
-      message: "stopped safely before starting: implementation was interrupted",
-    }
-  }
+/** Announce preflight work and return any refusal before the run is admitted. */
+function beginPreflight(deps: FactoryDeps): Promise<string | undefined> {
   ignoreRejection(
     roleMilestone(
       deps.api,
@@ -323,13 +325,24 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
       { stage: "preflight" },
     ),
   )
-  const refusal = await preflightFactory(deps)
+  return preflightFactory(deps)
+}
+
+export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
+  if (deps.signal?.aborted) {
+    return {
+      kind: "refused",
+      message: "stopped safely before starting: implementation was interrupted",
+    }
+  }
+  const refusal = await beginPreflight(deps)
   if (refusal) {
     return { kind: "refused", message: refusal }
   }
   const roleDeps = await resolveRoleDependencies(deps)
   const release = await acquireLock(deps.root, deps.plan.slug)
   await clearStopRequest(deps.root, deps.plan.slug)
+  await clearFactoryActivity(deps.root, deps.plan.slug)
   const sessions = new Set<string>()
   const monitor = startStopMonitor({
     root: deps.root,
@@ -401,6 +414,18 @@ async function finishTrackedSession(
   } finally {
     deps.untrackSession?.(sessionId)
   }
+}
+
+/** Build one activity snapshot with a consistent clock. */
+function factoryActivity(input: {
+  stage: FactoryActivity["stage"]
+  label: string
+  completed: number
+  total: number
+  startedAt: number
+}): FactoryActivity {
+  const now = Date.now()
+  return { ...input, updatedAt: now, lastProgressAt: now }
 }
 
 /** Bound prior-finding prose before carrying it into the next delta packet. */
@@ -817,6 +842,18 @@ async function landCompletedPlan(
 ): Promise<string> {
   const { root, plan, config } = deps
   const { checkpoint, planBranch, integrationWorktree, runnable, skipped, statuses } = state
+  const landingStarted = Date.now()
+  await writeFactoryActivity(
+    root,
+    plan.slug,
+    factoryActivity({
+      stage: "landing",
+      label: "landing plan",
+      completed: 0,
+      total: 1,
+      startedAt: landingStarted,
+    }),
+  )
   const taskLines = plan.tasks
     .filter((task) => !task.gated && statuses.get(task.id) === "done")
     .map((task) => formatLandedTask(task, checkpoint))
@@ -839,6 +876,17 @@ async function landCompletedPlan(
   await git(root, ["worktree", "prune"])
   checkpoint.phase = "landed"
   await saveCheckpoint(root, checkpoint)
+  await writeFactoryActivity(
+    root,
+    plan.slug,
+    factoryActivity({
+      stage: "landing",
+      label: "landing plan",
+      completed: 1,
+      total: 1,
+      startedAt: landingStarted,
+    }),
+  )
   try {
     await migrateLocalSettings(root)
   } catch (error) {
@@ -2368,6 +2416,32 @@ interface IntegrationGateSweep {
   outcome?: IntegrationRound
 }
 
+/** Announce the gate count before the sweep and seed its activity snapshot. */
+async function beginIntegrationGates(
+  deps: FactoryDeps,
+  round: number,
+  gates: Gate[],
+  started: number,
+): Promise<void> {
+  await writeFactoryActivity(
+    deps.root,
+    deps.plan.slug,
+    factoryActivity({
+      stage: "gates",
+      label: "integration gates",
+      completed: 0,
+      total: gates.length,
+      startedAt: started,
+    }),
+  )
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Integration round ${round}: running ${gates.length} approved gate${gates.length === 1 ? "" : "s"} before independent review; host gates run sequentially and review subagents start only after they pass.`,
+    { stage: "gate", round },
+  )
+}
+
 /** Run one round's gates while keeping the invoking chat informed of real progress. */
 async function runIntegrationGateSweep(options: {
   deps: FactoryDeps
@@ -2379,16 +2453,22 @@ async function runIntegrationGateSweep(options: {
   const { deps, checkpoint, integrationWorktree, round, failures } = options
   const gates = integrationChecks(deps.plan, deps.config)
   const started = Date.now()
-  await roleMilestone(
-    deps.api,
-    deps.invokingSessionID,
-    `Integration round ${round}: running ${gates.length} approved gate${gates.length === 1 ? "" : "s"} before independent review; host gates run sequentially and review subagents start only after they pass.`,
-    { stage: "gate", round },
-  )
+  await beginIntegrationGates(deps, round, gates, started)
   const results = await runGates(gates, integrationWorktree, deps.log, {
     signal: deps.signal,
     onProgress: integrationGateReporter(deps, round, started),
   })
+  await writeFactoryActivity(
+    deps.root,
+    deps.plan.slug,
+    factoryActivity({
+      stage: "gates",
+      label: "integration gates",
+      completed: results.filter((result) => result.passed).length,
+      total: gates.length,
+      startedAt: started,
+    }),
+  )
   if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) {
     return {
       gates,
@@ -2426,6 +2506,43 @@ async function runIntegrationGateSweep(options: {
   return { gates, results }
 }
 
+/** Publish live review counts and a throttled chat milestone with the current ETA. */
+function integrationReviewReporter(
+  deps: FactoryDeps,
+  round: number,
+  started: number,
+): (progress: IntegrationReviewProgress) => void {
+  let last = 0
+  return (progress) => {
+    const now = Date.now()
+    const label = progress.label === "batch" ? "review batch" : progress.label
+    const activity = factoryActivity({
+      stage: "review",
+      label,
+      completed: progress.completed,
+      total: progress.total,
+      startedAt: started,
+    })
+    ignoreRejection(writeFactoryActivity(deps.root, deps.plan.slug, activity))
+    if (progress.completed < progress.total && now - last < INTEGRATION_GATE_MILESTONE_INTERVAL_MS)
+      return
+    last = now
+    ignoreRejection(
+      roleMilestone(
+        deps.api,
+        deps.invokingSessionID,
+        `Integration review ${progress.completed}/${progress.total} ${label} · ${formatRemaining(activity, now)}.`,
+        {
+          stage: "review",
+          round,
+          completed: progress.completed,
+          total: progress.total,
+        },
+      ),
+    )
+  }
+}
+
 /** Throttle gate progress to one chat milestone every interval, plus the first and last gate. */
 function integrationGateReporter(
   deps: FactoryDeps,
@@ -2435,6 +2552,15 @@ function integrationGateReporter(
   let last = 0
   return (progress) => {
     const now = Date.now()
+    const completed = Math.max(0, progress.index - 1)
+    const activity = factoryActivity({
+      stage: "gates",
+      label: progress.gate.name,
+      completed,
+      total: progress.total,
+      startedAt: started,
+    })
+    ignoreRejection(writeFactoryActivity(deps.root, deps.plan.slug, activity))
     if (progress.index < progress.total && now - last < INTEGRATION_GATE_MILESTONE_INTERVAL_MS)
       return
     last = now
@@ -2442,7 +2568,7 @@ function integrationGateReporter(
       roleMilestone(
         deps.api,
         deps.invokingSessionID,
-        `Integration gates ${progress.index}/${progress.total} — ${progress.gate.name} (${formatElapsed(now - started)} elapsed).`,
+        `Integration gates ${progress.index}/${progress.total} — ${progress.gate.name} (${formatElapsed(now - started)} elapsed · ${formatRemaining(activity, now)}).`,
         {
           stage: "gate",
           round,
@@ -2627,6 +2753,18 @@ async function runDeltaReview(
         ? undefined
         : `Incremental delta review: prior independent reviews covered ${checkpoint.base.slice(0, 10)}..${reviewBase.slice(0, 10)}; this round reviews only ${reviewBase.slice(0, 10)}..${reviewedHead.slice(0, 10)} after a fix pass. Verify every open finding below and inspect actual source for interactions with the previously reviewed code.`,
   })
+  const reviewStarted = Date.now()
+  await writeFactoryActivity(
+    deps.root,
+    deps.plan.slug,
+    factoryActivity({
+      stage: "review",
+      label: "independent review",
+      completed: 0,
+      total: 0,
+      startedAt: reviewStarted,
+    }),
+  )
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
@@ -2645,6 +2783,7 @@ async function runDeltaReview(
         log: deps.log,
         concurrency: deps.config.concurrency,
         isolate: (work) => isolatedCheckout(deps.root, reviewedHead, work),
+        progress: integrationReviewReporter(deps, round, reviewStarted),
       },
       (request) => judgeIntegrationScope(options, reviewedHead, snapshot, request),
     )
@@ -2859,6 +2998,58 @@ async function finalIntegrationVerdict(input: {
     previousFindings: checkpoint.integration?.openFindings,
   })
   const id = createHash("sha256").update(packet).digest("hex")
+  const started = Date.now()
+  const reporter = integrationReviewReporter(deps, round, started)
+  await writeFactoryActivity(
+    deps.root,
+    deps.plan.slug,
+    factoryActivity({
+      stage: "review",
+      label: "final whole-plan review",
+      completed: 0,
+      total: 1,
+      startedAt: started,
+    }),
+  )
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Integration review round ${round}: delta accepted; starting the fresh final whole-plan review at ${reviewedHead.slice(0, 10)}.`,
+    { stage: "review", round },
+  )
+  const decision = await runFinalReviewDecision({
+    options,
+    packet,
+    id,
+    reviewedHead,
+    snapshot,
+    reporter,
+  })
+  await writeFactoryActivity(
+    deps.root,
+    deps.plan.slug,
+    factoryActivity({
+      stage: "review",
+      label: "final whole-plan review",
+      completed: 1,
+      total: 1,
+      startedAt: started,
+    }),
+  )
+  return decision
+}
+
+/** Use one direct final review unless its complete-plan packet needs bounded partitioning. */
+function runFinalReviewDecision(input: {
+  options: Parameters<typeof integrationReviewRound>[0]
+  packet: string
+  id: string
+  reviewedHead: string
+  snapshot: string
+  reporter: (progress: IntegrationReviewProgress) => void
+}): Promise<IntegrationDecision | null> {
+  const { options, packet, id, reviewedHead, snapshot, reporter } = input
+  const { deps, checkpoint, integrationWorktree } = options
   if (Buffer.byteLength(packet) > MAX_INTEGRATION_PACKET_BYTES) {
     deps.log(
       `Factory ${deps.plan.slug}: final complete-plan review packet is large; using bounded partition`,
@@ -2874,16 +3065,11 @@ async function finalIntegrationVerdict(input: {
         log: deps.log,
         concurrency: deps.config.concurrency,
         isolate: (work) => isolatedCheckout(deps.root, reviewedHead, work),
+        progress: (progress) => reporter({ ...progress, label: "final whole-plan review" }),
       },
       (request) => judgeIntegrationScope(options, reviewedHead, snapshot, request),
     )
   }
-  await roleMilestone(
-    deps.api,
-    deps.invokingSessionID,
-    `Integration review round ${round}: delta accepted; starting the fresh final whole-plan review at ${reviewedHead.slice(0, 10)}.`,
-    { stage: "review", round },
-  )
   return judgeIntegrationScope(options, reviewedHead, snapshot, {
     packet: `${packet}\n${integrationReceiptInstructions(id)}`,
     label: "final complete-plan review",
@@ -2981,6 +3167,8 @@ async function integrationFix(
   if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
   const before = await revParse(integrationWorktree, "HEAD")
   const archModel = config.models.architect ?? ""
+  const fixStarted = Date.now()
+  await beginIntegrationFix(deps, fixStarted)
   log(
     `Factory ${plan.slug}: integration fix pass (round ${round}) ${archModel ? `in a subagent on ${archModel}` : "in the invoking session"}`,
   )
@@ -3016,7 +3204,38 @@ async function integrationFix(
     }
   }
   if (failure) throw failure
+  await finishIntegrationFix(deps, fixStarted)
   return (await revParse(integrationWorktree, "HEAD")) !== before
+}
+
+/** Publish a fix-pass activity snapshot while the architect works. */
+async function beginIntegrationFix(deps: FactoryDeps, started: number): Promise<void> {
+  await writeFactoryActivity(
+    deps.root,
+    deps.plan.slug,
+    factoryActivity({
+      stage: "fix",
+      label: "applying integration fixes",
+      completed: 0,
+      total: 0,
+      startedAt: started,
+    }),
+  )
+}
+
+/** Mark the fix pass complete only after its worktree changes are committed. */
+async function finishIntegrationFix(deps: FactoryDeps, started: number): Promise<void> {
+  await writeFactoryActivity(
+    deps.root,
+    deps.plan.slug,
+    factoryActivity({
+      stage: "fix",
+      label: "applying integration fixes",
+      completed: 1,
+      total: 1,
+      startedAt: started,
+    }),
+  )
 }
 
 /**

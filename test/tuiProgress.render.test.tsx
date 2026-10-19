@@ -16,6 +16,9 @@ afterEach(async () => {
   mock.restore()
 })
 
+const REVIEW_OBSERVATION_MS = 600_000
+const LAST_PROGRESS_AGO_MS = 1000
+
 const INITIAL_PROGRESS: FactoryProgressInfo = {
   slug: "0001-progress",
   phase: "running",
@@ -87,6 +90,32 @@ test.each([
   )
   await setup.renderOnce()
   expect(setup.captureCharFrame()).toContain(`Makina ███░░░░░░░ 3/8 tasks · ${label}`)
+})
+
+test("renders review progress and remaining time in the footer", async () => {
+  const now = Date.now()
+  const activity = {
+    stage: "review" as const,
+    label: "batch review",
+    completed: 10,
+    total: 70,
+    startedAt: now - REVIEW_OBSERVATION_MS,
+    updatedAt: now,
+    lastProgressAt: now - LAST_PROGRESS_AGO_MS,
+  }
+  setup = await testRender(
+    () => (
+      <TaskProgressBar
+        progress={{ ...INITIAL_PROGRESS, phase: "integrating", activity }}
+        accent="#57a3ff"
+      />
+    ),
+    { width: 100, height: 3 },
+  )
+  await setup.renderOnce()
+  const frame = setup.captureCharFrame()
+  expect(frame).toContain("batch review 10/70")
+  expect(frame).toContain("remaining")
 })
 
 test("preserves the last snapshot while a poll is in flight and ignores overlapping polls", async () => {

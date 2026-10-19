@@ -4,10 +4,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { loadFactoryProgress, renderTaskProgress, taskProgress } from "../src/factoryProgress.ts"
+import { writeFactoryActivity } from "../src/progress.ts"
 import type { Checkpoint } from "../src/types.ts"
 
 const OLD_LOCK_TIME = new Date(0)
 const NEWER_RUN_TIME = 100
+const ACTIVITY_START_AGO_MS = 60_000
+const ACTIVITY_LAST_AGO_MS = 1000
 
 async function writeCheckpoint(
   root: string,
@@ -66,6 +69,7 @@ describe("factory task progress", () => {
   registerSessionProgressTest()
   registerInactiveProgressTests()
   registerLockProgressTests()
+  registerActivityProgressTest()
   registerNewestCheckpointTest()
 })
 
@@ -131,6 +135,34 @@ function registerSessionProgressTest(): void {
         phase: "running",
         completed: 1,
         total: 2,
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
+
+function registerActivityProgressTest(): void {
+  test("includes live host activity for a running integration", async () => {
+    const root = await mkdtemp(join(tmpdir(), "makina-progress-activity-"))
+    try {
+      const slug = "0001-progress"
+      const dir = await writeProgressFixture(root, slug)
+      await writeCheckpoint(root, slug, { phase: "integrating" })
+      await writeFile(join(dir, "run.lock"), "active\n")
+      const now = Date.now()
+      await writeFactoryActivity(root, slug, {
+        stage: "review",
+        label: "review batch",
+        completed: 4,
+        total: 70,
+        startedAt: now - ACTIVITY_START_AGO_MS,
+        updatedAt: now,
+        lastProgressAt: now - ACTIVITY_LAST_AGO_MS,
+      })
+      expect(await loadFactoryProgress(root, "session-1")).toMatchObject({
+        phase: "integrating",
+        activity: { stage: "review", label: "review batch", completed: 4, total: 70 },
       })
     } finally {
       await rm(root, { recursive: true, force: true })
