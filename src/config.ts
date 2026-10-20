@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto"
-import { chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, realpath, stat } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { parse } from "smol-toml"
 import { errorMessage } from "./errorMessage.ts"
+import { writeFileAtomic } from "./fsPath.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { modelReferencePattern } from "./patterns.ts"
 import { MAX_GATE_TIMEOUT_MS } from "./runShell.ts"
@@ -52,17 +52,8 @@ export async function writeFactoryConfigText(root: string, text: string): Promis
       if (error.code !== "ENOENT") throw error
     },
   )
-  const temporary = `${target}.${randomUUID()}.tmp`
-  try {
-    await writeFile(temporary, text.endsWith("\n") ? text : `${text}\n`)
-    // chmod is exact; a creation mode would be narrowed by the process umask.
-    if (mode !== undefined) await chmod(temporary, mode)
-    await rename(temporary, target)
-  } catch (error) {
-    // Only a failed write, chmod or rename leaves the temporary file behind.
-    await rm(temporary, { force: true })
-    throw error
-  }
+  // An existing file keeps its exact permissions; a new one gets the default creation mode.
+  await writeFileAtomic(target, text.endsWith("\n") ? text : `${text}\n`, { mode })
 }
 
 type CapSetting =

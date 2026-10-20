@@ -13,6 +13,7 @@ import {
 import { join, posix } from "node:path"
 import process from "node:process"
 import { errorMessage } from "./errorMessage.ts"
+import { writeFileAtomic } from "./fsPath.ts"
 import {
   FACTORY_STATE_PATH,
   git,
@@ -213,16 +214,10 @@ export async function requestStop(root: string, slug: string, source: StopSource
     )
     throw new Error(`no active Makina run for ${slug}${stale}`)
   }
-  const path = stopRequestPath(root, slug)
-  const temporary = `${path}.${crypto.randomUUID()}.tmp`
-  try {
-    await writeFile(temporary, `${JSON.stringify({ source, requestedAt: Date.now() })}\n`)
-    await rename(temporary, path)
-  } catch (error) {
-    // Only a failed write or rename leaves the temporary file behind.
-    await rm(temporary, { force: true })
-    throw error
-  }
+  await writeFileAtomic(
+    stopRequestPath(root, slug),
+    `${JSON.stringify({ source, requestedAt: Date.now() })}\n`,
+  )
 }
 
 /**
