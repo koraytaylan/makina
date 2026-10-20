@@ -163,6 +163,25 @@ test("integration reviews show a supplied diff and never an empty diff fence", (
   expect(final).toContain("git diff base..head")
 })
 
+test("the final integration review names minor findings as its only follow-up channel", () => {
+  const final = integrationFinalReviewPacket({
+    plan,
+    worktree: "/repo",
+    base: "base",
+    head: "head",
+    instructions,
+    gatesOutput: "",
+  })
+  expect(final).toContain(
+    'Report an unrelated pre-existing observation as a REJECT finding with severity "minor"',
+  )
+  expect(final).toContain("records an all-minor rejection as follow-ups in STATUS.md")
+  expect(final).toContain(
+    "report blocking (blocker/major/medium) findings only for defects in the changed code",
+  )
+  expect(final).not.toContain("recorded follow-ups, not blockers")
+})
+
 test("integration review treats a recorded owner authorization as approved plan context", () => {
   expect(packets.integration).toContain("AUTHORIZATION.md")
   expect(packets.integration).toContain("Owner-authorized")

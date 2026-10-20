@@ -455,12 +455,12 @@ export function integrationFinalReviewPacket(
   input: Omit<IntegrationPacketInput, "diff" | "scopeNote">,
 ): string {
   return `You are the final integration reviewer for plan ${input.plan.slug}, running as a fresh isolated architect subagent. Judge, do not implement: no source, plan record, Git state or review-evidence writes; ignored diagnostic build output is permitted. Your working directory is the plan-branch checkout: ${input.worktree}.
-This is the bounded closure review after an incremental delta round, not a fresh exhaustive audit. Verify the fix delta, every open finding, and the cross-cutting interfaces and invariants touched by the delta against actual source and host evidence. Do not re-audit unchanged scopes that prior independent reviews already accepted; unrelated pre-existing observations are recorded follow-ups, not blockers.
+This is the bounded closure review after an incremental delta round, not a fresh exhaustive audit. Verify the fix delta, every open finding, and the cross-cutting interfaces and invariants touched by the delta against actual source and host evidence. Do not re-audit unchanged scopes that prior independent reviews already accepted. Report an unrelated pre-existing observation as a REJECT finding with severity "minor": the host records an all-minor rejection as follow-ups in STATUS.md and the landing commit without blocking.
 
 ${integrationCore({
   ...input,
   scopeNote:
-    "Delta-closure review: report only defects in the changed code or their joint interactions. Prior accepted scopes remain accepted evidence; verify that every open finding is resolved and that the delta does not violate a shared interface, invariant, state lifetime or teardown boundary.",
+    "Delta-closure review: report blocking (blocker/major/medium) findings only for defects in the changed code or their joint interactions; unrelated pre-existing observations go in as minor findings only. Prior accepted scopes remain accepted evidence; verify that every open finding is resolved and that the delta does not violate a shared interface, invariant, state lifetime or teardown boundary.",
 })}`
 }
 
