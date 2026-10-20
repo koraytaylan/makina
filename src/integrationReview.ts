@@ -293,6 +293,36 @@ async function mapLimit<T, R>(
 type ScopeOutcome = { node: ReviewNode } | { findings: Finding[]; invalid?: boolean }
 
 /**
+ * Classify one scope's decision: an accepted receipt, its retained rejection, or an
+ * invalid delivery whose blocker finding records that its coverage is unavailable.
+ */
+async function scopeOutcome(
+  context: ReviewContext,
+  node: ReviewNode,
+  decision: IntegrationDecision | null,
+  scope: { kind: string; label: string },
+): Promise<ScopeOutcome> {
+  if (!decision)
+    return {
+      invalid: true,
+      findings: [
+        {
+          title: `Integration ${scope.kind} scope produced no valid verdict`,
+          severity: "blocker",
+          note: `Scope ${node.id}; its coverage cannot be accepted. Full acceptance is unavailable.`,
+        },
+      ],
+    }
+  if (decision.verdict === "REJECT") {
+    context.log?.(
+      `Integration ${scope.label}: findings retained; continuing review of the pinned snapshot`,
+    )
+    return { findings: await rejectedScope(context, node, decision) }
+  }
+  return { node: await receipt(context, node, decision) }
+}
+
+/**
  * Review every scope of one level: all accepted scopes with their receipts, or a
  * level-wide REJECT retaining every finding. Beside a real rejection, a scope without
  * a valid verdict becomes a blocker finding marking coverage incomplete; when invalid
@@ -320,27 +350,12 @@ async function reviewLevel(
     },
   )
   const outcomes = await Promise.all(
-    decisions.map(async (decision, index): Promise<ScopeOutcome> => {
-      const node = nodes[index]!
-      if (!decision)
-        return {
-          invalid: true,
-          findings: [
-            {
-              title: `Integration ${kind} scope produced no valid verdict`,
-              severity: "blocker",
-              note: `Scope ${node.id}; its coverage cannot be accepted. Full acceptance is unavailable.`,
-            },
-          ],
-        }
-      if (decision.verdict === "REJECT") {
-        context.log?.(
-          `Integration ${kind} ${index + 1}/${nodes.length}: findings retained; continuing review of the pinned snapshot`,
-        )
-        return { findings: await rejectedScope(context, node, decision) }
-      }
-      return { node: await receipt(context, node, decision) }
-    }),
+    decisions.map((decision, index) =>
+      scopeOutcome(context, nodes[index]!, decision, {
+        kind,
+        label: `${kind} ${index + 1}/${nodes.length}`,
+      }),
+    ),
   )
   const accepted: ReviewNode[] = []
   const findings: Finding[] = []
