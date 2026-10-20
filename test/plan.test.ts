@@ -405,6 +405,18 @@ describe("unreadable plan inputs are issues, not exceptions", () => {
     expect((await validatePlan(file)).issues).toEqual([`plan path is not a directory: ${file}`])
   })
 
+  test("a missing plan directory is reported as not found", async () => {
+    const planDir = await makePlan([TASK("0101-a.md", "a")])
+    const missing = join(planDir, "missing")
+    expect((await validatePlan(missing)).issues).toEqual([`plan directory not found: ${missing}`])
+  })
+
+  test("a plan path below a regular file is not a directory", async () => {
+    const planDir = await makePlan([TASK("0101-a.md", "a")])
+    const below = join(planDir, "PLAN.md", "child")
+    expect((await validatePlan(below)).issues).toEqual([`plan path is not a directory: ${below}`])
+  })
+
   test("a PLAN.md that is a directory", async () => {
     const planDir = await makePlan([TASK("0101-a.md", "a")])
     await rm(join(planDir, "PLAN.md"))
@@ -474,6 +486,44 @@ describe("independent task metadata issues", () => {
       "0101-a.md: kind must be 'task' or 'chore'",
       "0101-a.md: gated must be a boolean",
     ])
+  })
+
+  test("a present but numeric id is not reported as missing", async () => {
+    const task = TASK("0101-a.md", "a")
+    const planDir = await makePlan([
+      { ...task, frontmatter: task.frontmatter.replace("id: a\n", "id: 0101\n") },
+    ])
+    const { issues } = await validatePlan(planDir)
+    expect(issues.filter((issue) => issue.startsWith("0101-a.md:"))).toEqual([
+      "0101-a.md: frontmatter id must be a non-empty string (quote numeric ids)",
+    ])
+  })
+
+  test("a comment-only frontmatter block is not a mapping, not invalid YAML", async () => {
+    const planDir = await makePlan([{ ...TASK("0101-a.md", "a"), frontmatter: "# comment" }], {
+      plan: "---\n# comment\n---\n# scope\n",
+    })
+    const { issues } = await validatePlan(planDir)
+    expect(issues).toEqual(
+      expect.arrayContaining([
+        "PLAN.md: frontmatter must be a mapping",
+        "0101-a.md: frontmatter must be a mapping",
+      ]),
+    )
+    expect(issues.some((issue) => issue.includes("not valid YAML"))).toBe(false)
+  })
+
+  test("unparsable frontmatter is still reported as invalid YAML", async () => {
+    const planDir = await makePlan([{ ...TASK("0101-a.md", "a"), frontmatter: "id: [a" }], {
+      plan: "---\nstatus: [todo\n---\n# scope\n",
+    })
+    const { issues } = await validatePlan(planDir)
+    expect(issues).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("PLAN.md: frontmatter is not valid YAML: "),
+        expect.stringContaining("0101-a.md: frontmatter is not valid YAML: "),
+      ]),
+    )
   })
 
   test("invalid checks, setup_checks and role are reported separately", async () => {

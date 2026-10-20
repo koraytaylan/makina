@@ -1,3 +1,4 @@
+import type { Stats } from "node:fs"
 import { lstat, readdir, readFile } from "node:fs/promises"
 import { basename, isAbsolute, join, posix } from "node:path"
 import { parse as parseYaml } from "yaml"
@@ -135,6 +136,17 @@ export function readFrontmatter(text: string): Frontmatter | undefined {
   }
 }
 
+/**
+ * Describe a {@link readFrontmatter} failure: only a YAML parser error is
+ * reported as invalid YAML, while valid YAML that is not a mapping (an empty or
+ * comment-only block, a list) keeps its own message.
+ */
+function frontmatterFailure(error: unknown): string {
+  return error instanceof PlanError
+    ? errorMessage(error)
+    : `frontmatter is not valid YAML: ${errorMessage(error)}`
+}
+
 /** Parsed plan-level metadata plus diagnostics; fallback values do not imply validity. */
 interface PlanDocument {
   status: PlanStatus
@@ -155,7 +167,7 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
   try {
     document = readFrontmatter(text)
   } catch (error) {
-    return emptyPlanDocument([`PLAN.md: frontmatter is not valid YAML: ${errorMessage(error)}`])
+    return emptyPlanDocument([`PLAN.md: ${frontmatterFailure(error)}`])
   }
   if (!document) {
     return emptyPlanDocument()
@@ -277,7 +289,7 @@ export async function validatePlan(
   options: PlanValidationOptions = {},
 ): Promise<PlanValidation> {
   const authoring = options.authoring ?? true
-  const unsafe = await unsafeLayoutIssues(planDir)
+  const unsafe = await planLayoutIssues(planDir)
   if (unsafe.length > 0) {
     return { issues: unsafe }
   }
@@ -381,12 +393,30 @@ function parseMetadata(text: string): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+/**
+ * Layout issues of the plan directory itself: a root that cannot be inspected
+ * is named by its errno (a missing plan is "not found"), while children keep
+ * the generic wording so a missing child is never misnamed as the plan.
+ */
+async function planLayoutIssues(planDir: string): Promise<string[]> {
+  const info = await lstat(planDir).catch((error: NodeJS.ErrnoException) => error)
+  if (info instanceof Error) {
+    return [planDirectoryIssue(planDir, info)]
+  }
+  return entryLayoutIssues(planDir, info)
+}
+
 /** Plans are copied and later restored by the host; links and special files cannot be trusted. */
 async function unsafeLayoutIssues(path: string): Promise<string[]> {
   const info = await lstat(path).catch(() => undefined)
   if (!info) {
     return [`plan path is unavailable: ${path}`]
   }
+  return entryLayoutIssues(path, info)
+}
+
+/** Refuse a link or special file and recurse into a directory's children. */
+async function entryLayoutIssues(path: string, info: Stats): Promise<string[]> {
   if (info.isSymbolicLink() || !(info.isDirectory() || info.isFile())) {
     return [`plan contains a symlink or special file: ${path}`]
   }
@@ -800,7 +830,7 @@ async function parseTask(path: string, name: string, authoring: boolean): Promis
   try {
     document = readFrontmatter(text)
   } catch (error) {
-    return { issues: [where(`frontmatter is not valid YAML: ${errorMessage(error)}`)] }
+    return { issues: [where(frontmatterFailure(error))] }
   }
   if (!document) {
     return { issues: [where("missing YAML frontmatter")] }
@@ -915,8 +945,10 @@ function metadataIdentityIssues(options: {
 }): string[] {
   const { meta, id, filename, where, authoring } = options
   const issues: string[] = []
-  if (id === undefined) {
+  if (meta.id === undefined || meta.id === null) {
     issues.push(where("frontmatter needs an id"))
+  } else if (id === undefined) {
+    issues.push(where("frontmatter id must be a non-empty string (quote numeric ids)"))
   } else if (filename && id !== filename[2]) {
     issues.push(where(`filename id '${filename[2]}' does not match frontmatter id '${id}'`))
   }
