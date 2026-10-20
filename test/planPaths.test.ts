@@ -1,0 +1,55 @@
+import { afterEach, expect, test } from "bun:test"
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { canonicalCheckoutChild } from "../src/planPaths.ts"
+
+const dirs: string[] = []
+
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+})
+
+/** A scratch directory holding a `repo` checkout and an `outside` sibling. */
+async function scratch(): Promise<{ repo: string; outside: string }> {
+  const base = await mkdtemp(join(tmpdir(), "makina-plan-paths-"))
+  dirs.push(base)
+  const repo = join(base, "repo")
+  const outside = join(base, "outside")
+  await mkdir(join(repo, "docs", "plans", "0001-a"), { recursive: true })
+  await mkdir(join(repo, "..dotted"), { recursive: true })
+  await mkdir(outside, { recursive: true })
+  return { repo, outside }
+}
+
+test("a nested directory is a child with a slash-joined relative path", async () => {
+  const { repo } = await scratch()
+  const child = await canonicalCheckoutChild(repo, join(repo, "docs", "plans", "0001-a"))
+  expect(child?.rel).toBe("docs/plans/0001-a")
+  expect(child?.canonicalPath.endsWith(join("repo", "docs", "plans", "0001-a"))).toBe(true)
+})
+
+test("a name that merely starts with two dots is still inside the checkout", async () => {
+  const { repo } = await scratch()
+  expect((await canonicalCheckoutChild(repo, join(repo, "..dotted")))?.rel).toBe("..dotted")
+})
+
+test("the checkout itself, its parent and a sibling are not children", async () => {
+  const { repo, outside } = await scratch()
+  expect(await canonicalCheckoutChild(repo, repo)).toBeUndefined()
+  expect(await canonicalCheckoutChild(repo, join(repo, ".."))).toBeUndefined()
+  expect(await canonicalCheckoutChild(repo, outside)).toBeUndefined()
+})
+
+test("a symlink is judged by its target, not by where the link sits", async () => {
+  const { repo, outside } = await scratch()
+  await symlink(outside, join(repo, "escape"))
+  expect(await canonicalCheckoutChild(repo, join(repo, "escape"))).toBeUndefined()
+  await symlink(join(repo, "docs"), join(outside, "back"))
+  expect((await canonicalCheckoutChild(repo, join(outside, "back")))?.rel).toBe("docs")
+})
+
+test("a missing path cannot be canonicalized", async () => {
+  const { repo } = await scratch()
+  await expect(canonicalCheckoutChild(repo, join(repo, "missing"))).rejects.toThrow("ENOENT")
+})

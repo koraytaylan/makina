@@ -1,9 +1,15 @@
 import type { Dirent } from "node:fs"
-import { readdir, realpath, stat } from "node:fs/promises"
-import { isAbsolute, join, relative, resolve } from "node:path"
+import { readdir, stat } from "node:fs/promises"
+import { join, resolve } from "node:path"
 import { PLAN_NUMBER_WIDTH } from "./drafts.ts"
 import { decimalArgumentPattern, leadingZerosPattern, planDirectoryPattern } from "./patterns.ts"
-import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir, plansDirPath } from "./planPaths.ts"
+import {
+  canonicalCheckoutChild,
+  PLAN_RECORDS_ROOT,
+  planDirPath,
+  planRecordDir,
+  plansDirPath,
+} from "./planPaths.ts"
 
 /**
  * Resolve a path, slug, or decimal number to a canonical plan directory.
@@ -35,12 +41,11 @@ export async function resolvePlanDir(root: string, arg: string): Promise<string>
 }
 
 async function containedPlan(root: string, path: string): Promise<string> {
-  const [canonicalRoot, canonicalPath] = await Promise.all([realpath(root), realpath(path)])
-  const rel = relative(canonicalRoot, canonicalPath)
-  if (rel === "" || rel === ".." || rel.startsWith("../") || isAbsolute(rel)) {
+  const child = await canonicalCheckoutChild(root, path)
+  if (child === undefined) {
     throw new Error(`refused: plan directory must be inside the repository: ${path}`)
   }
-  return canonicalPath
+  return child.canonicalPath
 }
 
 /** The path when it names a directory (following symlinks), without listing its contents. */
