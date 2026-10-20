@@ -6,10 +6,12 @@ import {
   extractReplyAfter,
   finishRoleSession,
   isSessionLostError,
+  MAX_PROMPT_BACKOFF_MS,
   NOTICE_FRAME,
   notifier,
   parseModelRef,
   promptAndExtract,
+  promptBackoffMs,
   REPORT_FRAME,
   roleMilestone,
   type SessionApi,
@@ -983,6 +985,8 @@ test("long tool activity heartbeats keep the invoking location active until work
   } finally {
     stop()
   }
+  // The restore is ordered after any in-flight refresh, so let the title chain settle.
+  await Bun.sleep(HEARTBEAT_QUEUE_MS)
   expect(messages.length).toBeGreaterThanOrEqual(HEARTBEAT_MIN_CALLS)
   expect(progress.length).toBeGreaterThanOrEqual(HEARTBEAT_MIN_CALLS)
   expect(titles.some((title) => title.startsWith("Original title ·"))).toBe(true)
@@ -1333,4 +1337,256 @@ test("environment admission failure removes the child and its private scratch", 
   expect(removed).toBe(true)
   expect(scratch).not.toBe("")
   await expect(access(scratch)).rejects.toThrow()
+})
+
+describe("session-loss classification", () => {
+  test("cyclic cause chains terminate without a stack overflow", () => {
+    const self: Record<string, unknown> = { message: "boom" }
+    self.cause = self
+    const first: Record<string, unknown> = { message: "first" }
+    const second: Record<string, unknown> = { message: "second", cause: first }
+    first.cause = second
+    expect(isSessionLostError(self)).toBe(false)
+    expect(isSessionLostError(first)).toBe(false)
+    const marked: Record<string, unknown> = { message: "outer" }
+    marked.cause = { _tag: "SessionNotFoundError", cause: marked }
+    expect(isSessionLostError(marked)).toBe(true)
+  })
+
+  test("a deeply nested acyclic marker is still found", () => {
+    const depth = 10_000
+    let error: unknown = new Error("Session.NotFoundError: deleted")
+    for (let index = 0; index < depth; index++) error = { message: `wrap ${index}`, cause: error }
+    expect(isSessionLostError(error)).toBe(true)
+  })
+
+  test("only sentences about the session itself are free-text session loss", () => {
+    for (const message of [
+      "Session not found: ses_1",
+      "session ses_1 not found",
+      "Session was not found",
+      "session ses_1 was deleted",
+      "Session no longer exists",
+      "Session.NotFoundError: ses_1",
+    ])
+      expect(isSessionLostError(new Error(message))).toBe(true)
+    expect(isSessionLostError({ _tag: "SessionNotFoundError" })).toBe(true)
+    for (const value of [
+      { message: "session.failed: Model not found: x/y" },
+      new Error("Session ses_1: model x not found"),
+      { status: 404, message: "session prompt failed: file not found" },
+      new Error("session prompt failed: file does not exist"),
+      new Error("Agent not found for session"),
+    ])
+      expect(isSessionLostError(value)).toBe(false)
+  })
+
+  test("a permanent 404 that merely mentions a session is a terminal turn failure", async () => {
+    const api = new Fake()
+    api.prompt = () =>
+      Promise.reject({ status: 404, message: "session prompt failed: file not found" })
+    const failure = await promptAndExtract(api, "s1", "do a thing", {
+      retries: 3,
+      backoffMs: 1,
+    }).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(SessionTurnError)
+    expect(failure).not.toBeInstanceOf(SessionLostError)
+    expect((failure as Error).message).toBe(
+      "session.failed (HTTP 404): session prompt failed: file not found",
+    )
+  })
+})
+
+describe("host error diagnostics", () => {
+  test("exhausted transient retries keep a tagged provider failure's status and message", async () => {
+    const api = new Fake()
+    api.prompt = () =>
+      Promise.reject({ status: HTTP_STATUS.unavailable, message: "unavailable", body: "secret" })
+    const failure = (await promptAndExtract(api, "s1", "do a thing", {
+      retries: 1,
+      backoffMs: 1,
+    }).catch((error: unknown) => error)) as Error
+    expect(failure.message).toBe(
+      "session failed after 1 transient retries: session.failed (HTTP 503): unavailable",
+    )
+    expect(failure.message).not.toContain("[object Object]")
+    expect(failure.message).not.toContain("secret")
+  })
+
+  test("activity warnings and interruption failures format tagged host objects", async () => {
+    const api = {
+      synthetic: () => Promise.reject({ type: "provider.overloaded", message: "busy" }),
+      interrupt: () => Promise.reject({ status: HTTP_STATUS.unavailable, message: "down" }),
+    } as unknown as SessionApi
+    await roleMilestone(api, "parent", "started")
+    expect(takeActivityWarnings(api, "parent")).toEqual(["provider.overloaded: busy"])
+    await expect(finishRoleSession(api, "parent", "child")).rejects.toThrow(
+      "cannot confirm interruption of role session child: session.failed (HTTP 503): down",
+    )
+  })
+})
+
+describe("prompt retry backoff", () => {
+  test("doubles per retry and stops growing at the cap", () => {
+    const backoffMs = 1000
+    expect(promptBackoffMs(backoffMs, 1)).toBe(backoffMs)
+    expect(promptBackoffMs(backoffMs, 2)).toBe(backoffMs * 2)
+    const lastRetry = 10
+    expect(promptBackoffMs(backoffMs, lastRetry)).toBe(MAX_PROMPT_BACKOFF_MS)
+    const overflowingRetry = 40
+    expect(promptBackoffMs(backoffMs, overflowingRetry)).toBe(MAX_PROMPT_BACKOFF_MS)
+  })
+})
+
+const failedSetupOptions = {
+  parentID: "parent",
+  title: "developer",
+  directory: "/wt",
+  agent: "build",
+  permissions: [],
+  model: "test/model",
+}
+const failedSetupApi = (overrides: Record<string, unknown>): SessionApi =>
+  ({
+    create: () => Promise.resolve({ id: "child" }),
+    move: () => Promise.resolve(),
+    wait: () => Promise.resolve(),
+    get: () => Promise.resolve({ location: { directory: "/parent" } }),
+    interrupt: () => Promise.resolve(),
+    environment: () => Promise.resolve(),
+    remove: () => Promise.resolve(),
+    ...overrides,
+  }) as unknown as SessionApi
+
+test("a failed removal is reported alongside, never instead of, the setup error", async () => {
+  const failure = (await spawnSession(
+    failedSetupApi({ remove: () => Promise.reject(new Error("remove timed out")) }),
+    failedSetupOptions,
+  ).catch((error: unknown) => error)) as AggregateError
+  expect(failure).toBeInstanceOf(AggregateError)
+  expect(failure.message).toContain("did not move to /wt")
+  expect((failure.cause as Error).message).toContain("did not move to /wt")
+  expect(failure.errors.map((error: Error) => error.message)).toEqual([
+    "refused: role child child did not move to /wt",
+    "remove timed out",
+  ])
+})
+
+test("an environment disposal failure cannot mask the setup error", async () => {
+  const failure = (await spawnSession(
+    failedSetupApi({ clearEnvironment: () => Promise.reject(new Error("clear failed")) }),
+    failedSetupOptions,
+  ).catch((error: unknown) => error)) as AggregateError
+  expect(failure.message).toContain("did not move to /wt")
+  expect(failure.errors.at(-1)).toMatchObject({ message: "clear failed" })
+})
+
+test("setup session loss stays detectable when removal also fails", async () => {
+  const failure = await spawnSession(
+    failedSetupApi({
+      get: (input: { sessionID: string }) =>
+        input.sessionID === "child"
+          ? Promise.reject(new Error("Session.NotFoundError: child deleted"))
+          : Promise.resolve({}),
+      remove: () => Promise.reject(new Error("remove timed out")),
+    }),
+    failedSetupOptions,
+  ).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(AggregateError)
+  expect(isSessionLostError(failure)).toBe(true)
+})
+
+test("a clean cleanup rethrows the setup session loss unchanged", async () => {
+  const failure = await spawnSession(
+    failedSetupApi({
+      get: (input: { sessionID: string }) =>
+        input.sessionID === "child"
+          ? Promise.reject(new Error("Session.NotFoundError: child deleted"))
+          : Promise.resolve({}),
+      remove: () => Promise.reject(new Error("Session.NotFoundError: already gone")),
+    }),
+    failedSetupOptions,
+  ).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(SessionLostError)
+})
+
+const HEARTBEAT_LONG_INTERVAL_MS = 60_000
+const HEARTBEAT_SLOW_UPDATE_MS = 40
+
+test("starting only reports progress; milestones and renames wait for the first tick", async () => {
+  const calls: string[] = []
+  const progress: Record<string, unknown>[] = []
+  const api = {
+    get: () => Promise.resolve({ title: "Original" }),
+    update: () => {
+      calls.push("update")
+      return Promise.resolve()
+    },
+    synthetic: () => {
+      calls.push("synthetic")
+      return Promise.resolve()
+    },
+  } as unknown as SessionApi
+  const stop = startActivityHeartbeat(api, "main", "working", {
+    intervalMs: HEARTBEAT_LONG_INTERVAL_MS,
+    notify: true,
+    progress: (update) => {
+      progress.push(update)
+      return Promise.resolve()
+    },
+  })
+  await Bun.sleep(HEARTBEAT_QUEUE_MS)
+  stop()
+  await Bun.sleep(HEARTBEAT_QUEUE_MS)
+  expect(progress).toEqual([{ status: "running", detail: "working" }])
+  expect(calls).toEqual([])
+})
+
+test("an unreadable original title is never replaced by an unrestorable clock title", async () => {
+  const titles: string[] = []
+  const api = {
+    get: () => Promise.reject(new Error("get failed")),
+    update: (input: { title: string }) => {
+      titles.push(input.title)
+      return Promise.resolve()
+    },
+    synthetic: () => Promise.resolve(),
+  } as unknown as SessionApi
+  const stop = startActivityHeartbeat(api, "main", "working", {
+    intervalMs: HEARTBEAT_INTERVAL_MS,
+    notify: true,
+  })
+  await Bun.sleep(HEARTBEAT_QUEUE_MS)
+  stop()
+  await Bun.sleep(HEARTBEAT_QUEUE_MS)
+  expect(titles).toEqual([])
+})
+
+test("the restore lands after a refresh that is still in flight when work settles", async () => {
+  const applied: string[] = []
+  let refreshStarted: () => void = noop
+  const started = new Promise<void>((resolve) => {
+    refreshStarted = resolve
+  })
+  const api = {
+    get: () => Promise.resolve({ title: "Original" }),
+    update: async (input: { title: string }) => {
+      if (input.title !== "Original") {
+        refreshStarted()
+        await Bun.sleep(HEARTBEAT_SLOW_UPDATE_MS)
+      }
+      applied.push(input.title)
+    },
+    synthetic: () => Promise.resolve(),
+  } as unknown as SessionApi
+  const stop = startActivityHeartbeat(api, "main", "working", {
+    intervalMs: HEARTBEAT_INTERVAL_MS,
+    notify: true,
+  })
+  await started
+  stop()
+  await Bun.sleep(HEARTBEAT_SLOW_UPDATE_MS * 2)
+  expect(applied).toHaveLength(2)
+  expect(applied[0]).toStartWith("Original ·")
+  expect(applied.at(-1)).toBe("Original")
 })

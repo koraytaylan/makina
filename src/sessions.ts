@@ -92,7 +92,7 @@ export const REPORT_FRAME =
 export const NOTICE_FRAME = "[makina notice — informational only; no action is requested.]"
 
 /** Final-report and notice delivery through the invoking agent without starting another unit of work. */
-export interface Notifier {
+interface Notifier {
   /** Deliver a final report through the invoking agent, framed relay-only. */
   report: (text: string, delivery?: "steer" | "queue") => Promise<void>
   /**
@@ -182,18 +182,28 @@ export class SessionNoReplyError extends TransientError {}
 
 class SessionInterruptedError extends TransientError {}
 
-/** Host diagnostic shapes that mean the session itself is gone, never a generic 404. */
+/**
+ * Host diagnostic shapes that mean the session itself is gone, never a generic 404.
+ * The `cause` chain is walked iteratively with a visited set, so a cyclic chain
+ * terminates instead of replacing the real diagnostic with a stack overflow.
+ */
 export function isSessionLostError(value: unknown): boolean {
-  if (value instanceof SessionLostError) return true
-  if (!value || typeof value !== "object") return false
-  const record = value as Record<string, unknown>
-  for (const key of ["name", "_tag", "type", "code", "message"]) {
-    const field = record[key]
-    if (typeof field === "string" && lostSessionField(field)) return true
+  const visited = new Set<object>()
+  let node = value
+  while (node && typeof node === "object" && !visited.has(node)) {
+    if (node instanceof SessionLostError) return true
+    visited.add(node)
+    const record = node as Record<string, unknown>
+    for (const key of LOST_SESSION_FIELDS) {
+      const field = record[key]
+      if (typeof field === "string" && lostSessionField(field)) return true
+    }
+    node = record.cause
   }
-  if (!("cause" in record) || record.cause === undefined) return false
-  return isSessionLostError(record.cause)
+  return false
 }
+
+const LOST_SESSION_FIELDS = ["name", "_tag", "type", "code", "message"] as const
 
 function lostSessionField(field: string): boolean {
   return (
@@ -215,9 +225,13 @@ function throwIfSessionLost(error: unknown, sessionId: string): void {
 const HOST_REQUEST_TIMEOUT_MS = 30_000
 const HOST_REQUEST_TIMEOUT_MESSAGE = "host request timed out"
 const LOST_SESSION_TAG_PATTERN = /Session\.?NotFound(?:Error)?/u
-const LOST_SESSION_MESSAGE_PATTERN = /session\b.*\bnot found\b/iu
+// Free-text fallbacks are anchored to a sentence about the session itself
+// ("Session not found", "session ses_1 was deleted"), so a provider or tool
+// failure that merely mentions a session ("session.failed: Model not found")
+// stays a terminal turn failure instead of triggering fresh-session recovery.
+const LOST_SESSION_MESSAGE_PATTERN = /^session(?: [\w-]+)? (?:was )?not found\b/iu
 const LOST_SESSION_STATE_PATTERN =
-  /session\b.*(?:does not exist|no longer exists|was deleted|has been deleted)/iu
+  /^session(?: [\w-]+)? (?:does not exist|no longer exists|was deleted|has been deleted)\b/iu
 const MAX_ACTIVITY_WARNINGS = 5
 const activityWarnings = new WeakMap<SessionApi, Map<string, Set<string>>>()
 const roleEnvironments = new WeakMap<SessionApi, Map<string, () => Promise<void>>>()
@@ -244,9 +258,21 @@ export function forwardActivityWarnings(
 function recordActivityWarning(api: SessionApi, parentId: string, error: unknown): void {
   const sessions = activityWarnings.get(api) ?? new Map<string, Set<string>>()
   const warnings = sessions.get(parentId) ?? new Set<string>()
-  if (warnings.size < MAX_ACTIVITY_WARNINGS) warnings.add(String(error))
+  if (warnings.size < MAX_ACTIVITY_WARNINGS) warnings.add(describeHostError(error))
   sessions.set(parentId, warnings)
   activityWarnings.set(api, sessions)
+}
+
+/**
+ * Render a thrown host value without losing its diagnostic: strings pass
+ * through, `Error`s keep their usual `Name: message` form, and plain tagged
+ * host/provider objects are formatted from their type, status and message
+ * (never their response body) instead of collapsing to `[object Object]`.
+ */
+function describeHostError(error: unknown): string {
+  if (typeof error === "string") return error
+  if (error instanceof Error) return String(error)
+  return formatTurnError(error)
 }
 
 /** Read the selected parent model without ever falling back to a catalog default. */
@@ -310,7 +336,14 @@ const ACTIVITY_TITLE_LIMIT = 120
 const ACTIVITY_TITLE_CLOCK_START = 11
 const ACTIVITY_TITLE_CLOCK_END = 16
 
-/** Keep a long host-owned tool call observable and its invoking location active. */
+/**
+ * Keep a long host-owned tool call observable and its invoking location active.
+ * Progress is reported immediately; the visible milestone and clock-suffixed
+ * title refresh start at the first interval tick. Title writes are serialized
+ * on one bounded chain and the restore is appended by `stop`, so it always lands
+ * after any refresh already in flight; a session whose original title cannot be
+ * read is never renamed, because it could not be restored.
+ */
 export function startActivityHeartbeat(
   api: SessionApi,
   sessionId: string,
@@ -323,36 +356,17 @@ export function startActivityHeartbeat(
 ): () => void {
   let stopped = false
   let reporting = false
-  let originalTitle: string | undefined
-  const title = (): string => {
-    const suffix = ` · ${new Date().toISOString().slice(ACTIVITY_TITLE_CLOCK_START, ACTIVITY_TITLE_CLOCK_END)}`
-    return `${(originalTitle ?? "Makina").slice(0, ACTIVITY_TITLE_LIMIT - suffix.length)}${suffix}`
+  const titles = options.notify ? activityTitleWriter(api, sessionId) : undefined
+  const progress = (): void => {
+    options.progress?.({ status: "running", detail: text }).catch(() => undefined)
   }
-  const titleReady =
-    options.notify && api.update
-      ? api
-          .get({ sessionID: sessionId })
-          .then((info) => {
-            if (typeof info.title === "string") originalTitle = info.title
-          })
-          .catch(() => undefined)
-      : Promise.resolve(undefined)
-  const refreshTitle = async (): Promise<void> => {
-    const update = api.update
-    if (!(options.notify && update)) return
-    await titleReady
+  const tick = (): void => {
     if (stopped) return
-    await update({ sessionID: sessionId, title: title() }).catch(() => undefined)
-  }
-  const report = (): void => {
-    if (stopped) return
-    if (options.progress) {
-      options.progress({ status: "running", detail: text }).catch(() => undefined)
-    }
+    progress()
     if (!options.notify) return
     // A session title update is a durable event; synthetic inbox messages may stay
     // queued behind the active tool turn and therefore do not refresh location TTL.
-    refreshTitle().catch(() => undefined)
+    titles?.refresh()
     if (reporting) return
     reporting = true
     roleMilestone(api, sessionId, text, { action: "activity-heartbeat" })
@@ -361,15 +375,78 @@ export function startActivityHeartbeat(
         reporting = false
       })
   }
-  report()
-  const timer = setInterval(report, options.intervalMs ?? ACTIVITY_HEARTBEAT_MS)
+  progress()
+  const timer = setInterval(tick, options.intervalMs ?? ACTIVITY_HEARTBEAT_MS)
   timer.unref?.()
   return () => {
+    if (stopped) return
     stopped = true
     clearInterval(timer)
-    if (api.update && originalTitle !== undefined)
-      api.update({ sessionID: sessionId, title: originalTitle }).catch(() => undefined)
+    titles?.restore()
   }
+}
+
+/**
+ * Serialize one session's heartbeat title writes on a single bounded chain.
+ * At most one refresh is pending at a time, `restore` is ordered after every
+ * earlier write and ends further refreshes, and nothing is renamed when the
+ * original title is unknown.
+ */
+function activityTitleWriter(
+  api: SessionApi,
+  sessionId: string,
+): { refresh: () => void; restore: () => void } | undefined {
+  const update = api.update?.bind(api)
+  if (!update) return undefined
+  let refreshing = false
+  let renamed = false
+  let restored = false
+  const original = boundedTurn(
+    (signal) => api.get({ sessionID: sessionId }, { signal }),
+    HOST_REQUEST_TIMEOUT_MS,
+  ).then(
+    (info) => (typeof info.title === "string" ? info.title : undefined),
+    () => undefined,
+  )
+  let writes: Promise<void> = Promise.resolve()
+  const enqueue = (compose: (title: string) => string | undefined): Promise<void> => {
+    writes = writes
+      .then(async () => {
+        const known = await original
+        const title = known === undefined ? undefined : compose(known)
+        if (title === undefined) return
+        await boundedTurn(
+          (signal) => update({ sessionID: sessionId, title }, { signal }),
+          HOST_REQUEST_TIMEOUT_MS,
+        )
+      })
+      .catch(() => undefined)
+    return writes
+  }
+  return {
+    refresh: () => {
+      if (refreshing || restored) return
+      refreshing = true
+      enqueue((title) => {
+        if (restored) return
+        // A timed-out write may still apply on the host, so restore regardless.
+        renamed = true
+        return clockedTitle(title)
+      }).finally(() => {
+        refreshing = false
+      })
+    },
+    restore: () => {
+      restored = true
+      enqueue((title) => (renamed ? title : undefined))
+    },
+  }
+}
+
+/** Suffix the session title with the current UTC clock, within the host's title limit. */
+function clockedTitle(original: string): string {
+  const suffix = ` · ${new Date().toISOString().slice(ACTIVITY_TITLE_CLOCK_START, ACTIVITY_TITLE_CLOCK_END)}`
+  return `${original.slice(0, ACTIVITY_TITLE_LIMIT - suffix.length)}${suffix}`
 }
 
 /** Role results return through the active task tool; self-queued synthetic inputs would break its loop. */
@@ -545,23 +622,43 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
   try {
     await prepareRoleSession(api, options, session.id)
   } catch (error) {
-    try {
-      await boundedTurn(
-        (signal) => api.remove({ sessionID: session.id }, { signal }),
-        HOST_REQUEST_TIMEOUT_MS,
-      )
-    } catch (cleanupError) {
-      if (!isSessionLostError(cleanupError)) throw cleanupError
-    } finally {
-      await disposeRoleEnvironment(api, session.id)
-    }
-    if (!(error instanceof SessionLostError) && isSessionLostError(error))
-      throw new SessionLostError(`role session ${session.id} disappeared during setup`, {
-        cause: error,
-      })
-    throw error
+    const primary =
+      !(error instanceof SessionLostError) && isSessionLostError(error)
+        ? new SessionLostError(`role session ${session.id} disappeared during setup`, {
+            cause: error,
+          })
+        : error
+    const cleanupFailures = await discardFailedRoleSession(api, session.id)
+    if (cleanupFailures.length === 0) throw primary
+    // Name the actual setup failure first; the cause chain keeps session-loss
+    // detection, and the leaked-child failures stay reported rather than swallowed.
+    const message = primary instanceof Error ? primary.message : describeHostError(primary)
+    throw new AggregateError([primary, ...cleanupFailures], message, { cause: primary })
   }
   return session.id
+}
+
+/**
+ * Remove a child whose setup failed and dispose its environment, collecting
+ * (never throwing) cleanup failures so they cannot replace the setup error.
+ * An already-deleted child needs no removal and is not a failure.
+ */
+async function discardFailedRoleSession(api: SessionApi, sessionId: string): Promise<unknown[]> {
+  const failures: unknown[] = []
+  try {
+    await boundedTurn(
+      (signal) => api.remove({ sessionID: sessionId }, { signal }),
+      HOST_REQUEST_TIMEOUT_MS,
+    )
+  } catch (error) {
+    if (!isSessionLostError(error)) failures.push(error)
+  }
+  try {
+    await disposeRoleEnvironment(api, sessionId)
+  } catch (error) {
+    failures.push(error)
+  }
+  return failures
 }
 
 /** Move, isolate, authorize and announce one freshly created role child. */
@@ -730,7 +827,7 @@ async function interruptRole(api: SessionApi, sessionId: string, timeoutMs: numb
     // cleanup must not replace the stage outcome with a NotFound failure.
     if (isSessionLostError(error)) return
     throw new TransientError(
-      `cannot confirm interruption of role session ${sessionId}: ${String(error)}`,
+      `cannot confirm interruption of role session ${sessionId}: ${describeHostError(error)}`,
       { cause: error },
     )
   }
@@ -742,6 +839,7 @@ export interface PromptOptions {
   attachments?: Pick<CommandInvocation["prompt"], "files" | "skills" | "agents">
   /** Transient (model/network) retries; these do not consume gate/review caps. */
   retries: number
+  /** Delay before the first retry; it doubles per retry up to `MAX_PROMPT_BACKOFF_MS`. */
   backoffMs: number
   /** Delivery stamped on the prompt — the command's own delivery. */
   delivery?: "steer" | "queue"
@@ -854,7 +952,7 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
     if (attempt < options.retries) return promptAttempt(context, attempt + 1)
     if (error instanceof SessionNoReplyError) throw error
     throw new TransientError(
-      `session failed after ${options.retries} transient retries: ${String(error)}`,
+      `session failed after ${options.retries} transient retries: ${describeHostError(error)}`,
       { cause: error },
     )
   }
@@ -954,7 +1052,7 @@ async function readTurnMessages(
   signal: AbortSignal,
 ): Promise<readonly unknown[]> {
   const { api, sessionId, text, options, state } = context
-  if (attempt > 0) await sleep(options.backoffMs * 2 ** (attempt - 1), signal)
+  if (attempt > 0) await sleep(promptBackoffMs(options.backoffMs, attempt), signal)
   if (!state.baselineCaptured) {
     const before = await turnHostRequest(context, (requestSignal) =>
       api.context({ sessionID: sessionId }, { signal: requestSignal }),
@@ -1013,6 +1111,18 @@ function compactedTurnMessages(
   // The native admission hook observed this exact prompt and no subsequent prompt;
   // the fresh completed compaction therefore replaced its boundary, not another turn's.
   return [{ type: "user", id: promptId, text: context.text }, ...messages.slice(compacted)]
+}
+
+/**
+ * Ceiling for one retry delay. Doubling stops here so a large configured retry
+ * count neither stalls a task for minutes before re-observing a turn that may
+ * already have finished nor overflows `setTimeout` into an immediate retry.
+ */
+export const MAX_PROMPT_BACKOFF_MS = 30_000
+
+/** Doubling backoff before retry `attempt` (1-based), capped at `MAX_PROMPT_BACKOFF_MS`. */
+export function promptBackoffMs(backoffMs: number, attempt: number): number {
+  return Math.min(backoffMs * 2 ** (attempt - 1), MAX_PROMPT_BACKOFF_MS)
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
