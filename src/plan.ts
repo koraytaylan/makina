@@ -10,14 +10,20 @@ import {
   workstreamNumberPattern,
 } from "./patterns.ts"
 import { parsePlanChecks } from "./planChecks.ts"
-import type { Plan, PlanStatus, Task, TaskKind, TaskStatus } from "./types.ts"
+import {
+  PLAN_STATUSES,
+  type Plan,
+  type PlanStatus,
+  TASK_STATUSES,
+  type Task,
+  type TaskKind,
+  type TaskStatus,
+} from "./types.ts"
 
 /** A plan document or task packet fails the factory's executable-input contract. */
 export class PlanError extends Error {}
 
 const FILE_PATTERN = /^(\d{4})-([a-z0-9-]+)\.md$/u
-const PLAN_STATUSES: PlanStatus[] = ["todo", "in_progress", "completed", "failed"]
-const STATUSES: TaskStatus[] = ["todo", "in_progress", "in_review", "done", "failed"]
 const KINDS: TaskKind[] = ["task", "chore"]
 const MAX_TASK_STEPS = 6
 const MINIMUM_DONE_WHEN_LENGTH = 8
@@ -81,7 +87,7 @@ const REQUIRED_ARCHITECTURE_SECTIONS = ["Invariants", "State", "Untrusted inputs
 /** Normalize the common authoring synonym to the factory's canonical status. */
 export function normalizeTaskStatus(value: unknown): TaskStatus | undefined {
   const status = value === "planned" ? "todo" : value
-  return STATUSES.includes(status as TaskStatus) ? (status as TaskStatus) : undefined
+  return TASK_STATUSES.includes(status as TaskStatus) ? (status as TaskStatus) : undefined
 }
 
 /** Normalize the common authoring synonyms to the factory's canonical plan status. */
@@ -918,7 +924,7 @@ function metadataStateIssues(options: {
   const { meta, status, dependsOn, touches, mergedAs, where } = options
   const issues: string[] = []
   if (!status) {
-    issues.push(where(`status must be one of ${STATUSES.join(", ")}`))
+    issues.push(where(`status must be one of ${TASK_STATUSES.join(", ")}`))
   }
   if (!Array.isArray(dependsOn) || dependsOn.some((dependency) => typeof dependency !== "string")) {
     issues.push(where("depends_on must be a list of task ids"))

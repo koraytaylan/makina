@@ -14,7 +14,13 @@ import { errorMessage } from "./errorMessage.ts"
 import { FACTORY_STATE_PATH, git, LOCAL_FACTORY_SETTINGS, OBJECT_ID_PATTERN } from "./git.ts"
 import { noop } from "./noop.ts"
 import { trailingNewlinesPattern } from "./patterns.ts"
-import type { Checkpoint, Severity, TaskCheckpoint } from "./types.ts"
+import {
+  CHECKPOINT_PHASES,
+  type Checkpoint,
+  SEVERITIES,
+  TASK_STAGES,
+  type TaskCheckpoint,
+} from "./types.ts"
 
 const LOCK_STALE_MINUTES = 30
 const MILLISECONDS_PER_MINUTE = 60_000
@@ -29,33 +35,13 @@ const CHECK_IGNORE_LINE_PATTERN =
   /^(?<source>[^:\t]*):(?<line>\d*):(?<pattern>[^\t]*)\t(?<path>.*)$/u
 /** Directory fsync is unsupported on some platforms and filesystems; durability then rests on rename. */
 const UNSUPPORTED_DIRECTORY_SYNC_CODES = new Set(["EINVAL", "ENOTSUP", "EISDIR"])
-/** Every checkpoint phase; typed as a record so the compiler rejects a missing or unknown member. */
-const CHECKPOINT_PHASES: Readonly<Record<Checkpoint["phase"], true>> = {
-  registered: true,
-  running: true,
-  stopping: true,
-  stopped: true,
-  integrating: true,
-  landed: true,
-  failed: true,
-}
-/** Every task stage; typed as a record so the compiler rejects a missing or unknown member. */
-const TASK_STAGES: Readonly<Record<TaskCheckpoint["stage"], true>> = {
-  registered: true,
-  develop: true,
-  architect: true,
-  gate: true,
-  review: true,
-  land: true,
-  done: true,
-  failed: true,
-}
-/** Every finding severity; typed as a record so the compiler rejects a missing or unknown member. */
-const SEVERITIES: Readonly<Record<Severity, true>> = { blocker: true, major: true, minor: true }
+const CHECKPOINT_PHASE_SET: ReadonlySet<string> = new Set(CHECKPOINT_PHASES)
+const TASK_STAGE_SET: ReadonlySet<string> = new Set(TASK_STAGES)
+const SEVERITY_SET: ReadonlySet<string> = new Set(SEVERITIES)
 
-/** Test membership of an exhaustive literal set without consulting inherited properties. */
-function memberOf(set: Readonly<Record<string, true>>, value: unknown): boolean {
-  return typeof value === "string" && Object.hasOwn(set, value)
+/** Test membership of a closed literal set, rejecting non-string values. */
+function memberOf(set: ReadonlySet<string>, value: unknown): boolean {
+  return typeof value === "string" && set.has(value)
 }
 
 /** Signals an active lock owner or competing lock acquisition; callers must not start a run. */
@@ -238,7 +224,7 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
   return (
     record.slug === slug &&
     strings.every((key) => typeof record[key] === "string" && record[key] !== "") &&
-    memberOf(CHECKPOINT_PHASES, record.phase) &&
+    memberOf(CHECKPOINT_PHASE_SET, record.phase) &&
     typeof record.startedAt === "number" &&
     Number.isFinite(record.startedAt) &&
     typeof record.updatedAt === "number" &&
@@ -288,7 +274,7 @@ function validFinding(value: unknown): boolean {
   return (
     typeof record.title === "string" &&
     record.title.trim() !== "" &&
-    (record.severity === undefined || memberOf(SEVERITIES, record.severity)) &&
+    (record.severity === undefined || memberOf(SEVERITY_SET, record.severity)) &&
     ["file", "note", "fix"].every(
       (key) => record[key] === undefined || typeof record[key] === "string",
     )
@@ -300,7 +286,7 @@ function validTaskCheckpoint(value: unknown): boolean {
   const record = value as Record<string, unknown>
   const counters = ["transientRetries", "gateAttempts", "reviewAttempts", "mergeAttempts"]
   return (
-    memberOf(TASK_STAGES, record.stage) &&
+    memberOf(TASK_STAGE_SET, record.stage) &&
     typeof record.worktree === "string" &&
     typeof record.branch === "string" &&
     validDeveloperState(record) &&

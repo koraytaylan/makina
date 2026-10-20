@@ -2,7 +2,10 @@
 
 export type TaskKind = "task" | "chore"
 
-export type TaskStatus = "todo" | "in_progress" | "in_review" | "done" | "failed"
+/** Every task packet status, in lifecycle order; the single source for {@link TaskStatus}. */
+export const TASK_STATUSES = ["todo", "in_progress", "in_review", "done", "failed"] as const
+
+export type TaskStatus = (typeof TASK_STATUSES)[number]
 
 export type ImplementationRole = "developer" | "architect"
 
@@ -40,12 +43,15 @@ export interface Task {
   setupChecks?: Gate[]
 }
 
+/** Every plan status; the single source for {@link PlanStatus}. */
+export const PLAN_STATUSES = ["todo", "in_progress", "completed", "failed"] as const
+
 /**
  * Plan-level status carried by the plan's frontmatter in `PLAN.md` / mirrored
  * in the plan's `STATUS.md` and the `docs/plans/STATUS.md` roll-up row. Only
  * `completed` lets a dependent plan start; the factory writes it at landing.
  */
-export type PlanStatus = "todo" | "in_progress" | "completed" | "failed"
+export type PlanStatus = (typeof PLAN_STATUSES)[number]
 
 /** Approved scope, architecture, and task graph consumed by the factory. */
 export interface Plan {
@@ -161,9 +167,32 @@ export interface TaskImplementation {
   report: string
 }
 
+/** Every resumable task stage; the single source for `TaskCheckpoint["stage"]`. */
+export const TASK_STAGES = [
+  "registered",
+  "develop",
+  "architect",
+  "gate",
+  "review",
+  "land",
+  "done",
+  "failed",
+] as const
+
+/** Every run checkpoint phase; the single source for `Checkpoint["phase"]`. */
+export const CHECKPOINT_PHASES = [
+  "registered",
+  "running",
+  "stopping",
+  "stopped",
+  "integrating",
+  "landed",
+  "failed",
+] as const
+
 /** Resumable task lifecycle and retry counters within a run's gitignored checkpoint. */
 export interface TaskCheckpoint {
-  stage: "registered" | "develop" | "architect" | "gate" | "review" | "land" | "done" | "failed"
+  stage: (typeof TASK_STAGES)[number]
   /** Shared implementation-failure count (legacy field name), including assigned architect corrections. */
   developerFailureCount?: number
   developerFailures?: DeveloperFailure[]
@@ -206,7 +235,7 @@ export interface Checkpoint {
    * amended the approved plan; recovery and record repair then use `base`.
    */
   planApproved?: string
-  phase: "registered" | "running" | "stopping" | "stopped" | "integrating" | "landed" | "failed"
+  phase: (typeof CHECKPOINT_PHASES)[number]
   planBranch: string
   integrationWorktree: string
   /** Unix time in milliseconds. */
@@ -244,7 +273,10 @@ export interface IntegrationProgress {
   amendmentAttempts?: number
 }
 
-export type Severity = "blocker" | "major" | "minor"
+/** Every review finding severity, most severe first; the single source for {@link Severity}. */
+export const SEVERITIES = ["blocker", "major", "minor"] as const
+
+export type Severity = (typeof SEVERITIES)[number]
 
 /** Actionable review defect; optional context describes evidence and how to close it. */
 export interface Finding {

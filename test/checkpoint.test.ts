@@ -14,7 +14,8 @@ import {
   taskState,
 } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
-import type { Checkpoint } from "../src/types.ts"
+import { forEachSequentially } from "../src/sequential.ts"
+import { CHECKPOINT_PHASES, type Checkpoint, TASK_STAGES } from "../src/types.ts"
 
 const OLD_LOCK_TIME = new Date(0)
 const NONEXISTENT_PID = 2_147_483_647
@@ -264,6 +265,20 @@ test("a SHA-256 integration review head survives a snapshot round trip", async (
   expect((await loadCheckpoint(root, "0001-a"))?.integration?.reviewedHead).toBe(
     "b".repeat(SHA256_OID_LENGTH),
   )
+})
+
+test("every declared phase and task stage loads back from a saved checkpoint", async () => {
+  await fixture()
+  const checkpoint = baseCheckpoint()
+  for (const stage of TASK_STAGES) taskState(checkpoint, stage).stage = stage
+  // Sequential: each snapshot must be loaded before the next one replaces it.
+  await forEachSequentially(CHECKPOINT_PHASES, async (phase) => {
+    checkpoint.phase = phase
+    await saveCheckpoint(root, checkpoint)
+    const loaded = await loadCheckpoint(root, "0001-a")
+    expect(loaded?.phase).toBe(phase)
+    expect(Object.values(loaded?.tasks ?? {}).map((task) => task.stage)).toEqual([...TASK_STAGES])
+  })
 })
 
 test("an unknown task stage is refused", async () => {

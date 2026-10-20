@@ -13,7 +13,7 @@ import {
   taskRoleApi,
   taskSessionTitle,
 } from "./sessions.ts"
-import type { Gate } from "./types.ts"
+import type { Gate, TaskCheckpoint } from "./types.ts"
 import { architectVerificationRules } from "./verification.ts"
 
 /** Bound supplemental coordinator instructions and role summaries independently of task duration. */
@@ -43,7 +43,7 @@ export interface TaskOrchestrator {
 
 /** Host-verified state returned after one task-orchestrator tool call. */
 export interface TaskProgress {
-  stage: "develop" | "architect" | "gate" | "review" | "land" | "done" | "failed"
+  stage: Exclude<TaskCheckpoint["stage"], "registered">
   done: boolean
   evidence: string
   outcome?: { ok: boolean; detail: string }
