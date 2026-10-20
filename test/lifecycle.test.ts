@@ -1363,7 +1363,7 @@ test("shared Git state comparison ignores only host-owned and checked-out branch
     "ref refs/heads/feature",
     "ref refs/stash",
     "ref refs/tags/v",
-    "repository config, hooks or info",
+    "repository config, hooks, info, object alternates or shallow state",
   ])
   // A branch only the guarded checkout (or a worktree beneath it) holds is not owned elsewhere.
   const guarded = "/worktrees/witness"
@@ -1560,7 +1560,7 @@ test("only authoring validation accepts uncommitted plan-owned regular files as 
     ],
   }
   const absent = (path: string) =>
-    `execution check 'consumer-route' constraint 'consumer' source '${path}' is absent at baseline 'HEAD'; cite only files already tracked there and list future files under the task's touches`
+    `execution check 'consumer-route' constraint 'consumer/draft' source '${path}' is absent at baseline 'HEAD'; cite only files already tracked there and list future files under the task's touches`
   expect(await executionBaselineIssues(root, audited)).toEqual([
     absent(draft),
     absent(linked),

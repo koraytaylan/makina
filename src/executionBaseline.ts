@@ -94,7 +94,7 @@ function checkSubjects(
     constraint.sources.map((path) => ({
       ref,
       path,
-      label: `execution check '${check.name}' constraint '${constraint.task}' source '${path}'`,
+      label: `execution check '${check.name}' constraint '${constraint.task}/${constraint.name}' source '${path}'`,
     })),
   )
   const fixtures = (check.fixtures ?? []).map((fixture) => ({
