@@ -3,6 +3,7 @@ import { chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "n
 import { dirname, join } from "node:path"
 import { parse } from "smol-toml"
 import { errorMessage } from "./errorMessage.ts"
+import { LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { modelReferencePattern } from "./patterns.ts"
 import { MAX_GATE_TIMEOUT_MS } from "./runShell.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -26,7 +27,7 @@ export function readFactoryConfigText(root: string): Promise<string> {
 
 /** The local factory settings file every reader and editor uses. */
 export function factoryConfigPath(root: string): string {
-  return join(root, ".makina", "factory.toml")
+  return join(root, LOCAL_FACTORY_SETTINGS)
 }
 
 /**
