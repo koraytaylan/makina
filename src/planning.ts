@@ -3,6 +3,7 @@ import { lstat, mkdir, readdir, readFile, readlink } from "node:fs/promises"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { PLAN_DOCUMENTS } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { verifyPlanningExecution } from "./feasibility.ts"
 import { gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
@@ -15,6 +16,7 @@ import {
   initialPlanningIssues,
   listPlanningRecords,
   safePlanningParents,
+  sameDependencies,
   savePlanningRecord,
   validatePlanningRecord,
 } from "./planningBranch.ts"
@@ -41,7 +43,6 @@ import {
 import { structuredReply } from "./structuredReply.ts"
 
 const packetFilePattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u
-const DOCUMENTS = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
 const HOST_REQUEST_TIMEOUT_MS = 30_000
 const REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
 const REJECT_DECISION = /\bREJECT\b/u
@@ -490,7 +491,10 @@ export class Planning {
         const pending = await listPlanningRecords(root)
         const prompt = discoveryPrompt(
           objective,
-          pending.map((record) => ({ branch: record.branch, plans: record.plans })),
+          // Approved batches are already published in the base this discovery reads.
+          pending
+            .filter((record) => !record.approvedOid)
+            .map((record) => ({ branch: record.branch, plans: record.plans })),
         )
         // Discover against the base commit the plans target, in a disposable checkout:
         // the user's live edits are neither read nor mistaken for a discovery mutation.
@@ -667,9 +671,7 @@ export class Planning {
     )
     let feedback = ""
     if (!validated) feedback = `Structural validation failed: ${issues.join("; ")}`
-    else if (
-      JSON.stringify([...validated.dependsOn].sort()) === JSON.stringify([...plan.dependsOn].sort())
-    ) {
+    else if (sameDependencies(validated.dependsOn, plan.dependsOn)) {
       const initialIssues = await initialPlanningIssues(validated, run.config, run.record.directory)
       if (initialIssues.length > 0)
         feedback = `Static readiness failed:\n${initialIssues.join("\n")}`
@@ -1051,7 +1053,10 @@ async function inspectPlanningFile(root: string, path: string): Promise<string |
 }
 
 function planDocumentPaths(slug: string): string[] {
-  return [...DOCUMENTS.map((file) => `docs/plans/${slug}/${file}`), `docs/plans/${slug}/execution`]
+  return [
+    ...PLAN_DOCUMENTS.map((file) => `docs/plans/${slug}/${file}`),
+    `docs/plans/${slug}/execution`,
+  ]
 }
 
 async function inspectPlanningTree(root: string, path: string): Promise<boolean> {

@@ -2,20 +2,17 @@ import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/p
 import { dirname, join, relative } from "node:path"
 import {
   ensureDraftsDir,
-  formatPlanNumber,
+  existingPlans,
   listDrafts,
   matchDraftName,
+  nextPlanNumber,
   PLAN_NUMBER_WIDTH,
   parsePlanNumber,
 } from "./drafts.ts"
-import { executionEnvironment } from "./execution.ts"
-import { runPlanPreflight } from "./feasibility.ts"
 import { gitOk, isGitRepo, revParse } from "./git.ts"
-import { runExecutionChecks } from "./lifecycle.ts"
-import { planDirectoryPattern } from "./patterns.ts"
 import { gatedTaskIssue, validatePlan } from "./plan.ts"
+import { proveApprovalReadiness, withApprovalCheckout } from "./planningBranch.ts"
 import { planningAttachments, planningCoordinator } from "./planningPrompts.ts"
-import { verifyPlanRecordReadiness } from "./repair.ts"
 import { admitSessionPrompt, type SessionApi } from "./sessions.ts"
 
 /** Characters before a plan's slug in its canonical `NNNN-slug` name. */
@@ -34,30 +31,6 @@ export interface AuthorDeps {
   delivery?: "steer" | "queue"
   attachments?: Pick<Parameters<SessionApi["prompt"]>[0], "files" | "skills" | "agents">
   log: (message: string) => void
-}
-
-/**
- * Existing plan directory names under docs/plans/; a missing directory has none.
- * @throws {Error} For any other read failure, so numbering and collision checks
- * fail closed instead of treating an unreadable directory as empty.
- */
-export async function existingPlans(root: string): Promise<string[]> {
-  const plansDir = join(root, "docs", "plans")
-  try {
-    return (await readdir(plansDir)).filter((entry) => planDirectoryPattern.test(entry)).sort()
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
-    throw error
-  }
-}
-
-/**
- * The next free four-digit plan number for a repository.
- * @throws {Error} When the highest existing number leaves no four-digit successor.
- */
-export function nextPlanNumber(plans: string[]): string {
-  const highest = plans.reduce((max, name) => Math.max(max, parsePlanNumber(name) ?? 0), 0)
-  return formatPlanNumber(highest + 1)
 }
 
 /**
@@ -231,12 +204,7 @@ async function verifyDraftPublication(
   log: (message: string) => void,
 ): Promise<void> {
   const { root, name, draftPath, publishAs, rel: relPath } = publication
-  const environment = await executionEnvironment(root)
-  const directory = join(environment.variables.TMPDIR!, "legacy-approval")
-  let attached = false
-  try {
-    await gitOk(root, ["worktree", "add", "--detach", directory, "HEAD"])
-    attached = true
+  await withApprovalCheckout(root, "HEAD", log, async (directory) => {
     const dest = join(directory, relPath)
     await copyDraft(directory, draftPath, dest)
     if (publishAs !== name) await rewritePlanName(dest, name, publishAs)
@@ -244,16 +212,9 @@ async function verifyDraftPublication(
     if (!plan) throw new Error(`invalid approval baseline: ${issues.join("; ")}`)
     await gitOk(directory, ["add", "--", relPath])
     await gitOk(directory, ["commit", "-m", `docs(plans): verify legacy ${publishAs}`])
-    await verifyPlanRecordReadiness(directory, plan)
-    await runPlanPreflight(plan, directory, log)
-    if (plan.executionChecks) await runExecutionChecks(directory, plan, log)
-  } finally {
-    try {
-      if (attached) await gitOk(root, ["worktree", "remove", "--force", directory])
-    } finally {
-      await environment.dispose()
-    }
-  }
+    // Legacy drafts predate execution checks; only declared witnesses are run.
+    await proveApprovalReadiness(directory, plan, log, { requireExecutionChecks: false })
+  })
 }
 
 /** Remove a copied draft that fails validation so it cannot be committed as approved. */

@@ -33,7 +33,7 @@ export function discoveryPrompt(
 ): string {
   return `You are the discovery architect for Makina planning; read repository guidance and investigate ONLY what is needed to choose the highest-level approach and plan boundaries for this goal:
 ${objective}
-Existing planning branches (not necessarily approved; consider duplication and dependencies without assuming their implementation exists): ${JSON.stringify(pending)}
+Pending unapproved planning branches (approved batches are already published under docs/plans; consider duplication and dependencies without assuming their implementation exists): ${JSON.stringify(pending)}
 Return a recommended decomposition with a descriptive lowercase hyphen-separated slug, objective, prerequisites, interfaces and owned scope for each plan, plus a one-to-three-word batch branch slug and meaningful alternatives or unresolved decisions ONLY if they materially change the outcome; clearly say when no user decision is needed. Consider existing code and plans, avoid duplicate scope, and explain why one or multiple plans are needed; do not manufacture extra plans or any task-count cap. Do not author task packets, review every implementation detail, edit files, commit, delegate, or implement.`
 }
 

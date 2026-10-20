@@ -12,7 +12,9 @@ import {
   draftsBase,
   draftsDir,
   listDrafts,
+  makinaStateHome,
   matchDraftName,
+  PLAN_DOCUMENTS,
   planDocOrder,
   repoKey,
 } from "../src/drafts.ts"
@@ -33,6 +35,22 @@ describe("draft staging layout", () => {
   test("draftsBase honors MAKINA_DRAFTS_DIR", () => {
     process.env.MAKINA_DRAFTS_DIR = join(tmpdir(), "makina-base-check")
     expect(draftsBase()).toBe(join(tmpdir(), "makina-base-check"))
+  })
+
+  test("makinaStateHome honors XDG_STATE_HOME and drafts default beneath it", () => {
+    const previous = process.env.XDG_STATE_HOME
+    try {
+      process.env.XDG_STATE_HOME = join(tmpdir(), "makina-xdg-check")
+      expect(makinaStateHome()).toBe(join(tmpdir(), "makina-xdg-check", "makina"))
+      expect(draftsBase()).toBe(join(makinaStateHome(), "drafts"))
+    } finally {
+      if (previous === undefined) {
+        delete process.env.XDG_STATE_HOME
+      } else {
+        process.env.XDG_STATE_HOME = previous
+      }
+    }
+    expect(PLAN_DOCUMENTS).toEqual(["PLAN.md", "ARCHITECTURE.md", "STATUS.md"])
   })
 
   test("draftsDir keys per repository: readable name plus a root-path hash", () => {

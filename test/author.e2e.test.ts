@@ -9,14 +9,14 @@ import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
+import { approvePlan, replacePlanName, startPlanAuthor } from "../src/author.ts"
 import {
-  approvePlan,
+  draftsDir,
+  ensureDraftsDir,
   existingPlans,
+  listDrafts,
   nextPlanNumber,
-  replacePlanName,
-  startPlanAuthor,
-} from "../src/author.ts"
-import { draftsDir, ensureDraftsDir, listDrafts } from "../src/drafts.ts"
+} from "../src/drafts.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { validatePlan } from "../src/plan.ts"
@@ -478,7 +478,7 @@ test.each(["passing", "failed", "mutating"])(
       expect(await Bun.file(join(root, "docs/plans", name, "PLAN.md")).exists()).toBe(false)
     }
     expect(await gitOk(root, ["diff", "--cached", "--binary"])).toBe(staged)
-    expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain("legacy-approval")
+    expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain("/approval")
     expect(await Bun.file(join(root, "unexpected.txt")).exists()).toBe(false)
   },
   AUTHORING_TEST_TIMEOUT_MS,

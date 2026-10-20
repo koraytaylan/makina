@@ -36,6 +36,35 @@ export function parsePlanNumber(name: string): number | undefined {
 }
 
 /**
+ * Existing plan directory names under docs/plans/; a missing directory has none.
+ * @throws {Error} For any other read failure, so numbering and collision checks
+ * fail closed instead of treating an unreadable directory as empty.
+ */
+export async function existingPlans(root: string): Promise<string[]> {
+  const plansDir = join(root, "docs", "plans")
+  try {
+    return (await readdir(plansDir)).filter((entry) => planDirectoryPattern.test(entry)).sort()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
+    throw error
+  }
+}
+
+/**
+ * The next free four-digit plan number for a repository.
+ * @throws {Error} When the highest existing number leaves no four-digit successor.
+ */
+export function nextPlanNumber(plans: string[]): string {
+  const highest = plans.reduce((max, name) => Math.max(max, parsePlanNumber(name) ?? 0), 0)
+  return formatPlanNumber(highest + 1)
+}
+
+/** Makina's per-user state root, honoring `XDG_STATE_HOME` and outside every repository. */
+export function makinaStateHome(): string {
+  return join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "makina")
+}
+
+/**
  * Legacy external draft staging, outside every repository: drafts staged here
  * are only published under docs/plans/ by `/makina-plan-approve legacy/<N>`;
  * current planning commits on `plans/<slug>` branches instead.
@@ -44,8 +73,7 @@ export function draftsBase(): string {
   if (process.env.MAKINA_DRAFTS_DIR) {
     return resolve(process.env.MAKINA_DRAFTS_DIR)
   }
-  const state = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state")
-  return join(state, "makina", "drafts")
+  return join(makinaStateHome(), "drafts")
 }
 
 /** Per-repository staging key: a readable name plus a hash of the root path. */
@@ -113,13 +141,13 @@ export function matchDraftName(drafts: string[], arg: string, staging: string): 
   return undefined
 }
 
-/** Review order of draft files: plan documents first, then task packets, then anything else. */
-const PLAN_DOCS = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
+/** A plan's three top-level documents, in review order, before task packets and anything else. */
+export const PLAN_DOCUMENTS: readonly string[] = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
 
 /** Return a sorted copy with plan documents before task packets and other files. */
 export function planDocOrder(paths: string[]): string[] {
   const rank = (path: string): number => {
-    const doc = PLAN_DOCS.indexOf(path.slice(path.lastIndexOf("/") + 1))
+    const doc = PLAN_DOCUMENTS.indexOf(path.slice(path.lastIndexOf("/") + 1))
     if (doc >= 0) {
       return doc
     }

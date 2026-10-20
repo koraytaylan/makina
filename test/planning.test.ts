@@ -5,6 +5,7 @@ import { join } from "node:path"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
+import { buildDirectory, executionEnvironment } from "../src/execution.ts"
 import { currentBranch, gitOk, revParse, statusClean } from "../src/git.ts"
 import {
   assertReviewEvidence,
@@ -20,16 +21,20 @@ import {
   listPlanningRecords,
   numberPlanBriefs,
   planningDirectory,
+  sameDependencies,
+  savePlanningRecord,
   selectPlanningRecord,
   validatePlanningSlug,
+  withApprovalCheckout,
 } from "../src/planningBranch.ts"
 import { PlanningPool } from "../src/planningPool.ts"
-import type { PlanBrief } from "../src/planningTypes.ts"
+import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
 import { setupMakina } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 
 const TEST_TIMEOUT_MS = 30_000
+const SHA1_HEX_LENGTH = 40
 const EMPTY_PLANNING_REVIEW = JSON.stringify({ findings: [] })
 const packetPathPattern = /ONLY docs\/plans\/([^/]+)\/tasks\/([^\s.]+\.md)/u
 const planOwnerPattern = /OWNER of docs\/plans\/([^/]+)\//u
@@ -1811,3 +1816,179 @@ test("review snapshots frame entries so shifting a deleted file into its neighbo
   await rm(join(root, scope, "b.md"))
   expect(await planningSnapshot(root, scope)).not.toBe(before)
 })
+
+test("a released slot is handed to the oldest waiter before a later caller", async () => {
+  const pool = new PlanningPool(1)
+  const order: string[] = []
+  const release = await pool.acquire(signal())
+  const waiter = pool.acquire(signal()).then((granted) => {
+    order.push("waiter")
+    return granted
+  })
+  release()
+  const late = pool.acquire(signal()).then((granted) => {
+    order.push("late")
+    return granted
+  })
+  const releaseWaiter = await waiter
+  expect(order).toEqual(["waiter"])
+  releaseWaiter()
+  ;(await late)()
+  expect(order).toEqual(["waiter", "late"])
+  // Every slot returned: a fresh caller is admitted immediately.
+  const fresh = await pool.acquire(signal())
+  fresh()
+})
+
+test("an aborted handed-off waiter passes its slot on instead of leaking it", async () => {
+  const pool = new PlanningPool(1)
+  const release = await pool.acquire(signal())
+  const cancelled = new AbortController()
+  const first = pool.acquire(cancelled.signal)
+  const second = pool.acquire(signal())
+  release()
+  // The grant ran synchronously; the abort lands before the waiter resumes.
+  cancelled.abort(new Error("aborted after handoff"))
+  await expect(first).rejects.toThrow("aborted after handoff")
+  const releaseSecond = await second
+  releaseSecond()
+  releaseSecond()
+  const releaseThird = await pool.acquire(signal())
+  releaseThird()
+})
+
+test("with no argument, approval selection prefers batches that are not yet approved", () => {
+  const record = (branch: string, approvedOid?: string): PlanningRecord => ({
+    branch,
+    root: "/repo",
+    directory: `/state/${branch}`,
+    baseBranch: "main",
+    baseOid: "0".repeat(SHA1_HEX_LENGTH),
+    plans: [],
+    approvedOid,
+  })
+  const approved = record("plans/first", "a".repeat(SHA1_HEX_LENGTH))
+  const pending = record("plans/second")
+  const other = record("plans/third")
+  expect(selectPlanningRecord([approved, pending], "")).toBe(pending)
+  expect(selectPlanningRecord([approved], "")).toBe(approved)
+  expect(selectPlanningRecord([approved, pending], "first")).toBe(approved)
+  expect(() => selectPlanningRecord([approved, pending, other], "")).toThrow(
+    "select one planning branch: plans/second, plans/third",
+  )
+  expect(sameDependencies(["b", "a"], ["a", "b"])).toBe(true)
+  expect(sameDependencies(["a"], ["a", "b"])).toBe(false)
+})
+
+test(
+  "approval refuses a dependency on another unapproved batch, then lands both in order",
+  async () => {
+    const root = await fixture()
+    await author(plannerFor(root).planner, [briefs[0]])
+    await author(plannerFor(root).planner, [
+      { slug: "math-ui", objective: "Display the addition result", dependsOn: ["0001-math-core"] },
+    ])
+    const before = await revParse(root, "HEAD")
+    await expect(approvePlanningBranch(root, "math-tools-2")).rejects.toThrow(
+      "plan 0002-math-ui depends on 0001-math-core, which is not on main; approve the planning branch that owns it first",
+    )
+    expect(await revParse(root, "HEAD")).toBe(before)
+    expect(await statusClean(root)).toBe(true)
+    expect(await approvePlanningBranch(root, "math-tools")).toContain("squash-merged 1 plan(s)")
+    // The approved batch's retained branch no longer blocks no-argument selection.
+    expect(await approvePlanningBranch(root, "")).toContain("Approved plans/math-tools-2")
+    expect(await gitOk(root, ["rev-list", "--count", `${before}..HEAD`])).toBe("2\n")
+    // Discovery receives only unapproved batches; approved plans are read from the base.
+    const third = plannerFor(root)
+    await third.planner.execute(
+      crypto.randomUUID(),
+      { action: "discover", objective: "More math" },
+      signal(),
+    )
+    expect(third.api.prompts.find((text) => text.includes("discovery architect"))).toContain(
+      "consider duplication and dependencies without assuming their implementation exists): []",
+    )
+  },
+  TEST_TIMEOUT_MS * 2,
+)
+
+test(
+  "an approval that landed before its record was saved is recorded, not squashed again",
+  async () => {
+    const root = await fixture()
+    await author(plannerFor(root).planner, [briefs[0]])
+    const report = await approvePlanningBranch(root, "math-tools")
+    const landed = await revParse(root, "HEAD")
+    expect(report).toContain(landed)
+    const [record] = await listPlanningRecords(root)
+    const { approvedOid: _lost, ...interrupted } = record
+    await savePlanningRecord(interrupted)
+    await writeFile(join(root, "later.txt"), "later base work")
+    await gitOk(root, ["add", "later.txt"])
+    await gitOk(root, ["commit", "-qm", "chore: later base work"])
+    const head = await revParse(root, "HEAD")
+    expect(await approvePlanningBranch(root, "math-tools")).toBe(
+      `Already approved plans/math-tools as ${landed}; planning branch retained; implementation not started.`,
+    )
+    expect(await revParse(root, "HEAD")).toBe(head)
+    expect((await listPlanningRecords(root))[0].approvedOid).toBe(landed)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a commit merely titled like an approval is not mistaken for the batch's landing",
+  async () => {
+    const root = await fixture()
+    await author(plannerFor(root).planner, [briefs[0]])
+    await writeFile(join(root, "decoy.txt"), "decoy")
+    await gitOk(root, ["add", "decoy.txt"])
+    await gitOk(root, ["commit", "-qm", "docs(plans): approve plans/math-tools"])
+    const report = await approvePlanningBranch(root, "math-tools")
+    expect(report).toContain("squash-merged 1 plan(s)")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "approval checkouts delete their build output and never mask the outcome with cleanup",
+  async () => {
+    const root = await fixture()
+    const messages: string[] = []
+    const log = (message: string): void => {
+      messages.push(message)
+    }
+    let built = ""
+    const value = await withApprovalCheckout(root, "HEAD", log, async (directory) => {
+      const environment = await executionEnvironment(directory)
+      await environment.dispose()
+      built = buildDirectory(directory)
+      expect((await lstat(built)).isDirectory()).toBe(true)
+      return "proved"
+    })
+    expect(value).toBe("proved")
+    await expect(lstat(built)).rejects.toThrow("ENOENT")
+    expect(messages).toEqual([])
+    await expect(
+      withApprovalCheckout(root, "HEAD", log, async (directory) => {
+        built = buildDirectory(directory)
+        await executionEnvironment(directory)
+        // Unregister the checkout so the host's own removal fails during cleanup.
+        await gitOk(root, ["worktree", "remove", "--force", directory])
+        throw new Error("witness failed")
+      }),
+    ).rejects.toThrow("witness failed")
+    expect(messages.some((message) => message.includes("could not remove worktree"))).toBe(true)
+    await expect(lstat(built)).rejects.toThrow("ENOENT")
+    expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain("approval")
+    messages.length = 0
+    expect(
+      await withApprovalCheckout(root, "HEAD", log, async (directory) => {
+        await gitOk(root, ["worktree", "remove", "--force", directory])
+        return "landed"
+      }),
+    ).toBe("landed")
+    expect(messages.some((message) => message.includes("could not remove worktree"))).toBe(true)
+  },
+  TEST_TIMEOUT_MS,
+)
