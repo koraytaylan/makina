@@ -50,9 +50,9 @@ import type { Checkpoint, FactoryConfig, Plan, Task, TaskStatus } from "./types.
 
 type CheckoutPath = Pick<RecoveryCheckout, "path" | "branch">
 
-/** A pending task's owned checkout, carrying the task id it was derived from. */
+/** A pending task's owned checkout, carrying the published task it was derived from. */
 interface PendingCheckoutPath {
-  taskId: string
+  task: Task
   checkout: CheckoutPath
 }
 
@@ -62,6 +62,14 @@ interface RunCheckoutPaths {
   pending: PendingCheckoutPath[]
 }
 
+/** Checkpoint phases whose saved run is settled, so its work may be recovered or resumed. */
+const RECOVERABLE_PHASES: readonly Checkpoint["phase"][] = ["failed", "stopped"]
+
+/** Whether a saved run has settled in a phase that admits recovery or resumed integration edits. */
+function recoverablePhase(checkpoint: Checkpoint): boolean {
+  return RECOVERABLE_PHASES.includes(checkpoint.phase)
+}
+
 interface RecoveryCheckout {
   path: string
   branch: string
@@ -69,7 +77,10 @@ interface RecoveryCheckout {
   tree: string
 }
 
-/** What ordinary-resume admission loaded and proved, reusable within one synchronous step. */
+/**
+ * What ordinary-resume admission loaded and proved, reusable within one admission pass; callers
+ * re-verify (overlay fingerprint or `unchanged()`) before acting on it.
+ */
 interface RunAdmission {
   checkpoint?: Checkpoint
   /** The base checkout's HEAD when admission ran. */
@@ -259,7 +270,8 @@ async function assertBaselineCheckout(root: string, branch: string, head: string
 /**
  * Refuse stale baselines or hijacked checkouts before ordinary resume can mutate saved work.
  * Absent checkouts are tolerated because the factory reattaches them on resume.
- * @returns What admission loaded, so one synchronous step need not repeat it.
+ * @returns What admission loaded, so the same admission pass need not reload it; callers must
+ * re-verify before acting on it.
  */
 export async function verifyFactoryRunAdmission(
   root: string,
@@ -299,7 +311,7 @@ function resumableIntegrationEdits(
   checkout: CheckoutPath,
 ): boolean {
   return (
-    ["failed", "stopped"].includes(checkpoint.phase) &&
+    recoverablePhase(checkpoint) &&
     checkout.path === checkpoint.integrationWorktree &&
     checkout.branch === checkpoint.planBranch &&
     plan.tasks.some((task) => !task.gated) &&
@@ -394,7 +406,7 @@ export async function verifyFactoryRunRecovery(root: string, slug: string): Prom
 
 async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise<void> {
   const { slug } = checkpoint
-  if (!["failed", "stopped"].includes(checkpoint.phase))
+  if (!recoverablePhase(checkpoint))
     throw new Error(`Implementation is still active for ${slug}; stop it safely before repair`)
   const config = parseFactoryConfig(await readFactoryConfigText(root))
   const base = await revParse(root, "HEAD")
@@ -462,7 +474,7 @@ export async function recoverFactoryRun(directory: string, requested: string): P
 async function recoverLocked(root: string, plan: Plan): Promise<string> {
   const checkpoint = await loadCheckpoint(root, plan.slug)
   if (!checkpoint) return `No saved run to recover for ${plan.slug}.`
-  if (!["failed", "stopped"].includes(checkpoint.phase)) {
+  if (!recoverablePhase(checkpoint)) {
     throw new Error(`refused: recovery requires a failed or stopped run, not ${checkpoint.phase}`)
   }
   const config = parseFactoryConfig(await readFactoryConfigText(root))
@@ -570,12 +582,8 @@ async function recoveryCheckouts(
     )
   const integrationHead = await revParse(integration.path, "HEAD")
   await verifyProgress(root, plan, checkpoint, { base, integration: integrationHead })
-  const tasks = new Map(plan.tasks.map((task) => [task.id, task]))
   const heads = [{ ...integration, head: integrationHead }]
-  await forEachSequentially(pending, async ({ taskId, checkout }) => {
-    const task = tasks.get(taskId)
-    // recoveryCheckoutPaths already refused saved tasks absent from the published plan.
-    if (!task) throw new Error(`refused: saved task ${taskId} is absent from the published plan`)
+  await forEachSequentially(pending, async ({ task, checkout }) => {
     await assertTaskNotLanded(root, checkpoint, task, integrationHead)
     const head = await pendingCheckoutHead(root, checkout, mode)
     if (head !== undefined) heads.push({ ...checkout, head })
@@ -667,12 +675,12 @@ function recordedStatus(text: string): TaskStatus | undefined {
  * @throws {Error} When a saved task is absent from the plan or a saved checkout is outside factory ownership.
  */
 function recoveryCheckoutPaths(root: string, plan: Plan, checkpoint: Checkpoint): RunCheckoutPaths {
-  const ids = new Set(plan.tasks.map((task) => task.id))
-  for (const id of Object.keys(checkpoint.tasks)) {
-    if (!ids.has(id)) {
-      throw new Error(`refused: saved task ${id} is absent from the published plan`)
-    }
-  }
+  const published = new Map(plan.tasks.map((task) => [task.id, task]))
+  const saved = Object.entries(checkpoint.tasks).map(([id, progress]) => {
+    const task = published.get(id)
+    if (!task) throw new Error(`refused: saved task ${id} is absent from the published plan`)
+    return { task, progress }
+  })
   const integration = integrationCheckout(root, plan.slug)
   if (
     checkpoint.planBranch !== integration.branch ||
@@ -683,14 +691,14 @@ function recoveryCheckoutPaths(root: string, plan: Plan, checkpoint: Checkpoint)
   }
   return {
     integration,
-    pending: Object.entries(checkpoint.tasks)
-      .filter(([, task]) => task.stage !== "done")
-      .map(([id, task]) => {
-        const expected = taskCheckout(root, plan.slug, id)
-        if (task.worktree !== expected.path || task.branch !== expected.branch) {
-          throw new Error(`refused: saved task ${id} is outside factory ownership`)
+    pending: saved
+      .filter(({ progress }) => progress.stage !== "done")
+      .map(({ task, progress }) => {
+        const expected = taskCheckout(root, plan.slug, task.id)
+        if (progress.worktree !== expected.path || progress.branch !== expected.branch) {
+          throw new Error(`refused: saved task ${task.id} is outside factory ownership`)
         }
-        return { taskId: id, checkout: expected }
+        return { task, checkout: expected }
       }),
   }
 }
@@ -739,7 +747,7 @@ async function recoveryContext(
   }
 }
 
-/** Exit status `git merge-tree --write-tree` reports for a clean merge with conflicts. */
+/** Exit status `git merge-tree --write-tree` reports when the merge completes with conflicts (0 means clean). */
 const MERGE_TREE_CONFLICT_EXIT = 1
 
 /**
