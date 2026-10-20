@@ -1350,6 +1350,47 @@ test("refuses a host without environment support before creating a worker", asyn
   expect(created).toBe(false)
 })
 
+test("refuses a host without move support before creating a worker", async () => {
+  let created = false
+  const api = {
+    create: () => {
+      created = true
+      return Promise.resolve({ id: "child" })
+    },
+    interrupt: () => Promise.resolve(),
+    environment: () => Promise.resolve(),
+  } as unknown as SessionApi
+  await expect(
+    spawnSession(api, {
+      parentID: "parent",
+      title: "developer",
+      directory: "/wt",
+      agent: "build",
+      permissions: [],
+      model: "test/model",
+    }),
+  ).rejects.toThrow("refused: host cannot move role children into their worktrees")
+  expect(created).toBe(false)
+})
+
+test("optional host capabilities keep their receiver when invoked", async () => {
+  class ReceiverHost extends Fake {
+    readonly calls: string[] = []
+    interrupt(input: { sessionID: string }): Promise<undefined> {
+      this.calls.push(`interrupt:${input.sessionID}`)
+      return Promise.resolve(undefined)
+    }
+    synthetic(input: { sessionID: string }): Promise<undefined> {
+      this.calls.push(`synthetic:${input.sessionID}`)
+      return Promise.resolve(undefined)
+    }
+  }
+  const api = new ReceiverHost()
+  await finishRoleSession(api, "parent", "child")
+  expect(api.calls).toEqual(["interrupt:child", "synthetic:parent"])
+  expect(takeActivityWarnings(api, "parent")).toEqual([])
+})
+
 test("environment admission failure removes the child and its private scratch", async () => {
   let scratch = ""
   let removed = false

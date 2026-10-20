@@ -252,6 +252,20 @@ const LOST_SESSION_MESSAGE_PATTERN = /^session(?: [\w-]+)? (?:was )?not found\b/
 const LOST_SESSION_STATE_PATTERN =
   /^session(?: [\w-]+)? (?:does not exist|no longer exists|was deleted|has been deleted)\b/iu
 const MAX_ACTIVITY_WARNINGS = 5
+/** Refusal raised when the host cannot relocate a role child into its checkout. */
+const MOVE_UNAVAILABLE_REFUSAL = "refused: host cannot move role children into their worktrees"
+/** Refusal raised when the host cannot give a role child an isolated build environment. */
+const ENVIRONMENT_UNAVAILABLE_REFUSAL = "refused: host cannot isolate role child build environments"
+/** Message of every {@link SessionInterruptedError} raised for a cancelled turn. */
+const TURN_INTERRUPTED_MESSAGE = "session turn interrupted"
+/** Lowest HTTP status in the client-error (4xx) class. */
+const HTTP_CLIENT_ERROR_MIN = 400
+/** Lowest HTTP status in the server-error (5xx) class. */
+const HTTP_SERVER_ERROR_MIN = 500
+/** HTTP Request Timeout: a transient 4xx status that warrants a retry. */
+const HTTP_REQUEST_TIMEOUT = 408
+/** HTTP Too Many Requests: a transient 4xx status that warrants a retry. */
+const HTTP_TOO_MANY_REQUESTS = 429
 const activityWarnings = new WeakMap<SessionApi, Map<string, Set<string>>>()
 const roleEnvironments = new WeakMap<SessionApi, Map<string, () => Promise<void>>>()
 
@@ -322,11 +336,12 @@ export async function roleMilestone(
   text: string,
   metadata: Record<string, string | number | boolean | null> = {},
 ): Promise<void> {
-  if (!api.synthetic) return
+  const synthetic = api.synthetic?.bind(api)
+  if (!synthetic) return
   try {
     await boundedTurn(
       (signal) =>
-        api.synthetic?.(
+        synthetic(
           {
             sessionID: parentId,
             text: `[makina activity — informational only; the host owns execution]\n${text}`,
@@ -338,7 +353,7 @@ export async function roleMilestone(
             resume: false,
           },
           { signal },
-        ) ?? Promise.resolve(undefined),
+        ),
       HOST_REQUEST_TIMEOUT_MS,
     )
   } catch (error) {
@@ -498,10 +513,11 @@ export async function taskSessionTitle(
   sessionId: string,
   title: string,
 ): Promise<void> {
-  if (!api.update) return
+  const update = api.update?.bind(api)
+  if (!update) return
   try {
     await boundedTurn(
-      (signal) => api.update?.({ sessionID: sessionId, title }, { signal }) ?? Promise.resolve(),
+      (signal) => update({ sessionID: sessionId, title }, { signal }),
       HOST_REQUEST_TIMEOUT_MS,
     )
   } catch (error) {
@@ -646,10 +662,9 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
       "refused: spawning a model-less child session — pass the role's configured model (a model-less session runs on an arbitrary catalog default)",
     )
   }
-  if (!api.move) throw new Error("refused: host cannot move role children into their worktrees")
+  if (!api.move) throw new Error(MOVE_UNAVAILABLE_REFUSAL)
   if (!api.interrupt) throw new Error("refused: host cannot cancel role child execution")
-  if (!api.environment)
-    throw new Error("refused: host cannot isolate role child build environments")
+  if (!api.environment) throw new Error(ENVIRONMENT_UNAVAILABLE_REFUSAL)
   const session = await createRoleSession(api, options)
   try {
     await prepareRoleSession(api, options, session.id)
@@ -771,14 +786,14 @@ async function isolateRoleEnvironment(
   sessionId: string,
   directory: string,
 ): Promise<void> {
+  const isolate = api.environment?.bind(api)
+  if (!isolate) throw new Error(ENVIRONMENT_UNAVAILABLE_REFUSAL)
   const environment = await executionEnvironment(directory)
   const environments = roleEnvironments.get(api) ?? new Map<string, () => Promise<void>>()
   roleEnvironments.set(api, environments)
   environments.set(sessionId, environment.dispose)
   await boundedTurn(
-    (signal) =>
-      api.environment?.({ sessionID: sessionId, variables: environment.variables }, { signal }) ??
-      Promise.reject(new Error("refused: host cannot isolate role child build environments")),
+    (signal) => isolate({ sessionID: sessionId, variables: environment.variables }, { signal }),
     HOST_REQUEST_TIMEOUT_MS,
   )
 }
@@ -812,10 +827,11 @@ async function moveSessionToDirectory(
   sessionId: string,
   directory: string,
 ): Promise<void> {
-  if (!api.move) throw new Error("refused: host cannot move role children into their worktrees")
+  const move = api.move?.bind(api)
+  if (!move) throw new Error(MOVE_UNAVAILABLE_REFUSAL)
   try {
     await boundedTurn(async (signal) => {
-      await api.move?.({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
+      await move({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
       await api.wait({ sessionID: sessionId }, { signal })
       const child = await api.get({ sessionID: sessionId }, { signal })
       if (sessionDirectoryOf(child.location) !== directory) {
@@ -852,15 +868,14 @@ export async function finishRoleSession(
 }
 
 async function interruptRole(api: SessionApi, sessionId: string, timeoutMs: number): Promise<void> {
-  if (!api.interrupt)
+  const interrupt = api.interrupt?.bind(api)
+  if (!interrupt)
     throw new TransientError(
       `cannot confirm interruption of role session ${sessionId}: host cancellation is unavailable`,
     )
   try {
     await boundedTurn(
-      (signal) =>
-        api.interrupt?.({ sessionID: sessionId, resume: false }, { signal }) ??
-        Promise.resolve(undefined),
+      (signal) => interrupt({ sessionID: sessionId, resume: false }, { signal }),
       timeoutMs,
     )
   } catch (error) {
@@ -901,10 +916,10 @@ export async function boundedTurn<T>(
   const controller = new AbortController()
   let abort: (() => void) | undefined
   try {
-    if (signal?.aborted) throw new SessionInterruptedError("session turn interrupted")
+    if (signal?.aborted) throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
     const cancelled = new Promise<never>((_resolve, reject) => {
       abort = () => {
-        reject(new SessionInterruptedError("session turn interrupted"))
+        reject(new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE))
         controller.abort()
       }
       signal?.addEventListener("abort", abort, { once: true })
@@ -1024,7 +1039,7 @@ function assertTurnSucceeded(context: TurnContext, messages: readonly unknown[])
   for (const raw of fresh.toReversed()) {
     const message = raw as Message
     const outcome = messageOutcome(message)
-    if (outcome === "interrupted") throw new SessionInterruptedError("session turn interrupted")
+    if (outcome === "interrupted") throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
     if (outcome === "failed") throw new SessionTurnError(formatTurnError(message.error))
     if (outcome === "succeeded") return
   }
@@ -1041,16 +1056,12 @@ function permanentProviderError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false
   const value = error as { type?: unknown; status?: unknown }
   if (value.type === "provider.invalid-request") return true
-  const ClientErrorStart = 400
-  const ServerErrorStart = 500
-  const RequestTimeout = 408
-  const RateLimited = 429
   return (
     typeof value.status === "number" &&
-    value.status >= ClientErrorStart &&
-    value.status < ServerErrorStart &&
-    value.status !== RequestTimeout &&
-    value.status !== RateLimited
+    value.status >= HTTP_CLIENT_ERROR_MIN &&
+    value.status < HTTP_SERVER_ERROR_MIN &&
+    value.status !== HTTP_REQUEST_TIMEOUT &&
+    value.status !== HTTP_TOO_MANY_REQUESTS
   )
 }
 
@@ -1184,10 +1195,10 @@ export function promptBackoffMs(backoffMs: number, attempt: number): number {
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (signal.aborted) throw new SessionInterruptedError("session turn interrupted")
+    if (signal.aborted) throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
     const abort = () => {
       clearTimeout(timer)
-      reject(new SessionInterruptedError("session turn interrupted"))
+      reject(new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE))
     }
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", abort)
