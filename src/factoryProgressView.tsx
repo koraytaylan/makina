@@ -17,6 +17,36 @@ const REASON_PHASES: ReadonlySet<RunState> = new Set([
   "interrupted",
   "unverified",
 ])
+/** Phases that need attention without being a failure: stop requested, stopped, interrupted or unverifiable. */
+const WARNING_PHASES: ReadonlySet<RunState> = new Set([
+  "stopping",
+  "stopped",
+  "interrupted",
+  "unverified",
+])
+
+type Color = RGBA | string
+
+/** Host feedback colors for footer states that must not look like healthy progress. */
+interface ProgressPalette {
+  error: Color
+  warning: Color
+  success: Color
+}
+
+/** Pick the footer color for a phase: failure, attention and completion use feedback colors, live work the accent. */
+function progressColor(phase: RunState, accent: Color, palette?: ProgressPalette): Color {
+  if (!palette) {
+    return accent
+  }
+  if (phase === "failed") {
+    return palette.error
+  }
+  if (phase === "landed") {
+    return palette.success
+  }
+  return WARNING_PHASES.has(phase) ? palette.warning : accent
+}
 
 /** Poll local session-owned state without letting overlapping or obsolete reads replace the display. */
 function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
@@ -65,17 +95,34 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   return (
     <Show when={progress()}>
       {(value) => (
-        <TaskProgressBar progress={value()} accent={props.context.theme.hue.accent[400]} />
+        <TaskProgressBar
+          progress={value()}
+          accent={props.context.theme.hue.accent[400]}
+          palette={{
+            error: props.context.theme.text.feedback.error.base,
+            warning: props.context.theme.text.feedback.warning.base,
+            success: props.context.theme.text.feedback.success.base,
+          }}
+        />
       )}
     </Show>
   )
 }
 
-/** Render current progress with a lifecycle label for stop and terminal states. */
-function TaskProgressBar(props: { progress: FactoryProgressInfo; accent: RGBA | string }) {
+/**
+ * Render current progress with a lifecycle label for stop and terminal states,
+ * colored by phase when a feedback palette is supplied.
+ */
+function TaskProgressBar(props: {
+  progress: FactoryProgressInfo
+  accent: Color
+  palette?: ProgressPalette
+}) {
   return (
     <box paddingX={1}>
-      <text fg={props.accent}>{progressLabel(props.progress)}</text>
+      <text fg={progressColor(props.progress.phase, props.accent, props.palette)}>
+        {progressLabel(props.progress)}
+      </text>
     </box>
   )
 }

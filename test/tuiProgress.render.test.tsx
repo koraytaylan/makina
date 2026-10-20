@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { RGBA } from "@opentui/core"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal, Show } from "solid-js"
@@ -64,7 +65,16 @@ function footerHarness(sessionRoot = () => "session-root") {
       session: { get: () => ({ location: { directory: sessionRoot() } }) },
       location: { default: () => ({ directory: "default-root" }) },
     },
-    theme: { hue: { accent: { 400: "#57a3ff" } } },
+    theme: {
+      hue: { accent: { 400: "#57a3ff" } },
+      text: {
+        feedback: {
+          error: { base: "#ff0000" },
+          warning: { base: "#ffaa00" },
+          success: { base: "#00ff00" },
+        },
+      },
+    },
   } as unknown as TuiContext
   return { context, load, resolveRoot, tick: () => tick(), cleared }
 }
@@ -104,6 +114,46 @@ test.each([
   const frame = setup.captureCharFrame()
   expect(frame).toContain(`███░░░░░░░ 3/8${label}`)
   expect(frame).not.toContain("integration review")
+})
+
+const PALETTE = { error: "#ff0000", warning: "#ffaa00", success: "#00ff00" }
+const ACCENT = "#57a3ff"
+
+test.each([
+  ["running", ACCENT],
+  ["integrating", ACCENT],
+  ["stopping", PALETTE.warning],
+  ["stopped", PALETTE.warning],
+  ["interrupted", PALETTE.warning],
+  ["unverified", PALETTE.warning],
+  ["failed", PALETTE.error],
+  ["landed", PALETTE.success],
+] as const)("colors %s progress with %s", async (phase, color) => {
+  setup = await testRender(
+    () => (
+      <TaskProgressBar
+        progress={{ ...INITIAL_PROGRESS, phase }}
+        accent={ACCENT}
+        palette={PALETTE}
+      />
+    ),
+    { width: 80, height: 3 },
+  )
+  await setup.renderOnce()
+  const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
+  const bar = spans.find((span) => span.text.includes("3/8"))
+  expect(bar?.fg.toInts()).toEqual(RGBA.fromHex(color).toInts())
+})
+
+test("keeps the accent color for every phase when no palette is supplied", async () => {
+  setup = await testRender(
+    () => <TaskProgressBar progress={{ ...INITIAL_PROGRESS, phase: "failed" }} accent={ACCENT} />,
+    { width: 80, height: 3 },
+  )
+  await setup.renderOnce()
+  const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
+  const bar = spans.find((span) => span.text.includes("3/8"))
+  expect(bar?.fg.toInts()).toEqual(RGBA.fromHex(ACCENT).toInts())
 })
 
 test("reuses the bar for review progress once every task is accepted", async () => {
