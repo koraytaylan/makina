@@ -25,7 +25,6 @@ import { admitSessionPrompt, type SessionApi } from "./sessions.ts"
 const PLAN_SLUG_OFFSET = PLAN_NUMBER_WIDTH + "-".length
 // Characters that may continue a plan-name token; a match bordered by one is a different name.
 const PLAN_NAME_BOUNDARY = "[A-Za-z0-9_-]"
-const regexSpecialCharacters = /[.*+?^${}()|[\]\\]/gu
 
 /** Host capabilities and objective for the main-chat planning handoff. */
 export interface AuthorDeps {
@@ -74,7 +73,7 @@ export interface ApproveDeps {
  */
 export function replacePlanName(text: string, from: string, to: string): string {
   if (!text.includes(from)) return text
-  const escaped = from.replace(regexSpecialCharacters, "\\$&")
+  const escaped = RegExp.escape(from)
   const token = new RegExp(`(?<!${PLAN_NAME_BOUNDARY})${escaped}(?!${PLAN_NAME_BOUNDARY})`, "gu")
   // A replacer function keeps `$` sequences in the new name literal.
   return text.replace(token, () => to)

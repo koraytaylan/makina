@@ -252,6 +252,10 @@ describe("plan name rewriting", () => {
   test("replacement text is literal and absent names leave text unchanged", () => {
     expect(replacePlanName("0002-a", "0002-a", "0005-$&")).toBe("0005-$&")
     expect(replacePlanName("nothing here", "0002-a", "0005-a")).toBe("nothing here")
+    // Regular-expression metacharacters in the old name match only themselves.
+    expect(replacePlanName("0002-a.b and 0002-aXb", "0002-a.b", "0005-c")).toBe(
+      "0005-c and 0002-aXb",
+    )
   })
 })
 
