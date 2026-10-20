@@ -48,7 +48,6 @@ import {
   implementCommandPrefixPattern,
   initCommandPrefixPattern,
   planCommandPrefixPattern,
-  planDirectoryPattern,
   stopPlanCommandPrefixPattern,
 } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
@@ -58,7 +57,7 @@ import {
   listPlanningRecords,
   selectPlanningRecord,
 } from "./planningBranch.ts"
-import { PLAN_RECORDS_ROOT, planDirPath } from "./planPaths.ts"
+import { isPublishedPlan, PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { pluginSessions } from "./pluginSessions.ts"
 import { recoverFactoryRun } from "./recover.ts"
 import { RepairAgents } from "./repairAgent.ts"
@@ -578,20 +577,6 @@ async function loadRunTarget(
   }
   plan.relPath = (await planRecordPrefix(root, plan)).slice(0, -1)
   return { plan, config }
-}
-
-/**
- * Whether a loaded plan is the published record its slug names: the slug must
- * be a valid `NNNN-slug` plan name, because it becomes branch, checkpoint and
- * roll-up identity, and the plan must be the canonical `docs/plans/<slug>`
- * entry. `plan.dir` is already canonical, so the entry is compared after
- * resolving its own symlinks; a symlinked published entry is accepted, while
- * any other in-repo directory, or a missing entry, is not.
- */
-async function isPublishedPlan(root: string, plan: Pick<Plan, "dir" | "slug">): Promise<boolean> {
-  if (!planDirectoryPattern.test(plan.slug)) return false
-  const published = await realpath(planDirPath(root, plan.slug)).catch(() => undefined)
-  return published === plan.dir
 }
 
 /**

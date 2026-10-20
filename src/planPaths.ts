@@ -5,6 +5,7 @@
  */
 import { realpath } from "node:fs/promises"
 import { isAbsolute, join, relative, sep } from "node:path"
+import { planDirectoryPattern } from "./patterns.ts"
 
 /** Repository-relative directory of every approved plan record; roles never write it during execution. */
 export const PLAN_RECORDS_ROOT = "docs/plans"
@@ -61,4 +62,21 @@ export async function canonicalCheckoutChild(
     return undefined
   }
   return { canonicalPath, rel: rel.split(sep).join("/") }
+}
+
+/**
+ * Whether a loaded plan is the published record its slug names: the slug must
+ * be a valid `NNNN-slug` plan name, because it becomes branch, checkpoint and
+ * roll-up identity, and the plan must be the canonical `docs/plans/<slug>`
+ * entry. `plan.dir` is already canonical, so the entry is compared after
+ * resolving its own symlinks; a symlinked published entry is accepted, while
+ * any other in-repo directory, or a missing entry, is not.
+ */
+export async function isPublishedPlan(
+  root: string,
+  plan: { dir: string; slug: string },
+): Promise<boolean> {
+  if (!planDirectoryPattern.test(plan.slug)) return false
+  const published = await realpath(planDirPath(root, plan.slug)).catch(() => undefined)
+  return published === plan.dir
 }

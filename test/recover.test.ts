@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
@@ -137,6 +137,22 @@ async function fixture() {
   await saveCheckpoint(root, checkpoint)
   return { root, path, taskPath, checkpoint, published, oldHead }
 }
+
+test("recovery accepts a symlinked published plan entry and refuses a plan outside docs/plans", async () => {
+  const { root } = await seed()
+  await writeFile(join(root, REL, "PLAN.md"), "# Published execution manifest\n")
+  const archived = `archive/${SLUG}`
+  await mkdir(join(root, "archive"))
+  await cp(join(root, REL), join(root, archived), { recursive: true })
+  await expect(recoverFactoryRun(root, archived)).rejects.toThrow(
+    "refused: recovery requires the published plan under docs/plans",
+  )
+  const records = `records/${SLUG}`
+  await mkdir(join(root, "records"))
+  await rename(join(root, REL), join(root, records))
+  await symlink(join("..", "..", records), join(root, REL), "dir")
+  expect(await recoverFactoryRun(root, REL)).toBe(`No saved run to recover for ${SLUG}.`)
+})
 
 test("recovers a legacy saved run, preserves history and progress, and survives normal factory record repair", async () => {
   const h = await fixture()

@@ -31,7 +31,13 @@ import {
 import { isolatedCheckout } from "./lifecycle.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { loadPlan, normalizeTaskStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
-import { PLAN_RECORDS_ROOT, PLAN_ROLLUP_RECORD, planDirPath, planRecordDir } from "./planPaths.ts"
+import {
+  isPublishedPlan,
+  PLAN_RECORDS_ROOT,
+  PLAN_ROLLUP_RECORD,
+  planDirPath,
+  planRecordDir,
+} from "./planPaths.ts"
 import {
   approvedPlanRef,
   planRecordIntegrityIssues,
@@ -437,7 +443,7 @@ async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise
 export async function recoverFactoryRun(directory: string, requested: string): Promise<string> {
   const root = await repositoryRoot(directory)
   const plan = await loadPlan(await resolvePlanDir(root, requested))
-  if (plan.dir !== planDirPath(root, plan.slug)) {
+  if (!(await isPublishedPlan(root, plan))) {
     throw new Error(`refused: recovery requires the published plan under ${PLAN_RECORDS_ROOT}`)
   }
   const release = await acquireLock(root, plan.slug)
