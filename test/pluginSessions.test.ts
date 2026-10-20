@@ -5,6 +5,7 @@ import { join } from "node:path"
 import process from "node:process"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
+import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory } from "../src/execution.ts"
 import { pluginSessions } from "../src/pluginSessions.ts"
 import { finishRoleSession, promptAndExtract, spawnSession } from "../src/sessions.ts"
@@ -283,4 +284,90 @@ test("failed admission-hook registration disposes the existing shell hook", asyn
   } as unknown as PluginContext
   await expect(pluginSessions(context)).rejects.toThrow("admission hook unavailable")
   expect(disposed).toBe(true)
+})
+
+interface RegistryView {
+  sessions: Map<string, { owner: symbol }>
+  prompts: Map<string, unknown>
+}
+
+function registryView(): RegistryView {
+  const host = globalThis as typeof globalThis & Record<symbol, RegistryView | undefined>
+  const registry = host[Symbol.for("opencode-makina.role-shell-environments")]
+  if (!registry) throw new Error("session environment registry is not initialized")
+  return registry
+}
+
+function disposalContext(log: string[], toolFailure?: Error): PluginContext {
+  const handle = (name: string) => ({
+    dispose: () => {
+      log.push(name)
+      return Promise.resolve()
+    },
+  })
+  return {
+    session: {
+      hook: () => Promise.resolve(handle("admissions")),
+      prompt: () => Promise.resolve(),
+    },
+    shell: { hook: () => Promise.resolve(handle("shell")) },
+    tool: {
+      transform: () =>
+        Promise.resolve({
+          dispose: () => {
+            log.push("tools")
+            return toolFailure ? Promise.reject(toolFailure) : Promise.resolve()
+          },
+        }),
+    },
+  } as unknown as PluginContext
+}
+
+test("a rejected tool disposal still releases every hook and purges only this adapter's environments", async () => {
+  const log: string[] = []
+  const owned = await pluginSessions(disposalContext(log, new Error("tool disposal failed")))
+  const other = await pluginSessions(disposalContext([]))
+  cleanups.push(other.dispose)
+  const variables = { TMPDIR: "/scratch/owned" }
+  await owned.api.environment?.({ sessionID: "owned-role", variables })
+  await owned.api.prompt({ sessionID: "owned-role", text: "work", id: "admission" })
+  await other.api.environment?.({ sessionID: "other-role", variables })
+  await other.api.prompt({ sessionID: "other-role", text: "work", id: "admission" })
+  const registry = registryView()
+  expect(registry.prompts.has("owned-role")).toBe(true)
+
+  const failure = await owned.dispose().then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  expect(failure).toBeInstanceOf(AggregateError)
+  expect((failure as AggregateError).message).toContain("tool disposal failed")
+  expect(log).toEqual(["tools", "admissions", "shell"])
+  expect(registry.sessions.has("owned-role")).toBe(false)
+  expect(registry.prompts.has("owned-role")).toBe(false)
+  expect(registry.sessions.has("other-role")).toBe(true)
+  expect(registry.prompts.has("other-role")).toBe(true)
+
+  await other.dispose()
+  expect(registry.sessions.has("other-role")).toBe(false)
+  expect(registry.prompts.has("other-role")).toBe(false)
+})
+
+test("a failed registration cleanup names the registration failure and keeps the cleanup failure", async () => {
+  const context = {
+    session: {
+      hook: () =>
+        Promise.resolve({ dispose: () => Promise.reject(new Error("admission release failed")) }),
+    },
+    shell: { hook: () => Promise.resolve({ dispose: () => Promise.resolve() }) },
+    tool: { transform: () => Promise.reject(new Error("tool registration failed")) },
+  } as unknown as PluginContext
+  const failure = await pluginSessions(context).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  expect(failure).toBeInstanceOf(AggregateError)
+  const aggregate = failure as AggregateError
+  expect(aggregate.message).toBe("tool registration failed")
+  expect(errorMessage(aggregate.errors[1])).toContain("admission release failed")
 })
