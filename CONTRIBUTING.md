@@ -22,7 +22,7 @@ Run these before submitting a change:
 ```sh
 bun run check
 bun run test
-bunx tsc --noEmit
+bunx --no-install tsc --noEmit
 ```
 
 `bun run check` runs Biome's formatter and linter. The project enables Biome's

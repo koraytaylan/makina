@@ -23,7 +23,7 @@ model, never its work turns).
 
 | command | what it does |
 | --- | --- |
-| `/makina-init [path]` | Initializes the current checkout, or a relative/absolute directory path (spaces allowed; missing parent folders are created). `~` and `~/...` expand to your home directory; `~user` is refused rather than treated as a relative folder. Relative paths resolve from the current session directory; an explicit path initializes that exact folder rather than its enclosing repository. New/unborn repositories start with `main`, an empty `chore: initial commit`, then `develop` checked out; existing history and unrelated staged files are preserved, and existing repositories must already be on `develop`. Creates `docs/plans/README.md` with the plan authoring/execution/status contract and `.makina/.gitignore` for runtime artifacts and local `factory.toml` settings; existing scaffold files are never overwritten. Commits only newly created scaffold files on `develop` as `chore(makina): initialize plan scaffold`; reruns with no new files create no commit. Moves the same current session through the host API, confirming visible location or a matching durable `session.moved` event within 30 seconds rather than confusing admission with completion or waiting for the invoking chat to become idle; move failures retain the initialized repository and report a blocker. Requires a configured Git identity. |
+| `/makina-init [path]` | Initializes the current checkout, or a relative/absolute directory path (spaces allowed; missing parent folders are created). `~` and `~/...` expand to your home directory; `~user` is refused rather than treated as a relative folder. Relative paths resolve from the current session directory; an explicit path initializes that exact folder rather than its enclosing repository. New/unborn repositories start with `main`, an empty `chore: initial commit`, then `develop` checked out; existing history and unrelated staged files are preserved, and existing repositories must already be on `develop`. Creates `docs/plans/README.md` with the plan authoring/execution/status contract and `.makina/.gitignore` for runtime artifacts and local `factory.toml` settings; existing scaffold files are never overwritten. Commits only newly created scaffold files on `develop` as `chore(makina): initialize plan scaffold` and reports the committed paths; reruns with no new files create no commit and report `nothing new to commit`. If that commit fails (for example a rejecting hook), the files it would have committed are unstaged and removed before the error is reported, so a rerun recreates and commits them. Moves the same current session through the host API, confirming visible location or a matching durable `session.moved` event within 30 seconds rather than confusing admission with completion or waiting for the invoking chat to become idle; move failures retain the initialized repository and report a blocker. Requires a configured Git identity. |
 | `/makina-plan <objective>` | Records the request and planning role in this chat, returning after admission; the main chat acknowledges and performs preflight itself, then calls `makina_plan` for discovery and authoring. Discovery proposes approach, plan count, boundaries, dependencies and material choices; only meaningful decisions pause for user input. Per-plan architects delegate every task packet to its own reviewer-role author; fresh independent architects resolve medium-or-higher findings in scoped plan reviews, then a separate high-level cross-plan review. One total `concurrency` cap covers all active workers, including nested packet authors; waiting architects release their slots. The host serializes scoped commits on each worker's behalf in a dedicated checkout on `plans/<one-to-three-word-slug>` (`-2`, `-3`, etc. on collisions), without switching or changing the user's checkout. Results return through the main chat's tool, never an idle child-only conversation. |
 | `/makina-plan-approve <branch or N>` | Explicitly approves the entire reviewed batch: validates its exact reviewed commit, clean planning checkout, and all plan contracts, then prepares a squash commit in isolation and fast-forwards the configured `base_branch` checkout to it. Requires the invoking checkout to be clean and on that base branch; conflicts, changed review evidence, and numeric plan collisions refuse without modifying it. Retains the planning branch and worker commits; never implements or deletes an unapproved batch. With no argument, selects the only planning branch; ambiguous selections list branches. |
 | `/makina` | **TUI only**: opens the dashboard for published plans, pending planning batches, and legacy drafts; expand a plan to browse its documents and task packets. Pending plans show their planning branch and explicit approval command and cannot run before approval. |
@@ -364,10 +364,14 @@ review scope, with a live estimate of the remaining wall-clock time. Stage and
 scope names stay out of the footer; when no unit has completed, the total is
 unknown, or the estimate would exceed six hours, it shows `∞` instead of
 inventing a bound. The estimate is recomputed from completed units, elapsed
-work and time since the last completion on every poll. The dashboard stop button and interactive `/makina-stop` are kill
-switches: they confirm the named running sessions, then interrupt every one
-immediately through the host cancellation API, cancel in-flight gates and abort
-prompts rather than waiting for a scheduler boundary; landed work is preserved.
+work and time since the last completion on every poll. Interactive `/makina-stop` is a kill
+switch: it confirms the named running sessions (the current family plus live
+run families), then interrupts every one immediately through the host
+cancellation API, cancels in-flight gates and aborts prompts rather than
+waiting for a scheduler boundary. The dashboard stop button shows a per-plan
+confirmation and writes that plan's stop marker; the run then interrupts its
+active role turns and gates through the host immediately. Landed work is
+preserved either way.
 Targeted `/makina-stop-plan <plan>` writes one run's marker without a dialog. A
 tool-call or session interruption before the run is admitted still refuses.
 The host can unload this server module without user action — an app restart,
@@ -378,7 +382,11 @@ gitignored auto-resume marker is written beside the checkpoint; landed work and
 the plan branch are preserved and no role or gate work is left orphaned. The
 next plugin instance for that location reads the marker and automatically
 resumes the saved run through the normal preflight and lock, delivering the
-final report to the original invoking session when it still exists. A user
+final report to the original invoking session when it still exists. When the
+saved run is not resumed — its preflight refuses, resumption fails, or the
+reload cap is reached — the invoking session receives a report naming the
+actual cause and the manual `/makina-implement` command; a malformed saved
+checkpoint clears its marker instead of being retried on every load. A user
 stop does not create a marker; repeated host reloads are capped at three
 attempts so a broken location cannot loop forever. Reload freely between runs
 or during one: the run resumes instead of being silently lost.
@@ -560,13 +568,15 @@ cat > ~/.config/opencode/plugins/makina/index.ts <<'EOF'
 export { default } from "file:///home/you/Workspace/makina/opencode-makina/src/index.ts"
 EOF
 cat > ~/.config/opencode/plugins/makina/tui.ts <<'EOF'
-// TUI entry: the native /makina-config picker.
+// TUI entry: /makina-config, the /makina dashboard, /makina-stop, role model pickers and progress footer.
 export { default } from "file:///home/you/Workspace/makina/opencode-makina/src/tui.ts"
 EOF
 ```
 
 That is the entire install: `src/index.ts` serves the factory and commands,
-`tui.ts` serves the `/makina-config` picker. (The project keeps its own
+`tui.ts` serves the TUI entry — the `/makina-config` editor, the `/makina`
+dashboard, interactive `/makina-stop`, the role model pickers with
+`/makina-model-reset`, and the progress footer. (The project keeps its own
 `node_modules`; the `file://` imports resolve through the real path.)
 
 ## Factory config
@@ -801,7 +811,7 @@ bun run test    # tests + mock-model runs; requires 80% aggregate line/function 
 bun run check   # Biome formatting and lint checks
 bun run lint    # Biome lint checks only
 bun run format  # Apply Biome formatting
-bunx tsc --noEmit
+bunx --no-install tsc --noEmit
 ```
 
 `bunfig.toml` preloads `@opentui/solid/preload`, so Bun compiles the TUI's
@@ -811,19 +821,16 @@ headlessly with OpenTUI's test renderer (`test/tuiDashboard.render.test.tsx`).
 
 ## Not implemented (yet)
 
-- `task_grain` and `plan_critic_iterations` enforcement (authoring-time
-  concerns of the full Makina host).
-- Factory resume across server restarts: a restarted server means rerunning
-  `/makina-implement`, which resends the full packet for any unfinished task
-  into fresh role children (the stable task worktree keeps the prior work).
+- `task_grain` enforcement (an authoring-time concern of the full Makina host).
 - Token-level role streaming in the main chat: activity and bounded developer
   summaries appear there, while full transcripts remain in the retained child
   sessions; the dashboard and footer currently require local filesystem access.
 
 All worker turns have no overall deadline: task orchestration, development,
 reviews, architect consultations and takeover, conflict resolution, and integration
-may continue until completion or explicit interruption; host-run gates and Git
-commands have no fixed execution cutoff either.
+may continue until completion or explicit interruption. Host-run gates are
+bounded: each defaults to a one-hour deadline that a gate's `timeout_ms`
+overrides; Git commands have no fixed execution cutoff.
 Wait requests renew in bounded 30-second slices without interrupting the worker
 or resubmitting work; other host requests remain bounded as well.
 Completion/extraction retries never resubmit already-admitted work, and admission
