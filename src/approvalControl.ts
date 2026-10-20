@@ -6,13 +6,14 @@
  * watcher turns into an aborted signal, so the proof run unwinds and nothing
  * lands. Factory runs keep their own markers under `.makina/factory/`.
  */
-import { mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { pidIsLive } from "./checkpoint.ts"
 import { makinaStateHome, repoKey } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { ignoreRejection, noop } from "./noop.ts"
+import { pathPresent } from "./fsPath.ts"
+import { noop } from "./noop.ts"
 
 const APPROVAL_STOP_POLL_INTERVAL_MS = 500
 const LOCK_SUFFIX = ".lock"
@@ -72,12 +73,18 @@ export async function startApprovalControl(
   const onParentAbort = (): void => controller.abort(parent.reason)
   if (parent.aborted) onParentAbort()
   else parent.addEventListener("abort", onParentAbort, { once: true })
+  // Only a provably absent marker means "no stop"; an unreadable one fails toward stopping.
   const poll = setInterval(() => {
-    ignoreRejection(
-      stat(approvalStopPath(root, token)).then(
-        () => controller.abort(new Error(APPROVAL_STOP_REASON)),
-        () => undefined,
-      ),
+    pathPresent(approvalStopPath(root, token)).then(
+      (present) => {
+        if (present) controller.abort(new Error(APPROVAL_STOP_REASON))
+      },
+      (error: unknown) =>
+        controller.abort(
+          new Error(`${APPROVAL_STOP_REASON} (stop marker unverifiable: ${errorMessage(error)})`, {
+            cause: error,
+          }),
+        ),
     )
   }, pollIntervalMs)
   let disposed = false
@@ -168,7 +175,8 @@ export async function liveApprovals(root: string): Promise<ApprovalStopTarget[]>
  * after the write guarantees the owner either observes the marker or removes it,
  * while an absent lock means the approval already finished and this request
  * removes its own marker. No interleaving leaves an orphan marker behind.
- * @throws {Error} When the approval's lock is gone, so a finished approval is never reported stopped.
+ * @throws {Error} When the approval's lock is gone, so a finished approval is never reported
+ * stopped, or with the real cause when the lock's presence cannot be determined.
  */
 export async function requestApprovalStop(root: string, token: string): Promise<void> {
   const finished = new Error("the plan approval already finished")
@@ -180,14 +188,8 @@ export async function requestApprovalStop(root: string, token: string): Promise<
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw finished
     throw error
   }
-  const present = await stat(lockPath(root, token)).then(
-    () => true,
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return false
-      throw error
-    },
-  )
-  if (present) return
+  // Only a provably absent lock is a finished approval; other stat failures propagate.
+  if (await pathPresent(lockPath(root, token))) return
   await rm(marker, { force: true })
   // Another live approval's lock keeps the directory in place.
   await rmdir(approvalControlDir(root)).catch(noop)

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
@@ -144,4 +144,28 @@ test("a stop for an approval finished beside a live one leaves no orphan marker"
   expect(other.signal.aborted).toBe(false)
   await other.dispose()
   await expect(readdir(approvalControlDir(root))).rejects.toThrow("ENOENT")
+})
+
+test("an unverifiable stop marker fails toward stopping the approval", async () => {
+  const control = await startApprovalControl(root, new AbortController().signal, POLL_INTERVAL_MS)
+  const [{ token }] = await liveApprovals(root)
+  // A self-referencing symlink makes stat fail with ELOOP rather than ENOENT.
+  const marker = approvalStopPath(root, token)
+  await symlink(marker, marker)
+  expect(await aborted(control.signal)).toBe(true)
+  const reason = (control.signal.reason as Error).message
+  expect(reason.startsWith(APPROVAL_STOP_REASON)).toBe(true)
+  expect(reason).toContain("ELOOP")
+  await control.dispose()
+  expect(await liveApprovals(root)).toEqual([])
+})
+
+test("a stop request reports an unverifiable lock's real cause instead of a finished approval", async () => {
+  const directory = approvalControlDir(root)
+  await mkdir(directory, { recursive: true })
+  const lock = join(directory, "looping.lock")
+  await symlink(lock, lock)
+  await expect(requestApprovalStop(root, "looping")).rejects.toThrow("ELOOP")
+  // The marker stays so the owner, if it exists, still observes the stop.
+  expect(await Bun.file(approvalStopPath(root, "looping")).exists()).toBe(true)
 })
