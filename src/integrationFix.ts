@@ -25,6 +25,12 @@ import { architectVerificationRules } from "./verification.ts"
 /** A finding's trailing `:12`, `:12:4` or `:12-20` locator, so findings group by file. */
 const FINDING_LOCATOR_PATTERN = /:\d+(?:[-:]\d+)*$/u
 
+/** Any run of leading `./` segments, which name the same repository-relative path. */
+const LEADING_CURRENT_DIRECTORY_PATTERN = /^(?:\.\/)+/u
+
+/** Consecutive path separators, which Git treats as one. */
+const REPEATED_SEPARATOR_PATTERN = /\/{2,}/gu
+
 /** One architect cannot reliably clear an unbounded finding list in a single turn. */
 const MAX_FINDINGS_PER_FIX_PASS = 8
 
@@ -68,9 +74,19 @@ function boundedChunks(findings: Finding[]): Finding[][] {
   )
 }
 
-/** The file a finding names, without a trailing `:line`, `:line:column` or `:start-end` locator. */
-function findingPath(finding: Finding): string {
-  return (finding.file ?? "").replace(FINDING_LOCATOR_PATTERN, "")
+/**
+ * The repository-relative file a finding names, without a trailing `:line`,
+ * `:line:column` or `:start-end` locator. Surrounding whitespace, leading
+ * `./` segments, repeated separators and Windows separators are normalized so one file always groups, and
+ * is judged, under a single spelling.
+ */
+export function findingPath(finding: Finding): string {
+  return (finding.file ?? "")
+    .trim()
+    .replace(FINDING_LOCATOR_PATTERN, "")
+    .replaceAll("\\", "/")
+    .replace(REPEATED_SEPARATOR_PATTERN, "/")
+    .replace(LEADING_CURRENT_DIRECTORY_PATTERN, "")
 }
 
 /** Locale-independent ordering by UTF-16 code unit. */

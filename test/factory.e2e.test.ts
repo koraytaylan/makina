@@ -3304,6 +3304,80 @@ test("an amendment architect that edits outside the plan record fails closed unc
   expect(await gitOk(h.root, ["log", "-1", "--format=%s"])).not.toStartWith("chore: land plan")
 })
 
+test("an amendment architect's staged move out of the implementation is judged by both paths", async () => {
+  const h = await harness("amendment-staged-move", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: () =>
+      verdictReply("REJECT", [
+        {
+          title: "the approved criterion needs an amendment",
+          severity: "major",
+          file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
+        },
+      ]),
+    amendment: async ({ prompt }) => {
+      const checkout = join(criterionFileOf(prompt), "..", "..", "..", "..", "..")
+      // Rename detection would list only the destination inside the plan record.
+      await gitOk(checkout, ["mv", "src/mathmod.ts", `${PLAN_RECORD_PATH}/mathmod.ts`])
+      return "Moved the module beside the criterion."
+    },
+  })
+  await seedOwnerAuthorization(h.root)
+  const rejection = await h.run().then(
+    () => undefined,
+    (thrown: unknown) => thrown,
+  )
+  expect(rejection).toBeInstanceOf(Error)
+  expect((rejection as Error).message).toContain(
+    "Plan amendment architect changed paths outside the plan record: src/mathmod.ts",
+  )
+  expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
+    "record owner-authorized amendment",
+  )
+})
+
+test("a finding whose note cites the plan record, or whose file is a sibling plan, is fixed normally", async () => {
+  let fixes = 0
+  let amendments = 0
+  const h = await harness("plan-record-citation", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ({ ordinal }) =>
+      ordinal === 1
+        ? verdictReply("REJECT", [
+            {
+              title: "subtraction ignores the documented sign rule",
+              severity: "major",
+              file: "src/mathmod.ts:2",
+              note: `see ${PLAN_RECORD_PATH}/PLAN.md "Done when"`,
+            },
+            {
+              title: "a sibling plan's note is stale",
+              severity: "major",
+              file: `${PLAN_RECORD_PATH}-follow-up/NOTES.md:1`,
+            },
+          ])
+        : verdictReply("ACCEPT"),
+    integrationFix: async ({ prompt }) => {
+      fixes++
+      expect(prompt).toContain("subtraction ignores the documented sign rule")
+      await writeFile(join(checkoutOf(prompt), "docs", "sign-rule.md"), "sign rule fixed\n")
+      return "Fixed the cited behavior."
+    },
+    amendment: () => {
+      amendments++
+      return "No amendment."
+    },
+  })
+  await seedOwnerAuthorization(h.root)
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  expect(report).not.toContain("protected plan-record change")
+  expect(fixes).toBe(1)
+  expect(amendments).toBe(0)
+})
+
 test("a repeated protected-record finding does not spend a second amendment", async () => {
   let amendments = 0
   const h = await harness("repeated-protected-amendment", "true", {

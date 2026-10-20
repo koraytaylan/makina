@@ -12,6 +12,7 @@ import {
   spawnTrackedSession,
 } from "./factoryContext.ts"
 import { git, gitOk, revParse } from "./git.ts"
+import { findingPath } from "./integrationFix.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
 import { integrationChecks } from "./planChecks.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
@@ -23,6 +24,9 @@ import { architectVerificationRules } from "./verification.ts"
 
 /** One owner-authorized amendment escalation per run; a second protected-record finding fails closed. */
 const MAX_PLAN_AMENDMENT_ATTEMPTS = 1
+
+/** Trailing separators on a checkout path, so a finding inside it is relativized exactly once. */
+const TRAILING_SEPARATOR_PATTERN = /\/+$/u
 
 /** The plan owner's read-only authorization record, relative to the plan directory. */
 const AUTHORIZATION_RECORD = "AUTHORIZATION.md"
@@ -38,7 +42,7 @@ export async function protectedRecordBlock(options: {
 }): Promise<IntegrationRound | undefined> {
   const { deps, checkpoint, integrationWorktree, round, blocking, progress } = options
   const finding = blocking.find((candidate) =>
-    findingTouchesPlanRecord(candidate, deps.plan.relPath),
+    findingTouchesPlanRecord(candidate, deps.plan.relPath, integrationWorktree),
   )
   if (!finding) return undefined
   if ((progress.amendmentAttempts ?? 0) >= MAX_PLAN_AMENDMENT_ATTEMPTS) {
@@ -261,7 +265,8 @@ async function authorizationRecordChanged(
  */
 async function assertOnlyPlanRecordChanges(worktree: string, planRelPath: string): Promise<void> {
   const [modified, untracked] = await Promise.all([
-    gitOk(worktree, ["diff", "--name-only", "-z", "HEAD"]),
+    // Without rename pairing, a staged move into the record also lists its deleted source.
+    gitOk(worktree, ["diff", "--name-only", "--no-renames", "-z", "HEAD"]),
     gitOk(worktree, ["ls-files", "--others", "--exclude-standard", "-z"]),
   ])
   const outside = [...modified.split("\0"), ...untracked.split("\0")]
@@ -294,9 +299,23 @@ async function commitPlanAmendment(
   return true
 }
 
-/** A finding that names the protected plan record cannot be fixed by an integration role. */
-function findingTouchesPlanRecord(finding: Finding, planRelPath: string): boolean {
-  return [finding.file, finding.note].some(
-    (text) => typeof text === "string" && text.includes(planRelPath),
-  )
+/**
+ * A finding whose file lies in the protected plan record cannot be fixed by an
+ * integration role. Only the finding's file is judged, with the same locator
+ * stripping and normalization that groups fix batches, and with a path-segment
+ * boundary: a note that merely cites a plan criterion, or a sibling plan whose
+ * directory shares the prefix, is an ordinary finding for the fix pass, where
+ * plan-record edits are still restored and a non-converging pass fails closed.
+ * An absolute path inside the integration checkout is judged relative to it.
+ */
+export function findingTouchesPlanRecord(
+  finding: Finding,
+  planRelPath: string,
+  integrationWorktree?: string,
+): boolean {
+  const path = findingPath(finding)
+  const checkout = integrationWorktree?.replace(TRAILING_SEPARATOR_PATTERN, "")
+  const relative =
+    checkout && path.startsWith(`${checkout}/`) ? path.slice(checkout.length + 1) : path
+  return relative === planRelPath || relative.startsWith(`${planRelPath}/`)
 }
