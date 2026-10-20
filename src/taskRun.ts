@@ -66,7 +66,7 @@ import {
   type TaskOrchestrator,
   type TaskProgress,
 } from "./taskOrchestrator.ts"
-import type { DeveloperFailure, Plan, Task, TaskCheckpoint, Verdict } from "./types.ts"
+import type { DeveloperFailure, Task, TaskCheckpoint, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
 import { architectVerificationRules } from "./verification.ts"
 

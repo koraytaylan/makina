@@ -932,10 +932,6 @@ test("an unload during auto-resume admission keeps the marker without starting t
   expect(resumeNotice(api)).toBeUndefined()
 })
 
-/** Admitted coordinator turns; host reports are delivered separately and do not count. */
-const coordinatorPrompts = (api: CommandSessions) =>
-  api.parentPrompts.filter((text) => text.startsWith("/makina-implement"))
-
 test("the implementation command refuses an unknown plan before admitting a model turn", async () => {
   await repository()
   const api = new CommandSessions()

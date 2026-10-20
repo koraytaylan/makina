@@ -140,17 +140,6 @@ interface PlanDocument {
   executionChecks?: Plan["executionChecks"]
 }
 
-/**
- * Read `PLAN.md`'s frontmatter: the plan-level `depends_on` list (sibling plan
- * slugs) and its `status`. Missing frontmatter is tolerated — a plan simply
- * starts as `todo` with no dependencies — but a present field must be
- * well-formed, and a malformed one is an authoring issue.
- * @throws When the file cannot be read; unreadable input never parses as empty.
- */
-async function parsePlanDocument(path: string): Promise<PlanDocument> {
-  return parsePlanText(await readFile(path, "utf8"), false)
-}
-
 function emptyPlanDocument(issues: string[] = []): PlanDocument {
   return { status: "todo", dependsOn: [], issues }
 }

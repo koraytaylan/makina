@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises"
-import { basename, isAbsolute, join, resolve } from "node:path"
+import { basename, isAbsolute, resolve } from "node:path"
 import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"

@@ -1,6 +1,6 @@
 import { createHash, type Hash } from "node:crypto"
 import { readdir, realpath } from "node:fs/promises"
-import { isAbsolute, join, relative } from "node:path"
+import { isAbsolute, relative } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { frameRecord, SNAPSHOT_DIFF, snapshotEntry } from "./checkoutSnapshot.ts"
 import { factoryDir, loadCheckpoint } from "./checkpoint.ts"

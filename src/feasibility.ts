@@ -1,4 +1,3 @@
-import { join } from "node:path"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"

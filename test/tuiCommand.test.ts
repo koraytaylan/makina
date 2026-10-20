@@ -1,25 +1,7 @@
-import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
-import { homedir } from "node:os"
-import { join } from "node:path"
-import process from "node:process"
+import { expect, test } from "bun:test"
 import type { ToastOptions } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { invokingLocation, makinaCommand } from "../src/tuiCommand.ts"
-
-const dirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
-})
-
-async function scratch(): Promise<string> {
-  const cache = process.env.TMPDIR ?? join(homedir(), ".cache")
-  await mkdir(cache, { recursive: true })
-  const dir = await realpath(await mkdtemp(join(cache, "makina-tui-command-")))
-  dirs.push(dir)
-  return dir
-}
 
 function toastContext(): { context: TuiContext; toasts: Promise<ToastOptions> } {
   const shown = Promise.withResolvers<ToastOptions>()

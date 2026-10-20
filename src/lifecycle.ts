@@ -12,7 +12,6 @@ import {
 } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
 import { git, gitOk, revParse, withDisposableWorktree } from "./git.ts"
-import { noop } from "./noop.ts"
 import { pendingTasks, taskChecks } from "./planChecks.ts"
 import { foldSequentially, forEachSequentially } from "./sequential.ts"
 import type { ExecutionCheck, FactoryConfig, Gate, Plan } from "./types.ts"

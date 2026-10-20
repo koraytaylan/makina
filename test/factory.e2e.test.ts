@@ -8,7 +8,7 @@
  * the proof commands are `bun run checks/verify-*.ts` scripts shipped in the
  * fixture repo.
  */
-import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { afterEach, expect, spyOn, test } from "bun:test"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { execFile } from "node:child_process"
 import { writeFileSync } from "node:fs"
@@ -37,7 +37,6 @@ import { runTaskModel } from "./taskModel.ts"
 
 const regexPattern1 = /# Task (010\d-\S+)/u
 const regexPattern2 = /checkout: (\S+)/u
-const regexPattern3 = /merged_as: "[0-9a-f]{40}"/u
 const regexPattern4 = /task worktree: (\S+)/u
 const CHECKOUT_PUNCTUATION = /\.$/u
 const REVIEW_CHECKOUT = /review checkout pinned to the reviewed plan branch: (\S+)/u
