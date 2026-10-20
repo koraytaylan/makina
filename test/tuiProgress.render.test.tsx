@@ -79,12 +79,16 @@ function footerHarness(sessionRoot = () => "session-root") {
   return { context, load, resolveRoot, tick: () => tick(), cleared }
 }
 
+const PALETTE = { error: "#ff0000", warning: "#ffaa00", success: "#00ff00" }
+const ACCENT = "#57a3ff"
+
 test("renders the active task count as a progress bar", async () => {
   setup = await testRender(
     () => (
       <TaskProgressBar
         progress={{ slug: "0001-progress", phase: "running", completed: 3, total: 8 }}
-        accent="#57a3ff"
+        accent={ACCENT}
+        palette={PALETTE}
       />
     ),
     { width: 60, height: 3 },
@@ -107,7 +111,13 @@ test.each([
   ["unverified", " · lock unverified"],
 ] as const)("renders %s lifecycle progress", async (phase, label) => {
   setup = await testRender(
-    () => <TaskProgressBar progress={{ ...INITIAL_PROGRESS, phase }} accent="#57a3ff" />,
+    () => (
+      <TaskProgressBar
+        progress={{ ...INITIAL_PROGRESS, phase }}
+        accent={ACCENT}
+        palette={PALETTE}
+      />
+    ),
     { width: 80, height: 3 },
   )
   await setup.renderOnce()
@@ -115,9 +125,6 @@ test.each([
   expect(frame).toContain(`███░░░░░░░ 3/8${label}`)
   expect(frame).not.toContain("integration review")
 })
-
-const PALETTE = { error: "#ff0000", warning: "#ffaa00", success: "#00ff00" }
-const ACCENT = "#57a3ff"
 
 test.each([
   ["running", ACCENT],
@@ -145,17 +152,6 @@ test.each([
   expect(bar?.fg.toInts()).toEqual(RGBA.fromHex(color).toInts())
 })
 
-test("keeps the accent color for every phase when no palette is supplied", async () => {
-  setup = await testRender(
-    () => <TaskProgressBar progress={{ ...INITIAL_PROGRESS, phase: "failed" }} accent={ACCENT} />,
-    { width: 80, height: 3 },
-  )
-  await setup.renderOnce()
-  const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
-  const bar = spans.find((span) => span.text.includes("3/8"))
-  expect(bar?.fg.toInts()).toEqual(RGBA.fromHex(ACCENT).toInts())
-})
-
 test("reuses the bar for review progress once every task is accepted", async () => {
   const now = Date.now()
   const activity = {
@@ -171,7 +167,8 @@ test("reuses the bar for review progress once every task is accepted", async () 
     () => (
       <TaskProgressBar
         progress={{ ...INITIAL_PROGRESS, completed: 8, total: 8, phase: "integrating", activity }}
-        accent="#57a3ff"
+        accent={ACCENT}
+        palette={PALETTE}
       />
     ),
     { width: 100, height: 3 },
@@ -200,7 +197,8 @@ test("keeps the task bar while tasks are still incomplete", async () => {
     () => (
       <TaskProgressBar
         progress={{ ...INITIAL_PROGRESS, phase: "integrating", activity }}
-        accent="#57a3ff"
+        accent={ACCENT}
+        palette={PALETTE}
       />
     ),
     { width: 100, height: 3 },
@@ -371,7 +369,8 @@ test("names an unverifiable lock and truncates long causes by code point", async
     () => (
       <TaskProgressBar
         progress={{ ...INITIAL_PROGRESS, phase: "unverified", reason }}
-        accent="#57a3ff"
+        accent={ACCENT}
+        palette={PALETTE}
       />
     ),
     { width: WIDE_FRAME_WIDTH, height: 3 },

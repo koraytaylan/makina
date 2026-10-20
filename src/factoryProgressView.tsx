@@ -37,10 +37,7 @@ interface ProgressPalette {
 }
 
 /** Pick the footer color for a phase: failure, attention and completion use feedback colors, live work the accent. */
-function progressColor(phase: RunState, accent: Color, palette?: ProgressPalette): Color {
-  if (!palette) {
-    return accent
-  }
+function progressColor(phase: RunState, accent: Color, palette: ProgressPalette): Color {
   if (phase === "failed") {
     return palette.error
   }
@@ -110,12 +107,12 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
 
 /**
  * Render current progress with a lifecycle label for stop and terminal states,
- * colored by phase when a feedback palette is supplied.
+ * colored by phase.
  */
 function TaskProgressBar(props: {
   progress: FactoryProgressInfo
   accent: Color
-  palette?: ProgressPalette
+  palette: ProgressPalette
 }) {
   return (
     <box paddingX={1}>
