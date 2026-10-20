@@ -623,7 +623,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.agent_retries` | `3` | transient model/network retries, backoff doubling up to 30 s per retry |
 | `caps.agent_retry_backoff_ms` | `500` | backoff before the first retry |
 | `caps.plan_critic_iterations` | `3` | bounded author/independent-review passes per plan |
-| `caps.integration_review_iterations` | `3` | consecutive integration review rounds allowed without a strictly smaller finding count and complete coverage; convergent rounds continue up to four times this value in total, shared across resumes |
+| `caps.integration_review_iterations` | `3` | consecutive integration review rounds allowed without a strictly smaller finding count and complete coverage; convergent rounds continue up to four times this value in total, shared across resumes; main-chat planning's high-level integration review instead treats it as a hard total of review rounds, with no convergence extension and no four-times ceiling |
 | `[[gates]]` | one `true`/`true` | all gates run on the completed integration checkout |
 | `gates.scope` | `"integration"` | only explicit `"task"` gates also run after task development; designate lightweight proofs, never full suites |
 | `gates.inputs` | absent | optional complete repo-relative input globs for content-addressed reuse of successful proofs; omitted means always execute |
