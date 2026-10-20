@@ -23,7 +23,7 @@ export interface MakinaCommandSpec {
 /**
  * Build a Makina palette and slash command. The body runs in the background so
  * dispatch never blocks, and any rejection is shown as an error toast titled
- * `failureTitle`; a failing toast is itself ignored rather than unhandled.
+ * `failureTitle`.
  */
 export function makinaCommand(context: TuiContext, spec: MakinaCommandSpec): KeymapCommand {
   return {
@@ -35,24 +35,20 @@ export function makinaCommand(context: TuiContext, spec: MakinaCommandSpec): Key
     run: () => {
       ignoreRejection(
         spec.run(context).catch((error: unknown) => {
-          ignoreRejection(
-            context.ui.toast.show({
-              title: spec.failureTitle,
-              message: errorMessage(error),
-              variant: "error",
-            }),
-          )
+          context.ui.toast.show({
+            title: spec.failureTitle,
+            message: errorMessage(error),
+            variant: "error",
+          })
         }),
       )
     },
   }
 }
 
-/** Tell the user a settings dialog was cancelled before anything was written; a failing toast is ignored. */
+/** Tell the user a settings dialog was cancelled before anything was written. */
 export function showCancelledToast(context: TuiContext): void {
-  ignoreRejection(
-    context.ui.toast.show({ message: "Cancelled — nothing written", variant: "info" }),
-  )
+  context.ui.toast.show({ message: "Cancelled — nothing written", variant: "info" })
 }
 
 /** The location a TUI command was invoked from, or the host default when none is attached. */

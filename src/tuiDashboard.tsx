@@ -1307,12 +1307,12 @@ async function startDashboardRun(options: {
   }
   const refusal = runRefusal(plan)
   if (refusal) {
-    await props.context.ui.toast.show({ ...refusal, variant: "info" })
+    props.context.ui.toast.show({ ...refusal, variant: "info" })
     return
   }
   const pending = runAdmissions.get(key)
   if (pending && Date.now() < pending.expiresAt) {
-    await props.context.ui.toast.show({
+    props.context.ui.toast.show({
       title: "Makina run already requested",
       message: `${plan.slug}: a run request is already being admitted; the dashboard updates when the run starts.`,
       variant: "info",
@@ -1365,14 +1365,14 @@ async function requestDashboardRun(
     if (props.context.ui.tabs.enabled()) {
       props.context.ui.tabs.focus(sessionId)
     }
-    await props.context.ui.toast.show({
+    props.context.ui.toast.show({
       title: "Makina run requested",
       message: `${delivery === "queue" ? "Queued" : "Sent"} /makina-implement ${plan.slug} in its session; the run's report confirms admission and the dashboard updates as checkpoints change.`,
       variant: "info",
     })
     await reload()
   } catch (cause) {
-    await props.context.ui.toast.show({
+    props.context.ui.toast.show({
       title: sent ? "Makina run requested; follow-up UI failed" : "Could not start Makina run",
       message: errorMessage(cause),
       variant: "error",
@@ -1437,7 +1437,7 @@ async function runSessionId(
   }
   const model = selectedModelRef(props.context)
   if (!model) {
-    await props.context.ui.toast.show({
+    props.context.ui.toast.show({
       title: "Select a model first",
       message:
         "Makina refuses to create a run session without a selected model — the run session is where the factory's turns evolve, and a model-less session runs on an arbitrary catalog default.",
@@ -1476,13 +1476,13 @@ async function requestDashboardStop(options: {
   try {
     await requestStop(props.root, plan.slug, "dashboard")
     await reload()
-    await props.context.ui.toast.show({
+    props.context.ui.toast.show({
       title: "Stop requested",
       message: `${plan.slug} interrupts active role turns and gates, then stops.`,
       variant: "info",
     })
   } catch (cause) {
-    await props.context.ui.toast.show({
+    props.context.ui.toast.show({
       title: "Could not request stop",
       message: errorMessage(cause),
       variant: "error",
@@ -1596,7 +1596,7 @@ async function openDashboardTab(
     context.ui.router.navigate({ type: "session", sessionID: session.id })
   }
 
-  await showDashboardPanel(context, panelName, session.id)
+  showDashboardPanel(context, panelName, session.id)
 }
 
 function findActiveDashboardSession(context: TuiContext, directory: string) {
@@ -1629,7 +1629,7 @@ async function createDashboardSession(context: TuiContext, location: { directory
   try {
     const model = selectedModelRef(context)
     if (!model) {
-      await context.ui.toast.show({
+      context.ui.toast.show({
         title: "Select a model first",
         message: "Makina refuses to create a dashboard session without a selected model.",
         variant: "error",
@@ -1643,7 +1643,7 @@ async function createDashboardSession(context: TuiContext, location: { directory
       model,
     })
   } catch (cause) {
-    await context.ui.toast.show({
+    context.ui.toast.show({
       title: "Could not open Makina",
       message: errorMessage(cause),
       variant: "error",
@@ -1651,17 +1651,13 @@ async function createDashboardSession(context: TuiContext, location: { directory
   }
 }
 
-async function showDashboardPanel(
-  context: TuiContext,
-  panelName: string,
-  sessionId: string,
-): Promise<void> {
+function showDashboardPanel(context: TuiContext, panelName: string, sessionId: string): void {
   const activePanel = context.ui.panel.current()
   if (activePanel?.name === panelName && activePanel.sessionID === sessionId) {
     return
   }
   if (!context.ui.panel.open(panelName, { presentation: "fullscreen" })) {
-    await context.ui.toast.show({
+    context.ui.toast.show({
       title: "Could not open Makina",
       message: "The session panel is unavailable in this view.",
       variant: "warning",

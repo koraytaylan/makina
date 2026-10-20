@@ -8,7 +8,6 @@ import {
   type ModelRole,
 } from "./configModelEdit.ts"
 import { repositoryRoot } from "./git.ts"
-import { ignoreRejection } from "./noop.ts"
 import { invokingLocation, makinaCommand, showCancelledToast } from "./tuiCommand.ts"
 
 const INHERIT_MODEL = "inherit"
@@ -65,22 +64,18 @@ async function resetRoleModels(context: TuiContext): Promise<void> {
   const text = await readFactoryConfigText(root)
   const next = editedAllRoleModels(text)
   if (next === text) {
-    ignoreRejection(
-      context.ui.toast.show({
-        message: "No role model preferences to remove; every role already inherits",
-        variant: "info",
-      }),
-    )
+    context.ui.toast.show({
+      message: "No role model preferences to remove; every role already inherits",
+      variant: "info",
+    })
     return
   }
   await writeFactoryConfigText(root, next)
-  ignoreRejection(
-    context.ui.toast.show({
-      title: "Makina models reset",
-      message: "All roles use the main chat selection · chat model unchanged",
-      variant: "success",
-    }),
-  )
+  context.ui.toast.show({
+    title: "Makina models reset",
+    message: "All roles use the main chat selection · chat model unchanged",
+    variant: "success",
+  })
 }
 
 async function runRoleModelPicker(context: TuiContext, role: ModelRole): Promise<void> {
@@ -101,19 +96,15 @@ async function runRoleModelPicker(context: TuiContext, role: ModelRole): Promise
   const text = await readFactoryConfigText(root)
   const next = editedRoleModel(text, role, selected)
   if (next === text) {
-    ignoreRejection(
-      context.ui.toast.show({ message: `${ROLE_LABELS[role]} model unchanged`, variant: "info" }),
-    )
+    context.ui.toast.show({ message: `${ROLE_LABELS[role]} model unchanged`, variant: "info" })
     return
   }
   await writeFactoryConfigText(root, next)
-  ignoreRejection(
-    context.ui.toast.show({
-      title: `${ROLE_LABELS[role]} model saved`,
-      message: `${selected ?? "Use main chat model"} · chat model unchanged`,
-      variant: "success",
-    }),
-  )
+  context.ui.toast.show({
+    title: `${ROLE_LABELS[role]} model saved`,
+    message: `${selected ?? "Use main chat model"} · chat model unchanged`,
+    variant: "success",
+  })
 }
 
 async function pickRoleModel(

@@ -69,7 +69,6 @@ async function fixture(
       toast: {
         show: (input: unknown) => {
           completion.resolve(input)
-          return Promise.resolve()
         },
       },
       dialog: {

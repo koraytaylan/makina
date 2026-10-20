@@ -10,7 +10,6 @@ function toastContext(): { context: TuiContext; toasts: Promise<ToastOptions> } 
       toast: {
         show: (toast: ToastOptions) => {
           shown.resolve(toast)
-          return Promise.resolve()
         },
       },
     },

@@ -3,7 +3,6 @@ import { liveApprovals, requestApprovalStop } from "./approvalControl.ts"
 import { factoryStateSlugs, loadCheckpoint, requestStop, runLockIsLive } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { tryRepositoryRoot } from "./git.ts"
-import { ignoreRejection } from "./noop.ts"
 import { invokingLocation, makinaCommand } from "./tuiCommand.ts"
 
 const MAX_LISTED_SESSIONS = 20
@@ -47,12 +46,10 @@ async function runStop(context: TuiContext): Promise<void> {
     .filter((session) => relevant.ids.has(session.id))
     .filter((session) => context.data.session.status(session.id) === "running")
   if (sessions.length === 0 && markers.length === 0) {
-    ignoreRejection(
-      context.ui.toast.show({
-        message: "Nothing relevant is running; no sessions or Makina runs were stopped",
-        variant: "info",
-      }),
-    )
+    context.ui.toast.show({
+      message: "Nothing relevant is running; no sessions or Makina runs were stopped",
+      variant: "info",
+    })
     return
   }
   const confirmed = await context.ui.dialog.confirm({
@@ -65,9 +62,7 @@ async function runStop(context: TuiContext): Promise<void> {
     label: { confirm: "Stop immediately", cancel: "Cancel" },
   })
   if (!confirmed) {
-    ignoreRejection(
-      context.ui.toast.show({ message: "Cancelled — nothing was stopped", variant: "info" }),
-    )
+    context.ui.toast.show({ message: "Cancelled — nothing was stopped", variant: "info" })
     return
   }
   // Write Makina stop markers first so the factory records a stopped run instead
@@ -86,7 +81,7 @@ async function runStop(context: TuiContext): Promise<void> {
     })),
     unresolved,
   )
-  ignoreRejection(context.ui.toast.show(outcome))
+  context.ui.toast.show(outcome)
 }
 
 /** One stop operation paired with its settled result; a missing result never counts as success. */

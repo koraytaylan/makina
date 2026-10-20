@@ -13,7 +13,6 @@ import { parseFactoryConfig, readFactoryConfigText, writeFactoryConfigText } fro
 import { type ConfigValues, editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { tryRepositoryRoot } from "./git.ts"
-import { ignoreRejection } from "./noop.ts"
 import { invokingLocation, makinaCommand, showCancelledToast } from "./tuiCommand.ts"
 import { registerMakinaDashboard } from "./tuiDashboard.tsx"
 import { registerRoleModelPickers } from "./tuiModel.ts"
@@ -86,23 +85,19 @@ async function runConfig(context: TuiContext): Promise<void> {
 }
 
 function showRefusedToast(context: TuiContext, root: string): void {
-  ignoreRejection(
-    context.ui.toast.show({
-      title: "Makina config refused",
-      message: `${root} is not a git repository — the factory works inside git repositories only`,
-      variant: "error",
-      duration: TOAST_DURATION_MS,
-    }),
-  )
+  context.ui.toast.show({
+    title: "Makina config refused",
+    message: `${root} is not a git repository — the factory works inside git repositories only`,
+    variant: "error",
+    duration: TOAST_DURATION_MS,
+  })
 }
 
 function showUnchangedToast(context: TuiContext): void {
-  ignoreRejection(
-    context.ui.toast.show({
-      message: "Nothing to change — settings untouched",
-      variant: "info",
-    }),
-  )
+  context.ui.toast.show({
+    message: "Nothing to change — settings untouched",
+    variant: "info",
+  })
 }
 
 /** Parse the current settings for prompt defaults, refusing an invalid file before any dialog opens. */
@@ -258,14 +253,12 @@ function showWrittenToast(
     `land: ${editedSummary(before.landStrategy, values.land_strategy)}`,
     `concurrency: ${editedSummary(String(before.concurrency), values.concurrency === undefined ? undefined : String(after.concurrency))}`,
   ].join(" · ")
-  ignoreRejection(
-    context.ui.toast.show({
-      title: "Factory settings written",
-      message: summary,
-      variant: "success",
-      duration: TOAST_DURATION_MS,
-    }),
-  )
+  context.ui.toast.show({
+    title: "Factory settings written",
+    message: summary,
+    variant: "success",
+    duration: TOAST_DURATION_MS,
+  })
 }
 
 function editedSummary(current: string, next: string | undefined): string {

@@ -931,7 +931,7 @@ function runServices(harness: ReturnType<typeof dashboardHarness>): unknown[] {
   Object.assign(harness.context.ui, {
     model: { current: () => ({ providerID: "provider", modelID: "model" }) },
     tabs: { enabled: () => false },
-    toast: { show: () => Promise.resolve() },
+    toast: { show: () => undefined },
   })
   return sent
 }
@@ -1001,7 +1001,6 @@ function recordingRunServices(
     toast: {
       show: (toast: { title?: string; message: string }) => {
         toasts.push(toast)
-        return Promise.resolve()
       },
     },
   })
@@ -1469,7 +1468,6 @@ function openHarness(options: {
       toast: {
         show: (toast: Record<string, unknown>) => {
           toasted.resolve(toast)
-          return Promise.resolve()
         },
       },
       tabs: {

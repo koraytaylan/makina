@@ -100,7 +100,6 @@ async function fixture(options: {
       toast: {
         show: (input: ToastOptions) => {
           completion.resolve(input)
-          return Promise.resolve({})
         },
       },
       router: {
