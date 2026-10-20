@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { rm } from "node:fs/promises"
 import process from "node:process"
 import { noop } from "./noop.ts"
-import { forEachSequentially } from "./sequential.ts"
+import { createSerializer, forEachSequentially } from "./sequential.ts"
 
 const MAX_GIT_BUFFER_BYTES = 67_108_864
 /** Repository-relative path of the gitignored, machine-local factory settings file. */
@@ -386,7 +386,7 @@ export async function changedPathListing(worktree: string): Promise<string[]> {
   return status.split("\n").filter(Boolean).toSorted()
 }
 
-let worktreeMutations: Promise<void> = Promise.resolve()
+const worktreeQueue = createSerializer()
 
 /**
  * Git worktree metadata is shared by every checkout of a repository: run each
@@ -395,9 +395,7 @@ let worktreeMutations: Promise<void> = Promise.resolve()
  * step never blocks the queue.
  */
 export function serializedWorktree<T>(work: () => Promise<T>): Promise<T> {
-  const next = worktreeMutations.then(work, work)
-  worktreeMutations = next.then(noop, noop)
-  return next
+  return worktreeQueue(work)
 }
 
 /** One named, independently failing cleanup step. */

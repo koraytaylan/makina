@@ -6,6 +6,8 @@
  * settled and the first rejection ends the sequence.
  */
 
+import { noop } from "./noop.ts"
+
 /** Returned by a {@link repeatSequentially} step to request another ordered attempt. */
 export const REPEAT: unique symbol = Symbol("repeat")
 
@@ -88,4 +90,18 @@ export async function foldSequentially<T, A>(
     accumulator = await step(accumulator, item, index)
   })
   return accumulator
+}
+
+/**
+ * Serialize async steps in call order; a failed step never blocks later ones.
+ * Each returned function owns an independent queue, and every step starts only
+ * after the previously submitted step settled, whether it resolved or rejected.
+ */
+export function createSerializer(): <T>(fn: () => Promise<T>) => Promise<T> {
+  let chain: Promise<unknown> = Promise.resolve()
+  return <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = chain.then(fn, fn)
+    chain = run.catch(noop)
+    return run
+  }
 }

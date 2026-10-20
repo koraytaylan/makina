@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import {
+  createSerializer,
   findSequentially,
   foldSequentially,
   forEachSequentially,
@@ -139,4 +140,39 @@ test("a step that throws synchronously rejects the sequence instead of escaping"
   })
   await expect(run).rejects.toBe(failure)
   expect(attempts).toEqual([0, 1, PIVOT])
+})
+
+test("createSerializer runs steps in call order and survives a failed step", async () => {
+  const trace = tracer()
+  const serialize = createSerializer()
+  const first = serialize(() => trace.run("first", 1))
+  const failing = serialize(async () => {
+    await trace.run("failing", 0)
+    throw new Error("step failed")
+  })
+  const synchronousThrow = serialize((): Promise<number> => {
+    throw new Error("sync failure")
+  })
+  const last = serialize(() => trace.run("last", 2))
+  expect(await first).toBe(1)
+  await expect(failing).rejects.toThrow("step failed")
+  await expect(synchronousThrow).rejects.toThrow("sync failure")
+  expect(await last).toBe(2)
+  expect(trace.state.peak).toBe(1)
+  expect(trace.state.events).toEqual([
+    "start first",
+    "end first",
+    "start failing",
+    "end failing",
+    "start last",
+    "end last",
+  ])
+})
+
+test("createSerializer queues are independent", async () => {
+  const trace = tracer()
+  const left = createSerializer()
+  const right = createSerializer()
+  await Promise.all([left(() => trace.run("left", 1)), right(() => trace.run("right", 2))])
+  expect(trace.state.peak).toBe(2)
 })

@@ -8,8 +8,7 @@ import {
   type TaskPoolContext,
   type TaskPoolState,
 } from "./factoryContext.ts"
-import { noop } from "./noop.ts"
-import { REPEAT, repeatSequentially } from "./sequential.ts"
+import { createSerializer, REPEAT, repeatSequentially } from "./sequential.ts"
 import { runTask } from "./taskRun.ts"
 import type { Checkpoint, Plan, Task } from "./types.ts"
 
@@ -31,13 +30,7 @@ export function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolStat
 
 /** Serialize only host-owned plan-branch mutations; role children have independent turns. */
 export function createLandingScheduler(): LandingSerializer {
-  let landChain: Promise<unknown> = Promise.resolve()
-  const serialized = <T>(fn: () => Promise<T>): Promise<T> => {
-    const run = landChain.then(fn, fn)
-    landChain = run.catch(noop)
-    return run
-  }
-  return serialized
+  return createSerializer()
 }
 
 /** Bound worker count and await every worker's settlement before reporting aggregate failures. */
