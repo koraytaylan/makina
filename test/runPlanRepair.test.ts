@@ -296,10 +296,29 @@ test.each(["orphan", "empty", "symbolic", "abbreviated"] as const)(
   },
 )
 
+test.each([
+  ["numeric", "1234567890"],
+  ["mapping", "{ oid: abc }"],
+])(
+  "a committed done record over an approved %s merged_as names the quoting requirement",
+  async (_kind, raw) => {
+    const { root, checkpoint } = await fixture()
+    const approved = TASK.replace('merged_as: ""', `merged_as: ${raw}`)
+    await writeFile(join(root, TASK_PATH), approved)
+    checkpoint.base = await commit(root)
+    await writeFile(join(root, TASK_PATH), approved.replace("status: todo", "status: done"))
+    const head = await commit(root)
+    await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow(
+      "cannot repair task a: committed done record merged_as must be a quoted string (landing commit OID)",
+    )
+    expect(await revParse(root, "HEAD")).toBe(head)
+  },
+)
+
 test("an approved packet without a task id fails with a named record error", async () => {
   const { root, checkpoint } = await fixture()
   const packet = `${PLAN.relPath}/tasks/0102-nameless.md`
-  await writeFile(join(root, packet), "---\n---\n# Requirements\n")
+  await writeFile(join(root, packet), "---\nstatus: planned\n---\n# Requirements\n")
   checkpoint.base = await commit(root)
   await writeFile(join(root, packet), "---\nstatus: done\n---\n# Requirements\n")
   await commit(root)

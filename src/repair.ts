@@ -121,15 +121,13 @@ function approvedTaskId(path: string, approved: string): string {
 }
 
 /**
- * The normalized `status` and `merged_as` a task packet claims.
+ * The normalized `status` and the raw `merged_as` value a task packet claims; the
+ * raw value is kept so a malformed claim is neither hidden nor equated with another.
  * @throws {Error} When the packet's frontmatter is unparsable, so no claim is hidden.
  */
-function taskClaim(text: string): { status?: string; mergedAs?: string } {
+function taskClaim(text: string): { status?: string; mergedAs?: unknown } {
   const meta = readFrontmatter(text)?.meta ?? {}
-  return {
-    status: normalizeTaskStatus(meta.status),
-    mergedAs: typeof meta.merged_as === "string" ? meta.merged_as : undefined,
-  }
+  return { status: normalizeTaskStatus(meta.status), mergedAs: meta.merged_as }
 }
 
 /**
@@ -150,7 +148,11 @@ async function verifyCommittedLanding(options: {
   const claim = taskClaim(text)
   if (claim.status !== "done") return
   const original = taskClaim(approved)
-  if (original.status === "done" && original.mergedAs === claim.mergedAs) return
+  if (original.status === "done" && Object.is(original.mergedAs, claim.mergedAs)) return
+  if (claim.mergedAs !== undefined && claim.mergedAs !== null && typeof claim.mergedAs !== "string")
+    throw new Error(
+      `cannot repair task ${id}: committed done record merged_as must be a quoted string (landing commit OID)`,
+    )
   const oid = claim.mergedAs ?? ""
   const resolved =
     oid === ""
