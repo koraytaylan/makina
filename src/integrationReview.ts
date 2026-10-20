@@ -315,7 +315,7 @@ async function scopeOutcome(
     }
   if (decision.verdict === "REJECT") {
     context.log?.(
-      `Integration ${scope.label}: findings retained; continuing review of the pinned snapshot`,
+      `Integration ${scope.label}: REJECT; findings retained with the level's other scope results`,
     )
     return { findings: await rejectedScope(context, node, decision) }
   }
