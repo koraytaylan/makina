@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import { taskProgress } from "../src/dashboard.ts"
+import { taskCompletionCounts } from "../src/dashboard.ts"
 import { loadFactoryProgress, renderProgress } from "../src/factoryProgress.ts"
 import { writeFactoryActivity } from "../src/progress.ts"
 import type { Checkpoint } from "../src/types.ts"
@@ -104,7 +104,7 @@ function registerTolerantTaskTest(): void {
 
 function registerCountingTests(): void {
   test("counts runnable tasks completed in the checkpoint and plan", () => {
-    const progress = taskProgress(
+    const progress = taskCompletionCounts(
       [
         { id: "first", gated: false, status: "todo" },
         { id: "second", gated: false, status: "done" },

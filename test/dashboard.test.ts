@@ -10,7 +10,7 @@ import {
   type DashboardTask,
   loadDashboardPlans,
   sameDashboardPlans,
-  taskProgress,
+  taskCompletionCounts,
 } from "../src/dashboard.ts"
 import { repoKey } from "../src/drafts.ts"
 import { gitOk } from "../src/git.ts"
@@ -382,7 +382,7 @@ test("counts progress over runnable packets exactly like the footer", async () =
   const plan = (await loadDashboardPlans(root))[1]
   expect(plan?.tasks.find((task) => task.id === "gate")?.gated).toBe(true)
   expect(Object.hasOwn(plan?.tasks.find((task) => task.id === "done") ?? {}, "gated")).toBe(false)
-  const footer = taskProgress(plan?.tasks ?? [], plan?.checkpoint?.tasks ?? {})
+  const footer = taskCompletionCounts(plan?.tasks ?? [], plan?.checkpoint?.tasks ?? {})
   expect(footer).toEqual({ completed: 1, total: 2 })
   expect(plan?.progress).toBe(`${footer.completed}/${footer.total} tasks`)
 })

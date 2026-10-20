@@ -94,7 +94,7 @@ export interface DashboardPlan {
 }
 
 /** Completion counts for non-gated tasks, combining packet status with checkpoint state. */
-export interface TaskProgress {
+export interface TaskCompletionCounts {
   completed: number
   total: number
 }
@@ -186,10 +186,10 @@ export async function readPlanTasks(planDir: string): Promise<DashboardTask[]> {
 }
 
 /** Count runnable tasks complete, including landed work from an earlier run. */
-export function taskProgress(
+export function taskCompletionCounts(
   tasks: readonly { id: string; gated?: boolean; status?: string }[],
   checkpointTasks: Record<string, { stage: string } | undefined>,
-): TaskProgress {
+): TaskCompletionCounts {
   const runnable = tasks.filter((task) => !task.gated)
   return {
     completed: runnable.filter(
@@ -271,7 +271,7 @@ async function readPlan(
     title: heading?.[1]?.trim() || slug,
     status: staged ? "Draft — staged" : statusField(statusText, "Status"),
     progress: checkpoint
-      ? formatTaskProgress(taskProgress(tasks, checkpoint.tasks))
+      ? formatTaskCompletionCounts(taskCompletionCounts(tasks, checkpoint.tasks))
       : statusField(statusText, "Progress"),
     outcome: statusField(statusText, "Outcome"),
     scope: files.find((file) => file.path === "PLAN.md")?.content ?? "",
@@ -300,7 +300,7 @@ function planExecution(
   return RUN_STATE_LABELS[state]
 }
 
-function formatTaskProgress(progress: TaskProgress): string {
+function formatTaskCompletionCounts(progress: TaskCompletionCounts): string {
   return `${progress.completed}/${progress.total} tasks`
 }
 

@@ -4,14 +4,14 @@ import {
   observeRunState,
   type RunState,
   readPlanTasks,
-  type TaskProgress,
-  taskProgress,
+  type TaskCompletionCounts,
+  taskCompletionCounts,
 } from "./dashboard.ts"
 import { type FactoryActivity, readFactoryActivity } from "./progress.ts"
 import type { Checkpoint } from "./types.ts"
 
 /** Most recent session-owned local run, including terminal and interrupted state. */
-export interface FactoryProgress extends TaskProgress {
+export interface FactoryProgress extends TaskCompletionCounts {
   slug: string
   phase: RunState
   /** Last stop or failure cause, or why the run lock could not be verified. */
@@ -54,7 +54,7 @@ export async function loadFactoryProgress(
     : undefined
   const reason = observed.lockError ?? checkpoint.stopReason ?? checkpoint.failureReason
   return {
-    ...taskProgress(tasks, checkpoint.tasks),
+    ...taskCompletionCounts(tasks, checkpoint.tasks),
     slug: checkpoint.slug,
     phase,
     ...(reason === undefined ? {} : { reason }),
@@ -63,7 +63,7 @@ export async function loadFactoryProgress(
 }
 
 /** Render a fixed-width bar and counts, clamping completion to the non-negative total. */
-export function renderProgress(progress: TaskProgress, width = 10): string {
+export function renderProgress(progress: TaskCompletionCounts, width = 10): string {
   const total = Math.max(0, progress.total)
   const completed = Math.min(total, Math.max(0, progress.completed))
   let filled = 0
