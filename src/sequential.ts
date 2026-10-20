@@ -17,11 +17,21 @@ export const REPEAT: unique symbol = Symbol("repeat")
 export function repeatSequentially<T>(
   step: (attempt: number) => Promise<T | typeof REPEAT>,
 ): Promise<T> {
-  const attemptFrom = async (attempt: number): Promise<T> => {
-    const result = await step(attempt)
-    return result === REPEAT ? attemptFrom(attempt + 1) : result
-  }
-  return attemptFrom(0)
+  return new Promise<T>((resolve, reject) => {
+    // Each settled attempt schedules the next and returns nothing, so no
+    // promise chain links the attempts and settled ones can be collected:
+    // memory stays constant however many attempts run. Running the step
+    // inside `then` turns a synchronous throw into a rejection.
+    const run = (attempt: number): void => {
+      Promise.resolve()
+        .then(() => step(attempt))
+        .then((result) => {
+          if (result === REPEAT) run(attempt + 1)
+          else resolve(result)
+        }, reject)
+    }
+    run(0)
+  })
 }
 
 /**

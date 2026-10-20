@@ -106,3 +106,37 @@ test("mapSequentially and foldSequentially keep input order across iterables", a
   expect(folded).toBe("a0b1c2")
   expect(await foldSequentially([], "initial", () => later("never"))).toBe("initial")
 })
+
+/** Enough ordered steps that a promise chain linking every attempt would be a real cost. */
+const LONG_SEQUENCE = 200_000
+
+test("long sequences settle in order without chaining one promise per attempt", async () => {
+  let expected = 0
+  let ordered = true
+  await forEachSequentially(
+    Array.from({ length: LONG_SEQUENCE }, (_, index) => index),
+    (item) => {
+      ordered &&= item === expected
+      expected += 1
+      return Promise.resolve()
+    },
+  )
+  expect(ordered).toBe(true)
+  expect(expected).toBe(LONG_SEQUENCE)
+  const settled = await repeatSequentially((attempt) =>
+    Promise.resolve(attempt < LONG_SEQUENCE ? REPEAT : attempt),
+  )
+  expect(settled).toBe(LONG_SEQUENCE)
+})
+
+test("a step that throws synchronously rejects the sequence instead of escaping", async () => {
+  const failure = new Error("synchronous step failure")
+  const attempts: number[] = []
+  const run = repeatSequentially((attempt): Promise<typeof REPEAT> => {
+    attempts.push(attempt)
+    if (attempt === PIVOT) throw failure
+    return Promise.resolve(REPEAT)
+  })
+  await expect(run).rejects.toBe(failure)
+  expect(attempts).toEqual([0, 1, PIVOT])
+})
