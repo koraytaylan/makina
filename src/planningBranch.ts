@@ -8,7 +8,6 @@ import {
   makinaStateHome,
   matchesPlanNumber,
   nextPlanNumber,
-  PLAN_NUMBER_WIDTH,
   repoKey,
   repositoryIdentity,
 } from "./drafts.ts"
@@ -28,9 +27,9 @@ import {
   statusClean,
   withDisposableScratchCheckout,
 } from "./git.ts"
-import { runExecutionChecks } from "./lifecycle.ts"
+import { logCheckoutCleanup, runExecutionChecks } from "./lifecycle.ts"
 import { ignoreMessage, noop } from "./noop.ts"
-import { planDirectoryPattern } from "./patterns.ts"
+import { PLAN_NUMBER_WIDTH, planDirectoryPattern } from "./patterns.ts"
 import { gatedTaskIssue, loadPlan, validatePlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
@@ -761,11 +760,9 @@ export async function withApprovalCheckout<T>(
   log: (message: string) => void,
   work: (directory: string) => Promise<T>,
 ): Promise<T> {
-  const onCleanupFailure = (step: string, error: unknown): void =>
-    log(`approval checkout cleanup could not ${step}: ${errorMessage(error)}`)
   return await withDisposableScratchCheckout(
     root,
-    { ref, name: "approval", onCleanupFailure },
+    { ref, name: "approval", onCleanupFailure: logCheckoutCleanup("approval", log) },
     work,
   )
 }

@@ -5,12 +5,10 @@ import { basename, dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { compareCodeUnits } from "./compare.ts"
 import { git, isGitRepo } from "./git.ts"
-import { decimalArgumentPattern, planDirectoryPattern } from "./patterns.ts"
+import { decimalArgumentPattern, PLAN_NUMBER_WIDTH, planDirectoryPattern } from "./patterns.ts"
 import { PLAN_DOCUMENTS, plansDirPath } from "./planPaths.ts"
 
 const REPOSITORY_HASH_LENGTH = 8
-/** Digits in a canonical plan number prefix such as `0042` in `0042-slug`. */
-export const PLAN_NUMBER_WIDTH = 4
 const DECIMAL_RADIX = 10
 /** Largest plan number the canonical fixed-width prefix can express. */
 const MAX_PLAN_NUMBER = DECIMAL_RADIX ** PLAN_NUMBER_WIDTH - 1

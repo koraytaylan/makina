@@ -6,10 +6,10 @@ import {
   listDrafts,
   matchDraftName,
   nextPlanNumber,
-  PLAN_NUMBER_WIDTH,
   parsePlanNumber,
 } from "./drafts.ts"
 import { gitOk, isGitRepo, revParse, shortOid } from "./git.ts"
+import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
 import { gatedTaskIssue, validatePlan } from "./plan.ts"
 import {
   listPlanningRecords,
