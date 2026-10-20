@@ -112,6 +112,8 @@ describe("draft argument matching", () => {
     // Longer than the plan-number width: no four-digit draft can carry it as its prefix.
     expect(matchDraftName(drafts, "00004", staging)).toBeUndefined()
     expect(matchDraftName(drafts, "nope", staging)).toBeUndefined()
+    // A non-numeric argument never selects by number prefix.
+    expect(matchDraftName(drafts, "0004-add", staging)).toBeUndefined()
     expect(matchDraftName(drafts, "/elsewhere/0004-add-math", staging)).toBeUndefined()
   })
 })

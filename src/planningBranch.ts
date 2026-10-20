@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
@@ -6,6 +6,7 @@ import {
   existingPlans,
   formatPlanNumber,
   makinaStateHome,
+  matchesPlanNumber,
   nextPlanNumber,
   PLAN_NUMBER_WIDTH,
   repoKey,
@@ -15,6 +16,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
+import { writeFileAtomic } from "./fsPath.ts"
 import {
   branchExists,
   currentBranch,
@@ -258,16 +260,7 @@ async function validateBaseTree(root: string, oid: string): Promise<void> {
 
 /** Atomically publish host state outside the branch, never as a model-authored readiness marker. */
 export async function savePlanningRecord(record: PlanningRecord): Promise<void> {
-  const file = `${record.directory}${PLANNING_RECORD_EXTENSION}`
-  const temporary = `${file}.${crypto.randomUUID()}`
-  try {
-    await writeFile(temporary, JSON.stringify(record))
-    await rename(temporary, file)
-  } catch (error) {
-    // A failed write or rename leaves no stray temporary file beside the records.
-    await rm(temporary, { force: true }).catch(noop)
-    throw error
-  }
+  await writeFileAtomic(`${record.directory}${PLANNING_RECORD_EXTENSION}`, JSON.stringify(record))
 }
 
 /** Reject symlink ancestors before giving workers write access to exact plan paths. */
@@ -457,10 +450,7 @@ export function selectPlanningRecord(records: PlanningRecord[], arg: string): Pl
         (record) =>
           record.branch === arg ||
           record.branch === `plans/${arg}` ||
-          record.plans.some(
-            (plan) =>
-              plan.slug === arg || plan.slug.startsWith(`${arg.padStart(PLAN_NUMBER_WIDTH, "0")}-`),
-          ),
+          record.plans.some((plan) => plan.slug === arg || matchesPlanNumber(plan.slug, arg)),
       )
     : candidates
   if (matches.length !== 1)

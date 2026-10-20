@@ -190,6 +190,13 @@ test("corrupt or malformed planning records fail closed naming the file", async 
   await expect(listPlanningRecords(root)).rejects.toThrow("plans is not an array")
   await writeFile(file, JSON.stringify({ ...record, plans: [{ ...record.plans[0], slug: "x" }] }))
   await expect(listPlanningRecords(root)).rejects.toThrow("is not a numbered plan slug")
+  await writeFile(
+    file,
+    JSON.stringify({ ...record, plans: [{ ...record.plans[0], slug: "../x" }] }),
+  )
+  await expect(listPlanningRecords(root)).rejects.toThrow("is not a numbered plan slug")
+  await writeFile(file, "null")
+  await expect(listPlanningRecords(root)).rejects.toThrow("record is not an object")
   await writeFile(file, JSON.stringify({ ...record, readyOid: 1 }))
   await expect(
     readPlanningRecord(root, base, `math-tools${PLANNING_RECORD_EXTENSION}`),

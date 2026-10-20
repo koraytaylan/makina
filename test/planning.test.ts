@@ -717,6 +717,10 @@ test(
     expect(second.branch).toBe("plans/math-tools-2")
     expect(selectPlanningRecord([first, second], "math-tools-2")).toBe(second)
     expect(selectPlanningRecord([first], "1")).toBe(first)
+    // Only a decimal argument selects by plan number; a slug prefix or padded word does not.
+    const slug = first.plans[0].slug
+    expect(() => selectPlanningRecord([first], slug.slice(0, -1))).toThrow("select one")
+    expect(() => selectPlanningRecord([first], "ab")).toThrow("select one")
     expect(() => selectPlanningRecord([first, second], "")).toThrow("select one")
     expect(() => validatePlanningSlug("one-two-three-four")).toThrow("one to three")
     expect(() => validatePlanningSlug("../escape")).toThrow()

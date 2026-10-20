@@ -165,11 +165,18 @@ export function matchDraftName(drafts: string[], arg: string, staging: string): 
       return basename(base)
     }
   }
-  if (decimalArgumentPattern.test(arg)) {
-    const padded = arg.padStart(PLAN_NUMBER_WIDTH, "0")
-    return drafts.find((name) => name.startsWith(`${padded}-`))
-  }
-  return undefined
+  return drafts.find((name) => matchesPlanNumber(name, arg))
+}
+
+/**
+ * Whether `arg` is a decimal plan number naming the `NNNN-slug` plan `name`,
+ * such as `4` or `0004` for `0004-add-math`. Non-numeric arguments never match,
+ * so a name like `0001-auth` cannot select `0001-auth-core` by prefix.
+ */
+export function matchesPlanNumber(name: string, arg: string): boolean {
+  return (
+    decimalArgumentPattern.test(arg) && name.startsWith(`${arg.padStart(PLAN_NUMBER_WIDTH, "0")}-`)
+  )
 }
 
 /** Return a sorted copy with plan documents before task packets and other files. */
