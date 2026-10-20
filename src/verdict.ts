@@ -1,9 +1,34 @@
 import { jsonSpans as scanJsonSpans } from "./jsonSpans.ts"
 import type { Finding, Verdict } from "./types.ts"
 
-/** Every balanced top-level `{...}` span in `text`, in order. */
-export function jsonSpans(text: string): [number, number][] {
-  return scanJsonSpans(text)
+/**
+ * Compatibility alias for callers that still import the span scanner from
+ * here; new code imports `jsonSpans` from `./jsonSpans.ts` directly.
+ * @deprecated Import from `./jsonSpans.ts`.
+ */
+export const jsonSpans = scanJsonSpans
+
+type Severity = Finding["severity"]
+
+/**
+ * Off-contract reviewer severities that unambiguously escalate. "low" and any
+ * other unknown value stay unset, which renders and blocks as a major finding:
+ * an off-contract label must never demote a finding out of the fix loop.
+ */
+const SEVERITY_SYNONYMS: Readonly<Record<string, NonNullable<Severity>>> = {
+  blocker: "blocker",
+  critical: "blocker",
+  high: "blocker",
+  major: "major",
+  medium: "major",
+  minor: "minor",
+}
+
+/** Normalize a reviewer severity case-insensitively; unknown values stay unset (blocking). */
+function parseSeverity(value: unknown): Severity {
+  if (typeof value !== "string") return undefined
+  const key = value.trim().toLowerCase()
+  return Object.hasOwn(SEVERITY_SYNONYMS, key) ? SEVERITY_SYNONYMS[key] : undefined
 }
 
 /** The first string value among `keys`, so a documented alias still reaches the finding. */
@@ -19,17 +44,9 @@ function parseFinding(item: unknown): Finding | null {
   const value = typeof item === "object" && item !== null ? item : {}
   const finding = value as Record<string, unknown>
   if (typeof finding.title !== "string" || finding.title.trim() === "") return null
-  let severity: Verdict["findings"][number]["severity"]
-  if (
-    finding.severity === "blocker" ||
-    finding.severity === "major" ||
-    finding.severity === "minor"
-  ) {
-    severity = finding.severity
-  }
   return {
     title: finding.title,
-    severity,
+    severity: parseSeverity(finding.severity),
     file: typeof finding.file === "string" ? finding.file : undefined,
     // Reviewers following prose sometimes name the evidence key "evidence";
     // keep it rather than silently dropping what the fixer must act on.
@@ -68,19 +85,30 @@ function coerce(raw: unknown): Verdict | null {
  * Returns null for an invalid authoritative verdict or when no valid verdict is present.
  */
 export function parseVerdict(text: string): Verdict | null {
-  const spans = jsonSpans(text)
+  return parseVerdictRecord(text)?.verdict ?? null
+}
+
+/**
+ * Locate the authoritative verdict exactly as {@link parseVerdict} does and
+ * also return its already-parsed JSON object, so callers validating extra
+ * receipt fields need not rescan or re-parse the reply.
+ */
+export function parseVerdictRecord(
+  text: string,
+): { verdict: Verdict; raw: Record<string, unknown> } | null {
+  const spans = scanJsonSpans(text)
   for (let i = spans.length - 1; i >= 0; i--) {
     const slice = text.slice(spans[i][0], spans[i][1])
+    let raw: unknown
     try {
-      const raw: unknown = JSON.parse(slice)
-      const verdict = coerce(raw)
-      if (verdict) {
-        return verdict
-      }
-      if (typeof raw === "object" && raw !== null && "verdict" in raw) return null
+      raw = JSON.parse(slice)
     } catch {
       // not valid JSON — keep looking at earlier spans
+      continue
     }
+    const verdict = coerce(raw)
+    if (verdict) return { verdict, raw: raw as Record<string, unknown> }
+    if (typeof raw === "object" && raw !== null && "verdict" in raw) return null
   }
   return null
 }

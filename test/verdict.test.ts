@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Finding } from "../src/types.ts"
-import { parseVerdict } from "../src/verdict.ts"
+import { parseVerdict, parseVerdictRecord } from "../src/verdict.ts"
 
 const fencedVerdict = (payload: unknown): string => `\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``
 
@@ -110,5 +110,49 @@ describe("verdict rejection with unresolved findings", () => {
       findings: [{ title: "still broken" }],
     })
     expect(parseVerdict(fencedVerdict({ verdict: "ACCEPT", findings: [null] }))).toBeNull()
+  })
+})
+
+describe("reviewer severity normalization", () => {
+  test("escalating synonyms map up and unknown or low values stay unset, therefore blocking", () => {
+    const labels = ["critical", "High", "medium", " BLOCKER ", "Minor", "low", "urgent", true]
+    const verdict = parseVerdict(
+      fencedVerdict({
+        verdict: "REJECT",
+        findings: labels.map((severity, index) => ({ title: `f${index}`, severity })),
+      }),
+    )
+    expect(verdict?.findings.map((finding) => finding.severity)).toEqual([
+      "blocker",
+      "blocker",
+      "major",
+      "blocker",
+      "minor",
+      undefined,
+      undefined,
+      undefined,
+    ])
+  })
+
+  test("inherited object keys are not treated as severities", () => {
+    const verdict = parseVerdict(
+      fencedVerdict({ verdict: "REJECT", findings: [{ title: "proto", severity: "constructor" }] }),
+    )
+    expect(verdict?.findings[0].severity).toBeUndefined()
+  })
+})
+
+describe("authoritative verdict record", () => {
+  test("returns the same verdict as parseVerdict with its parsed receipt fields", () => {
+    const text = `example ${JSON.stringify({ verdict: "REJECT", findings: [{ title: "quoted" }] })}\n${fencedVerdict({ verdict: "ACCEPT", findings: [], review_id: "b1", summary: "ok" })}`
+    const record = parseVerdictRecord(text)
+    expect(record?.verdict).toEqual(parseVerdict(text) ?? undefined)
+    expect(record?.raw).toMatchObject({ review_id: "b1", summary: "ok" })
+  })
+
+  test("an invalid authoritative verdict yields no record", () => {
+    const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\n${fencedVerdict({ verdict: "MAYBE" })}`
+    expect(parseVerdictRecord(text)).toBeNull()
+    expect(parseVerdict(text)).toBeNull()
   })
 })
