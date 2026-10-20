@@ -16,10 +16,16 @@ import {
   existingPlans,
   listDrafts,
   nextPlanNumber,
+  parsePlanNumber,
 } from "../src/drafts.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { validatePlan } from "../src/plan.ts"
+import {
+  createPlanningBranch,
+  listPlanningRecords,
+  planningDirectory,
+} from "../src/planningBranch.ts"
 import type { SessionApi } from "../src/sessions.ts"
 
 const AUTHORING_TEST_TIMEOUT_MS = 60_000
@@ -587,6 +593,46 @@ test(
     expect(statusText).not.toContain("0004-add-math-functions")
     const log = await sh(root, "git log --format='%s'")
     expect(log.output).toContain("chore: author plan 0005-add-math-functions")
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a draft whose number a pending planning batch reserves is renumbered past the batch",
+  async () => {
+    stagingFor()
+    const root = await buildRepo("approve-pending-batch")
+    try {
+      // The pending batch reserves 0004 above the published 0003.
+      const record = await createPlanningBranch(root, "math-batch", "main", [
+        { slug: "math-core", objective: "Provide integer addition", dependsOn: [] },
+      ])
+      expect(record.plans.map((plan) => plan.slug)).toEqual(["0004-math-core"])
+      await stageDraft(root, "0004-add-math-functions")
+      const logged: string[] = []
+
+      const report = await approvePlan({
+        root,
+        arg: "0004",
+        log: (message) => logged.push(message),
+      })
+      expect(report).toContain(
+        "approved: plan 0005-add-math-functions published at docs/plans/0005-add-math-functions",
+      )
+      expect(report).toContain("renumbered from draft 0004-add-math-functions")
+      expect(logged).toContain(
+        `draft 0004-add-math-functions's number is taken by pending planning batch ${record.branch} (0004-math-core) — publishing as 0005-add-math-functions`,
+      )
+      // The batch's reserved numbers stay free in the base, so it remains approvable.
+      const published = await existingPlans(root)
+      expect(published).toEqual(["0003-existing-thing", "0005-add-math-functions"])
+      const [pending] = await listPlanningRecords(root)
+      expect(pending.approvedOid).toBeUndefined()
+      const numbers = new Set(published.map(parsePlanNumber))
+      expect(pending.plans.filter((plan) => numbers.has(parsePlanNumber(plan.slug)))).toEqual([])
+    } finally {
+      await rm(planningDirectory(root), { recursive: true, force: true })
+    }
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )

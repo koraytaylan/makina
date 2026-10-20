@@ -11,7 +11,11 @@ import {
 } from "./drafts.ts"
 import { gitOk, isGitRepo, revParse, shortOid } from "./git.ts"
 import { gatedTaskIssue, validatePlan } from "./plan.ts"
-import { proveApprovalReadiness, withApprovalCheckout } from "./planningBranch.ts"
+import {
+  listPlanningRecords,
+  proveApprovalReadiness,
+  withApprovalCheckout,
+} from "./planningBranch.ts"
 import { planningAttachments, planningCoordinator } from "./planningPrompts.ts"
 import { planRecordDir } from "./planPaths.ts"
 import { admitSessionPrompt, type SessionApi } from "./sessions.ts"
@@ -147,7 +151,9 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
     `approved: plan ${publishAs} published at ${rel} and committed as ${shortOid(oid)}`,
     ...(publishAs === name
       ? []
-      : [`(renumbered from draft ${name} — the number was taken by a published plan)`]),
+      : [
+          `(renumbered from draft ${name} — the number was taken by a published plan or a pending planning batch)`,
+        ]),
     "",
     ...plan.tasks.map((task) => `- ${task.id}: ${task.title}`),
     "",
@@ -198,14 +204,41 @@ async function publishDraft(publication: DraftPublication): Promise<string | { r
   }
 }
 
-/** A refusal when another published plan already holds `publishAs`'s number. */
+/** A plan name that holds its number; `branch` names the pending planning batch reserving it. */
+interface TakenPlanName {
+  name: string
+  branch?: string
+}
+
+/**
+ * Every plan name whose number is unavailable to a legacy draft: the plans published in
+ * the checkout plus those reserved by unapproved planning batches, the same reservation
+ * rule planning branches number against. Publishing over a pending batch's number would
+ * leave that reviewed batch permanently unapprovable.
+ */
+async function takenPlanNames(root: string): Promise<TakenPlanName[]> {
+  const [published, records] = await Promise.all([existingPlans(root), listPlanningRecords(root)])
+  return [
+    ...published.map((name): TakenPlanName => ({ name })),
+    ...records
+      .filter((record) => !record.approvedOid)
+      .flatMap((record) =>
+        record.plans.map((plan): TakenPlanName => ({ name: plan.slug, branch: record.branch })),
+      ),
+  ]
+}
+
+/** A refusal when a published plan or a pending planning batch already holds `publishAs`'s number. */
 async function numberCollision(root: string, publishAs: string): Promise<string | undefined> {
   const number = parsePlanNumber(publishAs)
-  const rival = (await existingPlans(root)).find(
-    (existing) => existing !== publishAs && parsePlanNumber(existing) === number,
+  const rival = (await takenPlanNames(root)).find(
+    (taken) => taken.name !== publishAs && parsePlanNumber(taken.name) === number,
   )
   if (!rival) return undefined
-  return `refused: plan number ${publishAs.slice(0, PLAN_NUMBER_WIDTH)} was taken by concurrently published plan ${rival} while proofs ran — nothing was committed; retry approval to renumber`
+  const holder = rival.branch
+    ? `pending planning batch ${rival.branch} plan ${rival.name}`
+    : `concurrently published plan ${rival.name}`
+  return `refused: plan number ${publishAs.slice(0, PLAN_NUMBER_WIDTH)} was taken by ${holder} while proofs ran — nothing was committed; retry approval to renumber`
 }
 
 /** Best-effort unstage of only the plan path, then removal of its directory. */
@@ -300,13 +333,14 @@ async function publicationName(
   name: string,
   log: (message: string) => void,
 ): Promise<string> {
-  const published = await existingPlans(root)
+  const taken = await takenPlanNames(root)
   const number = parsePlanNumber(name)
-  const numberIsTaken = published.some((existing) => parsePlanNumber(existing) === number)
-  if (!numberIsTaken) {
+  const holder = taken.find((existing) => parsePlanNumber(existing.name) === number)
+  if (holder === undefined) {
     return name
   }
-  const publishAs = `${nextPlanNumber(published)}-${name.slice(PLAN_SLUG_OFFSET)}`
-  log(`draft ${name}'s number is taken by a published plan — publishing as ${publishAs}`)
+  const publishAs = `${nextPlanNumber(taken.map((existing) => existing.name))}-${name.slice(PLAN_SLUG_OFFSET)}`
+  const by = holder.branch ? `pending planning batch ${holder.branch}` : "a published plan"
+  log(`draft ${name}'s number is taken by ${by} (${holder.name}) — publishing as ${publishAs}`)
   return publishAs
 }
