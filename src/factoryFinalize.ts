@@ -61,6 +61,7 @@ export function lastIntegrationAction(checkpoint: Checkpoint): string {
   return last ? `; last action: ${last}` : ""
 }
 
+/** Settle a finished worker pool: report a stop or task failure, otherwise integrate and land. */
 export async function finalizeFactoryRun(
   deps: FactoryDeps,
   state: FactoryExecutionState,

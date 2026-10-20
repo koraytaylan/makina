@@ -193,6 +193,7 @@ export interface TaskRunContext {
   gatesOutput?: string
 }
 
+/** True when the path exists; any stat failure counts as absent. */
 export function pathPresent(path: string): Promise<boolean> {
   return stat(path).then(
     () => true,
@@ -200,6 +201,7 @@ export function pathPresent(path: string): Promise<boolean> {
   )
 }
 
+/** Merge frontmatter fields into a task packet in `workdir`; the caller commits the change. */
 export async function writeTaskStatus(
   workdir: string,
   plan: Plan,
@@ -262,6 +264,7 @@ export function compactFindings(findings: Finding[]): Finding[] {
   )
 }
 
+/** A run stops once its signal aborts or the plan's dashboard stop marker is persisted. */
 export function runStopRequested(deps: FactoryDeps): Promise<boolean> {
   if (deps.signal?.aborted) return Promise.resolve(true)
   return stopRequested(deps.root, deps.plan.slug)
@@ -321,6 +324,7 @@ export async function repairFactoryPlanRecord(
   }
 }
 
+/** One settled integration round, which the checkpointed review loop turns into progress or an outcome. */
 export type IntegrationRound =
   | { kind: "accept"; detail?: string; followUps?: Finding[] }
   | { kind: "stop" }
@@ -362,4 +366,5 @@ export interface IntegrationRoundOptions {
   progress: IntegrationProgress
 }
 
+/** A run stop observed during integration review or fix work; it names no concurrent failure. */
 export class IntegrationReviewStoppedError extends Error {}

@@ -224,6 +224,10 @@ async function restoreGateCheckout(worktree: string, before: GateCheckoutState):
   }
 }
 
+/**
+ * Run one integration round on the plan checkout: repair the plan record, sweep
+ * the integration gates, then review, fix, amend or accept on the outcome.
+ */
 export async function integrationReviewRound(
   options: IntegrationRoundOptions,
 ): Promise<IntegrationRound> {
