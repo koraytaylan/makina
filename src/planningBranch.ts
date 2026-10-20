@@ -1,5 +1,6 @@
 import { lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
+import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import {
@@ -44,8 +45,6 @@ const PUBLISHED_PLANS_PREFIX = `${PLAN_RECORDS_ROOT}/`
 const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u
 /** Extension of a host-owned planning record beside its planning worktree. */
 export const PLANNING_RECORD_EXTENSION = ".json"
-/** Prefix of every planning branch and of its name in Git's `refs/heads/` namespace. */
-const PLANNING_BRANCH_PREFIX = "plans/"
 /**
  * Disables every repository hook for one host-owned Git command: a pre-commit,
  * prepare-commit-msg or commit-msg hook could otherwise rewrite reviewed content
@@ -448,7 +447,7 @@ export function selectPlanningRecord(records: PlanningRecord[], arg: string): Pl
     ? records.filter(
         (record) =>
           record.branch === arg ||
-          record.branch === `plans/${arg}` ||
+          record.branch === `${PLANNING_BRANCH_PREFIX}${arg}` ||
           record.plans.some((plan) => plan.slug === arg || matchesPlanNumber(plan.slug, arg)),
       )
     : candidates

@@ -2,7 +2,7 @@ import { createHash, type Hash } from "node:crypto"
 import { constants, type Stats } from "node:fs"
 import { lstat, open, readdir, readlink, realpath } from "node:fs/promises"
 import { join, sep } from "node:path"
-import { PLAN_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "./checkpoint.ts"
+import { PLAN_BRANCH_PREFIX, PLANNING_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { git, gitOk, revParse, statusClean } from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
@@ -236,7 +236,7 @@ async function snapshotNested(hash: Hash, directory: string, depth: number): Pro
 const HOST_REF_PREFIXES = [
   `refs/heads/${TASK_BRANCH_PREFIX}`,
   `refs/heads/${PLAN_BRANCH_PREFIX}`,
-  "refs/heads/plans/",
+  `refs/heads/${PLANNING_BRANCH_PREFIX}`,
 ]
 /**
  * Shared repository files, relative to the common Git directory, that change

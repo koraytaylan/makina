@@ -37,6 +37,8 @@ import {
 export const CHECKPOINT_FILE = "state.json"
 /** Branch namespace of each plan's integration branch, `plan/<slug>`. */
 export const PLAN_BRANCH_PREFIX = "plan/"
+/** Branch namespace for isolated planning branches, `plans/<slug>`. */
+export const PLANNING_BRANCH_PREFIX = "plans/"
 /** Branch namespace of the host's per-task branches, `makina/<slug>/<task id>`. */
 export const TASK_BRANCH_PREFIX = "makina/"
 /** Directory under a plan's state directory that holds the run's worktrees. */
