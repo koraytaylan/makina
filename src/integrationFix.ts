@@ -20,7 +20,7 @@ import { integrationChecks } from "./planChecks.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { integrationFixPacket } from "./prompts.ts"
 import { forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
-import { promptAndExtract } from "./sessions.ts"
+import { isSessionLostError, promptAndExtract } from "./sessions.ts"
 import type { Finding } from "./types.ts"
 import { findingPath } from "./verdict.ts"
 import { architectVerificationRules } from "./verification.ts"
@@ -29,11 +29,13 @@ import { architectVerificationRules } from "./verification.ts"
 const MAX_FINDINGS_PER_FIX_PASS = 8
 
 /**
- * Pack findings into bounded fixer batches, keeping every finding for one file
- * in the same batch so separate architects never edit one file at once. Files
- * are ordered by code unit, not locale, so batching is identical on every host;
- * only a single file with more than {@link MAX_FINDINGS_PER_FIX_PASS} findings
- * is split, and no finding is ever dropped.
+ * Pack findings into bounded fixer batches, keeping each file's findings
+ * together in one fixer conversation whenever the
+ * {@link MAX_FINDINGS_PER_FIX_PASS} bound allows, so one architect has that
+ * file's whole context. Files are ordered by code unit, not locale, so batching
+ * is identical on every host; only a single file with more than
+ * {@link MAX_FINDINGS_PER_FIX_PASS} findings is split, its remainder may share
+ * a batch with later files, and no finding is ever dropped.
  */
 function fixBatches(findings: Finding[]): Finding[][] {
   const groups = new Map<string, Finding[]>()
@@ -127,9 +129,11 @@ export async function integrationFix(
   } catch (error) {
     failure = error
   }
-  // A vanished fixer leaves recoverable partial work, so checkpoint it before
-  // restarting. Any other failure keeps the dirty overlay for guarded resume.
-  if (failure === undefined || isRecoverableRoleSession(failure)) {
+  // Commit partial fixer work only for a session loss the caller restarts
+  // (`recoverLostIntegrationSession` accepts only a lost session). Any other
+  // terminal failure, including exhausted no-reply restarts, keeps the dirty
+  // overlay for the guarded integration-edit resume.
+  if (failure === undefined || isSessionLostError(failure)) {
     await restorePlanRecord(integrationWorktree, plan.relPath)
     if (!(await statusClean(integrationWorktree))) {
       await commitAll(integrationWorktree, `chore: address integration round ${round} findings`)

@@ -1411,6 +1411,43 @@ test("a vanished integration fixer restarts with the same findings and still con
   expect(await loadCheckpoint(h.root, "0001-add-math-module")).toMatchObject({ phase: "landed" })
 })
 
+test(
+  "a fixer that exhausts its no-reply restarts leaves its partial work uncommitted for guarded resume",
+  async () => {
+    let fixers = 0
+    const h = await harness("silent-integration-fixer", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: () =>
+        verdictReply("REJECT", [{ title: "correct the contract", severity: "major" }]),
+      integrationFix: async ({ prompt }) => {
+        fixers++
+        await writeFile(join(checkoutOf(prompt), "docs", `partial-fix-${fixers}.md`), "partial\n")
+        return ""
+      },
+    })
+    const report = await h.run().catch((error: unknown) => String(error))
+    expect(report).toContain("session produced no assistant reply")
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    if (!checkpoint) throw new Error("missing fixture checkpoint")
+    expect(checkpoint.phase).toBe("failed")
+    const fixerSessions = h.api.created.filter((entry) =>
+      String(entry.title).startsWith("Architect: integration fix"),
+    )
+    expect(fixerSessions).toHaveLength(ROLE_SESSION_RECOVERY_BUDGET + 1)
+    // The exhausted no-reply failure is terminal, so the host never commits the
+    // unreviewed partial edits; they stay dirty for the guarded integration-edit resume.
+    const history = await gitOk(h.root, ["log", "--format=%s", checkpoint.planBranch])
+    expect(history).not.toContain("chore: address integration round")
+    const dirty = await gitOk(checkpoint.integrationWorktree, ["status", "--porcelain"])
+    expect(dirty).toContain("docs/partial-fix-1.md")
+    expect(
+      h.logs.some((line) => line.includes("restarting the round in fresh sessions")),
+    ).toBe(false)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 test("deleting the invoking session mid-run continues integration in durable parentless roles", async () => {
   let loseParent: (() => void) | undefined
   const h = await harness("lost-invoking-session", "true", {

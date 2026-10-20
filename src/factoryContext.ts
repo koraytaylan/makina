@@ -55,7 +55,10 @@ export const MAX_ROLE_SESSION_RECOVERIES = 3
  * scope. The counter is local to that call, resets on every call and resume and
  * is never checkpointed; it sits inside the checkpointed integration
  * `sessionRecoveries` budget ({@link MAX_ROLE_SESSION_RECOVERIES}), which bounds
- * how many times a lost session may restart the whole integration step.
+ * how many times a lost session may restart the whole integration step. Fixer
+ * and amendment scopes restart locally on a lost or silent session; a review
+ * scope restarts locally only on no reply, and a lost review session falls
+ * through to that round-level recovery.
  */
 export const MAX_SCOPE_SESSION_RESTARTS = 3
 
