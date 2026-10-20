@@ -272,6 +272,9 @@ const SECONDS_PER_MINUTE = 60
 const ACTIVITY_HEARTBEAT_MINUTES = 10
 const ACTIVITY_HEARTBEAT_MS =
   ACTIVITY_HEARTBEAT_MINUTES * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
+const ACTIVITY_TITLE_LIMIT = 120
+const ACTIVITY_TITLE_CLOCK_START = 11
+const ACTIVITY_TITLE_CLOCK_END = 16
 
 /** Keep a long host-owned tool call observable and its invoking location active. */
 export function startActivityHeartbeat(
@@ -286,12 +289,37 @@ export function startActivityHeartbeat(
 ): () => void {
   let stopped = false
   let reporting = false
+  let originalTitle: string | undefined
+  const title = (): string => {
+    const suffix = ` · ${new Date().toISOString().slice(ACTIVITY_TITLE_CLOCK_START, ACTIVITY_TITLE_CLOCK_END)}`
+    return `${(originalTitle ?? "Makina").slice(0, ACTIVITY_TITLE_LIMIT - suffix.length)}${suffix}`
+  }
+  const titleReady =
+    options.notify && api.update
+      ? api
+          .get({ sessionID: sessionId })
+          .then((info) => {
+            if (typeof info.title === "string") originalTitle = info.title
+          })
+          .catch(() => undefined)
+      : Promise.resolve(undefined)
+  const refreshTitle = async (): Promise<void> => {
+    const update = api.update
+    if (!(options.notify && update)) return
+    await titleReady
+    if (stopped) return
+    await update({ sessionID: sessionId, title: title() }).catch(() => undefined)
+  }
   const report = (): void => {
     if (stopped) return
     if (options.progress) {
       options.progress({ status: "running", detail: text }).catch(() => undefined)
     }
-    if (!options.notify || reporting) return
+    if (!options.notify) return
+    // A session title update is a durable event; synthetic inbox messages may stay
+    // queued behind the active tool turn and therefore do not refresh location TTL.
+    refreshTitle().catch(() => undefined)
+    if (reporting) return
     reporting = true
     roleMilestone(api, sessionId, text, { action: "activity-heartbeat" })
       .catch(() => undefined)
@@ -305,6 +333,8 @@ export function startActivityHeartbeat(
   return () => {
     stopped = true
     clearInterval(timer)
+    if (api.update && originalTitle !== undefined)
+      api.update({ sessionID: sessionId, title: originalTitle }).catch(() => undefined)
   }
 }
 

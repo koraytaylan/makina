@@ -31,6 +31,7 @@ const SHORT_TURN_TIMEOUT_MS = 20
 const HOURS_LONG_PROOF_MS = 28_800_000
 const HEARTBEAT_INTERVAL_MS = 5
 const HEARTBEAT_WAIT_MS = 200
+const HEARTBEAT_QUEUE_MS = 50
 const HEARTBEAT_MIN_CALLS = 2
 const EXPIRED_WAIT_SLICES = 2
 const EXPECTED_WAIT_SLICES = EXPIRED_WAIT_SLICES + 1
@@ -898,10 +899,16 @@ test("role milestones steer the existing turn without queuing follow-ups or waki
 test("long tool activity heartbeats keep the invoking location active until work settles", async () => {
   const messages: Record<string, unknown>[] = []
   const progress: Record<string, unknown>[] = []
+  const titles: string[] = []
   const api = {
-    synthetic: (input: Record<string, unknown>) => {
-      messages.push(input)
+    get: () => Promise.resolve({ title: "Original title" }),
+    update: (input: { title: string }) => {
+      titles.push(input.title)
       return Promise.resolve(undefined)
+    },
+    synthetic: async (input: Record<string, unknown>) => {
+      messages.push(input)
+      await Bun.sleep(HEARTBEAT_QUEUE_MS)
     },
   } as unknown as SessionApi
   const stop = startActivityHeartbeat(api, "main", "still working", {
@@ -919,6 +926,8 @@ test("long tool activity heartbeats keep the invoking location active until work
   }
   expect(messages.length).toBeGreaterThanOrEqual(HEARTBEAT_MIN_CALLS)
   expect(progress.length).toBeGreaterThanOrEqual(HEARTBEAT_MIN_CALLS)
+  expect(titles.some((title) => title.startsWith("Original title ·"))).toBe(true)
+  expect(titles.at(-1)).toBe("Original title")
   expect(messages[0]).toMatchObject({
     sessionID: "main",
     description: "still working",
