@@ -142,25 +142,18 @@ async function runIntegrationGateSweep(options: {
     return { gates, results: gateResults, outcome: { kind: "blocked", detail: mutation.blocked } }
   }
   const results = mutation ? withGateMutation(gateResults, mutation.result) : gateResults
+  const failedGate = gateResults.every((result) => result.passed)
+    ? "checkout cleanliness"
+    : (gates[gateResults.length - 1]?.name ?? "unknown gate")
   const outcome = await integrationGateRound({
     deps,
     integrationWorktree,
     round,
     gateResults: results,
     failures,
+    announce: (kind) => announceGateStop(deps, { round, failedGate, started }, kind),
   })
-  if (outcome) {
-    const failedGate = gateResults.every((result) => result.passed)
-      ? "checkout cleanliness"
-      : (gates[gateResults.length - 1]?.name ?? "unknown gate")
-    await roleMilestone(
-      deps.api,
-      deps.invokingSessionID,
-      `Integration round ${round}: gates stopped at ${failedGate} after ${formatDuration(Date.now() - started)}; ${outcome.kind === "blocked" ? "reporting a terminal blocker" : "starting a fix pass"}.`,
-      { stage: "gate", round, gate: failedGate, passed: false },
-    )
-    return { gates, results, outcome }
-  }
+  if (outcome) return { gates, results, outcome }
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
@@ -168,6 +161,24 @@ async function runIntegrationGateSweep(options: {
     { stage: "gate", round, passed: true },
   )
   return { gates, results }
+}
+
+/**
+ * Tell the invoking chat where a round's gate sweep stopped and what follows,
+ * before the follow-up runs, so the reported duration covers only the sweep.
+ */
+async function announceGateStop(
+  deps: FactoryDeps,
+  sweep: { round: number; failedGate: string; started: number },
+  kind: GateStopKind,
+): Promise<void> {
+  const { round, failedGate, started } = sweep
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Integration round ${round}: gates stopped at ${failedGate} after ${formatDuration(Date.now() - started)}; ${kind === "blocked" ? "reporting a terminal blocker" : "starting a fix pass"}.`,
+    { stage: "gate", round, gate: failedGate, passed: false },
+  )
 }
 
 /**
@@ -499,28 +510,40 @@ async function acceptMinorFindings(
   return { kind: "accept", detail, followUps: compactFindings(findings) }
 }
 
+/** What follows a failed gate sweep: a terminal blocker or one fix pass. */
+type GateStopKind = "blocked" | "fix"
+
 type CheckedVerdict =
   | { kind: "stop" }
   | { kind: "changed" }
   | { kind: "blocked"; detail: string }
   | { kind: "verdict"; verdict: Verdict | null }
 
-/** Run the gate group and one gate fix pass; undefined means gates passed cleanly. */
+/**
+ * Judge the gate group and run one gate fix pass; undefined means gates passed
+ * cleanly. `announce` reports the stop before a blocker returns or the fix
+ * pass starts, so the chat never hears of a fix pass after it finished.
+ */
 async function integrationGateRound(options: {
   deps: FactoryDeps
   integrationWorktree: string
   round: number
   gateResults: GateResult[]
   failures: { previous?: string }
+  announce: (kind: GateStopKind) => Promise<void>
 }): Promise<IntegrationRound | undefined> {
-  const { deps, integrationWorktree, round, gateResults, failures } = options
+  const { deps, integrationWorktree, round, gateResults, failures, announce } = options
   if (!gateResults.some((result) => !result.passed)) {
     failures.previous = undefined
     return undefined
   }
   const blocker = gateBlocker(gateResults, failures.previous)
   failures.previous = gateResults.find((result) => !result.passed)?.fingerprint
-  if (blocker) return { kind: "blocked", detail: blocker }
+  if (blocker) {
+    await announce("blocked")
+    return { kind: "blocked", detail: blocker }
+  }
+  await announce("fix")
   deps.log(`integration round ${round}: gates failed on the plan branch, running a fix pass`)
   const changed = await integrationFix(deps, {
     integrationWorktree,
@@ -1019,24 +1042,35 @@ async function integrationVerdictAttempt(
   sessionId: string,
   options: { round: number; packet: string; label?: string; id?: string; signal?: AbortSignal },
 ): Promise<IntegrationDecision | null> {
-  const { api, invokingSessionID } = deps
-  const { round, packet, signal } = options
+  const { api } = deps
+  const { packet, signal } = options
   const first = await promptAndExtract(api, sessionId, packet, roleTurnOptions(deps, signal))
   const firstVerdict = parseIntegrationDecision(first, options.id)
-  if (firstVerdict !== null) {
-    await roleMilestone(
-      api,
-      invokingSessionID,
-      `Integration round ${round}${options.label ? ` — ${options.label}` : ""}: ${firstVerdict.verdict} (${firstVerdict.findings.length} findings).`,
-      { childSessionID: sessionId, role: "architect", verdict: firstVerdict.verdict },
-    )
-    return firstVerdict
-  }
+  if (firstVerdict !== null)
+    return announceIntegrationVerdict(deps, sessionId, options, firstVerdict)
   const retry = await promptAndExtract(
     api,
     sessionId,
     `${verdictRetryPacket()}${options.id ? `\n${integrationReceiptInstructions(options.id)}` : ""}`,
     roleTurnOptions(deps, signal),
   )
-  return parseIntegrationDecision(retry, options.id)
+  const retriedVerdict = parseIntegrationDecision(retry, options.id)
+  if (retriedVerdict === null) return null
+  return announceIntegrationVerdict(deps, sessionId, options, retriedVerdict)
+}
+
+/** Post one parsed integration verdict to the invoking chat, whichever reply produced it. */
+async function announceIntegrationVerdict(
+  deps: FactoryDeps,
+  sessionId: string,
+  options: { round: number; label?: string },
+  decision: IntegrationDecision,
+): Promise<IntegrationDecision> {
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Integration round ${options.round}${options.label ? ` — ${options.label}` : ""}: ${decision.verdict} (${decision.findings.length} findings).`,
+    { childSessionID: sessionId, role: "architect", verdict: decision.verdict },
+  )
+  return decision
 }
