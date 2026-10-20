@@ -566,7 +566,9 @@ test.each([{}, { plan: "" }, { plan: 1 }])(
     await repository()
     const api = new CommandSessions()
     const { tool } = await command(api)
-    expect(await executeFactory(tool, { input })).toBe("refused: plan is required")
+    expect(await executeFactory(tool, { input })).toBe(
+      "Makina factory refused to start: plan is required",
+    )
     expect(api.children).toEqual([])
   },
 )

@@ -6,7 +6,7 @@ import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { gitOk } from "../src/git.ts"
-import { sessionLocation, setupMakina } from "../src/plugin.ts"
+import { disposeInOrder, sessionLocation, setupMakina } from "../src/plugin.ts"
 import { moveEvents } from "./moveEvents.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 
@@ -427,4 +427,46 @@ test("a session lookup honours caller cancellation and supported location shapes
   await expect(
     sessionLocation({ get: () => Promise.resolve({}) } as never, "test-session"),
   ).rejects.toThrow("cannot determine the session's repository directory")
+})
+
+test("plugin cleanup runs every later step after a failing one and still rejects", async () => {
+  const order: string[] = []
+  const step = (name: string, failure?: Error) => async (): Promise<void> => {
+    await Promise.resolve()
+    order.push(name)
+    if (failure) throw failure
+  }
+  const repairFailure = new Error("repair session finish failed")
+  const drainFailure = new Error("drain failed")
+  const outcome = disposeInOrder([
+    step("planning"),
+    step("repairs", repairFailure),
+    step("sessions"),
+    step("drain", drainFailure),
+  ])
+  const error = await outcome.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  )
+  expect(order).toEqual(["planning", "repairs", "sessions", "drain"])
+  expect(error).toBeInstanceOf(AggregateError)
+  expect((error as AggregateError).errors).toEqual([repairFailure, drainFailure])
+  expect((error as AggregateError).message).toBe(
+    "makina plugin cleanup failed: repair session finish failed; drain failed",
+  )
+})
+
+test("plugin cleanup keeps its step order strictly sequential and resolves when all succeed", async () => {
+  const events: string[] = []
+  const slow = async (): Promise<void> => {
+    events.push("first:start")
+    await new Promise((resolveStep) => setTimeout(resolveStep, 1))
+    events.push("first:end")
+  }
+  const fast = (): Promise<void> => {
+    events.push("second")
+    return Promise.resolve()
+  }
+  await disposeInOrder([slow, fast])
+  expect(events).toEqual(["first:start", "first:end", "second"])
 })

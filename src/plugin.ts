@@ -154,10 +154,37 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
     abortBackgroundRuns(lifetime, UNLOAD_REASON)
     // A run admitted during unload registers itself already aborted before this settles.
     await lifetime.settled()
-    await planning.dispose()
-    await repairs.dispose()
-    await sessions.dispose()
-    await drainBackgroundRuns(lifetime)
+    await disposeInOrder([
+      () => planning.dispose(),
+      () => repairs.dispose(),
+      () => sessions.dispose(),
+      () => drainBackgroundRuns(lifetime),
+    ])
+  }
+}
+
+/**
+ * Run unload steps one after another in their given order. A failing step never
+ * skips a later one, so session hooks are still released and background runs
+ * still drained when, for example, repair cleanup cannot finish a session.
+ * @throws {AggregateError} After every step has run, when any of them failed.
+ */
+export async function disposeInOrder(steps: readonly (() => Promise<unknown>)[]): Promise<void> {
+  const failures: unknown[] = []
+  // Each step starts only after the previous one settles; teardown order is part of the contract.
+  await steps.reduce<Promise<void>>(async (previous, step) => {
+    await previous
+    try {
+      await step()
+    } catch (error) {
+      failures.push(error)
+    }
+  }, Promise.resolve())
+  if (failures.length > 0) {
+    throw new AggregateError(
+      failures,
+      `makina plugin cleanup failed: ${failures.map(errorMessage).join("; ")}`,
+    )
   }
 }
 
@@ -989,7 +1016,7 @@ async function implementTool(
   const { context, log, api, lifetime } = dependencies
   const input = (rawInput ?? {}) as { plan?: unknown }
   if (typeof input.plan !== "string" || input.plan.trim() === "") {
-    return { content: "refused: plan is required" }
+    return { content: "Makina factory refused to start: plan is required" }
   }
   const interrupted = { content: `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}` }
   if (execution.signal?.aborted) return interrupted
