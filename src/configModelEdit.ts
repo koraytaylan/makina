@@ -112,4 +112,4 @@ function editedAllRoleModels(text: string): string {
   return MODEL_ROLES.reduce((current, role) => editedRoleModel(current, role, null), text)
 }
 
-export { editedAllRoleModels, editedRoleModel, MODEL_ROLES, type ModelRole }
+export { editedAllRoleModels, editedRoleModel }

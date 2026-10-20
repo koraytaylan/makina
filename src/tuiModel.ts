@@ -1,12 +1,13 @@
 import type { DialogSelectOption, KeymapCommand } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { parseFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from "./config.ts"
 import {
-  editedAllRoleModels,
-  editedRoleModel,
   MODEL_ROLES,
   type ModelRole,
-} from "./configModelEdit.ts"
+  parseFactoryConfig,
+  readFactoryConfigText,
+  writeFactoryConfigText,
+} from "./config.ts"
+import { editedAllRoleModels, editedRoleModel } from "./configModelEdit.ts"
 import { repositoryRoot } from "./git.ts"
 import { invokingLocation, makinaCommand, showCancelledToast } from "./tuiCommand.ts"
 
