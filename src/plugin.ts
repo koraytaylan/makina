@@ -36,7 +36,13 @@ import { pluginSessions } from "./pluginSessions.ts"
 import { recoverFactoryRun } from "./recover.ts"
 import { RepairAgents } from "./repairAgent.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
-import { admitSessionPrompt, notifier, parseModelRef, type SessionApi } from "./sessions.ts"
+import {
+  admitSessionPrompt,
+  notifier,
+  parseModelRef,
+  type SessionApi,
+  startActivityHeartbeat,
+} from "./sessions.ts"
 import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "./types.ts"
 
@@ -243,16 +249,32 @@ async function registerServerTools(
   await context.tool.transform((editor) => {
     editor.namespace({ name: "makina", description: "Makina plan factory tooling" })
     addValidatePlanTool(editor)
-    addPlanningTool(editor, planning)
+    addPlanningTool(editor, api, planning)
     addConfigTool(editor, context, log)
     addImplementTool(editor, { context, log, api })
-    addTaskTool(editor)
+    addTaskTool(editor, api)
     addRepairTool(editor, api)
-    addRepairFeedbackTool(editor, repairs)
+    addRepairFeedbackTool(editor, api, repairs)
   })
 }
 
-function addPlanningTool(editor: ToolEditor, planning: Planning): void {
+/** Keep a long tool call observable without changing its result or host authority. */
+function withActivity<T>(options: {
+  api: SessionApi
+  execution: ToolContext
+  text: string
+  notify: boolean
+  work: () => Promise<T>
+}): Promise<T> {
+  const { api, execution, text, notify, work } = options
+  const stop = startActivityHeartbeat(api, execution.sessionID, text, {
+    progress: execution.progress,
+    notify,
+  })
+  return work().finally(stop)
+}
+
+function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning): void {
   editor.add({
     name: "plan",
     description:
@@ -284,10 +306,21 @@ function addPlanningTool(editor: ToolEditor, planning: Planning): void {
     },
     options: { namespace: "makina", permission: "makina_plan" },
     execute: async (input, execution) => {
+      const action = (input as { action?: unknown }).action
+      const text =
+        action === "author"
+          ? "Planning authoring is still active; the host is authoring and reviewing the plan batch."
+          : "Planning discovery is still active; the host is investigating the repository."
       try {
         return toolResult({
           ok: true,
-          result: await planning.execute(execution.sessionID, input, execution.signal),
+          result: await withActivity({
+            api,
+            execution,
+            text,
+            notify: action === "discover" || action === "author",
+            work: () => planning.execute(execution.sessionID, input, execution.signal),
+          }),
         })
       } catch (error) {
         return toolResult({ ok: false, error: errorMessage(error) })
@@ -296,7 +329,7 @@ function addPlanningTool(editor: ToolEditor, planning: Planning): void {
   })
 }
 
-function addRepairFeedbackTool(editor: ToolEditor, repairs: RepairAgents): void {
+function addRepairFeedbackTool(editor: ToolEditor, api: SessionApi, repairs: RepairAgents): void {
   editor.add({
     name: "repair_feedback",
     description:
@@ -305,10 +338,15 @@ function addRepairFeedbackTool(editor: ToolEditor, repairs: RepairAgents): void 
     options: { namespace: "makina", permission: "makina_repair_feedback" },
     execute: async (_input, execution) => {
       try {
-        await execution.progress({ status: "awaiting independently reviewed repair feedback" })
         return toolResult({
           ok: true,
-          feedback: await repairs.feedback(execution.sessionID, execution.signal),
+          feedback: await withActivity({
+            api,
+            execution,
+            text: "Repair feedback is still active; the host is awaiting independent review.",
+            notify: true,
+            work: () => repairs.feedback(execution.sessionID, execution.signal),
+          }),
         })
       } catch (error) {
         return toolResult({ ok: false, error: errorMessage(error) })
@@ -335,8 +373,18 @@ function addRepairTool(editor: ToolEditor, api: SessionApi): void {
         return toolResult({ ok: false, error: "plan is required" })
       }
       try {
+        const plan = input.plan.trim()
         const root = await sessionDirectory(api, execution.sessionID)
-        return toolResult({ ok: true, report: await recoverFactoryRun(root, input.plan.trim()) })
+        return toolResult({
+          ok: true,
+          report: await withActivity({
+            api,
+            execution,
+            text: "Plan recovery is still active; the host is checking the saved run.",
+            notify: true,
+            work: () => recoverFactoryRun(root, plan),
+          }),
+        })
       } catch (error) {
         return toolResult({ ok: false, error: errorMessage(error) })
       }
@@ -525,7 +573,7 @@ function addImplementTool(
   })
 }
 
-function addTaskTool(editor: ToolEditor): void {
+function addTaskTool(editor: ToolEditor, api: SessionApi): void {
   editor.add({
     name: "task",
     description:
@@ -546,7 +594,13 @@ function addTaskTool(editor: ToolEditor): void {
     options: { namespace: "makina", permission: "makina_task" },
     execute: async (input, execution) => ({
       content: JSON.stringify(
-        await executeTaskAction(execution.sessionID, input, execution.signal),
+        await withActivity({
+          api,
+          execution,
+          text: "Task workflow is still active; the host is running a role stage.",
+          notify: false,
+          work: () => executeTaskAction(execution.sessionID, input, execution.signal),
+        }),
       ),
     }),
   })

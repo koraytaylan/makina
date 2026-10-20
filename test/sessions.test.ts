@@ -17,6 +17,7 @@ import {
   SessionTurnError,
   selectedSessionModel,
   spawnSession,
+  startActivityHeartbeat,
   takeActivityWarnings,
   taskRoleApi,
 } from "../src/sessions.ts"
@@ -28,6 +29,9 @@ const EXPECTED_PROMPTS_PER_RETRY_FLOW = 3
 const TRANSIENT_FAILURE_EXHAUSTION_COUNT = 99
 const SHORT_TURN_TIMEOUT_MS = 20
 const HOURS_LONG_PROOF_MS = 28_800_000
+const HEARTBEAT_INTERVAL_MS = 5
+const HEARTBEAT_WAIT_MS = 200
+const HEARTBEAT_MIN_CALLS = 2
 const EXPIRED_WAIT_SLICES = 2
 const EXPECTED_WAIT_SLICES = EXPIRED_WAIT_SLICES + 1
 const LONG_BACKOFF_MS = 60_000
@@ -888,6 +892,37 @@ test("role milestones steer the existing turn without queuing follow-ups or waki
     resume: false,
     delivery: "steer",
     metadata: { childSessionID: "child", source: "makina" },
+  })
+})
+
+test("long tool activity heartbeats keep the invoking location active until work settles", async () => {
+  const messages: Record<string, unknown>[] = []
+  const progress: Record<string, unknown>[] = []
+  const api = {
+    synthetic: (input: Record<string, unknown>) => {
+      messages.push(input)
+      return Promise.resolve(undefined)
+    },
+  } as unknown as SessionApi
+  const stop = startActivityHeartbeat(api, "main", "still working", {
+    intervalMs: HEARTBEAT_INTERVAL_MS,
+    notify: true,
+    progress: (update) => {
+      progress.push(update)
+      return Promise.resolve()
+    },
+  })
+  try {
+    await Bun.sleep(HEARTBEAT_WAIT_MS)
+  } finally {
+    stop()
+  }
+  expect(messages.length).toBeGreaterThanOrEqual(HEARTBEAT_MIN_CALLS)
+  expect(progress.length).toBeGreaterThanOrEqual(HEARTBEAT_MIN_CALLS)
+  expect(messages[0]).toMatchObject({
+    sessionID: "main",
+    description: "still working",
+    resume: false,
   })
 })
 

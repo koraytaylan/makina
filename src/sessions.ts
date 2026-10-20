@@ -267,6 +267,47 @@ export async function roleMilestone(
   }
 }
 
+const MILLISECONDS_PER_SECOND = 1000
+const SECONDS_PER_MINUTE = 60
+const ACTIVITY_HEARTBEAT_MINUTES = 10
+const ACTIVITY_HEARTBEAT_MS =
+  ACTIVITY_HEARTBEAT_MINUTES * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
+
+/** Keep a long host-owned tool call observable and its invoking location active. */
+export function startActivityHeartbeat(
+  api: SessionApi,
+  sessionId: string,
+  text: string,
+  options: {
+    intervalMs?: number
+    progress?: (update: Record<string, unknown>) => Promise<void>
+    notify?: boolean
+  } = {},
+): () => void {
+  let stopped = false
+  let reporting = false
+  const report = (): void => {
+    if (stopped) return
+    if (options.progress) {
+      options.progress({ status: "running", detail: text }).catch(() => undefined)
+    }
+    if (!options.notify || reporting) return
+    reporting = true
+    roleMilestone(api, sessionId, text, { action: "activity-heartbeat" })
+      .catch(() => undefined)
+      .finally(() => {
+        reporting = false
+      })
+  }
+  report()
+  const timer = setInterval(report, options.intervalMs ?? ACTIVITY_HEARTBEAT_MS)
+  timer.unref?.()
+  return () => {
+    stopped = true
+    clearInterval(timer)
+  }
+}
+
 /** Role results return through the active task tool; self-queued synthetic inputs would break its loop. */
 export function taskRoleApi(api: SessionApi, orchestratorId: string): SessionApi {
   const scoped = new Proxy(api, {
