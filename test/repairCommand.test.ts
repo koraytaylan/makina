@@ -723,12 +723,49 @@ test.each(["non-repository", "missing location", "unavailable model", "missing s
 
 test("only the invoking conversation can await feedback, and duplicate commands do not spawn competitors", async () => {
   const h = await fixture()
+  const { promise: started, resolve: ready } = Promise.withResolvers<void>()
+  const { promise: release, resolve: proceed } = Promise.withResolvers<void>()
+  h.setWorker(async (role, text, signal) => {
+    ready()
+    await release
+    signal.throwIfAborted()
+    return role === "reviewer" ? ACCEPT_REPAIR : completeReport(`Verified repair: ${text.length}`)
+  })
   await h.invoke()
   expect(JSON.parse((await h.feedback("other-session")).content).ok).toBe(false)
+  const pending = h.feedback()
+  await started
   await h.invoke()
-  expect(h.create).toHaveBeenCalledTimes(1)
+  expect(h.create.mock.calls.map(([input]) => String(input?.title).split(" · ")[0])).toEqual([
+    "Repair orchestrator: Makina repair",
+    "Architect: Makina repair",
+  ])
   expect(h.prompt.mock.calls.at(-1)?.[0].text).toContain("already pending")
+  expect(h.interrupt).not.toHaveBeenCalledWith(
+    expect.objectContaining({ sessionID: "repair-child" }),
+  )
+  proceed()
+  expect(JSON.parse((await pending).content).ok).toBe(true)
+})
+
+test("an unclaimed coordinator is finished when the command is reissued, never blocking the chat", async () => {
+  const h = await fixture()
+  await h.invoke()
+  expect(h.interrupt).not.toHaveBeenCalled()
+  await h.invoke()
+  const titles = h.create.mock.calls.map(([input]) => String(input?.title).split(" · ")[0])
+  expect(titles).toEqual([
+    "Repair orchestrator: Makina repair",
+    "Repair orchestrator: Makina repair",
+  ])
+  const stopped = h.interrupt.mock.calls.map(([input]) => input.sessionID)
+  expect(stopped).toEqual(["repair-child"])
+  expect(h.prompt.mock.calls.at(-1)?.[0].text).not.toContain("already pending")
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+  const orchestratorTurns = h.prompt.mock.calls.filter(
+    ([input]) => input.sessionID === "repair-child",
+  )
+  expect(orchestratorTurns).toHaveLength(0)
 })
 
 test("coordination admission failure and cancellation stop the spawned orchestrator", async () => {

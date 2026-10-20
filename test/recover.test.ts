@@ -214,6 +214,23 @@ test("read-only admission pins interrupted integration edits and host recovery p
   )
 })
 
+test("read-only admission judges the admitted integration commit's records, not a dirty plan-record overlay", async () => {
+  const h = await completedFixture()
+  const head = await revParse(h.path, "HEAD")
+  const record = join(h.path, REL, "tasks/0102-b.md")
+  await writeFile(
+    record,
+    withFrontmatter(await readFile(record, "utf8"), { status: "todo", merged_as: '""' }),
+  )
+  const baseline = await verifiedExecutionBaseline(h.root, h.plan, h.config)
+  expect(baseline.ref).toBe(head)
+  const task = baseline.plan.tasks.find((candidate) => candidate.id === "b")
+  expect(task?.status).toBe("done")
+  expect(task?.mergedAs).toBe(h.checkpoint.tasks.b.landingOid)
+  await baseline.unchanged()
+  expect(await revParse(h.path, "HEAD")).toBe(head)
+})
+
 test("interrupted integration plan-record edits are discarded while implementation edits are preserved", async () => {
   const h = await completedFixture()
   await writeFile(join(h.path, REL, "SCOPE.md"), "changed scope\n")
@@ -476,7 +493,6 @@ test("repair drives a partial success back to an architect, fixes the run, and o
     models: {
       orchestrator: "test/main#high",
       architect: "test/main#high",
-      reviewer: "test/main#high",
     },
     turns: { retries: 0, backoffMs: 0 },
   })

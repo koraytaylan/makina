@@ -2,7 +2,7 @@ import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { repairCommandPrefixPattern } from "./patterns.ts"
 import { repairPacket } from "./prompts.ts"
-import { RepairDriver, type RepairRole, repairPermissions } from "./repairDriver.ts"
+import { RepairDriver, type RepairModelRole, repairPermissions } from "./repairDriver.ts"
 import {
   admitSessionPrompt,
   finishRoleSession,
@@ -20,14 +20,17 @@ interface RepairRun {
   cancellation: AbortController
   root: string
   prompt: CommandInvocation["prompt"]
+  /** The raw request (so attachment mention offsets stay valid) followed by `packet`. */
   brief: string
+  /** The worker repair protocol, sent once per prompt after the raw request. */
+  packet: string
   config?: FactoryConfig
-  models?: Record<RepairRole, string>
+  models?: Record<RepairModelRole, string>
   spawn?: SpawnOptions
   driver?: RepairDriver
 }
 
-const ROLES = ["orchestrator", "architect"] as const
+const ROLES = ["orchestrator", "architect"] as const satisfies readonly RepairModelRole[]
 
 /** Visible repair orchestrators, with host-owned nested roles and independent acceptance. */
 export class RepairAgents {
@@ -41,20 +44,31 @@ export class RepairAgents {
     this.modelExists = modelExists
   }
 
-  /** Spawn the coordinator and return promptly; the parent feedback tool owns its execution lifetime. */
+  /**
+   * Spawn the coordinator and return promptly; the parent feedback tool owns its execution lifetime.
+   * A run whose feedback is being awaited refuses a duplicate command; a run the main chat never
+   * claimed (for example after an interrupted turn) is finished first, so exactly one live
+   * coordinator remains and the conversation is never blocked until plugin unload.
+   * @throws {Error} When feedback is already being awaited, or the coordinator cannot be admitted.
+   */
   async start(root: string, input: CommandInvocation): Promise<void> {
     this.shutdown.signal.throwIfAborted()
-    if (this.runs.has(input.sessionID))
+    const previous = this.runs.get(input.sessionID)
+    if (previous?.busy)
       throw new Error("refused: a repair subagent is already pending in this conversation")
     const run: RepairRun = {
       root,
       prompt: input.prompt,
       brief: "",
+      packet: "",
       busy: false,
       cancellation: new AbortController(),
     }
+    // Claim the slot before any await so a racing feedback call cannot claim the superseded run.
     this.runs.set(input.sessionID, run)
     try {
+      if (previous) await this.cancelRun(input.sessionID, previous)
+      run.cancellation.signal.throwIfAborted()
       await this.spawn(input.sessionID, run)
       run.cancellation.signal.throwIfAborted()
       await admitSessionPrompt(this.api, {
@@ -64,7 +78,7 @@ export class RepairAgents {
         text: `${input.prompt.text ?? ""}\n\nA Makina repair orchestrator has been spawned (${run.child}); it will delegate repairs to an architect and obtain independent read-only validation from another architect. Tell the user that you will update them based on this workflow's verified feedback, then call makina_repair_feedback exactly once. Do not investigate, repair, spawn alternative workers, or start implementation yourself. Relay the host-verified outcome and remaining blockers after the tool completes; an orchestrator or worker's unsupported success claim is not acceptance. Explain plainly whether implementation can continue; do not present partial fixes as success or make the user manage checkpoints, saved baselines, or recovery internals.`,
       })
     } catch (error) {
-      await this.cancel(input.sessionID)
+      await this.cancelRun(input.sessionID, run)
       throw error
     }
   }
@@ -74,13 +88,10 @@ export class RepairAgents {
     const inherited = ROLES.some((role) => !config.models[role])
       ? await selectedSessionModel(this.api, parentId)
       : ""
-    const selected = Object.fromEntries(
+    // Review passes run on the architect model; the factory reviewer override does not apply.
+    const models = Object.fromEntries(
       ROLES.map((role) => [role, config.models[role] || inherited]),
-    ) as Record<(typeof ROLES)[number], string>
-    const models: Record<RepairRole, string> = {
-      ...selected,
-      reviewer: selected.architect,
-    }
+    ) as Record<RepairModelRole, string>
     await Promise.all(
       ROLES.map(async (role) => {
         if (!(await this.modelExists(models[role], run.root)))
@@ -95,7 +106,8 @@ export class RepairAgents {
       .trim()
       .replace(repairCommandPrefixPattern, "")
       .trim()
-    run.brief = `${run.prompt.text ?? ""}\n\n${repairPacket({ root: run.root, instructions })}`
+    run.packet = repairPacket({ root: run.root, instructions })
+    run.brief = `${run.prompt.text ?? ""}\n\n${run.packet}`
     run.spawn = {
       parentID: parentId,
       title: "Repair orchestrator: Makina repair",
@@ -142,7 +154,7 @@ export class RepairAgents {
       spawn: run.spawn,
       architectModel: run.models.architect,
       turns,
-      protocol: repairOrchestration(run.prompt.text ?? "", run.brief),
+      protocol: repairOrchestration(run.prompt.text ?? "", run.packet),
     }
     run.driver = new RepairDriver({
       api: this.api,
@@ -159,23 +171,32 @@ export class RepairAgents {
       if (!result.outcome.ok) throw new Error(result.outcome.detail)
       return `${result.outcome.detail}\n${result.summary}`
     } finally {
-      await this.cancel(parentId)
+      await this.cancelRun(parentId, run)
     }
   }
 
-  private async cancel(parentId: string): Promise<void> {
-    const run = this.runs.get(parentId)
-    if (!run) return
+  /**
+   * Abort one run and finish its sessions, retaining transcripts. Only that run's own map entry
+   * is released, so cleaning up a superseded run never discards its replacement.
+   */
+  private async cancelRun(parentId: string, run: RepairRun): Promise<void> {
     run.cancellation.abort()
-    await run.driver?.dispose()
-    if (run.child) await finishRoleSession(this.api, parentId, run.child)
-    this.runs.delete(parentId)
+    try {
+      await run.driver?.dispose()
+      const child = run.child
+      run.child = undefined
+      if (child) await finishRoleSession(this.api, parentId, child)
+    } finally {
+      if (this.runs.get(parentId) === run) this.runs.delete(parentId)
+    }
   }
 
   /** Stop coordinators and every nested role on plugin unload, retaining all transcripts. */
   async dispose(): Promise<void> {
     this.shutdown.abort()
-    const results = await Promise.allSettled([...this.runs.keys()].map((id) => this.cancel(id)))
+    const results = await Promise.allSettled(
+      [...this.runs].map(([id, run]) => this.cancelRun(id, run)),
+    )
     const failures = results.filter((result) => result.status === "rejected")
     if (failures.length)
       throw new AggregateError(
@@ -185,7 +206,11 @@ export class RepairAgents {
   }
 }
 
-function repairOrchestration(original: string, brief: string): string {
+/**
+ * The orchestrator protocol: the raw request first (attachment mention offsets index into it),
+ * then the coordination contract, then the worker packet for reference; the request appears once.
+ */
+function repairOrchestration(original: string, packet: string): string {
   return `${original}\n\nYou are the Makina repair orchestrator, reporting to the main chat; own the targeted repair from diagnosis to independently verified closure.
 Call makina_task(action="advance", instructions="focused direction") to run the next host-authorized stage; stay in this model/tool loop until done=true. Follow the returned stage, never the number of calls: stage="architect" spawns a repair architect, stage="review" spawns a fresh independent read-only review architect; a rejected or malformed repair report stays at architect and is NOT an independent review. Never claim review or resumability from a worker's COMPLETE report.
 Read every worker report, failed proof, and reviewer finding and use them to guide the next architect pass; never blindly retry or delegate to developers. Architect repair/review passes are bounded by integration_review_iterations.
@@ -198,5 +223,5 @@ After done=true, report the verified outcome, changes/commits, actual proofs, re
 architect
 
 # Worker repair protocol (reference only; delegate this checklist, do not execute it yourself)
-${brief}`
+${packet}`
 }

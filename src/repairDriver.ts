@@ -24,6 +24,13 @@ import { architectVerificationRules } from "./verification.ts"
 
 export type RepairRole = "orchestrator" | "reviewer" | "architect"
 
+/**
+ * Roles with their own pinned model: the orchestrator, and the architect that
+ * runs both repair passes and independent review passes. The factory's
+ * developer and reviewer overrides never apply to repair workers.
+ */
+export type RepairModelRole = "orchestrator" | "architect"
+
 /** One repair scope and its pinned roles; workers never own acceptance or factory lifecycle state. */
 export interface RepairDriverOptions {
   api: SessionApi
@@ -31,7 +38,7 @@ export interface RepairDriverOptions {
   parentId: string
   brief: string
   config: FactoryConfig
-  models: Record<RepairRole, string>
+  models: Record<RepairModelRole, string>
   turns: PromptOptions
   modelExists?: ReadinessModelLookup
 }

@@ -116,24 +116,18 @@ export async function verifiedExecutionBaseline(
   const integration = await revParse(checkout.path, "HEAD")
   await verifyProgress(root, plan, checkpoint, { base, integration })
   const approved = approvedPlanRef(checkpoint)
-  const issues = await planRecordIntegrityIssues(
-    root,
-    checkpoint.planDir,
-    approved,
-    checkpoint.planBranch,
-  )
+  // Every read below is pinned to the admitted integration OID, never the movable branch name.
+  const issues = await planRecordIntegrityIssues(root, checkpoint.planDir, approved, integration)
   // Startup already repairs committed derived-record drift; prove that exact projection without moving a branch.
   const ref = issues.length
     ? await projectedExecutionRef(root, plan, checkpoint, integration)
     : integration
   const integrated = issues.length
     ? undefined
-    : await loadIntegratedPlan(
-        root,
-        checkout.path,
-        checkpoint,
-        await planRecordDirty(checkout.path),
-      )
+    : await loadIntegratedPlan(root, checkout.path, checkpoint.planDir, {
+        integration,
+        dirty: await planRecordDirty(checkout.path),
+      })
   return {
     plan: executionProgressPlan(plan, checkpoint, integrated),
     ref,
@@ -182,19 +176,20 @@ async function planRecordDirty(checkout: string): Promise<boolean> {
 }
 
 /**
- * Read saved task records from the committed plan branch when a lost fixer left
- * unauthorized plan-record edits. Read-only admission must judge the approved
- * record, never the dirty overlay that the host will discard under its lock.
+ * Read saved task records from the admitted integration commit when a lost fixer
+ * left unauthorized plan-record edits. Read-only admission must judge the
+ * committed record, never the dirty overlay that the host will discard under
+ * its lock, and pins the read to the OID it admitted rather than the branch.
  */
 function loadIntegratedPlan(
   root: string,
   checkout: string,
-  checkpoint: Checkpoint,
-  dirty: boolean,
+  planDir: string,
+  committed: { integration: string; dirty: boolean },
 ): Promise<Plan> {
-  if (!dirty) return loadPlan(join(checkout, checkpoint.planDir))
-  return isolatedCheckout(root, checkpoint.planBranch, (directory) =>
-    loadPlan(join(directory, checkpoint.planDir)),
+  if (!committed.dirty) return loadPlan(join(checkout, planDir))
+  return isolatedCheckout(root, committed.integration, (directory) =>
+    loadPlan(join(directory, planDir)),
   )
 }
 
