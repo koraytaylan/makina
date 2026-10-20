@@ -862,3 +862,86 @@ test("run and stop availability follows the owner from every tree row kind", asy
   harness.run("plan.next")
   assertAvailability(true)
 })
+
+/** Let pending promise callbacks and a few render frames run. */
+async function settle(frames = 10, frame = 0): Promise<void> {
+  if (frame >= frames) return
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  await setup?.renderOnce()
+  return settle(frames, frame + 1)
+}
+
+/** Host services consumed by run admission, recording each command sent to a session. */
+function runServices(harness: ReturnType<typeof dashboardHarness>): unknown[] {
+  const sent: unknown[] = []
+  Object.assign(harness.context.data.session, { get: () => undefined })
+  Object.assign(harness.context, {
+    client: {
+      session: {
+        create: () => Promise.resolve({ id: "run-session" }),
+        command: (input: unknown) => {
+          sent.push(input)
+          return Promise.resolve()
+        },
+      },
+    },
+  })
+  Object.assign(harness.context.ui, {
+    model: { current: () => ({ providerID: "provider", modelID: "model" }) },
+    tabs: { enabled: () => false },
+    toast: { show: () => Promise.resolve() },
+  })
+  return sent
+}
+
+test("a reload that inserts a plan above the selection keeps run targeting the selected plan", async () => {
+  await fixture([packet("a", "Ash")])
+  const harness = await renderDashboard()
+  const sent = runServices(harness)
+  await addPlan([packet("z", "Zed")], "0002-zeta")
+  harness.tick()
+  const frame = await waitFrame("0002-zeta")
+  expect(frame).toContain(`Plan: ${SLUG}`)
+  harness.run("run")
+  await settle()
+  expect(sent).toEqual([expect.objectContaining({ name: "makina-implement", text: SLUG })])
+})
+
+test("a reload keeps an expanded plan's document row selected when rows shift", async () => {
+  await fixture([packet("a", "Ash")])
+  const harness = await renderDashboard()
+  harness.run("tree.expand.right")
+  harness.run("plan.next") // Timeline.
+  harness.run("plan.next") // Tasks.
+  harness.run("plan.next") // PLAN.md.
+  await waitFrame("Build the widget.", `Plan: ${SLUG}`)
+  await addPlan([packet("z", "Zed")], "0002-zeta")
+  harness.tick()
+  const frame = await waitFrame(["0002-zeta", "Build the widget."], `Plan: ${SLUG}`)
+  const marked = frame.split("\n").find((line) => line.includes("▶"))
+  expect(marked).toContain("PLAN.md")
+})
+
+test("an older reload that resolves last never replaces a newer snapshot", async () => {
+  await fixture([packet("a", "Ash")])
+  const harness = await renderDashboard()
+  const dashboardModule = await import("../src/dashboard.ts")
+  const plans = await dashboardModule.loadDashboardPlans(root)
+  const stale = Promise.withResolvers<typeof plans>()
+  const fresh = Promise.withResolvers<typeof plans>()
+  const load = spyOn(dashboardModule, "loadDashboardPlans")
+    .mockReturnValueOnce(stale.promise)
+    .mockReturnValueOnce(fresh.promise)
+  harness.tick()
+  // A poll while a load is in flight is skipped rather than piling up.
+  harness.tick()
+  harness.run("refresh")
+  expect(load).toHaveBeenCalledTimes(2)
+  fresh.resolve(plans.map((plan) => ({ ...plan, status: "Fresh status" })))
+  await waitFrame("Status: Fresh status")
+  stale.resolve(plans.map((plan) => ({ ...plan, status: "Stale status" })))
+  await settle()
+  const frame = setup?.captureCharFrame() ?? ""
+  expect(frame).toContain("Status: Fresh status")
+  expect(frame).not.toContain("Stale status")
+})

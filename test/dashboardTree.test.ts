@@ -2,10 +2,14 @@ import { expect, test } from "bun:test"
 import type { DashboardPlan, DashboardTask } from "../src/dashboard.ts"
 import {
   flattenTree,
+  planIdentity,
+  relocateTreeSelection,
   type TreeItem,
   taskTreeOption,
   treeBranchKey,
+  treeItemKey,
   treeParentIndex,
+  treeSelectionKey,
 } from "../src/dashboardTree.ts"
 import { timelineView } from "../src/dashboardWaves.ts"
 
@@ -133,4 +137,42 @@ test("empty and entirely ungrouped plans retain an expandable Tasks root", () =>
           taskTreeOption({ item, plan: flat, view: flatView, branches, limit: WIDTH })?.description,
       ),
   ).toEqual(["1 task", "1 task"])
+})
+
+test("selection identity follows a row when plans are inserted above it", () => {
+  const original = [plan("0001-a", [task("one")])]
+  const before = flattenTree({ plans: original, expanded: ["0001-a"], branches: [], views: [] })
+  const fileIndex = before.findIndex((item) => item.kind === "file")
+  const key = treeSelectionKey(original, before, fileIndex)!
+  const reloaded = [plan("0002-z", []), ...original]
+  const after = flattenTree({ plans: reloaded, expanded: ["0001-a"], branches: [], views: [] })
+  const relocated = relocateTreeSelection(reloaded, after, key)!
+  expect(relocated.exact).toBe(true)
+  expect(after[relocated.index]).toMatchObject({ kind: "file", planIndex: 1 })
+  expect(treeItemKey(reloaded, after[relocated.index]!)).toBe(key.item)
+})
+
+test("a vanished row falls back to its plan row and a vanished plan to nothing", () => {
+  const original = [plan("0001-a", [task("one")])]
+  const before = flattenTree({ plans: original, expanded: ["0001-a"], branches: [], views: [] })
+  const key = treeSelectionKey(
+    original,
+    before,
+    before.findIndex((item) => item.kind === "file"),
+  )!
+  const collapsed = [plan("0002-z", []), ...original]
+  const rows = flattenTree({ plans: collapsed, expanded: [], branches: [], views: [] })
+  expect(relocateTreeSelection(collapsed, rows, key)).toEqual({ index: 1, exact: false })
+  const replaced = [plan("0002-z", [])]
+  const remaining = flattenTree({ plans: replaced, expanded: [], branches: [], views: [] })
+  expect(relocateTreeSelection(replaced, remaining, key)).toBeUndefined()
+  expect(treeSelectionKey(original, before, before.length)).toBeUndefined()
+})
+
+test("staged, batch and published copies of one slug have distinct identities", () => {
+  const published = plan("0001-a", [])
+  const staged = { ...published, staged: true }
+  const batch = { ...staged, planningBranch: "plans/a" }
+  const copies = [published, staged, batch]
+  expect(new Set(copies.map(planIdentity)).size).toBe(copies.length)
 })

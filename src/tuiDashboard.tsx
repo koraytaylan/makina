@@ -28,10 +28,12 @@ import {
 } from "./dashboardTaskStatus.ts"
 import {
   flattenTree,
+  relocateTreeSelection,
   type TreeItem,
   taskTreeOption,
   treeBranchKey,
   treeParentIndex,
+  treeSelectionKey,
 } from "./dashboardTree.ts"
 import {
   type TimelineView,
@@ -70,19 +72,43 @@ interface TimelineItem {
   row?: PlanWaveRow
 }
 
+/** Reactive dashboard state created once per mounted dashboard. */
+type DashboardSignals = ReturnType<typeof createDashboardSignals>
+/** Tree-derived selection accessors over the dashboard state. */
+type DashboardSelection = ReturnType<typeof dashboardSelection>
+/** Timeline-pane navigation over the selected plan's timeline. */
+type DashboardTimelineNavigation = ReturnType<typeof dashboardTimelineNavigation>
+
 function workstreamCollapseKey(slug: string, groupKey: string): string {
   return `${slug}\u0000${groupKey}`
 }
 
+/** Predicate telling whether a timeline workstream of the given plan is collapsed. */
+function workstreamCollapsed(
+  collapsedWorkstreams: () => string[],
+  slug: () => string,
+): (groupKey: string) => boolean {
+  return (groupKey) => collapsedWorkstreams().includes(workstreamCollapseKey(slug(), groupKey))
+}
+
+/** Position-independent identity of a timeline row: its group plus its packet source. */
+function timelineItemKey(item: TimelineItem): string {
+  return JSON.stringify([item.groupKey, item.row?.task.filePath ?? item.row?.task.id ?? null])
+}
+
+/** Markdown for one plan document or task packet. */
+function fileMarkdown(file: DashboardPlan["files"][number]): string {
+  return `# ${file.path}\n\n${file.content || "_This file is empty._"}`
+}
+
 function dashboardTimelineNavigation(options: {
-  state: ReturnType<typeof createDashboardSignals>
-  selection: ReturnType<typeof dashboardSelection>
+  state: DashboardSignals
+  selection: DashboardSelection
   views: () => PlanTimeline[]
 }) {
   const { state, selection, views } = options
   const view = () => views()[selection.activeItem()?.planIndex ?? -1]
-  const collapsed = (key: string) =>
-    state.collapsedWorkstreams().includes(workstreamCollapseKey(selection.current()!.slug, key))
+  const collapsed = workstreamCollapsed(state.collapsedWorkstreams, () => selection.current()!.slug)
   const items = createMemo(() => timelineItems(view(), collapsed))
   const selected = createMemo(() => items()[Math.min(state.timelineSelected(), items().length - 1)])
   const setCollapsed = (key: string, value: boolean) =>
@@ -129,11 +155,34 @@ function dashboardTimelineNavigation(options: {
       selected()?.row === row,
     fileDetail: () => timelineFileDetail(selection, state.timelineFile()),
     clearFile: () => state.setTimelineFile(undefined),
+    /** The selected timeline row, captured before a reload. */
+    selectedItem: () => selected(),
+    /** Reselect a captured timeline row (or its group header) after rows were rebuilt. */
+    restore: (previous: TimelineItem | undefined) =>
+      restoreTimelineSelection(items(), previous, state.setTimelineSelected),
+  }
+}
+
+function restoreTimelineSelection(
+  items: TimelineItem[],
+  previous: TimelineItem | undefined,
+  select: (index: number) => unknown,
+): void {
+  if (!previous) {
+    return
+  }
+  const key = timelineItemKey(previous)
+  const index = items.findIndex((item) => timelineItemKey(item) === key)
+  const header = items.findIndex((item) => !item.row && item.groupKey === previous.groupKey)
+  if (index >= 0) {
+    select(index)
+  } else if (header >= 0) {
+    select(header)
   }
 }
 
 function setWorkstreamCollapsed(
-  state: ReturnType<typeof createDashboardSignals>,
+  state: DashboardSignals,
   slug: string,
   key: string,
   value: boolean,
@@ -158,11 +207,9 @@ function timelineItems(
   )
 }
 
-function timelineFileDetail(selection: ReturnType<typeof dashboardSelection>, path?: string) {
+function timelineFileDetail(selection: DashboardSelection, path?: string) {
   const file = selection.current()?.files.find((entry) => entry.path === path)
-  return selection.activeItem()?.kind === "timeline" && file
-    ? `# ${file.path}\n\n${file.content || "_This file is empty._"}`
-    : undefined
+  return selection.activeItem()?.kind === "timeline" && file ? fileMarkdown(file) : undefined
 }
 
 /** Host-derived palette shared by dashboard layout and selection rendering. */
@@ -254,36 +301,122 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
       ),
   )
   const selection = dashboardSelection({ ...state, views })
-  const { theme, syntaxStyle } = dashboardPresentation(props.context, renderer)
-  const reload = dashboardReloader(props, state, selection.treeItems)
+  const timeline = dashboardTimelineNavigation({ state, selection, views })
+  const reload = dashboardReloader({ props, state, selection, timeline })
   refreshDashboardPeriodically(reload)
   const actions = dashboardActions({ props, state, selection, reload })
-  const timeline = dashboardTimelineNavigation({ state, selection, views })
-  setupDashboardKeymap({ props, ...selection, ...actions, ...state, timeline })
-  return renderDashboardLayout({ props, state, theme, syntaxStyle, selection, views, timeline })
+  registerDashboardKeys({
+    context: props.context,
+    props,
+    timeline,
+    current: selection.current,
+    activeItem: selection.activeItem,
+    treeItems: selection.treeItems,
+    focusedPane: state.focusedPane,
+    setFocusedPane: state.setFocusedPane,
+    setSelected: state.setSelected,
+    ...actions,
+  })
+  return renderDashboardLayout({
+    props,
+    state,
+    theme: dashboardTheme(props.context),
+    syntaxStyle: dashboardSyntax(props.context, renderer),
+    selection,
+    views,
+    timeline,
+  })
 }
 
-function dashboardReloader(
-  props: MakinaDashboardProps,
-  state: ReturnType<typeof createDashboardSignals>,
-  treeItems: () => TreeItem[],
-): () => Promise<void> {
-  return () =>
-    reloadDashboard({
-      props,
-      treeItems,
-      setPlans: state.setPlans,
-      setSelected: state.setSelected,
-      setError: state.setError,
-      setLoading: state.setLoading,
-    })
+/** Reload entry point; a periodic poll skips while another load is in flight. */
+type DashboardReload = (options?: { poll?: boolean }) => Promise<void>
+
+/**
+ * Build the dashboard reload: every explicit reload runs (so one issued right
+ * after a run or stop action observes that mutation), results publish in call
+ * order (an older load finishing late never replaces a newer snapshot), nothing
+ * publishes after disposal, and the selection follows its row's identity.
+ */
+function dashboardReloader(options: {
+  props: MakinaDashboardProps
+  state: DashboardSignals
+  selection: DashboardSelection
+  timeline: DashboardTimelineNavigation
+}): DashboardReload {
+  const { props, state } = options
+  let issued = 0
+  let published = 0
+  let inFlight = 0
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+  const current = (generation: number): boolean => !disposed && generation > published
+  return async ({ poll = false } = {}) => {
+    if (poll && inFlight > 0) {
+      return
+    }
+    const generation = ++issued
+    inFlight++
+    try {
+      const plans = await loadDashboardPlans(props.root)
+      if (!current(generation)) {
+        return
+      }
+      published = generation
+      publishDashboardPlans({ ...options, plans })
+      state.setError("")
+    } catch (cause) {
+      if (!current(generation)) {
+        return
+      }
+      published = generation
+      state.setError(errorMessage(cause))
+    } finally {
+      inFlight--
+      if (!disposed) {
+        state.setLoading(false)
+      }
+    }
+  }
+}
+
+/**
+ * Replace the plan snapshot while keeping the user's selection on the same
+ * plan and row. A row that disappeared falls back to its plan's row; when the
+ * plan itself is gone the index is only clamped and detail-pane state is reset,
+ * so a later run action can never target a plan the user did not select.
+ */
+function publishDashboardPlans(options: {
+  plans: DashboardPlan[]
+  state: DashboardSignals
+  selection: DashboardSelection
+  timeline: DashboardTimelineNavigation
+}): void {
+  const { plans, state, selection, timeline } = options
+  const previous = treeSelectionKey(state.plans(), selection.treeItems(), state.selected())
+  const timelineItem = timeline.selectedItem()
+  state.setPlans(plans)
+  const items = selection.treeItems()
+  const relocated = previous && relocateTreeSelection(state.plans(), items, previous)
+  if (relocated?.exact) {
+    state.setSelected(relocated.index)
+    timeline.restore(timelineItem)
+    return
+  }
+  state.setSelected(relocated?.index ?? Math.min(state.selected(), Math.max(0, items.length - 1)))
+  if (previous) {
+    state.setTimelineFile(undefined)
+    state.setTimelineSelected(0)
+    state.setFocusedPane("plans")
+  }
 }
 
 function dashboardActions(options: {
   props: MakinaDashboardProps
-  state: ReturnType<typeof createDashboardSignals>
-  selection: ReturnType<typeof dashboardSelection>
-  reload: () => Promise<void>
+  state: DashboardSignals
+  selection: DashboardSelection
+  reload: DashboardReload
 }) {
   const { props, state, selection, reload } = options
   return {
@@ -303,12 +436,12 @@ function dashboardActions(options: {
 
 function renderDashboardLayout(options: {
   props: MakinaDashboardProps
-  state: ReturnType<typeof createDashboardSignals>
+  state: DashboardSignals
   theme: DashboardTheme
   syntaxStyle: SyntaxStyle
-  selection: ReturnType<typeof dashboardSelection>
+  selection: DashboardSelection
   views: () => PlanTimeline[]
-  timeline: ReturnType<typeof dashboardTimelineNavigation>
+  timeline: DashboardTimelineNavigation
 }) {
   const { props, state, theme, syntaxStyle, selection, views } = options
   return (
@@ -380,19 +513,6 @@ function createDashboardSignals() {
   }
 }
 
-function dashboardPresentation(
-  context: TuiContext,
-  renderer: CliRenderer,
-): {
-  theme: DashboardTheme
-  syntaxStyle: SyntaxStyle
-} {
-  return {
-    theme: dashboardTheme(context),
-    syntaxStyle: dashboardSyntax(context, renderer),
-  }
-}
-
 /** Allocate syntax styling on the renderer's runtime and destroy it with the component's owner. */
 function dashboardSyntax(context: TuiContext, renderer: CliRenderer): SyntaxStyle {
   const { markdown, syntax, text } = context.theme
@@ -429,10 +549,13 @@ function dashboardSyntax(context: TuiContext, renderer: CliRenderer): SyntaxStyl
 }
 
 /** Start polling when mounted and clear the interval on component teardown. */
-function refreshDashboardPeriodically(reload: () => Promise<void>): void {
+function refreshDashboardPeriodically(reload: DashboardReload): void {
   onMount(() => {
     ignoreRejection(reload())
-    const timer = setInterval(() => ignoreRejection(reload()), DASHBOARD_REFRESH_INTERVAL_MS)
+    const timer = setInterval(
+      () => ignoreRejection(reload({ poll: true })),
+      DASHBOARD_REFRESH_INTERVAL_MS,
+    )
     onCleanup(() => clearInterval(timer))
   })
 }
@@ -467,35 +590,9 @@ function dashboardSelection(options: {
   return { treeItems, activeItem, current, currentFile }
 }
 
-function setupDashboardKeymap(
-  options: Omit<DashboardKeyOptions, "context"> & { props: MakinaDashboardProps },
-): void {
-  registerDashboardKeys({ ...options, context: options.props.context })
-}
-
-async function reloadDashboard(options: {
-  props: MakinaDashboardProps
-  treeItems: () => TreeItem[]
-  setPlans: (plans: DashboardPlan[]) => unknown
-  setSelected: (value: number | ((previous: number) => number)) => unknown
-  setError: (message: string) => unknown
-  setLoading: (loading: boolean) => unknown
-}): Promise<void> {
-  const { props, treeItems, setPlans, setSelected, setError, setLoading } = options
-  try {
-    setPlans(await loadDashboardPlans(props.root))
-    setSelected((index) => Math.min(index, Math.max(0, treeItems().length - 1)))
-    setError("")
-  } catch (cause) {
-    setError(errorMessage(cause))
-  } finally {
-    setLoading(false)
-  }
-}
-
 function expandDashboardSelection(options: {
   item: TreeItem | undefined
-  state: ReturnType<typeof createDashboardSignals>
+  state: DashboardSignals
 }): void {
   const { item, state } = options
   if (!item || item.kind === "file") return
@@ -530,7 +627,7 @@ function detailContentWidth(panelWidth: number): number {
 
 function collapseDashboardSelection(options: {
   item: TreeItem | undefined
-  state: ReturnType<typeof createDashboardSignals>
+  state: DashboardSignals
   treeItems: TreeItem[]
   onClose: () => void
 }): void {
@@ -576,7 +673,7 @@ function dashboardDetail(options: {
       : error || "No plans found. Use /makina-plan to draft a proposal."
   }
   if (file) {
-    return `# ${file.path}\n\n${file.content || "_This file is empty._"}`
+    return fileMarkdown(file)
   }
   if (options.item?.kind === "timeline") {
     return "# Timeline"
@@ -640,7 +737,7 @@ interface DashboardLayoutOptions {
   treeItems: () => TreeItem[]
   expanded: () => string[]
   branches: () => string[]
-  timeline: ReturnType<typeof dashboardTimelineNavigation>
+  timeline: DashboardTimelineNavigation
   collapsedWorkstreams: () => string[]
   views: () => PlanTimeline[]
   activeItem: () => TreeItem | undefined
@@ -654,7 +751,7 @@ interface DashboardLayoutOptions {
 }
 
 function DashboardLayout({ options }: { options: DashboardLayoutOptions }) {
-  const { props, theme } = options
+  const { theme } = options
   return (
     <box flexDirection="column" width="100%" height="100%" backgroundColor={theme.background}>
       <DashboardHeader options={options} />
@@ -810,11 +907,10 @@ function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
       <Show when={options.activeItem()?.kind === "timeline" && !options.timeline.fileDetail()}>
         <DashboardTimeline
           view={() => options.views()[options.activeItem()!.planIndex]!}
-          collapsed={(key) =>
-            options
-              .collapsedWorkstreams()
-              .includes(workstreamCollapseKey(options.current()!.slug, key))
-          }
+          collapsed={workstreamCollapsed(
+            options.collapsedWorkstreams,
+            () => options.current()!.slug,
+          )}
           theme={theme}
           selected={options.timeline.isSelected}
         />
@@ -964,13 +1060,13 @@ function DashboardFooter({ theme }: { theme: DashboardTheme }) {
 
 /** Live selection and lifecycle actions consumed by dashboard key bindings. */
 interface DashboardKeyOptions {
-  timeline: ReturnType<typeof dashboardTimelineNavigation>
+  timeline: DashboardTimelineNavigation
   context: TuiContext
   props: MakinaDashboardProps
   current: () => DashboardPlan | undefined
   activeItem: () => TreeItem | undefined
   treeItems: () => TreeItem[]
-  reload: () => Promise<void>
+  reload: DashboardReload
   startOrResume: (plan: DashboardPlan) => Promise<void>
   stop: (plan: DashboardPlan) => Promise<void>
   expandSelected: () => void

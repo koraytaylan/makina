@@ -16,6 +16,73 @@ export function treeBranchKey(slug: string, item: TreeItem): string | undefined 
   return undefined
 }
 
+/**
+ * Position-independent identity of a plan entry: published, staged and pending
+ * batch copies of one slug stay distinct.
+ */
+export function planIdentity(plan: DashboardPlan): string {
+  return JSON.stringify([plan.slug, plan.staged, plan.planningBranch ?? null])
+}
+
+/**
+ * Position-independent identity of a sidebar row, so a selection survives
+ * reloads that insert, remove or reorder rows. Files and task packets are keyed
+ * by their source path, workstreams by their group key.
+ */
+export function treeItemKey(plans: DashboardPlan[], item: TreeItem): string | undefined {
+  const plan = plans[item.planIndex]
+  if (!plan) {
+    return undefined
+  }
+  const owner = planIdentity(plan)
+  if (item.kind === "file" || item.kind === "task") {
+    return JSON.stringify([owner, item.kind, plan.files[item.fileIndex]?.path ?? null])
+  }
+  if (item.kind === "workstream") {
+    return JSON.stringify([owner, item.kind, item.groupKey])
+  }
+  return JSON.stringify([owner, item.kind])
+}
+
+/** A selected row's identity captured before a reload. */
+export interface TreeSelectionKey {
+  item: string
+  plan: string
+}
+
+/** Capture the identity of the row at `index`, or undefined when nothing is selected. */
+export function treeSelectionKey(
+  plans: DashboardPlan[],
+  items: TreeItem[],
+  index: number,
+): TreeSelectionKey | undefined {
+  const item = items[index]
+  const plan = item && plans[item.planIndex]
+  const key = item && treeItemKey(plans, item)
+  return plan && key ? { item: key, plan: planIdentity(plan) } : undefined
+}
+
+/**
+ * Locate a previously selected row in a reloaded tree: the same row when it is
+ * still visible (`exact`), otherwise its plan's row; undefined when the plan
+ * itself is gone, so the caller can never land on a different plan by position.
+ */
+export function relocateTreeSelection(
+  plans: DashboardPlan[],
+  items: TreeItem[],
+  key: TreeSelectionKey,
+): { index: number; exact: boolean } | undefined {
+  const index = items.findIndex((item) => treeItemKey(plans, item) === key.item)
+  if (index >= 0) {
+    return { index, exact: true }
+  }
+  const planRow = items.findIndex((item) => {
+    const plan = plans[item.planIndex]
+    return item.kind === "plan" && plan !== undefined && planIdentity(plan) === key.plan
+  })
+  return planRow >= 0 ? { index: planRow, exact: false } : undefined
+}
+
 /** Flatten only visible children while keeping task packets out of the document list. */
 export function flattenTree(options: {
   plans: DashboardPlan[]
