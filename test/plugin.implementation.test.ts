@@ -29,6 +29,10 @@ const AUTO_RESUME_POLLS = 200
 const AUTO_RESUME_POLL_MS = 25
 /** Must match the plugin's host-reload budget for auto-resume. */
 const MAX_AUTO_RESUME_ATTEMPTS = 3
+/** A lock-wait budget that a still-held lock exhausts within a few milliseconds. */
+/** The plugin's internal setup options, reached only through its signature. */
+type MakinaSetupOptions = NonNullable<Parameters<typeof setupMakina>[1]>
+const TINY_LOCK_WAIT = { retries: 2, baseDelayMs: 5, maxDelayMs: 10 }
 /** Longer than the plugin's first lock retry delays, so a held lock is observed while waiting. */
 const LOCK_HOLD_MS = 800
 /** Global planning owner registry shared by every plugin instance in this process. */
@@ -341,8 +345,9 @@ async function command(
   catalog: () => Promise<unknown> = async () => ({
     data: [{ providerID: "test", id: "chosen", enabled, variants: [] }],
   }),
-  directory = root,
+  host: { directory?: string; setup?: MakinaSetupOptions } = {},
 ) {
+  const { directory = root, setup = {} } = host
   const commands = new Map<string, CommandDefinition>()
   const tools = new Map<string, ToolInfo>()
   const context = {
@@ -364,7 +369,7 @@ async function command(
     },
   } as unknown as PluginContext
   const hooks = withPluginHooks(context)
-  const unload = await setupMakina(hooks.context)
+  const unload = await setupMakina(hooks.context, setup)
   let unloading: Promise<void> | undefined
   const dispose = (): Promise<void> => {
     unloading ??= unload()
@@ -704,9 +709,46 @@ test("a refused auto-resume names its cause to the invoking conversation", async
   await interruptedRun(api)
   await command(api, false)
   expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
-  expect(resumeNotice(api)).toContain("refused: orchestrator model test/chosen is unavailable")
+  // A thrown refusal is labelled like a returned one, never as a failure.
+  expect(resumeNotice(api)).toContain(
+    "auto-resume refused: orchestrator model test/chosen is unavailable",
+  )
+  expect(resumeNotice(api)).not.toContain("failed: refused")
   expect(resumeNotice(api)).toContain("/makina-implement docs/plans/0001-result")
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+})
+
+test("a factory-returned auto-resume refusal names its cause once", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  // A dirty tree makes the factory's admission return a refusal rather than throw.
+  await writeFile(join(root, "stray.txt"), "uncommitted\n")
+  await command(api)
+  expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
+  expect(resumeNotice(api)).toContain("auto-resume refused: the working tree is not clean")
+  expect(resumeNotice(api)).not.toContain("refused: refused")
+  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+})
+
+test("an auto-resume whose lock stays held past its budget keeps the marker and tells the conversation", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  const release = await acquireLock(root, RESULT_SLUG)
+  try {
+    await command(api, true, undefined, { setup: { autoResumeLockWait: TINY_LOCK_WAIT } })
+    expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
+    expect(resumeNotice(api)).toContain("deferred because the run lock is still held")
+    expect(resumeNotice(api)).toContain("/makina-implement docs/plans/0001-result")
+    expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+    expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
+  } finally {
+    await release()
+  }
 })
 
 test("a failed auto-resume names its cause to the invoking conversation", async () => {
@@ -749,7 +791,7 @@ test("a host opened in a checkout subdirectory auto-resumes the run saved at the
   const api = new CommandSessions()
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
-  await command(api, true, undefined, join(root, "src"))
+  await command(api, true, undefined, { directory: join(root, "src") })
   const resumed = await resumedOutcome(interruptedOutcome)
   expect(resumed).toBeDefined()
   expect(await resumed).toContain("completed: plan 0001-result")

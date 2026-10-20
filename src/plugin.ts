@@ -138,7 +138,10 @@ function autoResumeGuard(): Set<string> {
 }
 
 /** Install the server-side tools and commands exposed by the Makina plugin. */
-export async function setupMakina(context: PluginContext): Promise<() => Promise<void>> {
+export async function setupMakina(
+  context: PluginContext,
+  options: MakinaSetupOptions = {},
+): Promise<() => Promise<void>> {
   const sessions = await pluginSessions(context)
   const api = sessions.api
   const log: Log = ignoreMessage
@@ -153,9 +156,13 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
   await registerCommands(context, api, log, { repairs, planning, lifetime })
   ignoreRejection(
     lifetime.hold(
-      autoResumeInterruptedRuns({ context, api, log, lifetime }).catch((error) =>
-        log(`makina auto-resume failed: ${errorMessage(error)}`),
-      ),
+      autoResumeInterruptedRuns({
+        context,
+        api,
+        log,
+        lifetime,
+        lockWait: options.autoResumeLockWait ?? DEFAULT_LOCK_WAIT,
+      }).catch((error) => log(`makina auto-resume failed: ${errorMessage(error)}`)),
     ),
   )
   return async () => {
@@ -200,12 +207,36 @@ export async function disposeInOrder(steps: readonly (() => Promise<unknown>)[])
   }
 }
 
+/** Bounded backoff an auto-resume spends waiting for an unloaded predecessor's run lock. */
+interface LockWaitBudget {
+  /** Lock polls after the first before the marker is kept and the conversation told. */
+  retries: number
+  /** First retry delay in milliseconds; each later retry doubles it up to `maxDelayMs`. */
+  baseDelayMs: number
+  /** Upper bound for one retry delay in milliseconds. */
+  maxDelayMs: number
+}
+
+const DEFAULT_LOCK_WAIT: LockWaitBudget = {
+  retries: AUTO_RESUME_LOCK_RETRIES,
+  baseDelayMs: AUTO_RESUME_LOCK_RETRY_MS,
+  maxDelayMs: AUTO_RESUME_LOCK_RETRY_MAX_MS,
+}
+
+/** Internal setup options; the host entrypoint passes none, so production uses the defaults. */
+interface MakinaSetupOptions {
+  /** Test seam replacing the auto-resume lock-wait budget. */
+  autoResumeLockWait?: LockWaitBudget
+}
+
 interface AutoResumeScope {
   context: PluginContext
   api: SessionApi
   log: Log
   /** Plugin lifetime; ending it abandons waits and admissions but never clears a saved marker. */
   lifetime: PluginLifetime
+  /** Backoff budget for a predecessor's still-held run lock. */
+  lockWait: LockWaitBudget
 }
 
 /**
@@ -266,12 +297,25 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
     }
     // Every failure other than a held lock, including an unreadable checkpoint, is not retryable.
     clearAutoResumeMarker(root, slug)
-    log(`makina auto-resume failed for ${slug}: ${errorMessage(error)}`)
+    const cause = resumeFailureCause(errorMessage(error))
     const { checkpoint } = loaded
-    if (checkpoint) {
-      await noticeResumeNotStarted({ ...input, checkpoint }, `failed: ${errorMessage(error)}`)
-    }
+    if (checkpoint) await noticeResumeNotStarted({ ...input, checkpoint }, cause)
+    else log(`makina auto-resume for ${slug} ${cause}`)
   }
+}
+
+/**
+ * Label a thrown auto-resume error: a `refused:` error (an unpublished plan, an
+ * unavailable inherited model) is a refusal before any work, labelled exactly
+ * like a refusal the factory returns, and anything else is a failure.
+ */
+function resumeFailureCause(message: string): string {
+  return refusalPrefixPattern.test(message) ? refusedCause(message) : `failed: ${message}`
+}
+
+/** One `refused:` label for a refusal message, whether or not it already carries the prefix. */
+function refusedCause(message: string): string {
+  return `refused: ${message.replace(refusalPrefixPattern, "")}`
 }
 
 /** The resumable checkpoint most recently loaded for one resume, kept for its failure notice. */
@@ -319,7 +363,7 @@ async function startWhenLockReleases(
 ): Promise<LockWaitResult> {
   const { root, slug } = input
   const signal = input.lifetime.signal
-  if (attempt > 0) await abortableDelay(lockRetryDelay(attempt), signal)
+  if (attempt > 0) await abortableDelay(lockRetryDelay(input.lockWait, attempt), signal)
   if (
     signal.aborted ||
     backgroundRunActive(backgroundRunKey(root, slug)) ||
@@ -337,7 +381,7 @@ async function startWhenLockReleases(
     if (!(error instanceof LockHeldError)) throw error
     message = errorMessage(error)
   }
-  if (attempt >= AUTO_RESUME_LOCK_RETRIES) return { kind: "held", message }
+  if (attempt >= input.lockWait.retries) return { kind: "held", message }
   return startWhenLockReleases(input, loaded, attempt + 1)
 }
 
@@ -372,8 +416,8 @@ async function resumeReleasedRun(
 }
 
 /** Exponential backoff for one lock retry, capped so the whole wait stays bounded. */
-function lockRetryDelay(attempt: number): number {
-  return Math.min(AUTO_RESUME_LOCK_RETRY_MS * 2 ** (attempt - 1), AUTO_RESUME_LOCK_RETRY_MAX_MS)
+function lockRetryDelay(budget: LockWaitBudget, attempt: number): number {
+  return Math.min(budget.baseDelayMs * 2 ** (attempt - 1), budget.maxDelayMs)
 }
 
 /** Sleep that resolves early, without throwing, when the signal aborts. */
@@ -423,7 +467,7 @@ async function startResumedRun(
   if (admission.kind === "cancelled") return "abandoned"
   if (admission.kind === "refused") {
     clearAutoResumeMarker(root, slug)
-    await noticeResumeNotStarted({ api, log, checkpoint, slug }, `refused: ${admission.message}`)
+    await noticeResumeNotStarted({ api, log, checkpoint, slug }, refusedCause(admission.message))
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
