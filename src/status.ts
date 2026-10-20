@@ -1,8 +1,7 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { errorMessage } from "./errorMessage.ts"
-import { pathPresent } from "./fsPath.ts"
+import { isAbsentPathError } from "./fsPath.ts"
 import {
   completeStatusPattern,
   factoryRunsHeadingPattern,
@@ -17,7 +16,7 @@ import {
   trailingLineBreaksPattern,
   trailingPeriodPattern,
 } from "./patterns.ts"
-import { normalizePlanStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
+import { errorCode, normalizePlanStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
 import {
   PLAN_ROLLUP_RECORD,
   planDirPath,
@@ -49,15 +48,34 @@ export function documentLineEnding(text: string): "\r\n" | "\n" {
 /** The roll-up board cell for a completed plan. */
 export const ROLLUP_COMPLETE = "✅ Complete"
 
+/** Marker for a present STATUS.md frontmatter block that does not parse as a YAML mapping. */
+const INVALID_FRONTMATTER = Symbol("invalid frontmatter")
+
 /**
- * Lenient STATUS.md frontmatter: a present but broken block reads as `{}` so a
- * legacy or damaged record cannot break the roll-up; `undefined` means no block.
+ * Lenient STATUS.md frontmatter: a present but broken block reads as
+ * `INVALID_FRONTMATTER` so a damaged record is reported as such without
+ * breaking the roll-up; `undefined` means no block.
  */
-function frontmatter(text: string): Record<string, unknown> | undefined {
+function frontmatter(
+  text: string,
+): Record<string, unknown> | typeof INVALID_FRONTMATTER | undefined {
   try {
     return readFrontmatter(text)?.meta
   } catch {
-    return {}
+    return INVALID_FRONTMATTER
+  }
+}
+
+/**
+ * Read a record file, `undefined` only when the path is provably absent
+ * (ENOENT/ENOTDIR); any other failure (EACCES, EISDIR, EIO, ...) yields its
+ * code, so an unreadable record is never reported as a missing one.
+ */
+async function readRecordText(path: string): Promise<string | undefined | { unreadable: string }> {
+  try {
+    return await readFile(path, "utf8")
+  } catch (error) {
+    return isAbsentPathError(error) ? undefined : { unreadable: errorCode(error) }
   }
 }
 
@@ -142,13 +160,16 @@ export async function writeStatusMarker(
 }
 
 /**
- * What a plan's own STATUS.md records: no readable file, a file whose status
- * is empty, missing or unrecognized (`raw` is the authored value, absent when
- * there is none), or a recognized status. Only `status` can release work.
+ * What a plan's own STATUS.md records: no file, a file that cannot be read
+ * (`code` is its errno code), a file whose status is empty, missing or
+ * unrecognized (`raw` is the authored value, absent when there is none;
+ * `invalid` is set when its frontmatter is not valid YAML), or a recognized
+ * status. Only `status` can release work.
  */
 export type PlanStatusRecord =
   | { kind: "absent" }
-  | { kind: "unrecognized"; raw?: string }
+  | { kind: "unreadable"; code: string }
+  | { kind: "unrecognized"; raw?: string; invalid?: "frontmatter" }
   | { kind: "status"; status: PlanStatus }
 
 /** The authored text of a status value, `undefined` when it is missing or blank. */
@@ -172,11 +193,17 @@ function statusRecord(raw: string | undefined, status: PlanStatus | undefined): 
  * roll-up cell does; frontmatter values keep the canonical normalization.
  */
 export async function readPlanStatusRecord(planDir: string): Promise<PlanStatusRecord> {
-  const text = await readFile(join(planDir, "STATUS.md"), "utf8").catch(() => undefined)
+  const text = await readRecordText(join(planDir, "STATUS.md"))
   if (text === undefined) {
     return { kind: "absent" }
   }
+  if (typeof text !== "string") {
+    return { kind: "unreadable", code: text.unreadable }
+  }
   const meta = frontmatter(text)
+  if (meta === INVALID_FRONTMATTER) {
+    return { kind: "unrecognized", invalid: "frontmatter" }
+  }
   if (meta !== undefined) {
     return statusRecord(rawStatus(meta.status), normalizePlanStatus(meta.status))
   }
@@ -189,7 +216,7 @@ export async function readPlanStatusRecord(planDir: string): Promise<PlanStatusR
   return statusRecord(raw, completeStatusPattern.test(raw) ? "completed" : normalizePlanStatus(raw))
 }
 
-/** Read STATUS.md status, `undefined` when the record is absent or its status is unrecognized. */
+/** Read STATUS.md status, `undefined` when the record is absent, unreadable or its status is unrecognized. */
 export async function readPlanStatusMarker(planDir: string): Promise<PlanStatus | undefined> {
   const record = await readPlanStatusRecord(planDir)
   return record.kind === "status" ? record.status : undefined
@@ -197,17 +224,31 @@ export async function readPlanStatusMarker(planDir: string): Promise<PlanStatus 
 
 /** Why a plan's own STATUS.md yields no status, for a refusal; `undefined` when it does. */
 function planStatusRecordProblem(slug: string, record: PlanStatusRecord): string | undefined {
+  if (record.kind === "unreadable") {
+    return `${slug}/STATUS.md is unreadable (${record.code})`
+  }
   if (record.kind !== "unrecognized") {
     return undefined
+  }
+  if (record.invalid === "frontmatter") {
+    return `${slug}/STATUS.md frontmatter is not valid YAML`
   }
   return record.raw === undefined
     ? `${slug}/STATUS.md has no status`
     : `${slug}/STATUS.md status '${record.raw}' is not a recognized plan status`
 }
 
-/** The cells of one roll-up table line, including the empty cell before the leading pipe. */
+/**
+ * The cells of one roll-up table line, including the empty cell before the
+ * leading pipe; a GFM row written without a leading pipe gains that empty cell,
+ * so every row shares the same cell indices.
+ */
 function rollupCells(line: string): string[] | undefined {
-  const cells = line.split("|").map((cell) => cell.trim())
+  const trimmed = line.trim()
+  const cells = trimmed.split("|").map((cell) => cell.trim())
+  if (!trimmed.startsWith("|")) {
+    cells.unshift("")
+  }
   return cells.length >= MINIMUM_PLAN_STATUS_COLUMNS ? cells : undefined
 }
 
@@ -228,10 +269,13 @@ function rollupRowPlan(cells: string[]): string | undefined {
 }
 
 /** Where a plan's roll-up row is: its line index, absent, or ambiguous between several rows. */
-type RollupRowLocation =
+type BoardRowLocation =
   | { kind: "row"; index: number; cells: string[] }
   | { kind: "missing" }
   | { kind: "ambiguous"; rows: number }
+
+/** A board row's location, or why the board itself could not be read. */
+type RollupRowLocation = BoardRowLocation | { kind: "unreadable"; code: string }
 
 /**
  * Locate a plan's row by its full slug. A row naming no plan is used by plan
@@ -239,7 +283,7 @@ type RollupRowLocation =
  * shared number, or several rows naming the same plan, is ambiguous so the
  * caller fails closed instead of reading or overwriting another plan's row.
  */
-function locateRollupRow(lines: string[], slug: string): RollupRowLocation {
+function locateRollupRow(lines: string[], slug: string): BoardRowLocation {
   const number = slug.split("-")[0]
   const named: { index: number; cells: string[] }[] = []
   const numbered: { index: number; cells: string[]; plan?: string }[] = []
@@ -325,10 +369,16 @@ function boardWithRow(text: string, row: string): string {
   return lines.join("\n")
 }
 
-/** The location of a plan's row in the roll-up board, `missing` without a board. */
+/** The location of a plan's row in the roll-up board, `missing` without a board, `unreadable` with its code. */
 async function readRollupRow(root: string, slug: string): Promise<RollupRowLocation> {
-  const text = await readFile(rollupPath(root), "utf8").catch(() => undefined)
-  return text === undefined ? { kind: "missing" } : locateRollupRow(text.split("\n"), slug)
+  const text = await readRecordText(rollupPath(root))
+  if (text === undefined) {
+    return { kind: "missing" }
+  }
+  if (typeof text !== "string") {
+    return { kind: "unreadable", code: text.unreadable }
+  }
+  return locateRollupRow(text.split("\n"), slug)
 }
 
 /**
@@ -379,8 +429,9 @@ export async function recordRollupRow(
     const { cells } = location
     cells[ROLLUP_STATUS_CELL] = status
     cells[ROLLUP_TASKS_CELL] = tasks
-    // Rebuild from the inner cells (the line always has the leading pipe),
-    // closing with one pipe and keeping a CRLF board's carriage return.
+    // Rebuild from the inner cells (rollupCells supplies the leading empty cell even for a
+    // row written without a leading pipe), closing with one pipe and keeping a CRLF board's
+    // carriage return.
     const original = lines[location.index]
     const inner = cells.slice(1, original.trimEnd().endsWith("|") ? -1 : undefined)
     const carriageReturn = original.endsWith("\r") ? "\r" : ""
@@ -437,12 +488,15 @@ export async function assessPlanCompletion(
     if (record.kind === "absent") {
       absent.push(`${slug}/STATUS.md`)
     }
-    if (rollup === undefined) {
+    if (location.kind === "missing") {
       absent.push(PLAN_ROLLUP_RECORD)
     }
     const problems = [
       ...(absent.length > 0 ? [`missing completion record in ${absent.join(" and ")}`] : []),
       ...[planStatusRecordProblem(slug, record)].filter((problem) => problem !== undefined),
+      ...(location.kind === "unreadable"
+        ? [`${PLAN_ROLLUP_RECORD} is unreadable (${location.code})`]
+        : []),
     ]
     return { own, rollup, completed: false, detail: problems.join("; ") }
   }
@@ -519,11 +573,9 @@ async function planDirectoryState(
 ): Promise<"directory" | "missing" | { unreadable: string }> {
   const path = planDirPath(root, dep)
   try {
-    if (!(await pathPresent(path))) {
-      return "missing"
-    }
+    // One stat both classifies absence and checks the kind, leaving no window between two calls.
     return (await stat(path)).isDirectory() ? "directory" : "missing"
   } catch (error) {
-    return { unreadable: (error as NodeJS.ErrnoException).code ?? errorMessage(error) }
+    return isAbsentPathError(error) ? "missing" : { unreadable: errorCode(error) }
   }
 }

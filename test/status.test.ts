@@ -561,3 +561,68 @@ describe("status writers keep a CRLF record's line endings", () => {
     expect(await readFile(path, "utf8")).toBe("---\r\nstatus: done\r\n---\r\n# Task\r\nbody\r\n")
   })
 })
+
+describe("a roll-up row written without a leading pipe", () => {
+  const PIPELESS_ROW = "0001 | Add | 📋 Planned | 0/2 | out | [status](0001-add/STATUS.md)"
+
+  test("is located, rewritten with its plan number and Outcome kept, and read by its Status cell", async () => {
+    const root = await scratch()
+    await publishPlan(root, "0001-add", "---\nstatus: completed\n---\n")
+    await board(root, PIPELESS_ROW)
+    expect(await assessPlanCompletion(root, "0001-add")).toMatchObject({
+      own: "completed",
+      rollup: "todo",
+      completed: false,
+    })
+    await recordRollupRow(root, "0001-add", ROLLUP_COMPLETE, "2/2")
+    expect(await readFile(join(root, "docs/plans/STATUS.md"), "utf8")).toBe(
+      `# Plans — roll-up board\n\n${BOARD_HEADER}| 0001 | Add | ✅ Complete | 2/2 | out | [status](0001-add/STATUS.md) |\n`,
+    )
+    expect(await assessPlanCompletion(root, "0001-add")).toMatchObject({
+      rollup: "completed",
+      completed: true,
+    })
+  })
+})
+
+describe("an unreadable or malformed completion record is named as such", () => {
+  test("a STATUS.md that is a directory is unreadable, not missing", async () => {
+    const root = await scratch()
+    await mkdir(join(root, "docs/plans/0001-a/STATUS.md"), { recursive: true })
+    await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
+    expect(await readPlanStatusRecord(join(root, "docs/plans/0001-a"))).toEqual({
+      kind: "unreadable",
+      code: "EISDIR",
+    })
+    expect(await readPlanStatusMarker(join(root, "docs/plans/0001-a"))).toBeUndefined()
+    expect(await assessPlanCompletion(root, "0001-a")).toMatchObject({
+      completed: false,
+      detail: "0001-a/STATUS.md is unreadable (EISDIR)",
+    })
+  })
+
+  test("a roll-up board that is a directory is unreadable, not missing", async () => {
+    const root = await scratch()
+    await publishPlan(root, "0001-a", "---\nstatus: completed\n---\n")
+    await mkdir(join(root, "docs/plans/STATUS.md"), { recursive: true })
+    expect(await assessPlanCompletion(root, "0001-a")).toMatchObject({
+      own: "completed",
+      completed: false,
+      detail: `${PLAN_ROLLUP_RECORD} is unreadable (EISDIR)`,
+    })
+  })
+
+  test("a STATUS.md whose frontmatter is not valid YAML is named, not reported statusless", async () => {
+    const root = await scratch()
+    await publishPlan(root, "0001-a", "---\nstatus: [completed\n---\n")
+    await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
+    expect(await readPlanStatusRecord(join(root, "docs/plans/0001-a"))).toEqual({
+      kind: "unrecognized",
+      invalid: "frontmatter",
+    })
+    expect(await assessPlanCompletion(root, "0001-a")).toMatchObject({
+      completed: false,
+      detail: "0001-a/STATUS.md frontmatter is not valid YAML",
+    })
+  })
+})
