@@ -14,6 +14,7 @@ import {
   branchExists,
   commitAll,
   currentBranch,
+  git,
   gitOk,
   gitOkWithInput,
   isAncestor,
@@ -222,7 +223,12 @@ async function projectedExecutionRef(
   head: string,
 ): Promise<string> {
   const context = await recoveryContext(root, checkpoint.base, plan, checkpoint)
-  const tree = await recoveryTree(root, head, checkpoint.base, context)
+  const tree = await recoveryTree(
+    root,
+    { head, label: "the integration head" },
+    checkpoint.base,
+    context,
+  )
   return (
     await gitOk(root, [
       "commit-tree",
@@ -372,6 +378,8 @@ export async function verifyFactoryRunRecovery(root: string, slug: string): Prom
   try {
     const locked = await loadCheckpoint(root, slug)
     if (!locked) throw new Error(`Implementation state disappeared during repair for ${slug}`)
+    // The run may have landed while this proof waited for the lock; same rule as above.
+    if (locked.phase === "landed") return
     await verifyContinuation(root, locked)
   } finally {
     await release()
@@ -404,16 +412,17 @@ async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise
     throw new Error(
       `Implementation cannot resume safely for ${slug}; its preserved work needs repair`,
     )
+  const integration = checkouts[0]!
+  // Judge the admitted integration OID, never the movable plan branch name.
   const issues = await planRecordIntegrityIssues(
     root,
     checkpoint.planDir,
     approvedPlanRef(checkpoint),
-    checkpoint.planBranch,
+    integration.head,
   )
   if (issues.length)
     throw new Error(`Implementation records still need repair: ${issues.join("; ")}`)
   // Pin resumable interrupted edits across the whole read-only proof.
-  const integration = checkouts[0]!
   if (
     (await assertOwnedCheckout(
       root,
@@ -491,7 +500,9 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
     // A repaired baseline is a new approved contract: the previous integration
     // campaign's rounds and findings cannot judge it, so start a complete review.
     checkpoint.integration = undefined
-    checkpoint.failureReason = undefined
+    // Keep the cause named: the run is still failed until resumed, now on a recovered base.
+    if (checkpoint.failureReason)
+      checkpoint.failureReason = `baseline recovered at ${base} (backup ${backup}); previous failure: ${checkpoint.failureReason}`
   }
   await saveCheckpoint(root, checkpoint)
   return `Recovered ${plan.slug} at ${base}; preserved task progress and all prior commits; backup: ${backup}; implementation was not started.`
@@ -568,7 +579,12 @@ async function recoveryCheckouts(
     heads,
     async (checkout): Promise<RecoveryCheckout> => ({
       ...checkout,
-      tree: await recoveryTree(root, checkout.head, base, context),
+      tree: await recoveryTree(
+        root,
+        { head: checkout.head, label: `checkout ${checkout.branch} (${checkout.path})` },
+        base,
+        context,
+      ),
     }),
   )
   return { checkouts, overlay }
@@ -717,13 +733,47 @@ async function recoveryContext(
   }
 }
 
-/** Refresh this plan's records, then merge base changes without landing preserved task work. */
+/** Exit status `git merge-tree --write-tree` reports for a clean merge with conflicts. */
+const MERGE_TREE_CONFLICT_EXIT = 1
+
+/**
+ * Merge `base` into the record-aligned `parent` without touching any checkout.
+ * @throws {Error} A `refused:` error naming the conflicted paths and the preserved
+ *   work they belong to, or the generic Git failure for any other nonzero exit.
+ */
+async function mergedRecoveryTree(
+  root: string,
+  parent: string,
+  base: string,
+  label: string,
+): Promise<string> {
+  const args = ["merge-tree", "--write-tree", "--name-only", parent, base]
+  const result = await git(root, args)
+  const [tree = "", ...rest] = result.stdout.split("\n")
+  if (result.code === 0) return tree.trim()
+  if (result.code === MERGE_TREE_CONFLICT_EXIT) {
+    const end = rest.indexOf("")
+    const paths = (end < 0 ? rest : rest.slice(0, end)).filter(Boolean)
+    throw new Error(
+      `refused: saved base ${base} conflicts with preserved work in ${label}: ${paths.join(", ") || "(unnamed paths)"}; resolve the conflict between that work and the base before repairing`,
+    )
+  }
+  throw new Error(
+    `git ${args.join(" ")} failed in ${root}: ${result.stderr.trim() || result.stdout.trim()}`,
+  )
+}
+
+/**
+ * Refresh this plan's records, then merge base changes without landing preserved task work.
+ * `source.label` names the preserved work in a conflict refusal.
+ */
 async function recoveryTree(
   root: string,
-  head: string,
+  source: { head: string; label: string },
   base: string,
   context: RecoveryContext,
 ): Promise<string> {
+  const { head, label } = source
   const { recordPath } = context
   const aligned = await editTree(
     root,
@@ -741,9 +791,7 @@ async function recoveryTree(
       "fix(factory): refresh recovery records",
     ])
   ).trim()
-  const merged = (await gitOk(root, ["merge-tree", "--write-tree", parent, base]))
-    .trim()
-    .split("\n")[0]!
+  const merged = await mergedRecoveryTree(root, parent, base, label)
   const notes = await runNotesBlob(root, head, context)
   const tree = await editTree(
     root,

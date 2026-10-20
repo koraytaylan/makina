@@ -28,6 +28,8 @@ const TWO_REPAIR_REVIEW_ROUNDS = 4
 /** Larger than any pipe buffer, so Git exits before consuming it. */
 const LARGE_INPUT_BYTES = 8_388_608
 const SHA1_HEX_LENGTH = 40
+/** A recovery merge conflict is refused by name, listing the conflicted path. */
+const CONFLICT_REFUSAL = /refused: .*conflicts.*implementation\.ts/u
 const roots: string[] = []
 interface RepairTool {
   name: string
@@ -577,7 +579,9 @@ test.each(["base", "plan", "task", "conflict", "completion", "ownership", "activ
     const before = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
     const head = await revParse(h.path, "HEAD")
     const taskHead = await revParse(h.taskPath, "HEAD")
-    await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow()
+    const refusal = recoverFactoryRun(h.root, "4")
+    if (kind === "conflict") await expect(refusal).rejects.toThrow(CONFLICT_REFUSAL)
+    else await expect(refusal).rejects.toThrow()
     expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(before)
     expect(await revParse(h.path, "HEAD")).toBe(head)
     expect(await revParse(h.taskPath, "HEAD")).toBe(taskHead)
@@ -619,7 +623,8 @@ test("baseline recovery starts a fresh integration campaign for the repaired con
   const saved = await loadCheckpoint(h.root, SLUG)
   expect(saved?.base).toBe(h.published)
   expect(saved?.integration).toBeUndefined()
-  expect(saved?.failureReason).toBeUndefined()
+  expect(saved?.failureReason).toContain(`baseline recovered at ${h.published}`)
+  expect(saved?.failureReason).toContain("previous failure: round 12: protected plan-record change")
 })
 
 test("a clean checkout with an unresolved Git operation is not mutated", async () => {
