@@ -18,9 +18,14 @@ export function removeBuildDirectory(worktree: string): Promise<void> {
   return rm(buildDirectory(worktree), { recursive: true, force: true })
 }
 
-/** Isolate Cargo artifacts and disposable scratch space without copying or hardlinking caches. */
+/**
+ * Isolate Cargo artifacts and disposable scratch space without copying or hardlinking
+ * caches; `scratch` is the fresh directory that `variables.TMPDIR` names and `dispose`
+ * deletes.
+ */
 export async function executionEnvironment(worktree: string): Promise<{
   variables: Record<string, string>
+  scratch: string
   dispose: () => Promise<void>
 }> {
   const directory = buildDirectory(worktree)
@@ -28,6 +33,7 @@ export async function executionEnvironment(worktree: string): Promise<{
   const scratch = await mkdtemp(join(directory, "scratch-"))
   return {
     variables: { CARGO_TARGET_DIR: join(directory, "target"), TMPDIR: scratch },
+    scratch,
     dispose: () => rm(scratch, { recursive: true, force: true }),
   }
 }

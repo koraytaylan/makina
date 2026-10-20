@@ -19,7 +19,10 @@ test("removing a checkout's build directory deletes its target output and tolera
   const root = await mkdtemp(join(tmpdir(), "makina-execution-"))
   roots.push(root)
   const environment = await executionEnvironment(root)
+  expect(environment.scratch).toBe(environment.variables.TMPDIR!)
+  await access(environment.scratch)
   await environment.dispose()
+  await expect(access(environment.scratch)).rejects.toThrow()
   const target = environment.variables.CARGO_TARGET_DIR
   expect(target).toBe(join(buildDirectory(root), "target"))
   await Bun.write(join(target, "debug", "artifact"), "built")

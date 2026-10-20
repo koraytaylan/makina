@@ -4,6 +4,7 @@ import process from "node:process"
 import type { Readable } from "node:stream"
 import { StringDecoder } from "node:string_decoder"
 import { executionEnvironment } from "./execution.ts"
+import { withoutGitOverrides } from "./git.ts"
 
 const MAX_OUTPUT_BYTES = 67_108_864
 /** Exit code for a gate the host terminated for exceeding its deadline or output bound. */
@@ -46,8 +47,11 @@ const ESCAPED_DESCENDANT_DIAGNOSTIC =
  * leave the group (for example via `setsid`) escape this best-effort reaping, but they
  * can never hold the result open: within {@link STOP_DRAIN_GRACE_MS} of Bash exiting or
  * of a deadline, overflow or cancellation stop, the host closes its end of the pipes
- * and settles with a diagnostic naming the escaped descendant. Scratch space is
- * always cleaned up.
+ * and settles with a diagnostic naming the escaped descendant. Once Bash has exited,
+ * its status is final: the deadline is disarmed and the reaped group is never
+ * signalled again. Inherited Git repository, index and pathspec overrides are
+ * removed, so Git inside the gate acts on `workdir`. Scratch space is always
+ * cleaned up.
  */
 export async function runShell(
   workdir: string,
@@ -89,18 +93,14 @@ function executeShell(
 ): Promise<ShellResult> {
   const { variables, signal, timeoutMs } = options
   return new Promise((resolve) => {
-    const child = spawn("/bin/bash", ["-c", command], {
-      cwd: workdir,
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, ...variables },
-    })
+    const child = spawnGate(workdir, command, variables)
     const output = new BoundedOutput()
     const diagnostics: string[] = []
     let reason: StopReason | undefined
     let exited: ExitStatus = { code: null, exitSignal: null }
     let drain: ReturnType<typeof setTimeout> | undefined
     let settled = false
+    const group = groupReaper(child.pid, diagnostics)
     const timer = setTimeout(() => stop("timeout"), timeoutMs)
     const finish = (result: ShellResult): void => {
       if (settled) return
@@ -122,13 +122,9 @@ function executeShell(
     const armDrain = (): void => {
       drain ??= setTimeout(forceSettle, STOP_DRAIN_GRACE_MS)
     }
-    const reap = (): void => {
-      const failure = child.pid ? killGroup(child.pid) : undefined
-      if (failure) diagnostics.push(`gate process group could not be terminated: ${failure}`)
-    }
     function stop(cause: StopReason): void {
       if (cause === "interrupt" || !reason) reason = cause
-      reap()
+      group.reap()
       armDrain()
     }
     function cancel(): void {
@@ -141,11 +137,54 @@ function executeShell(
     // Bash has exited: reap leftover group members, then let "close" drain the pipes.
     child.once("exit", (code, exitSignal) => {
       exited = { code, exitSignal }
-      reap()
+      clearTimeout(timer)
+      group.reapFinal()
       armDrain()
     })
     child.once("close", (code, exitSignal) => report({ code, exitSignal }))
   })
+}
+
+/**
+ * Start Bash in its own process group. Inherited repository, index and pathspec
+ * overrides are removed, since they would redirect any Git the gate runs away from
+ * `workdir`, beyond what checkout snapshots can observe.
+ */
+function spawnGate(
+  workdir: string,
+  command: string,
+  variables: Record<string, string>,
+): ChildProcessByStdio<null, Readable, Readable> {
+  return spawn("/bin/bash", ["-c", command], {
+    cwd: workdir,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...withoutGitOverrides(process.env), ...variables },
+  })
+}
+
+/**
+ * SIGKILL the gate's process group on demand, recording failures in `diagnostics`.
+ * After `reapFinal` (Bash has exited and its group was reaped) further `reap` calls
+ * do nothing, because the group's pid may since have been recycled.
+ */
+function groupReaper(
+  pid: number | undefined,
+  diagnostics: string[],
+): { reap: () => void; reapFinal: () => void } {
+  let final = false
+  const reap = (): void => {
+    if (final) return
+    const failure = pid ? killGroup(pid) : undefined
+    if (failure) diagnostics.push(`gate process group could not be terminated: ${failure}`)
+  }
+  return {
+    reap,
+    reapFinal: () => {
+      reap()
+      final = true
+    },
+  }
 }
 
 /** Feed both pipes into `output`, calling `overflow` whenever a chunk crosses its byte bound. */

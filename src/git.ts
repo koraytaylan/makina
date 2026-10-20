@@ -24,6 +24,12 @@ const SHORT_OID_LENGTH = 10
 /** Abbreviate an object id to {@link SHORT_OID_LENGTH} characters for human-readable evidence. */
 export const shortOid = (oid: string): string => oid.slice(0, SHORT_OID_LENGTH)
 
+/**
+ * Exit status of `git merge-base` when the revisions share no common ancestor (with
+ * no output); every other non-zero exit is a genuine failure.
+ */
+export const NO_MERGE_BASE_EXIT_CODE = 1
+
 /** Captured process exit and output; invocation failures are rejected separately. */
 export interface RunResult {
   code: number
@@ -51,12 +57,19 @@ const INHERITED_GIT_OVERRIDES = [
   "GIT_ICASE_PATHSPECS",
 ] as const
 
-/** The process environment minus {@link INHERITED_GIT_OVERRIDES}, read per call. */
-function gitEnvironment(): NodeJS.ProcessEnv {
-  const environment = { ...process.env }
+/**
+ * A copy of `env` minus {@link INHERITED_GIT_OVERRIDES}, for every process the host
+ * runs in a checkout (its own Git calls, gates and setup commands), so any Git it
+ * starts operates on that checkout rather than an inherited repository or index.
+ */
+export function withoutGitOverrides(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const environment = { ...env }
   for (const name of INHERITED_GIT_OVERRIDES) delete environment[name]
   return environment
 }
+
+/** The process environment minus {@link INHERITED_GIT_OVERRIDES}, read per call. */
+const gitEnvironment = (): NodeJS.ProcessEnv => withoutGitOverrides(process.env)
 
 /** Optional per-invocation Git process inputs. */
 export interface GitOptions {
@@ -144,7 +157,7 @@ function invocationFailure(
  * Describe a completed Git invocation's failing exit by its arguments and directory,
  * with Git's stderr, else its stdout, else the exit code, so the reason is never blank.
  */
-function exitFailure(args: string[], cwd: string, result: RunResult): Error {
+export function exitFailure(args: string[], cwd: string, result: RunResult): Error {
   const reason = result.stderr.trim() || result.stdout.trim() || `exit ${result.code}`
   return new Error(`git ${args.join(" ")} failed in ${cwd}: ${reason}`)
 }
@@ -523,12 +536,7 @@ export async function withDisposableScratchCheckout<T>(
 ): Promise<T> {
   const { ref, name, onCleanupFailure = noop } = checkout
   const environment = await executionEnvironment(root)
-  const scratch = environment.variables.TMPDIR
-  if (!scratch) {
-    await environment.dispose()
-    throw new Error(`${name} scratch directory is unavailable`)
-  }
-  const directory = join(scratch, name)
+  const directory = join(environment.scratch, name)
   try {
     return await withDisposableWorktree(root, { ref, directory, onCleanupFailure }, work)
   } finally {

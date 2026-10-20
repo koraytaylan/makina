@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { access } from "node:fs/promises"
+import { access, mkdtemp, realpath, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import process from "node:process"
 import { buildDirectory } from "../src/execution.ts"
 import { runShell } from "../src/runShell.ts"
@@ -21,6 +23,8 @@ const ESCAPED_SETTLE_BOUND_MS = 3000
 const SETSID_SETTLE_SECONDS = 0.2
 const ESCAPED_DIAGNOSTIC =
   "a descendant outside the gate's process group still held the output pipes"
+/** Above Bash's own runtime with an escaped descendant, below runShell's drain grace. */
+const PRE_DRAIN_DEADLINE_MS = 600
 const EMOJI = "\u{1F600}"
 const REPLACEMENT_CHARACTER = "\uFFFD"
 
@@ -137,6 +141,43 @@ test("a normal exit settles with its own status while an escaped descendant hold
     "done",
     expect.stringContaining(ESCAPED_DIAGNOSTIC),
   ])
+})
+
+test("a deadline after Bash exits never relabels its status while an escaped descendant drains", async () => {
+  const { result, elapsed } = await withEscapedDescendant(
+    `; sleep ${SETSID_SETTLE_SECONDS}; exit 7`,
+    (command) => runShell(process.cwd(), command, undefined, PRE_DRAIN_DEADLINE_MS),
+  )
+  expect(elapsed).toBeGreaterThan(PRE_DRAIN_DEADLINE_MS)
+  expect(elapsed).toBeLessThan(ESCAPED_SETTLE_BOUND_MS)
+  expect(result.code).toBe(EXPECTED_FAILURE_CODE)
+  expect(result.timedOut).toBeUndefined()
+  expect(result.output).not.toContain("timed out")
+  expect(result.output).toContain(ESCAPED_DIAGNOSTIC)
+})
+
+test("inherited Git repository and index overrides never redirect Git inside a gate", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-gate-git-"))
+  const saved = { dir: process.env.GIT_DIR, index: process.env.GIT_INDEX_FILE }
+  try {
+    const checkout = join(root, "checkout")
+    const foreign = join(root, "foreign")
+    for (const directory of [checkout, foreign])
+      spawnSync("git", ["init", "-q", directory], { stdio: "ignore" })
+    process.env.GIT_DIR = join(foreign, ".git")
+    process.env.GIT_INDEX_FILE = join(foreign, ".git", "index")
+    const result = await runShell(checkout, "git rev-parse --absolute-git-dir")
+    expect(result).toEqual({ code: 0, output: await realpath(join(checkout, ".git")) })
+  } finally {
+    for (const [name, value] of [
+      ["GIT_DIR", saved.dir],
+      ["GIT_INDEX_FILE", saved.index],
+    ] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test("an external signal kill reports its signal rather than command-not-found", async () => {
