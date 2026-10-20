@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process"
+import { rm } from "node:fs/promises"
 import process from "node:process"
+import { noop } from "./noop.ts"
 
 const MAX_GIT_BUFFER_BYTES = 67_108_864
 /** Repository-relative path of the gitignored, machine-local factory settings file. */
@@ -230,4 +232,95 @@ export async function commitAll(cwd: string, message: string): Promise<string> {
 export async function unresolvedPaths(cwd: string): Promise<string[]> {
   const output = await gitOk(cwd, ["diff", "--name-only", "--diff-filter=U", "-z"])
   return output.split("\0").filter(Boolean)
+}
+
+let worktreeMutations: Promise<void> = Promise.resolve()
+
+/**
+ * Git worktree metadata is shared by every checkout of a repository: run each
+ * registration or removal in series with all others in this process, so
+ * factory, review, lifecycle and approval checkouts never race on it. A failed
+ * step never blocks the queue.
+ */
+export function serializedWorktree<T>(work: () => Promise<T>): Promise<T> {
+  const next = worktreeMutations.then(work, work)
+  worktreeMutations = next.then(noop, noop)
+  return next
+}
+
+/** One named, independently failing cleanup step. */
+type CleanupStep = [string, () => Promise<unknown>]
+
+/** Report one failed disposable-checkout cleanup step; cleanup never throws. */
+export type CleanupFailure = (step: string, error: unknown) => void
+
+/** Where a disposable checkout lives and how its cleanup failures are reported. */
+export interface DisposableWorktree {
+  /** Commit-ish to check out detached. */
+  ref: string
+  /** Unique path for the checkout; it is deleted on every exit. */
+  directory: string
+  /** Receives each failed cleanup step; cleanup itself never throws. */
+  onCleanupFailure?: CleanupFailure
+}
+
+/**
+ * Run `work` in a detached, host-owned disposable checkout. Checkout hooks are
+ * disabled so they cannot provision dependencies and hide a missing approved
+ * setup route. Registration and the cleanup run through
+ * {@link serializedWorktree}; cleanup force-removes the worktree, deletes the
+ * directory and prunes registration on every exit, including a failed add that
+ * left a partial checkout or registration, and a failed step never replaces
+ * the work's outcome.
+ */
+export async function withDisposableWorktree<T>(
+  root: string,
+  checkout: DisposableWorktree,
+  work: (directory: string) => Promise<T>,
+): Promise<T> {
+  const { ref, directory, onCleanupFailure = noop } = checkout
+  let attached = false
+  try {
+    await serializedWorktree(() =>
+      gitOk(root, [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "worktree",
+        "add",
+        "--detach",
+        directory,
+        ref,
+      ]),
+    )
+    attached = true
+    return await work(directory)
+  } finally {
+    await serializedWorktree(() => disposeWorktree(root, { directory, attached }, onCleanupFailure))
+  }
+}
+
+/**
+ * Remove an attached checkout, then delete the directory and prune in every
+ * case: pruning drops the registration a failed add may have left behind once
+ * its directory is gone.
+ */
+async function disposeWorktree(
+  root: string,
+  checkout: { directory: string; attached: boolean },
+  onCleanupFailure: CleanupFailure,
+): Promise<void> {
+  const { directory, attached } = checkout
+  const steps: CleanupStep[] = [
+    ["delete checkout", () => rm(directory, { recursive: true, force: true })],
+    ["prune worktrees", () => gitOk(root, ["worktree", "prune"])],
+  ]
+  if (attached)
+    steps.unshift([
+      "remove worktree",
+      () => gitOk(root, ["worktree", "remove", "--force", directory]),
+    ])
+  await steps.reduce(async (previous, [step, run]) => {
+    await previous
+    await run().catch((error: unknown) => onCleanupFailure(step, error))
+  }, Promise.resolve())
 }

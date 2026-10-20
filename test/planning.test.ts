@@ -7,8 +7,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { approvalControlDir, liveApprovals } from "../src/approvalControl.ts"
 import { buildDirectory, executionEnvironment } from "../src/execution.ts"
-import { currentBranch, gitOk, revParse, statusClean } from "../src/git.ts"
-import { serializedWorktree } from "../src/lifecycle.ts"
+import { currentBranch, gitOk, revParse, serializedWorktree, statusClean } from "../src/git.ts"
 import { ignoreMessage, ignoreRejection } from "../src/noop.ts"
 import {
   assertReviewEvidence,
@@ -2020,6 +2019,32 @@ test(
     await gitOk(root, ["commit", "-qm", "docs(plans): approve plans/math-tools"])
     const report = await approvePlanningBranch(root, "math-tools")
     expect(report).toContain("squash-merged 1 plan(s)")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "approval checkouts never see hook-provisioned files and a failed add leaves nothing registered",
+  async () => {
+    const root = await fixture()
+    const hooks = join(root, "..", `${crypto.randomUUID()}-hooks`)
+    roots.push(hooks)
+    await mkdir(hooks)
+    await writeFile(join(hooks, "post-checkout"), "#!/bin/sh\ntouch hook-provisioned\n", {
+      mode: 0o755,
+    })
+    await gitOk(root, ["config", "core.hooksPath", hooks])
+    const hooked = await withApprovalCheckout(root, "HEAD", ignoreMessage, (directory) =>
+      Bun.file(join(directory, "hook-provisioned")).exists(),
+    )
+    expect(hooked).toBe(false)
+    const registered = () => gitOk(root, ["worktree", "list", "--porcelain"])
+    const before = await registered()
+    await expect(
+      withApprovalCheckout(root, "refs/heads/absent", ignoreMessage, () => Promise.resolve()),
+    ).rejects.toThrow()
+    expect(await registered()).toBe(before)
+    expect(before).not.toContain("approval")
   },
   TEST_TIMEOUT_MS,
 )

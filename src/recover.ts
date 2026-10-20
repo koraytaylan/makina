@@ -11,6 +11,7 @@ import {
   gitOk,
   repositoryRoot,
   revParse,
+  serializedWorktree,
   statusClean,
 } from "./git.ts"
 import {
@@ -580,7 +581,7 @@ async function pendingCheckoutHead(
     if (!(await branchExists(root, checkout.branch))) return
     if (mode === "verify") return revParse(root, `refs/heads/${checkout.branch}`)
     // The run lock is held, so no factory worker registers worktrees for this plan concurrently.
-    await gitOk(root, ["worktree", "add", checkout.path, checkout.branch])
+    await serializedWorktree(() => gitOk(root, ["worktree", "add", checkout.path, checkout.branch]))
   }
   await assertOwnedCheckout(root, checkout)
   return revParse(checkout.path, "HEAD")

@@ -11,7 +11,7 @@ import {
   planRecordPrefix,
 } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
-import { git, gitOk, revParse } from "./git.ts"
+import { git, gitOk, revParse, withDisposableWorktree } from "./git.ts"
 import { noop } from "./noop.ts"
 import { pendingTasks, taskChecks } from "./planChecks.ts"
 import type { ExecutionCheck, FactoryConfig, Gate, Plan } from "./types.ts"
@@ -243,20 +243,6 @@ const DIFF_FOUND = 1
 /** Byte-level comparison that repository configuration cannot redirect to programs or filters. */
 const SOURCE_DIFF = ["diff", "--no-ext-diff", "--no-textconv"]
 
-let worktreeMutations: Promise<void> = Promise.resolve()
-
-/**
- * Git worktree metadata is shared by every checkout of a repository: run each
- * registration or removal in series with all others in this process, so
- * factory, review, lifecycle and approval checkouts never race on it. A failed
- * step never blocks the queue.
- */
-export function serializedWorktree<T>(work: () => Promise<T>): Promise<T> {
-  const next = worktreeMutations.then(work, work)
-  worktreeMutations = next.then(noop, noop)
-  return next
-}
-
 /** Host-owned disposable checkout for lifecycle proofs; no source checkout, index or branch is changed. */
 export async function isolatedCheckout<T>(
   root: string,
@@ -266,41 +252,20 @@ export async function isolatedCheckout<T>(
   const base = await revParse(root, ref)
   const environment = await executionEnvironment(root)
   const directory = join(environment.variables.TMPDIR!, "lifecycle")
-  let attached = false
   try {
     // Hidden checkout hooks must not provision dependencies and conceal a missing approved setup route.
-    await serializedWorktree(() =>
-      gitOk(root, [
-        "-c",
-        "core.hooksPath=/dev/null",
-        "worktree",
-        "add",
-        "--detach",
-        directory,
-        base,
-      ]),
-    )
-    attached = true
-    const result = await work(directory)
-    if ((await revParse(directory, "HEAD")) !== base)
-      throw new Error("Execution witness changed Git history")
-    return result
+    return await withDisposableWorktree(root, { ref: base, directory }, async (checkout) => {
+      const result = await work(checkout)
+      if ((await revParse(checkout, "HEAD")) !== base)
+        throw new Error("Execution witness changed Git history")
+      return result
+    })
   } finally {
     try {
-      await serializedWorktree(async () => {
-        if (attached) await gitOk(root, ["worktree", "remove", "--force", directory]).catch(noop)
-        // A failed add can leave a registered or partial checkout; remove the
-        // disposable directory and prune its metadata in every exit path.
-        await rm(directory, { recursive: true, force: true }).catch(noop)
-        await gitOk(root, ["worktree", "prune"]).catch(noop)
-      })
+      await environment.dispose()
     } finally {
-      try {
-        await environment.dispose()
-      } finally {
-        // Unlike real task checkouts, witness checkouts never resume or reuse build output.
-        await rm(buildDirectory(directory), { recursive: true, force: true })
-      }
+      // Unlike real task checkouts, witness checkouts never resume or reuse build output.
+      await rm(buildDirectory(directory), { recursive: true, force: true })
     }
   }
 }

@@ -14,8 +14,17 @@ import { buildDirectory, executionEnvironment } from "./execution.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
-import { branchExists, currentBranch, git, gitOk, revParse, statusClean } from "./git.ts"
-import { runExecutionChecks, serializedWorktree } from "./lifecycle.ts"
+import {
+  branchExists,
+  currentBranch,
+  git,
+  gitOk,
+  revParse,
+  serializedWorktree,
+  statusClean,
+  withDisposableWorktree,
+} from "./git.ts"
+import { runExecutionChecks } from "./lifecycle.ts"
 import { ignoreMessage } from "./noop.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { gatedTaskIssue, loadPlan, validatePlan } from "./plan.ts"
@@ -129,7 +138,7 @@ export async function createPlanningBranch(
   }
   const directory = join(planningDirectory(root), branch.slice("plans/".length))
   await mkdir(dirname(directory), { recursive: true })
-  await gitOk(root, ["worktree", "add", "-b", branch, directory, baseOid])
+  await serializedWorktree(() => gitOk(root, ["worktree", "add", "-b", branch, directory, baseOid]))
   await safePlanningParents(directory, "docs/plans")
   const record = { branch, root, directory, baseBranch, baseOid, plans }
   await savePlanningRecord(record)
@@ -510,36 +519,11 @@ export async function withApprovalCheckout<T>(
     throw new Error("approval scratch directory is unavailable")
   }
   const directory = join(scratch, "approval")
-  let attached = false
+  const onCleanupFailure = (step: string, error: unknown): void =>
+    log(`approval checkout cleanup could not ${step}: ${errorMessage(error)}`)
   try {
-    await serializedWorktree(() =>
-      gitOk(root, [
-        "-c",
-        "core.hooksPath=/dev/null",
-        "worktree",
-        "add",
-        "--detach",
-        directory,
-        ref,
-      ]),
-    )
-    attached = true
-    return await work(directory)
+    return await withDisposableWorktree(root, { ref, directory, onCleanupFailure }, work)
   } finally {
-    // Removal runs in series with every other worktree registration and removal.
-    await serializedWorktree(() =>
-      cleanupSteps(log, [
-        [
-          "remove worktree",
-          () =>
-            attached
-              ? gitOk(root, ["worktree", "remove", "--force", directory])
-              : Promise.resolve(),
-        ],
-        ["delete checkout", () => rm(directory, { recursive: true, force: true })],
-        ["prune worktrees", () => gitOk(root, ["worktree", "prune"])],
-      ]),
-    )
     await cleanupSteps(log, [
       ["delete scratch", () => environment.dispose()],
       // The path is unique, so its build output can never be reused.

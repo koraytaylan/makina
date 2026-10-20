@@ -28,6 +28,7 @@ import {
   gitOk,
   mergeBranch,
   revParse,
+  serializedWorktree,
   statusClean,
 } from "./git.ts"
 import {
@@ -1059,9 +1060,9 @@ async function landCompletedPlan(
     taskLines,
   })
   const landed = await revParse(root, "HEAD")
-  await git(root, ["worktree", "remove", "--force", integrationWorktree])
+  await serializedWorktree(() => git(root, ["worktree", "remove", "--force", integrationWorktree]))
   await git(root, ["branch", "-D", planBranch])
-  await git(root, ["worktree", "prune"])
+  await serializedWorktree(() => git(root, ["worktree", "prune"]))
   checkpoint.phase = "landed"
   await saveCheckpoint(root, checkpoint)
   await publishActivity(deps, {
@@ -1375,11 +1376,13 @@ async function attachTaskWorktree(context: TaskRunContext): Promise<void> {
     return
   }
   if (await branchExists(root, taskBranch)) {
-    await gitOk(root, ["worktree", "add", worktree, taskBranch])
+    await serializedWorktree(() => gitOk(root, ["worktree", "add", worktree, taskBranch]))
     log(`task ${task.id}: reattached worktree on ${taskBranch}`)
     return
   }
-  await gitOk(root, ["worktree", "add", "-b", taskBranch, worktree, checkpoint.planBranch])
+  await serializedWorktree(() =>
+    gitOk(root, ["worktree", "add", "-b", taskBranch, worktree, checkpoint.planBranch]),
+  )
   log(`task ${task.id}: worktree on ${taskBranch}`)
 }
 
@@ -2176,10 +2179,14 @@ async function registerIntegrationWorktree(
   if (await pathPresent(integrationWorktree)) {
     log(`resumed: integration worktree for ${planBranch} already attached`)
   } else if (await branchExists(root, planBranch)) {
-    await gitOk(root, ["worktree", "add", integrationWorktree, planBranch])
+    await serializedWorktree(() =>
+      gitOk(root, ["worktree", "add", integrationWorktree, planBranch]),
+    )
     log(`resumed: attached integration worktree to existing ${planBranch}`)
   } else {
-    await gitOk(root, ["worktree", "add", "-b", planBranch, integrationWorktree, config.baseBranch])
+    await serializedWorktree(() =>
+      gitOk(root, ["worktree", "add", "-b", planBranch, integrationWorktree, config.baseBranch]),
+    )
     log(`registered: ${planBranch} off ${config.baseBranch} at ${base.slice(0, 10)}`)
   }
 }
@@ -2403,7 +2410,7 @@ async function finishTaskLanding(deps: FactoryDeps, options: TaskLandingOptions)
   await saveCheckpoint(root, checkpoint)
   log(`task ${task.id}: landed on ${checkpoint.planBranch} as ${taskOid.slice(0, 10)}`)
   try {
-    await gitOk(root, ["worktree", "remove", "--force", worktree])
+    await serializedWorktree(() => gitOk(root, ["worktree", "remove", "--force", worktree]))
     await git(root, ["branch", "-D", taskBranch])
   } catch (error) {
     log(`task ${task.id}: landed checkout cleanup failed: ${errorMessage(error)}`)
