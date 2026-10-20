@@ -95,6 +95,46 @@ export const REPORT_FRAME =
 /** Frame stamped on command notices that are displayed without requesting model work. */
 export const NOTICE_FRAME = "[makina notice — informational only; no action is requested.]"
 
+/** Frame stamped on role progress milestones published into the invoking turn. */
+const ACTIVITY_FRAME = "[makina activity — informational only; the host owns execution]"
+
+/** One framed, model-silent message for a session. */
+interface SyntheticNotice {
+  sessionId: string
+  frame: string
+  text: string
+  metadata: Record<string, string | number | boolean | null>
+}
+
+/**
+ * Publish one framed synthetic message without waking the model, bounded as a
+ * single host request. Clients display the description, not the model-facing
+ * framed text; `resume: false` prevents an idle wakeup (not later queue
+ * draining), and `steer` batches messages into the current turn.
+ */
+function sendSyntheticNotice(
+  synthetic: NonNullable<SessionApi["synthetic"]>,
+  notice: SyntheticNotice,
+  timeoutMs: number,
+): Promise<unknown> {
+  const { sessionId, frame, text, metadata } = notice
+  return boundedTurn(
+    (signal) =>
+      synthetic(
+        {
+          sessionID: sessionId,
+          text: `${frame}\n${text}`,
+          description: text,
+          metadata: { source: "makina", ...metadata },
+          delivery: "steer",
+          resume: false,
+        },
+        { signal },
+      ),
+    timeoutMs,
+  )
+}
+
 /** Final-report and notice delivery through the invoking agent without starting another unit of work. */
 interface Notifier {
   /** Deliver a final report through the invoking agent, framed relay-only. */
@@ -132,21 +172,9 @@ export function notifier(
         await report(text)
         return
       }
-      await boundedTurn(
-        (signal) =>
-          synthetic(
-            {
-              sessionID: sessionId,
-              text: `${NOTICE_FRAME}\n${text}`,
-              // Synthetic-message clients display the description, not the model-facing text.
-              description: text,
-              metadata: { source: "makina" },
-              delivery: "steer",
-              // A notice must not wake the model: invalid input fails before model spend.
-              resume: false,
-            },
-            { signal },
-          ),
+      await sendSyntheticNotice(
+        synthetic,
+        { sessionId, frame: NOTICE_FRAME, text, metadata: {} },
         timeoutMs,
       )
     },
@@ -339,21 +367,9 @@ export async function roleMilestone(
   const synthetic = api.synthetic?.bind(api)
   if (!synthetic) return
   try {
-    await boundedTurn(
-      (signal) =>
-        synthetic(
-          {
-            sessionID: parentId,
-            text: `[makina activity — informational only; the host owns execution]\n${text}`,
-            // Synthetic-message clients display the description, not the model-facing text.
-            description: text,
-            metadata: { source: "makina", ...metadata },
-            // resume=false prevents an idle wakeup, not later queue draining; steer batches progress.
-            delivery: "steer",
-            resume: false,
-          },
-          { signal },
-        ),
+    await sendSyntheticNotice(
+      synthetic,
+      { sessionId: parentId, frame: ACTIVITY_FRAME, text, metadata },
       HOST_REQUEST_TIMEOUT_MS,
     )
   } catch (error) {
@@ -577,12 +593,12 @@ function extractAssistantText(messages: readonly unknown[]): AssistantReply | un
 }
 
 /**
- * The assistant reply that answers `promptText`: the first assistant message
- * after the last user message carrying exactly that text (or its admission ID). The invoking session
- * is the worker, so the user can interject mid-run — their message and its
- * reply land between factory turns — and the last assistant message alone
- * would then be the wrong one. Tool-call continuations are skipped in favor of
- * the final assistant response before the next user message. Only when no admission ID
+ * The assistant reply that answers `promptText`: the final assistant message
+ * after the last user message carrying exactly that text (or its admission ID)
+ * and before the next user message; an errored or tool-call-only final message
+ * yields undefined. The invoking session is the worker, so the user can
+ * interject mid-run — their message and its reply land between factory turns —
+ * and the last assistant message alone would then be the wrong one. Only when no admission ID
  * is known does it fall back to the last assistant message for a prompt not found in
  * the context (hosts that reshape injected text); with an admission ID that is not
  * found it returns undefined rather than guess.
@@ -662,12 +678,14 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
       "refused: spawning a model-less child session — pass the role's configured model (a model-less session runs on an arbitrary catalog default)",
     )
   }
-  if (!api.move) throw new Error(MOVE_UNAVAILABLE_REFUSAL)
+  const move = api.move?.bind(api)
+  if (!move) throw new Error(MOVE_UNAVAILABLE_REFUSAL)
   if (!api.interrupt) throw new Error("refused: host cannot cancel role child execution")
-  if (!api.environment) throw new Error(ENVIRONMENT_UNAVAILABLE_REFUSAL)
+  const isolate = api.environment?.bind(api)
+  if (!isolate) throw new Error(ENVIRONMENT_UNAVAILABLE_REFUSAL)
   const session = await createRoleSession(api, options)
   try {
-    await prepareRoleSession(api, options, session.id)
+    await prepareRoleSession(api, { move, isolate }, options, session.id)
   } catch (error) {
     const primary =
       !(error instanceof SessionLostError) && isSessionLostError(error)
@@ -708,14 +726,21 @@ async function discardFailedRoleSession(api: SessionApi, sessionId: string): Pro
   return failures
 }
 
+/** Host capabilities spawnSession verified before creating a role child. */
+interface RoleSetupCapabilities {
+  move: NonNullable<SessionApi["move"]>
+  isolate: NonNullable<SessionApi["environment"]>
+}
+
 /** Move, isolate, authorize and announce one freshly created role child. */
 async function prepareRoleSession(
   api: SessionApi,
+  capabilities: RoleSetupCapabilities,
   options: SpawnOptions,
   sessionId: string,
 ): Promise<void> {
-  await moveSessionToDirectory(api, sessionId, options.directory)
-  await isolateRoleEnvironment(api, sessionId, options.directory)
+  await moveSessionToDirectory(api, capabilities.move, sessionId, options.directory)
+  await isolateRoleEnvironment(api, capabilities.isolate, sessionId, options.directory)
   if (options.verification)
     bindVerification(
       sessionId,
@@ -783,11 +808,10 @@ function createChildSession(
 
 async function isolateRoleEnvironment(
   api: SessionApi,
+  isolate: RoleSetupCapabilities["isolate"],
   sessionId: string,
   directory: string,
 ): Promise<void> {
-  const isolate = api.environment?.bind(api)
-  if (!isolate) throw new Error(ENVIRONMENT_UNAVAILABLE_REFUSAL)
   const environment = await executionEnvironment(directory)
   const environments = roleEnvironments.get(api) ?? new Map<string, () => Promise<void>>()
   roleEnvironments.set(api, environments)
@@ -848,11 +872,10 @@ export async function sessionLocation(
  */
 async function moveSessionToDirectory(
   api: SessionApi,
+  move: RoleSetupCapabilities["move"],
   sessionId: string,
   directory: string,
 ): Promise<void> {
-  const move = api.move?.bind(api)
-  if (!move) throw new Error(MOVE_UNAVAILABLE_REFUSAL)
   try {
     await boundedTurn(async (signal) => {
       await move({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
