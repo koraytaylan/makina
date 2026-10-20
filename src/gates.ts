@@ -14,8 +14,6 @@ import { failureFingerprint, reusableProof, verifiedGate } from "./verification.
 const MAX_GATE_OUTPUT_LINES = 40
 /** Byte bound on retained gate evidence, so one enormous line cannot flood prompts or checkpoints. */
 const MAX_GATE_OUTPUT_BYTES = 65_536
-/** Every UTF-16 code unit encodes to at most this many UTF-8 bytes. */
-const MAX_UTF8_BYTES_PER_UNIT = 3
 /** UTF-8 continuation bytes are exactly 0x80 through 0xBF. */
 const UTF8_CONTINUATION_MIN = 0x80
 const UTF8_CONTINUATION_END = 0xc0
@@ -105,15 +103,15 @@ async function preparedGate(
       signal?.throwIfAborted()
       preparationRan = true
       const before = await preparationState(worktree)
-      const result = await executeGate(setup, worktree, log, signal)
+      const { result, basis } = await runGate(setup, worktree, log, signal)
       const violation = preparationViolation(before, await preparationState(worktree))
       if (violation) {
-        const output = `${result.output}\nPreparation '${setup.name}' changed ${violation}; only ignored dependency/build output is allowed.`
+        const message = `Preparation '${setup.name}' changed ${violation}; only ignored dependency/build output is allowed.`
         return {
           ...result,
           passed: false,
-          output,
-          fingerprint: failureFingerprint(output),
+          output: `${result.output}\n${message}`,
+          fingerprint: failureFingerprint(`${basis}\n${message}`),
         }
       }
       if (!result.passed) return result
@@ -172,7 +170,7 @@ async function checkedGate(
   signal?: AbortSignal,
 ): Promise<GateResult> {
   const before = await gateGuardState(worktree)
-  const result = await executeGate(gate, worktree, log, signal)
+  const { result, basis } = await runGate(gate, worktree, log, signal)
   const after = await gateGuardState(worktree)
   const violations = [
     ...(after.checkout === before.checkout ? [] : [await checkoutViolation(gate, worktree)]),
@@ -183,9 +181,13 @@ async function checkedGate(
         ]),
   ]
   if (!violations.length) return result
-  const output = [result.output, ...violations].join("\n")
   log(`gate '${gate.name}': changed project files or Git state`)
-  return { ...result, passed: false, output, fingerprint: failureFingerprint(output) }
+  return {
+    ...result,
+    passed: false,
+    output: [result.output, ...violations].join("\n"),
+    fingerprint: failureFingerprint([basis, ...violations].join("\n")),
+  }
 }
 
 /** Describe a checkout change by gate name with a locale-independent status listing. */
@@ -228,39 +230,59 @@ function preparationViolation(
   return violations.length ? violations.join("; ") : undefined
 }
 
-/**
- * Run one gate command and render its bounded evidence.
- * @throws The abort reason when `signal` aborts, so a stop is never recorded as a gate failure.
- */
+/** Run one gate command and render its bounded evidence; see {@link runGate}. */
 async function executeGate(
   gate: Gate,
   worktree: string,
   log: (message: string) => void,
   signal?: AbortSignal,
 ): Promise<GateResult> {
+  return (await runGate(gate, worktree, log, signal)).result
+}
+
+/** A gate's bounded evidence plus the unbounded text its failure identity is computed from. */
+interface GateRun {
+  result: GateResult
+  /**
+   * The gate header plus the line-bounded but not byte-bounded output tail, so a
+   * failure fingerprint never depends on where a byte cut fell or how many bytes it
+   * omitted, both of which shift with the width of normalized timing text.
+   */
+  basis: string
+}
+
+/**
+ * Run one gate command, rendering byte-bounded evidence and fingerprinting a failure
+ * from the line-bounded output before the byte bound applies.
+ * @throws The abort reason when `signal` aborts, so a stop is never recorded as a gate failure.
+ */
+async function runGate(
+  gate: Gate,
+  worktree: string,
+  log: (message: string) => void,
+  signal?: AbortSignal,
+): Promise<GateRun> {
   log(`gate '${gate.name}': started in ${worktree}`)
   const started = Date.now()
   const result = await runShell(worktree, gate.command, signal, gate.timeoutMs)
   // runShell reports cancellation as exit 130; it must not consume retries or fail a task.
   signal?.throwIfAborted()
-  const detail = boundedDetail(result.output)
-  const output = `gate '${gate.name}' (${gate.command}) -> exit ${result.code}${detail ? `\n${detail}` : ""}`
+  const header = `gate '${gate.name}' (${gate.command}) -> exit ${result.code}`
+  const tail = lastLines(result.output)
+  const detail = byteBounded(tail)
+  const basis = tail ? `${header}\n${tail}` : header
   const evidence = {
     passed: result.code === 0,
-    output,
-    ...(result.code === 0 ? {} : { fingerprint: failureFingerprint(output) }),
+    output: detail ? `${header}\n${detail}` : header,
+    ...(result.code === 0 ? {} : { fingerprint: failureFingerprint(basis) }),
     timedOut: result.timedOut,
   }
   log(`gate '${gate.name}': exit ${result.code} after ${Date.now() - started} ms`)
-  return evidence
+  return { result: evidence, basis }
 }
 
-/**
- * Keep the last {@link MAX_GATE_OUTPUT_LINES} lines of gate output, then at most
- * {@link MAX_GATE_OUTPUT_BYTES} UTF-8 bytes of them, cut on a scalar boundary and
- * prefixed with the number of omitted bytes.
- */
-function boundedDetail(output: string): string {
+/** The last {@link MAX_GATE_OUTPUT_LINES} lines of gate output. */
+function lastLines(output: string): string {
   // Scan back for the newline before the retained lines instead of splitting all output.
   let start = output.length
   let lines = 0
@@ -268,11 +290,20 @@ function boundedDetail(output: string): string {
     start = output.lastIndexOf("\n", start - 1)
     lines += 1
   }
-  const detail = lines === MAX_GATE_OUTPUT_LINES && start >= 0 ? output.slice(start + 1) : output
+  return lines === MAX_GATE_OUTPUT_LINES && start >= 0 ? output.slice(start + 1) : output
+}
+
+/**
+ * At most {@link MAX_GATE_OUTPUT_BYTES} trailing UTF-8 bytes of `detail`, cut on a
+ * scalar boundary and prefixed with the number of omitted bytes.
+ */
+function byteBounded(detail: string): string {
   const total = Buffer.byteLength(detail)
   if (total <= MAX_GATE_OUTPUT_BYTES) return detail
-  // The byte suffix lies within this many trailing code units, so the whole text is never copied.
-  const bytes = Buffer.from(detail.slice(-MAX_GATE_OUTPUT_BYTES * MAX_UTF8_BYTES_PER_UNIT))
+  // Every UTF-16 code unit encodes to at least one UTF-8 byte, so the byte suffix fits in
+  // MAX_GATE_OUTPUT_BYTES + 1 trailing units; the extra unit covers a surrogate pair split
+  // at the slice start, whose three-byte replacement character the cut below always skips.
+  const bytes = Buffer.from(detail.slice(-(MAX_GATE_OUTPUT_BYTES + 1)))
   let cut = Math.max(0, bytes.byteLength - MAX_GATE_OUTPUT_BYTES)
   // Advance past continuation bytes so the retained suffix starts on a scalar boundary.
   while (

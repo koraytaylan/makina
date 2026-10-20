@@ -349,7 +349,33 @@ test("one enormous output line is bounded by bytes and keeps a stable fingerprin
   expect(first?.output.endsWith(`${EURO}tail`)).toBe(true)
   expect(first?.output).not.toContain("�")
   expect(first?.fingerprint).toBe(second?.fingerprint ?? "")
-  expect(first?.fingerprint).toBe(failureFingerprint(first?.output ?? ""))
+  // Identity hashes the line-bounded output before the byte cut, never the truncated evidence.
+  expect(first?.fingerprint).toBe(
+    failureFingerprint(
+      `gate 'huge' (${command}) -> exit 1\n${"a".repeat(HUGE_LINE_BYTES)}${EURO}tail`,
+    ),
+  )
+})
+
+test("byte-truncated failures differing only in timing width repeat their fingerprint", async () => {
+  const root = await checkout()
+  const gate: Gate = { name: "huge-suite", command: "cat report; exit 1" }
+  const runWith = async (duration: string) => {
+    // One duration falls in the omitted prefix and one inside the retained byte window.
+    const filler = "a".repeat(HUGE_LINE_BYTES)
+    await writeFile(join(root, "report"), `${duration} ${filler} ${duration} tail\n`)
+    return runGates([gate], root, noop)
+  }
+  const first = await runWith("12.3ms")
+  const wider = await runWith("123.4ms")
+  expect(first[0]?.output).toContain("12.3ms tail")
+  expect(wider[0]?.output).toContain("123.4ms tail")
+  // The truncated evidence itself differs, as its omitted-byte count shifts with the width.
+  expect(wider[0]?.output).not.toBe(first[0]?.output ?? "")
+  expect(gateBlocker(wider, first[0]?.fingerprint)).toContain("Repeated identical gate failure")
+  await writeFile(join(root, "report"), `12.3ms ${"a".repeat(HUGE_LINE_BYTES)} other\n`)
+  const different = await runGates([gate], root, noop)
+  expect(gateBlocker(different, first[0]?.fingerprint)).toBeUndefined()
 })
 
 test("a byte cut inside a multibyte scalar advances to the next scalar boundary", async () => {
