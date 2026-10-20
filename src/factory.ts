@@ -72,7 +72,7 @@ import {
 import { preserveIntegrationEdits } from "./recover.ts"
 import { repairRunPlanRecord } from "./repair.ts"
 import { taskReviewDiff } from "./reviewDiff.ts"
-import { type StopMonitor, startStopMonitor } from "./runControl.ts"
+import { DASHBOARD_STOP_REASON, type StopMonitor, startStopMonitor } from "./runControl.ts"
 import {
   finishRoleSession,
   isSessionLostError,
@@ -136,11 +136,6 @@ const MAX_ROLE_SUMMARY_CHARACTERS = TASK_INSTRUCTIONS_LIMIT
 /** A finding's trailing `:12`, `:12:4` or `:12-20` locator, so findings group by file. */
 const FINDING_LOCATOR_PATTERN = /:\d+(?:[-:]\d+)*$/u
 const WHITESPACE_RUN_PATTERN = /\s+/gu
-/**
- * The stop monitor's dashboard abort reason (`startStopMonitor` in
- * runControl.ts); a stop marker with no aborted signal reports it too.
- */
-const DASHBOARD_STOP_REASON = "stop requested from the dashboard"
 /**
  * Task-level budget of fresh-session restarts for lost or silent role sessions
  * and coordinators: it accumulates across stages and survives checkpoint

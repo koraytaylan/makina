@@ -8,6 +8,11 @@ const STOP_POLL_INTERVAL_MS = 500
 const STOP_INTERRUPT_TIMEOUT_MS = 30_000
 /** Stop cause recorded when the caller's signal aborts without a usable reason. */
 const PARENT_ABORT_FALLBACK = "parent signal aborted"
+/**
+ * Stop cause the monitor records when the dashboard stop marker appears; the
+ * factory matches it to name a marker-driven stop.
+ */
+export const DASHBOARD_STOP_REASON = "stop requested from the dashboard"
 
 export interface StopMonitor {
   /** Run cancellation signal observed by prompts, reviews, and gates. */
@@ -82,7 +87,7 @@ export function startStopMonitor(options: {
     ignoreRejection(
       stopRequested(options.root, options.slug)
         .then((requested) => {
-          if (requested) ignoreRejection(stop("stop requested from the dashboard"))
+          if (requested) ignoreRejection(stop(DASHBOARD_STOP_REASON))
         })
         .catch((error) => options.log(`stop monitor failed: ${errorMessage(error)}`)),
     )
