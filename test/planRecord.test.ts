@@ -466,3 +466,25 @@ test("progress recovery replaces whitespace-formatted YAML keys without duplicat
   expect(repaired).toContain("status: done")
   expect(repaired).not.toContain("status : todo")
 })
+
+describe("plan-record integrity: nested Markdown under tasks/", () => {
+  const nested = `${PLAN_REL}/tasks/sub/0103-c.md`
+
+  test("a status-only edit in a non-packet file is reported, not masked", async () => {
+    const root = await makeRepo()
+    await mkdir(join(root, PLAN_REL, "tasks", "sub"), { recursive: true })
+    await writeFile(join(root, nested), TASK("c"))
+    await commit(root, "chore: nested note")
+    const edited = TASK("c").replace("status: todo", "status: done")
+    expect(await issuesAfter(root, nested, edited)).toEqual([
+      `${nested}: changed beyond the factory's status fields`,
+    ])
+  })
+
+  test("repair does not carry progress into a non-packet file", () => {
+    const current = TASK("c")
+      .replace("status: todo", "status: done")
+      .replace('merged_as: ""', 'merged_as: "abc"')
+    expect(repairedPlanDocument(nested, TASK("c"), current, PLAN_REL)).toBe(TASK("c"))
+  })
+})

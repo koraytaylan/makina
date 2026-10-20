@@ -20,6 +20,8 @@ const BLANK_LINE = /^\s*$/u
 const APPENDED_LINES = /^(?:$|\r?\n)/u
 // The fallback classification for callers without a plan path: a packet sits directly in `tasks/`.
 const TASK_PACKET_LOCATION = /(?:^|\/)tasks\/[^/]+\.md$/u
+// The exact classification relative to a known plan directory: only its direct `tasks/` children, as the loader reads.
+const TASK_PACKET_RELATIVE = /^tasks\/[^/]+\.md$/u
 const LAST_SEGMENT = /[^/]+$/u
 /**
  * Masked form of a document with no frontmatter left: a NUL never appears in a
@@ -115,11 +117,14 @@ function documentKind(path: string, planRelPath?: string): DocumentKind {
     }
     return NAMED_KINDS.get(LAST_SEGMENT.exec(path)?.[0] ?? "") ?? "other"
   }
-  if (path.startsWith(`${planRelPath}/tasks/`) && path.endsWith(".md")) {
+  if (!path.startsWith(`${planRelPath}/`)) {
+    return "other"
+  }
+  const relative = path.slice(planRelPath.length + 1)
+  if (TASK_PACKET_RELATIVE.test(relative)) {
     return "task"
   }
-  const kind = NAMED_KINDS.get(path.slice(planRelPath.length + 1))
-  return kind !== undefined && path.startsWith(`${planRelPath}/`) ? kind : "other"
+  return NAMED_KINDS.get(relative) ?? "other"
 }
 
 /**
@@ -190,6 +195,9 @@ function appendsTo(current: string, approved: string): boolean {
 }
 
 function progressUpdates(kind: DocumentKind, text: string): Record<string, string> {
+  if (kind === "other") {
+    return {}
+  }
   let parsed: Frontmatter | undefined
   try {
     parsed = readFrontmatter(text)
@@ -197,7 +205,7 @@ function progressUpdates(kind: DocumentKind, text: string): Record<string, strin
     // Unreadable progress carries nothing forward; the approved text is used as-is.
     return {}
   }
-  if (!parsed || kind === "other") {
+  if (!parsed) {
     return {}
   }
   const { meta } = parsed
