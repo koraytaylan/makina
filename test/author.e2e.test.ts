@@ -470,7 +470,9 @@ test.each(["passing", "failed", "mutating"])(
       )
     } else {
       await expect(approval).rejects.toThrow(
-        kind === "failed" ? "Plan feasibility failed" : "changed the checkout",
+        kind === "failed"
+          ? "Plan feasibility failed"
+          : "gate 'baseline' changed project files or Git state",
       )
       expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
       expect(await listDrafts(root)).toEqual([name])

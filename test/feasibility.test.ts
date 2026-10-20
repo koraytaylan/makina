@@ -148,7 +148,7 @@ test("a source-backed impossible width budget fails execution, not just document
 test("preflight refuses checkout mutation, cancellation and dirty inputs", async () => {
   const { root, plan } = await fixture("touch unexpected.txt")
   await expect(runPlanPreflight(plan, root, () => undefined)).rejects.toThrow(
-    "changed the checkout",
+    "gate 'budget' changed project files or Git state",
   )
   // The mutation happened only in the disposable proof checkout.
   expect(await gitOk(root, ["status", "--porcelain"])).toBe("")

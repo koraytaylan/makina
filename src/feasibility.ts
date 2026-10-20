@@ -1,4 +1,3 @@
-import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { MODEL_ROLES, type ModelRole, parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
@@ -160,15 +159,8 @@ async function preflightAt(request: PreflightRequest): Promise<string[]> {
   const results = await isolatedCheckout(directory, ref, (checkout) =>
     guardSharedGitState(
       directory,
-      async () => {
-        const before = await checkoutSnapshot(checkout)
-        const outcome = await runGates(fresh, checkout, log, { signal })
-        if ((await checkoutSnapshot(checkout)) !== before)
-          throw new Error(
-            "feasibility proof changed the checkout; nothing can be approved or dispatched",
-          )
-        return outcome
-      },
+      // Each gate and preparation step fails by name when it changes project files or Git state.
+      () => runGates(fresh, checkout, log, { signal, rejectCheckoutChanges: true }),
       checkout,
     ),
   )
