@@ -4994,6 +4994,48 @@ test(
 )
 
 test(
+  "a regression after a no-change fix round is not progress against the best finding count",
+  async () => {
+    // Complete reviews report 3, then 1 (fix makes no change), then 2 and 2
+    // (fixes commit): neither 2 is fewer than the best count 1.
+    const counts = [3, 1, 2, 2]
+    let reviews = 0
+    let fixes = 0
+    const findings = () =>
+      Array.from({ length: counts[Math.min(reviews++, counts.length - 1)] ?? 0 }, (_, index) => ({
+        title: `regression finding ${reviews}-${index}`,
+        severity: "major" as const,
+      }))
+    const h = await harness("integration-regression-after-no-change", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: () => verdictReply("REJECT", findings()),
+      finalIntegration: ({ prompt }) => finalVerdictReply(prompt, "REJECT", findings()),
+      integrationFix: async ({ prompt }) => {
+        fixes += 1
+        // The second review's fix pass makes no product change.
+        if (fixes !== 2)
+          await writeFile(join(checkoutOf(prompt), "docs", `regression-${fixes}.md`), "fixed\n")
+        return "Fix pass finished; the host owns proof and acceptance."
+      },
+    })
+    const noProgressCap = 3
+    h.config.integrationReviewIterations = noProgressCap
+    const report = await h.run()
+    expect(report).toStartWith(
+      `failed: integration review did not close (no integration review progress in ${noProgressCap} consecutive round(s) after ${counts.length} total round(s); best review finding count was 1`,
+    )
+    expect(reviews).toBe(counts.length)
+    expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.integration).toMatchObject({
+      rounds: counts.length,
+      stalled: noProgressCap,
+      lastFindings: 1,
+    })
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "a failed or stopped integration resumes at the persisted next round instead of restarting",
   async () => {
     const behavior: { accept: boolean } = { accept: false }

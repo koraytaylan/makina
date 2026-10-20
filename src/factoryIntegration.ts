@@ -39,7 +39,12 @@ function integrationBudgetFailure(
   return undefined
 }
 
-/** A round is progress only when its fix commits and a complete review finds strictly fewer issues. */
+/**
+ * A round is progress only when its fix commits and its complete review found
+ * strictly fewer issues than the best (lowest) count of every earlier complete
+ * review. That best count is lowered by every complete review, including one
+ * whose fix made no change, so a later regression can never count as progress.
+ */
 function applyRoundProgress(
   progress: IntegrationProgress,
   result: Extract<IntegrationRound, { kind: "fix" }>,
@@ -48,10 +53,10 @@ function applyRoundProgress(
   // Gate/record repair commits are not review convergence: only a complete
   // review with strictly fewer findings may reset the no-progress budget.
   if (result.findings === undefined) return false
-  if (!result.changed) return false
-  if (progress.lastFindings !== undefined && result.findings >= progress.lastFindings) return false
-  progress.lastFindings = result.findings
-  return true
+  const best = progress.lastFindings
+  const improved = best === undefined || result.findings < best
+  if (improved) progress.lastFindings = result.findings
+  return result.changed && improved
 }
 
 /** A stop observed before a round ran anything. */
