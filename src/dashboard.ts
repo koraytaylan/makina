@@ -14,6 +14,7 @@ import {
 import { normalizeTaskStatus } from "./plan.ts"
 import { planningDirectory } from "./planningBranch.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
+import { planDirPath, plansDirPath } from "./planPaths.ts"
 import { tuiRepositoryRoot } from "./tuiCommand.ts"
 import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
 
@@ -257,8 +258,8 @@ async function readPlan(
   source?: { directory: string; branch: string },
 ): Promise<DashboardPlan> {
   const dir = source
-    ? join(source.directory, "docs", "plans", slug)
-    : join(staged ? draftsDir(root) : join(root, "docs", "plans"), slug)
+    ? planDirPath(source.directory, slug)
+    : join(staged ? draftsDir(root) : plansDirPath(root), slug)
   let checkpointError: string | undefined
   const [checkpoint, files] = await Promise.all([
     staged
@@ -434,7 +435,7 @@ function listPlanDirectories(dir: string): Promise<string[]> {
 /** Load published plans, pending branch batches, and legacy drafts without authoring validation. */
 export async function loadDashboardPlans(root: string): Promise<DashboardPlan[]> {
   const [published, staged, planning] = await Promise.all([
-    listPlanDirectories(join(root, "docs", "plans")),
+    listPlanDirectories(plansDirPath(root)),
     listPlanDirectories(draftsDir(root)),
     readPendingPlanningRecords(root),
   ])

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -13,6 +13,7 @@ import {
   trackBackgroundRun,
   writeAutoResumeMarker,
 } from "../src/backgroundRun.ts"
+import { slugDir } from "../src/checkpoint.ts"
 
 const SLUG = "0001-background"
 const PRIOR_RELOAD_ATTEMPTS = 2
@@ -136,4 +137,19 @@ test("a run admitted during unload is aborted alone and keeps its marker after s
   expect(backgroundRunActive(key)).toBe(false)
   expect(readAutoResumeMarker(root, SLUG)?.attempts).toBe(PRIOR_RELOAD_ATTEMPTS + 1)
   settleOther("landed")
+})
+
+test("a marker is renamed into place and a failed write leaves no temporary file", async () => {
+  const root = await fixture()
+  const marker = { at: 1, attempts: 1, reason: "plugin unloaded" }
+  expect(writeAutoResumeMarker(root, SLUG, marker)).toBe(true)
+  expect(await readdir(slugDir(root, SLUG))).toEqual(["auto-resume.json"])
+  expect(readAutoResumeMarker(root, SLUG)).toEqual(marker)
+  // A non-empty directory at the marker path makes the final rename fail.
+  clearAutoResumeMarker(root, SLUG)
+  await mkdir(join(slugDir(root, SLUG), "auto-resume.json", "keep"), { recursive: true })
+  await writeFile(join(slugDir(root, SLUG), "auto-resume.json", "keep", "data"), "user data")
+  expect(writeAutoResumeMarker(root, SLUG, marker)).toBe(false)
+  expect(await readdir(slugDir(root, SLUG))).toEqual(["auto-resume.json"])
+  expect(readAutoResumeMarker(root, SLUG)).toBeUndefined()
 })

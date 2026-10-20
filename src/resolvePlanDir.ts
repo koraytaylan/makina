@@ -3,6 +3,7 @@ import { readdir, realpath, stat } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve } from "node:path"
 import { PLAN_NUMBER_WIDTH } from "./drafts.ts"
 import { decimalArgumentPattern, leadingZerosPattern, planDirectoryPattern } from "./patterns.ts"
+import { planDirPath, plansDirPath } from "./planPaths.ts"
 
 /**
  * Resolve a path, slug, or decimal number to a canonical plan directory.
@@ -18,7 +19,7 @@ export async function resolvePlanDir(root: string, arg: string): Promise<string>
   if (directMatch) {
     return containedPlan(root, directMatch)
   }
-  const planMatch = await tryDirectory(join(root, "docs", "plans", arg))
+  const planMatch = await tryDirectory(planDirPath(root, arg))
   if (planMatch) {
     return containedPlan(root, planMatch)
   }
@@ -71,13 +72,13 @@ async function planDirectory(plansDir: string, entry: Dirent): Promise<boolean> 
  * @throws {Error} When several plan directories share the number.
  */
 async function numberedPlan(root: string, arg: string): Promise<string | undefined> {
-  const plansDir = join(root, "docs", "plans")
+  const directory = plansDirPath(root)
   const wanted = planNumber(arg)
-  const entries = await readdir(plansDir, { withFileTypes: true }).catch(() => [])
+  const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
   const numbered = entries.filter(
     (entry) => planNumber(entry.name.slice(0, PLAN_NUMBER_WIDTH)) === wanted,
   )
-  const flags = await Promise.all(numbered.map((entry) => planDirectory(plansDir, entry)))
+  const flags = await Promise.all(numbered.map((entry) => planDirectory(directory, entry)))
   // Default sort compares UTF-16 code units, which is locale-independent.
   const matches = numbered
     .filter((_, index) => flags[index])
@@ -88,5 +89,5 @@ async function numberedPlan(root: string, arg: string): Promise<string | undefin
       `plan number '${arg}' is ambiguous: ${matches.map((name) => `docs/plans/${name}`).join(", ")}`,
     )
   }
-  return matches[0] === undefined ? undefined : join(plansDir, matches[0])
+  return matches[0] === undefined ? undefined : join(directory, matches[0])
 }

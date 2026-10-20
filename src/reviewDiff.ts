@@ -1,6 +1,7 @@
 import { basename } from "node:path"
 import { executionPath } from "./executionContract.ts"
 import { diffOmittingLockfiles, git, gitOk, LOCKFILES, OBJECT_ID_PATTERN, revParse } from "./git.ts"
+import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { foldSequentially } from "./sequential.ts"
 
 /** A pinned, complete implementation diff; protected plan records are independently restored and verified. */
@@ -17,7 +18,7 @@ export async function taskReviewDiff(
   input: { planBranch: string; planPath: string; head?: string },
 ): Promise<TaskReviewDiff> {
   const { planBranch, planPath } = input
-  if (!(executionPath(planPath) && planPath.startsWith("docs/plans/")))
+  if (!(executionPath(planPath) && planPath.startsWith(`${PLAN_RECORDS_ROOT}/`)))
     throw new Error("Review requires a safe published plan record path")
   const head = await revParse(worktree, input.head ?? "HEAD")
   const integration = await revParse(worktree, planBranch)

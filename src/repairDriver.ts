@@ -7,9 +7,9 @@ import { factoryDir, loadCheckpoint } from "./checkpoint.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
-import { gitOk } from "./git.ts"
-import { PLAN_RECORDS_ROOT } from "./integrationEdits.ts"
+import { gitOk, LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { planDirectoryPattern } from "./patterns.ts"
+import { PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
 import { verifyFactoryRunRecovery } from "./recover.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { forEachSequentially } from "./sequential.ts"
@@ -488,7 +488,7 @@ export async function repairRequiredTargets(root: string, instructions: string):
   const named = namedRepairPlans(instructions)
   if (!named.length) return interruptedPlans(root)
   await forEachSequentially(named, async (slug) => {
-    await resolvePlanDir(root, `${PLAN_RECORDS_ROOT}/${slug}`).catch((error: unknown) => {
+    await resolvePlanDir(root, planRecordDir(slug)).catch((error: unknown) => {
       throw new Error(
         `refused: repair names plan ${slug}, which is not a published plan under ${PLAN_RECORDS_ROOT}: ${errorMessage(error)}`,
         { cause: error },
@@ -511,7 +511,7 @@ async function interruptedPlans(root: string): Promise<string[]> {
     .sort()
   const required = await Promise.all(
     slugs.map(async (slug) => {
-      const published = await resolvePlanDir(root, `${PLAN_RECORDS_ROOT}/${slug}`).then(
+      const published = await resolvePlanDir(root, planRecordDir(slug)).then(
         () => true,
         () => false,
       )
@@ -625,7 +625,7 @@ async function protectedRecordPaths(root: string): Promise<string[]> {
   ])
   return [
     ...paths.sort(),
-    ".makina/factory.toml",
+    LOCAL_FACTORY_SETTINGS,
     ...[...slugs].sort().map((slug) => `.makina/factory/${slug}/state.json`),
   ]
 }

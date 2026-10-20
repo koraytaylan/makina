@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises"
 import { isAbsolute, relative, sep } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { parsePlanChecks, pendingTasks } from "./planChecks.ts"
+import { PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
 import type { ExecutionCheck, ExecutionConstraint, Gate, Plan, Task } from "./types.ts"
 
 export const INTEGRATION_EXECUTION = "$integration"
@@ -48,7 +49,7 @@ export function applicableConstraints(
 
 /** Authoring location of a plan record before it is resolved against a checkout. */
 export function defaultPlanRecordPrefix(plan: Pick<Plan, "slug">): string {
-  return `docs/plans/${plan.slug}/`
+  return `${planRecordDir(plan.slug)}/`
 }
 
 /**
@@ -380,7 +381,7 @@ function fixtureOwnershipIssue(
       return `execution check '${check.name}' fixture target '${fixture.target}' is a constraint source; constraints must prove the baseline file, not a seeded copy`
     if (
       !fixture.source.startsWith(sources) ||
-      fixture.target.startsWith("docs/plans/") ||
+      fixture.target.startsWith(`${PLAN_RECORDS_ROOT}/`) ||
       fixture.target.startsWith(recordPrefix) ||
       !(
         fixture.target.startsWith(".makina/lifecycle/") ||

@@ -140,7 +140,7 @@ interface PlanDocument {
  * well-formed, and a malformed one is an authoring issue.
  * @throws When the file cannot be read; unreadable input never parses as empty.
  */
-export async function parsePlanDocument(path: string): Promise<PlanDocument> {
+async function parsePlanDocument(path: string): Promise<PlanDocument> {
   return parsePlanText(await readFile(path, "utf8"), false)
 }
 

@@ -195,7 +195,7 @@ export async function diffOmittingLockfiles(
 }
 
 /** Merge exit diagnostics plus unresolved paths for host-managed conflict resolution. */
-export interface MergeResult extends RunResult {
+interface MergeResult extends RunResult {
   conflicts: string[]
 }
 

@@ -17,12 +17,12 @@ import {
 import {
   integrationEditsFingerprint,
   integrationEditsSnapshot,
-  PLAN_RECORDS_ROOT,
   protectedPlanRecordsDirty,
 } from "./integrationEdits.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
 import { frontmatterHeaderPattern, planDirectoryPattern } from "./patterns.ts"
 import { loadPlan, withFrontmatter } from "./plan.ts"
+import { PLAN_RECORDS_ROOT, PLAN_ROLLUP_RECORD, planDirPath, planRecordDir } from "./planPaths.ts"
 import {
   approvedPlanRef,
   planRecordIntegrityIssues,
@@ -376,7 +376,7 @@ async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise
     throw new Error(
       "Implementation cannot continue with uncommitted user changes; preserve and commit them first",
     )
-  const plan = await loadPlan(join(root, "docs", "plans", slug))
+  const plan = await loadPlan(planDirPath(root, slug))
   await assertNoGitOperation(root)
   const { checkouts, overlay } = await recoveryCheckouts(root, plan, checkpoint, {
     base,
@@ -410,7 +410,7 @@ async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise
 export async function recoverFactoryRun(directory: string, requested: string): Promise<string> {
   const root = await repositoryRoot(directory)
   const plan = await loadPlan(await resolvePlanDir(root, requested))
-  if (plan.dir !== join(root, "docs", "plans", plan.slug)) {
+  if (plan.dir !== planDirPath(root, plan.slug)) {
     throw new Error("refused: recovery requires the published plan under docs/plans")
   }
   const release = await acquireLock(root, plan.slug)
@@ -445,8 +445,8 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
         "status",
         "--porcelain",
         "--",
-        `docs/plans/${plan.slug}`,
-        "docs/plans/STATUS.md",
+        planRecordDir(plan.slug),
+        PLAN_ROLLUP_RECORD,
       ])
     ).trim()
   )
@@ -637,7 +637,7 @@ function recoveryCheckoutPaths(root: string, plan: Plan, checkpoint: Checkpoint)
   if (
     checkpoint.planBranch !== branch ||
     checkpoint.integrationWorktree !== path ||
-    checkpoint.planDir !== `docs/plans/${plan.slug}`
+    checkpoint.planDir !== planRecordDir(plan.slug)
   ) {
     throw new Error("refused: saved integration checkout is outside factory ownership")
   }

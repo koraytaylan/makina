@@ -30,6 +30,7 @@ import { planDirectoryPattern } from "./patterns.ts"
 import { gatedTaskIssue, loadPlan, validatePlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
+import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir } from "./planPaths.ts"
 import { verifyPlanRecordReadiness } from "./repair.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { readPlanStatusMarker } from "./status.ts"
@@ -140,7 +141,7 @@ export async function createPlanningBranch(
   const directory = join(planningDirectory(root), branch.slice("plans/".length))
   await mkdir(dirname(directory), { recursive: true })
   await serializedWorktree(() => gitOk(root, ["worktree", "add", "-b", branch, directory, baseOid]))
-  await safePlanningParents(directory, "docs/plans")
+  await safePlanningParents(directory, PLAN_RECORDS_ROOT)
   const record = { branch, root, directory, baseBranch, baseOid, plans }
   await savePlanningRecord(record)
   return record
@@ -246,9 +247,7 @@ export async function validatePlanningRecord(
   const config = parseFactoryConfig(await readFactoryConfigText(record.root))
   await Promise.all(
     record.plans.map(async (brief) => {
-      const { plan, issues } = await validatePlan(
-        join(record.directory, "docs", "plans", brief.slug),
-      )
+      const { plan, issues } = await validatePlan(planDirPath(record.directory, brief.slug))
       if (!plan) throw new Error(`invalid plan ${brief.slug}: ${issues.join("; ")}`)
       // The second approval check runs on a staged squash merge before its commit;
       // approvalPreflight revalidates executable sources against that committed HEAD.
@@ -269,7 +268,9 @@ export async function validatePlanningRecord(
     .split("\0")
     .filter(Boolean)
   if (
-    paths.some((path) => !record.plans.some((plan) => path.startsWith(`docs/plans/${plan.slug}/`)))
+    paths.some(
+      (path) => !record.plans.some((plan) => path.startsWith(`${planRecordDir(plan.slug)}/`)),
+    )
   )
     throw new Error("planning branch changed files outside its assigned plans")
 }
@@ -478,12 +479,14 @@ async function isRecordedLanding(
     .filter(Boolean)
   if (
     paths.length === 0 ||
-    paths.some((path) => !record.plans.some((plan) => path.startsWith(`docs/plans/${plan.slug}/`)))
+    paths.some(
+      (path) => !record.plans.some((plan) => path.startsWith(`${planRecordDir(plan.slug)}/`)),
+    )
   )
     return false
   const trees = await Promise.all(
     record.plans.map(async (plan) => {
-      const path = `docs/plans/${plan.slug}`
+      const path = planRecordDir(plan.slug)
       const [landed, reviewed, previous] = await Promise.all([
         git(root, ["rev-parse", "--verify", "--quiet", `${oid}:${path}`]),
         git(root, ["rev-parse", "--verify", "--quiet", `${readyOid}:${path}`]),
@@ -596,7 +599,7 @@ async function approvalPreflight(
   await forEachSequentially(record.plans, async (brief, index) => {
     signal?.throwIfAborted()
     log(`approval proof ${index + 1}/${record.plans.length}: ${brief.slug}`)
-    const plan = await loadPlan(join(directory, "docs/plans", brief.slug))
+    const plan = await loadPlan(planDirPath(directory, brief.slug))
     await proveApprovalReadiness(directory, plan, log, { requireExecutionChecks: true, signal })
   })
 }

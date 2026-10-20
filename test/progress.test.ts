@@ -2,11 +2,11 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { slugDir } from "../src/checkpoint.ts"
 import {
   clearFactoryActivity,
   estimateRemainingMs,
   type FactoryActivity,
-  factoryActivityPath,
   formatDuration,
   formatRemaining,
   readFactoryActivity,
@@ -15,6 +15,8 @@ import {
 
 const roots: string[] = []
 const SLUG = "0001-progress"
+/** Where the host keeps the activity snapshot, as the TUI reads it. */
+const activityPath = (root: string) => join(slugDir(root, SLUG), "activity.json")
 const MILLISECONDS_PER_MINUTE = 60_000
 const ONE_SECOND = 1000
 const MILLISECONDS_PER_HOUR = 3_600_000
@@ -111,8 +113,8 @@ test("a failed rename removes its temporary file and rethrows the cause", async 
   const root = await mkdtemp(join(tmpdir(), "makina-activity-"))
   roots.push(root)
   // A non-empty directory at the target path makes the atomic rename fail.
-  await mkdir(factoryActivityPath(root, SLUG), { recursive: true })
-  await writeFile(join(factoryActivityPath(root, SLUG), "keep"), "user data")
+  await mkdir(activityPath(root), { recursive: true })
+  await writeFile(join(activityPath(root), "keep"), "user data")
   await expect(writeFactoryActivity(root, SLUG, activity())).rejects.toThrow()
   expect(await readdir(join(root, ".makina", "factory", SLUG))).toEqual(["activity.json"])
 })

@@ -15,6 +15,7 @@ import {
   trailingPeriodPattern,
 } from "./patterns.ts"
 import { normalizePlanStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
+import { planDirPath, plansDirPath, rollupPath } from "./planPaths.ts"
 import type { PlanStatus } from "./types.ts"
 
 const MINIMUM_PLAN_STATUS_COLUMNS = 6
@@ -204,9 +205,7 @@ function locateRollupRow(lines: string[], slug: string): RollupRowLocation {
 
 /** The location of a plan's row in the roll-up board, `missing` without a board. */
 async function readRollupRow(root: string, slug: string): Promise<RollupRowLocation> {
-  const text = await readFile(join(root, "docs", "plans", "STATUS.md"), "utf8").catch(
-    () => undefined,
-  )
+  const text = await readFile(rollupPath(root), "utf8").catch(() => undefined)
   return text === undefined ? { kind: "missing" } : locateRollupRow(text.split("\n"), slug)
 }
 
@@ -249,10 +248,10 @@ export async function recordRollupRow(
   status: string,
   tasks: string,
 ): Promise<void> {
-  const path = join(root, "docs", "plans", "STATUS.md")
+  const path = rollupPath(root)
   const number = slug.split("-")[0]
   // Read once per invocation: appending must see the row a prior plan added.
-  await mkdir(join(root, "docs", "plans"), { recursive: true })
+  await mkdir(plansDirPath(root), { recursive: true })
   const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") {
       throw error
@@ -302,7 +301,7 @@ export async function assessPlanCompletion(
   root: string,
   slug: string,
 ): Promise<PlanStatusAssessment> {
-  const dir = join(root, "docs", "plans", slug)
+  const dir = planDirPath(root, slug)
   const [own, location] = await Promise.all([readPlanStatusMarker(dir), readRollupRow(root, slug)])
   if (location.kind === "ambiguous") {
     return {
@@ -353,7 +352,7 @@ export async function planStatusError(
   const missing: string[] = []
   const dependencies = await Promise.all(
     dependsOn.map(async (dep) => {
-      const present = await readdir(join(root, "docs", "plans", dep)).then(
+      const present = await readdir(planDirPath(root, dep)).then(
         () => true,
         () => false,
       )

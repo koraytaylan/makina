@@ -13,6 +13,7 @@ import { gitOk, isGitRepo, revParse } from "./git.ts"
 import { gatedTaskIssue, validatePlan } from "./plan.ts"
 import { proveApprovalReadiness, withApprovalCheckout } from "./planningBranch.ts"
 import { planningAttachments, planningCoordinator } from "./planningPrompts.ts"
+import { planRecordDir } from "./planPaths.ts"
 import { admitSessionPrompt, type SessionApi } from "./sessions.ts"
 
 /** Characters before a plan's slug in its canonical `NNNN-slug` name. */
@@ -130,7 +131,7 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   }
 
   const publishAs = await publicationName(root, name, log)
-  const rel = join("docs", "plans", publishAs)
+  const rel = planRecordDir(publishAs)
   const publication = { root, name, draftPath, publishAs, rel, dest: join(root, rel) }
   if (plan.preflightChecks) await verifyDraftPublication(publication, log, signal)
   signal?.throwIfAborted()

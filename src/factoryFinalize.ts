@@ -16,6 +16,7 @@ import {
   currentBranch,
   git,
   gitOk,
+  LOCAL_FACTORY_SETTINGS,
   revParse,
   serializedWorktree,
   statusClean,
@@ -28,14 +29,11 @@ import type { Checkpoint, FactoryConfig, Finding, Plan, Task } from "./types.ts"
 
 const WHITESPACE_RUN_PATTERN = /\s+/gu
 
-/** Gitignored local factory settings, which must never ride along in a landing commit. */
-const LOCAL_FACTORY_SETTINGS_PATH = ".makina/factory.toml"
-
 /** Stop tracking local factory settings while preserving the user's working copy. */
 async function untrackFactorySettings(root: string): Promise<boolean> {
-  const tracked = await git(root, ["ls-files", "--error-unmatch", "--", ".makina/factory.toml"])
+  const tracked = await git(root, ["ls-files", "--error-unmatch", "--", LOCAL_FACTORY_SETTINGS])
   if (tracked.code !== 0) return false
-  await gitOk(root, ["rm", "--cached", "-f", "--", ".makina/factory.toml"])
+  await gitOk(root, ["rm", "--cached", "-f", "--", LOCAL_FACTORY_SETTINGS])
   return true
 }
 
@@ -389,8 +387,8 @@ async function commitSquashedPlan(
 ): Promise<void> {
   const planPaths = new Set(await diffPaths(root, ["HEAD", planBranch]))
   let staged = await diffPaths(root, ["--cached"])
-  if (staged.includes(LOCAL_FACTORY_SETTINGS_PATH) && !planPaths.has(LOCAL_FACTORY_SETTINGS_PATH)) {
-    await gitOk(root, ["restore", "--staged", "--", LOCAL_FACTORY_SETTINGS_PATH])
+  if (staged.includes(LOCAL_FACTORY_SETTINGS) && !planPaths.has(LOCAL_FACTORY_SETTINGS)) {
+    await gitOk(root, ["restore", "--staged", "--", LOCAL_FACTORY_SETTINGS])
     staged = await diffPaths(root, ["--cached"])
   }
   const stagedPaths = new Set(staged)

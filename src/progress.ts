@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { slugDir } from "./checkpoint.ts"
 
 /** Host-owned activity shown in the TUI footer while a run is doing long work. */
 export interface FactoryActivity {
@@ -29,8 +30,8 @@ const MIN_STALL_MS = MIN_STALL_MINUTES * SECONDS_PER_MINUTE * MILLISECONDS_PER_S
 const STAGES = new Set<FactoryActivity["stage"]>(["preflight", "gates", "review", "fix", "landing"])
 
 /** Repository-local, gitignored activity snapshot for the current run. */
-export function factoryActivityPath(root: string, slug: string): string {
-  return join(root, ".makina", "factory", slug, ACTIVITY_FILE)
+function factoryActivityPath(root: string, slug: string): string {
+  return join(slugDir(root, slug), ACTIVITY_FILE)
 }
 
 /** Replace the activity snapshot atomically so the TUI never reads half a write. */
@@ -40,7 +41,7 @@ export async function writeFactoryActivity(
   activity: FactoryActivity,
 ): Promise<void> {
   const path = factoryActivityPath(root, slug)
-  await mkdir(join(root, ".makina", "factory", slug), { recursive: true })
+  await mkdir(slugDir(root, slug), { recursive: true })
   const temporary = `${path}.${randomUUID()}.tmp`
   try {
     await writeFile(temporary, JSON.stringify(activity), { mode: 0o600 })

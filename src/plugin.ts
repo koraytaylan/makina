@@ -15,8 +15,19 @@ import {
   readAutoResumeMarker,
   trackBackgroundRun,
 } from "./backgroundRun.ts"
-import { LockHeldError, loadCheckpoint, requestStop, runLockIsLive } from "./checkpoint.ts"
-import { parseFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from "./config.ts"
+import {
+  factoryDir,
+  LockHeldError,
+  loadCheckpoint,
+  requestStop,
+  runLockIsLive,
+} from "./checkpoint.ts"
+import {
+  factoryConfigPath,
+  parseFactoryConfig,
+  readFactoryConfigText,
+  writeFactoryConfigText,
+} from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
@@ -62,7 +73,7 @@ const AUTO_RESUME_LOCK_RETRIES = 24
 /** First lock retry delay; each later retry doubles it up to the cap. */
 const AUTO_RESUME_LOCK_RETRY_MS = 250
 /** Upper bound for one lock retry delay. */
-const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5_000
+const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5000
 /** Bound for one host model-catalog request; it never bounds role work. */
 const MODEL_LOOKUP_TIMEOUT_MS = 30_000
 /** Bound for one host session-location lookup that resolves a command's checkout. */
@@ -174,7 +185,7 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
   // A folder outside Git cannot own a factory run.
   const root = await repositoryRoot(directory).catch(() => undefined)
   if (!root) return
-  const entries = await readdir(join(root, ".makina", "factory"), {
+  const entries = await readdir(factoryDir(root), {
     withFileTypes: true,
   }).catch(() => [])
   await Promise.allSettled(
@@ -791,7 +802,7 @@ async function configTool(
   } catch (error) {
     return toolResult({ ok: false, error: errorMessage(error) })
   }
-  const path = join(root, ".makina", "factory.toml")
+  const path = factoryConfigPath(root)
   let text: string
   try {
     text = await readFactoryConfigText(root)
@@ -1353,12 +1364,12 @@ async function settleApproval(
 
 async function reportApprovalFailure(
   dependencies: Pick<ApprovalDependencies, "api" | "log">,
-  sessionID: string,
+  sessionId: string,
   error: unknown,
 ): Promise<void> {
   const { api, log } = dependencies
   log(`plan approval failed: ${errorMessage(error)}`)
-  await notifier(api, sessionID).notice(`Makina plan approval failed: ${errorMessage(error)}`)
+  await notifier(api, sessionId).notice(`Makina plan approval failed: ${errorMessage(error)}`)
 }
 
 /** Resolve supported host location shapes to a checkout root; missing metadata refuses the command. */

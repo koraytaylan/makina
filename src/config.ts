@@ -7,13 +7,13 @@ import { MAX_GATE_TIMEOUT_MS } from "./runShell.ts"
 import type { FactoryConfig } from "./types.ts"
 
 /** Invalid TOML or a known setting that violates the factory configuration contract. */
-export class ConfigError extends Error {}
+class ConfigError extends Error {}
 
 /**
  * One past the largest permission value (including setuid/setgid/sticky): the
  * remainder of a stat mode by it is the permission part preserved on replace.
  */
-const PERMISSION_MODULUS = 0o10000
+const PERMISSION_MODULUS = 0o1_0000
 
 /** Only a missing config uses defaults; unreadable files must never be treated as empty. */
 export function readFactoryConfigText(root: string): Promise<string> {

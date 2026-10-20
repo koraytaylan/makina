@@ -31,6 +31,7 @@ import {
   planningReviewPrompt,
 } from "./planningPrompts.ts"
 import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
+import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir } from "./planPaths.ts"
 import { foldSequentially, forEachSequentially } from "./sequential.ts"
 import {
   boundedTurn,
@@ -644,8 +645,8 @@ export class Planning {
     plan: PlanBrief,
     feedback: string,
   ): Promise<void> {
-    const path = join(run.record.directory, "docs", "plans", plan.slug)
-    await safePlanningParents(run.record.directory, `docs/plans/${plan.slug}/tasks`)
+    const path = planDirPath(run.record.directory, plan.slug)
+    await safePlanningParents(run.record.directory, `${planRecordDir(plan.slug)}/tasks`)
     await mkdir(join(path, "tasks"), { recursive: true })
     await this.planPass(parent, run, plan, { feedback, round: 0 })
   }
@@ -661,7 +662,7 @@ export class Planning {
     const files = planDocumentPaths(plan.slug)
     // The same prefix fixture validation enforces, so the allowance cannot drift from it.
     const record = await planRecordPrefix(run.record.directory, {
-      dir: join(run.record.directory, "docs", "plans", plan.slug),
+      dir: planDirPath(run.record.directory, plan.slug),
     })
     const reply = await this.role(parent, run, {
       title: `Architect: ${plan.slug}`,
@@ -674,7 +675,7 @@ export class Planning {
     await this.commit(run, files, `docs(plans): architect ${plan.slug}`)
     await this.requireDelegatedPackets(run, plan, reply)
     const { plan: validated, issues } = await validatePlan(
-      join(run.record.directory, "docs", "plans", plan.slug),
+      planDirPath(run.record.directory, plan.slug),
     )
     let feedback = ""
     if (!validated) feedback = `Structural validation failed: ${issues.join("; ")}`
@@ -710,7 +711,7 @@ export class Planning {
     plan: PlanBrief,
     reply: string,
   ): Promise<void> {
-    const directory = `docs/plans/${plan.slug}/tasks`
+    const directory = `${planRecordDir(plan.slug)}/tasks`
     if (![...run.packetFiles].some((path) => path.startsWith(`${directory}/`)))
       throw new Error(
         `planning author produced no task packets for ${plan.slug}: ${replyExcerpt(reply)}`,
@@ -770,7 +771,7 @@ export class Planning {
     context: { plan?: PlanBrief; feedback?: string; evidence?: string } = {},
   ): Promise<PlanningFinding[]> {
     const { plan, feedback = "", evidence = "" } = context
-    const scope = plan ? `docs/plans/${plan.slug}` : "docs/plans"
+    const scope = plan ? planRecordDir(plan.slug) : PLAN_RECORDS_ROOT
     const before = await planningSnapshot(run.record.directory, scope)
     const assertUnchanged = async (): Promise<void> => {
       if (before !== (await planningSnapshot(run.record.directory, scope)))
@@ -905,7 +906,7 @@ export class Planning {
     binding.release?.()
     binding.release = undefined
     try {
-      const path = `docs/plans/${plan.slug}/tasks/${file}`
+      const path = `${planRecordDir(plan.slug)}/tasks/${file}`
       const result = await this.role(parent, run, {
         title: `Reviewer packet author: ${plan.slug}/${file}`,
         prompt: packetPrompt(plan.slug, file, input.instructions),
@@ -1051,8 +1052,8 @@ async function inspectPlanningFile(root: string, path: string): Promise<string |
 
 function planDocumentPaths(slug: string): string[] {
   return [
-    ...PLAN_DOCUMENTS.map((file) => `docs/plans/${slug}/${file}`),
-    `docs/plans/${slug}/execution`,
+    ...PLAN_DOCUMENTS.map((file) => `${planRecordDir(slug)}/${file}`),
+    `${planRecordDir(slug)}/execution`,
   ]
 }
 

@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { isGitRepo } from "./git.ts"
 import { decimalArgumentPattern, planDirectoryPattern } from "./patterns.ts"
+import { plansDirPath } from "./planPaths.ts"
 
 const REPOSITORY_HASH_LENGTH = 8
 /** Digits in a canonical plan number prefix such as `0042` in `0042-slug`. */
@@ -41,9 +42,10 @@ export function parsePlanNumber(name: string): number | undefined {
  * fail closed instead of treating an unreadable directory as empty.
  */
 export async function existingPlans(root: string): Promise<string[]> {
-  const plansDir = join(root, "docs", "plans")
   try {
-    return (await readdir(plansDir)).filter((entry) => planDirectoryPattern.test(entry)).sort()
+    return (await readdir(plansDirPath(root)))
+      .filter((entry) => planDirectoryPattern.test(entry))
+      .sort()
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
     throw error

@@ -3,10 +3,8 @@ import { lstat, readFile, readlink } from "node:fs/promises"
 import { join } from "node:path"
 import { SNAPSHOT_DIFF } from "./checkoutSnapshot.ts"
 import { gitOk } from "./git.ts"
+import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
-
-/** Every approved plan document lives here; roles never write it during execution. */
-export const PLAN_RECORDS_ROOT = "docs/plans"
 
 /** One checkout path's on-disk identity, read without following symlinks. */
 export type CheckoutEntry =

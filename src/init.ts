@@ -3,10 +3,13 @@ import { homedir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { currentBranch, git, gitOk, isGitRepo, repositoryRoot } from "./git.ts"
 import { PLAN_GUIDE } from "./planGuide.ts"
+import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
 
 const UNSAFE_PATH = /[\p{Cc}\\]/u
 const HOME_PREFIX = "~/"
 const SCAFFOLD_COMMIT_SUBJECT = "chore(makina): initialize plan scaffold"
+/** Authoring guide scaffolded inside the plan records directory. */
+const PLAN_GUIDE_FILE = "README.md"
 
 /** Expand the current user's home prefix without invoking a shell or expanding other shell syntax. */
 export function expandInitializationPath(path: string): string {
@@ -37,15 +40,15 @@ export async function initializeMakina(
     throw new Error("refused: switch to develop before initializing an existing repository")
   }
   await ensureDirectory(join(root, "docs"))
-  await ensureDirectory(join(root, "docs", "plans"))
+  await ensureDirectory(plansDirPath(root))
   await ensureDirectory(join(root, ".makina"))
-  const guide = await createFile(join(root, "docs", "plans", "README.md"), PLAN_GUIDE)
+  const guide = await createFile(join(plansDirPath(root), PLAN_GUIDE_FILE), PLAN_GUIDE)
   const ignore = await createFile(
     join(root, ".makina", ".gitignore"),
     "# Local Makina runtime state and settings.\n/*\n!/.gitignore\n",
   )
   const paths = [
-    ...(guide === "created" ? ["docs/plans/README.md"] : []),
+    ...(guide === "created" ? [`${PLAN_RECORDS_ROOT}/${PLAN_GUIDE_FILE}`] : []),
     ...(ignore === "created" ? [".makina/.gitignore"] : []),
   ]
   await commitScaffold(root, paths)

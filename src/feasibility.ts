@@ -14,6 +14,7 @@ import {
 import { ignoreMessage } from "./noop.ts"
 import { loadPlan } from "./plan.ts"
 import { pendingTasks, verificationIssue } from "./planChecks.ts"
+import { planDirPath } from "./planPaths.ts"
 import { verifiedExecutionBaseline } from "./recover.ts"
 import { verifyPlanRecordReadiness } from "./repair.ts"
 import { planStatusError } from "./status.ts"
@@ -264,7 +265,7 @@ export async function verifyRepairFeasibility(
   signal?: AbortSignal,
   modelExists?: ReadinessModelLookup,
 ): Promise<string[]> {
-  const plan = await loadPlan(join(root, "docs", "plans", slug))
+  const plan = await loadPlan(planDirPath(root, slug))
   const config = parseFactoryConfig(await readFactoryConfigText(root))
   const evidence: string[] = []
   const outcome = await implementationAdmission(root, plan, config, {

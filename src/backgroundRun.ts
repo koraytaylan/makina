@@ -4,8 +4,10 @@
  * unload aborts the in-process work but leaves a resume marker so the reloaded
  * plugin can continue the same checkpoint instead of losing the run.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { randomUUID } from "node:crypto"
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { slugDir } from "./checkpoint.ts"
 import { noop } from "./noop.ts"
 
 interface BackgroundRun {
@@ -37,8 +39,8 @@ export function backgroundRunKey(root: string, slug: string): string {
 }
 
 /** Gitignored marker read by the next plugin instance for the same location. */
-export function autoResumePath(root: string, slug: string): string {
-  return join(root, ".makina", "factory", slug, "auto-resume.json")
+function autoResumePath(root: string, slug: string): string {
+  return join(slugDir(root, slug), "auto-resume.json")
 }
 
 /** Read a marker without treating malformed local state as a reason to resume. */
@@ -62,18 +64,35 @@ export function readAutoResumeMarker(root: string, slug: string): AutoResumeMark
   }
 }
 
-/** Replace a resume marker atomically enough for a tiny local state file. */
+/**
+ * Replace a resume marker atomically: the marker is written to a unique
+ * temporary file and renamed into place, so a reader never sees a partial
+ * marker. Returns false, leaving no temporary file, when the write fails.
+ */
 export function writeAutoResumeMarker(
   root: string,
   slug: string,
   marker: AutoResumeMarker,
 ): boolean {
+  const path = autoResumePath(root, slug)
+  const temporary = `${path}.${randomUUID()}.tmp`
   try {
-    mkdirSync(join(root, ".makina", "factory", slug), { recursive: true })
-    writeFileSync(autoResumePath(root, slug), JSON.stringify(marker), { mode: 0o600 })
+    mkdirSync(slugDir(root, slug), { recursive: true })
+    writeFileSync(temporary, JSON.stringify(marker), { mode: 0o600 })
+    renameSync(temporary, path)
     return true
   } catch {
+    discardTemporary(temporary)
     return false
+  }
+}
+
+/** Remove a failed marker write's temporary file without letting cleanup throw. */
+function discardTemporary(path: string): void {
+  try {
+    rmSync(path, { force: true })
+  } catch {
+    // Marker writes are best effort; an unload must still abort the in-process run.
   }
 }
 
@@ -121,8 +140,8 @@ function clearMarkerForKey(key: string): void {
 }
 
 /**
- * Abort every active run at a safe boundary and leave a marker for the reloaded
- * plugin. A run already aborted for an unload is skipped, so repeated calls
+ * Abort each active run's controller immediately and leave a resume marker for
+ * the reloaded plugin. A run already aborted for an unload is skipped, so repeated calls
  * before it settles record one reload attempt rather than inflating the budget.
  */
 export function abortBackgroundRuns(reason = "plugin unloaded"): void {
