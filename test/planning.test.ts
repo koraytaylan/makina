@@ -1407,8 +1407,13 @@ test(
           String(notice.text).includes("Makina plan approval started in the background"),
         ),
       ).toBe(true)
-      await waitFor(() => wired.api.prompts.some((text) => text.includes("squash-merged")))
-      expect(wired.api.prompts.at(-1)).toContain("squash-merged 1 plan(s) into main")
+      // The settled outcome is a non-resuming notice, not another model turn.
+      const settled = () =>
+        wired.api.milestones.find((notice) => String(notice.description).includes("squash-merged"))
+      await waitFor(() => settled() !== undefined)
+      expect(settled()).toMatchObject({ resume: false, delivery: "steer" })
+      expect(settled()?.description).toContain("squash-merged 1 plan(s) into main")
+      expect(wired.api.prompts.some((text) => text.includes("squash-merged"))).toBe(false)
       expect(await liveApprovals(root)).toEqual([])
       expect(await statusClean(root)).toBe(true)
       expect(

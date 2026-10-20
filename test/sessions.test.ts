@@ -161,17 +161,13 @@ describe("multi-step reply extraction", () => {
 describe("invoking-chat notifier", () => {
   test("report frames the final report as a prompt with the requested delivery", async () => {
     let prompted: Record<string, unknown> | undefined
-    const logged: string[] = []
     const api = {
       prompt: (input: Record<string, unknown>) =>
         Promise.resolve().then(() => {
           prompted = input
         }),
     }
-    await notifier(api, "session-1", (message) => logged.push(message)).report(
-      "Makina factory report:\n\ndone",
-      "queue",
-    )
+    await notifier(api, "session-1").report("Makina factory report:\n\ndone", "queue")
 
     expect(prompted).toMatchObject({
       sessionID: "session-1",
@@ -191,7 +187,6 @@ describe("invoking-chat notifier", () => {
           }),
       },
       "session-1",
-      noop,
     ).report("done")
     expect(prompted).toMatchObject({ delivery: "steer" })
   })
@@ -211,7 +206,7 @@ describe("invoking-chat notices", () => {
         return Promise.resolve()
       },
     }
-    await notifier(api, "session-1", noop).notice("Usage: /makina-implement <plan>")
+    await notifier(api, "session-1").notice("Usage: /makina-implement <plan>")
     expect(prompted).toBe(false)
     expect(synthetic).toEqual([
       {
@@ -234,7 +229,7 @@ describe("invoking-chat notices", () => {
         return Promise.resolve()
       },
     }
-    await notifier(api, "session-1", noop).notice("Stop requested")
+    await notifier(api, "session-1").notice("Stop requested")
     expect(prompted).toMatchObject({ sessionID: "session-1", delivery: "steer" })
     expect(String(prompted?.text)).toBe(`${REPORT_FRAME}\n\nStop requested`)
   })
@@ -248,9 +243,9 @@ describe("invoking-chat notices", () => {
         return new Promise(() => undefined)
       },
     }
-    await expect(
-      notifier(api, "parent", noop, SHORT_TURN_TIMEOUT_MS).notice("refused"),
-    ).rejects.toThrow("timed out")
+    await expect(notifier(api, "parent", SHORT_TURN_TIMEOUT_MS).notice("refused")).rejects.toThrow(
+      "timed out",
+    )
     expect(signal?.aborted).toBe(true)
   })
 })
@@ -263,9 +258,9 @@ test("a stalled final report admission is bounded and aborts its request", async
       return new Promise(() => undefined)
     },
   }
-  await expect(
-    notifier(api, "parent", noop, SHORT_TURN_TIMEOUT_MS).report("completed"),
-  ).rejects.toThrow("timed out")
+  await expect(notifier(api, "parent", SHORT_TURN_TIMEOUT_MS).report("completed")).rejects.toThrow(
+    "timed out",
+  )
   expect(signal?.aborted).toBe(true)
 })
 

@@ -30,6 +30,7 @@ import {
   approveCommandPrefixPattern,
   authorCommandPrefixPattern,
   commandPrefixPattern,
+  initCommandPrefixPattern,
   stopPlanCommandPrefixPattern,
 } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
@@ -53,7 +54,6 @@ import type { Checkpoint, FactoryConfig, Plan } from "./types.ts"
 type ModelRef = ReturnType<typeof parseModelRef>
 type ModelLookup = (ref: ModelRef, directory: string, signal?: AbortSignal) => Promise<boolean>
 type Log = (message: string) => void
-const initCommandPrefixPattern = /^\/?makina-init(?:\s+|$)/u
 /** Host refusal prefix dropped when a thrown refusal is relabelled "refused to start". */
 const refusalPrefixPattern = /^refused:\s*/u
 const MAX_AUTO_RESUME_ATTEMPTS = 3
@@ -339,7 +339,7 @@ async function startResumedRun(
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
-  const report = notifier(api, checkpoint.invokingSessionID, log)
+  const report = notifier(api, checkpoint.invokingSessionID)
   ignoreRejection(
     admission.outcome
       .then(
@@ -424,7 +424,7 @@ async function noticeResumeNotStarted(
 ): Promise<void> {
   const { api, log, checkpoint, slug } = target
   log(`makina auto-resume for ${slug} ${cause}`)
-  await notifier(api, checkpoint.invokingSessionID, log)
+  await notifier(api, checkpoint.invokingSessionID)
     .report(
       `Makina did not auto-resume ${checkpoint.planDir} after a host plugin reload; auto-resume ${cause}. The saved run is preserved; resume it manually with /makina-implement ${checkpoint.planDir}.`,
     )
@@ -995,7 +995,7 @@ async function implementTool(
       default:
         break
     }
-    const deliver = (text: string) => notifier(api, execution.sessionID, log).report(text)
+    const deliver = (text: string) => notifier(api, execution.sessionID).report(text)
     ignoreRejection(
       admission.outcome
         .then(
@@ -1054,28 +1054,23 @@ async function registerCommands(
   workflows: { repairs: RepairAgents; planning: Planning; lifetime: PluginLifetime },
 ): Promise<void> {
   await context.command.transform((editor) => {
-    addInitCommand(editor, context, api, log)
-    addImplementCommand(editor, api, log)
+    addInitCommand(editor, context, api)
+    addImplementCommand(editor, api)
     addPlanCommand(editor, { api, log, planning: workflows.planning })
     addApprovalCommand(editor, { api, log, lifetime: workflows.lifetime })
-    addRepairCommand(editor, api, log, workflows.repairs)
-    addStopCommand(editor, api, log)
+    addRepairCommand(editor, api, workflows.repairs)
+    addStopCommand(editor, api)
   })
 }
 
-function addInitCommand(
-  editor: CommandEditor,
-  context: PluginContext,
-  api: SessionApi,
-  log: Log,
-): void {
+function addInitCommand(editor: CommandEditor, context: PluginContext, api: SessionApi): void {
   editor.add({
     name: "makina-init",
     description:
       "Initialize this folder or a relative/absolute path, commit the scaffold on develop, and move this session there.",
     execute: async (input) => {
       const folder = (input.prompt.text ?? "").trim().replace(initCommandPrefixPattern, "").trim()
-      const notify = notifier(api, input.sessionID, log)
+      const notify = notifier(api, input.sessionID)
       try {
         if (!api.move)
           throw new Error("refused: host cannot move this session to the initialized directory")
@@ -1099,24 +1094,18 @@ function addInitCommand(
   })
 }
 
-function addRepairCommand(
-  editor: CommandEditor,
-  api: SessionApi,
-  log: Log,
-  repairs: RepairAgents,
-): void {
+function addRepairCommand(editor: CommandEditor, api: SessionApi, repairs: RepairAgents): void {
   editor.add({
     name: "makina-repair",
     description:
       "Spawn a repair orchestrator that delegates repairs to an architect and independent read-only validation to another architect, then reports the verified outcome here without starting implementation.",
-    execute: (input) => repairCommand(api, log, repairs, input),
+    execute: (input) => repairCommand(api, repairs, input),
   })
 }
 
 /** Spawn repair work and hand the invoking conversation feedback coordination without waiting for completion. */
 async function repairCommand(
   api: SessionApi,
-  log: Log,
   repairs: RepairAgents,
   input: CommandInvocation,
 ): Promise<void> {
@@ -1125,63 +1114,56 @@ async function repairCommand(
     const root = await sessionDirectory(api, input.sessionID)
     await repairs.start(root, input)
   } catch (error) {
-    await notifier(api, input.sessionID, log).report(
+    await notifier(api, input.sessionID).report(
       `Makina repair handoff failed: ${errorMessage(error)}`,
       mode,
     )
   }
 }
 
-function addStopCommand(editor: CommandEditor, api: SessionApi, log: Log): void {
+function addStopCommand(editor: CommandEditor, api: SessionApi): void {
   editor.add({
     name: "makina-stop-plan",
     description:
       "Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; interactive /makina-stop without a plan is the TUI kill switch.",
-    execute: (input) => stopCommand(api, log, input),
+    execute: (input) => stopCommand(api, input),
   })
 }
 
 /** Resolve the active plan and write the stop marker observed by the run's kill switch. */
-async function stopCommand(api: SessionApi, log: Log, input: CommandInvocation): Promise<void> {
-  const mode = input.delivery ?? "steer"
-  const notify = notifier(api, input.sessionID, log)
+async function stopCommand(api: SessionApi, input: CommandInvocation): Promise<void> {
+  const notify = notifier(api, input.sessionID)
   try {
     const root = await sessionDirectory(api, input.sessionID)
     const raw = (input.prompt.text ?? "").trim().replace(stopPlanCommandPrefixPattern, "").trim()
     if (raw === "") throw new Error("pass a plan: /makina-stop-plan <plan>")
     const slug = basename(await resolvePlanDir(root, raw))
     await requestStop(root, slug)
-    await notify.report(
+    await notify.notice(
       `Stop requested for ${slug}: the host interrupts active role turns and gates; landed work is preserved.`,
-      mode,
     )
   } catch (error) {
-    await notify.report(`Makina stop failed: ${errorMessage(error)}`, mode)
+    await notify.notice(`Makina stop failed: ${errorMessage(error)}`)
   }
 }
 
-function addImplementCommand(editor: CommandEditor, api: SessionApi, log: Log): void {
+function addImplementCommand(editor: CommandEditor, api: SessionApi): void {
   editor.add({
     name: "makina-implement",
     description:
       "Coordinate a Makina plan in this chat: parallel task orchestrators delegate to nested developer, reviewer, and architect subagents, with role-and-task-ID titles, and report upwards.",
-    execute: (input) => implementCommand(api, log, input),
+    execute: (input) => implementCommand(api, input),
   })
 }
 
 /** Record the command in the main conversation and return as soon as its prompt is admitted. */
-async function implementCommand(
-  api: SessionApi,
-  log: Log,
-  input: CommandInvocation,
-): Promise<void> {
+async function implementCommand(api: SessionApi, input: CommandInvocation): Promise<void> {
   const mode = input.delivery ?? "steer"
   const raw = (input.prompt.text ?? "").trim().replace(commandPrefixPattern, "").trim()
-  const notify = notifier(api, input.sessionID, log)
+  const notify = notifier(api, input.sessionID)
   if (raw === "") {
-    await notify.report(
+    await notify.notice(
       "Usage: /makina-implement <plan-dir> — e.g. /makina-implement docs/plans/0001-add-math-module, or /makina-implement 1",
-      mode,
     )
     return
   }
@@ -1189,7 +1171,7 @@ async function implementCommand(
     // Cheap fail-closed checks before any model spend; the tool re-resolves authoritatively.
     await resolvePlanDir(await sessionDirectory(api, input.sessionID), raw)
   } catch (error) {
-    await notify.report(`Makina implementation refused: ${errorMessage(error)}`, mode)
+    await notify.notice(`Makina implementation refused: ${errorMessage(error)}`)
     return
   }
   await admitSessionPrompt(api, {
@@ -1260,9 +1242,8 @@ async function authorCommand(
   const mode = input.delivery ?? "steer"
   const objective = (input.prompt.text ?? "").trim().replace(authorCommandPrefixPattern, "").trim()
   if (objective === "") {
-    await notifier(api, input.sessionID, log).report(
+    await notifier(api, input.sessionID).notice(
       "Usage: /makina-plan <objective> — e.g. /makina-plan add a retry budget to the HTTP client",
-      mode,
     )
     return
   }
@@ -1282,9 +1263,8 @@ async function authorCommand(
     // request's attachments or owner registration; an existing run is untouched.
     planning.abandon(input.sessionID)
     log(`plan command failed: ${errorMessage(error)}`)
-    await notifier(api, input.sessionID, log).report(
+    await notifier(api, input.sessionID).notice(
       `Makina plan authoring failed: ${errorMessage(error)}`,
-      mode,
     )
   }
 }
@@ -1317,20 +1297,19 @@ async function approvalCommand(
   input: CommandInvocation,
 ): Promise<void> {
   const { api, log, lifetime } = dependencies
-  const mode = input.delivery ?? "steer"
   const arg = (input.prompt.text ?? "").trim().replace(approveCommandPrefixPattern, "").trim()
-  const notify = notifier(api, input.sessionID, log)
+  const notify = notifier(api, input.sessionID)
   let root: string
   try {
     lifetime.signal.throwIfAborted()
     root = await sessionDirectory(api, input.sessionID)
   } catch (error) {
-    await reportApprovalFailure(dependencies, input.sessionID, mode, error)
+    await reportApprovalFailure(dependencies, input.sessionID, error)
     return
   }
   ignoreRejection(
     lifetime.hold(
-      settleApproval(dependencies, { root, arg, sessionID: input.sessionID, mode }).catch(
+      settleApproval(dependencies, { root, arg, sessionID: input.sessionID }).catch(
         (error: unknown) => log(`plan approval report delivery failed: ${errorMessage(error)}`),
       ),
     ),
@@ -1345,16 +1324,15 @@ interface ApprovalRequest {
   root: string
   arg: string
   sessionID: string
-  mode: CommandInvocation["delivery"]
 }
 
-/** Run one approval under its kill-switch control and deliver its outcome as the final report. */
+/** Run one approval under its kill-switch control and display its outcome as a notice. */
 async function settleApproval(
   dependencies: ApprovalDependencies,
   request: ApprovalRequest,
 ): Promise<void> {
   const { api, log, lifetime } = dependencies
-  const { root, arg, sessionID, mode } = request
+  const { root, arg, sessionID } = request
   let report: string
   try {
     const control = await startApprovalControl(root, lifetime.signal)
@@ -1366,25 +1344,21 @@ async function settleApproval(
       await control.dispose()
     }
   } catch (error) {
-    await reportApprovalFailure(dependencies, sessionID, mode, error)
+    await reportApprovalFailure(dependencies, sessionID, error)
     return
   }
   log(`plan approval finished: ${report.split("\n")[0]}`)
-  await notifier(api, sessionID, log).report(report, mode)
+  await notifier(api, sessionID).notice(report)
 }
 
 async function reportApprovalFailure(
   dependencies: Pick<ApprovalDependencies, "api" | "log">,
   sessionID: string,
-  mode: CommandInvocation["delivery"],
   error: unknown,
 ): Promise<void> {
   const { api, log } = dependencies
   log(`plan approval failed: ${errorMessage(error)}`)
-  await notifier(api, sessionID, log).report(
-    `Makina plan approval failed: ${errorMessage(error)}`,
-    mode,
-  )
+  await notifier(api, sessionID).notice(`Makina plan approval failed: ${errorMessage(error)}`)
 }
 
 /** Resolve supported host location shapes to a checkout root; missing metadata refuses the command. */

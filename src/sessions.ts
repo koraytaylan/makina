@@ -107,7 +107,6 @@ interface Notifier {
 export function notifier(
   api: Pick<SessionApi, "prompt" | "synthetic">,
   sessionId: string,
-  _log: (message: string) => void,
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
 ): Notifier {
   const report: Notifier["report"] = async (text, delivery = "steer") => {

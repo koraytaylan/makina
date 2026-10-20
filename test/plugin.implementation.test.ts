@@ -99,6 +99,7 @@ class CommandSessions implements SessionApi {
   readonly reports: string[] = []
   private readonly queuedNotices: string[] = []
   private readonly reportWaiters: Array<(text: string) => void> = []
+  private readonly noticeWaiters: Array<() => void> = []
   failAdmission = false
   onDevelop?: () => void | Promise<void>
   taskTool?: ToolInfo
@@ -239,6 +240,7 @@ class CommandSessions implements SessionApi {
   }
   synthetic(input: Record<string, unknown>): Promise<unknown> {
     this.notices.push(input)
+    for (const notify of this.noticeWaiters.splice(0)) notify()
     // The real host drains queue inputs as new turns even when resume=false; steer joins the current turn.
     if (input.sessionID === "parent" && input.delivery === "queue") {
       this.queuedNotices.push(String(input.description))
@@ -263,6 +265,29 @@ class CommandSessions implements SessionApi {
         else this.reportWaiters.push(wait)
       }
       this.reportWaiters.push(wait)
+    })
+  }
+
+  /** The displayed text of the latest parent-conversation notice. */
+  lastNotice(): string | undefined {
+    const notices = this.notices.filter((notice) => notice.sessionID === "parent")
+    const last = notices.at(-1)
+    return last === undefined ? undefined : String(last.description)
+  }
+
+  /** Await a parent-conversation command notice whose displayed text contains `text`. */
+  waitForNoticeContaining(text: string): Promise<Record<string, unknown>> {
+    const matching = () =>
+      this.notices.find(
+        (notice) => notice.sessionID === "parent" && String(notice.description).includes(text),
+      )
+    return new Promise((resolve) => {
+      const check = (): void => {
+        const found = matching()
+        if (found) resolve(found)
+        else this.noticeWaiters.push(check)
+      }
+      check()
     })
   }
 
@@ -365,7 +390,10 @@ test("makina-stop-plan writes the kill-switch marker for the requested run", asy
       delivery: "steer",
     } as never)
     expect(await Bun.file(stopRequestPath(root, RESULT_SLUG)).exists()).toBe(true)
-    expect(await api.waitForReport()).toContain("Stop requested for 0001-result")
+    expect(await api.waitForNoticeContaining("Stop requested for 0001-result")).toMatchObject({
+      resume: false,
+    })
+    expect(api.parentPrompts).toEqual([])
   } finally {
     await release()
   }
@@ -380,7 +408,10 @@ test("makina-stop-plan refuses when no run is active", async () => {
     prompt: { text: "/makina-stop-plan 1" },
     delivery: "steer",
   } as never)
-  expect(await api.waitForReport()).toContain("Makina stop failed: no active Makina run")
+  expect(
+    await api.waitForNoticeContaining("Makina stop failed: no active Makina run"),
+  ).toMatchObject({ resume: false })
+  expect(api.parentPrompts).toEqual([])
   expect(await Bun.file(stopRequestPath(root, RESULT_SLUG)).exists()).toBe(false)
 })
 
@@ -909,8 +940,8 @@ test("the implementation command refuses an unknown plan before admitting a mode
     prompt: { text: "/makina-implement 99" },
     delivery: "steer",
   } as never)
-  expect(coordinatorPrompts(api)).toEqual([])
-  expect(api.reports.at(-1)).toContain("Makina implementation refused:")
+  expect(api.parentPrompts).toEqual([])
+  expect(api.lastNotice()).toContain("Makina implementation refused:")
   expect(api.children).toEqual([])
 })
 
@@ -926,8 +957,11 @@ test("the implementation command refuses a session outside Git before admitting 
       prompt: { text: "/makina-implement 1" },
       delivery: "steer",
     } as never)
-    expect(coordinatorPrompts(api)).toEqual([])
-    expect(api.reports.at(-1)).toContain("Makina implementation refused:")
+    // The not-a-git-repository refusal is a non-resuming notice: no prompt reaches the model.
+    expect(api.parentPrompts).toEqual([])
+    expect(api.lastNotice()).toContain("Makina implementation refused:")
+    expect(api.lastNotice()).toContain("not a git repository")
+    expect(api.notices.at(-1)).toMatchObject({ resume: false, delivery: "steer" })
     expect(api.children).toEqual([])
   } finally {
     await rm(outside, { recursive: true, force: true })
@@ -954,15 +988,16 @@ test("bare command names report usage instead of admitting their name as an argu
   const { commands, dispose } = await command(api)
   try {
     await runCommand(commands, "makina-implement", { text: "/makina-implement" })
-    expect(api.reports.at(-1)).toContain("Usage: /makina-implement <plan-dir>")
+    expect(api.lastNotice()).toContain("Usage: /makina-implement <plan-dir>")
     await runCommand(commands, "makina-plan", { text: "/makina-plan " })
-    expect(api.reports.at(-1)).toContain("Usage: /makina-plan <objective>")
+    expect(api.lastNotice()).toContain("Usage: /makina-plan <objective>")
     await runCommand(commands, "makina-plan-approve", { text: "/makina-plan-approve" })
-    expect(await api.waitForReportContaining("plan approval failed")).toContain(
+    expect((await api.waitForNoticeContaining("plan approval failed")).description).toContain(
       "Makina plan approval failed: select one planning branch: none available",
     )
-    // Only framed host reports reached the conversation: no coordinator or planning turn.
-    expect(api.parentPrompts.every((text) => text.startsWith("[makina final report"))).toBe(true)
+    // Usage and refusals are non-resuming notices: no model turn was admitted at all.
+    expect(api.parentPrompts).toEqual([])
+    expect(api.notices.every((notice) => notice.resume === false)).toBe(true)
     expect(api.children).toEqual([])
   } finally {
     await dispose()
@@ -983,12 +1018,12 @@ test("a refused plan command releases its request attachments and owner registra
       text: "/makina-plan add math",
       files: [{ uri: "file:///source/goal.md" }],
     })
-    expect(api.reports.at(-1)).toContain("Makina plan authoring failed:")
+    expect(api.lastNotice()).toContain("Makina plan authoring failed:")
     const registry = (globalThis as Record<symbol, { owners: Map<string, unknown> } | undefined>)[
       PLANNING_REGISTRY_KEY
     ]
     expect(registry?.owners.has("parent") ?? false).toBe(false)
-    expect(api.parentPrompts.every((text) => text.startsWith("[makina final report"))).toBe(true)
+    expect(api.parentPrompts).toEqual([])
   } finally {
     await dispose()
     await rm(outside, { recursive: true, force: true })

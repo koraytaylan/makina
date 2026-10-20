@@ -11,13 +11,13 @@ const markdownExtensionPattern = /\.md$/u
 const planTitlePattern = /^# Plan \d{4} — (?<title>.*?)(?: — [^\n]*)?$/mu
 const trailingPeriodPattern = /\.$/u
 const workstreamNumberPattern = /^\d{4}$/u
-const gitConflictLinePattern = /^(?:UU|AA|DD|AU|UA|DU|UD)/u
 // Every command prefix ends at whitespace or end of input, so a bare command yields an empty argument.
 const commandPrefixPattern = /^\/?makina-implement(?:\s+|$)/iu
 const authorCommandPrefixPattern = /^\/?makina-plan(?:\s+|$)/iu
 const approveCommandPrefixPattern = /^\/?makina-plan-approve(?:\s+|$)/iu
 const repairCommandPrefixPattern = /^\/?makina-repair(?:\s+|$)/iu
 const stopPlanCommandPrefixPattern = /^\/?makina-stop-plan(?:\s+|$)/iu
+const initCommandPrefixPattern = /^\/?makina-init(?:\s+|$)/iu
 const taskStatusBulletPattern = /^- \*\*Status:\*\*\s*(?<status>.+)$/mu
 const timestampMillisecondsPattern = /\.\d+Z$/u
 // A roll-up row's status-doc link, `[status](<slug>/STATUS.md)`, naming the plan the row belongs to.
@@ -39,7 +39,7 @@ export {
   factoryRunsHeadingPattern,
   failedStatusPattern,
   frontmatterHeaderPattern,
-  gitConflictLinePattern,
+  initCommandPrefixPattern,
   leadingZerosPattern,
   markdownExtensionPattern,
   modelReferencePattern,
