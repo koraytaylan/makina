@@ -8,7 +8,7 @@ import { MarkdownRenderable, RGBA, ScrollBoxRenderable, TextRenderable } from "@
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
-import { acquireLock, stopRequestReason } from "../src/checkpoint.ts"
+import { acquireLock, stopRequestPath, stopRequestReason } from "../src/checkpoint.ts"
 import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
@@ -1452,6 +1452,54 @@ test("a dashboard stop writes a marker attributed to the dashboard", async () =>
     await settle()
     expect(await stopRequestReason(root, SLUG)).toBe("stop requested from the dashboard")
     expect(services.toasts).toEqual([expect.objectContaining({ title: "Stop requested" })])
+  } finally {
+    await release()
+  }
+})
+
+test("a run that finishes while the stop confirmation is open reports nothing to stop", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) => plans.map((plan) => ({ ...plan, execution: "running" })))
+  const harness = await renderDashboard()
+  await waitFrame("Execution: running")
+  const services = recordingRunServices(harness)
+  const release = await acquireLock(root, SLUG)
+  Object.assign(harness.context.ui, {
+    dialog: {
+      confirm: async () => {
+        await release()
+        return true
+      },
+    },
+  })
+  harness.run("stop")
+  await settle()
+  expect(await stopRequestReason(root, SLUG)).toBeUndefined()
+  expect(services.toasts).toEqual([
+    expect.objectContaining({
+      title: "Nothing to stop",
+      message: `${SLUG} already finished; nothing to stop.`,
+      variant: "info",
+    }),
+  ])
+})
+
+test("a stop marker that cannot be written for a live run is reported as a failure", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) => plans.map((plan) => ({ ...plan, execution: "running" })))
+  const harness = await renderDashboard()
+  await waitFrame("Execution: running")
+  const services = recordingRunServices(harness)
+  Object.assign(harness.context.ui, { dialog: { confirm: () => Promise.resolve(true) } })
+  const release = await acquireLock(root, SLUG)
+  // A non-empty directory where the marker belongs makes the atomic rename fail.
+  await mkdir(join(stopRequestPath(root, SLUG), "occupied"), { recursive: true })
+  try {
+    harness.run("stop")
+    await settle()
+    expect(services.toasts).toEqual([
+      expect.objectContaining({ title: "Could not request stop", variant: "error" }),
+    ])
   } finally {
     await release()
   }

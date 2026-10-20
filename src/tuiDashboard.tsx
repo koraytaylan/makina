@@ -11,7 +11,7 @@ import {
   onMount,
   Show,
 } from "solid-js"
-import { requestStop } from "./checkpoint.ts"
+import { requestStop, runLockIsLive } from "./checkpoint.ts"
 import {
   checkoutRoot,
   type DashboardPlan,
@@ -1481,15 +1481,46 @@ async function requestDashboardStop(options: {
   }
   try {
     await requestStop(props.root, plan.slug, "dashboard")
-    await reload()
+  } catch (cause) {
+    // Like /makina-stop, only a re-probe proving the run is gone turns a failed
+    // request into "already finished"; an indeterminate probe never hides it.
+    if (await runLockIsLive(props.root, plan.slug).catch(() => true)) {
+      props.context.ui.toast.show({
+        title: "Could not request stop",
+        message: errorMessage(cause),
+        variant: "error",
+      })
+      return
+    }
     props.context.ui.toast.show({
-      title: "Stop requested",
-      message: `${plan.slug} interrupts active role turns and gates, then stops.`,
+      title: "Nothing to stop",
+      message: `${plan.slug} already finished; nothing to stop.`,
       variant: "info",
     })
+    await reloadAfterStop(props, reload)
+    return
+  }
+  props.context.ui.toast.show({
+    title: "Stop requested",
+    message: `${plan.slug} interrupts active role turns and gates, then stops.`,
+    variant: "info",
+  })
+  await reloadAfterStop(props, reload)
+}
+
+/**
+ * Refresh after a settled stop request, reporting a refresh failure on its own
+ * so it never rewrites the stop outcome already shown.
+ */
+async function reloadAfterStop(
+  props: MakinaDashboardProps,
+  reload: () => Promise<void>,
+): Promise<void> {
+  try {
+    await reload()
   } catch (cause) {
     props.context.ui.toast.show({
-      title: "Could not request stop",
+      title: "Could not refresh the dashboard",
       message: errorMessage(cause),
       variant: "error",
     })
