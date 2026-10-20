@@ -9,6 +9,7 @@ import {
   snapshotEntry,
 } from "./checkoutSnapshot.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
+import { errorMessage } from "./errorMessage.ts"
 import { buildDirectory, executionEnvironment } from "./execution.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import {
@@ -151,10 +152,10 @@ export async function replayPlanBlockers(
         ),
       )
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      throw new Error(`Original plan blocker '${id}' (branch ${progress.branch}): ${message}`, {
-        cause: error,
-      })
+      throw new Error(
+        `Original plan blocker '${id}' (branch ${progress.branch}): ${errorMessage(error)}`,
+        { cause: error },
+      )
     }
     proof.push(
       `Original plan blocker '${id}': approved actions left tracked files unchanged and actual task gates passed against preserved implementation in a fresh checkout\n${commandEvidence.join("\n")}`,
