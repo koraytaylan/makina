@@ -1,18 +1,14 @@
-import { randomUUID } from "node:crypto"
-import { mkdir, rename, rm, writeFile } from "node:fs/promises"
-import { join } from "node:path"
 import type { DialogSelectOption, KeymapCommand } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { parseFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from "./config.ts"
 import {
   editedAllRoleModels,
   editedRoleModel,
   MODEL_ROLES,
   type ModelRole,
 } from "./configModelEdit.ts"
-import { errorMessage } from "./errorMessage.ts"
-import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
+import { invokingLocation, makinaCommand, tuiRepositoryRoot } from "./tuiCommand.ts"
 
 const INHERIT_MODEL = "inherit"
 const ROLE_LABELS: Record<ModelRole, string> = {
@@ -43,54 +39,28 @@ function registerRoleModelPickers(context: TuiContext): void {
 }
 
 function roleModelCommand(context: TuiContext, role: ModelRole): KeymapCommand {
-  return {
+  return makinaCommand(context, {
     id: `makina.${role}-model`,
     title: `Makina ${role} model`,
-    group: "Makina",
-    palette: true,
-    slash: { name: `makina-${role}-model` },
-    run: () => {
-      ignoreRejection(
-        runRoleModelPicker(context, role).catch((error) => {
-          ignoreRejection(
-            context.ui.toast.show({
-              title: `Makina ${role} model failed`,
-              message: errorMessage(error),
-              variant: "error",
-            }),
-          )
-        }),
-      )
-    },
-  }
+    slash: `makina-${role}-model`,
+    failureTitle: `Makina ${role} model failed`,
+    run: (current) => runRoleModelPicker(current, role),
+  })
 }
 
 function modelResetCommand(context: TuiContext): KeymapCommand {
-  return {
+  return makinaCommand(context, {
     id: "makina.model-reset",
     title: "Makina model reset",
-    group: "Makina",
-    palette: true,
-    slash: { name: "makina-model-reset" },
-    run: () => {
-      ignoreRejection(
-        resetRoleModels(context).catch((error) => {
-          ignoreRejection(
-            context.ui.toast.show({
-              title: "Makina model reset failed",
-              message: errorMessage(error),
-              variant: "error",
-            }),
-          )
-        }),
-      )
-    },
-  }
+    slash: "makina-model-reset",
+    failureTitle: "Makina model reset failed",
+    run: resetRoleModels,
+  })
 }
 
 /** Remove every role override in one edit so all roles inherit the main chat model. */
 async function resetRoleModels(context: TuiContext): Promise<void> {
-  const root = await roleConfigRoot(context)
+  const root = await roleConfigRoot(invokingLocation(context).directory)
   const text = await readFactoryConfigText(root)
   const next = editedAllRoleModels(text)
   if (next === text) {
@@ -112,36 +82,18 @@ async function resetRoleModels(context: TuiContext): Promise<void> {
   )
 }
 
-/**
- * Replace `.makina/factory.toml` atomically with `text`, newline-terminated:
- * the content is written to a unique sibling inside the Git-ignored `.makina`
- * directory and renamed over the target, so concurrent readers observe either
- * the previous or the complete new file, never a truncated one.
- */
-async function writeFactoryConfigText(root: string, text: string): Promise<void> {
-  const directory = join(root, ".makina")
-  await mkdir(directory, { recursive: true })
-  const temporary = join(directory, `factory.toml.${process.pid}.${randomUUID()}.tmp`)
-  try {
-    await writeFile(temporary, text.endsWith("\n") ? text : `${text}\n`)
-    await rename(temporary, join(directory, "factory.toml"))
-  } catch (error) {
-    await rm(temporary, { force: true })
-    throw error
+/** The repository root role settings are written under; refuses outside a Git repository. */
+async function roleConfigRoot(directory: string): Promise<string> {
+  const root = await tuiRepositoryRoot(directory)
+  if (!root) {
+    throw new Error(`refused: ${directory} is not a git repository`)
   }
-}
-
-async function roleConfigRoot(context: TuiContext): Promise<string> {
-  const location = context.location ?? context.data.location.default()
-  if (!(await isGitRepo(location.directory))) {
-    throw new Error(`refused: ${location.directory} is not a git repository`)
-  }
-  return repositoryRoot(location.directory)
+  return root
 }
 
 async function runRoleModelPicker(context: TuiContext, role: ModelRole): Promise<void> {
-  const location = context.location ?? context.data.location.default()
-  const root = await roleConfigRoot(context)
+  const location = invokingLocation(context)
+  const root = await roleConfigRoot(location.directory)
   const config = parseFactoryConfig(await readFactoryConfigText(root))
   await context.data.location.model.sync(location)
   const catalog = context.data.location.model.list(location)
@@ -268,4 +220,4 @@ async function pickVariant(
   return variant === "" ? reference : `${reference}#${variant}`
 }
 
-export { registerRoleModelPickers, writeFactoryConfigText }
+export { registerRoleModelPickers }

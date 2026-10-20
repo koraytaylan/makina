@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DialogSelectOptions, KeymapCommand, ToastOptions } from "@opencode/plugin/tui/context"
@@ -180,6 +180,8 @@ test("creates a models table for a model without variants", async () => {
   expect(await run(h)).toMatchObject({ variant: "success" })
   expect(h.dialogs).toHaveLength(1)
   expect(parseFactoryConfig(await readFile(h.path, "utf8")).models.architect).toBe("example/small")
+  // Saved through the shared atomic writer: no temporary sibling survives.
+  expect((await readdir(join(h.path, ".."))).filter((name) => name.endsWith(".tmp"))).toEqual([])
 })
 
 test("saves a model id containing a provider tag such as ':'", async () => {

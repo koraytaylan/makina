@@ -9,13 +9,13 @@
 
 import { Plugin } from "@opencode/plugin/tui"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { parseFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from "./config.ts"
 import { type ConfigValues, editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
+import { invokingLocation, makinaCommand, tuiRepositoryRoot } from "./tuiCommand.ts"
 import { registerMakinaDashboard } from "./tuiDashboard.tsx"
-import { registerRoleModelPickers, writeFactoryConfigText } from "./tuiModel.ts"
+import { registerRoleModelPickers } from "./tuiModel.ts"
 import { registerFactoryProgress } from "./tuiProgress.ts"
 import { registerStopCommand } from "./tuiStop.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -34,26 +34,13 @@ export default Plugin.define({
     context.keymap.layer(() => ({
       mode: "global",
       commands: [
-        {
+        makinaCommand(context, {
           id: "makina.config",
           title: "Makina factory settings",
-          group: "Makina",
-          palette: true,
-          slash: { name: "makina-config" },
-          run: () => {
-            ignoreRejection(
-              runConfig(context).catch((error) => {
-                ignoreRejection(
-                  context.ui.toast.show({
-                    title: "Makina config failed",
-                    message: errorMessage(error),
-                    variant: "error",
-                  }),
-                )
-              }),
-            )
-          },
-        },
+          slash: "makina-config",
+          failureTitle: "Makina config failed",
+          run: runConfig,
+        }),
       ],
     }))
     return () => {
@@ -65,12 +52,12 @@ export default Plugin.define({
 
 /** Edit only confirmed settings in a Git checkout, validating the full result without model calls. */
 async function runConfig(context: TuiContext): Promise<void> {
-  const directory = (context.location ?? context.data.location.default()).directory
-  if (!(await isGitRepo(directory))) {
+  const { directory } = invokingLocation(context)
+  const root = await tuiRepositoryRoot(directory)
+  if (!root) {
     showRefusedToast(context, directory)
     return
   }
-  const root = await repositoryRoot(directory)
   const loaded = await loadSettings(context, root)
   if (!loaded) {
     return

@@ -132,6 +132,8 @@ test("the kill switch lists running sessions and interrupts them immediately aft
   expect(h.dialogs[0]?.message).toContain("Factory run (ses-a)")
   expect(h.dialogs[0]?.message).toContain("Reviewer (ses-c)")
   expect(h.dialogs[0]?.message).not.toContain("Unrelated chat")
+  expect(h.dialogs[0]?.title).toBe("Stop 2 relevant running session(s)?")
+  expect(h.commands.get("makina.stop")?.title).toBe("Makina stop relevant sessions and runs")
   expect(h.interrupts.toSorted((left, right) => left.localeCompare(right))).toEqual([
     "ses-a",
     "ses-c",
@@ -177,4 +179,18 @@ test("writes a stop marker for a live factory run before interrupting sessions",
   expect(await Bun.file(stopRequestPath(h.root, "0001-a")).exists()).toBe(true)
   expect(h.interrupts).toEqual(["ses-a"])
   expect(toast.message).toContain("stop requested for 0001-a")
+})
+
+test("names only the Makina runs when no relevant session is running", async () => {
+  const h = await fixture({
+    sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
+    currentSessionID: "ses-b",
+  })
+  const slugDir = join(h.root, ".makina", "factory", "0001-a")
+  await mkdir(slugDir, { recursive: true })
+  await writeFile(join(slugDir, "run.lock"), `${JSON.stringify({ pid: process.pid })}\n`)
+  h.commands.get("makina.stop")?.run()
+  await within(h.completion)
+  expect(h.dialogs[0]?.title).toBe("Stop 1 Makina run(s)?")
+  expect(h.interrupts).toEqual([])
 })
