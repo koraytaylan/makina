@@ -13,7 +13,7 @@ import process from "node:process"
 import { pidIsLive } from "./checkpoint.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { pathPresent } from "./fsPath.ts"
+import { PRIVATE_FILE_MODE, pathPresent } from "./fsPath.ts"
 import { noop } from "./noop.ts"
 
 const APPROVAL_STOP_POLL_INTERVAL_MS = 500
@@ -25,8 +25,6 @@ const STOP_SUFFIX = ".stop"
  * and this approval's exclusive lock write.
  */
 const APPROVAL_LOCK_ATTEMPTS = 3
-/** Owner-only lock permissions. */
-const LOCK_FILE_MODE = 0o600
 /** Abort reason recorded when the kill switch stops an approval. */
 export const APPROVAL_STOP_REASON = "plan approval stopped by the Makina kill switch"
 
@@ -130,7 +128,7 @@ export async function writeApprovalLock(
     await writeFile(
       lockPath(root, token),
       `${JSON.stringify({ pid: process.pid, at: Date.now() })}\n`,
-      { flag: "wx", mode: LOCK_FILE_MODE },
+      { flag: "wx", mode: PRIVATE_FILE_MODE },
     )
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT" || attempt >= APPROVAL_LOCK_ATTEMPTS)

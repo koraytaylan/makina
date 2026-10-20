@@ -1,15 +1,5 @@
 import { readFileSync } from "node:fs"
-import {
-  type FileHandle,
-  mkdir,
-  open,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 import process from "node:process"
 import { errorMessage } from "./errorMessage.ts"
@@ -54,8 +44,6 @@ const CHECK_IGNORE_NONE_IGNORED = 1
 /** `git check-ignore -v -n` line: `<source>:<line>:<pattern>\t<path>`, empty fields when unmatched. */
 const CHECK_IGNORE_LINE_PATTERN =
   /^(?<source>[^:\t]*):(?<line>\d*):(?<pattern>[^\t]*)\t(?<path>.*)$/u
-/** Directory fsync is unsupported on some platforms and filesystems; durability then rests on rename. */
-const UNSUPPORTED_DIRECTORY_SYNC_CODES = new Set(["EINVAL", "ENOTSUP", "EISDIR"])
 const CHECKPOINT_PHASE_SET: ReadonlySet<string> = new Set(CHECKPOINT_PHASES)
 const TASK_STAGE_SET: ReadonlySet<string> = new Set(TASK_STAGES)
 const SEVERITY_SET: ReadonlySet<string> = new Set(SEVERITIES)
@@ -538,40 +526,12 @@ export function saveCheckpoint(root: string, checkpoint: Checkpoint): Promise<vo
 }
 
 /**
- * Replace the checkpoint file so a crash leaves either the previous or the new complete
- * snapshot: the temporary file is flushed before the rename, and the directory
- * entry is flushed after it so the rename itself survives power loss.
+ * Replace the checkpoint file durably, so a crash or power loss leaves either the
+ * previous or the new complete snapshot.
  */
 async function writeCheckpoint(dir: string, text: string): Promise<void> {
   await mkdir(dir, { recursive: true })
-  const path = join(dir, `state-${crypto.randomUUID()}.json`)
-  try {
-    const file = await open(path, "wx")
-    try {
-      await file.writeFile(text)
-      await file.sync()
-    } finally {
-      await file.close()
-    }
-    await rename(path, join(dir, CHECKPOINT_FILE))
-  } finally {
-    await rm(path, { force: true })
-  }
-  await syncDirectory(dir)
-}
-
-/** Flush a directory entry; platforms that cannot sync directories are tolerated. */
-async function syncDirectory(dir: string): Promise<void> {
-  let handle: FileHandle | undefined
-  try {
-    handle = await open(dir, "r")
-    await handle.sync()
-  } catch (error) {
-    if (!UNSUPPORTED_DIRECTORY_SYNC_CODES.has(String((error as NodeJS.ErrnoException).code)))
-      throw error
-  } finally {
-    await handle?.close()
-  }
+  await writeFileAtomic(join(dir, CHECKPOINT_FILE), text, { durable: true })
 }
 
 /** Return mutable task state, registering it in the checkpoint when first accessed. */

@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { slugDir } from "./checkpoint.ts"
-import { writeFileAtomic } from "./fsPath.ts"
+import { PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 
 /** Host-owned activity stages, in run order; the single source for the type and its validator. */
 const ACTIVITY_STAGES = ["preflight", "gates", "review", "fix", "landing"] as const
@@ -20,8 +20,6 @@ export interface FactoryActivity {
 }
 
 const ACTIVITY_FILE = "activity.json"
-/** Owner-only permissions: the activity snapshot is private run state. */
-const ACTIVITY_FILE_MODE = 0o600
 const MILLISECONDS_PER_SECOND = 1000
 const SECONDS_PER_MINUTE = 60
 const MINUTES_PER_HOUR = 60
@@ -47,7 +45,7 @@ export async function writeFactoryActivity(
 ): Promise<void> {
   const path = factoryActivityPath(root, slug)
   await mkdir(slugDir(root, slug), { recursive: true })
-  await writeFileAtomic(path, JSON.stringify(activity), { mode: ACTIVITY_FILE_MODE })
+  await writeFileAtomic(path, JSON.stringify(activity), { mode: PRIVATE_FILE_MODE })
 }
 
 /** Remove stale activity when a run ends or a new invocation starts. */

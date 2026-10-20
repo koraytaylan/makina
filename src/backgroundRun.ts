@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto"
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { slugDir } from "./checkpoint.ts"
+import { PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { noop } from "./noop.ts"
 
 interface BackgroundRun {
@@ -112,7 +113,7 @@ export function writeAutoResumeMarker(
   const temporary = `${path}.${randomUUID()}.tmp`
   try {
     mkdirSync(slugDir(root, slug), { recursive: true })
-    writeFileSync(temporary, JSON.stringify(marker), { mode: 0o600 })
+    writeFileSync(temporary, JSON.stringify(marker), { mode: PRIVATE_FILE_MODE })
     renameSync(temporary, path)
     return true
   } catch {

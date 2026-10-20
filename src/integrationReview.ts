@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { lstat, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
 import { forEachSequentially, mapSequentially } from "./sequential.ts"
 import type { Finding, Verdict } from "./types.ts"
@@ -142,7 +143,7 @@ async function store(
     bytes: Buffer.byteLength(text),
     sha256: digest(text),
   }
-  await writeFile(evidence.file, text, { flag: "wx", mode: 0o600 })
+  await writeFile(evidence.file, text, { flag: "wx", mode: PRIVATE_FILE_MODE })
   context.files.push(evidence)
   return evidence
 }
@@ -423,7 +424,7 @@ export async function boundedIntegrationFix(input: {
 }): Promise<{ packet: string; verify: () => Promise<void> }> {
   if (Buffer.byteLength(input.packet) <= MAX_INTEGRATION_PACKET_BYTES)
     return { packet: input.packet, verify: () => Promise.resolve() }
-  await mkdir(input.evidenceRoot, { recursive: true, mode: 0o700 })
+  await mkdir(input.evidenceRoot, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const directory = await mkdtemp(join(input.evidenceRoot, "fix-"))
   const context = { directory, files: [] as Evidence[] }
   const original = await store(context, "original-fix.txt", input.packet)
@@ -530,7 +531,7 @@ export async function boundedIntegrationReview(
     input.progress?.({ completed: 1, total: 1, label: "complete review" })
     return verdict
   }
-  await mkdir(input.evidenceRoot, { recursive: true, mode: 0o700 })
+  await mkdir(input.evidenceRoot, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const directory = await mkdtemp(join(input.evidenceRoot, "review-"))
   const context: ReviewContext = {
     ...input,

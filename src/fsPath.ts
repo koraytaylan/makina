@@ -1,6 +1,18 @@
 import { randomUUID } from "node:crypto"
-import { chmod, rename, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, type FileHandle, open, rename, rm, stat, writeFile } from "node:fs/promises"
+import { dirname } from "node:path"
 
+/** Owner read/write only, for host state that other local users must not read. */
+export const PRIVATE_FILE_MODE = 0o600
+/** Owner-only directory access, for host state directories other local users must not list. */
+export const PRIVATE_DIRECTORY_MODE = 0o700
+
+/** Directory fsync is unsupported on some platforms and filesystems; durability then rests on rename. */
+const UNSUPPORTED_DIRECTORY_SYNC_CODES: ReadonlySet<string> = new Set([
+  "EINVAL",
+  "ENOTSUP",
+  "EISDIR",
+])
 /** Stat error codes that prove a path is absent: it, or a parent position, does not exist as a directory. */
 const ABSENT_PATH_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"])
 
@@ -36,23 +48,63 @@ export async function pathPresent(path: string): Promise<boolean> {
  * temporary file that is renamed over `path`. A given `options.mode` is used as
  * the creation mode, so the temporary file is never more open than requested,
  * and is then applied exactly with chmod, because a creation mode is narrowed
- * by the process umask. A failed write, chmod or rename removes the temporary
- * file before rethrowing; a successful rename leaves nothing to clean up.
- * @throws {Error} The write, chmod or rename failure.
+ * by the process umask. With `options.durable`, the temporary file is created
+ * exclusively and flushed to storage before the rename, and the parent
+ * directory entry is flushed after it, so a crash or power loss leaves either
+ * the complete previous or the complete new content. A failed write, chmod,
+ * flush or rename removes the temporary file before rethrowing; a successful
+ * rename leaves nothing to clean up.
+ * @throws {Error} The write, chmod, flush or rename failure, or a directory
+ * flush failure other than an unsupported-platform code.
  */
 export async function writeFileAtomic(
   path: string,
   text: string,
-  options: { mode?: number } = {},
+  options: { mode?: number; durable?: boolean } = {},
 ): Promise<void> {
   const temporary = `${path}.${randomUUID()}.tmp`
-  const { mode } = options
+  const { mode, durable = false } = options
   try {
-    await writeFile(temporary, text, mode === undefined ? {} : { mode })
-    if (mode !== undefined) await chmod(temporary, mode)
+    if (durable) {
+      await writeFlushed(temporary, text, mode)
+    } else {
+      await writeFile(temporary, text, mode === undefined ? {} : { mode })
+      if (mode !== undefined) await chmod(temporary, mode)
+    }
     await rename(temporary, path)
   } catch (error) {
     await rm(temporary, { force: true })
     throw error
+  }
+  if (durable) await syncDirectory(dirname(path))
+}
+
+/** Create `path` exclusively, write `text`, apply an exact `mode` and flush data and metadata. */
+async function writeFlushed(path: string, text: string, mode: number | undefined): Promise<void> {
+  const handle = await open(path, "wx", mode)
+  try {
+    await handle.writeFile(text)
+    if (mode !== undefined) await handle.chmod(mode)
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
+ * Flush a directory entry so a completed rename survives power loss; platforms
+ * and filesystems that cannot sync directories are tolerated.
+ * @throws {Error} Any open or sync failure other than an unsupported-platform code.
+ */
+async function syncDirectory(dir: string): Promise<void> {
+  let handle: FileHandle | undefined
+  try {
+    handle = await open(dir, "r")
+    await handle.sync()
+  } catch (error) {
+    if (!UNSUPPORTED_DIRECTORY_SYNC_CODES.has(String((error as NodeJS.ErrnoException).code)))
+      throw error
+  } finally {
+    await handle?.close()
   }
 }
