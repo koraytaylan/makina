@@ -15,13 +15,16 @@ import {
   lastIntegrationAction,
   migrateLocalSettings,
 } from "./factoryFinalize.ts"
-import { implementationReadiness } from "./feasibility.ts"
+import {
+  configuredModelRefusal,
+  implementationPrecheck,
+  implementationReadiness,
+} from "./feasibility.ts"
 import { pathPresent } from "./fsPath.ts"
 import {
   branchExists,
   currentBranch,
   gitOk,
-  isGitRepo,
   revParse,
   serializedWorktree,
   shortOid,
@@ -148,15 +151,15 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
 }
 
 /**
- * Resolve every role model, then run the witness preflight under the stop
- * monitor's signal. Model selection and catalog availability are cheap host
- * reads, so an unrunnable model configuration refuses before the multi-minute
- * preflight spends any work. A stop observed during or right after preflight
- * refuses admission and names its cause, even when an interrupted witness would
- * otherwise report an unrelated failure. Outside a Git repository readiness
- * refuses structurally before any witness, so that refusal is returned without
- * reading the invoking session; a preflight that nevertheless passes there still
- * resolves the models before admission, never admitting unpinned roles.
+ * Order admission from cheapest to most expensive: the reserved task id and the
+ * structural repository/plan checks, then every role model, then the witness
+ * preflight under the stop monitor's signal. A structural refusal or "nothing
+ * to run" therefore never reads the invoking session, and an unrunnable model
+ * configuration refuses before the multi-minute preflight spends any work. The
+ * preflight reruns the structural checks inside the shared admission proof. A
+ * stop observed during or right after preflight refuses admission and names its
+ * cause, even when an interrupted witness would otherwise report an unrelated
+ * failure.
  * @throws {Error} When the main chat has no selected model or an inherited model is unavailable.
  */
 async function admissionDecision(
@@ -165,8 +168,10 @@ async function admissionDecision(
 ): Promise<RoleModelResolution> {
   const reserved = reservedTaskIdRefusal(deps.plan)
   if (reserved !== undefined) return { kind: "refused", message: reserved }
-  const resolution = (await isGitRepo(deps.root)) ? await resolveRoleDependencies(deps) : undefined
-  if (resolution?.kind === "refused") return resolution
+  const structural = await structuralRefusal(deps)
+  if (structural !== undefined) return { kind: "refused", message: structural }
+  const resolution = await resolveRoleDependencies(deps)
+  if (resolution.kind === "refused") return resolution
   const refusal = await beginPreflight({ ...deps, signal })
   if (signal.aborted) {
     return {
@@ -175,7 +180,17 @@ async function admissionDecision(
     }
   }
   if (refusal !== undefined) return { kind: "refused", message: refusal }
-  return resolution ?? (await resolveRoleDependencies(deps))
+  return resolution
+}
+
+/** The cheap structural admission refusal or "nothing to run" message; a failed read refuses too. */
+async function structuralRefusal(deps: FactoryDeps): Promise<string | undefined> {
+  try {
+    const precheck = await implementationPrecheck(deps.root, deps.plan, deps.config)
+    return precheck.kind === "proceed" ? undefined : precheck.reason
+  } catch (error) {
+    return `refused: ${errorMessage(error)}`
+  }
 }
 
 /**
@@ -278,10 +293,7 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<RoleModelReso
     )
   ).find((issue) => issue !== undefined)
   if (missing) {
-    return {
-      kind: "refused",
-      message: `refused: factory.toml models.${missing.role} = "${missing.value}" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own`,
-    }
+    return { kind: "refused", message: configuredModelRefusal(missing.role, missing.value) }
   }
   const inherited = await selectedSessionModel(deps.api, deps.invokingSessionID)
   const inheriting = INHERITING_ROLES.find((role) => !configured[role])

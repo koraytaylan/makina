@@ -3995,28 +3995,59 @@ test("an unavailable inherited model refuses before preflight, naming the inheri
   expect(h.api.created).toEqual([])
 })
 
-test("admission looks up each distinct role model once, before the preflight refusal", async () => {
+/** Harness options recording each catalog lookup as `provider/id[#variant]`. */
+function recordedLookups(configText: string) {
   const lookups: string[] = []
+  return {
+    lookups,
+    options: {
+      configText,
+      modelExists: (ref: { providerID: string; id: string; variant?: string }) => {
+        lookups.push(`${ref.providerID}/${ref.id}${ref.variant ? `#${ref.variant}` : ""}`)
+        return Promise.resolve(true)
+      },
+    },
+  }
+}
+
+test("admission looks up each distinct role model once, before the preflight refusal", async () => {
+  // A witness without a Feasibility row passes the cheap structural checks but refuses in preflight.
+  const { lookups, options } = recordedLookups(MODELS_REVIEWER_ONLY)
   const h = await harness(
     "model-lookups-once",
     "true",
     { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
     {
-      configText: MODELS_REVIEWER_ONLY,
-      modelExists: (ref) => {
-        lookups.push(`${ref.providerID}/${ref.id}${ref.variant ? `#${ref.variant}` : ""}`)
-        return Promise.resolve(true)
+      ...options,
+      editPlan: (plan) => {
+        plan.preflightChecks = [{ name: "budget", command: "test 24 -ge 31" }]
       },
     },
   )
-  await writeFile(join(h.root, "untracked.txt"), "dirty\n")
   const report = await h.run()
-  expect(report).toStartWith("refused: the working tree is not clean")
+  expect(report).toStartWith("refused: ARCHITECTURE.md ## Feasibility must cover task")
+  expect(preflightStarted(h.api)).toBe(true)
   // Admission resolved the models first; the readiness preflight did not look them up again.
   expect(lookups.toSorted((left, right) => left.localeCompare(right))).toEqual([
     "test/parent-model#high",
     "test/rev-model",
   ])
+  expect(h.api.created).toEqual([])
+})
+
+test("a structural refusal precedes every model lookup and the preflight", async () => {
+  const { lookups, options } = recordedLookups(MODELS_REVIEWER_ONLY)
+  const h = await harness(
+    "structural-before-models",
+    "true",
+    { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+    options,
+  )
+  await writeFile(join(h.root, "untracked.txt"), "dirty\n")
+  const report = await h.run()
+  expect(report).toStartWith("refused: the working tree is not clean")
+  expect(lookups).toEqual([])
+  expect(preflightStarted(h.api)).toBe(false)
   expect(h.api.created).toEqual([])
 })
 

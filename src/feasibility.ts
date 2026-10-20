@@ -1,6 +1,6 @@
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
-import { MODEL_ROLES, parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { MODEL_ROLES, type ModelRole, parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
 import { currentBranch, isGitRepo, revParse, statusClean } from "./git.ts"
@@ -17,7 +17,7 @@ import { planDirPath } from "./planPaths.ts"
 import { verifiedExecutionBaseline } from "./recover.ts"
 import { verifyPlanRecordReadiness } from "./repair.ts"
 import { planStatusError } from "./status.ts"
-import type { FactoryConfig, Plan } from "./types.ts"
+import type { Checkpoint, FactoryConfig, Plan } from "./types.ts"
 
 const FEASIBILITY_SECTION = /^## Feasibility\s*\n([\s\S]*?)(?=^## |$(?![\s\S]))/mu
 const TABLE_COLUMNS = 4
@@ -27,6 +27,14 @@ const TABLE_EDGE_PIPES = /^\||(?<!\\)\|$/gu
 
 /** Optional host catalog lookup; it never selects a replacement model. */
 export type ReadinessModelLookup = (model: string, root: string) => Promise<boolean>
+
+/**
+ * Refusal for a factory.toml role model the host catalog lacks; every admission
+ * path names the entry with this wording and never substitutes another model.
+ */
+export function configuredModelRefusal(role: ModelRole, value: string): string {
+  return `refused: factory.toml models.${role} = "${value}" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own`
+}
 
 async function configuredModelIssue(
   root: string,
@@ -43,10 +51,7 @@ async function configuredModelIssue(
       }),
     )
   ).find((result) => result !== undefined)
-  if (invalidRole) {
-    return `refused: factory.toml models.${invalidRole.role} = "${invalidRole.value}" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own`
-  }
-  return undefined
+  return invalidRole && configuredModelRefusal(invalidRole.role, invalidRole.value)
 }
 
 /** Every runnable packet needs a source-backed compatibility witness, not an escape hatch. */
@@ -178,16 +183,27 @@ export interface AdmissionOptions {
   requireFeasibilityForSavedRun?: boolean
 }
 
-/** Shared read-only implementation admission proof; repair must not maintain a weaker copy. */
-export async function implementationAdmission(
+/**
+ * Outcome of the cheap structural admission checks: a refusal, "nothing to
+ * run", or the saved checkpoint (if any) the witness proof continues from.
+ */
+export type AdmissionPrecheck =
+  | Exclude<AdmissionOutcome, { kind: "ready" }>
+  | { kind: "proceed"; saved: Checkpoint | undefined }
+
+/**
+ * Cheap read-only admission checks that need no model and no checkout: a Git
+ * repository on the configured base branch with a clean tree, completed plan
+ * dependencies, and at least one runnable task. Callers order these before
+ * model resolution and the multi-minute witness proof, which
+ * {@link implementationAdmission} always reruns from here.
+ */
+export async function implementationPrecheck(
   root: string,
   plan: Plan,
   config: FactoryConfig,
-  options: AdmissionOptions,
-): Promise<AdmissionOutcome> {
-  const refused = (reason: string): AdmissionOutcome => ({ kind: "refused", reason })
-  const modelIssue = await configuredModelIssue(root, config, options.modelExists)
-  if (modelIssue) return refused(modelIssue)
+): Promise<AdmissionPrecheck> {
+  const refused = (reason: string): AdmissionPrecheck => ({ kind: "refused", reason })
   if (!(await isGitRepo(root))) {
     return refused(
       `refused: ${root} is not a git repository — the makina factory works inside git repositories only (it creates per-task worktrees, branches, and landings)`,
@@ -216,6 +232,36 @@ export async function implementationAdmission(
       reason: `nothing to run: every task of ${plan.slug} is already done or gated`,
     }
   }
+  return { kind: "proceed", saved }
+}
+
+/**
+ * Shared read-only implementation admission proof; repair must not maintain a
+ * weaker copy. Cheap structural checks run first, then the configured role
+ * models, then the plan records, saved baseline and execution witnesses.
+ */
+export async function implementationAdmission(
+  root: string,
+  plan: Plan,
+  config: FactoryConfig,
+  options: AdmissionOptions,
+): Promise<AdmissionOutcome> {
+  const precheck = await implementationPrecheck(root, plan, config)
+  if (precheck.kind !== "proceed") return precheck
+  const modelIssue = await configuredModelIssue(root, config, options.modelExists)
+  if (modelIssue) return { kind: "refused", reason: modelIssue }
+  return await witnessAdmission(root, plan, config, { ...options, saved: precheck.saved })
+}
+
+/** Plan-record, saved-baseline, contract and witness proof after the cheap checks passed. */
+async function witnessAdmission(
+  root: string,
+  plan: Plan,
+  config: FactoryConfig,
+  options: AdmissionOptions & { saved: Checkpoint | undefined },
+): Promise<AdmissionOutcome> {
+  const refused = (reason: string): AdmissionOutcome => ({ kind: "refused", reason })
+  const { saved } = options
   await verifyPlanRecordReadiness(root, plan)
   const baseline = await verifiedExecutionBaseline(root, plan, config)
   if (options.requireFeasibilityForSavedRun && saved && saved.phase !== "landed") {

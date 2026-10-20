@@ -13,8 +13,10 @@ import {
 import { parseFactoryConfig } from "../src/config.ts"
 import { runFactory } from "../src/factory.ts"
 import {
+  configuredModelRefusal,
   feasibilityIssue,
   implementationAdmission,
+  implementationPrecheck,
   implementationReadiness,
   runPlanPreflight,
   verifyRepairFeasibility,
@@ -238,6 +240,66 @@ test("admission distinguishes refusal from nothing to run by kind, not message t
     await implementationAdmission(root, plan, config, { log: (line) => logged.push(line) }),
   ).toEqual({ kind: "ready" })
   expect(logged.some((line) => line.startsWith(`Preflight '${SLUG}'`))).toBe(true)
+})
+
+test("the structural precheck refuses, finds nothing, or proceeds without any witness", async () => {
+  const { root, plan } = await fixture()
+  const config = parseFactoryConfig('base_branch="main"')
+  const outside = await mkdtemp(join(tmpdir(), "makina-precheck-outside-"))
+  try {
+    expect(await implementationPrecheck(outside, plan, config)).toMatchObject({
+      kind: "refused",
+      reason: expect.stringContaining(`refused: ${outside} is not a git repository`),
+    })
+  } finally {
+    await rm(outside, { recursive: true, force: true })
+  }
+  expect(
+    await implementationPrecheck(root, plan, parseFactoryConfig('base_branch="trunk"')),
+  ).toMatchObject({ kind: "refused", reason: expect.stringContaining("base_branch is 'trunk'") })
+  await writeFile(join(root, "user.txt"), "preserve me\n")
+  expect(await implementationPrecheck(root, plan, config)).toMatchObject({
+    kind: "refused",
+    reason: expect.stringContaining("working tree is not clean"),
+  })
+  await rm(join(root, "user.txt"))
+  const done = { ...plan, tasks: plan.tasks.map((task) => ({ ...task, status: "done" as const })) }
+  expect(await implementationPrecheck(root, done, config)).toMatchObject({ kind: "nothing" })
+  expect(await implementationPrecheck(root, plan, config)).toEqual({
+    kind: "proceed",
+    saved: undefined,
+  })
+})
+
+test("admission checks the cheap structure before configured models, then refuses a missing model", async () => {
+  const { root, plan } = await fixture()
+  const config = parseFactoryConfig(
+    ['base_branch = "main"', "[models]", 'reviewer = "test/missing"'].join("\n"),
+  )
+  const lookups: string[] = []
+  const modelExists = (model: string) => {
+    lookups.push(model)
+    return Promise.resolve(false)
+  }
+  await writeFile(join(root, "user.txt"), "preserve me\n")
+  expect(
+    await implementationAdmission(root, plan, config, { log: () => undefined, modelExists }),
+  ).toMatchObject({ kind: "refused", reason: expect.stringContaining("working tree is not clean") })
+  expect(lookups).toEqual([])
+  await rm(join(root, "user.txt"))
+  const logged: string[] = []
+  expect(
+    await implementationAdmission(root, plan, config, {
+      log: (line) => logged.push(line),
+      modelExists,
+    }),
+  ).toEqual({ kind: "refused", reason: configuredModelRefusal("reviewer", "test/missing") })
+  expect(lookups).toEqual(["test/missing"])
+  // The model refusal precedes every witness.
+  expect(logged).toEqual([])
+  expect(configuredModelRefusal("reviewer", "test/missing")).toBe(
+    'refused: factory.toml models.reviewer = "test/missing" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own',
+  )
 })
 
 async function savedRun(root: string) {
