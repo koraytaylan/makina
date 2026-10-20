@@ -15,6 +15,7 @@ import {
   resolvedOrchestratorModel,
   resolvedRoleModel,
   reviewerRules,
+  roleSessionLossLabel,
   roleTurnOptions,
   runStopRequested,
   spawnTrackedSession,
@@ -58,7 +59,6 @@ import {
   type PromptOptions,
   promptAndExtract,
   roleMilestone,
-  SessionNoReplyError,
   SessionTurnError,
   type SpawnOptions,
   TransientError,
@@ -184,7 +184,7 @@ function driveFreshOrchestrators(
       tstate.transientRetries = recoveries
       await saveCheckpoint(deps.root, checkpoint)
       deps.log(
-        `task ${context.task.id}: orchestrator session ${error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"}; starting a fresh coordinator at ${tstate.stage} (${recoveries}/${MAX_ROLE_SESSION_RECOVERIES})`,
+        `task ${context.task.id}: orchestrator session ${roleSessionLossLabel(error)}; starting a fresh coordinator at ${tstate.stage} (${recoveries}/${MAX_ROLE_SESSION_RECOVERIES})`,
       )
       // Retire the dead coordinator's worker under its own scope before restoring run-level deps.
       await removeDeveloper(context)
@@ -552,8 +552,7 @@ function advanceTaskWithSessionRecovery(
       if (!isRecoverableRoleSession(error)) throw error
       const recoveries = tstate.transientRetries + 1
       if (recoveries > MAX_ROLE_SESSION_RECOVERIES) throw error
-      const condition =
-        error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"
+      const condition = roleSessionLossLabel(error)
       tstate.transientRetries = recoveries
       await saveCheckpoint(deps.root, checkpoint)
       deps.log(

@@ -10,6 +10,7 @@ import {
   MAX_ROLE_SUMMARY_CHARACTERS,
   MAX_SCOPE_SESSION_RESTARTS,
   resolvedRoleModel,
+  roleSessionLossLabel,
   roleTurnOptions,
   spawnTrackedSession,
 } from "./factoryContext.ts"
@@ -21,7 +22,7 @@ import { integrationChecks } from "./planChecks.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import { planAmendmentPacket } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
-import { promptAndExtract, roleMilestone, SessionNoReplyError } from "./sessions.ts"
+import { promptAndExtract, roleMilestone } from "./sessions.ts"
 import type { Checkpoint, Finding, IntegrationProgress, Plan } from "./types.ts"
 import { architectVerificationRules } from "./verification.ts"
 
@@ -204,7 +205,7 @@ function amendApprovedPlan(options: {
     } catch (error) {
       if (!isRecoverableRoleSession(error) || attempt >= MAX_SCOPE_SESSION_RESTARTS) throw error
       log(
-        `Factory ${plan.slug}: plan amendment architect session ${error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh architect with the same finding`,
+        `Factory ${plan.slug}: plan amendment architect session ${roleSessionLossLabel(error)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh architect with the same finding`,
       )
       return REPEAT
     } finally {

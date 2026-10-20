@@ -10,7 +10,7 @@ import {
 } from "./factoryContext.ts"
 import { createSerializer, REPEAT, repeatSequentially } from "./sequential.ts"
 import { runTask } from "./taskRun.ts"
-import type { Checkpoint, Plan, Task } from "./types.ts"
+import type { Checkpoint, Plan, Task, TaskStatus } from "./types.ts"
 
 /** Retry failed tasks but refuse a checkpoint claiming completion absent from the committed packets. */
 export function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolState {
@@ -88,7 +88,7 @@ async function executePoolTask(
   }
 }
 
-function taskIsReady(task: Task, statuses: Map<string, string>): boolean {
+function taskIsReady(task: Task, statuses: Map<string, TaskStatus>): boolean {
   const status = statuses.get(task.id)
   return (
     status !== "done" &&

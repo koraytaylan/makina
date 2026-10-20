@@ -2,9 +2,9 @@ import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   isStopRequestReason,
+  saveCheckpoint,
   stopRequested,
   stopRequestReasonSync,
-  type taskState,
 } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { shortOid } from "./git.ts"
@@ -31,6 +31,8 @@ import type {
   PermissionRule,
   Plan,
   Task,
+  TaskCheckpoint,
+  TaskStatus,
 } from "./types.ts"
 
 /** Role summaries share the task coordinator's instruction bound. */
@@ -80,6 +82,15 @@ const PRIOR_FINDING_NOTE_LIMIT = 1000
 /** Host states that require a fresh role conversation rather than another turn on the dead one. */
 export function isRecoverableRoleSession(error: unknown): boolean {
   return error instanceof SessionLostError || error instanceof SessionNoReplyError
+}
+
+/**
+ * How a recoverable role session was lost, worded for logs and chat milestones:
+ * a session that answered without assistant text is distinguished from one the
+ * host no longer has.
+ */
+export function roleSessionLossLabel(error: unknown): string {
+  return error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"
 }
 
 /**
@@ -170,7 +181,7 @@ export interface TaskOutcome {
 
 /** Shared worker state; tasks are removed from the queue synchronously before execution begins. */
 export interface TaskPoolState {
-  statuses: Map<string, string>
+  statuses: Map<string, TaskStatus>
   runnable: Task[]
   skipped: string[]
   failed: string[]
@@ -202,7 +213,7 @@ export interface TaskLandingOptions {
  * pool-wide task statuses.
  */
 export interface TaskRunOptions extends TaskLandingOptions {
-  statuses: Map<string, string>
+  statuses: Map<string, TaskStatus>
 }
 
 /** Completed worker-pool state and serialization hooks carried into integration and landing. */
@@ -218,9 +229,9 @@ export interface TaskRunContext {
   deps: FactoryDeps
   checkpoint: Checkpoint
   task: Task
-  statuses: Map<string, string>
+  statuses: Map<string, TaskStatus>
   serialized: LandingSerializer
-  tstate: ReturnType<typeof taskState>
+  tstate: TaskCheckpoint
   worktree: string
   taskBranch: string
   developerSessionId?: string
@@ -314,6 +325,23 @@ export function stopCause(deps: FactoryDeps): string {
     stopRequestReasonSync(deps.root, deps.plan.slug) ??
     "stop requested by a kill-switch marker that was removed before its source was read"
   )
+}
+
+/**
+ * Persist a stopped run: name its actual cause (with an optional suffix such as
+ * a concurrent failure), record it as the checkpoint's stop reason in the
+ * stopped phase, and return that cause for the caller's report.
+ */
+export async function persistStop(
+  deps: FactoryDeps,
+  checkpoint: Checkpoint,
+  suffix = "",
+): Promise<string> {
+  const cause = `${stopCause(deps)}${suffix}`
+  checkpoint.phase = "stopped"
+  checkpoint.stopReason = cause
+  await saveCheckpoint(deps.root, checkpoint)
+  return cause
 }
 
 /**

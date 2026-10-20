@@ -46,6 +46,8 @@ const regexPattern4 = /task worktree: (\S+)/u
 const CHECKOUT_PUNCTUATION = /\.$/u
 const REVIEW_CHECKOUT = /review checkout pinned to the reviewed plan branch: (\S+)/u
 const ORCHESTRATOR_WORKTREE = /^Task worktree: (.+)$/mu
+/** Any chat milestone that announces how many approved gates are about to run. */
+const GATE_COUNT_ANNOUNCEMENT = /running \d+ approved/u
 
 const FACTORY_TEST_TIMEOUT_MS = 180_000
 /** How long a sibling review may stay in flight after a batch failure before the test gives up. */
@@ -1993,9 +1995,18 @@ test(
     expect(board).toContain("| 2/2 |")
     const activity = h.api.activity.map((entry) => String(entry.description))
     expect(activity).toContainEqual(expect.stringContaining("validating the plan, saved baseline"))
-    expect(activity).toContainEqual(expect.stringContaining("Models: orchestrator"))
-    // The configured gate, the plan's integration check and both packet proofs.
-    expect(activity).toContainEqual(expect.stringContaining("running 4 approved integration gates"))
+    const models = activity.filter((entry) => entry.includes("Models: orchestrator"))
+    expect(models).toHaveLength(1)
+    // Every role is pinned before dispatch, so no role is announced as unresolved.
+    expect(models[0]).not.toContain("inherited")
+    expect(activity).toContainEqual(
+      expect.stringContaining("all runnable tasks are landed; starting host-owned integration"),
+    )
+    // The configured gate, the plan's integration check and both packet proofs,
+    // announced once per round rather than again by the phase change.
+    expect(activity.filter((entry) => GATE_COUNT_ANNOUNCEMENT.test(entry))).toEqual([
+      expect.stringContaining("Integration round 1: running 4 approved gates"),
+    ])
     expect(activity).toContainEqual(expect.stringContaining("Integration gates passed: 4/4"))
     expect(activity).toContainEqual(
       expect.stringContaining("starting an independent complete review"),

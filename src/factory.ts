@@ -12,7 +12,10 @@ import { errorMessage } from "./errorMessage.ts"
 import {
   type FactoryDeps,
   IntegrationReviewStoppedError,
+  persistStop,
   repairFactoryPlanRecord,
+  resolvedOrchestratorModel,
+  resolvedRoleModel,
   runStopRequested,
   stopCause,
 } from "./factoryContext.ts"
@@ -61,13 +64,16 @@ export type FactoryStart =
 
 /** Make the resolved role models and a shared-reviewer blind spot visible before work starts. */
 function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): void {
-  const models = roleDeps.config.models
-  const sharedReviewModel = Boolean(models.developer && models.developer === models.reviewer)
+  const orchestrator = resolvedOrchestratorModel(roleDeps)
+  const developer = resolvedRoleModel(roleDeps.config, "developer")
+  const reviewer = resolvedRoleModel(roleDeps.config, "reviewer")
+  const architect = resolvedRoleModel(roleDeps.config, "architect")
+  const sharedReviewModel = developer === reviewer
   ignoreRejection(
     roleMilestone(
       deps.api,
       deps.invokingSessionID,
-      `Models: orchestrator ${roleDeps.orchestratorModel}; developer ${models.developer ?? "inherited"}; reviewer ${models.reviewer ?? "inherited"}; architect ${models.architect ?? "inherited"}.${sharedReviewModel ? " Developer and reviewer share one model; configure [models].reviewer for a stronger independent review on large plans." : ""}`,
+      `Models: orchestrator ${orchestrator}; developer ${developer}; reviewer ${reviewer}; architect ${architect}.${sharedReviewModel ? " Developer and reviewer share one model; configure [models].reviewer for a stronger independent review on large plans." : ""}`,
       { stage: "preflight" },
     ),
   )
@@ -382,9 +388,7 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
     return await runActiveFactory(deps, checkpoint, planBranch, integrationWorktree)
   } catch (error) {
     if (await runStopRequested(deps)) {
-      checkpoint.phase = "stopped"
-      checkpoint.stopReason = `${stopCause(deps)}${concurrentFailure(error, deps.signal)}`
-      await saveCheckpoint(root, checkpoint)
+      await persistStop(deps, checkpoint, concurrentFailure(error, deps.signal))
       return stoppedCheckpointReport(deps, checkpoint)
     }
     const cause = `${errorMessage(error)}${lastIntegrationAction(checkpoint)}`

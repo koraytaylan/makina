@@ -1,11 +1,19 @@
 import { expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { loadCheckpoint } from "../src/checkpoint.ts"
 import {
+  type FactoryDeps,
   MAX_ROLE_SESSION_RECOVERIES,
   MAX_SCOPE_SESSION_RESTARTS,
+  persistStop,
   resolvedOrchestratorModel,
+  roleSessionLossLabel,
   roleTurnOptions,
 } from "../src/factoryContext.ts"
-import type { FactoryConfig } from "../src/types.ts"
+import { SessionLostError, SessionNoReplyError } from "../src/sessions.ts"
+import type { Checkpoint, FactoryConfig } from "../src/types.ts"
 
 test("the pinned orchestrator model is returned unchanged", () => {
   expect(resolvedOrchestratorModel({ orchestratorModel: "test/orchestrator-model#high" })).toBe(
@@ -34,4 +42,45 @@ test("role turn options carry the configured retry policy and exactly the given 
 
 test("scope restarts and persisted role recoveries keep the same bound", () => {
   expect(MAX_SCOPE_SESSION_RESTARTS).toBe(MAX_ROLE_SESSION_RECOVERIES)
+})
+
+test("a lost role session is worded by how the host lost it", () => {
+  expect(roleSessionLossLabel(new SessionNoReplyError("silent"))).toBe(
+    "produced no assistant reply",
+  )
+  expect(roleSessionLossLabel(new SessionLostError("gone"))).toBe("disappeared")
+})
+
+test("a persisted stop names its actual cause with the suffix and saves the stopped phase", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-persist-stop-"))
+  try {
+    const controller = new AbortController()
+    controller.abort(new Error("tool call cancelled"))
+    const deps = {
+      root,
+      plan: { slug: "persist-stop" },
+      signal: controller.signal,
+    } as unknown as FactoryDeps
+    const checkpoint: Checkpoint = {
+      slug: "persist-stop",
+      planDir: "plans/persist-stop",
+      baseBranch: "main",
+      base: "0000000000000000000000000000000000000000",
+      phase: "running",
+      planBranch: "makina/persist-stop",
+      integrationWorktree: join(root, "integration"),
+      startedAt: 1,
+      updatedAt: 1,
+      tasks: {},
+    }
+    const cause = await persistStop(deps, checkpoint, "; concurrent failure: boom")
+    expect(cause).toBe("interrupted: tool call cancelled; concurrent failure: boom")
+    expect(checkpoint.phase).toBe("stopped")
+    expect(checkpoint.stopReason).toBe(cause)
+    const saved = await loadCheckpoint(root, "persist-stop")
+    expect(saved?.phase).toBe("stopped")
+    expect(saved?.stopReason).toBe(cause)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

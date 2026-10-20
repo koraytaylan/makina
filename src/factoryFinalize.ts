@@ -6,9 +6,9 @@ import {
   type FactoryDeps,
   type FactoryExecutionState,
   type IntegrationAcceptance,
+  persistStop,
   publishActivity,
   runStopRequested,
-  stopCause,
 } from "./factoryContext.ts"
 import { integrationReview } from "./factoryIntegration.ts"
 import { pathPresent } from "./fsPath.ts"
@@ -83,10 +83,7 @@ async function taskPoolResult(
   const { root, plan, log } = deps
   const { checkpoint, planBranch, runnable, statuses, failed } = state
   if (await runStopRequested(deps)) {
-    const cause = stopCause(deps)
-    checkpoint.phase = "stopped"
-    checkpoint.stopReason = cause
-    await saveCheckpoint(root, checkpoint)
+    const cause = await persistStop(deps, checkpoint)
     const landed = runnable.filter((task) => statuses.get(task.id) === "done").length
     log(
       `factory ${plan.slug}: stopped before integration (${landed}/${runnable.length} landed); in-flight role work was interrupted; reason: ${cause}`,
@@ -170,11 +167,10 @@ async function stopBeforeIntegration(
   if (!(await runStopRequested(deps))) {
     checkpoint.phase = "integrating"
     await saveCheckpoint(root, checkpoint)
-    const gates = integrationChecks(plan, deps.config)
     await roleMilestone(
       deps.api,
       deps.invokingSessionID,
-      `Plan ${plan.slug}: all runnable tasks are landed; running ${gates.length} approved integration gate${gates.length === 1 ? "" : "s"} before independent review. This is host work, so review subagents appear only after the gates finish.`,
+      `Plan ${plan.slug}: all runnable tasks are landed; starting host-owned integration (approved gates, then independent review).`,
       { stage: "integrating" },
     )
     deps.log(
@@ -182,10 +178,7 @@ async function stopBeforeIntegration(
     )
     return undefined
   }
-  const cause = stopCause(deps)
-  checkpoint.phase = "stopped"
-  checkpoint.stopReason = cause
-  await saveCheckpoint(root, checkpoint)
+  const cause = await persistStop(deps, checkpoint)
   return `stopped safely before integration review; reason: ${cause}; the plan is not landed and every task stays landed — the plan branch ${planBranch} is preserved; resume with /makina-implement ${plan.slug}`
 }
 
@@ -194,14 +187,11 @@ async function stopAfterIntegration(
   checkpoint: Checkpoint,
   planBranch: string,
 ): Promise<string | undefined> {
-  const { root, plan } = deps
+  const { plan } = deps
   if (!(await runStopRequested(deps))) {
     return undefined
   }
-  const cause = stopCause(deps)
-  checkpoint.phase = "stopped"
-  checkpoint.stopReason = cause
-  await saveCheckpoint(root, checkpoint)
+  const cause = await persistStop(deps, checkpoint)
   const attempted = `${checkpoint.integration?.rounds ?? 0} round(s) attempted`
   return `stopped safely after integration review (${attempted}${lastIntegrationAction(checkpoint)}); reason: ${cause}; the plan is not landed and every task stays landed — the plan branch ${planBranch} is preserved; resume with /makina-implement ${plan.slug}`
 }

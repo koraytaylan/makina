@@ -9,6 +9,7 @@ import {
   MAX_SCOPE_SESSION_RESTARTS,
   publishActivity,
   resolvedRoleModel,
+  roleSessionLossLabel,
   roleTurnOptions,
   runStopRequested,
   spawnTrackedSession,
@@ -19,7 +20,7 @@ import { integrationChecks } from "./planChecks.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { integrationFixPacket } from "./prompts.ts"
 import { forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
-import { promptAndExtract, SessionNoReplyError } from "./sessions.ts"
+import { promptAndExtract } from "./sessions.ts"
 import type { Finding } from "./types.ts"
 import { architectVerificationRules } from "./verification.ts"
 
@@ -236,7 +237,7 @@ async function runIntegrationFixer(
       throw await withEvidenceFailure(failure, verify)
     }
     log(
-      `Factory ${plan.slug}: integration fixer session ${failure instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh fixer with the same findings`,
+      `Factory ${plan.slug}: integration fixer session ${roleSessionLossLabel(failure)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh fixer with the same findings`,
     )
     await verify()
     return REPEAT
