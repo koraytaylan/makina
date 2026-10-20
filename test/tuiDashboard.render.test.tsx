@@ -1039,10 +1039,14 @@ test("two quick run presses create exactly one run session", async () => {
   harness.run("run")
   await settle()
   expect(services.created).toHaveBeenCalledTimes(1)
+  expect(services.toasts).toEqual([
+    expect.objectContaining({ title: "Makina run already requested" }),
+  ])
   pending.resolve({ id: "run-session" })
   await settle()
   expect(services.sent).toEqual([expect.objectContaining({ name: "makina-implement", text: SLUG })])
   expect(services.toasts.at(-1)?.title).toBe("Makina run requested")
+  expect(services.toasts.at(-1)?.message).toStartWith(`Sent /makina-implement ${SLUG}`)
   // The sent command is still being admitted, so the plan does not show the run yet.
   services.created.mockImplementation(() => Promise.resolve({ id: "run-session" }))
   harness.run("run")
@@ -1250,6 +1254,41 @@ test("a resumed run reuses the checkpoint's session and queues behind its runnin
   expect(services.sent).toEqual([
     { sessionID: "running-session", name: "makina-implement", text: SLUG, delivery: "queue" },
   ])
+  expect(services.toasts.at(-1)?.message).toStartWith(`Queued /makina-implement ${SLUG}`)
+})
+
+test("a resumed plan's existing checkpoint does not release the admission guard", async () => {
+  await fixture([packet("a", "Ash")])
+  const reused = ownedCheckpoint("reused-session")
+  await servePlans((plans) =>
+    plans.map((plan) => ({ ...plan, execution: "stopped", checkpoint: reused })),
+  )
+  const harness = await renderDashboard(WIDE_WIDTH, () => WIDE_WIDTH, true)
+  await waitFrame("Execution: stopped")
+  const services = recordingRunServices(harness)
+  Object.assign(harness.context.data.session, {
+    get: (id: string) => (id === "reused-session" ? { id } : undefined),
+  })
+  harness.run("run")
+  await settle()
+  harness.run("run")
+  await settle()
+  expect(services.sent).toEqual([expect.objectContaining({ sessionID: "reused-session" })])
+  expect(services.toasts.at(-1)?.title).toBe("Makina run already requested")
+  // A newer checkpoint from the requested session shows the run was admitted
+  // and has since settled, so a further press requests a new run.
+  await servePlans((plans) =>
+    plans.map((plan) => ({
+      ...plan,
+      execution: "failed",
+      checkpoint: { ...reused, phase: "failed", updatedAt: reused.updatedAt + 1 },
+    })),
+  )
+  harness.run("refresh")
+  await waitFrame("Execution: failed")
+  harness.run("run")
+  await settle()
+  expect(services.sent).toHaveLength(2)
 })
 
 test("a checkpoint whose session is gone gets a new model-pinned session instead", async () => {
@@ -1384,12 +1423,15 @@ function openHarness(options: {
   listed?: StoredSession[]
   stored?: Record<string, string>
   fetched?: Record<string, StoredSession>
+  create?: (input: Record<string, unknown>) => Promise<Record<string, unknown>>
 }) {
   const state = { byRoot: { ...options.stored } }
   const commands = new Map<string, () => void>()
   const opened = Promise.withResolvers<void>()
-  const created = mock((input: Record<string, unknown>) =>
-    Promise.resolve({ id: "created-dashboard", ...input }),
+  const toasted = Promise.withResolvers<Record<string, unknown>>()
+  const created = mock(
+    options.create ??
+      ((input: Record<string, unknown>) => Promise.resolve({ id: "created-dashboard", ...input })),
   )
   const focused: string[] = []
   const context = {
@@ -1413,7 +1455,12 @@ function openHarness(options: {
     ui: {
       slot: () => noop,
       model: { current: () => ({ providerID: "provider", modelID: "model" }) },
-      toast: { show: () => Promise.resolve() },
+      toast: {
+        show: (toast: Record<string, unknown>) => {
+          toasted.resolve(toast)
+          return Promise.resolve()
+        },
+      },
       tabs: {
         enabled: () => true,
         open: noop,
@@ -1434,11 +1481,27 @@ function openHarness(options: {
       commands.get("makina.dashboard.open")?.()
       await opened.promise
     },
+    /** Run the open command and resolve with the first toast it shows. */
+    openReporting() {
+      commands.get("makina.dashboard.open")?.()
+      return toasted.promise
+    },
     state,
     created,
     focused,
   }
 }
+
+test("a failing dashboard open is reported instead of silently doing nothing", async () => {
+  await fixture()
+  const h = openHarness({ create: () => Promise.reject(new Error("host offline")) })
+  expect(await h.openReporting()).toEqual({
+    title: "Could not open Makina",
+    message: "host offline",
+    variant: "error",
+  })
+  expect(h.focused).toEqual([])
+})
 
 const DASHBOARD_TAG = { "makina.dashboard": true }
 

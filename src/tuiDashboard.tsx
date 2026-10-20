@@ -54,7 +54,7 @@ import {
 } from "./dashboardWaves.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { ignoreRejection } from "./noop.ts"
-import { invokingLocation } from "./tuiCommand.ts"
+import { invokingLocation, makinaCommand } from "./tuiCommand.ts"
 import type { ModelRef } from "./types.ts"
 
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
@@ -1221,25 +1221,64 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
  */
 export const RUN_ADMISSION_GRACE_MS = 120_000
 
+/** The checkpoint identity a run request was sent against, to tell a new checkpoint from it. */
+interface CheckpointIdentity {
+  sessionId?: string
+  startedAt: number
+  updatedAt: number
+}
+
 /**
  * A run request being admitted. `sessionId` is the session the command was
  * sent to (absent while the request itself is still in flight, which never
- * expires), and `expiresAt` ends the deduplication window.
+ * expires), `baseline` is the checkpoint the plan already had when the command
+ * was sent (absent for a plan without one), and `expiresAt` ends the
+ * deduplication window.
  */
 interface RunAdmission {
   sessionId?: string
+  baseline?: CheckpointIdentity
   expiresAt: number
+}
+
+function checkpointIdentity(plan: DashboardPlan): CheckpointIdentity | undefined {
+  const checkpoint = plan.checkpoint
+  return checkpoint
+    ? {
+        sessionId: checkpoint.invokingSessionID,
+        startedAt: checkpoint.startedAt,
+        updatedAt: checkpoint.updatedAt,
+      }
+    : undefined
 }
 
 /** Run requests being admitted, keyed by checkout root and slug. */
 const runAdmissions = new Map<string, RunAdmission>()
 
-/** Whether the dashboard now shows the run that `admission` requested. */
+/**
+ * Whether the dashboard now shows the run that `admission` requested: live
+ * execution, or a checkpoint naming the request's session that differs from
+ * the one the plan had when the request was sent. A resumed plan's existing
+ * checkpoint already names the reused session, so it never counts by itself.
+ */
 function admissionObserved(plan: DashboardPlan, admission: RunAdmission): boolean {
+  if (executionMayBeLive(plan.execution)) {
+    return true
+  }
+  const current = checkpointIdentity(plan)
+  if (
+    admission.sessionId === undefined ||
+    current === undefined ||
+    current.sessionId !== admission.sessionId
+  ) {
+    return false
+  }
+  const baseline = admission.baseline
   return (
-    executionMayBeLive(plan.execution) ||
-    (admission.sessionId !== undefined &&
-      plan.checkpoint?.invokingSessionID === admission.sessionId)
+    baseline === undefined ||
+    baseline.sessionId !== current.sessionId ||
+    baseline.startedAt !== current.startedAt ||
+    baseline.updatedAt !== current.updatedAt
   )
 }
 
@@ -1248,8 +1287,8 @@ function admissionObserved(plan: DashboardPlan, admission: RunAdmission): boolea
  * run or a landed plan). Each checkout and slug admits one request at a time:
  * a press while a request is in flight, or within RUN_ADMISSION_GRACE_MS after
  * its command was sent and before the plan shows the run (live execution or a
- * checkpoint naming the request's session), is ignored instead of creating a
- * duplicate run session and model turn. A failed request releases the guard
+ * new checkpoint naming the request's session), is reported but creates no
+ * duplicate run session or model turn. A failed request releases the guard
  * at once; a press after the window expires reuses the recorded session when
  * the host still has it.
  */
@@ -1271,12 +1310,22 @@ async function startDashboardRun(options: {
   }
   const pending = runAdmissions.get(key)
   if (pending && Date.now() < pending.expiresAt) {
+    await props.context.ui.toast.show({
+      title: "Makina run already requested",
+      message: `${plan.slug}: a run request is already being admitted; the dashboard updates when the run starts.`,
+      variant: "info",
+    })
     return
   }
+  const baseline = checkpointIdentity(plan)
   runAdmissions.set(key, { expiresAt: Number.POSITIVE_INFINITY })
   const sessionId = await requestDashboardRun(options, pending?.sessionId)
   if (sessionId) {
-    runAdmissions.set(key, { sessionId, expiresAt: Date.now() + RUN_ADMISSION_GRACE_MS })
+    runAdmissions.set(key, {
+      sessionId,
+      baseline,
+      expiresAt: Date.now() + RUN_ADMISSION_GRACE_MS,
+    })
   } else {
     runAdmissions.delete(key)
   }
@@ -1303,11 +1352,12 @@ async function requestDashboardRun(
     if (!sessionId) {
       return undefined
     }
+    const delivery = props.context.data.session.status(sessionId) === "running" ? "queue" : "steer"
     await props.context.client.session.command({
       sessionID: sessionId,
       name: "makina-implement",
       text: plan.slug,
-      delivery: props.context.data.session.status(sessionId) === "running" ? "queue" : "steer",
+      delivery,
     })
     sent = sessionId
     if (props.context.ui.tabs.enabled()) {
@@ -1315,13 +1365,13 @@ async function requestDashboardRun(
     }
     await props.context.ui.toast.show({
       title: "Makina run requested",
-      message: `Queued /makina-implement ${plan.slug} in its session; the run's report confirms admission and the dashboard updates as checkpoints change.`,
+      message: `${delivery === "queue" ? "Queued" : "Sent"} /makina-implement ${plan.slug} in its session; the run's report confirms admission and the dashboard updates as checkpoints change.`,
       variant: "info",
     })
     await reload()
   } catch (cause) {
     await props.context.ui.toast.show({
-      title: sent ? "Makina run requested; dashboard update failed" : "Could not start Makina run",
+      title: sent ? "Makina run requested; follow-up UI failed" : "Could not start Makina run",
       message: errorMessage(cause),
       variant: "error",
     })
@@ -1495,18 +1545,14 @@ export function registerMakinaDashboard(context: TuiContext): () => void {
   context.keymap.layer(() => ({
     mode: "global",
     commands: [
-      {
+      makinaCommand(context, {
         id: "makina.dashboard.open",
         title: "Open Makina dashboard",
-        group: "Makina",
-        palette: true,
-        slash: { name: "makina" },
-        run: () => {
-          ignoreRejection(
-            openDashboardTab(context, panelName, dashboardSessions, saveDashboardSessions),
-          )
-        },
-      },
+        slash: "makina",
+        failureTitle: "Could not open Makina",
+        run: (current) =>
+          openDashboardTab(current, panelName, dashboardSessions, saveDashboardSessions),
+      }),
     ],
   }))
   return unregister
