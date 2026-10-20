@@ -1,6 +1,14 @@
 import type { DashboardPlan, DashboardTask } from "./dashboard.ts"
 import { dashboardTaskStatus, taskCount } from "./dashboardTaskStatus.ts"
-import { type TimelineView, truncateLabel } from "./dashboardWaves.ts"
+import { TIMELINE_UNGROUPED_LABEL, type TimelineView, truncateLabel } from "./dashboardWaves.ts"
+
+const TREE_MARKER_EXPANDED = "▾"
+const TREE_MARKER_COLLAPSED = "▸"
+
+/** Disclosure marker shared by every expandable sidebar row and timeline group header. */
+export function treeMarker(expanded: boolean): string {
+  return expanded ? TREE_MARKER_EXPANDED : TREE_MARKER_COLLAPSED
+}
 
 /** Sidebar hierarchy; packet identity is its source file, never its potentially duplicated ID. */
 export type TreeItem =
@@ -165,13 +173,13 @@ export function taskTreeOption(options: {
   limit: number
 }): { name: string; description: string } | undefined {
   const { item, plan, view, branches, limit } = options
-  const marker = branches.includes(treeBranchKey(planIdentity(plan), item) ?? "") ? "▾" : "▸"
+  const marker = treeMarker(branches.includes(treeBranchKey(planIdentity(plan), item) ?? ""))
   if (item.kind === "tasks")
     return { name: `  ${marker} Tasks`, description: taskCount(plan.tasks.length) }
   if (item.kind === "workstream") {
     const group = view?.groups[item.groupIndex]
     return {
-      name: truncateLabel(`    ${marker} ${group?.label ?? "No workstream"}`, limit),
+      name: truncateLabel(`    ${marker} ${group?.label ?? TIMELINE_UNGROUPED_LABEL}`, limit),
       description: taskCount(group?.rows.length ?? 0),
     }
   }

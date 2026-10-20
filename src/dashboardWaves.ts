@@ -82,7 +82,8 @@ const ELLIPSIS = "…"
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
 
 const TIMELINE_SUBTITLE = "Timeline — logical order, not elapsed time"
-const TIMELINE_UNGROUPED_LABEL = "No workstream"
+/** Heading of the fallback group holding tasks that declare no workstream. */
+export const TIMELINE_UNGROUPED_LABEL = "No workstream"
 
 /** One presentation partition of the whole-plan resolved rows. */
 export interface TimelineGroup<T extends WaveTask = WaveTask> {

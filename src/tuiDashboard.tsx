@@ -40,6 +40,7 @@ import {
   type TreeItem,
   taskTreeOption,
   treeBranchKey,
+  treeMarker,
   treeParentIndex,
   treeSelectionKey,
 } from "./dashboardTree.ts"
@@ -64,8 +65,6 @@ const PLAN_ENTRY_PENDING_SUFFIX = " · pending"
 const PLAN_ENTRY_DRAFT_SUFFIX = " · draft"
 const TIMELINE_ROW_INDENT = "  "
 const TIMELINE_ROW_NAME = "Timeline"
-const TIMELINE_GROUP_MARKER_EXPANDED = "▾"
-const TIMELINE_GROUP_MARKER_COLLAPSED = "▸"
 const DASHBOARD_FOOTER_HINT =
   "↑↓ navigate · →/enter expand/open · ← collapse/back/close · tab pane · i run/resume · s stop · r refresh · esc/q close"
 
@@ -864,7 +863,7 @@ function planTreeOption(
   expanded: boolean,
   labelLimit: number,
 ): DashboardTreeOption {
-  const marker = expanded ? "▾" : "▸"
+  const marker = treeMarker(expanded)
   return {
     name: truncateLabel(`${marker} ${plan.slug}${planEntrySuffix(plan)}`, labelLimit),
     description: truncateLabel(
@@ -964,7 +963,7 @@ function planCount(count: number): string {
 }
 
 function timelineGroupHeader(label: string, count: number, collapsed: boolean): string {
-  const marker = collapsed ? TIMELINE_GROUP_MARKER_COLLAPSED : TIMELINE_GROUP_MARKER_EXPANDED
+  const marker = treeMarker(!collapsed)
   return `${marker} ${label} · ${taskCount(count)}`
 }
 
@@ -1193,7 +1192,6 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
       id: "makina.dashboard.tree.collapse",
       title: "Collapse, return, or close dashboard",
       bind: "left",
-      enabled: () => true,
       run: () => {
         if (focusedPane() === "plans") collapseSelected()
         else if (activeItem()?.kind === "timeline") options.timeline.left()

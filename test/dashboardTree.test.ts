@@ -8,10 +8,11 @@ import {
   taskTreeOption,
   treeBranchKey,
   treeItemKey,
+  treeMarker,
   treeParentIndex,
   treeSelectionKey,
 } from "../src/dashboardTree.ts"
-import { timelineView } from "../src/dashboardWaves.ts"
+import { TIMELINE_UNGROUPED_LABEL, timelineView } from "../src/dashboardWaves.ts"
 
 const WIDTH = 80
 
@@ -222,4 +223,10 @@ test("a published plan and a staged copy sharing its slug keep separate expansio
     taskTreeOption({ item, plan: owner, view: views[index], branches, limit: WIDTH })?.name
   expect(option(published, root, 0)).toBe("  ▾ Tasks")
   expect(option(staged, stagedRoot, 1)).toBe("  ▸ Tasks")
+})
+
+test("one disclosure marker vocabulary serves every expandable row", () => {
+  expect(treeMarker(true)).toBe("▾")
+  expect(treeMarker(false)).toBe("▸")
+  expect(TIMELINE_UNGROUPED_LABEL).toBe("No workstream")
 })
