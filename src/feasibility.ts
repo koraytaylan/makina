@@ -1,10 +1,17 @@
 import { join } from "node:path"
+import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { executionIssue, pendingTasks, planRecordPrefix } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
 import { currentBranch, isGitRepo, revParse, statusClean } from "./git.ts"
-import { isolatedCheckout, replayPlanBlockers, runExecutionChecks } from "./lifecycle.ts"
+import {
+  guardSharedGitState,
+  isolatedCheckout,
+  replayPlanBlockers,
+  runExecutionChecks,
+} from "./lifecycle.ts"
+import { ignoreMessage } from "./noop.ts"
 import { loadPlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
 import { verifiedExecutionBaseline } from "./recover.ts"
@@ -87,83 +94,168 @@ function feasibilityRows(section: string): string[][] {
 }
 
 /**
- * Execute approval-authorized baseline proofs without accepting product implementation.
+ * Execute approval-authorized baseline proofs on the source checkout's HEAD
+ * without accepting product implementation; see {@link preflightAt}.
  * Legacy manifests without preflight checks are left to their existing task-gate policy.
- * Throws on invalid witnesses, failed/cancelled commands, dirty inputs or checkout mutation;
- * proof artifacts may be ignored build output, never project-file or HEAD changes.
+ * @returns The host evidence block (header plus each command's output), or none for legacy plans.
  */
-export async function runPlanPreflight(
+export function runPlanPreflight(
   plan: Plan,
   directory: string,
   log: (message: string) => void,
   signal?: AbortSignal,
-): Promise<void> {
-  if (!plan.preflightChecks) return // Legacy plans remain readable and executable with configured task proofs.
+): Promise<string[]> {
+  return preflightAt({ plan, directory, ref: "HEAD", log, signal })
+}
+
+/** One baseline preflight request against a pinned commit of a source checkout. */
+interface PreflightRequest {
+  plan: Plan
+  /** Clean source checkout; it is never used as the proof's working directory. */
+  directory: string
+  /** Commit of `directory` whose tracked content the proofs run against. */
+  ref: string
+  log: (message: string) => void
+  signal?: AbortSignal
+}
+
+/**
+ * Run the preflight checks uncached in a fresh, hook-free disposable checkout
+ * of `ref`, so ignored dependencies, build output or anything a checkout hook
+ * installed in the source checkout can never stand in for the baseline the
+ * authoring contract describes.
+ * Throws on invalid witnesses, failed/cancelled commands, a dirty source checkout
+ * or any change to the proof checkout's tracked/untracked state, its history or
+ * shared repository state; ignored build output is the only permitted artifact.
+ */
+async function preflightAt(request: PreflightRequest): Promise<string[]> {
+  const { plan, directory, ref, log, signal } = request
+  const checks = plan.preflightChecks
+  if (!checks) return [] // Legacy plans remain readable and executable with configured task proofs.
   const issue = feasibilityIssue(plan)
   if (issue) throw new Error(issue)
   if (!(await statusClean(directory)))
     throw new Error("feasibility checks require a clean checkout")
-  const head = await revParse(directory, "HEAD")
-  const results = await runGates(plan.preflightChecks, directory, log, { signal })
-  if (!(await statusClean(directory)) || (await revParse(directory, "HEAD")) !== head) {
-    throw new Error("feasibility proof changed the checkout; nothing can be approved or dispatched")
-  }
+  const recordPath = (await planRecordPrefix(directory, plan)).slice(0, -1)
+  // Feasibility witnesses must actually execute, never reuse a cached product proof.
+  const fresh = checks.map((gate) => ({ ...gate, inputs: undefined }))
+  const results = await isolatedCheckout(directory, ref, (checkout) =>
+    guardSharedGitState(directory, async () => {
+      const before = await checkoutSnapshot(checkout)
+      const outcome = await runGates(fresh, checkout, log, { signal })
+      if ((await checkoutSnapshot(checkout)) !== before)
+        throw new Error(
+          "feasibility proof changed the checkout; nothing can be approved or dispatched",
+        )
+      return outcome
+    }),
+  )
   const failed = results.find((result) => !result.passed)
   if (failed) throw new Error(`Plan feasibility failed before implementation:\n${failed.output}`)
+  const header = `Preflight '${plan.slug}' (${recordPath}): ${results.length} baseline check(s) passed in a fresh checkout`
+  return [[header, ...results.map((result) => result.output)].join("\n")]
+}
+
+/** Tagged admission outcome; thrown errors remain proof or record failures. */
+export type AdmissionOutcome =
+  | { kind: "ready" }
+  | { kind: "nothing"; reason: string }
+  | { kind: "refused"; reason: string }
+
+/** Options shared by both admission entry points. */
+export interface AdmissionOptions {
+  log: (message: string) => void
+  signal?: AbortSignal
+  modelExists?: ReadinessModelLookup
+  /**
+   * Enforce {@link feasibilityIssue} for a plan with an unlanded saved run.
+   * Plans without a checkpoint stay exempt so older contracts remain loadable and
+   * repairable; a saved run must not resume on a contract without witnesses.
+   */
+  requireFeasibilityForSavedRun?: boolean
 }
 
 /** Shared read-only implementation admission proof; repair must not maintain a weaker copy. */
-export async function implementationReadiness(
+export async function implementationAdmission(
   root: string,
   plan: Plan,
   config: FactoryConfig,
-  options: {
-    log: (message: string) => void
-    signal?: AbortSignal
-    modelExists?: ReadinessModelLookup
-    requireFeasibility?: boolean
-  },
-): Promise<string | undefined> {
+  options: AdmissionOptions,
+): Promise<AdmissionOutcome> {
+  const refused = (reason: string): AdmissionOutcome => ({ kind: "refused", reason })
   const modelIssue = await configuredModelIssue(root, config, options.modelExists)
-  if (modelIssue) return modelIssue
+  if (modelIssue) return refused(modelIssue)
   if (!(await isGitRepo(root))) {
-    return `refused: ${root} is not a git repository — the makina factory works inside git repositories only (it creates per-task worktrees, branches, and landings)`
+    return refused(
+      `refused: ${root} is not a git repository — the makina factory works inside git repositories only (it creates per-task worktrees, branches, and landings)`,
+    )
   }
   const branch = await currentBranch(root)
   if (branch !== config.baseBranch) {
-    return `refused: the repository is on '${branch}' but base_branch is '${config.baseBranch}' — check out the base branch first`
+    return refused(
+      `refused: the repository is on '${branch}' but base_branch is '${config.baseBranch}' — check out the base branch first`,
+    )
   }
   if (!(await statusClean(root))) {
-    return "refused: the working tree is not clean — commit or stash before running the factory"
+    return refused(
+      "refused: the working tree is not clean — commit or stash before running the factory",
+    )
   }
   const dependencyError = await planStatusError(root, plan.slug, plan.dependsOn)
-  if (dependencyError) return dependencyError
+  if (dependencyError) return refused(dependencyError)
   const saved = await loadCheckpoint(root, plan.slug)
   if (
     (!saved || saved.phase === "landed") &&
     plan.tasks.filter((task) => !task.gated).every((task) => task.status === "done")
   ) {
-    return `nothing to run: every task of ${plan.slug} is already done or gated`
+    return {
+      kind: "nothing",
+      reason: `nothing to run: every task of ${plan.slug} is already done or gated`,
+    }
   }
   await verifyPlanRecordReadiness(root, plan)
   const baseline = await verifiedExecutionBaseline(root, plan, config)
-  if (options.requireFeasibility && saved && saved.phase !== "landed") {
+  if (options.requireFeasibilityForSavedRun && saved && saved.phase !== "landed") {
     const feasibilityError = feasibilityIssue(baseline.plan)
-    if (feasibilityError) return `refused: ${feasibilityError}`
+    if (feasibilityError) return refused(`refused: ${feasibilityError}`)
   }
   const issue = verificationIssue(baseline.plan, config)
-  if (issue) return `refused: ${issue}`
+  if (issue) return refused(`refused: ${issue}`)
   const executionError = executionIssue(baseline.plan, await planRecordPrefix(root, baseline.plan))
-  if (executionError) return `refused: ${executionError}`
-  await runPlanPreflight(baseline.plan, root, options.log, options.signal)
+  if (executionError) return refused(`refused: ${executionError}`)
+  const preflight = await preflightAt({
+    plan: baseline.plan,
+    directory: root,
+    ref: baseline.approvalRef,
+    log: ignoreMessage,
+    signal: options.signal,
+  })
+  for (const block of preflight) options.log(block)
   await runExecutionChecks(root, baseline.plan, options.log, {
     signal: options.signal,
     baselineRef: baseline.ref,
     integrationBaselineRef: baseline.approvalRef,
   })
   await baseline.unchanged()
-  return undefined
+  return { kind: "ready" }
 }
+
+/**
+ * Factory admission contract: a refusal or "nothing to run" message, or
+ * undefined when the run may start.
+ */
+export async function implementationReadiness(
+  root: string,
+  plan: Plan,
+  config: FactoryConfig,
+  options: AdmissionOptions,
+): Promise<string | undefined> {
+  const outcome = await implementationAdmission(root, plan, config, options)
+  return outcome.kind === "ready" ? undefined : outcome.reason
+}
+
+/** Host evidence lines that repair acceptance keeps from the admission log. */
+const REPAIR_EVIDENCE_PREFIXES = ["Preflight '", "Execution '"]
 
 /** Prove admission even when refusal happened before a checkpoint could be created. */
 export async function verifyRepairFeasibility(
@@ -175,31 +267,43 @@ export async function verifyRepairFeasibility(
   const plan = await loadPlan(join(root, "docs", "plans", slug))
   const config = parseFactoryConfig(await readFactoryConfigText(root))
   const evidence: string[] = []
-  const refusal = await implementationReadiness(root, plan, config, {
+  const outcome = await implementationAdmission(root, plan, config, {
     log: (line) => {
-      if (line.startsWith("Execution '")) evidence.push(line)
+      if (REPAIR_EVIDENCE_PREFIXES.some((prefix) => line.startsWith(prefix))) evidence.push(line)
     },
     signal,
     modelExists,
-    requireFeasibility: true,
+    requireFeasibilityForSavedRun: true,
   })
-  if (refusal && !refusal.startsWith("nothing to run:")) throw new Error(refusal)
+  if (outcome.kind === "refused") throw new Error(outcome.reason)
   evidence.push(...(await replayPlanBlockers(root, plan, config, signal)))
   return evidence
 }
 
-/** Planning workers may be concurrent; run the committed plan's proofs in isolation and deliver host evidence to review. */
+/**
+ * Planning workers may be concurrent; pin the committed plan by OID, run its
+ * preflight in a fresh checkout of that commit and its execution witnesses
+ * against the same commit, and deliver only host evidence to review.
+ */
 export async function verifyPlanningExecution(
   root: string,
   plan: Plan,
   signal?: AbortSignal,
 ): Promise<string[]> {
-  const evidence: string[] = []
-  await isolatedCheckout(root, "HEAD", async (directory) => {
-    const relPath = (await planRecordPrefix(root, plan)).slice(0, -1)
-    const isolated = { ...plan, dir: join(directory, relPath), relPath }
-    await runPlanPreflight(isolated, directory, (line) => evidence.push(line), signal)
-    evidence.push(...(await runExecutionChecks(directory, isolated, () => undefined, { signal })))
+  const oid = await revParse(root, "HEAD")
+  const evidence = await preflightAt({
+    plan,
+    directory: root,
+    ref: oid,
+    log: ignoreMessage,
+    signal,
   })
+  evidence.push(
+    ...(await runExecutionChecks(root, plan, ignoreMessage, {
+      signal,
+      baselineRef: oid,
+      integrationBaselineRef: oid,
+    })),
+  )
   return evidence
 }

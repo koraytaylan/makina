@@ -5,7 +5,13 @@ import { join } from "node:path"
 import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { runFactory } from "../src/factory.ts"
-import { feasibilityIssue, runPlanPreflight, verifyRepairFeasibility } from "../src/feasibility.ts"
+import {
+  feasibilityIssue,
+  implementationAdmission,
+  implementationReadiness,
+  runPlanPreflight,
+  verifyRepairFeasibility,
+} from "../src/feasibility.ts"
 import { gitOk } from "../src/git.ts"
 import { loadPlan } from "../src/plan.ts"
 import { verifyFactoryRunRecovery } from "../src/recover.ts"
@@ -132,6 +138,9 @@ test("preflight refuses checkout mutation, cancellation and dirty inputs", async
   await expect(runPlanPreflight(plan, root, () => undefined)).rejects.toThrow(
     "changed the checkout",
   )
+  // The mutation happened only in the disposable proof checkout.
+  expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+  await writeFile(join(root, "user.txt"), "preserve me\n")
   await expect(runPlanPreflight(plan, root, () => undefined)).rejects.toThrow("clean checkout")
   const clean = await fixture()
   const controller = new AbortController()
@@ -140,6 +149,75 @@ test("preflight refuses checkout mutation, cancellation and dirty inputs", async
     runPlanPreflight(clean.plan, clean.root, () => undefined, controller.signal),
   ).rejects.toThrow("cancelled feasibility")
   await runPlanPreflight({ ...clean.plan, preflightChecks: undefined }, clean.root, () => undefined)
+})
+
+test("preflight returns its command output as evidence and never borrows warm ignored state", async () => {
+  const warm = ".makina/warm-dependency"
+  const { root, plan } = await fixture(`test -f ${warm} || printf 'fresh baseline'`)
+  const [evidence, ...rest] = await runPlanPreflight(plan, root, () => undefined)
+  expect(rest).toEqual([])
+  expect(evidence).toStartWith(`Preflight '${SLUG}' (docs/plans/${SLUG}): 1 baseline check(s)`)
+  expect(evidence).toContain("fresh baseline")
+  const strict = await fixture(`test -f ${warm}`)
+  await writeFile(join(strict.root, warm), "installed only on this machine\n")
+  expect(await gitOk(strict.root, ["status", "--porcelain"])).toBe("")
+  await expect(runPlanPreflight(strict.plan, strict.root, () => undefined)).rejects.toThrow(
+    "Plan feasibility failed",
+  )
+  await expect(verifyRepairFeasibility(strict.root, SLUG)).rejects.toThrow(
+    "Plan feasibility failed",
+  )
+  expect(
+    await runPlanPreflight({ ...plan, preflightChecks: undefined }, root, () => undefined),
+  ).toEqual([])
+})
+
+test("preflight witnesses always execute instead of reusing a cached proof", async () => {
+  const { root, plan } = await fixture()
+  const runs = join(root, ".makina/runs.log")
+  const cached = {
+    ...plan,
+    preflightChecks: [
+      { name: "budget", command: `printf run >> ${JSON.stringify(runs)}`, inputs: ["docs/**"] },
+    ],
+  }
+  await runPlanPreflight(cached, root, () => undefined)
+  await runPlanPreflight(cached, root, () => undefined)
+  expect(await readFile(runs, "utf8")).toBe("runrun")
+})
+
+test.each([
+  ["a tag", "git tag witness-tag", "ref refs/tags/witness-tag"],
+  ["a moved branch", "git update-ref refs/heads/side HEAD~0", "ref refs/heads/side"],
+  ["a stash", "touch stashed.txt && git add stashed.txt && git stash -q", "ref refs/stash"],
+  ["shared config", "git config core.hooksPath /dev/null", "repository config, hooks or info"],
+])("preflight refuses %s written to the shared repository", async (_kind, command, change) => {
+  const { root, plan } = await fixture(command)
+  await expect(runPlanPreflight(plan, root, () => undefined)).rejects.toThrow(
+    `changed shared Git state: ${change}`,
+  )
+})
+
+test("admission distinguishes refusal from nothing to run by kind, not message text", async () => {
+  const { root, plan } = await fixture()
+  const config = parseFactoryConfig('base_branch="main"')
+  await writeFile(join(root, "user.txt"), "preserve me\n")
+  const refused = await implementationAdmission(root, plan, config, { log: () => undefined })
+  expect(refused).toMatchObject({ kind: "refused" })
+  expect(await implementationReadiness(root, plan, config, { log: () => undefined })).toContain(
+    "working tree is not clean",
+  )
+  await rm(join(root, "user.txt"))
+  const done = { ...plan, tasks: plan.tasks.map((task) => ({ ...task, status: "done" as const })) }
+  expect(await implementationAdmission(root, done, config, { log: () => undefined })).toEqual({
+    kind: "nothing",
+    reason: `nothing to run: every task of ${SLUG} is already done or gated`,
+  })
+  const logged: string[] = []
+  expect(
+    await implementationAdmission(root, plan, config, { log: (line) => logged.push(line) }),
+  ).toEqual({ kind: "ready" })
+  expect(logged.some((line) => line.startsWith(`Preflight '${SLUG}'`))).toBe(true)
 })
 
 async function savedRun(root: string) {
@@ -330,7 +408,7 @@ test("admission refuses a hijacked preserved checkout before any work is dispatc
 })
 
 test("repair independently executes baseline witnesses for never-started plans before accepting", async () => {
-  const { root } = await fixture("printf witness >> .makina/witness.log")
+  const { root } = await fixture("printf 'witness executed'")
   const h = repairSessionHarness(root)
   h.api.environment = () => Promise.resolve()
   h.sessions.set("coordinator", { title: "coordinator" })
@@ -344,8 +422,11 @@ test("repair independently executes baseline witnesses for never-started plans b
     turns: { retries: 1, backoffMs: 1 },
   })
   expect(await driver.advance("", signal())).toMatchObject({ stage: "review" })
-  expect((await driver.advance("", signal())).outcome?.ok).toBe(true)
-  expect(await readFile(join(root, ".makina/witness.log"), "utf8")).toBe("witness")
+  const accepted = await driver.advance("", signal())
+  expect(accepted.outcome?.ok).toBe(true)
+  // The rerun witness's own output reaches repair evidence, not only progress lines.
+  expect(accepted.evidence).toContain(`Preflight '${SLUG}'`)
+  expect(accepted.evidence).toContain("witness executed")
   expect(await loadCheckpoint(root, SLUG)).toBeUndefined()
   expect((await loadPlan(join(root, "docs/plans", SLUG))).tasks[0].status).toBe("todo")
   await driver.dispose()

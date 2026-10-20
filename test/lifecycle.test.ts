@@ -2,7 +2,11 @@ import { afterEach, expect, test } from "bun:test"
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
+import {
+  checkoutSnapshot,
+  type SharedGitState,
+  sharedGitStateChanges,
+} from "../src/checkoutSnapshot.ts"
 import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { executionBaselineIssues } from "../src/executionBaseline.ts"
@@ -39,6 +43,8 @@ const SLUG = "0001-lifecycle"
 const REL = `docs/plans/${SLUG}`
 const roots: string[] = []
 const EXPECTED_EXECUTION_ROUTES = 3
+/** Repair evidence starts with one rerun baseline preflight block. */
+const PREFLIGHT_EVIDENCE = 1
 const EXECUTABLE_MODE = 0o755
 const FROZEN_ARTIFACT_BYTES = 600_000
 const REGULAR_FILE_MODE = 0o10_0644
@@ -147,7 +153,9 @@ test("repair proves bootstrap, sibling worktree setup and integration without re
   const { root, plan } = await fixture()
   expect(executionIssue(plan)).toBeUndefined()
   const evidence = await verifyRepairFeasibility(root, SLUG)
-  expect(evidence).toHaveLength(EXPECTED_EXECUTION_ROUTES)
+  expect(evidence).toHaveLength(PREFLIGHT_EVIDENCE + EXPECTED_EXECUTION_ROUTES)
+  expect(evidence[0]).toStartWith(`Preflight '${SLUG}'`)
+  expect(evidence[0]).toContain("gate 'baseline' (git diff --check) -> exit 0")
   expect(evidence.join("\n")).toContain("architect")
   expect(evidence.join("\n")).toContain("developer")
   expect(await Bun.file(join(root, "bun.lock")).exists()).toBe(false)
@@ -463,7 +471,9 @@ test("new-plan feasibility does not require future task or full integration impl
   const plan = await loadPlan(join(root, REL))
   plan.relPath = REL
   expect((await verifyPlanningExecution(root, plan)).join("\n")).toContain("baseline-sample")
-  expect(await verifyRepairFeasibility(root, SLUG)).toHaveLength(EXPECTED_EXECUTION_ROUTES)
+  expect(await verifyRepairFeasibility(root, SLUG)).toHaveLength(
+    PREFLIGHT_EVIDENCE + EXPECTED_EXECUTION_ROUTES,
+  )
   expect(plan.tasks.every((task) => task.status === "todo")).toBe(true)
   const acceptance = await runGates(plan.checks!, root, () => undefined)
   expect(acceptance[0]?.passed).toBe(false)
@@ -633,7 +643,7 @@ test("saved readiness excludes verified accepted tasks and uses integration code
   expect(baseline.ref).toBe(await revParse(path, "HEAD"))
   expect(baseline.approvalRef).toBe(await revParse(root, "HEAD"))
   const proof = await verifyRepairFeasibility(root, SLUG)
-  expect(proof).toHaveLength(2)
+  expect(proof).toHaveLength(PREFLIGHT_EVIDENCE + 2)
   expect(proof.join("\n")).toContain("approved integration baseline verified")
   expect(proof.join("\n")).not.toContain("Execution 'bootstrap-route'")
   expect(await Bun.file(join(root, "accepted-contract.txt")).exists()).toBe(false)
@@ -865,7 +875,7 @@ test("independent ACCEPT and green prototypes cannot bypass the host's original-
     parentId: "coordinator",
     brief: "Verify the complete repair",
     config: { ...parseFactoryConfig('base_branch="main"'), integrationReviewIterations: 1 },
-    models: { architect: "test/architect", reviewer: "test/architect", orchestrator: "test/main" },
+    models: { architect: "test/architect", orchestrator: "test/main" },
     turns: { retries: 1, backoffMs: 1 },
   })
   try {
@@ -1073,4 +1083,93 @@ test("baseline audit reports an uninspectable baseline once and honours cancella
   const controller = new AbortController()
   controller.abort()
   await expect(executionBaselineIssues(root, plan, { signal: controller.signal })).rejects.toThrow()
+})
+
+test("replayed architect actions cannot overwrite the preserved implementation under test", async () => {
+  const { root } = await fixture()
+  const overwrite: Gate = {
+    name: "overwrite-proof",
+    command: `cp ${REL}/execution/probe.ts tests/bootstrap.test.ts`,
+    scope: "task",
+  }
+  const checks = executionChecks().map((check) =>
+    check.name === "bootstrap-route" ? { ...check, actions: [INITIAL, overwrite] } : check,
+  )
+  await manifest(root, checks)
+  await savedBlocker(root)
+  const failure = verifyRepairFeasibility(root, SLUG)
+  await expect(failure).rejects.toThrow(
+    `Original plan blocker 'bootstrap' (branch makina/${SLUG}/bootstrap): Replay action changed the preserved implementation: tests/bootstrap.test.ts`,
+  )
+})
+
+test("fixtures and actions cannot replace the baseline bytes a constraint proves", async () => {
+  const { root } = await fixture()
+  const source = `${REL}/execution/probe.ts`
+  const constrained = (actions: Gate[]) =>
+    executionChecks().map((check) => ({
+      ...check,
+      ...(check.name === "bootstrap-route" ? { actions: [INITIAL, ...actions] } : {}),
+      constraints: check.tasks.map((task) => ({
+        task,
+        name: "dependency-api-and-runner",
+        sources: [source],
+        checks: [{ name: "baseline-sample", command: check.command }],
+      })),
+    }))
+  const rewrite: Gate = {
+    name: "rewrite-source",
+    command: `printf '//' >> ${source}`,
+    scope: "task",
+  }
+  const plan = await manifest(root, constrained([rewrite]))
+  await expect(runExecutionChecks(root, plan, () => undefined)).rejects.toThrow(
+    `changed constraint sources before they were proven: ${source}`,
+  )
+  const seeded = plan.executionChecks!.map((check) =>
+    check.name === "bootstrap-route"
+      ? {
+          ...check,
+          actions: [INITIAL],
+          constraints: check.constraints!.map((constraint) => ({
+            ...constraint,
+            sources: ["tests/bootstrap.test.ts"],
+          })),
+        }
+      : check,
+  )
+  expect(executionIssue({ ...plan, executionChecks: seeded })).toContain(
+    "fixture target 'tests/bootstrap.test.ts' is a constraint source",
+  )
+})
+
+test("shared Git state comparison ignores only host-owned and checked-out branches", () => {
+  const state = (refs: Record<string, string>, checkedOut: string[] = []): SharedGitState => ({
+    refs: new Map(Object.entries(refs)),
+    checkedOut: new Set(checkedOut),
+    control: "control",
+  })
+  const before = state({ "refs/heads/main": "a", "refs/heads/feature": "a", "refs/tags/v": "a" }, [
+    "refs/heads/main",
+    "refs/heads/makina/x/task",
+  ])
+  const hostOnly = state(
+    {
+      "refs/heads/main": "b",
+      "refs/heads/feature": "a",
+      "refs/tags/v": "a",
+      "refs/heads/makina/x/task": "c",
+      "refs/heads/plan/x": "c",
+      "refs/heads/plans/slug": "c",
+    },
+    ["refs/heads/main"],
+  )
+  expect(sharedGitStateChanges(before, hostOnly)).toEqual([])
+  const witness = state({ "refs/heads/main": "a", "refs/heads/feature": "b", "refs/stash": "s" })
+  expect(sharedGitStateChanges(before, { ...witness, control: "edited" })).toEqual([
+    "ref refs/heads/feature",
+    "ref refs/stash",
+    "ref refs/tags/v",
+    "repository config, hooks or info",
+  ])
 })

@@ -373,7 +373,8 @@ function operationIssue(check: ExecutionCheck): string | undefined {
 
 /**
  * Fixtures copy approved `execution/` plan artifacts onto targets owned by
- * every represented closure (or lifecycle scratch), never onto plan records.
+ * every represented closure (or lifecycle scratch), never onto plan records
+ * or onto a source cited by one of the check's constraints.
  */
 function fixtureOwnershipIssue(
   check: ExecutionCheck,
@@ -381,7 +382,13 @@ function fixtureOwnershipIssue(
   recordPrefix: string,
 ): string | undefined {
   const sources = `${recordPrefix}${EXECUTION_FIXTURE_DIRECTORY}`
+  const constraintSources = new Set(
+    (check.constraints ?? []).flatMap((constraint) => constraint.sources),
+  )
   for (const fixture of check.fixtures ?? []) {
+    // A seeded prototype must never replace the baseline bytes a constraint cites.
+    if (constraintSources.has(fixture.target))
+      return `execution check '${check.name}' fixture target '${fixture.target}' is a constraint source; constraints must prove the baseline file, not a seeded copy`
     if (
       !fixture.source.startsWith(sources) ||
       fixture.target.startsWith("docs/plans/") ||
