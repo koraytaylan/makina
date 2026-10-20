@@ -340,15 +340,18 @@ async function controlDigest(commonDir: string): Promise<string> {
   const nested = await Promise.all(
     SHARED_CONTROL_PATHS.map(async (path) => {
       const entry = await snapshotEntry(commonDir, path)
-      if (entry.kind !== "directory") return [path]
+      if (entry.kind !== "directory") return { path, entry, children: [] }
       const children = await readdir(join(commonDir, path), { recursive: true })
-      return [path, ...children.map((child) => join(path, child))]
+      return { path, entry, children: children.map((child) => join(path, child)) }
     }),
   )
-  const paths = nested.flat().sort()
+  // Reuse each top-level read so the recorded kind is the one that decided recursion.
+  const topLevel = new Map(nested.map(({ path, entry }) => [path, entry]))
+  const paths = nested.flatMap(({ path, children }) => [path, ...children]).sort()
   frameRecord(hash, String(paths.length))
   await forEachSequentially(paths, async (path) => {
-    frameRecord(hash, JSON.stringify(await snapshotEntry(commonDir, path)))
+    const entry = topLevel.get(path) ?? (await snapshotEntry(commonDir, path))
+    frameRecord(hash, JSON.stringify(entry))
   })
   return hash.digest("hex")
 }

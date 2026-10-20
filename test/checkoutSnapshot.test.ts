@@ -1,14 +1,26 @@
 import { afterEach, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { lstat, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises"
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import {
   checkoutState,
+  frameRecord,
   hashRegularFile,
   RegularFileMismatchError,
   restoreCheckout,
   sameCheckout,
+  sharedGitState,
   snapshotEntry,
 } from "../src/checkoutSnapshot.ts"
 import { gitOk, revParse } from "../src/git.ts"
@@ -117,4 +129,58 @@ test("snapshotEntry maps a vanished file, link and FIFO to their entries", async
   const file = await snapshotEntry(root, "input")
   expect(file).toMatchObject({ kind: "file", bytes: "original\n".length })
   expect(file.digest).toBe(createHash("sha256").update("original\n").digest("hex"))
+})
+
+/** Control paths mirrored from the implementation for an independent digest. */
+const CONTROL_PATHS = [
+  "config",
+  "hooks",
+  "info",
+  "objects/info/alternates",
+  "objects/info/http-alternates",
+  "shallow",
+]
+
+/** Reference digest that snapshots every path, top-level ones included, afresh. */
+async function referenceControlDigest(commonDir: string): Promise<string> {
+  const nested = await Promise.all(
+    CONTROL_PATHS.map(async (path) => {
+      if ((await snapshotEntry(commonDir, path)).kind !== "directory") return [path]
+      const children = await readdir(join(commonDir, path), { recursive: true })
+      return [path, ...children.map((child) => join(path, child))]
+    }),
+  )
+  const paths = nested.flat().sort((left, right) => (left < right ? -1 : Number(left > right)))
+  const entries = await Promise.all(paths.map((path) => snapshotEntry(commonDir, path)))
+  const hash = createHash("sha256")
+  frameRecord(hash, String(paths.length))
+  for (const entry of entries) frameRecord(hash, JSON.stringify(entry))
+  return hash.digest("hex")
+}
+
+/** Write `content` at `path` under `root`, creating missing parent directories. */
+async function writeNested(root: string, path: string, content: string): Promise<void> {
+  await mkdir(dirname(join(root, path)), { recursive: true })
+  await writeFile(join(root, path), content)
+}
+
+test("the shared control digest stays byte-identical and tracks top-level and nested edits", async () => {
+  const root = await repository()
+  const commonDir = join(root, ".git")
+  await writeNested(commonDir, "shallow", "")
+  await writeNested(commonDir, "info/exclude", "# local\n")
+  const first = (await sharedGitState(root)).control
+  expect(first).toBe(await referenceControlDigest(commonDir))
+  await writeNested(commonDir, "hooks/pre-commit", "#!/bin/sh\n")
+  const nested = (await sharedGitState(root)).control
+  expect(nested).not.toBe(first)
+  expect(nested).toBe(await referenceControlDigest(commonDir))
+  await writeNested(commonDir, "objects/info/alternates", "/elsewhere\n")
+  const alternates = (await sharedGitState(root)).control
+  expect(alternates).not.toBe(nested)
+  expect(alternates).toBe(await referenceControlDigest(commonDir))
+  await rm(join(commonDir, "shallow"))
+  const removed = (await sharedGitState(root)).control
+  expect(removed).not.toBe(alternates)
+  expect(removed).toBe(await referenceControlDigest(commonDir))
 })
