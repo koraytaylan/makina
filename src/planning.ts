@@ -11,6 +11,7 @@ import { gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
 import { jsonSpans } from "./jsonSpans.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
 import { noop } from "./noop.ts"
+import { packetFilenamePattern } from "./patterns.ts"
 import { validatePlan } from "./plan.ts"
 import {
   createPlanningBranch,
@@ -48,7 +49,6 @@ import {
 import { structuredReply } from "./structuredReply.ts"
 import type { PermissionRule, Plan } from "./types.ts"
 
-const packetFilePattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u
 const REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
 const REJECT_DECISION = /\bREJECT\b/u
 const ACCEPT_DECISION = /\bACCEPT\b/u
@@ -122,7 +122,7 @@ function boundPlanningInput(input: {
   if (input.action === "checkpoint") return { action: "checkpoint" }
   if (input.action === "retire") {
     // The same filename contract as packet authoring, so only a task packet can be removed.
-    if (typeof input.file !== "string" || !packetFilePattern.test(input.file))
+    if (typeof input.file !== "string" || !packetFilenamePattern.test(input.file))
       throw new CorrectablePlanningRequest("retire requires an existing WWSS-slug.md packet file")
     return { action: "retire", file: input.file }
   }
@@ -132,7 +132,7 @@ function boundPlanningInput(input: {
     )
   if (
     typeof input.file !== "string" ||
-    !packetFilePattern.test(input.file) ||
+    !packetFilenamePattern.test(input.file) ||
     typeof input.instructions !== "string" ||
     !input.instructions.trim()
   )
