@@ -113,15 +113,19 @@ function existingAncestor(path: string): Promise<string> {
   })
 }
 
-/** Staged draft names (NNNN-slug) for a repository, sorted. */
+/**
+ * Staged draft names (NNNN-slug) for a repository, sorted. A missing staging
+ * directory has no drafts; any other read failure throws so callers fail closed.
+ */
 export async function listDrafts(root: string): Promise<string[]> {
   try {
     return (await readdir(draftsDir(root), { withFileTypes: true }))
       .filter((entry) => entry.isDirectory() && planDirectoryPattern.test(entry.name))
       .map((entry) => entry.name)
       .sort()
-  } catch {
-    return []
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
+    throw error
   }
 }
 
@@ -138,7 +142,7 @@ export function matchDraftName(drafts: string[], arg: string, staging: string): 
   }
   if (decimalArgumentPattern.test(arg)) {
     const padded = arg.padStart(PLAN_NUMBER_WIDTH, "0")
-    return drafts.find((name) => name.startsWith(`${arg}-`) || name.startsWith(`${padded}-`))
+    return drafts.find((name) => name.startsWith(`${padded}-`))
   }
   return undefined
 }

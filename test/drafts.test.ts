@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import process from "node:process"
 import {
   collectDraftFiles,
@@ -74,6 +74,18 @@ describe("draft staging layout", () => {
     await mkdir(join(staging, "not-a-draft"), { recursive: true })
     expect(await listDrafts(root)).toEqual(["0004-first", "0005-second"])
   })
+
+  test("listDrafts treats a missing staging area as empty but fails closed on other read errors", async () => {
+    base = join(tmpdir(), `makina-drafts-unreadable-${crypto.randomUUID()}`)
+    process.env.MAKINA_DRAFTS_DIR = base
+    const root = "/repo/unreadable-check"
+    expect(await listDrafts(root)).toEqual([])
+    // A file where the staging directory belongs is a read failure, never "no drafts".
+    const staging = draftsDir(root)
+    await mkdir(dirname(staging), { recursive: true })
+    await writeFile(staging, "not a directory")
+    await expect(listDrafts(root)).rejects.toMatchObject({ code: "ENOTDIR" })
+  })
 })
 
 describe("draft argument matching", () => {
@@ -87,6 +99,7 @@ describe("draft argument matching", () => {
   test("matches by number, padded or not", () => {
     expect(matchDraftName(drafts, "4", staging)).toBe("0004-add-math")
     expect(matchDraftName(drafts, "0005", staging)).toBe("0005-other")
+    expect(matchDraftName(drafts, "04", staging)).toBe("0004-add-math")
   })
 
   test("matches by a path inside the staging area", () => {
@@ -96,6 +109,8 @@ describe("draft argument matching", () => {
 
   test("unknown arguments match nothing", () => {
     expect(matchDraftName(drafts, "9999", staging)).toBeUndefined()
+    // Longer than the plan-number width: no four-digit draft can carry it as its prefix.
+    expect(matchDraftName(drafts, "00004", staging)).toBeUndefined()
     expect(matchDraftName(drafts, "nope", staging)).toBeUndefined()
     expect(matchDraftName(drafts, "/elsewhere/0004-add-math", staging)).toBeUndefined()
   })
