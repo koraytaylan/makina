@@ -10,6 +10,7 @@ import {
 
 const EXPECTED_EDITED_CONCURRENCY = 8
 const EXPECTED_VALIDATED_CONCURRENCY = 4
+const EXPECTED_CRLF_CONCURRENCY = 3
 
 const WITH_EVERYTHING = `# Factory run config for this repository.
 
@@ -159,4 +160,66 @@ test("a validation refusal names the config error and keeps it as the cause", ()
   expect(message).toBe(
     `refusing to write settings that fail validation: ${(cause as Error).message}`,
   )
+})
+
+describe("factory.toml editing preserves the file's own formatting", () => {
+  test("edits a CRLF file in place, keeping every line ending and adding no duplicate", () => {
+    const text = 'concurrency = 2\r\nbase_branch = "develop"\r\n'
+    const edited = editedConfig(text, { concurrency: 3, land_strategy: "merge" })
+    expect(edited.text).toBe(
+      'concurrency = 3\r\nbase_branch = "develop"\r\nland_strategy = "merge"\r\n',
+    )
+    expect(edited.config.concurrency).toBe(EXPECTED_CRLF_CONCURRENCY)
+  })
+
+  test("keeps each line's own ending in a mixed file", () => {
+    const text = "concurrency = 2\r\n# note\n"
+    expect(applyConfigValues(text, { concurrency: 3 })).toBe("concurrency = 3\r\n# note\n")
+  })
+
+  test.each([
+    ['"concurrency" = 2\n', "concurrency = 3\n"],
+    ["'concurrency' = 2\n", "concurrency = 3\n"],
+  ])("replaces a quoted key %p in place", (text, expected) => {
+    const edited = editedConfig(text, { concurrency: 3 })
+    expect(edited.text).toBe(expected)
+    expect(edited.config.concurrency).toBe(EXPECTED_CRLF_CONCURRENCY)
+  })
+
+  test("a similarly prefixed key is not mistaken for an editor-owned key", () => {
+    expect(applyConfigValues("concurrency_x = 1\n", { concurrency: 3 })).toBe(
+      "concurrency_x = 1\nconcurrency = 3\n",
+    )
+  })
+
+  test("keeps the inline comment trailing a replaced value", () => {
+    const next = applyConfigValues(WITH_EVERYTHING, { base_branch: "main" })
+    expect(next).toContain('base_branch = "main"   # trunk\n')
+    expect(applyConfigValues("concurrency = 2 # keep two\n", { concurrency: 3 })).toBe(
+      "concurrency = 3 # keep two\n",
+    )
+  })
+
+  test("a # inside a quoted value is part of the value, not a comment", () => {
+    const text = 'base_branch = "team#1" # trunk\n'
+    expect(applyConfigValues(text, { base_branch: "main" })).toBe('base_branch = "main" # trunk\n')
+    expect(applyConfigValues('base_branch = "team#1"\n', { base_branch: "main" })).toBe(
+      'base_branch = "main"\n',
+    )
+  })
+
+  test("inserts into an empty file as one newline-terminated line", () => {
+    expect(applyConfigValues("", { concurrency: 3 })).toBe("concurrency = 3\n")
+  })
+
+  test("inserts after the last top-level line without a stray blank line", () => {
+    expect(applyConfigValues("a = 1\n", { concurrency: 3 })).toBe("a = 1\nconcurrency = 3\n")
+    expect(applyConfigValues("a = 1", { concurrency: 3 })).toBe("a = 1\nconcurrency = 3")
+  })
+
+  test("an insertion before a table keeps its blank separator line", () => {
+    expect(applyConfigValues("a = 1\n\n[caps]\ngate_iterations = 4\n", { concurrency: 3 })).toBe(
+      "a = 1\nconcurrency = 3\n\n[caps]\ngate_iterations = 4\n",
+    )
+  })
 })

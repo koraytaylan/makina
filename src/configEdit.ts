@@ -21,6 +21,8 @@ export const CONFIG_EDIT_KEYS = ["base_branch", "land_strategy", "concurrency"] 
 type ConfigEditKey = (typeof CONFIG_EDIT_KEYS)[number]
 
 const CONTROL_CHARACTER = /\p{Cc}/u
+/** Splits text into lines, capturing each `\n` or `\r\n` ending between them. */
+const LINE_ENDING = /(\r?\n)/u
 
 /**
  * Accept a branch name that can be written as one TOML scalar and matched by
@@ -97,18 +99,107 @@ function tableBoundary(lines: string[]): number {
   return lines.length
 }
 
-function setTopLevelKey(text: string, key: string, value: string): string {
-  const lines = text.split("\n")
-  const boundary = tableBoundary(lines)
-  const pattern = new RegExp(`^\\s*${key}\\s*=.*$`)
-  for (let i = 0; i < boundary; i++) {
-    if (pattern.test(lines[i])) {
-      lines[i] = `${key} = ${value}`
-      return lines.join("\n")
+/**
+ * The whitespace and `#` comment trailing a declaration's last line, or "" when
+ * it has none. A `#` counts only where the declaration before it is complete
+ * TOML, so a `#` inside a quoted value is never mistaken for a comment.
+ * @param declaration The declaration's lines; earlier lines hold a multiline value's start.
+ */
+export function trailingComment(declaration: readonly string[]): string {
+  const last = declaration.at(-1) ?? ""
+  const head = declaration.slice(0, -1)
+  for (let index = last.indexOf("#"); index !== -1; index = last.indexOf("#", index + 1)) {
+    const value = last.slice(0, index)
+    if (isCompleteToml([...head, value].join("\n"))) {
+      const whitespace = value.length - value.trimEnd().length
+      return last.slice(index - whitespace)
     }
   }
-  lines.splice(boundary, 0, `${key} = ${value}`)
-  return lines.join("\n")
+  return ""
+}
+
+/** Whether text parses as TOML on its own, such as a declaration cut before a candidate comment. */
+function isCompleteToml(text: string): boolean {
+  try {
+    parse(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A TOML text as lines plus the `\n` or `\r\n` ending after each of them; the
+ * final line has no ending, so `endings` is always one shorter than `lines`.
+ */
+export interface TomlLines {
+  lines: string[]
+  endings: string[]
+  /** The ending inserted lines take: `\r\n` when the file uses it anywhere, else `\n`. */
+  eol: string
+}
+
+/** Split text into lines without their endings, recording each ending to restore it. */
+export function splitTomlLines(text: string): TomlLines {
+  const parts = text.split(LINE_ENDING)
+  return {
+    lines: parts.filter((_, index) => index % 2 === 0),
+    endings: parts.filter((_, index) => index % 2 === 1),
+    eol: text.includes("\r\n") ? "\r\n" : "\n",
+  }
+}
+
+/** Rejoin split lines with the endings they carry. */
+export function joinTomlLines({ lines, endings }: TomlLines): string {
+  return lines.map((line, index) => `${line}${endings[index] ?? ""}`).join("")
+}
+
+/**
+ * Replace `count` lines at `start` with `replacement`. A replaced block keeps
+ * the ending after its last line, a removed block takes its own endings with it,
+ * and inserted lines take the file's `eol`, so no line's ending is changed.
+ */
+export function spliceTomlLines(
+  text: TomlLines,
+  start: number,
+  count: number,
+  replacement: readonly string[],
+): void {
+  const { lines, endings, eol } = text
+  const atEnd = start + count >= lines.length
+  if (count > 0 && replacement.length > 0) {
+    endings.splice(start, count - 1, ...replacement.slice(1).map(() => eol))
+  } else if (count > 0) {
+    endings.splice(atEnd ? Math.max(0, start - 1) : start, count)
+  } else if (atEnd) {
+    endings.push(...replacement.map(() => eol))
+  } else {
+    endings.splice(start, 0, ...replacement.map(() => eol))
+  }
+  lines.splice(start, count, ...replacement)
+  if (lines.length === 0) lines.push("")
+}
+
+/**
+ * Set one top-level key, replacing a bare or quoted declaration in place with
+ * its trailing comment kept, or inserting it after the last non-blank line
+ * before the first table. Every existing line keeps its own ending.
+ */
+function setTopLevelKey(text: string, key: string, value: string): string {
+  const split = splitTomlLines(text)
+  const { lines } = split
+  const boundary = tableBoundary(lines)
+  const pattern = new RegExp(`^\\s*(?:${key}|"${key}"|'${key}')\\s*=`, "u")
+  const declaration = `${key} = ${value}`
+  const existing = lines.slice(0, boundary).findIndex((line) => pattern.test(line))
+  if (existing === -1) {
+    let insertAt = boundary
+    while (insertAt > 0 && lines[insertAt - 1].trim() === "") insertAt -= 1
+    spliceTomlLines(split, insertAt, 0, [declaration])
+  } else {
+    lines[existing] = `${declaration}${trailingComment([lines[existing]])}`
+  }
+  return joinTomlLines(split)
 }
 
 /**

@@ -139,3 +139,55 @@ test.each(MODEL_ROLES)(
     )
   },
 )
+
+test("a replaced override keeps its trailing comment", () => {
+  const next = editedRoleModel(WITH_MODELS, "developer", "example/new")
+  expect(next).toBe(
+    WITH_MODELS.replace(
+      'developer = "example/developer" # Keep this comment',
+      'developer = "example/new" # Keep this comment',
+    ),
+  )
+})
+
+/** Write `lines` as one text whose every line, the last included, ends with `ending`. */
+const linesText = (lines: readonly string[], ending: string) =>
+  lines.map((line) => `${line}${ending}`).join("")
+
+const HASHED_MODEL = "example/team/model#high"
+
+test("a # inside a model value round-trips and is never taken as a comment", () => {
+  const text = linesText(["[models]", 'architect = "example/old#high" # tuned'], "\n")
+  const next = editedArchitectModel(text, HASHED_MODEL)
+  expect(next).toBe(linesText(["[models]", `architect = "${HASHED_MODEL}" # tuned`], "\n"))
+  expect(parseFactoryConfig(next).models.architect).toBe(HASHED_MODEL)
+  expect(editedArchitectModel(next, "example/new")).toBe(
+    linesText(["[models]", 'architect = "example/new" # tuned'], "\n"),
+  )
+})
+
+const CRLF = "\r\n"
+const ARCHITECT_LINE = 'architect = "example/old"'
+const REVIEWER_LINE = 'reviewer = "example/r"'
+
+test("a CRLF edit keeps every line ending and the rest of the table", () => {
+  const text = linesText(["[models]", ARCHITECT_LINE, REVIEWER_LINE], CRLF)
+  expect(editedArchitectModel(text, "example/new")).toBe(
+    linesText(["[models]", 'architect = "example/new"', REVIEWER_LINE], CRLF),
+  )
+  expect(editedArchitectModel(text, null)).toBe(linesText(["[models]", REVIEWER_LINE], CRLF))
+  expect(editedRoleModel(text, "developer", "example/d")).toBe(
+    linesText(["[models]", 'developer = "example/d"', ARCHITECT_LINE, REVIEWER_LINE], CRLF),
+  )
+})
+
+test("a CRLF file gains a models table with CRLF endings", () => {
+  const next = editedArchitectModel(linesText(['base_branch = "main"'], CRLF), "example/new")
+  expect(next.split(CRLF)).toEqual([
+    'base_branch = "main"',
+    "",
+    "",
+    "[models]",
+    'architect = "example/new"',
+  ])
+})
