@@ -9,6 +9,15 @@ export function buildDirectory(worktree: string): string {
   return join(homedir(), ".cache", "makina", "build", key)
 }
 
+/**
+ * Delete a checkout's build directory, including its Cargo target output; callers
+ * run this once the checkout itself is removed, so no artifacts outlive it.
+ * Missing directories are success.
+ */
+export function removeBuildDirectory(worktree: string): Promise<void> {
+  return rm(buildDirectory(worktree), { recursive: true, force: true })
+}
+
 /** Isolate Cargo artifacts and disposable scratch space without copying or hardlinking caches. */
 export async function executionEnvironment(worktree: string): Promise<{
   variables: Record<string, string>
