@@ -1,13 +1,13 @@
-import { type ActivityInput, type FactoryDeps, factoryActivity } from "./factoryContext.ts"
+import {
+  type ActivityInput,
+  type FactoryDeps,
+  factoryActivity,
+  writeRunActivity,
+} from "./factoryContext.ts"
 import type { GateProgress } from "./gates.ts"
 import type { IntegrationReviewProgress } from "./integrationReview.ts"
 import { ignoreRejection } from "./noop.ts"
-import {
-  type FactoryActivity,
-  formatDuration,
-  formatRemaining,
-  writeFactoryActivity,
-} from "./progress.ts"
+import { type FactoryActivity, formatDuration, formatRemaining } from "./progress.ts"
 import { roleMilestone } from "./sessions.ts"
 
 /** Long integration gate sweeps and reviews report progress often enough to look alive without flooding the chat. */
@@ -41,7 +41,7 @@ function throttledReporter<T>(
     const now = Date.now()
     const report = describe(progress)
     const activity = factoryActivity(report.activity)
-    ignoreRejection(writeFactoryActivity(deps.root, deps.plan.slug, activity))
+    ignoreRejection(writeRunActivity(deps, activity))
     if (!report.final && now - last < INTEGRATION_MILESTONE_INTERVAL_MS) return
     last = now
     const { text, metadata } = report.milestone(activity, now)

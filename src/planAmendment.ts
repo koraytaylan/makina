@@ -5,12 +5,14 @@ import { errorMessage } from "./errorMessage.ts"
 import {
   type FactoryDeps,
   finishTrackedSession,
+  IntegrationReviewStoppedError,
   type IntegrationRound,
   isRecoverableRoleSession,
   MAX_SCOPE_SESSION_RESTARTS,
   resolvedRoleModel,
   roleSessionLossLabel,
   roleTurnOptions,
+  runStopRequested,
   spawnTrackedSession,
 } from "./factoryContext.ts"
 import { git, gitOk, revParse, shortOid } from "./git.ts"
@@ -208,6 +210,9 @@ function amendApprovedPlan(options: {
   assertIntegrationPacket(packet)
   // A vanished amendment architect is replaced with the same findings.
   return repeatSequentially(async (attempt) => {
+    // A run stop observed before a (replacement) architect exists never spawns one.
+    deps.signal?.throwIfAborted()
+    if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
     const head = await revParse(integrationWorktree, "HEAD")
     const sessionId = await spawnTrackedSession(deps, {
       parentID: invokingSessionID,

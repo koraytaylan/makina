@@ -34,7 +34,7 @@ import { gitOk, revParse, shortOid } from "../src/git.ts"
 import { MAX_INTEGRATION_PACKET_BYTES } from "../src/integrationReview.ts"
 import { noop } from "../src/noop.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan, withFrontmatter } from "../src/plan.ts"
-import type { SessionApi } from "../src/sessions.ts"
+import { type SessionApi, SessionInterruptedError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import type { FactoryConfig, Plan } from "../src/types.ts"
 import { roleVerification } from "../src/verification.ts"
@@ -1352,6 +1352,59 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+/** Persist a dashboard stop and end the role turn as the host's interruption does, before the stop poll. */
+async function interruptedByKillSwitch(root: string): Promise<never> {
+  await requestStop(root, "0001-add-math-module", "dashboard")
+  throw new SessionInterruptedError("turn interrupted by the kill switch")
+}
+
+test.each(["develop", "review"] as const)(
+  "a kill-switch stop that interrupts a %s turn before the stop poll keeps every task budget",
+  async (role) => {
+    let interrupted = false
+    /** Interrupt only the first task's first turn in the chosen role. */
+    const interrupts = (kind: string, task: string): boolean => {
+      if (interrupted || kind !== role || !task.startsWith("0101-")) return false
+      interrupted = true
+      return true
+    }
+    const h = await harness(`stop-interrupts-${role}`, "true", {
+      develop: ({ prompt, task }) =>
+        interrupts("develop", task) ? interruptedByKillSwitch(h.root) : devWork(prompt),
+      takeover: DEVELOP,
+      review: ({ task }) =>
+        interrupts("review", task) ? interruptedByKillSwitch(h.root) : verdictReply("ACCEPT"),
+      integration: ACCEPT,
+    })
+    const stopped = await h.run()
+    expect(stopped).toStartWith("stopped safely:")
+    expect(stopped).toContain("reason: stop requested from the dashboard")
+    const saved = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks[
+      "add-math-functions"
+    ]
+    // The interrupted turn is neither a developer failure, a review delivery escalation nor a
+    // lost session: the task keeps its stage and every persisted budget.
+    expect(saved?.stage).toBe(role)
+    expect(saved?.developerFailureCount ?? 0).toBe(0)
+    expect(saved?.developerFailures ?? []).toEqual([])
+    expect(saved?.architectTakenOver ?? false).toBe(false)
+    expect(saved?.transientRetries).toBe(0)
+    expect(saved?.reviewAttempts).toBe(0)
+    expect(saved?.failureReason).toBeUndefined()
+    expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
+      "mark task add-math-functions failed",
+    )
+    expect(h.api.created.some((entry) => String(entry.title).startsWith("Architect: 0101"))).toBe(
+      false,
+    )
+    expect(await h.run()).toStartWith("completed:")
+    expect(h.api.created.some((entry) => String(entry.title).startsWith("Architect: 0101"))).toBe(
+      false,
+    )
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 test(
   "task gates that rewrite project files fail their proof instead of reaching review",
   async () => {
@@ -1887,6 +1940,13 @@ test("terminal implementation provider failures transfer directly to the archite
   })
   try {
     expect(await h.run()).toStartWith("completed:")
+    // The escalated failure history names the missing report rather than leaving it empty.
+    const takeover = h.api.prompts.find((prompt) =>
+      prompt.startsWith("You are the task architect taking over implementation"),
+    )
+    expect(takeover).toContain(
+      "Worker report and diagnosis:\nNo implementation reply was available.\nHost evidence:",
+    )
     expect(
       h.api.created.filter((entry) => String(entry.title).startsWith("Developer: 0101")),
     ).toHaveLength(1)
@@ -5454,6 +5514,28 @@ test(
 )
 
 test(
+  "a fixer session lost at a kill-switch stop is not replaced after the stop",
+  async () => {
+    const h = await harness("stop-lost-fixer", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: () => verdictReply("REJECT", [{ title: "real blocker", severity: "blocker" }]),
+      integrationFix: async () => {
+        await requestStop(h.root, "0001-add-math-module", "dashboard")
+        throw new Error("Session.NotFoundError: integration fixer deleted")
+      },
+    })
+    expect(await h.run()).toStartWith("stopped safely")
+    expect(
+      h.api.created.filter((entry) =>
+        String(entry.title).startsWith("Architect: integration fixes"),
+      ),
+    ).toHaveLength(1)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "productive integration rounds continue past the configured cap and land in one run",
   async () => {
     let fixes = 0
@@ -5537,8 +5619,10 @@ test(
 test(
   "a regression after a no-change fix round is not progress against the best finding count",
   async () => {
-    // Complete reviews report 3, then 1 (fix makes no change), then 2 and 2
-    // (fixes commit): neither 2 is fewer than the best count 1.
+    // Complete reviews report 3, then 1 (fix makes no change), then 2, 2 and 2
+    // (fixes commit): neither 2 is fewer than the best count 1. Each committed
+    // fix is judged by the next complete review, so the fourth round's fix
+    // stalls only once the fifth review reports no improvement.
     const firstFindings = 3
     const bestFindings = 1
     const regressedFindings = 2
@@ -5566,12 +5650,13 @@ test(
     const noProgressCap = 3
     h.config.integrationReviewIterations = noProgressCap
     const report = await h.run()
+    const judgedRounds = counts.length + 1
     expect(report).toStartWith(
-      `failed: integration review did not close (no integration review progress in ${noProgressCap} consecutive round(s) after ${counts.length} total round(s); best review finding count was ${bestFindings}`,
+      `failed: integration review did not close (no integration review progress in ${noProgressCap} consecutive round(s) after ${judgedRounds} total round(s); best review finding count was ${bestFindings}`,
     )
-    expect(reviews).toBe(counts.length)
+    expect(reviews).toBe(judgedRounds)
     expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.integration).toMatchObject({
-      rounds: counts.length,
+      rounds: judgedRounds,
       stalled: noProgressCap,
       lastFindings: bestFindings,
     })
@@ -5675,9 +5760,13 @@ test(
       `role sessions disappeared ${attempts} consecutive times at round 1 after all tasks were accepted`,
     )
     expect(reviews).toBe(attempts)
+    const lastAction = `round 1: a role session disappeared again; session recovery exhausted after ${attempts} attempts`
+    // The failed run names the exhausted recovery once, never a restart that did not happen.
+    expect(report).toContain(`; last action: ${lastAction}`)
+    expect(report).not.toContain("restarting the round in fresh sessions")
     expect(await loadCheckpoint(h.root, "0001-add-math-module")).toMatchObject({
       phase: "failed",
-      integration: { rounds: 0, sessionRecoveries: attempts },
+      integration: { rounds: 0, sessionRecoveries: attempts, lastDetail: lastAction },
     })
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -6079,6 +6168,70 @@ test(
     expect(tasks.map((task) => task.transientRetries).sort()).toEqual([0, 1])
     expect(tasks.every((task) => (task.developerFailureCount ?? 0) === 0)).toBe(true)
     expect(tasks.every((task) => task.stage === "done")).toBe(true)
+    expect(h.logs.some((line) => line.includes("Task checkout changed after review"))).toBe(false)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a lost conflict worker after a reviewed conflict replay lands on the replay's accepted snapshot",
+  async () => {
+    let resolutions = 0
+    const h = await harness("conflict-lost-after-replay", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      resolve: async ({ prompt }) => {
+        resolutions++
+        if (resolutions === 2) throw new Error("Session.NotFoundError: conflict worker deleted")
+        await writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod resolved\n")
+        return "Resolved without git writes."
+      },
+      integration: ACCEPT,
+    })
+    const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
+    const gitModule = await import("../src/git.ts")
+    const originalMerge = gitModule.mergeBranch
+    const originalGitOk = gitModule.gitOk
+    let planMerges = 0
+    // The first two landings of the first task conflict; each replay into the task checkout
+    // reports a conflict without starting a real merge, so aborting it is a no-op.
+    const merge = spyOn(gitModule, "mergeBranch").mockImplementation((cwd, branch, message) => {
+      if (cwd === integration && branch.startsWith("makina/")) {
+        planMerges++
+        if (planMerges <= 2)
+          return Promise.resolve({
+            code: 1,
+            stdout: "",
+            stderr: "CONFLICT (simulated)",
+            conflicts: ["README.md"],
+          })
+      }
+      if (branch.startsWith("plan/") && planMerges <= 2)
+        return Promise.resolve({
+          code: 1,
+          stdout: "",
+          stderr: "CONFLICT (simulated)",
+          conflicts: ["README.md"],
+        })
+      return originalMerge(cwd, branch, message)
+    })
+    const abort = spyOn(gitModule, "gitOk").mockImplementation((cwd, args, options) =>
+      args[0] === "merge" && args[1] === "--abort" && planMerges <= 2
+        ? Promise.resolve("")
+        : originalGitOk(cwd, args, options),
+    )
+    try {
+      expect(await h.run()).toStartWith("completed:")
+    } finally {
+      merge.mockRestore()
+      abort.mockRestore()
+    }
+    // The third landing merges for real, so only the first two conflicts need a worker.
+    expect(resolutions).toBe(2)
+    const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
+    expect(task?.stage).toBe("done")
+    expect(task?.transientRetries).toBe(1)
+    expect(task?.developerFailureCount ?? 0).toBe(0)
     expect(h.logs.some((line) => line.includes("Task checkout changed after review"))).toBe(false)
   },
   FACTORY_TEST_TIMEOUT_MS,

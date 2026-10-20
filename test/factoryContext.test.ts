@@ -1,16 +1,19 @@
 import { expect, test } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { loadCheckpoint } from "../src/checkpoint.ts"
+import { loadCheckpoint, slugDir } from "../src/checkpoint.ts"
 import {
+  clearRunActivity,
   type FactoryDeps,
   persistStop,
   repairFactoryPlanRecord,
   resolvedOrchestratorModel,
   roleSessionLossLabel,
   roleTurnOptions,
+  writeRunActivity,
 } from "../src/factoryContext.ts"
+import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
 import { SessionLostError, SessionNoReplyError } from "../src/sessions.ts"
 import type { Checkpoint, FactoryConfig } from "../src/types.ts"
 
@@ -108,6 +111,54 @@ test("a plan-record repair failure names its cause and the preserved plan branch
     expect(message).toEndWith(" — the plan branch plan/record-repair is preserved")
     expect(cause).toBeInstanceOf(Error)
     expect(message).toContain((cause as Error).message)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+/** Units of work in each test activity snapshot. */
+const ACTIVITY_UNITS = 3
+
+/** A label large enough that its atomic write finishes well after a small one issued later. */
+const LARGE_LABEL_CHARACTERS = 8_000_000
+
+function activitySnapshot(label: string, completed: number): FactoryActivity {
+  return {
+    stage: "review",
+    label,
+    completed,
+    total: ACTIVITY_UNITS,
+    startedAt: 1,
+    updatedAt: completed,
+    lastProgressAt: completed,
+  }
+}
+
+test("overlapping activity updates apply in issue order, so a slow earlier snapshot never wins", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-activity-order-"))
+  try {
+    const owner = { root, plan: { slug: "0001-plan" } } as unknown as FactoryDeps
+    // A detached reporter snapshot is still in flight when the awaited publication is issued.
+    const detached = writeRunActivity(
+      owner,
+      activitySnapshot("x".repeat(LARGE_LABEL_CHARACTERS), 1),
+    )
+    const latest = activitySnapshot("final batch", 2)
+    await writeRunActivity(owner, latest)
+    await detached
+    expect(await readFactoryActivity(root, "0001-plan")).toEqual(latest)
+    // A failed update rejects only its caller; the queue keeps applying later updates.
+    const activityPath = join(slugDir(root, "0001-plan"), "activity.json")
+    await rm(activityPath)
+    await mkdir(activityPath)
+    await expect(writeRunActivity(owner, latest)).rejects.toThrow()
+    await rm(activityPath, { recursive: true })
+    const cleared = clearRunActivity(owner)
+    const stale = writeRunActivity(owner, activitySnapshot("after clear", ACTIVITY_UNITS))
+    await Promise.all([cleared, stale])
+    expect((await readFactoryActivity(root, "0001-plan"))?.label).toBe("after clear")
+    await clearRunActivity(owner)
+    expect(await readFactoryActivity(root, "0001-plan")).toBeUndefined()
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -57,10 +57,14 @@ export async function migrateLocalSettings(root: string): Promise<void> {
   await gitOk(root, ["commit", "-m", "chore: ignore makina factory settings"])
 }
 
-/** Suffix naming the last recorded integration action, or nothing when integration never acted. */
-export function lastIntegrationAction(checkpoint: Checkpoint): string {
+/**
+ * Suffix naming the last recorded integration action, or nothing when
+ * integration never acted or the reported `detail` already names that action,
+ * so a failure that is its own last action is never repeated in full.
+ */
+export function lastIntegrationAction(checkpoint: Checkpoint, detail = ""): string {
   const last = checkpoint.integration?.lastDetail
-  return last ? `; last action: ${last}` : ""
+  return last && !detail.includes(last) ? `; last action: ${last}` : ""
 }
 
 /** Settle a finished worker pool: report a stop or task failure, otherwise integrate and land. */
@@ -135,7 +139,7 @@ async function integrateAndLand(
     return stopAfterReview
   }
   if (!integration.ok) {
-    const detail = `${integration.detail}${lastIntegrationAction(checkpoint)}`
+    const detail = `${integration.detail}${lastIntegrationAction(checkpoint, integration.detail)}`
     checkpoint.phase = "failed"
     checkpoint.failureReason = detail
     await saveCheckpoint(root, checkpoint)

@@ -190,6 +190,9 @@ async function runIntegrationFixer(
   const { integrationWorktree, round, archModel, packet, verify, label } = options
   // Each replacement fixer session continues the same findings.
   await repeatSequentially(async (attempt) => {
+    // A run stop observed before a (replacement) fixer exists never spawns one.
+    deps.signal?.throwIfAborted()
+    if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
     const fixerSessionId = await spawnTrackedSession(deps, {
       parentID: invokingSessionID,
       title: `Architect: integration fixes — round ${round}${label ? ` — ${label}` : ""}`,

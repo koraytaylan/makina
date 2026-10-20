@@ -5,6 +5,7 @@ import {
   sameCheckout,
 } from "./checkoutSnapshot.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { finishTrackedSession, spawnTrackedSession } from "./factoryContext.ts"
 import { shortOid } from "./git.ts"
 import {
   finishRoleSession,
@@ -14,7 +15,6 @@ import {
   roleMilestone,
   type SessionApi,
   type SpawnOptions,
-  spawnSession,
   taskRoleApi,
   taskSessionTitle,
 } from "./sessions.ts"
@@ -274,8 +274,14 @@ async function consultArchitect(
 ): Promise<string> {
   const { task } = entry
   const before = await checkoutState(task.worktree)
-  const api = taskRoleApi(task.api, task.id)
-  const id = await spawnSession(api, {
+  // Role-scoped API, with the coordinator's stop-monitor registration.
+  const tracked = {
+    api: taskRoleApi(task.api, task.id),
+    trackSession: task.trackSession,
+    untrackSession: task.untrackSession,
+  }
+  const { api } = tracked
+  const id = await spawnTrackedSession(tracked, {
     ...task.spawn,
     parentID: task.id,
     directory: task.worktree,
@@ -285,7 +291,6 @@ async function consultArchitect(
     unrestrictedVerification: true,
     permissions: architectVerificationRules(),
   })
-  task.trackSession?.(id)
   let outcome: { reply: string } | { error: unknown }
   try {
     outcome = {
@@ -301,26 +306,13 @@ async function consultArchitect(
   }
   const turnError = "error" in outcome ? outcome.error : undefined
   // Interrupt the architect before judging the checkout so it cannot keep mutating it.
-  const cleanup = await settled(finishTrackedConsultation(task, api, id))
+  const cleanup = await settled(finishTrackedSession(tracked, task.id, id))
   if ("error" in cleanup) {
     await refuseUnconfirmedConsultation(entry, { id, before, cleanup: cleanup.error, turnError })
   }
   await assertReadOnlyConsultation(entry, before, turnError)
   if ("error" in outcome) throw outcome.error
   return outcome.reply.slice(0, MAX_ROLE_SUMMARY_CHARACTERS)
-}
-
-/** Finish the consultation session, releasing its stop-monitor registration however cleanup ends. */
-async function finishTrackedConsultation(
-  task: TaskOrchestrator,
-  api: SessionApi,
-  sessionId: string,
-): Promise<void> {
-  try {
-    await finishRoleSession(api, task.id, sessionId)
-  } finally {
-    task.untrackSession?.(sessionId)
-  }
 }
 
 /** Capture a promise's rejection as data, so a rejected `undefined` still reads as a failure. */

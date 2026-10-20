@@ -95,6 +95,9 @@ const MAX_MERGE_ATTEMPTS = 9
  */
 const CONFLICT_MARKER_PATTERN = /^(?:<{7}|>{7})(?: |\r?$)/mu
 
+/** Failure-history placeholder for a worker that left no implementation report. */
+const NO_IMPLEMENTATION_REPLY = "No implementation reply was available."
+
 /** Git's binary heuristic: a NUL byte within this many leading bytes marks content as binary. */
 const BINARY_SNIFF_BYTES = 8000
 
@@ -182,8 +185,8 @@ function driveFreshOrchestrators(
       if (
         !isRecoverableRoleSession(error) ||
         tstate.stage === "done" ||
-        deps.signal?.aborted ||
-        recoveries > MAX_ROLE_SESSION_RECOVERIES
+        recoveries > MAX_ROLE_SESSION_RECOVERIES ||
+        (await runStopRequested(deps))
       )
         throw error
       tstate.transientRetries = recoveries
@@ -517,7 +520,7 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
       } catch (error) {
         if (error instanceof TaskTerminalError) return error.progress
         if (context.tstate.stage === "done") throw error
-        if (signal.aborted || context.deps.signal?.aborted) {
+        if (signal.aborted || (await runStopRequested(context.deps))) {
           // An interrupted tool call, lost coordinator or run stop is not a task failure: keep the
           // persisted stage and every retry budget, and retire only the interrupted worker.
           await removeDeveloper(context).catch((cleanupError: unknown) =>
@@ -531,6 +534,18 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
       }
     },
   }
+}
+
+/**
+ * Rethrow a role failure unchanged once the task stage or the run is stopping.
+ * A kill switch persists its marker and interrupts every role turn before the
+ * stop monitor's next poll aborts the run signal, so the marker is read here
+ * too: an interrupted turn must keep its persisted stage and every retry,
+ * recovery and escalation budget instead of being classified as a failure.
+ */
+async function rethrowIfStopping(deps: FactoryDeps, error: unknown): Promise<void> {
+  deps.taskSignal?.throwIfAborted()
+  if (await runStopRequested(deps)) throw error
 }
 
 /** Resume at the persisted stage so a replacement orchestrator cannot replay landed or reviewed work. */
@@ -560,6 +575,7 @@ function advanceTaskWithSessionRecovery(
       const { deps, tstate, checkpoint } = context
       signal?.throwIfAborted()
       deps.signal?.throwIfAborted()
+      await rethrowIfStopping(deps, error)
       if (!isRecoverableRoleSession(error)) throw error
       const recoveries = tstate.transientRetries + 1
       if (recoveries > MAX_ROLE_SESSION_RECOVERIES) throw error
@@ -647,7 +663,7 @@ async function advanceTaskStage(
       ) {
         throw new Error("Task checkout changed after review; refusing to land unverified work")
       }
-      return terminalTaskProgress(await acceptTaskReview(state.context))
+      return terminalTaskProgress(await acceptTaskReview(state))
     }
     default:
       throw new Error("refused: unknown task stage")
@@ -681,7 +697,7 @@ async function advanceTaskImplementation(
   try {
     reply = await developTask(context, prompt, instructions)
   } catch (error) {
-    context.deps.taskSignal?.throwIfAborted()
+    await rethrowIfStopping(context.deps, error)
     if (isRecoverableRoleSession(error)) throw error
     if (error instanceof SessionTurnError)
       return escalateTaskBlocker(
@@ -728,7 +744,7 @@ async function escalateTaskBlocker(
   failures.push({
     stage,
     instructions: tstate.implementation?.instructions ?? "",
-    report: tstate.implementation?.report ?? "",
+    report: tstate.implementation?.report || NO_IMPLEMENTATION_REPLY,
     evidence,
   })
   tstate.developerFailures = failures
@@ -769,7 +785,7 @@ async function collectFailureDiagnosis(context: TaskRunContext, evidence: string
     diagnosis =
       report?.status === "FAILED" ? reply : `Invalid failure diagnosis (expected FAILED):\n${reply}`
   } catch (error) {
-    deps.taskSignal?.throwIfAborted()
+    await rethrowIfStopping(deps, error)
     diagnosis = `Failure diagnosis unavailable: ${errorMessage(error)}`
   }
   tstate.implementation.report += `\n\nFailure diagnosis:\n${diagnosis}`
@@ -788,7 +804,7 @@ async function retryTaskImplementation(
   failures.push({
     stage,
     instructions: tstate.implementation?.instructions ?? "",
-    report: tstate.implementation?.report || "No implementation reply was available.",
+    report: tstate.implementation?.report || NO_IMPLEMENTATION_REPLY,
     evidence,
   })
   tstate.developerFailures = failures
@@ -877,7 +893,7 @@ async function advanceTaskReview(
   try {
     review = await requestTaskReview(state.context, instructions)
   } catch (error) {
-    state.context.deps.taskSignal?.throwIfAborted()
+    await rethrowIfStopping(state.context.deps, error)
     if (!(error instanceof ReviewDeliveryError)) throw error
     return escalateTaskBlocker(
       state,
@@ -1098,10 +1114,24 @@ function taskReviewPacket(context: TaskRunContext, diff: string, instructions: s
   return focusedPacket(`${packet}\n\n# Host task gate evidence\n${evidence}`, instructions)
 }
 
-async function acceptTaskReview(context: TaskRunContext): Promise<TaskOutcome> {
+/**
+ * Land an independently accepted task. A conflict replay's fresh acceptance
+ * supersedes the outer accepted snapshot, so a landing restarted after a lost
+ * session compares the checkout with the latest reviewed commit.
+ */
+async function acceptTaskReview(state: TaskDriveState): Promise<TaskOutcome> {
+  const { context } = state
   const { task, statuses, deps, checkpoint, serialized } = context
   await removeDeveloper(context)
-  const landed = await landTask(deps, { checkpoint, task, serialized, statuses })
+  const landed = await landTask(deps, {
+    checkpoint,
+    task,
+    serialized,
+    statuses,
+    onReplayAccepted: (head) => {
+      state.acceptedHead = head
+    },
+  })
   if (!landed) {
     return failTask(context, "landing exhausted its merge budget")
   }
@@ -1127,6 +1157,12 @@ function rejectionChecklist(verdict: Verdict): string {
   ].join("\n")
 }
 
+/** Landing options, plus the hook that adopts a conflict replay's freshly reviewed snapshot. */
+interface TaskLandingRun extends TaskRunOptions {
+  /** Receives the commit a conflict replay's independent review accepted. */
+  onReplayAccepted?: (head: string) => void
+}
+
 /**
  * Merge the task branch into the plan branch, replaying conflicts into the task
  * worktree, within the persisted {@link MAX_MERGE_ATTEMPTS} budget. An exhausted
@@ -1134,7 +1170,7 @@ function rejectionChecklist(verdict: Verdict): string {
  * stage update, merge or conflict-resolution spend.
  * @returns The landed task revision's short OID, or undefined once the budget is spent.
  */
-function landTask(deps: FactoryDeps, options: TaskRunOptions): Promise<string | undefined> {
+function landTask(deps: FactoryDeps, options: TaskLandingRun): Promise<string | undefined> {
   const { checkpoint, task } = options
   const { root } = deps
   const tstate = checkpoint.tasks[task.id]
@@ -1162,7 +1198,7 @@ function landTask(deps: FactoryDeps, options: TaskRunOptions): Promise<string | 
 /** Serialize plan-branch merges, then replay conflicts outside that queue into the task checkout. */
 async function attemptTaskLanding(
   deps: FactoryDeps,
-  options: TaskRunOptions,
+  options: TaskLandingRun,
 ): Promise<{ kind: "retry" } | { kind: "landed"; oid: string }> {
   const { checkpoint, task, serialized } = options
   const integrationWorktree = checkpoint.integrationWorktree
@@ -1276,7 +1312,7 @@ function replayPlanBranch(options: {
  */
 async function resolveTaskConflict(
   deps: FactoryDeps,
-  options: TaskRunOptions,
+  options: TaskLandingRun,
   conflicts: string[],
 ): Promise<void> {
   const { plan } = deps
@@ -1295,7 +1331,7 @@ async function resolveTaskConflict(
   await commitAll(worktree, `chore: resolve plan-branch conflicts for ${task.id}`)
   // The merge can change instruction files under the task's touches.
   context.instructions = await collectInstructionFiles(worktree, task.touches)
-  await verifyConflictReplay(context)
+  options.onReplayAccepted?.(await verifyConflictReplay(context))
 }
 
 /**
@@ -1326,7 +1362,7 @@ async function runConflictImplementation(
       " — conflict resolution",
     )
   } catch (error) {
-    deps.taskSignal?.throwIfAborted()
+    await rethrowIfStopping(deps, error)
     if (isRecoverableRoleSession(error)) {
       // The restarted landing must find its reviewed snapshot, not a half-resolved merge.
       await abortConflictMerge(worktree)
@@ -1435,13 +1471,20 @@ async function replayTaskContext(
   }
 }
 
-/** Conflict edits invalidate prior proof and acceptance; a fresh reviewer must judge the merged tree. */
-async function verifyConflictReplay(context: TaskRunContext): Promise<void> {
+/**
+ * Conflict edits invalidate prior proof and acceptance; a fresh reviewer must judge the merged tree.
+ * @returns The commit the replay's independent review accepted.
+ */
+async function verifyConflictReplay(context: TaskRunContext): Promise<string> {
+  const state: TaskDriveState = { context, stage: "gate", accepted: false }
   try {
-    await verifyReplayRounds({ context, stage: "gate", accepted: false })
+    await verifyReplayRounds(state)
   } finally {
     await removeDeveloper(context)
   }
+  if (!(state.accepted && state.acceptedHead))
+    throw new Error("refused: conflict replay reached landing without an accepted review snapshot")
+  return state.acceptedHead
 }
 
 /**

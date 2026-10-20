@@ -9,6 +9,7 @@ import {
 } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
+  clearRunActivity,
   type FactoryDeps,
   IntegrationReviewStoppedError,
   persistStop,
@@ -40,7 +41,6 @@ import {
 } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan } from "./plan.ts"
-import { clearFactoryActivity } from "./progress.ts"
 import { preserveIntegrationEdits } from "./recover.ts"
 import { parentAbortCause, type StopMonitor, startStopMonitor } from "./runControl.ts"
 import {
@@ -240,7 +240,7 @@ async function admitLockedRun(
   sessions: Set<string>,
 ): Promise<FactoryDeps> {
   announceRoleModels(deps, roleDeps)
-  await clearFactoryActivity(deps.root, deps.plan.slug)
+  await clearRunActivity(deps)
   clearAutoResumeMarker(deps.root, deps.plan.slug)
   return {
     ...roleDeps,
@@ -388,7 +388,7 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
       await persistStop(deps, checkpoint, concurrentFailure(error, deps.signal))
       return stoppedCheckpointReport(deps, checkpoint)
     }
-    const cause = `${errorMessage(error)}${lastIntegrationAction(checkpoint)}`
+    const cause = `${errorMessage(error)}${lastIntegrationAction(checkpoint, errorMessage(error))}`
     checkpoint.phase = "failed"
     checkpoint.failureReason = cause
     await saveCheckpoint(root, checkpoint)

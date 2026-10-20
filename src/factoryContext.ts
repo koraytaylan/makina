@@ -3,14 +3,16 @@ import { join } from "node:path"
 import {
   isStopRequestReason,
   saveCheckpoint,
+  slugDir,
   stopRequested,
   stopRequestReasonSync,
 } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { shortOid } from "./git.ts"
+import { ignoreRejection, noop } from "./noop.ts"
 import { withFrontmatter } from "./plan.ts"
 import { taskPacketRelPath } from "./planPaths.ts"
-import { type FactoryActivity, writeFactoryActivity } from "./progress.ts"
+import { clearFactoryActivity, type FactoryActivity, writeFactoryActivity } from "./progress.ts"
 import type { InstructionFiles } from "./prompts.ts"
 import { repairRunPlanRecord } from "./repair.ts"
 import {
@@ -251,9 +253,12 @@ export async function writeTaskStatus(
   await writeFile(path, withFrontmatter(text, updates))
 }
 
+/** The session API and stop-monitor registration that tracked role sessions need. */
+export type TrackedSessionDeps = Pick<FactoryDeps, "api" | "trackSession" | "untrackSession">
+
 /** Spawn a role session and register it for immediate host interruption on stop. */
 export async function spawnTrackedSession(
-  deps: FactoryDeps,
+  deps: TrackedSessionDeps,
   options: SpawnOptions,
 ): Promise<string> {
   const id = await spawnSession(deps.api, options)
@@ -263,7 +268,7 @@ export async function spawnTrackedSession(
 
 /** Finish and unregister a role session after its host turn is cancelled. */
 export async function finishTrackedSession(
-  deps: FactoryDeps,
+  deps: TrackedSessionDeps,
   parentId: string,
   sessionId: string,
 ): Promise<void> {
@@ -283,9 +288,47 @@ export function factoryActivity(input: ActivityInput): FactoryActivity {
   return { ...input, updatedAt: now, lastProgressAt: now }
 }
 
+/** The run fields that name one plan's activity snapshot. */
+type ActivityOwner = Pick<FactoryDeps, "root" | "plan">
+
+/** The settled tail of each plan's activity update queue; an idle queue removes itself. */
+const activityQueues = new Map<string, Promise<void>>()
+
+/**
+ * Apply one plan's activity updates strictly in issue order. Each write is
+ * atomic on its own but renames in completion order, so an unordered earlier
+ * snapshot could replace a later one; detached reporter snapshots, awaited
+ * publications and the run's clear therefore share one queue. A failed update
+ * rejects only its own caller and never blocks the next one.
+ */
+function queueActivityUpdate(owner: ActivityOwner, update: () => Promise<void>): Promise<void> {
+  const key = slugDir(owner.root, owner.plan.slug)
+  const run = (activityQueues.get(key) ?? Promise.resolve()).then(update)
+  const tail = run.catch(noop)
+  activityQueues.set(key, tail)
+  ignoreRejection(
+    tail.then(() => {
+      if (activityQueues.get(key) === tail) activityQueues.delete(key)
+    }),
+  )
+  return run
+}
+
+/** Replace this plan's activity snapshot, in issue order with every other activity update. */
+export function writeRunActivity(owner: ActivityOwner, activity: FactoryActivity): Promise<void> {
+  return queueActivityUpdate(owner, () =>
+    writeFactoryActivity(owner.root, owner.plan.slug, activity),
+  )
+}
+
+/** Remove this plan's activity snapshot after every activity update issued before it. */
+export function clearRunActivity(owner: ActivityOwner): Promise<void> {
+  return queueActivityUpdate(owner, () => clearFactoryActivity(owner.root, owner.plan.slug))
+}
+
 /** Replace this plan's activity snapshot with a freshly stamped one. */
 export function publishActivity(deps: FactoryDeps, input: ActivityInput): Promise<void> {
-  return writeFactoryActivity(deps.root, deps.plan.slug, factoryActivity(input))
+  return writeRunActivity(deps, factoryActivity(input))
 }
 
 /** Minor observations are recorded follow-ups; blockers and majors must be fixed. */

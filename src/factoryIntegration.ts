@@ -40,23 +40,47 @@ function integrationBudgetFailure(
 }
 
 /**
- * A round is progress only when its fix commits and its complete review found
- * strictly fewer issues than the best (lowest) count of every earlier complete
- * review. That best count is lowered by every complete review, including one
- * whose fix made no change, so a later regression can never count as progress.
+ * Integration progress plus the persisted judgment of a committed fix. The
+ * checkpoint loader keeps unknown fields, so `pendingFix` survives a resume;
+ * only the literal `true` marks a fix awaiting judgment, so a malformed value
+ * can never credit progress.
  */
-function applyRoundProgress(
-  progress: IntegrationProgress,
+export type ConvergenceProgress = IntegrationProgress & {
+  /** A fix committed after a complete review awaits the next complete review's judgment. */
+  pendingFix?: boolean
+}
+
+/**
+ * Settle the no-progress budget for one fix round. A round is productive only
+ * when its fix commits and the NEXT complete review reports strictly fewer
+ * findings than the best (lowest) count of every earlier complete review; a
+ * committed fix therefore stays pending, without touching `stalled`, until
+ * that review judges it. Every complete review lowers the best count, so a
+ * regression never counts as progress. A round whose fix made no change, an
+ * incomplete review and a gate or record repair round each count as one
+ * stalled round and leave any pending fix unjudged; the round ceiling still
+ * bounds a fix no complete review ever judges.
+ */
+export function settleFixProgress(
+  progress: ConvergenceProgress,
   result: Extract<IntegrationRound, { kind: "fix" }>,
-): boolean {
-  if (result.complete === false) return false
-  // Gate/record repair commits are not review convergence: only a complete
-  // review with strictly fewer findings may reset the no-progress budget.
-  if (result.findings === undefined) return false
+): void {
+  const count = result.complete === false ? undefined : result.findings
+  if (count === undefined) {
+    progress.stalled += 1
+    return
+  }
   const best = progress.lastFindings
-  const improved = best === undefined || result.findings < best
-  if (improved) progress.lastFindings = result.findings
-  return result.changed && improved
+  if (progress.pendingFix === true) {
+    progress.stalled = best === undefined || count < best ? 0 : progress.stalled + 1
+  }
+  progress.lastFindings = best === undefined ? count : Math.min(best, count)
+  if (result.changed) {
+    progress.pendingFix = true
+    return
+  }
+  progress.pendingFix = undefined
+  progress.stalled += 1
 }
 
 /** A stop observed before a round ran anything. */
@@ -71,7 +95,7 @@ function roundBoundaryStop(deps: FactoryDeps): IntegrationOutcome {
 async function settleIntegrationRound(options: {
   deps: FactoryDeps
   checkpoint: Checkpoint
-  progress: IntegrationProgress
+  progress: ConvergenceProgress
   result: IntegrationRound
   round: number
 }): Promise<IntegrationOutcome | undefined> {
@@ -103,11 +127,14 @@ async function settleIntegrationRound(options: {
     // contract must receive a complete fresh review, not a delta against it.
     progress.lastDetail = result.detail
     progress.reviewedHead = undefined
+    // A pending fix is never judged by a review of a different contract.
+    progress.pendingFix = undefined
     await saveCheckpoint(deps.root, checkpoint)
     return undefined
   }
   if (result.kind === "accept") {
     progress.stalled = 0
+    progress.pendingFix = undefined
     progress.lastDetail = result.detail
     await saveCheckpoint(deps.root, checkpoint)
     return { ok: true, rounds: round, followUps: result.followUps ?? [], plan: deps.plan }
@@ -124,7 +151,7 @@ async function settleIntegrationRound(options: {
     await saveCheckpoint(deps.root, checkpoint)
     return { ok: false, detail: result.detail }
   }
-  progress.stalled = applyRoundProgress(progress, result) ? 0 : progress.stalled + 1
+  settleFixProgress(progress, result)
   progress.lastDetail = result.detail
   await saveCheckpoint(deps.root, checkpoint)
   return undefined
@@ -146,7 +173,7 @@ export function integrationReview(
   // Rebound (never mutated in place) when an amendment replaces the contract.
   let deps = runDeps
   const failures: { previous?: string } = {}
-  const progress = checkpoint.integration ?? { rounds: 0, stalled: 0 }
+  const progress: ConvergenceProgress = checkpoint.integration ?? { rounds: 0, stalled: 0 }
   checkpoint.integration = progress
   const noProgressCap = Math.max(1, config.integrationReviewIterations)
   const ceiling = noProgressCap * INTEGRATION_ROUND_CEILING_FACTOR
@@ -206,12 +233,16 @@ async function recoverLostIntegrationSession(options: {
   if (!isSessionLostError(error)) throw error
   const recoveries = (progress.sessionRecoveries ?? 0) + 1
   progress.sessionRecoveries = recoveries
-  progress.lastDetail = `round ${round}: a role session disappeared; restarting the round in fresh sessions`
+  const exhausted = recoveries > MAX_ROLE_SESSION_RECOVERIES
+  // A failed run's last action is the exhausted recovery, never a restart that did not happen.
+  progress.lastDetail = exhausted
+    ? `round ${round}: a role session disappeared again; session recovery exhausted after ${recoveries} attempts`
+    : `round ${round}: a role session disappeared; restarting the round in fresh sessions`
   deps.log(
     `integration ${progress.lastDetail} (${recoveries}/${MAX_ROLE_SESSION_RECOVERIES}): ${errorMessage(error)}`,
   )
   await saveCheckpoint(deps.root, checkpoint)
-  if (recoveries <= MAX_ROLE_SESSION_RECOVERIES) return undefined
+  if (!exhausted) return undefined
   return {
     ok: false,
     detail: `role sessions disappeared ${recoveries} consecutive times at round ${round} after all tasks were accepted; the host keeps deleting the run's session family, so a fresh invocation or a durable host session is required`,
