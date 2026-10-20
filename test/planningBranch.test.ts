@@ -13,6 +13,7 @@ import { compareCodeUnits } from "../src/compare.ts"
 import { gitOk, revParse } from "../src/git.ts"
 import {
   approvePlanningBranch,
+  claimPlanningBranch,
   createPlanningBranch,
   listPlanningRecords,
   PLANNING_RECORD_EXTENSION,
@@ -175,6 +176,61 @@ test("an existing branch is detected even when a tag shares its name", async () 
   ])
   expect(second.branch).toBe("plans/math-tools-2")
   expect(second.plans.map((plan) => plan.slug)).toEqual(["0002-math-ui"])
+})
+
+test("a name claimed by another process after the snapshot is skipped, never overwritten", async () => {
+  const root = await fixture()
+  const baseOid = await revParse(root, "refs/heads/main")
+  // Another process claims plans/math-tools after this attempt listed no plans/ branches.
+  await gitOk(root, ["update-ref", "refs/heads/plans/math-tools", baseOid])
+  expect(await claimPlanningBranch(root, "math-tools", baseOid, new Set())).toBe(
+    "plans/math-tools-2",
+  )
+  expect(await revParse(root, "refs/heads/plans/math-tools")).toBe(baseOid)
+  expect(await revParse(root, "refs/heads/plans/math-tools-2")).toBe(baseOid)
+})
+
+test("a claim failure other than a taken name propagates without advancing", async () => {
+  const root = await fixture()
+  const baseOid = await revParse(root, "refs/heads/main")
+  // A nested ref makes the bare name impossible to create although it does not exist.
+  await gitOk(root, ["update-ref", "refs/heads/plans/math-tools/nested", baseOid])
+  await expect(claimPlanningBranch(root, "math-tools", baseOid, new Set())).rejects.toThrow(
+    "cannot create planning branch plans/math-tools",
+  )
+  expect(await gitOk(root, ["branch", "--list", "plans/math-tools-*"])).toBe("")
+})
+
+test("a failed attach removes only the branch this attempt claimed", async () => {
+  const root = await fixture()
+  const baseOid = await revParse(root, "refs/heads/main")
+  await gitOk(root, ["update-ref", "refs/heads/plans/math-tools", baseOid])
+  // A non-empty directory where the claimed branch's worktree belongs fails the attach.
+  const blocked = join(planningDirectory(root), "math-tools-2")
+  await mkdir(blocked, { recursive: true })
+  await writeFile(join(blocked, "occupied"), "foreign\n")
+  await expect(createPlanningBranch(root, "math-tools", "main", [mathCore])).rejects.toThrow()
+  expect(await revParse(root, "refs/heads/plans/math-tools")).toBe(baseOid)
+  expect((await gitOk(root, ["branch", "--list", "plans/*"])).trim()).toBe("plans/math-tools")
+})
+
+test("a non-directory plan records root is refused naming its exact component", async () => {
+  const root = await fixture()
+  await writeFile(join(root, "docs"), "not a directory\n")
+  await gitOk(root, ["add", "docs"])
+  await gitOk(root, ["commit", "-qm", "chore: docs file"])
+  await expect(createPlanningBranch(root, "math-tools", "main", [mathCore])).rejects.toThrow(
+    "unsafe planning directory: docs",
+  )
+  await gitOk(root, ["rm", "-q", "docs"])
+  await mkdir(join(root, "docs"))
+  await writeFile(join(root, "docs", "plans"), "not a directory\n")
+  await gitOk(root, ["add", "docs/plans"])
+  await gitOk(root, ["commit", "-qm", "chore: plans file"])
+  await expect(createPlanningBranch(root, "math-tools", "main", [mathCore])).rejects.toThrow(
+    "unsafe planning directory: docs/plans",
+  )
+  expect(await gitOk(root, ["branch", "--list", "plans/*"])).toBe("")
 })
 
 test("corrupt or malformed planning records fail closed naming the file", async () => {

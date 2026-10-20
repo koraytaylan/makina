@@ -36,7 +36,7 @@ import { verificationIssue } from "./planChecks.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir } from "./planPaths.ts"
 import { verifyPlanRecordReadiness } from "./repair.ts"
-import { forEachSequentially } from "./sequential.ts"
+import { foldSequentially, forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
 import { readPlanStatusMarker } from "./status.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 
@@ -53,6 +53,8 @@ export const PLANNING_RECORD_EXTENSION = ".json"
 const WITHOUT_HOOKS = ["-c", "core.hooksPath=/dev/null"] as const
 /** The `git worktree list --porcelain` line naming one registered checkout. */
 const WORKTREE_LINE_PREFIX = "worktree "
+/** The `git ls-tree` entry prefix of a directory (a tree object). */
+const TREE_ENTRY_PREFIX = "040000 tree "
 
 /** Root of every repository's persistent planning worktrees and records. */
 function planningHome(): string {
@@ -146,27 +148,8 @@ export async function createPlanningBranch(
     ...published,
     ...pending.flatMap((batch) => batch.plans.map((plan) => plan.slug)),
   ])
-  // `strip=2` always yields the exact `plans/...` name; `short` turns into `heads/plans/...`
-  // when a tag or remote ref shares the name, which would hide the existing branch.
-  const branches = new Set(
-    (
-      await gitOk(root, [
-        "for-each-ref",
-        "--format=%(refname:strip=2)",
-        `refs/heads/${PLANNING_BRANCH_PREFIX}`,
-      ])
-    )
-      .trim()
-      .split("\n"),
-  )
-  let branch = `${PLANNING_BRANCH_PREFIX}${slug}`
-  let suffix = 1
-  while (branches.has(branch)) {
-    suffix += 1
-    branch = `${PLANNING_BRANCH_PREFIX}${slug}-${suffix}`
-  }
+  const branch = await claimPlanningBranch(root, slug, baseOid)
   const directory = join(planningDirectory(repository), branch.slice(PLANNING_BRANCH_PREFIX.length))
-  await mkdir(dirname(directory), { recursive: true })
   const record: PlanningRecord = {
     branch,
     root,
@@ -178,9 +161,8 @@ export async function createPlanningBranch(
   }
   let attached = false
   try {
-    await serializedWorktree(() =>
-      gitOk(root, ["worktree", "add", "-b", branch, directory, baseOid]),
-    )
+    await mkdir(dirname(directory), { recursive: true })
+    await serializedWorktree(() => gitOk(root, ["worktree", "add", directory, branch]))
     attached = true
     await safePlanningParents(directory, PLAN_RECORDS_ROOT)
     await savePlanningRecord(record)
@@ -192,12 +174,61 @@ export async function createPlanningBranch(
 }
 
 /**
+ * Atomically claim the first free `plans/<slug>[-N]` branch at `baseOid`. Names in
+ * the `taken` snapshot (by default the current `plans/` branches) are skipped, and
+ * each candidate is created with a create-only `update-ref` (the all-zero old value
+ * fails when the ref exists), so a concurrent process that claimed the name after
+ * the snapshot is never overwritten: the claim moves on to the next suffix. Any
+ * other failure propagates. The returned branch was created by this call alone.
+ */
+export async function claimPlanningBranch(
+  root: string,
+  slug: string,
+  baseOid: string,
+  taken?: ReadonlySet<string>,
+): Promise<string> {
+  const snapshot = taken ?? (await planningBranchNames(root))
+  // The all-zero object name of the repository's hash format (SHA-1 or SHA-256).
+  const absent = "0".repeat(baseOid.length)
+  // Attempt 0 is the bare slug; attempt N > 0 is the `-${N + 1}` suffix.
+  return await repeatSequentially(async (attempt) => {
+    const branch = `${PLANNING_BRANCH_PREFIX}${slug}${attempt === 0 ? "" : `-${attempt + 1}`}`
+    if (snapshot.has(branch)) return REPEAT
+    const claim = await git(root, ["update-ref", `refs/heads/${branch}`, baseOid, absent])
+    if (claim.code === 0) return branch
+    // Only a name another process now holds advances the suffix; a ref that still does
+    // not exist means the claim failed for a real reason, which must not be masked.
+    if (await branchExists(root, branch)) return REPEAT
+    throw new Error(`cannot create planning branch ${branch}: ${claim.stderr.trim()}`)
+  })
+}
+
+/** Current `plans/` branch names, used to skip names that are certainly taken. */
+async function planningBranchNames(root: string): Promise<Set<string>> {
+  // `strip=2` always yields the exact `plans/...` name; `short` turns into `heads/plans/...`
+  // when a tag or remote ref shares the name, which would hide the existing branch.
+  return new Set(
+    (
+      await gitOk(root, [
+        "for-each-ref",
+        "--format=%(refname:strip=2)",
+        `refs/heads/${PLANNING_BRANCH_PREFIX}`,
+      ])
+    )
+      .trim()
+      .split("\n"),
+  )
+}
+
+/**
  * Best-effort removal of a planning branch and worktree whose record was never
  * published: nothing could list, approve or clean them up, and a retry would
- * otherwise take a suffixed name. The worktree is removed only when this attempt
- * attached it, and the branch is deleted only while it still points at the
- * planning baseline (an atomic compare-and-delete), so no planning commit or
- * foreign checkout is lost. Cleanup failures never replace the original error.
+ * otherwise take a suffixed name. Only a branch this attempt claimed with
+ * {@link claimPlanningBranch} reaches here, so a concurrent process's branch of
+ * the same name is never a candidate. The worktree is removed only when this
+ * attempt attached it, and the branch is deleted only while it still points at
+ * the planning baseline (an atomic compare-and-delete), so no planning commit is
+ * lost. Cleanup failures never replace the original error.
  */
 async function discardUnrecordedBranch(
   root: string,
@@ -247,13 +278,26 @@ async function changedPaths(directory: string, args: string[]): Promise<string[]
     .filter(Boolean)
 }
 
+/**
+ * Require every existing component of the plan records root at `oid` to be a tree,
+ * walking {@link PLAN_RECORDS_ROOT} one segment at a time; the first absent segment
+ * ends the check because the planning branch creates the rest.
+ */
 async function validateBaseTree(root: string, oid: string): Promise<void> {
-  const docs = await gitOk(root, ["ls-tree", oid, "--", "docs"])
-  if (!docs) return
-  if (!docs.startsWith("040000 tree ")) throw new Error("unsafe planning directory: docs")
-  const plans = await gitOk(root, ["ls-tree", `${oid}:docs`, "--", "plans"])
-  if (plans && !plans.startsWith("040000 tree "))
-    throw new Error("unsafe planning directory: docs/plans")
+  await foldSequentially<string, string | undefined>(
+    PLAN_RECORDS_ROOT.split("/"),
+    "",
+    async (parent, segment) => {
+      if (parent === undefined) return
+      const tree = parent ? `${oid}:${parent}` : oid
+      const path = parent ? `${parent}/${segment}` : segment
+      const entry = await gitOk(root, ["ls-tree", tree, "--", segment])
+      if (!entry) return
+      if (!entry.startsWith(TREE_ENTRY_PREFIX))
+        throw new Error(`unsafe planning directory: ${path}`)
+      return path
+    },
+  )
 }
 
 /** Atomically publish host state outside the branch, never as a model-authored readiness marker. */
