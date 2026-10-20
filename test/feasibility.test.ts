@@ -13,6 +13,7 @@ import {
 import { parseFactoryConfig } from "../src/config.ts"
 import { runFactory } from "../src/factory.ts"
 import {
+  configuredModelIssue,
   configuredModelRefusal,
   feasibilityIssue,
   implementationAdmission,
@@ -269,6 +270,38 @@ test("the structural precheck refuses, finds nothing, or proceeds without any wi
     kind: "proceed",
     saved: undefined,
   })
+})
+
+test("a configured model issue names the first missing role in role order and skips unset roles", async () => {
+  const config = parseFactoryConfig(
+    [
+      'base_branch = "main"',
+      "[models]",
+      'reviewer = "test/missing-reviewer"',
+      'developer = "test/missing-developer"',
+      'orchestrator = "test/present"',
+    ].join("\n"),
+  )
+  const lookups: string[] = []
+  const modelExists = (model: string, root: string) => {
+    lookups.push(`${model} in ${root}`)
+    return Promise.resolve(model === "test/present")
+  }
+  expect(await configuredModelIssue("/repository", config, modelExists)).toBe(
+    configuredModelRefusal("developer", "test/missing-developer"),
+  )
+  // Every configured role is looked up exactly once; unset roles never are.
+  const expected = [
+    "test/missing-developer in /repository",
+    "test/missing-reviewer in /repository",
+    "test/present in /repository",
+  ]
+  expect(lookups).toHaveLength(expected.length)
+  expect(new Set(lookups)).toEqual(new Set(expected))
+  expect(await configuredModelIssue("/repository", config)).toBeUndefined()
+  expect(
+    await configuredModelIssue("/repository", config, () => Promise.resolve(true)),
+  ).toBeUndefined()
 })
 
 test("admission checks the cheap structure before configured models, then refuses a missing model", async () => {

@@ -1,6 +1,7 @@
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
+import type { ReadinessModelLookup } from "./feasibility.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { repairPacket } from "./prompts.ts"
 import {
@@ -47,10 +48,10 @@ const ROLES = ["orchestrator", "architect"] as const satisfies readonly RepairMo
 export class RepairAgents {
   private readonly runs = new Map<string, RepairRun>()
   private readonly api: SessionApi
-  private readonly modelExists: (model: string, root: string) => Promise<boolean>
+  private readonly modelExists: ReadinessModelLookup
   private readonly shutdown = new AbortController()
 
-  constructor(api: SessionApi, modelExists: (model: string, root: string) => Promise<boolean>) {
+  constructor(api: SessionApi, modelExists: ReadinessModelLookup) {
     this.api = api
     this.modelExists = modelExists
   }

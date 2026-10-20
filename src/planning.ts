@@ -6,7 +6,7 @@ import { frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { EXECUTION_FIXTURE_DIRECTORY, planRecordPrefix } from "./executionContract.ts"
-import { verifyPlanningExecution } from "./feasibility.ts"
+import { type ReadinessModelLookup, verifyPlanningExecution } from "./feasibility.ts"
 import { gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
 import { jsonSpans } from "./jsonSpans.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
@@ -327,11 +327,7 @@ export class Planning {
 
   constructor(
     private readonly api: SessionApi,
-    private readonly modelExists: (
-      model: string,
-      root: string,
-      signal?: AbortSignal,
-    ) => Promise<boolean>,
+    private readonly modelExists: ReadinessModelLookup,
   ) {}
 
   /** A new explicit command replaces only an idle decomposition, never active work or its branch. */

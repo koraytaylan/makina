@@ -24,8 +24,15 @@ const TABLE_HEADER_ROWS = 2
 const TABLE_DELIMITER = /(?<!\\)\|/u
 const TABLE_EDGE_PIPES = /^\||(?<!\\)\|$/gu
 
-/** Optional host catalog lookup; it never selects a replacement model. */
-export type ReadinessModelLookup = (model: string, root: string) => Promise<boolean>
+/**
+ * Host catalog lookup for a model reference in `root`; an optional `signal`
+ * bounds the request. It never selects a replacement model.
+ */
+export type ReadinessModelLookup = (
+  model: string,
+  root: string,
+  signal?: AbortSignal,
+) => Promise<boolean>
 
 /**
  * Refusal for a factory.toml role model the host catalog lacks; every admission
@@ -35,7 +42,12 @@ export function configuredModelRefusal(role: ModelRole, value: string): string {
   return `refused: factory.toml models.${role} = "${value}" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own`
 }
 
-async function configuredModelIssue(
+/**
+ * The refusal for the first configured role model, in {@link MODEL_ROLES}
+ * order, that the host catalog lacks; unset roles are not looked up and no
+ * lookup means no refusal.
+ */
+export async function configuredModelIssue(
   root: string,
   config: FactoryConfig,
   modelExists?: ReadinessModelLookup,

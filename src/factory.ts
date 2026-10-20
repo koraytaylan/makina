@@ -7,7 +7,6 @@ import {
   planBranchName,
   saveCheckpoint,
 } from "./checkpoint.ts"
-import { MODEL_ROLES } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
   type FactoryDeps,
@@ -25,7 +24,7 @@ import {
   migrateLocalSettings,
 } from "./factoryFinalize.ts"
 import {
-  configuredModelRefusal,
+  configuredModelIssue,
   implementationPrecheck,
   implementationReadiness,
 } from "./feasibility.ts"
@@ -292,23 +291,17 @@ function catalogLookup(deps: FactoryDeps): (model: string) => Promise<boolean> {
  * Resolve all role models once, before any preflight work; unset roles inherit
  * a deliberate parent selection, never its work. A configured override missing
  * from the catalog is a returned refusal naming the factory.toml entry, checked
- * first in {@link MODEL_ROLES} order; every distinct reference is looked up once.
+ * by {@link configuredModelIssue} in role order; every distinct reference is
+ * looked up once.
  * @throws {Error} When an unset role must inherit but the main chat has no
  *   selected model, or that inherited model is unavailable.
  */
 async function resolveRoleDependencies(deps: FactoryDeps): Promise<RoleModelResolution> {
   const configured = deps.config.models
   const available = catalogLookup(deps)
-  const missing = (
-    await Promise.all(
-      MODEL_ROLES.map(async (role) => {
-        const value = configured[role]
-        return value && !(await available(value)) ? { role, value } : undefined
-      }),
-    )
-  ).find((issue) => issue !== undefined)
-  if (missing) {
-    return { kind: "refused", message: configuredModelRefusal(missing.role, missing.value) }
+  const refusal = await configuredModelIssue(deps.root, deps.config, (model) => available(model))
+  if (refusal) {
+    return { kind: "refused", message: refusal }
   }
   const inherited = await inheritedRoleModel(deps, configured, available)
   const models = {
