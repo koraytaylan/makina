@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { chmod, lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import process from "node:process"
 import {
   commitAll,
@@ -13,6 +13,7 @@ import {
   serializedWorktree,
   statusClean,
   tryRepositoryRoot,
+  withDisposableScratchCheckout,
   withDisposableWorktree,
 } from "../src/git.ts"
 
@@ -23,6 +24,10 @@ const SHA1_HEX_LENGTH = 40
 const MISSING_OBJECT = "0".repeat(SHA1_HEX_LENGTH)
 /** Owner-executable hook permissions. */
 const EXECUTABLE_MODE = 0o755
+/** Owner read and execute only: the directory's entries cannot be deleted. */
+const UNDELETABLE_ENTRIES = 0o500
+/** Owner read, write and execute. */
+const OWNER_ALL = 0o700
 const roots: string[] = []
 
 afterEach(async () => {
@@ -95,6 +100,77 @@ test("failed work still removes the checkout and keeps its own error", async () 
   ).rejects.toThrow("work failed")
   expect(failures).toEqual([])
   expect(await registeredWorktrees(root)).toBe(1)
+})
+
+test("a scratch checkout lives in fresh scratch and deletes it on every exit", async () => {
+  const { root } = await repository()
+  const failures: string[] = []
+  const onCleanupFailure = (step: string) => failures.push(step)
+  const checkouts: string[] = []
+  const value = await withDisposableScratchCheckout(
+    root,
+    { ref: "HEAD", name: "probe", onCleanupFailure },
+    async (directory) => {
+      checkouts.push(directory)
+      return await Bun.file(join(directory, "tracked.txt")).text()
+    },
+  )
+  const failure = new Error("work failed")
+  await expect(
+    withDisposableScratchCheckout(
+      root,
+      { ref: "HEAD", name: "probe", onCleanupFailure },
+      (directory) => {
+        checkouts.push(directory)
+        return Promise.reject(failure)
+      },
+    ),
+  ).rejects.toBe(failure)
+  expect(value).toBe("base\n")
+  expect(failures).toEqual([])
+  expect(checkouts.map((directory) => basename(directory))).toEqual(["probe", "probe"])
+  // Each run gets its own scratch directory, and both are gone afterwards.
+  expect(new Set(checkouts.map((directory) => dirname(directory))).size).toBe(2)
+  const scratchLeft = await Promise.all(
+    checkouts.map((directory) =>
+      lstat(dirname(directory)).then(
+        () => true,
+        () => false,
+      ),
+    ),
+  )
+  expect(scratchLeft).toEqual([false, false])
+  expect(await registeredWorktrees(root)).toBe(1)
+})
+
+test("a failed scratch deletion is reported by name and keeps the work's result", async () => {
+  const { root } = await repository()
+  const failures: string[] = []
+  const locked: string[] = []
+  try {
+    const value = await withDisposableScratchCheckout(
+      root,
+      { ref: "HEAD", name: "probe", onCleanupFailure: (step) => failures.push(step) },
+      async (directory) => {
+        const entry = join(dirname(directory), "locked")
+        await mkdir(entry)
+        await writeFile(join(entry, "pinned.txt"), "pinned\n")
+        await chmod(entry, UNDELETABLE_ENTRIES)
+        locked.push(entry)
+        return "result"
+      },
+    )
+    expect(value).toBe("result")
+    expect(failures).toEqual(["delete scratch"])
+    expect(await registeredWorktrees(root)).toBe(1)
+  } finally {
+    await Promise.all(
+      locked.map(async (entry) => {
+        await chmod(entry, OWNER_ALL)
+        await rm(dirname(entry), { recursive: true, force: true })
+      }),
+    )
+  }
 })
 
 test("worktree mutations run strictly in series and a failure does not block the queue", async () => {

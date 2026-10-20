@@ -10,7 +10,6 @@ import {
   repoKey,
 } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { executionEnvironment, removeBuildDirectory } from "./execution.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
@@ -23,7 +22,7 @@ import {
   revParse,
   serializedWorktree,
   statusClean,
-  withDisposableWorktree,
+  withDisposableScratchCheckout,
 } from "./git.ts"
 import { runExecutionChecks } from "./lifecycle.ts"
 import { ignoreMessage } from "./noop.ts"
@@ -543,39 +542,13 @@ export async function withApprovalCheckout<T>(
   log: (message: string) => void,
   work: (directory: string) => Promise<T>,
 ): Promise<T> {
-  const environment = await executionEnvironment(root)
-  const scratch = environment.variables.TMPDIR
-  if (!scratch) {
-    await environment.dispose()
-    throw new Error("approval scratch directory is unavailable")
-  }
-  const directory = join(scratch, "approval")
   const onCleanupFailure = (step: string, error: unknown): void =>
     log(`approval checkout cleanup could not ${step}: ${errorMessage(error)}`)
-  try {
-    return await withDisposableWorktree(root, { ref, directory, onCleanupFailure }, work)
-  } finally {
-    await cleanupSteps(onCleanupFailure, [
-      ["delete scratch", () => environment.dispose()],
-      // The path is unique, so its build output can never be reused.
-      ["delete build output", () => removeBuildDirectory(directory)],
-    ])
-  }
-}
-
-/**
- * Run cleanup steps in order, each after the previous one finished; a failed
- * step is reported to `onCleanupFailure` and never thrown, so cleanup cannot mask the work's outcome.
- */
-async function cleanupSteps(
-  onCleanupFailure: (step: string, error: unknown) => void,
-  steps: Array<[string, () => Promise<unknown>]>,
-): Promise<void> {
-  await forEachSequentially(steps, async ([name, step]) => {
-    await step().catch((error: unknown) => {
-      onCleanupFailure(name, error)
-    })
-  })
+  return await withDisposableScratchCheckout(
+    root,
+    { ref, name: "approval", onCleanupFailure },
+    work,
+  )
 }
 
 /**

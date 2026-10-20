@@ -11,7 +11,6 @@ import {
 } from "./checkoutSnapshot.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { executionEnvironment, removeBuildDirectory } from "./execution.ts"
 import { type ExecutionBaselineOptions, executionBaselineIssues } from "./executionBaseline.ts"
 import {
   applicableConstraints,
@@ -20,8 +19,7 @@ import {
   planRecordPrefix,
 } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
-import { git, gitOk, revParse, withDisposableWorktree } from "./git.ts"
-import { noop } from "./noop.ts"
+import { git, gitOk, revParse, withDisposableScratchCheckout } from "./git.ts"
 import { pendingTasks, taskChecks } from "./planChecks.ts"
 import { foldSequentially, forEachSequentially, mapSequentially } from "./sequential.ts"
 import type { ExecutionCheck, ExecutionConstraint, FactoryConfig, Gate, Plan } from "./types.ts"
@@ -339,32 +337,19 @@ export async function isolatedCheckout<T>(
   work: (directory: string) => Promise<T>,
 ): Promise<T> {
   const base = await revParse(root, ref)
-  const environment = await executionEnvironment(root)
-  const directory = join(environment.variables.TMPDIR!, "lifecycle")
-  try {
-    // Hidden checkout hooks must not provision dependencies and conceal a missing approved setup route.
-    return await withDisposableWorktree(root, { ref: base, directory }, async (checkout) => {
+  // Hidden checkout hooks must not provision dependencies and conceal a missing approved setup route.
+  // Unlike real task checkouts, witness checkouts never resume or reuse build output.
+  return await withDisposableScratchCheckout(
+    root,
+    { ref: base, name: "lifecycle" },
+    async (checkout) => {
       const result = await work(checkout)
       if ((await revParse(checkout, "HEAD")) !== base)
         throw new Error("Execution witness changed Git history")
       await assertDetached(checkout)
       return result
-    })
-  } finally {
-    // Unlike real task checkouts, witness checkouts never resume or reuse build output.
-    await disposeWitnessScratch([environment.dispose, () => removeBuildDirectory(directory)])
-  }
-}
-
-/**
- * Attempt every witness scratch cleanup step in order, like the disposable
- * checkout's own cleanup: a failed step neither skips the next one nor
- * replaces the witness's result or error.
- */
-async function disposeWitnessScratch(steps: readonly (() => Promise<unknown>)[]): Promise<void> {
-  await forEachSequentially(steps, async (run) => {
-    await run().catch(noop)
-  })
+    },
+  )
 }
 
 /**

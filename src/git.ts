@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process"
 import { rm } from "node:fs/promises"
+import { join } from "node:path"
 import process from "node:process"
+import { executionEnvironment, removeBuildDirectory } from "./execution.ts"
 import { noop } from "./noop.ts"
 import { createSerializer, forEachSequentially } from "./sequential.ts"
 
@@ -480,7 +482,62 @@ async function disposeWorktree(
       "remove worktree",
       () => gitOk(root, ["worktree", "remove", "--force", directory]),
     ])
+  await runCleanupSteps(steps, onCleanupFailure)
+}
+
+/**
+ * Run cleanup steps in order, each after the previous one settled; a failed
+ * step is reported to `onCleanupFailure` and never thrown, so it neither skips
+ * the next step nor replaces the work's outcome.
+ */
+async function runCleanupSteps(
+  steps: readonly CleanupStep[],
+  onCleanupFailure: CleanupFailure,
+): Promise<void> {
   await forEachSequentially(steps, async ([step, run]) => {
     await run().catch((error: unknown) => onCleanupFailure(step, error))
   })
+}
+
+/** A disposable checkout placed in its own fresh execution scratch directory. */
+export interface DisposableScratchCheckout {
+  /** Commit-ish to check out detached. */
+  ref: string
+  /** Checkout directory name inside the fresh scratch directory. */
+  name: string
+  /** Receives each failed cleanup step; cleanup itself never throws. */
+  onCleanupFailure?: CleanupFailure
+}
+
+/**
+ * Run `work` in a {@link withDisposableWorktree} checkout of `ref` placed in a
+ * fresh execution scratch directory of `root`. Beyond the worktree's own
+ * cleanup, every exit deletes the scratch directory and the checkout's unique
+ * build output, which can never be resumed or reused; each failed step is
+ * reported and never replaces the work's outcome.
+ */
+export async function withDisposableScratchCheckout<T>(
+  root: string,
+  checkout: DisposableScratchCheckout,
+  work: (directory: string) => Promise<T>,
+): Promise<T> {
+  const { ref, name, onCleanupFailure = noop } = checkout
+  const environment = await executionEnvironment(root)
+  const scratch = environment.variables.TMPDIR
+  if (!scratch) {
+    await environment.dispose()
+    throw new Error(`${name} scratch directory is unavailable`)
+  }
+  const directory = join(scratch, name)
+  try {
+    return await withDisposableWorktree(root, { ref, directory, onCleanupFailure }, work)
+  } finally {
+    await runCleanupSteps(
+      [
+        ["delete scratch", environment.dispose],
+        ["delete build output", () => removeBuildDirectory(directory)],
+      ],
+      onCleanupFailure,
+    )
+  }
 }
