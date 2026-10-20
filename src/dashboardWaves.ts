@@ -76,6 +76,8 @@ export interface TaskWaveView<T extends WaveTask = WaveTask> {
 
 const WAVE_COLUMN_MIN = 3
 const WAVE_COLUMN_MAX = 6
+/** Header label characters around the wave number: the `W` prefix and one trailing space. */
+const WAVE_LABEL_FRAME = 2
 const LABEL_COLUMN_MIN = 12
 const LABEL_GUTTER = 1
 const COMPACT_LABEL_LIMIT = 26
@@ -345,15 +347,25 @@ interface Geometry {
   waveColumnWidth: number
 }
 
+/**
+ * Narrowest wave column that still fits its header label: the `W` prefix, the
+ * widest wave number and one separating space, so `W10` never runs into `W11`
+ * and no label overflows past its bar column.
+ */
+function minimumWaveColumn(waveCount: number): number {
+  return Math.max(WAVE_COLUMN_MIN, String(waveCount).length + WAVE_LABEL_FRAME)
+}
+
 function geometry(width: number, waveCount: number): Geometry {
   const w = Number.isFinite(width) ? Math.max(1, Math.floor(width)) : 1
-  const chart = waveCount > 0 && w >= LABEL_COLUMN_MIN + LABEL_GUTTER + waveCount * WAVE_COLUMN_MIN
+  const minColumn = minimumWaveColumn(waveCount)
+  const chart = waveCount > 0 && w >= LABEL_COLUMN_MIN + LABEL_GUTTER + waveCount * minColumn
   if (!chart) {
     return { chart, labelWidth: COMPACT_LABEL_LIMIT, waveColumnWidth: 0 }
   }
   const waveColumnWidth = Math.min(
-    WAVE_COLUMN_MAX,
-    Math.max(WAVE_COLUMN_MIN, Math.floor((w - LABEL_COLUMN_MIN - LABEL_GUTTER) / waveCount)),
+    Math.max(WAVE_COLUMN_MAX, minColumn),
+    Math.max(minColumn, Math.floor((w - LABEL_COLUMN_MIN - LABEL_GUTTER) / waveCount)),
   )
   return { chart, labelWidth: w - LABEL_GUTTER - waveCount * waveColumnWidth, waveColumnWidth }
 }

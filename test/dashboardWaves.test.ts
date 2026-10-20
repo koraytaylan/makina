@@ -23,6 +23,12 @@ const COMPACT_WIDTH = 1
 const THREE_WAVE_THRESHOLD = 22
 const STATUS_WIDTH = 19
 const DEEP_WAVE_COUNT = 20
+/** First wave count with two-digit labels, which need four-column waves. */
+const TWO_DIGIT_WAVE_COUNT = 11
+/** Label column, gutter and eleven four-column waves: 12 + 1 + 11 * 4. */
+const TWO_DIGIT_THRESHOLD = 57
+/** One or more spaces between header labels; every label must be followed by at least one. */
+const HEADER_SEPARATOR = / +/u
 const UNICODE_LIMIT = 3
 const SHORT_LIMIT = 4
 /** Internal resolver helpers the pinned single-call Timeline body must never use. */
@@ -282,6 +288,25 @@ describe("chart fit", () => {
     expect(layoutTaskWaves(chain, FRACTIONAL_MISS)).toEqual(
       layoutTaskWaves(chain, THREE_WAVE_THRESHOLD - 1),
     )
+  })
+})
+
+describe("multi-digit wave headers", () => {
+  test("two-digit labels stay separated and start at their wave's bar column", () => {
+    const inputs = Array.from({ length: TWO_DIGIT_WAVE_COUNT }, (_, index) =>
+      task(`${index}`, index === 0 ? [] : [`${index - 1}`]),
+    )
+    expect(layoutTaskWaves(inputs, TWO_DIGIT_THRESHOLD - 1).mode).toBe("compact")
+    const view = layoutTaskWaves(inputs, TWO_DIGIT_THRESHOLD)
+    expect(view.mode).toBe("chart")
+    const labels = view.header.trim().split(HEADER_SEPARATOR)
+    expect(labels).toEqual(Array.from({ length: TWO_DIGIT_WAVE_COUNT }, (_, i) => `W${i + 1}`))
+    for (const [index, wave] of view.waves.entries()) {
+      const row = wave[0]!
+      expect(view.header.indexOf(`W${index + 1} `)).toBe(row.barOffset)
+      expect(row.glyphs).toHaveLength(`W${TWO_DIGIT_WAVE_COUNT} `.length)
+    }
+    expect(displayWidth(view.header)).toBe(TWO_DIGIT_THRESHOLD)
   })
 })
 
