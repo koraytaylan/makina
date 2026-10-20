@@ -4040,6 +4040,39 @@ test("a chat without a selected model is refused before any preflight witness or
   expect(h.api.created).toEqual([])
 })
 
+test(
+  "a fully pinned role configuration runs without a main-chat model selection",
+  async () => {
+    const h = await harness(
+      "pinned-without-selection",
+      "true",
+      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      { configText: MODELS_ALL },
+    )
+    h.api.parentModel = undefined
+    expect(await h.run()).toStartWith("completed: plan 0001-add-math-module")
+    const modelsFor = (prefix: string) =>
+      new Set(
+        h.api.created
+          .filter((entry) => String(entry.title).startsWith(prefix))
+          .map((entry) => JSON.stringify(entry.model)),
+      )
+    expect(modelsFor("Task orchestrator:")).toEqual(
+      new Set([JSON.stringify({ providerID: "test", id: "orchestrator-model" })]),
+    )
+    expect(modelsFor("Developer:")).toEqual(
+      new Set([JSON.stringify({ providerID: "test", id: "dev-model" })]),
+    )
+    expect(modelsFor("Reviewer:")).toEqual(
+      new Set([JSON.stringify({ providerID: "test", id: "rev-model" })]),
+    )
+    expect(modelsFor("Architect:")).toEqual(
+      new Set([JSON.stringify({ providerID: "test", id: "arch-model" })]),
+    )
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 test("an unavailable inherited model refuses before preflight, naming the inheriting role", async () => {
   const h = await harness(
     "inherited-unavailable",
