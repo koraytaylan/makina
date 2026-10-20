@@ -1303,6 +1303,44 @@ test("bare command names report usage instead of admitting their name as an argu
   }
 })
 
+test("a legacy approval with no staged drafts reports failure, never a finished approval", async () => {
+  await repository()
+  const previousStateHome = process.env.XDG_STATE_HOME
+  const previousDraftsDir = process.env.MAKINA_DRAFTS_DIR
+  const stateHome = await mkdtemp(join(tmpdir(), "makina-command-state-"))
+  process.env.XDG_STATE_HOME = stateHome
+  process.env.MAKINA_DRAFTS_DIR = join(stateHome, "drafts")
+  const api = new CommandSessions()
+  const logs: string[] = []
+  const { commands, dispose } = await command(api, true, undefined, {
+    setup: { log: (message: string) => logs.push(message) },
+  })
+  try {
+    await runCommand(commands, "makina-plan-approve", { text: "/makina-plan-approve legacy/9999" })
+    const failure = await api.waitForNoticeContaining("Makina plan approval failed")
+    expect(String(failure.description)).toStartWith(
+      "Makina plan approval failed: nothing to approve",
+    )
+    expect(logs.some((line) => line.startsWith("plan approval failed: nothing to approve"))).toBe(
+      true,
+    )
+    expect(logs.some((line) => line.startsWith("plan approval finished:"))).toBe(false)
+  } finally {
+    await dispose()
+    if (previousStateHome === undefined) {
+      delete process.env.XDG_STATE_HOME
+    } else {
+      process.env.XDG_STATE_HOME = previousStateHome
+    }
+    if (previousDraftsDir === undefined) {
+      delete process.env.MAKINA_DRAFTS_DIR
+    } else {
+      process.env.MAKINA_DRAFTS_DIR = previousDraftsDir
+    }
+    await rm(stateHome, { recursive: true, force: true })
+  }
+})
+
 /** Whether a plugin instance holds the planning owner registration for `sessionId`. */
 function planningOwnerRegistered(sessionId: string): boolean {
   const registry = (globalThis as Record<symbol, { owners: Map<string, unknown> } | undefined>)[

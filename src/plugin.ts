@@ -144,7 +144,7 @@ export async function setupMakina(
 ): Promise<() => Promise<void>> {
   const sessions = await pluginSessions(context)
   const api = sessions.api
-  const log: Log = ignoreMessage
+  const log: Log = options.log ?? ignoreMessage
   const lookup = modelLookup(context)
   const repairs = new RepairAgents(api, (model, root) => lookup(parseModelRef(model), root))
   const planning = new Planning(api, (model, root, signal) =>
@@ -227,6 +227,8 @@ const DEFAULT_LOCK_WAIT: LockWaitBudget = {
 interface MakinaSetupOptions {
   /** Test seam replacing the auto-resume lock-wait budget. */
   autoResumeLockWait?: LockWaitBudget
+  /** Test seam observing plugin log lines; the host offers plugins no log API, so it defaults to a no-op. */
+  log?: Log
 }
 
 interface AutoResumeScope {
