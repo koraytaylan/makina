@@ -13,8 +13,9 @@ import { gitOk } from "../src/git.ts"
 import { registerStopCommand, stopOutcome } from "../src/tuiStop.ts"
 
 const dirs: string[] = []
-/** Backdates a lock well past the factory's 30-minute stale age so its owner must be parsed. */
-const STALE_LOCK_AGE_SECONDS = 24 * 60 * 60
+/** One day: backdates a lock well past the factory's 30-minute stale age so its owner must be parsed. */
+const STALE_LOCK_AGE_MS = 86_400_000
+const FAILED_MARKER_PATTERN = /stop marker failed for 0002-b: .*EISDIR/u
 
 afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
@@ -224,7 +225,7 @@ test("names only the runs whose stop marker was written and the cause of each fa
   expect(h.interrupts).toEqual(["ses-a"])
   expect(toast.message).toContain("stop requested for 0001-a;")
   expect(toast.message).not.toContain("stop requested for 0001-a, 0002-b")
-  expect(toast.message).toMatch(/stop marker failed for 0002-b: .*EISDIR/u)
+  expect(toast.message).toMatch(FAILED_MARKER_PATTERN)
   expect(toast.title).toBe("Makina partially stopped")
   expect(toast.variant).toBe("error")
 })
@@ -239,7 +240,7 @@ test("a corrupt stale run lock never keeps the kill switch from interrupting ses
   await mkdir(corruptDir, { recursive: true })
   const lock = join(corruptDir, "run.lock")
   await writeFile(lock, "not json\n")
-  const stale = Date.now() / 1000 - STALE_LOCK_AGE_SECONDS
+  const stale = new Date(Date.now() - STALE_LOCK_AGE_MS)
   await utimes(lock, stale, stale)
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion)
