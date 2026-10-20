@@ -94,8 +94,9 @@ function beginPreflight(deps: FactoryDeps): Promise<string | undefined> {
  * the TUI kill switch can cancel preflight witnesses, and a stop observed before
  * admission refuses the run. Every role model is resolved against the main-chat
  * selection and the catalog before preflight starts, so a missing selection or an
- * unavailable configured model refuses before any witness runs. A refusal is
- * returned synchronously so invalid input never starts hidden work. The started outcome releases the lock when it
+ * unavailable configured model refuses before any witness runs. A refusal
+ * resolves from this call before any background run starts, so invalid input
+ * never starts hidden work. The started outcome releases the lock when it
  * settles and reports activity warnings; a refusal or failure before admission
  * disposes the monitor and releases the lock before returning or propagating.
  * @throws {LockHeldError} When the plan's run lock is live or contested.
