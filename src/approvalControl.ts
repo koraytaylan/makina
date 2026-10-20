@@ -9,6 +9,7 @@
 import { mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
+import { pidIsLive } from "./checkpoint.ts"
 import { makinaStateHome, repoKey } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { ignoreRejection, noop } from "./noop.ts"
@@ -171,13 +172,5 @@ async function approvalLockState(root: string, token: string): Promise<ApprovalL
   }
   if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0)
     throw new Error(`cannot determine the owner of ${path}`)
-  try {
-    process.kill(pid, 0)
-    return "live"
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code === "ESRCH") return "dead"
-    if (code === "EPERM") return "live"
-    throw error
-  }
+  return pidIsLive(pid) ? "live" : "dead"
 }

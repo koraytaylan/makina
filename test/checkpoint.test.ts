@@ -8,6 +8,7 @@ import {
   ensureGitignore,
   isStopRequestReason,
   loadCheckpoint,
+  pidIsLive,
   requestStop,
   runLockIsLive,
   STOP_SOURCES,
@@ -397,6 +398,13 @@ test.each([
     await expect(acquireLock(root, "0001-a")).rejects.toThrow("refused: cannot")
   },
 )
+
+test("pidIsLive reports a running process as live and a reaped child as dead", async () => {
+  expect(pidIsLive(process.pid)).toBe(true)
+  const child = Bun.spawn(["true"], { stdout: "ignore", stderr: "ignore" })
+  await child.exited
+  expect(pidIsLive(child.pid)).toBe(false)
+})
 
 test("acquiring the lock clears a leftover marker but a stop sent once the lock exists survives", async () => {
   await fixture()

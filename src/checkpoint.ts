@@ -610,14 +610,21 @@ export async function runLockIsLive(root: string, slug: string): Promise<boolean
   })
   // The owner may release the lock between the stat and the read.
   if (text === undefined) return false
-  const pid = lockOwnerPid(path, text)
+  return pidIsLive(lockOwnerPid(path, text))
+}
+
+/**
+ * Whether a process with this pid exists: `EPERM` (another user's process) counts as
+ * live, `ESRCH` as dead, and any other probe error is rethrown so callers fail closed.
+ */
+export function pidIsLive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
-    if (code === "ESRCH") return false
     if (code === "EPERM") return true
+    if (code === "ESRCH") return false
     throw error
   }
 }
