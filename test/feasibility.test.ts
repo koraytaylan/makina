@@ -431,3 +431,19 @@ test("repair independently executes baseline witnesses for never-started plans b
   expect((await loadPlan(join(root, "docs/plans", SLUG))).tasks[0].status).toBe("todo")
   await driver.dispose()
 })
+
+test("repair feasibility of a plan with nothing left to run proves nothing and refuses nothing", async () => {
+  const { root } = await fixture()
+  const landing = (await gitOk(root, ["rev-parse", "HEAD"])).trim()
+  await replaceRecord(
+    root,
+    "tasks/0101-proof.md",
+    "status: todo\nmerged_as: ''",
+    `status: done\nmerged_as: '${landing}'`,
+  )
+  const head = await gitOk(root, ["rev-parse", "HEAD"])
+  expect(await verifyRepairFeasibility(root, SLUG)).toEqual([])
+  expect(await loadCheckpoint(root, SLUG)).toBeUndefined()
+  expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
+  expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+})

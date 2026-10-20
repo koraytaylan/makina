@@ -1,5 +1,15 @@
 import { afterEach, expect, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -24,7 +34,7 @@ import {
 } from "../src/feasibility.ts"
 import { runGates } from "../src/gates.ts"
 import { gitOk, revParse } from "../src/git.ts"
-import { runExecutionChecks } from "../src/lifecycle.ts"
+import { isolatedCheckout, replayPlanBlockers, runExecutionChecks } from "../src/lifecycle.ts"
 import { loadPlan, validatePlan, withFrontmatter } from "../src/plan.ts"
 import { taskChecks } from "../src/planChecks.ts"
 import { recoverFactoryRun, verifiedExecutionBaseline } from "../src/recover.ts"
@@ -48,6 +58,7 @@ const PREFLIGHT_EVIDENCE = 1
 const EXECUTABLE_MODE = 0o755
 const FROZEN_ARTIFACT_BYTES = 600_000
 const REGULAR_FILE_MODE = 0o10_0644
+const READ_WRITE_MODE = 0o644
 const SETUP_LINE = /^setup_checks:.*\n/mu
 const INSTALLER = `import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 if (!existsSync('package.json')) throw new Error('missing manifest');
@@ -221,25 +232,33 @@ test("execution contracts cover every task and integration with matching roles a
       },
     ]),
   ).toThrow("architect")
-  for (const fields of [
-    { tasks: [] },
-    { tasks: ["x", "x"] },
-    { role: "reviewer" },
-    { inputs: ["."] },
-    { fixtures: [{ source: "../outside", target: "package.json" }] },
-  ]) {
-    expect(() =>
-      parseExecutionChecks([
-        {
-          name: "bad",
-          command: "git diff --check",
-          tasks: ["bootstrap"],
-          role: "architect",
-          ...fields,
-        },
-      ]),
-    ).toThrow()
+  const unique = "execution check tasks must be a nonempty list of unique task ids"
+  const unsafe = "execution fixtures require safe source/target paths outside Git and factory state"
+  const fixtureTo = (target: string) => ({ source: `${REL}/execution/probe.ts`, target })
+  const base = { name: "bad", command: "git diff --check", tasks: ["bootstrap"], role: "architect" }
+  for (const [fields, message] of [
+    [{ tasks: [] }, unique],
+    [{ tasks: ["x", "x"] }, unique],
+    [{ role: "reviewer" }, "execution check role must be developer or architect"],
+    [{ inputs: ["."] }, "execution witnesses and actions must run uncached"],
+    [{ fixtures: [{ source: "../outside", target: "package.json" }] }, unsafe],
+    [{ fixtures: [fixtureTo(".git/config")] }, unsafe],
+    [{ fixtures: [fixtureTo("vendor/.git/hooks/post-checkout")] }, unsafe],
+    [{ fixtures: [fixtureTo(".makina/factory.toml")] }, unsafe],
+    [
+      { fixtures: [fixtureTo("a.ts"), fixtureTo("a.ts")] },
+      "execution fixtures have duplicate targets",
+    ],
+  ] as const) {
+    expect(() => parseExecutionChecks([{ ...base, ...fields }])).toThrow(
+      `execution_checks[0]: ${message}`,
+    )
   }
+  // Lifecycle scratch is the only factory-state location fixtures may seed.
+  expect(
+    parseExecutionChecks([{ ...base, fixtures: [fixtureTo(".makina/lifecycle/probe.ts")] }])?.[0]
+      ?.fixtures,
+  ).toEqual([fixtureTo(".makina/lifecycle/probe.ts")])
 })
 
 test("execution baseline sources must already exist and every gap is reported", async () => {
@@ -487,15 +506,20 @@ test("constraint schemas reject absent proofs, unsafe sources and cached evidenc
     sources: ["api.ts"],
     checks: [{ name: "proof", command: "bun proof.ts" }],
   }
-  for (const constraints of [
-    [],
-    [null],
-    [{ ...constraint, task: "" }],
-    [{ ...constraint, sources: [] }],
-    [{ ...constraint, sources: ["../outside"] }],
-    [{ ...constraint, checks: undefined }],
-    [{ ...constraint, checks: [{ name: "cached", command: "bun proof.ts", inputs: ["."] }] }],
-  ]) {
+  const incomplete = "execution constraint requires task, name and executable checks"
+  const unsafe = "execution constraint requires safe, nonempty source paths"
+  for (const [constraints, message] of [
+    [[], "execution constraints must be a nonempty list"],
+    [[null], "execution constraint must be an object"],
+    [[{ ...constraint, task: "" }], incomplete],
+    [[{ ...constraint, sources: [] }], unsafe],
+    [[{ ...constraint, sources: ["../outside"] }], unsafe],
+    [[{ ...constraint, checks: undefined }], incomplete],
+    [
+      [{ ...constraint, checks: [{ name: "cached", command: "bun proof.ts", inputs: ["."] }] }],
+      "execution constraint proofs must run uncached",
+    ],
+  ] as const) {
     expect(() =>
       parseExecutionChecks([
         {
@@ -507,7 +531,7 @@ test("constraint schemas reject absent proofs, unsafe sources and cached evidenc
           constraints,
         },
       ]),
-    ).toThrow()
+    ).toThrow(`execution_checks[0]: ${message}`)
   }
 })
 
@@ -1172,4 +1196,165 @@ test("shared Git state comparison ignores only host-owned and checked-out branch
     "ref refs/tags/v",
     "repository config, hooks or info",
   ])
+})
+
+async function pathExists(path: string): Promise<boolean> {
+  return await lstat(path).then(
+    () => true,
+    () => false,
+  )
+}
+
+test("disposable witness checkouts refuse new history and are removed even when the witness throws", async () => {
+  const { root } = await fixture()
+  const head = await revParse(root, "HEAD")
+  const registered = await gitOk(root, ["worktree", "list", "--porcelain"])
+  const settled = async (directory: string) => {
+    expect(directory).not.toBe("")
+    expect(await pathExists(directory)).toBe(false)
+    expect(await gitOk(root, ["worktree", "list", "--porcelain"])).toBe(registered)
+    expect(await revParse(root, "HEAD")).toBe(head)
+    expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+  }
+  let committed = ""
+  await expect(
+    isolatedCheckout(root, "HEAD", async (directory) => {
+      committed = directory
+      await gitOk(directory, [
+        "commit",
+        "-q",
+        "--no-verify",
+        "--allow-empty",
+        "-m",
+        "test: add witness history",
+      ])
+    }),
+  ).rejects.toThrow("Execution witness changed Git history")
+  await settled(committed)
+  const failure = new Error("witness failed")
+  let thrown = ""
+  await expect(
+    isolatedCheckout(root, "HEAD", async (directory) => {
+      thrown = directory
+      await writeFile(join(directory, "scratch.txt"), "partial witness output\n")
+      throw failure
+    }),
+  ).rejects.toBe(failure)
+  await settled(thrown)
+})
+
+test("fixture seeding refuses a target reached through a committed link", async () => {
+  const { root } = await fixture()
+  const outside = await mkdtemp(join(tmpdir(), "makina-link-target-"))
+  roots.push(outside)
+  await symlink(outside, join(root, "tests"))
+  const plan = await manifest(root)
+  await expect(runExecutionChecks(root, plan, () => undefined)).rejects.toThrow(
+    "Execution fixture target traverses a link or special file",
+  )
+  expect(await readdir(outside)).toEqual([])
+})
+
+for (const [edit, command] of [
+  ["rewrites", `printf tampered >> ${REL}/STATUS.md`],
+  ["adds to", `printf extra > ${REL}/EXTRA.md`],
+]) {
+  test(`an execution witness that ${edit} the approved plan record is refused`, async () => {
+    const { root } = await fixture()
+    const tamper: Gate = { name: "tamper-record", command, scope: "task" }
+    const checks = executionChecks().map((check) =>
+      check.name === "bootstrap-route" ? { ...check, actions: [INITIAL, tamper] } : check,
+    )
+    const plan = await manifest(root, checks)
+    await expect(runExecutionChecks(root, plan, () => undefined)).rejects.toThrow(
+      "Execution witness changed the approved plan record",
+    )
+    expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+  })
+}
+
+test("execution checks cannot name unknown or gated tasks or group different preparation routes", async () => {
+  const { plan } = await fixture()
+  const [bootstrap, consumer, integration] = plan.executionChecks!
+  const unknown = "execution check 'consumer-route' names an unknown or gated task"
+  expect(
+    executionIssue({
+      ...plan,
+      executionChecks: [bootstrap!, { ...consumer!, tasks: ["consumer", "ghost"] }, integration!],
+    }),
+  ).toBe(unknown)
+  expect(
+    executionIssue({
+      ...plan,
+      tasks: plan.tasks.map((task) => (task.id === "consumer" ? { ...task, gated: true } : task)),
+    }),
+  ).toBe(unknown)
+  const architects = plan.tasks.map((task) => ({ ...task, role: "architect" as const }))
+  const grouped = { ...bootstrap!, tasks: ["bootstrap", "consumer"] }
+  expect(
+    executionIssue({ ...plan, tasks: architects, executionChecks: [grouped, integration!] }),
+  ).toBe("execution check 'bootstrap-route' groups tasks with different preparation routes")
+  const prepared = architects.map((task) => ({ ...task, setupChecks: [FROZEN] }))
+  expect(
+    executionIssue({ ...plan, tasks: prepared, executionChecks: [grouped, integration!] }) ?? "",
+  ).not.toContain("preparation routes")
+})
+
+test("replay refuses a failed task whose execution route is missing", async () => {
+  const { root, plan } = await fixture()
+  await savedBlocker(root)
+  const config = parseFactoryConfig('base_branch="main"')
+  await expect(
+    replayPlanBlockers(root, { ...plan, executionChecks: plan.executionChecks!.slice(1) }, config),
+  ).rejects.toThrow("Missing execution route for original plan blocker 'bootstrap'")
+})
+
+test("only authoring validation accepts uncommitted plan-owned regular files as sources", async () => {
+  const { root, plan } = await fixture()
+  const draft = `${REL}/execution/draft.ts`
+  const linked = `${REL}/execution/linked.ts`
+  const product = "src/draft.ts"
+  await writeFile(join(root, draft), "export const draft = true\n")
+  await symlink("draft.ts", join(root, linked))
+  await mkdir(join(root, "src"))
+  await writeFile(join(root, product), "export const draft = true\n")
+  const proof = { name: "draft-proof", command: "git diff --check", scope: "task" as const }
+  const audited = {
+    ...plan,
+    executionChecks: [
+      {
+        ...plan.executionChecks![1]!,
+        constraints: [
+          { task: "consumer", name: "draft", sources: [draft, linked, product], checks: [proof] },
+        ],
+      },
+    ],
+  }
+  const absent = (path: string) =>
+    `execution check 'consumer-route' constraint 'consumer' source '${path}' is absent at baseline 'HEAD'; cite only files already tracked there and list future files under the task's touches`
+  expect(await executionBaselineIssues(root, audited)).toEqual([
+    absent(draft),
+    absent(linked),
+    absent(product),
+  ])
+  expect(await executionBaselineIssues(root, audited, { allowPlanWorkingTree: true })).toEqual([
+    absent(linked),
+    absent(product),
+  ])
+})
+
+test("checkout snapshots see tracked mode changes and untracked link retargeting", async () => {
+  const repository = await snapshotRepository()
+  const clean = await checkoutSnapshot(repository)
+  await chmod(join(repository, "tracked.txt"), EXECUTABLE_MODE)
+  const executable = await checkoutSnapshot(repository)
+  expect(executable).not.toBe(clean)
+  await chmod(join(repository, "tracked.txt"), READ_WRITE_MODE)
+  expect(await checkoutSnapshot(repository)).toBe(clean)
+  await symlink("tracked.txt", join(repository, "link"))
+  const linked = await checkoutSnapshot(repository)
+  expect(linked).not.toBe(clean)
+  await rm(join(repository, "link"))
+  await symlink("missing.txt", join(repository, "link"))
+  expect(await checkoutSnapshot(repository)).not.toBe(linked)
 })
