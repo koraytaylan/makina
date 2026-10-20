@@ -62,6 +62,20 @@ export function frameRecord(hash: Hash, value: string | Uint8Array): void {
 }
 
 /**
+ * Status of `path` without following a final link, or undefined only when it
+ * does not exist (`ENOENT`); every other failure, including a non-directory
+ * parent component, is rethrown.
+ */
+export async function lstatIfPresent(path: string): Promise<Stats | undefined> {
+  try {
+    return await lstat(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
+    throw error
+  }
+}
+
+/**
  * Describe a checkout-relative entry without following links or blocking on
  * special files: regular files are streamed through SHA-256 with bounded
  * memory, links record their target, and vanished entries are recorded as
@@ -69,9 +83,7 @@ export function frameRecord(hash: Hash, value: string | Uint8Array): void {
  */
 export async function snapshotEntry(root: string, path: string): Promise<SnapshotEntry> {
   const file = join(root, path)
-  const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-  })
+  const info = await lstatIfPresent(file)
   if (!info) return { path, kind: "missing" }
   if (info.isSymbolicLink()) {
     const target = await readlink(file)

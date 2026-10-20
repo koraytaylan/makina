@@ -1572,6 +1572,117 @@ test("only authoring validation accepts uncommitted plan-owned regular files as 
   ])
 })
 
+test("baseline audit refuses links and directories as cited sources even in authoring validation", async () => {
+  const { root, plan } = await fixture()
+  const linked = "src/linked.ts"
+  const directory = "src/vendor"
+  const executable = "src/run.sh"
+  await mkdir(join(root, directory), { recursive: true })
+  await writeFile(join(root, directory, "index.ts"), "export const vendor = true\n")
+  await writeFile(join(root, executable), "#!/bin/sh\n")
+  await chmod(join(root, executable), EXECUTABLE_MODE)
+  await symlink("vendor/index.ts", join(root, linked))
+  await commit(root)
+  expect(await gitOk(root, ["ls-tree", "HEAD", "--", directory])).toStartWith("040000 tree ")
+  expect(await gitOk(root, ["ls-tree", "HEAD", "--", linked])).toStartWith("120000 blob ")
+  expect(await gitOk(root, ["ls-tree", "HEAD", "--", executable])).toStartWith("100755 blob ")
+  const proof = { name: "mode-proof", command: "git diff --check", scope: "task" as const }
+  const audited = {
+    ...plan,
+    executionChecks: [
+      {
+        ...plan.executionChecks![1]!,
+        constraints: [
+          {
+            task: "consumer",
+            name: "modes",
+            sources: [linked, directory, executable],
+            checks: [proof],
+          },
+        ],
+      },
+    ],
+  }
+  const irregular = (path: string) =>
+    `execution check 'consumer-route' constraint 'consumer/modes' source '${path}' is not a tracked regular file at baseline 'HEAD'`
+  const expected = [irregular(linked), irregular(directory)]
+  expect(await executionBaselineIssues(root, audited)).toEqual(expected)
+  expect(await executionBaselineIssues(root, audited, { allowPlanWorkingTree: true })).toEqual(
+    expected,
+  )
+})
+
+test("planning verification tolerates a sibling plan's uncommitted authoring but not its own", async () => {
+  const { root, plan } = await fixture()
+  const sibling = join(root, "docs/plans/0002-sibling/tasks")
+  await mkdir(sibling, { recursive: true })
+  await writeFile(join(sibling, "0201-draft.md"), "half-written sibling packet\n")
+  expect(await verifyPlanningExecution(root, plan)).toHaveLength(
+    PREFLIGHT_EVIDENCE + EXPECTED_EXECUTION_ROUTES,
+  )
+  // Approval and admission still require the whole checkout clean.
+  await expect(runPlanPreflight(plan, root, () => undefined)).rejects.toThrow("clean checkout")
+  const own = join(root, REL, "tasks/0103-draft.md")
+  await writeFile(own, "half-written own packet\n")
+  await expect(verifyPlanningExecution(root, plan)).rejects.toThrow(
+    `clean plan record: ${REL}/ has uncommitted changes`,
+  )
+  await rm(own)
+  await writeFile(join(root, REL, "STATUS.md"), "---\nstatus: todo\n---\nstaged\n")
+  await gitOk(root, ["add", `${REL}/STATUS.md`])
+  await expect(verifyPlanningExecution(root, plan)).rejects.toThrow("clean plan record")
+})
+
+test("a constraint check that rewrites a tracked file fails by name before later proofs run", async () => {
+  const { root } = await fixture()
+  const first = "src/first.ts"
+  const second = "src/second.ts"
+  await mkdir(join(root, "src"))
+  await writeFile(join(root, first), "export const first = 1\n")
+  await writeFile(join(root, second), "export const second = 2\n")
+  const checks = executionChecks().map((check) => ({
+    ...check,
+    constraints: check.tasks.map((task) => ({
+      task,
+      name: "format",
+      sources: [first, second],
+      checks: [
+        { name: "format-write", command: `printf '//' >> ${second}` },
+        { name: "second-bytes", command: `git diff --quiet HEAD -- ${second}` },
+      ],
+    })),
+  }))
+  const plan = await manifest(root, checks)
+  await expect(runExecutionChecks(root, plan, () => undefined)).rejects.toThrow(
+    "gate 'bootstrap/format/format-write' changed project files or Git state",
+  )
+  expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+})
+
+/** Exact single-line content of the glob-named constraint source. */
+const ROUTE_SOURCE = "export const route = 1"
+
+test("constraint sources with glob characters are compared literally, never as patterns", async () => {
+  const { root } = await fixture()
+  await writeFile(join(root, "i"), "unrelated\n")
+  await writeFile(join(root, "[id]"), `${ROUTE_SOURCE}\n`)
+  const touch: Gate = { name: "touch-unrelated", command: "printf x >> i", scope: "task" }
+  const checks = executionChecks().map((check) => ({
+    ...check,
+    ...(check.name === "bootstrap-route" ? { actions: [INITIAL, touch] } : {}),
+    constraints: check.tasks.map((task) => ({
+      task,
+      name: "route-source",
+      sources: ["[id]"],
+      checks: [{ name: "route-bytes", command: `grep -qx '${ROUTE_SOURCE}' '[id]'` }],
+    })),
+  }))
+  const plan = await manifest(root, checks)
+  expect(await runExecutionChecks(root, plan, () => undefined)).toHaveLength(
+    EXPECTED_EXECUTION_ROUTES,
+  )
+})
+
 test("checkout snapshots see tracked mode changes and untracked link retargeting", async () => {
   const repository = await snapshotRepository()
   const clean = await checkoutSnapshot(repository)

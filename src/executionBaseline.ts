@@ -1,5 +1,5 @@
-import { lstat } from "node:fs/promises"
 import { join } from "node:path"
+import { lstatIfPresent } from "./checkoutSnapshot.ts"
 import {
   applicableConstraints,
   INTEGRATION_EXECUTION,
@@ -139,10 +139,7 @@ async function baselinePathIssue(
     // Authoring validation may see plan-owned files before their checkpoint commit;
     // execution readiness in a fresh checkout never relies on an uncommitted tree.
     if (recordPrefix !== undefined && path.startsWith(recordPrefix)) {
-      const info = await lstat(join(root, path)).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error
-      })
-      if (info?.isFile()) return undefined
+      if ((await lstatIfPresent(join(root, path)))?.isFile()) return undefined
     }
     return `is absent at baseline '${ref}'; cite only files already tracked there and list future files under the task's touches`
   }

@@ -23,7 +23,6 @@ const CHECK_FIELDS = new Set([
 const CONSTRAINT_FIELDS = new Set(["task", "name", "sources", "checks"])
 const FIXTURE_FIELDS = new Set(["source", "target"])
 const PROOF_FIELDS = new Set(GATE_FIELDS)
-const LEADING_CHECKS = /^checks(?=\[|\s)/u
 const LOCATED = /^execution_checks/u
 /** Undeclared authored keys survive object spreads but never serialization. */
 const UNDECLARED_FIELDS = Symbol("undeclared execution fields")
@@ -85,11 +84,8 @@ function located<T>(where: string, parse: () => T): T {
   try {
     return parse()
   } catch (error) {
-    if (error instanceof Error && !LOCATED.test(error.message)) {
-      error.message = LEADING_CHECKS.test(error.message)
-        ? error.message.replace(LEADING_CHECKS, where)
-        : `${where}: ${error.message}`
-    }
+    if (error instanceof Error && !LOCATED.test(error.message))
+      error.message = `${where}: ${error.message}`
     throw error
   }
 }
@@ -131,7 +127,7 @@ function checkUndeclaredFields(raw: Record<string, unknown>, where: string): str
 /** Parse approved execution witnesses without allowing developer witnesses to acquire raw shell steps. */
 export function parseExecutionChecks(value: unknown): ExecutionCheck[] | undefined {
   if (value === undefined) return undefined
-  const gates = located("execution_checks", () => parsePlanChecks(value, "integration")!)
+  const gates = parsePlanChecks(value, "integration", "execution_checks")!
   return gates.map((gate, index) => {
     const where = `execution_checks[${index}]`
     const raw = (value as Record<string, unknown>[])[index]!
@@ -147,7 +143,7 @@ function parseExecutionCheck(
   if (raw.role !== "developer" && raw.role !== "architect")
     throw new Error("execution check role must be developer or architect")
   const tasks = executionTasks(raw.tasks)
-  const actions = located(`${where}.actions`, () => parsePlanChecks(raw.actions, "task"))
+  const actions = parsePlanChecks(raw.actions, "task", `${where}.actions`)
   if (actions && raw.role !== "architect")
     throw new Error("execution shell actions require an architect-owned task")
   if (gate.inputs || actions?.some((action) => action.inputs))
@@ -177,9 +173,7 @@ function parseConstraints(value: unknown, where: string): ExecutionConstraint[] 
     if (!entry || typeof entry !== "object" || Array.isArray(entry))
       throw new Error("execution constraint must be an object")
     const raw = entry as Record<string, unknown>
-    const checks = located(`${where}.constraints[${index}].checks`, () =>
-      parsePlanChecks(raw.checks, "task"),
-    )
+    const checks = parsePlanChecks(raw.checks, "task", `${where}.constraints[${index}].checks`)
     if (
       typeof raw.task !== "string" ||
       !raw.task ||

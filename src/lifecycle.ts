@@ -1,6 +1,7 @@
 import { copyFile, lstat, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
+  lstatIfPresent,
   realOrListedPath,
   SNAPSHOT_DIFF,
   type SnapshotEntry,
@@ -11,7 +12,7 @@ import {
 import { loadCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment, removeBuildDirectory } from "./execution.ts"
-import { executionBaselineIssues } from "./executionBaseline.ts"
+import { type ExecutionBaselineOptions, executionBaselineIssues } from "./executionBaseline.ts"
 import {
   applicableConstraints,
   executionIssue,
@@ -29,7 +30,8 @@ export async function runExecutionChecks(
   root: string,
   plan: Plan,
   log: (message: string) => void,
-  options: { signal?: AbortSignal; baselineRef?: string; integrationBaselineRef?: string } = {},
+  // Execution witnesses never accept plan-owned working-tree files as sources.
+  options: Omit<ExecutionBaselineOptions, "allowPlanWorkingTree"> = {},
 ): Promise<string[]> {
   const { signal, baselineRef = "HEAD" } = options
   signal?.throwIfAborted()
@@ -78,6 +80,9 @@ interface WitnessRoute {
 /**
  * Seed fixtures and run architect actions, then prove every constraint on the
  * fresh checkout's exact cited bytes before the witness command runs.
+ * Constraint checks prove baseline API, policy or bounds and must not write
+ * project files, so one constraint can never rewrite another's source before
+ * it is proven; only the witness command may write output.
  */
 async function proveWitnessRoute(directory: string, route: WitnessRoute): Promise<string[]> {
   const { check, setup, constraints, recordPrefix, log, signal } = route
@@ -97,9 +102,16 @@ async function proveWitnessRoute(directory: string, route: WitnessRoute): Promis
       setup,
     })),
   )
-  // One sweep runs the approved setup once; constraints precede the witness command,
-  // which may write output, so they prove exactly the bytes just verified.
-  evidence.push(...(await prove([...gates, { ...check, setup }], directory, log, { signal })))
+  // The approved setup runs once, with the first sweep that carries it. Each
+  // constraint gate fails itself, by name, if it changed the checkout.
+  if (gates.length > 0)
+    evidence.push(...(await prove(gates, directory, log, { signal, rejectCheckoutChanges: true })))
+  await assertSourcesUnchanged(directory, sources)
+  evidence.push(
+    ...(await prove([{ ...check, setup: gates.length > 0 ? undefined : setup }], directory, log, {
+      signal,
+    })),
+  )
   await assertWitnessRecord(directory, recordPrefix)
   return evidence
 }
@@ -215,9 +227,7 @@ async function seedFixtures(check: ExecutionCheck, directory: string): Promise<v
 async function safeTarget(directory: string, target: string): Promise<void> {
   await foldSequentially(target.split("/"), directory, async (parent, part) => {
     const path = join(parent, part)
-    const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error
-    })
+    const info = await lstatIfPresent(path)
     if (info?.isSymbolicLink() || (info && !info.isDirectory() && !info.isFile()))
       throw new Error("Execution fixture target traverses a link or special file")
     return path
@@ -264,10 +274,12 @@ async function assertSourcesUnchanged(directory: string, pinned: SnapshotEntry[]
  * Tracked paths (optionally limited to `paths`) whose index or working-tree
  * state differs from HEAD, including deletions, mode and type changes, each
  * named by its own path because rename detection is off. Untracked additions
- * are not reported.
+ * are not reported. {@link SNAPSHOT_DIFF} still applies clean filters and eol
+ * normalization, so exact source bytes are compared separately.
  */
 async function changedTrackedPaths(directory: string, paths: string[] = []): Promise<string[]> {
-  const names = [...SOURCE_DIFF, "--name-only", "-z", "--no-renames"]
+  // Literal pathspecs: a cited `[id]` must never match a sibling file `i` as a glob.
+  const names = ["--literal-pathspecs", ...SNAPSHOT_DIFF, "--name-only", "-z", "--no-renames"]
   const scope = ["HEAD", "--", ...paths]
   // Without --exit-code a name-only diff exits 0 whether or not paths differ.
   const results = await Promise.all([
@@ -312,16 +324,10 @@ export async function guardSharedGitState<T>(
 async function assertWitnessRecord(directory: string, recordPrefix: string): Promise<void> {
   // Explicit flags, so status.showUntrackedFiles or rename detection cannot hide an addition.
   const status = ["status", "--porcelain=v1", "--untracked-files=all", "--no-renames"]
-  if ((await gitOk(directory, [...status, "--", recordPrefix])) !== "")
+  if ((await gitOk(directory, ["--literal-pathspecs", ...status, "--", recordPrefix])) !== "")
     throw new Error("Execution witness changed the approved plan record")
 }
 
-/**
- * Tracked-state comparison without external diff drivers or textconv; it still
- * applies clean filters and eol normalization, so exact source bytes are
- * compared separately against the pinned fresh checkout.
- */
-const SOURCE_DIFF = [...SNAPSHOT_DIFF]
 /** `git symbolic-ref -q` exit status meaning HEAD is detached. */
 const DETACHED_HEAD = 1
 

@@ -3,7 +3,7 @@ import { loadCheckpoint } from "./checkpoint.ts"
 import { MODEL_ROLES, type ModelRole, parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
-import { currentBranch, isGitRepo, revParse, statusClean } from "./git.ts"
+import { currentBranch, git, gitOk, isGitRepo, revParse, statusClean } from "./git.ts"
 import {
   guardSharedGitState,
   isolatedCheckout,
@@ -109,8 +109,18 @@ export function runPlanPreflight(
   log: (message: string) => void,
   signal?: AbortSignal,
 ): Promise<string[]> {
-  return preflightAt({ plan, directory, ref: "HEAD", log, signal })
+  return preflightAt({ plan, directory, ref: "HEAD", clean: "checkout", log, signal })
 }
+
+/**
+ * What a preflight requires clean in its source checkout: the whole checkout
+ * for approval and admission, or only the plan's own record while sibling plans
+ * are concurrently authored in a shared planning checkout.
+ */
+type CleanScope = "checkout" | "planRecord"
+
+/** `git diff --quiet` exit status meaning the compared trees differ. */
+const DIFF_DIFFERS = 1
 
 /** One baseline preflight request against a pinned commit of a source checkout. */
 interface PreflightRequest {
@@ -119,6 +129,7 @@ interface PreflightRequest {
   directory: string
   /** Commit of `directory` whose tracked content the proofs run against. */
   ref: string
+  clean: CleanScope
   log: (message: string) => void
   signal?: AbortSignal
 }
@@ -133,14 +144,17 @@ interface PreflightRequest {
  * shared repository state; ignored build output is the only permitted artifact.
  */
 async function preflightAt(request: PreflightRequest): Promise<string[]> {
-  const { plan, directory, ref, log, signal } = request
+  const { plan, directory, ref, clean, log, signal } = request
   const checks = plan.preflightChecks
   if (!checks) return [] // Legacy plans remain readable and executable with configured task proofs.
   const issue = feasibilityIssue(plan)
   if (issue) throw new Error(issue)
-  if (!(await statusClean(directory)))
-    throw new Error("feasibility checks require a clean checkout")
-  const recordPath = (await planRecordPrefix(directory, plan)).slice(0, -1)
+  const recordPrefix = await planRecordPrefix(directory, plan)
+  if (clean === "checkout") {
+    if (!(await statusClean(directory)))
+      throw new Error("feasibility checks require a clean checkout")
+  } else await assertRecordPinned(directory, recordPrefix, ref)
+  const recordPath = recordPrefix.slice(0, -1)
   // Feasibility witnesses must actually execute, never reuse a cached product proof.
   const fresh = checks.map((gate) => ({ ...gate, inputs: undefined }))
   const results = await isolatedCheckout(directory, ref, (checkout) =>
@@ -162,6 +176,46 @@ async function preflightAt(request: PreflightRequest): Promise<string[]> {
   if (failed) throw new Error(`Plan feasibility failed before implementation:\n${failed.output}`)
   const header = `Preflight '${plan.slug}' (${recordPath}): ${results.length} baseline check(s) passed in a fresh checkout`
   return [[header, ...results.map((result) => result.output)].join("\n")]
+}
+
+/**
+ * Require the plan record the caller validated from the working tree to be
+ * exactly the record at the pinned commit: nothing staged, unstaged or
+ * untracked under `recordPrefix`, and its working tree identical to `ref`
+ * even if HEAD moved after `ref` was read. Paths outside the record (such as
+ * a sibling plan still being authored) cannot affect a proof that runs in a
+ * fresh checkout of `ref`.
+ */
+async function assertRecordPinned(directory: string, recordPrefix: string, ref: string) {
+  const status = await gitOk(directory, [
+    "--literal-pathspecs",
+    "status",
+    "--porcelain=v1",
+    "-z",
+    "--untracked-files=all",
+    "--no-renames",
+    "--",
+    recordPrefix,
+  ])
+  if (status !== "")
+    throw new Error(
+      `feasibility checks require a clean plan record: ${recordPrefix} has uncommitted changes`,
+    )
+  const diff = await git(directory, [
+    "--literal-pathspecs",
+    "diff",
+    "--quiet",
+    "--no-ext-diff",
+    "--no-textconv",
+    ref,
+    "--",
+    recordPrefix,
+  ])
+  if (diff.code === DIFF_DIFFERS)
+    throw new Error(
+      `feasibility checks require the plan record ${recordPrefix} to match the pinned commit ${ref}`,
+    )
+  if (diff.code !== 0) throw new Error(`plan record comparison failed: ${diff.stderr.trim()}`)
 }
 
 /** Tagged admission outcome; thrown errors remain proof or record failures. */
@@ -276,6 +330,7 @@ async function witnessAdmission(
     plan: baseline.plan,
     directory: root,
     ref: baseline.approvalRef,
+    clean: "checkout",
     log: ignoreMessage,
     signal: options.signal,
   })
@@ -332,7 +387,10 @@ export async function verifyRepairFeasibility(
 /**
  * Planning workers may be concurrent; pin the committed plan by OID, run its
  * preflight in a fresh checkout of that commit and its execution witnesses
- * against the same commit, and deliver only host evidence to review.
+ * against the same commit, and deliver only host evidence to review. Only this
+ * plan's record must be clean and match the pinned commit: sibling plans'
+ * uncommitted authoring cannot affect the fresh-checkout proof, and the
+ * planning run still requires the whole checkout clean before approval.
  */
 export async function verifyPlanningExecution(
   root: string,
@@ -344,6 +402,7 @@ export async function verifyPlanningExecution(
     plan,
     directory: root,
     ref: oid,
+    clean: "planRecord",
     log: ignoreMessage,
     signal,
   })
