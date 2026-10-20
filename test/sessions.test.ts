@@ -6,6 +6,7 @@ import {
   extractReplyAfter,
   finishRoleSession,
   isSessionLostError,
+  NOTICE_FRAME,
   notifier,
   parseModelRef,
   promptAndExtract,
@@ -191,6 +192,64 @@ describe("invoking-chat notifier", () => {
       noop,
     ).report("done")
     expect(prompted).toMatchObject({ delivery: "steer" })
+  })
+})
+
+describe("invoking-chat notices", () => {
+  test("a notice is a non-resuming synthetic message and never admits a model turn", async () => {
+    const synthetic: Record<string, unknown>[] = []
+    let prompted = false
+    const api = {
+      prompt: () => {
+        prompted = true
+        return Promise.resolve()
+      },
+      synthetic: (input: Record<string, unknown>) => {
+        synthetic.push(input)
+        return Promise.resolve()
+      },
+    }
+    await notifier(api, "session-1", noop).notice("Usage: /makina-implement <plan>")
+    expect(prompted).toBe(false)
+    expect(synthetic).toEqual([
+      {
+        sessionID: "session-1",
+        text: `${NOTICE_FRAME}\nUsage: /makina-implement <plan>`,
+        description: "Usage: /makina-implement <plan>",
+        metadata: { source: "makina" },
+        delivery: "steer",
+        resume: false,
+      },
+    ])
+    expect(String(synthetic[0]?.text)).not.toContain(REPORT_FRAME)
+  })
+
+  test("a notice falls back to a framed relay prompt when synthetic messages are unavailable", async () => {
+    let prompted: Record<string, unknown> | undefined
+    const api = {
+      prompt: (input: Record<string, unknown>) => {
+        prompted = input
+        return Promise.resolve()
+      },
+    }
+    await notifier(api, "session-1", noop).notice("Stop requested")
+    expect(prompted).toMatchObject({ sessionID: "session-1", delivery: "steer" })
+    expect(String(prompted?.text)).toBe(`${REPORT_FRAME}\n\nStop requested`)
+  })
+
+  test("a stalled notice is bounded and aborts its request", async () => {
+    let signal: AbortSignal | undefined
+    const api = {
+      prompt: () => Promise.reject(new Error("unexpected prompt")),
+      synthetic: (_input: unknown, options?: { signal?: AbortSignal }) => {
+        signal = options?.signal
+        return new Promise(() => undefined)
+      },
+    }
+    await expect(
+      notifier(api, "parent", noop, SHORT_TURN_TIMEOUT_MS).notice("refused"),
+    ).rejects.toThrow("timed out")
+    expect(signal?.aborted).toBe(true)
   })
 })
 

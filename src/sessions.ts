@@ -1,4 +1,15 @@
-/** Session helpers for orchestrator-owned commands and isolated factory roles. */
+/**
+ * Session helpers for orchestrator-owned commands and isolated factory roles.
+ *
+ * The chat-side contract of every makina command: planning uses the invoking
+ * chat as orchestrator, repair uses a visible coordinator child, and the invoking
+ * session coordinates factory control; implementation work runs in task-orchestrator children,
+ * which delegate to nested role children pinned to a model override or the
+ * main chat's selection.
+ * Synthetic milestones do not wake the orchestrator, and completed children
+ * retain their transcripts; implementation results return through the main
+ * conversation's host-managed factory tool.
+ */
 
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { executionEnvironment } from "./execution.ts"
@@ -73,43 +84,66 @@ export interface SessionApi {
   ) => Promise<unknown>
 }
 
-/**
- * The chat-side contract of every makina command: planning uses the invoking
- * chat as orchestrator, repair uses a visible coordinator child, and the invoking
- * session coordinates factory control; implementation work runs in task-orchestrator children,
- * which delegate to nested role children pinned to a model override or the
- * main chat's selection.
- * Synthetic milestones do not wake the orchestrator, and completed children
- * retain their transcripts; implementation results return through the main
- * conversation's host-managed factory tool.
- */
-
 /** Frame stamped on final reports the invoking agent relays to the user. */
 export const REPORT_FRAME =
   "[makina final report — relay the report below to the user. Nothing further is requested: do not research, implement, or write anything in response.]"
 
-/** Final-report delivery through the invoking agent without starting another unit of work. */
+/** Frame stamped on command notices that are displayed without requesting model work. */
+export const NOTICE_FRAME = "[makina notice — informational only; no action is requested.]"
+
+/** Final-report and notice delivery through the invoking agent without starting another unit of work. */
 export interface Notifier {
   /** Deliver a final report through the invoking agent, framed relay-only. */
   report: (text: string, delivery?: "steer" | "queue") => Promise<void>
+  /**
+   * Display a command notice (usage, refusal, acknowledgement) without spending
+   * a model turn when the host supports synthetic messages; otherwise fall back
+   * to a framed relay prompt so the notice is never lost.
+   */
+  notice: (text: string) => Promise<void>
 }
 
 /** Bind framed report delivery to one session; delivery defaults to steering its conversation. */
 export function notifier(
-  api: Pick<SessionApi, "prompt">,
+  api: Pick<SessionApi, "prompt" | "synthetic">,
   sessionId: string,
   _log: (message: string) => void,
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
 ): Notifier {
+  const report: Notifier["report"] = async (text, delivery = "steer") => {
+    await admitSessionPrompt(
+      api,
+      {
+        sessionID: sessionId,
+        text: `${REPORT_FRAME}\n\n${text}`,
+        delivery,
+      },
+      timeoutMs,
+    )
+  }
   return {
-    report: async (text, delivery = "steer") => {
-      await admitSessionPrompt(
-        api,
-        {
-          sessionID: sessionId,
-          text: `${REPORT_FRAME}\n\n${text}`,
-          delivery,
-        },
+    report,
+    notice: async (text) => {
+      const synthetic = api.synthetic?.bind(api)
+      if (!synthetic) {
+        await report(text)
+        return
+      }
+      await boundedTurn(
+        (signal) =>
+          synthetic(
+            {
+              sessionID: sessionId,
+              text: `${NOTICE_FRAME}\n${text}`,
+              // Synthetic-message clients display the description, not the model-facing text.
+              description: text,
+              metadata: { source: "makina" },
+              delivery: "steer",
+              // A notice must not wake the model: invalid input fails before model spend.
+              resume: false,
+            },
+            { signal },
+          ),
         timeoutMs,
       )
     },
@@ -403,7 +437,7 @@ function messageText(message: Message): string {
  * Return the latest assistant message's text, ignoring non-text content parts.
  * An errored or tool-call-only latest message yields undefined, not an older reply.
  */
-export function extractAssistantText(
+function extractAssistantText(
   messages: readonly unknown[],
 ): { id: string; text: string } | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -628,8 +662,12 @@ async function disposeRoleEnvironment(api: SessionApi, sessionId: string): Promi
   environments?.delete(sessionId)
 }
 
-/** Move and verify a child before admitting work, including before its task checkout is removed. */
-export async function moveSessionToDirectory(
+/**
+ * Move a freshly created role child into its checkout and verify the host
+ * reports it there before any work is admitted; a vanished child is a lost
+ * session the owning stage retries with a fresh role session.
+ */
+async function moveSessionToDirectory(
   api: SessionApi,
   sessionId: string,
   directory: string,
