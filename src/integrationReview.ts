@@ -292,12 +292,17 @@ async function mapLimit<T, R>(
 
 type ScopeOutcome = { node: ReviewNode } | { findings: Finding[]; invalid?: boolean }
 
+/**
+ * Review every scope of one level: all accepted scopes with their receipts, or a
+ * level-wide REJECT retaining every finding, where a scope without a valid verdict
+ * becomes a blocker finding rather than an absent decision.
+ */
 async function reviewLevel(
   context: ReviewContext,
   nodes: ReviewNode[],
   kind: string,
   concurrency: number,
-): Promise<ReviewNode[] | Verdict | null> {
+): Promise<ReviewNode[] | Verdict> {
   context.progress?.({ completed: 0, total: nodes.length, label: kind })
   const decisions = await mapLimit(
     nodes,
@@ -544,16 +549,6 @@ export async function boundedIntegrationReview(
     `Integration review evidence: ${context.manifest}; ${original.bytes} original UTF-8 bytes; ${nodes.length} exhaustive batches; pinned ${input.base}..${input.head}`,
   )
   const leaves = await reviewLevel(context, nodes, "batch", concurrency)
-  return finishPartitionedReview(context, leaves, original.bytes, concurrency)
-}
-
-/** Close a partitioned review, preserving a level-wide rejection before any synthesis. */
-function finishPartitionedReview(
-  context: ReviewContext,
-  leaves: ReviewNode[] | Verdict | null,
-  total: number,
-  concurrency: number,
-): Promise<Verdict | null> {
-  if (!Array.isArray(leaves)) return Promise.resolve(leaves)
-  return finishReview({ context, accepted: leaves, total, concurrency })
+  if (!Array.isArray(leaves)) return leaves
+  return finishReview({ context, accepted: leaves, total: original.bytes, concurrency })
 }
