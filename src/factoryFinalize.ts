@@ -26,6 +26,7 @@ import {
 } from "./git.ts"
 import { integrationChecks } from "./planChecks.ts"
 import { approvedPlanRef, planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
+import { forEachSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessions.ts"
 import { ROLLUP_COMPLETE, recordPlanRun, recordRollupRow, writeStatusMarker } from "./status.ts"
 import type { Checkpoint, FactoryConfig, Finding, Plan, Task } from "./types.ts"
@@ -251,7 +252,10 @@ async function assertLandingBase(deps: FactoryDeps, checkpoint: Checkpoint): Pro
   }
 }
 
-/** Land the completed plan, remove its integration checkout, then persist the landed phase. */
+/**
+ * Land the completed plan, persist the landed phase, then remove its
+ * integration checkout and branch as logged best-effort cleanup.
+ */
 async function landCompletedPlan(
   deps: FactoryDeps,
   state: FactoryExecutionState,
@@ -284,19 +288,12 @@ async function landCompletedPlan(
     taskLines,
   })
   const landed = await revParse(root, "HEAD")
-  await serializedWorktree(() => git(root, ["worktree", "remove", "--force", integrationWorktree]))
-  await git(root, ["branch", "-D", planBranch])
-  await serializedWorktree(() => git(root, ["worktree", "prune"]))
+  // The base already holds the landing, so the landed phase is persisted
+  // before any cleanup: a crash during cleanup can never leave a non-landed
+  // checkpoint on a moved base.
   checkpoint.phase = "landed"
   await saveCheckpoint(root, checkpoint)
-  try {
-    // The integration checkout is gone; failing to drop its build output never fails a landing.
-    await removeBuildDirectory(integrationWorktree)
-  } catch (error) {
-    deps.log(
-      `Factory ${plan.slug}: integration build output cleanup failed: ${errorMessage(error)}`,
-    )
-  }
+  await cleanUpLandedPlan(deps, planBranch, integrationWorktree)
   await publishActivity(deps, {
     stage: "landing",
     label: "landing plan",
@@ -310,6 +307,40 @@ async function landCompletedPlan(
     deps.log(`Factory ${plan.slug}: local settings migration failed: ${errorMessage(error)}`)
   }
   return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${skipped.length > 0 ? `, ${skipped.length} gated task(s) skipped` : ""}, integration review closed after ${integration.rounds} round(s), landed on ${config.baseBranch} as ${shortOid(landed)} (${config.landStrategy})${followUpReport(integration.followUps, plan)}`
+}
+
+/**
+ * Remove a landed plan's integration checkout, branch, stale worktree
+ * metadata and build output. Each step is attempted on its own and every
+ * failure is logged, never thrown: the landing and its checkpoint are already
+ * durable, so cleanup can only leave named leftovers, not fail the landing.
+ */
+async function cleanUpLandedPlan(
+  deps: FactoryDeps,
+  planBranch: string,
+  integrationWorktree: string,
+): Promise<void> {
+  const { root, plan } = deps
+  const steps: Array<[string, () => Promise<unknown>]> = [
+    [
+      "integration checkout removal",
+      () =>
+        serializedWorktree(() =>
+          gitOk(root, ["worktree", "remove", "--force", integrationWorktree]),
+        ),
+    ],
+    ["plan branch deletion", () => gitOk(root, ["branch", "-D", planBranch])],
+    ["worktree prune", () => serializedWorktree(() => gitOk(root, ["worktree", "prune"]))],
+    ["integration build output cleanup", () => removeBuildDirectory(integrationWorktree)],
+  ]
+  // Branch deletion and worktree metadata pruning must follow the removal in order.
+  await forEachSequentially(steps, async ([label, step]) => {
+    try {
+      await step()
+    } catch (error) {
+      deps.log(`Factory ${plan.slug}: ${label} failed: ${errorMessage(error)}`)
+    }
+  })
 }
 
 /** One single-line `[severity] title (file)` entry per accepted minor finding, in review order. */

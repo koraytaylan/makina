@@ -5750,6 +5750,43 @@ test("a failed landed-checkout cleanup cannot split the landing record from the 
   expect(plan.tasks.every((task) => task.status === "done" && task.mergedAs !== "")).toBe(true)
 })
 
+test("plan landing persists the landed phase before its logged best-effort cleanup", async () => {
+  const h = await harness("plan-landing-cleanup-failure", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const gitModule = await import("../src/git.ts")
+  const original = gitModule.gitOk
+  const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
+  const phases: Array<string | undefined> = []
+  const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
+    if (cwd === h.root && args.join(" ") === `worktree remove --force ${integration}`) {
+      phases.push((await loadCheckpoint(h.root, PLAN_SLUG))?.phase)
+      throw new Error("simulated integration checkout removal failure")
+    }
+    return original(cwd, args, options)
+  })
+  let report: string
+  try {
+    report = await h.run()
+  } finally {
+    stub.mockRestore()
+  }
+  expect(report).toStartWith("completed:")
+  // The cleanup ran only after the landed phase was durable.
+  expect(phases).toEqual(["landed"])
+  expect(h.logs).toContainEqual(
+    `Factory ${PLAN_SLUG}: integration checkout removal failed: simulated integration checkout removal failure`,
+  )
+  // The plan branch is still checked out in the kept checkout, so its deletion fails visibly too.
+  expect(h.logs).toContainEqual(
+    expect.stringContaining(`Factory ${PLAN_SLUG}: plan branch deletion failed:`),
+  )
+  expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).toBe("landed")
+  expect(await gitOk(h.root, ["log", "-1", "--format=%s"])).toStartWith("chore: land plan")
+})
+
 test("a task verdict recovered by the verdict retry is still reported in the main chat", async () => {
   let malformed = false
   const h = await harness("verdict-retry-milestone", "true", {
