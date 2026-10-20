@@ -160,7 +160,8 @@ test("committed extra packets are removed by the scoped repair commit", async ()
   await writeFile(join(root, extra), "extra\n")
   await commit(root)
   const report = await repairRunPlanRecord(root, PLAN, checkpoint)
-  expect(report.changes).toContain(extra)
+  expect(report.changes).toContain(`${extra}: added to the plan record`)
+  expect(report.changes).not.toContain(extra)
   expect(await Bun.file(join(root, extra)).exists()).toBe(false)
   expect(report.commit).toBeDefined()
 })
@@ -244,4 +245,65 @@ test("record repair preserves the latest owner-authorized plan revision", async 
   expect(await readFile(join(root, TASK_PATH), "utf8")).toContain("amended proof")
   expect(await readFile(join(root, authorization), "utf8")).toContain("Amended bound.")
   expect(await repairRunPlanRecord(root, PLAN, checkpoint)).toEqual({ changes: [] })
+})
+
+test("a done task only recovers its own packet, never a hyphenated id sharing its suffix", async () => {
+  const { root, checkpoint } = await fixture()
+  const sibling = `${PLAN.relPath}/tasks/0103-sub-a.md`
+  await writeFile(
+    join(root, sibling),
+    "---\nid: sub-a\nstatus: planned\nmerged_as: ''\n---\n# Requirements\n\nSibling proof.\n",
+  )
+  checkpoint.base = await commit(root)
+  checkpoint.tasks.a = done(checkpoint.base)
+  const progress = TASK.replace("status: todo", "status: done").replace(
+    'merged_as: ""',
+    `merged_as: "${checkpoint.base}"`,
+  )
+  await writeFile(join(root, TASK_PATH), progress)
+  await commit(root)
+  const inspection = await inspectRunPlanRecord(root, PLAN, checkpoint)
+  expect(inspection.changes).toEqual([])
+  expect(inspection.documents.map((doc) => doc.path)).toEqual([TASK_PATH])
+})
+
+const ABBREVIATED_OID_LENGTH = 12
+
+test.each(["orphan", "empty", "symbolic", "abbreviated"] as const)(
+  "a committed done record without checkpoint evidence rejects an %s landing OID",
+  async (kind) => {
+    const { root, checkpoint } = await fixture()
+    const orphan = (
+      await gitOk(root, ["commit-tree", "HEAD^{tree}", "-m", "test: unlanded orphan"])
+    ).trim()
+    const mergedAs = {
+      orphan,
+      empty: "",
+      symbolic: "HEAD",
+      abbreviated: checkpoint.base.slice(0, ABBREVIATED_OID_LENGTH),
+    }[kind]
+    const progress = TASK.replace("status: todo", "status: done").replace(
+      'merged_as: ""',
+      `merged_as: "${mergedAs}"`,
+    )
+    await writeFile(join(root, TASK_PATH), progress)
+    const head = await commit(root)
+    await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow(
+      "committed done record has unverified landing OID",
+    )
+    expect(await revParse(root, "HEAD")).toBe(head)
+    expect(await readFile(join(root, TASK_PATH), "utf8")).toBe(progress)
+  },
+)
+
+test("an approved packet without a task id fails with a named record error", async () => {
+  const { root, checkpoint } = await fixture()
+  const packet = `${PLAN.relPath}/tasks/0102-nameless.md`
+  await writeFile(join(root, packet), "---\n---\n# Requirements\n")
+  checkpoint.base = await commit(root)
+  await writeFile(join(root, packet), "---\nstatus: done\n---\n# Requirements\n")
+  await commit(root)
+  await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow(
+    `cannot repair task record ${packet}: approved packet has no task id`,
+  )
 })

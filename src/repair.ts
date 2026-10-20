@@ -1,9 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path"
-import { parse as parseYaml } from "yaml"
 import { git, gitOk, revParse } from "./git.ts"
-import { frontmatterHeaderPattern } from "./patterns.ts"
-import { withFrontmatter } from "./plan.ts"
+import { normalizeTaskStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
 import {
   approvedPlanRef,
   planRecordEntries,
@@ -21,6 +19,9 @@ export interface RunPlanRepair {
 
 /** `git merge-base --is-ancestor` reports a definite "not an ancestor" with this exit code. */
 const NOT_ANCESTOR_EXIT_CODE = 1
+
+/** A task packet path and its task id, matching the `WWSS-task-id.md` filename contract exactly. */
+const TASK_PACKET_PATTERN = /\/tasks\/\d{4}-(?<id>[a-z0-9-]+)\.md$/u
 
 /**
  * Test Git ancestry without hiding failures: exit 0 is true, exit 1 is false,
@@ -60,12 +61,17 @@ export async function inspectRunPlanRecord(
   if (files.size === 0) throw new Error(`approved plan record is unavailable: ${plan.relPath}`)
   const currentFiles = await planRecordEntries(worktree, head, plan.relPath)
   const documents: RepairDocument[] = []
-  const done = Object.entries(checkpoint.tasks).filter(([, task]) => task.stage === "done")
+  const done = new Set(
+    Object.entries(checkpoint.tasks)
+      .filter(([, task]) => task.stage === "done")
+      .map(([id]) => id),
+  )
   await [...files].reduce(async (previous, [path, entry]) => {
     await previous
     if (!progressDocument(path, plan.relPath)) return
     const current = currentFiles.get(path)
-    const recover = done.some(([id]) => path.endsWith(`-${id}.md`))
+    const id = TASK_PACKET_PATTERN.exec(path)?.groups?.id
+    const recover = id !== undefined && done.has(id)
     if (entry.oid === current?.oid && !recover) return
     const approvedText = await gitOk(worktree, ["show", `${approved}:${path}`])
     const text = await recoveredTaskProgress({
@@ -89,13 +95,16 @@ export async function inspectRunPlanRecord(
   }, Promise.resolve())
   const dirty = await gitOk(worktree, ["status", "--porcelain", "--", plan.relPath])
   const changes = await planRecordIntegrityIssues(worktree, plan.relPath, approved, head)
-  changes.push(...[...currentFiles.keys()].filter((path) => !files.has(path)))
   changes.push(...documents.filter((doc) => doc.changed).map((doc) => doc.path))
   if (dirty.trim() !== "") changes.push("uncommitted plan-record edits")
   return { changes: [...new Set(changes)], documents }
 }
 
-/** Prove that the committed baseline supplies every document startup will restore and inspect. */
+/**
+ * Prove that HEAD commits every plan document a run requires (PLAN.md,
+ * ARCHITECTURE.md, STATUS.md and each task packet).
+ * @throws {Error} When a required document is not committed at HEAD.
+ */
 export async function verifyPlanRecordReadiness(root: string, plan: Plan): Promise<void> {
   const relPath = relative(root, plan.dir)
   const base = await revParse(root, "HEAD")
@@ -111,7 +120,77 @@ export async function verifyPlanRecordReadiness(root: string, plan: Plan): Promi
       throw new Error(`approved plan document is not committed: ${relPath}/${path}`)
     }
   }
-  await inspectRunPlanRecord(root, { ...plan, relPath }, { base, tasks: {} })
+}
+
+/**
+ * Read an approved task packet's id, refusing a packet whose frontmatter is
+ * missing, unparsable, not a mapping, or lacks a string id.
+ * @throws {Error} When the approved packet does not name its task.
+ */
+function approvedTaskId(path: string, approved: string): string {
+  let id: unknown
+  try {
+    id = readFrontmatter(approved)?.meta.id
+  } catch (error) {
+    throw new Error(`cannot repair task record ${path}: ${(error as Error).message}`, {
+      cause: error,
+    })
+  }
+  if (typeof id !== "string" || id === "")
+    throw new Error(`cannot repair task record ${path}: approved packet has no task id`)
+  return id
+}
+
+/**
+ * The normalized `status` and `merged_as` a task packet claims.
+ * @throws {Error} When the packet's frontmatter is unparsable, so no claim is hidden.
+ */
+function taskClaim(text: string): { status?: string; mergedAs?: string } {
+  const meta = readFrontmatter(text)?.meta ?? {}
+  return {
+    status: normalizeTaskStatus(meta.status),
+    mergedAs: typeof meta.merged_as === "string" ? meta.merged_as : undefined,
+  }
+}
+
+/**
+ * Verify a committed `done` record that the checkpoint does not confirm, as in
+ * the crash window between a landing commit and its checkpoint save: its
+ * `merged_as` must name a full commit OID reachable from HEAD. A claim carried
+ * unchanged from the approved revision is approved content, not run progress.
+ * @throws {Error} When the committed completion has no verifiable landing.
+ */
+async function verifyCommittedLanding(options: {
+  worktree: string
+  id: string
+  approved: string
+  text: string
+  head: string
+}): Promise<void> {
+  const { worktree, id, approved, text, head } = options
+  const claim = taskClaim(text)
+  if (claim.status !== "done") return
+  const original = taskClaim(approved)
+  if (original.status === "done" && original.mergedAs === claim.mergedAs) return
+  const oid = claim.mergedAs ?? ""
+  const resolved =
+    oid === ""
+      ? undefined
+      : await git(worktree, [
+          "rev-parse",
+          "--verify",
+          "--quiet",
+          "--end-of-options",
+          `${oid}^{commit}`,
+        ])
+  if (
+    resolved?.code !== 0 ||
+    resolved.stdout.trim() !== oid ||
+    !(await isAncestor(worktree, oid, head))
+  )
+    throw new Error(
+      `cannot repair task ${id}: committed done record has unverified landing OID ${oid === "" ? "(empty)" : oid}`,
+    )
 }
 
 async function recoveredTaskProgress(options: {
@@ -124,13 +203,14 @@ async function recoveredTaskProgress(options: {
 }): Promise<string> {
   const { worktree, path, approved, text, checkpoint, head } = options
   if (!path.includes("/tasks/")) return text
-  const match = frontmatterHeaderPattern.exec(approved)
-  if (!match) return text
-  const meta = parseYaml(match[1]) as { id: string }
-  const progress = checkpoint.tasks[meta.id]
-  if (progress?.stage !== "done") return text
+  const id = approvedTaskId(path, approved)
+  const progress = checkpoint.tasks[id]
+  if (progress?.stage !== "done") {
+    await verifyCommittedLanding({ worktree, id, approved, text, head })
+    return text
+  }
   if (!progress.landingOid) {
-    throw new Error(`cannot repair task ${meta.id}: missing landing OID`)
+    throw new Error(`cannot repair task ${id}: missing landing OID`)
   }
   const recovered = withFrontmatter(text, {
     status: "done",
@@ -138,7 +218,7 @@ async function recoveredTaskProgress(options: {
   })
   if (!(await isAncestor(worktree, progress.landingOid, head)))
     throw new Error(
-      `cannot repair task ${meta.id}: landing ${progress.landingOid} is not reachable from ${head}`,
+      `cannot repair task ${id}: landing ${progress.landingOid} is not reachable from ${head}`,
     )
   return recovered
 }
