@@ -1,20 +1,55 @@
 import { jsonSpans } from "./jsonSpans.ts"
 import { structuredReply } from "./structuredReply.ts"
 
-const REPORT_FIELD = /"(?:status|summary|attempted|reason|failed|blocker|verdict|findings)"\s*:/u
+/** Keys that mark a decision object wherever they appear, whatever their value. */
+const DECISION_KEYS: ReadonlySet<string> = new Set([
+  "status",
+  "summary",
+  "attempted",
+  "reason",
+  "blocker",
+  "verdict",
+  "findings",
+])
+
+/**
+ * Whether a parsed span holds, at any depth, an object that could be a report
+ * or decision. A `failed` key counts unless its value is a finite number, so a
+ * test-runner count such as `{"passed":3,"failed":0}` stays diagnostic data
+ * while a report-shaped `failed` list still competes.
+ */
+function competesAsReport(raw: unknown): boolean {
+  const pending: unknown[] = [raw]
+  while (pending.length > 0) {
+    const node = pending.pop()
+    if (typeof node !== "object" || node === null) continue
+    if (!Array.isArray(node) && Object.entries(node).some(reportEntry)) return true
+    for (const child of Object.values(node)) pending.push(child)
+  }
+  return false
+}
+
+/** Whether one object entry is report-like: a decision key, or a non-numeric `failed`. */
+function reportEntry([key, value]: [string, unknown]): boolean {
+  if (DECISION_KEYS.has(key)) return true
+  return key === "failed" && !(typeof value === "number" && Number.isFinite(value))
+}
 
 /** Ignore balanced diagnostic data, never competing reports or incomplete decision objects. */
 function reportReply(text: string): Record<string, unknown> | null {
   let cleaned = text
   for (const [start, end] of jsonSpans(text).reverse()) {
     const candidate = text.slice(start, end)
-    if (REPORT_FIELD.test(candidate)) continue
+    let raw: unknown
     try {
-      JSON.parse(candidate)
-      cleaned = cleaned.slice(0, start) + cleaned.slice(end)
+      raw = JSON.parse(candidate)
     } catch {
-      // Malformed competing payloads still fail closed in structuredReply.
+      // Malformed payloads always stay in place, so a broken competing
+      // decision still fails closed in structuredReply.
+      continue
     }
+    if (competesAsReport(raw)) continue
+    cleaned = cleaned.slice(0, start) + cleaned.slice(end)
   }
   return structuredReply(cleaned)
 }

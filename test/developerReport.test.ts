@@ -59,6 +59,16 @@ test("architect diagnostic gate catalogs do not invalidate the one implementatio
   expect(parseDeveloperReport(reply)).toEqual(JSON.parse(report))
 })
 
+test("numeric test-runner failure counts remain diagnostic data", () => {
+  const report = completeReport("Proof passed")
+  const reply = `Proof output: {"passed":3,"failed":0}\n\`\`\`json\n${report}\n\`\`\``
+  expect(parseDeveloperReport(reply)).toEqual(JSON.parse(report))
+  expect(parseDeveloperReport(`{"suite":{"failed":2}}\n${report}`)).toEqual(JSON.parse(report))
+  expect(parseDeveloperReport(`{"failed":["proof"]}\n${report}`)).toBeNull()
+  expect(parseDeveloperReport(`{"failed":"0"}\n${report}`)).toBeNull()
+  expect(parseDeveloperReport(`{"failed":0,"status":"PASS"}\n${report}`)).toBeNull()
+})
+
 test("diagnostic context cannot hide competing or incomplete decisions", () => {
   const report = completeReport("Proof passed")
   expect(parseDeveloperReport(`${report}\n{"verdict":"REJECT","findings":[]}`)).toBeNull()
