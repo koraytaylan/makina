@@ -1,6 +1,15 @@
 import { basename } from "node:path"
 import { executionPath } from "./executionContract.ts"
-import { diffOmittingLockfiles, git, gitOk, LOCKFILES, OBJECT_ID_PATTERN, revParse } from "./git.ts"
+import {
+  diffOmittingLockfiles,
+  exitFailure,
+  git,
+  gitOk,
+  LOCKFILES,
+  NO_MERGE_BASE_EXIT_CODE,
+  OBJECT_ID_PATTERN,
+  revParse,
+} from "./git.ts"
 import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { foldSequentially } from "./sequential.ts"
 
@@ -22,16 +31,28 @@ export async function taskReviewDiff(
     throw new Error("Review requires a safe published plan record path")
   const head = await revParse(worktree, input.head ?? "HEAD")
   const integration = await revParse(worktree, planBranch)
-  const bases = (await gitOk(worktree, ["merge-base", "--all", integration, head]))
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .sort()
-  if (!bases.length) throw new Error("Review has no common implementation ancestry")
+  const bases = await mergeBases(worktree, integration, head)
   const base = await foldSequentially(bases.slice(1), bases[0]!, (left, right) =>
     mergeReviewBases(worktree, left, right, planPath),
   )
   return { head, base, bases, diff: await diffOmittingLockfiles(worktree, base, head, [planPath]) }
+}
+
+/**
+ * Every best common ancestor of `left` and `right`, sorted.
+ * @throws {Error} Naming the missing ancestry when the histories are disjoint, or
+ * carrying Git's diagnostics for any other failure, so review always fails closed.
+ */
+async function mergeBases(worktree: string, left: string, right: string): Promise<string[]> {
+  const args = ["merge-base", "--all", left, right]
+  const result = await git(worktree, args)
+  const bases = result.stdout.trim().split("\n").filter(Boolean).sort()
+  if (result.code === 0 && bases.length) return bases
+  const disjoint =
+    result.code === 0 ||
+    (result.code === NO_MERGE_BASE_EXIT_CODE && !bases.length && !result.stderr.trim())
+  if (disjoint) throw new Error("Review has no common implementation ancestry")
+  throw exitFailure(args, worktree, result)
 }
 
 /** Git writes disposable objects only: no refs, index, checkout or saved run is moved. */

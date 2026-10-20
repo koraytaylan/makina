@@ -188,3 +188,13 @@ test("inherited pathspec overrides cannot leak the plan record or lockfiles into
     }
   }
 })
+
+test("a review head with disjoint history fails closed naming the missing common ancestry", async () => {
+  const root = await repository()
+  await gitOk(root, ["checkout", "-q", "--orphan", "unrelated"])
+  await write(root, "a.ts", "unrelated source\n")
+  const orphan = await commitAll(root, "test: unrelated orphan history")
+  await expect(
+    taskReviewDiff(root, { planBranch: "main", planPath: PLAN_PATH, head: orphan }),
+  ).rejects.toThrow("Review has no common implementation ancestry")
+})
