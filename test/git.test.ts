@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gitOk, serializedWorktree, withDisposableWorktree } from "../src/git.ts"
 
+/** Owner-executable hook permissions. */
+const EXECUTABLE_MODE = 0o755
 const roots: string[] = []
 
 afterEach(async () => {
@@ -24,7 +26,7 @@ async function repository(): Promise<{ root: string; scratch: string }> {
   await gitOk(root, ["commit", "-qm", "test: base"])
   const hook = join(root, ".git-hooks", "post-checkout")
   await writeFile(hook, "#!/bin/sh\ntouch hook-provisioned\n")
-  await chmod(hook, 0o755)
+  await chmod(hook, EXECUTABLE_MODE)
   await gitOk(root, ["config", "core.hooksPath", join(root, ".git-hooks")])
   return { root, scratch: join(parent, "scratch") }
 }
