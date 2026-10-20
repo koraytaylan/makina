@@ -1,7 +1,7 @@
 import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
-import { currentBranch, git, gitOk, isGitRepo, MAKINA_DIR, repositoryRoot } from "./git.ts"
+import { currentBranch, git, gitOk, MAKINA_DIR, tryRepositoryRoot } from "./git.ts"
 import { PLAN_GUIDE } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
 
@@ -24,12 +24,9 @@ export async function initializeMakina(
   directory: string,
   folder = "",
 ): Promise<{ directory: string; report: string }> {
-  const root = await initializationDirectory(directory, folder)
+  const { root, isRoot } = await initializationDirectory(directory, folder)
   // Explicit paths initialize that folder, not an enclosing repository.
-  const inside = await isGitRepo(root)
-  if (!inside || (await repositoryRoot(root)) !== root) {
-    await gitOk(root, ["init", "-q", "-b", "main"])
-  }
+  if (!isRoot) await gitOk(root, ["init", "-q", "-b", "main"])
   const head = await git(root, ["rev-parse", "--verify", "HEAD"])
   if (head.code !== 0) {
     await gitOk(root, ["symbolic-ref", "HEAD", "refs/heads/main"])
@@ -48,9 +45,10 @@ export async function initializeMakina(
     "# Local Makina runtime state and settings.\n/*\n!/.gitignore\n",
   )
   const guidePath = `${PLAN_RECORDS_ROOT}/${PLAN_GUIDE_FILE}`
+  const ignorePath = `${MAKINA_DIR}/.gitignore`
   const paths = [
     ...(guide === "created" ? [guidePath] : []),
-    ...(ignore === "created" ? [`${MAKINA_DIR}/.gitignore`] : []),
+    ...(ignore === "created" ? [ignorePath] : []),
   ]
   await commitScaffold(root, paths)
   const committed =
@@ -59,7 +57,7 @@ export async function initializeMakina(
       : "nothing new to commit"
   return {
     directory: root,
-    report: `Makina initialized in ${root}; ${guidePath} ${guide}, .makina/.gitignore ${ignore}; ${committed}.`,
+    report: `Makina initialized in ${root}; ${guidePath} ${guide}, ${ignorePath} ${ignore}; ${committed}.`,
   }
 }
 
@@ -80,7 +78,17 @@ async function commitScaffold(root: string, paths: string[]): Promise<void> {
   }
 }
 
-async function initializationDirectory(directory: string, folder: string): Promise<string> {
+/**
+ * Resolve the canonical directory to initialize and whether it is already a
+ * checkout root, with a single Git probe. Without a folder an enclosing
+ * checkout's root is used; an explicit folder is initialized itself, so an
+ * enclosing repository leaves `isRoot` false.
+ * @throws {Error} When the path is unsafe or lies inside `.git`.
+ */
+async function initializationDirectory(
+  directory: string,
+  folder: string,
+): Promise<{ root: string; isRoot: boolean }> {
   if (UNSAFE_PATH.test(folder) || folder.split(sep).includes(".git")) {
     throw new Error(
       "refused: initialization path contains control characters, backslashes, or .git",
@@ -90,7 +98,9 @@ async function initializationDirectory(directory: string, folder: string): Promi
   const root = await canonicalTarget(resolve(base, expandInitializationPath(folder)))
   if (root.split(sep).includes(".git")) throw new Error("refused: cannot initialize inside .git")
   await mkdir(root, { recursive: true })
-  return !folder && (await isGitRepo(root)) ? repositoryRoot(root) : root
+  const found = await tryRepositoryRoot(root)
+  const target = !folder && found !== undefined ? found : root
+  return { root: target, isRoot: found === target }
 }
 
 async function canonicalTarget(path: string): Promise<string> {
