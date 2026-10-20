@@ -81,13 +81,13 @@ async function runConfig(context: TuiContext): Promise<void> {
     showUnchangedToast(context)
     return
   }
-  showWrittenToast(context, persisted.before, persisted.after, values)
+  showWrittenToast(context, persisted.before, persisted.after)
 }
 
-function showRefusedToast(context: TuiContext, root: string): void {
+function showRefusedToast(context: TuiContext, directory: string): void {
   context.ui.toast.show({
     title: "Makina config refused",
-    message: `${root} is not a git repository — the factory works inside git repositories only`,
+    message: `${directory} is not a git repository — the factory works inside git repositories only`,
     variant: "error",
     duration: TOAST_DURATION_MS,
   })
@@ -242,16 +242,16 @@ async function persistSettings(
   }
 }
 
-function showWrittenToast(
-  context: TuiContext,
-  before: FactoryConfig,
-  after: FactoryConfig,
-  values: ConfigValues,
-): void {
+/**
+ * Report every setting from the validated configs read before and produced by
+ * the write, so the toast never echoes an unvalidated request value; a setting
+ * the write left unchanged shows only its current value.
+ */
+function showWrittenToast(context: TuiContext, before: FactoryConfig, after: FactoryConfig): void {
   const summary = [
-    `base: ${editedSummary(before.baseBranch, values.base_branch)}`,
-    `land: ${editedSummary(before.landStrategy, values.land_strategy)}`,
-    `concurrency: ${editedSummary(String(before.concurrency), values.concurrency === undefined ? undefined : String(after.concurrency))}`,
+    `base: ${editedSummary(before.baseBranch, after.baseBranch)}`,
+    `land: ${editedSummary(before.landStrategy, after.landStrategy)}`,
+    `concurrency: ${editedSummary(String(before.concurrency), String(after.concurrency))}`,
   ].join(" · ")
   context.ui.toast.show({
     title: "Factory settings written",
@@ -261,6 +261,6 @@ function showWrittenToast(
   })
 }
 
-function editedSummary(current: string, next: string | undefined): string {
-  return next === undefined || next === current ? current : `${current} → ${next}`
+function editedSummary(current: string, next: string): string {
+  return next === current ? current : `${current} → ${next}`
 }
