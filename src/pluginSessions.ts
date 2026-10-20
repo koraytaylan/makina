@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { runGates } from "./gates.ts"
+import { ignoreMessage } from "./noop.ts"
 import type { SessionApi } from "./sessions.ts"
 import { roleVerification, verificationShellRestricted } from "./verification.ts"
 
@@ -60,7 +61,7 @@ export async function pluginSessions(context: PluginContext): Promise<{
             throw new Error("name must be a string")
           const policy = roleVerification(execution.sessionID, name)
           if (name === undefined) return { content: JSON.stringify(policy.gates) }
-          const results = await runGates(policy.gates, policy.directory, () => undefined, {
+          const results = await runGates(policy.gates, policy.directory, ignoreMessage, {
             signal: execution.signal,
           })
           return { content: JSON.stringify(results) }
