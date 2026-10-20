@@ -2,7 +2,7 @@ import { createHash, type Hash } from "node:crypto"
 import { readdir, realpath } from "node:fs/promises"
 import { isAbsolute, relative } from "node:path"
 import { isDeepStrictEqual } from "node:util"
-import { checkoutSnapshot, frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
+import { frameRecord, frameRepository, snapshotEntry } from "./checkoutSnapshot.ts"
 import { factoryDir, loadCheckpoint } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
@@ -588,7 +588,7 @@ async function interruptedPlans(root: string): Promise<string[]> {
  * Hash everything a read-only reviewer could change to influence host verification:
  * every ref, the worktree registry, the root and every owned factory checkout
  * (HEAD, branch, index, working tree and untracked bytes, recursing into
- * untracked nested repositories via {@link checkoutSnapshot}), plan records,
+ * untracked nested repositories via {@link frameRepository}), plan records,
  * factory settings and every saved run checkpoint. Every git stream and entry is length-framed into
  * one running hash in sorted order, diffs never run configured diff programs,
  * and a missing protected record is framed as missing rather than refused.
@@ -601,14 +601,14 @@ export async function repairSnapshot(root: string): Promise<string> {
     gitOk(root, ["worktree", "list", "--porcelain", "-z"]),
   ])
   for (const stream of [head, refs, worktrees]) frameRecord(hash, stream)
-  frameRecord(hash, await checkoutSnapshot(root))
+  await frameRepository(hash, root)
   const owned = await ownedWorktrees(root, worktrees)
   frameRecord(hash, String(owned.length))
   // One running hash: owned checkouts and records are framed strictly in sorted order.
   await forEachSequentially(owned, async (path) => {
     frameRecord(hash, path)
     if ((await snapshotEntry(path, "")).kind === "missing") frameRecord(hash, "missing")
-    else frameRecord(hash, await checkoutSnapshot(path))
+    else await frameRepository(hash, path)
   })
   const records = await protectedRecordPaths(root)
   frameRecord(hash, String(records.length))

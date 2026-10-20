@@ -159,6 +159,17 @@ export async function checkoutSnapshot(directory: string): Promise<string> {
   return hash.digest("hex")
 }
 
+/**
+ * Feed the same length-framed records as {@link checkoutSnapshot} directly into
+ * a caller's running hash, so a composite fingerprint need not frame a nested
+ * digest. The records are self-delimiting: their count follows from the first
+ * record and from each entry's kind.
+ * @throws When the checkout has no HEAD commit or a nested repository is refused.
+ */
+export function frameRepository(hash: Hash, directory: string): Promise<void> {
+  return snapshotRepository(hash, directory, 0)
+}
+
 async function snapshotRepository(hash: Hash, directory: string, depth: number): Promise<void> {
   const head = await git(directory, ["rev-parse", "--verify", "--quiet", "HEAD"])
   if (head.code !== 0 && depth === 0) throw new Error(`checkout has no HEAD commit: ${directory}`)
