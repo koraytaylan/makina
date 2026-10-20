@@ -14,6 +14,7 @@ import type { InstructionFiles } from "./prompts.ts"
 import { repairRunPlanRecord } from "./repair.ts"
 import {
   finishRoleSession,
+  type PromptOptions,
   type SessionApi,
   SessionLostError,
   SessionNoReplyError,
@@ -40,8 +41,38 @@ export const MAX_ROLE_SUMMARY_CHARACTERS = TASK_INSTRUCTIONS_LIMIT
  * and coordinators: it accumulates across stages and survives checkpoint
  * resumes (persisted as `transientRetries`), and only an explicit retry of a
  * failed task resets it. A lost host session is not a code failure.
+ * `factoryIntegration.ts` reuses the same value for the run-level integration
+ * `sessionRecoveries` budget, which is persisted in the checkpoint's
+ * integration progress and likewise survives resumes.
  */
 export const MAX_ROLE_SESSION_RECOVERIES = 3
+
+/**
+ * Per-call bound on fresh-session replacements inside one sequential scope: an
+ * integration fixer batch, a plan-amendment architect or an integration review
+ * scope. The counter is local to that call, resets on every call and resume and
+ * is never checkpointed; it sits inside the checkpointed integration
+ * `sessionRecoveries` budget ({@link MAX_ROLE_SESSION_RECOVERIES}), which bounds
+ * how many times a lost session may restart the whole integration step.
+ */
+export const MAX_SCOPE_SESSION_RESTARTS = 3
+
+/**
+ * Prompt retry policy for a role turn: the configured transient retries and
+ * backoff, cancelled by exactly the given signal. Callers pass their own signal
+ * source (task, run or scope signal) explicitly so stop semantics never change
+ * implicitly; an absent signal stays absent.
+ */
+export function roleTurnOptions(
+  deps: Pick<FactoryDeps, "config">,
+  signal: AbortSignal | undefined,
+): PromptOptions {
+  return {
+    retries: deps.config.agentRetries,
+    backoffMs: deps.config.agentRetryBackoffMs,
+    signal,
+  }
+}
 
 /** Prior findings are verification context, not a second full evidence transcript. */
 const PRIOR_FINDING_NOTE_LIMIT = 1000

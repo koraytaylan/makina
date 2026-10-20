@@ -6,9 +6,10 @@ import {
   finishTrackedSession,
   IntegrationReviewStoppedError,
   isRecoverableRoleSession,
-  MAX_ROLE_SESSION_RECOVERIES,
+  MAX_SCOPE_SESSION_RESTARTS,
   publishActivity,
   resolvedRoleModel,
+  roleTurnOptions,
   runStopRequested,
   spawnTrackedSession,
 } from "./factoryContext.ts"
@@ -219,11 +220,7 @@ async function runIntegrationFixer(
     })
     let outcome: { ok: true } | { ok: false; failure: unknown }
     try {
-      await promptAndExtract(api, fixerSessionId, packet, {
-        retries: config.agentRetries,
-        backoffMs: config.agentRetryBackoffMs,
-        signal: deps.signal,
-      })
+      await promptAndExtract(api, fixerSessionId, packet, roleTurnOptions(deps, deps.signal))
       outcome = { ok: true }
     } catch (error) {
       outcome = { ok: false, failure: error }
@@ -235,11 +232,11 @@ async function runIntegrationFixer(
       return
     }
     const { failure } = outcome
-    if (!isRecoverableRoleSession(failure) || attempt >= MAX_ROLE_SESSION_RECOVERIES) {
+    if (!isRecoverableRoleSession(failure) || attempt >= MAX_SCOPE_SESSION_RESTARTS) {
       throw await withEvidenceFailure(failure, verify)
     }
     log(
-      `Factory ${plan.slug}: integration fixer session ${failure instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"} (${attempt + 1}/${MAX_ROLE_SESSION_RECOVERIES}); starting a fresh fixer with the same findings`,
+      `Factory ${plan.slug}: integration fixer session ${failure instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh fixer with the same findings`,
     )
     await verify()
     return REPEAT

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto"
 import { lstat, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
@@ -16,6 +15,7 @@ import {
   resolvedOrchestratorModel,
   resolvedRoleModel,
   reviewerRules,
+  roleTurnOptions,
   runStopRequested,
   spawnTrackedSession,
   stopCause,
@@ -55,6 +55,7 @@ import {
 import { taskReviewDiff } from "./reviewDiff.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import {
+  type PromptOptions,
   promptAndExtract,
   roleMilestone,
   SessionNoReplyError,
@@ -73,7 +74,7 @@ import {
 } from "./taskOrchestrator.ts"
 import type { DeveloperFailure, Task, TaskCheckpoint, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
-import { architectVerificationRules } from "./verification.ts"
+import { architectVerificationRules, failureFingerprint } from "./verification.ts"
 
 /**
  * Plan-branch landing attempts one task may spend, persisted as `mergeAttempts`
@@ -102,7 +103,7 @@ const GATE_MUTATION_OUTPUT =
 const GATE_MUTATION_RESULT: GateResult = {
   passed: false,
   output: GATE_MUTATION_OUTPUT,
-  fingerprint: createHash("sha256").update(GATE_MUTATION_OUTPUT).digest("hex"),
+  fingerprint: failureFingerprint(GATE_MUTATION_OUTPUT),
 }
 
 /** One task through develop → gates → review → land, honoring the caps. */
@@ -224,11 +225,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     architectModel: resolvedRoleModel(deps.config, "architect"),
     architectGates: architectTaskChecks(deps.plan, task, deps.config),
     // A run stop cancels the coordinator's own turn, not only the stages it starts.
-    turns: {
-      retries: deps.config.agentRetries,
-      backoffMs: deps.config.agentRetryBackoffMs,
-      signal: deps.signal,
-    },
+    turns: roleTurnOptions(deps, deps.signal),
   }
   context.deps = {
     ...deps,
@@ -244,12 +241,9 @@ function taskStage(deps: FactoryDeps, stage: string): Promise<void> {
   return deps.taskOrchestrator ? orchestratorStage(deps.taskOrchestrator, stage) : Promise.resolve()
 }
 
-function taskTurnOptions(deps: FactoryDeps) {
-  return {
-    retries: deps.config.agentRetries,
-    backoffMs: deps.config.agentRetryBackoffMs,
-    signal: deps.taskSignal,
-  }
+/** Task role turns stop with the task's own signal, not only the run's. */
+function taskTurnOptions(deps: FactoryDeps): PromptOptions {
+  return roleTurnOptions(deps, deps.taskSignal)
 }
 
 /** Refuse checkpoint paths outside task ownership, then attach and claim the task's checkout. */
@@ -346,7 +340,8 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   tstate.architectTakenOver = false
   tstate.implementation = undefined
   await writeTaskStatus(worktree, plan, task, { status: "in_progress" })
-  await commitAll(worktree, `chore: retry task ${task.id}`)
+  // A failed run whose failure record was never committed already carries the claim.
+  if (!(await statusClean(worktree))) await commitAll(worktree, `chore: retry task ${task.id}`)
   log(`task ${task.id}: retrying with a fresh budget`)
 }
 
@@ -400,11 +395,12 @@ async function developTask(
       model,
     })
   }
-  const reply = await promptAndExtract(api, context.developerSessionId, prompt, {
-    retries: config.agentRetries,
-    backoffMs: config.agentRetryBackoffMs,
-    signal: deps.taskSignal,
-  })
+  const reply = await promptAndExtract(
+    api,
+    context.developerSessionId,
+    prompt,
+    taskTurnOptions(deps),
+  )
   tstate.implementation.report = reply
   await saveCheckpoint(root, checkpoint)
   await roleMilestone(
@@ -1244,8 +1240,8 @@ async function resolveTaskConflict(
   }
   await restorePlanRecord(worktree, plan.relPath, checkpoint.planBranch)
   await writeTaskStatus(worktree, plan, task, { status: "in_review" })
-  // Staging marks every conflicted path resolved; conflict markers were already rejected above.
-  await gitOk(worktree, ["add", "-A"])
+  // commitAll's `git add -A` stages every conflicted path, which marks it resolved;
+  // conflict markers were already rejected above.
   await commitAll(worktree, `chore: resolve plan-branch conflicts for ${task.id}`)
   // The merge can change instruction files under the task's touches.
   context.instructions = await collectInstructionFiles(worktree, task.touches)

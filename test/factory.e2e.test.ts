@@ -5932,6 +5932,45 @@ test("failed developer sessions are stopped and retained while retry budgets res
   expect(taskCheckpoint?.architectTakenOver).toBe(false)
 })
 
+test("retrying a failed task whose branch packet is already in progress claims it without an empty commit", async () => {
+  const state = { broken: true }
+  const isBroken = (): boolean => state.broken
+  const h = await harness(
+    "retry-claimed-packet",
+    "true",
+    {
+      develop: ({ prompt }) => {
+        if (isBroken()) {
+          throw new Error("model unavailable")
+        }
+        return devWork(prompt)
+      },
+      takeover: () => {
+        throw new Error("architect model unavailable")
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    },
+    { configText: MODELS_ALL },
+  )
+  h.config.agentRetries = 1
+  h.config.agentRetryBackoffMs = 1
+  expect(await h.run()).toStartWith("failed:")
+  const failedTask = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks[
+    "add-math-functions"
+  ]
+  expect(failedTask?.stage).toBe("failed")
+  const worktree = failedTask?.worktree ?? ""
+  // Simulate failTask's swallowed status write: the branch packet still says in_progress.
+  const marked = await sh(
+    worktree,
+    `files=$(git grep -l '^status: failed' -- ${PLAN_RECORD_PATH}) && sed -i 's/^status: failed$/status: in_progress/' $files && git commit -qam 'test: lose the failure record'`,
+  )
+  expect(marked.code).toBe(0)
+  state.broken = false
+  expect(await h.run()).toStartWith("completed:")
+})
+
 test("safe stops preserve landed tasks and resume the remaining work", async () => {
   const control = { stop: true, root: "" }
   const shouldStop = (): boolean => control.stop

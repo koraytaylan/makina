@@ -7,9 +7,10 @@ import {
   finishTrackedSession,
   type IntegrationRound,
   isRecoverableRoleSession,
-  MAX_ROLE_SESSION_RECOVERIES,
   MAX_ROLE_SUMMARY_CHARACTERS,
+  MAX_SCOPE_SESSION_RESTARTS,
   resolvedRoleModel,
+  roleTurnOptions,
   spawnTrackedSession,
 } from "./factoryContext.ts"
 import { git, gitOk, revParse, shortOid } from "./git.ts"
@@ -189,20 +190,21 @@ function amendApprovedPlan(options: {
       unrestrictedVerification: true,
     })
     try {
-      const report = await promptAndExtract(api, sessionId, packet, {
-        retries: config.agentRetries,
-        backoffMs: config.agentRetryBackoffMs,
-        signal: deps.signal,
-      })
+      const report = await promptAndExtract(
+        api,
+        sessionId,
+        packet,
+        roleTurnOptions(deps, deps.signal),
+      )
       return await settlePlanAmendment(
         { deps, checkpoint, integrationWorktree, round },
         head,
         report,
       )
     } catch (error) {
-      if (!isRecoverableRoleSession(error) || attempt >= MAX_ROLE_SESSION_RECOVERIES) throw error
+      if (!isRecoverableRoleSession(error) || attempt >= MAX_SCOPE_SESSION_RESTARTS) throw error
       log(
-        `Factory ${plan.slug}: plan amendment architect session ${error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"} (${attempt + 1}/${MAX_ROLE_SESSION_RECOVERIES}); starting a fresh architect with the same finding`,
+        `Factory ${plan.slug}: plan amendment architect session ${error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh architect with the same finding`,
       )
       return REPEAT
     } finally {

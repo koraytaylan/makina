@@ -15,10 +15,11 @@ import {
   IntegrationReviewStoppedError,
   type IntegrationRound,
   type IntegrationRoundOptions,
-  MAX_ROLE_SESSION_RECOVERIES,
+  MAX_SCOPE_SESSION_RESTARTS,
   publishActivity,
   repairFactoryPlanRecord,
   resolvedRoleModel,
+  roleTurnOptions,
   runStopRequested,
   spawnTrackedSession,
 } from "./factoryContext.ts"
@@ -1000,10 +1001,10 @@ function integrationVerdict(options: {
     try {
       return await integrationVerdictAttempt(deps, sessionId, options)
     } catch (error) {
-      if (!(error instanceof SessionNoReplyError) || attempt >= MAX_ROLE_SESSION_RECOVERIES)
+      if (!(error instanceof SessionNoReplyError) || attempt >= MAX_SCOPE_SESSION_RESTARTS)
         throw error
       deps.log(
-        `Integration review round ${round}${options.label ? ` — ${options.label}` : ""}: no assistant reply; retrying the scope in a fresh review session (${attempt + 1}/${MAX_ROLE_SESSION_RECOVERIES})`,
+        `Integration review round ${round}${options.label ? ` — ${options.label}` : ""}: no assistant reply; retrying the scope in a fresh review session (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS})`,
       )
       return REPEAT
     } finally {
@@ -1020,11 +1021,7 @@ async function integrationVerdictAttempt(
 ): Promise<IntegrationDecision | null> {
   const { api, config, invokingSessionID } = deps
   const { round, packet, signal } = options
-  const first = await promptAndExtract(api, sessionId, packet, {
-    retries: config.agentRetries,
-    backoffMs: config.agentRetryBackoffMs,
-    signal,
-  })
+  const first = await promptAndExtract(api, sessionId, packet, roleTurnOptions(deps, signal))
   const firstVerdict = parseIntegrationDecision(first, options.id)
   if (firstVerdict !== null) {
     await roleMilestone(
@@ -1039,11 +1036,7 @@ async function integrationVerdictAttempt(
     api,
     sessionId,
     `${verdictRetryPacket()}${options.id ? `\n${integrationReceiptInstructions(options.id)}` : ""}`,
-    {
-      retries: config.agentRetries,
-      backoffMs: config.agentRetryBackoffMs,
-      signal,
-    },
+    roleTurnOptions(deps, signal),
   )
   return parseIntegrationDecision(retry, options.id)
 }
