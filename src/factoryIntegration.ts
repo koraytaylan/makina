@@ -197,7 +197,7 @@ async function recoverLostIntegrationSession(options: {
   progress.sessionRecoveries = recoveries
   progress.lastDetail = `round ${round}: a role session disappeared; restarting the round in fresh sessions`
   deps.log(
-    `integration round ${round}: ${progress.lastDetail} (${recoveries}/${MAX_ROLE_SESSION_RECOVERIES}): ${errorMessage(error)}`,
+    `integration ${progress.lastDetail} (${recoveries}/${MAX_ROLE_SESSION_RECOVERIES}): ${errorMessage(error)}`,
   )
   await saveCheckpoint(deps.root, checkpoint)
   if (recoveries <= MAX_ROLE_SESSION_RECOVERIES) return undefined

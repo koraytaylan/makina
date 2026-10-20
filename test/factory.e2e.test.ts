@@ -958,7 +958,13 @@ test("a vanished integration review session restarts the same round in a fresh s
   const report = await h.run()
   expect(report).toStartWith("completed:")
   expect(reviews).toBe(2)
-  expect(h.logs.some((line) => line.includes("restarting the round in fresh sessions"))).toBe(true)
+  const recovery = h.logs.filter((line) => line.includes("restarting the round in fresh sessions"))
+  expect(recovery).toHaveLength(1)
+  // The persisted detail already carries the round prefix; the log must not repeat it.
+  expect(recovery[0]).toStartWith(
+    "integration round 1: a role session disappeared; restarting the round in fresh sessions (1/",
+  )
+  expect(recovery[0]).not.toContain("round 1: round 1:")
   expect(await loadCheckpoint(h.root, "0001-add-math-module")).toMatchObject({
     phase: "landed",
     integration: { rounds: 1, sessionRecoveries: 0 },
