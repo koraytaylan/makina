@@ -32,6 +32,7 @@ import { pathPresent } from "./fsPath.ts"
 import {
   branchExists,
   currentBranch,
+  git,
   gitOk,
   revParse,
   serializedWorktree,
@@ -517,9 +518,10 @@ async function runActiveFactory(
  * always forking from the checkpoint's pinned base OID, never the moving base
  * branch, so review diffs against that base contain only the run's own work.
  * @throws {Error} Before any task or review spend, when the plan branch must be
- * created but the base branch no longer points at the pinned base: landing
- * requires that base, so the run needs stopped-run recovery instead of paying
- * for work that could only fail at landing.
+ * created but the base branch no longer points at the pinned base, or an
+ * existing plan branch does not descend from that base: landing requires that
+ * base, so the run needs stopped-run recovery instead of paying for work that
+ * could only fail at landing.
  */
 async function registerIntegrationWorktree(
   deps: FactoryDeps,
@@ -541,6 +543,13 @@ async function registerIntegrationWorktree(
     return
   }
   if (await branchExists(root, planBranch)) {
+    // A leftover branch that is not built on the pinned base could only fail
+    // at landing after every task was paid for; refuse it before any spend.
+    if ((await git(root, ["merge-base", "--is-ancestor", base, planBranch])).code !== 0) {
+      throw new Error(
+        `refused: existing plan branch ${planBranch} does not descend from the run's pinned base ${shortOid(base)}; stopped-run recovery is required before the run can continue`,
+      )
+    }
     await serializedWorktree(() =>
       gitOk(root, ["worktree", "add", integrationWorktree, planBranch]),
     )
