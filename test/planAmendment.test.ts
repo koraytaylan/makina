@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { combinedProtectedFinding, findingTouchesPlanRecord } from "../src/planAmendment.ts"
+import { findingTouchesPlanRecord, protectedFindingsTitle } from "../src/planAmendment.ts"
 
 const PLAN = "docs/plans/01-x"
 const CHECKOUT = "/runs/01-x/wt/plan"
@@ -37,22 +37,18 @@ test("a note that cites a plan criterion never makes a source finding protected"
   ).toBe(false)
 })
 
-test("a lone protected finding reaches the amendment packet unchanged", () => {
-  const finding = { title: "criterion", severity: "minor" as const, file: `${PLAN}/PLAN.md` }
-  expect(combinedProtectedFinding([finding])).toBe(finding)
+test("a lone protected finding keeps its own title in host detail", () => {
+  expect(
+    protectedFindingsTitle([{ title: "criterion", severity: "minor", file: `${PLAN}/PLAN.md` }]),
+  ).toBe("criterion")
 })
 
-test("several protected findings fold losslessly into one numbered escalation", () => {
-  const combined = combinedProtectedFinding([
-    { title: "a", severity: "minor", file: `${PLAN}/PLAN.md`, note: "na", fix: "fa" },
-    { title: "b", file: `${PLAN}/PLAN.md` },
-    { title: "c", severity: "blocker", file: `${PLAN}/STATUS.md`, note: "nc", fix: "fc" },
-  ])
-  expect(combined).toEqual({
-    title: "3 protected plan-record findings: a; b; c",
-    severity: "blocker",
-    file: `${PLAN}/PLAN.md, ${PLAN}/STATUS.md`,
-    note: `\n1. [minor] a (${PLAN}/PLAN.md): na\n2. [major] b (${PLAN}/PLAN.md): not specified\n3. [blocker] c (${PLAN}/STATUS.md): nc`,
-    fix: `apply each numbered change only where the owner authorization record explicitly authorizes it, and report every numbered change it does not cover:\n1. [minor] a (${PLAN}/PLAN.md): fa\n2. [major] b (${PLAN}/PLAN.md): not specified\n3. [blocker] c (${PLAN}/STATUS.md): fc`,
-  })
+test("several protected findings are counted and listed by title in host detail", () => {
+  expect(
+    protectedFindingsTitle([
+      { title: "a", severity: "minor", file: `${PLAN}/PLAN.md`, note: "na", fix: "fa" },
+      { title: "b", file: `${PLAN}/PLAN.md` },
+      { title: "c", severity: "blocker", file: `${PLAN}/STATUS.md`, note: "nc", fix: "fc" },
+    ]),
+  ).toBe("3 protected plan-record findings: a; b; c")
 })

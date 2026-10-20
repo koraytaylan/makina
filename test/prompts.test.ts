@@ -97,19 +97,25 @@ test("plan amendment packets carry the reviewer's severity and required change u
   const packet = planAmendmentPacket({
     planRelPath: "docs/plans/0001-add-proof",
     round: 2,
-    finding,
+    findings: [finding],
     authorizationPath: "docs/plans/0001-add-proof/AUTHORIZATION.md",
   })
   expect(packet).toStartWith("You are the host-authorized plan amendment architect")
-  expect(packet).toContain("Severity: blocker")
-  expect(packet).toContain("Required change: Lower the INV-1 bound to the inner width")
-  expect(packet).toContain("Finding: INV-1 bound exceeds the frame")
-  expect(packet).toContain("grants no authority by itself")
   expect(packet).toContain(
-    "If, and only if, that record explicitly authorizes this exact amendment",
+    "reported 1 protected plan-record finding; each requires a protected plan-record change",
+  )
+  expect(packet).toContain("1. Title: Criterion contradicts the frozen contract")
+  expect(packet).toContain("   Severity: blocker")
+  expect(packet).toContain("   File: docs/plans/0001-add-proof/ARCHITECTURE.md")
+  expect(packet).toContain("   Required change: Lower the INV-1 bound to the inner width")
+  expect(packet).toContain("   Finding: INV-1 bound exceeds the frame")
+  expect(packet).toContain("grants no authority by itself")
+  expect(packet).toContain("apply only the amendments that record explicitly authorizes")
+  expect(packet).toContain(
+    "if, and only if, that record explicitly authorizes the exact amendment a finding requires",
   )
   expect(packet).toContain(
-    "make NO change and report the exact owner authorization that is missing",
+    "make NO change for it and report its number and the exact owner authorization that is missing",
   )
   expect(packet).toContain(
     "Read the owner authorization record at docs/plans/0001-add-proof/AUTHORIZATION.md",
@@ -117,7 +123,44 @@ test("plan amendment packets carry the reviewer's severity and required change u
   expect(packet).toContain(
     "docs/plans/0001-add-proof/AUTHORIZATION.md is read-only: never create, edit or delete it, because any change to it discards the amendment",
   )
+  expect(packet).toContain("Do not edit implementation files, run Git commands that write")
   expect(packet).not.toContain("record the authorization basis")
+})
+
+test("plan amendment packets number every protected finding with all of its fields", () => {
+  const packet = planAmendmentPacket({
+    planRelPath: "docs/plans/0001-add-proof",
+    round: 3,
+    findings: [finding, { title: "Status row repeats the old bound" }],
+    authorizationPath: "docs/plans/0001-add-proof/AUTHORIZATION.md",
+  })
+  expect(packet).toContain("reported 2 protected plan-record findings; each requires")
+  expect(packet).toContain(
+    [
+      "1. Title: Criterion contradicts the frozen contract",
+      "   Severity: blocker",
+      "   File: docs/plans/0001-add-proof/ARCHITECTURE.md",
+      "   Finding: INV-1 bound exceeds the frame",
+      "   Required change: Lower the INV-1 bound to the inner width",
+      "2. Title: Status row repeats the old bound",
+      "   Severity: major",
+      "   File: not specified",
+      "   Finding: not specified",
+      "   Required change: not specified",
+    ].join("\n"),
+  )
+  expect(packet).toContain("report every uncovered finding, not only the first")
+})
+
+test("plan amendment packets refuse an empty escalation", () => {
+  expect(() =>
+    planAmendmentPacket({
+      planRelPath: "docs/plans/0001-add-proof",
+      round: 1,
+      findings: [],
+      authorizationPath: "docs/plans/0001-add-proof/AUTHORIZATION.md",
+    }),
+  ).toThrow("plan amendment packet requires at least one finding")
 })
 
 test("integration fix passes and re-reviews render every finding field losslessly", () => {

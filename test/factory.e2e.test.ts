@@ -3876,10 +3876,10 @@ test("every protected-record finding of one review rides the single amendment es
   expect(packet).toContain("2 protected plan-record findings")
   expect(packet).toContain("Severity: blocker")
   for (const text of [
-    "1. [major] the approved criterion needs the owner's recorded amendment",
+    "1. Title: the approved criterion needs the owner's recorded amendment",
     "criterion contradicts the frozen API",
     "amend the 0101 criterion",
-    "2. [blocker] the architecture record repeats the superseded criterion",
+    "2. Title: the architecture record repeats the superseded criterion",
     "architecture cites the old bound",
     "align the architecture record",
   ])
