@@ -884,11 +884,12 @@ test(
     try {
       expect(await h.run()).toStartWith("completed:")
       const checkpoint = await loadCheckpoint(h.root, slug)
-      expect(checkpoint?.phase).toBe("landed")
+      if (!checkpoint) throw new Error("the landed run left no checkpoint")
+      expect(checkpoint.phase).toBe("landed")
       expect(
         [
-          ...Object.values(checkpoint?.tasks ?? {}).map((task) => task.worktree),
-          checkpoint?.integrationWorktree,
+          ...Object.values(checkpoint.tasks).map((task) => task.worktree),
+          checkpoint.integrationWorktree,
         ].toSorted(compareCodeUnits),
       ).toEqual(checkouts.toSorted(compareCodeUnits))
       const present = await Promise.all(
