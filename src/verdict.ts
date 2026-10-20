@@ -1,14 +1,12 @@
 import { jsonSpans } from "./jsonSpans.ts"
-import type { Finding, Verdict } from "./types.ts"
-
-type Severity = Finding["severity"]
+import type { Finding, Severity, Verdict } from "./types.ts"
 
 /**
  * Off-contract reviewer severities that unambiguously escalate. "low" and any
  * other unknown value stay unset, which renders and blocks as a major finding:
  * an off-contract label must never demote a finding out of the fix loop.
  */
-const SEVERITY_SYNONYMS: Readonly<Record<string, NonNullable<Severity>>> = {
+const SEVERITY_SYNONYMS: Readonly<Record<string, Severity>> = {
   blocker: "blocker",
   critical: "blocker",
   high: "blocker",
@@ -18,7 +16,7 @@ const SEVERITY_SYNONYMS: Readonly<Record<string, NonNullable<Severity>>> = {
 }
 
 /** Normalize a reviewer severity case-insensitively; unknown values stay unset (blocking). */
-function parseSeverity(value: unknown): Severity {
+function parseSeverity(value: unknown): Severity | undefined {
   if (typeof value !== "string") return undefined
   const key = value.trim().toLowerCase()
   return Object.hasOwn(SEVERITY_SYNONYMS, key) ? SEVERITY_SYNONYMS[key] : undefined
@@ -73,6 +71,12 @@ function coerce(raw: unknown): Verdict | null {
 /** Textual verdict key, used to recognize a malformed (unparseable) verdict block. */
 const VERDICT_KEY_PATTERN = /"verdict"\s*:/u
 
+/** Textual rejection signals, used to recognize a malformed (unparseable) rejection block. */
+const REJECTION_TEXT_PATTERNS: readonly RegExp[] = [
+  /"verdict"\s*:\s*"REJECT"/u,
+  /"findings"\s*:\s*\[\s*\{/u,
+]
+
 /** Parse one balanced span, or undefined when it is not valid JSON. */
 function parseSpan(text: string, [start, end]: [number, number]): unknown {
   try {
@@ -107,6 +111,18 @@ function directRejection(record: Record<string, unknown>): boolean {
 }
 
 /**
+ * Whether one balanced span carries a rejection signal: a parseable span is
+ * walked at any depth, while an unparseable one is checked textually so a
+ * malformed REJECT block or findings list still counts as a rejection.
+ */
+function spanSignalsRejection(text: string, span: [number, number]): boolean {
+  const raw = parseSpan(text, span)
+  if (raw !== undefined) return signalsRejection(raw)
+  const source = text.slice(span[0], span[1])
+  return REJECTION_TEXT_PATTERNS.some((pattern) => pattern.test(source))
+}
+
+/**
  * Whether prose outside the balanced spans after `index` names a verdict, which
  * marks a truncated or unbalanced final decision such as a trailing `{"verdict":`.
  */
@@ -123,9 +139,11 @@ function trailingVerdictFragment(text: string, spans: [number, number][], index:
  * a verdict key is authoritative, so an earlier quoted example cannot override
  * a malformed final decision, whether it is unparseable JSON, an invalid
  * verdict shape or an unbalanced trailing verdict fragment; unrelated JSON
- * objects are skipped. A final ACCEPT never overrides an earlier rejection
- * signal (a REJECT verdict or reported findings): the reply is ambiguous and
- * fails closed, while an earlier ACCEPT may still give way to a later REJECT.
+ * objects are skipped. An ACCEPT never coexists with a rejection signal (a
+ * REJECT verdict or reported findings, at any depth and even in a malformed
+ * block) on either side of it or nested inside its own object: the reply is
+ * ambiguous and fails closed, while an earlier ACCEPT may still give way to a
+ * later REJECT.
  * Validated findings force REJECT even when the reviewer labels them ACCEPT.
  * Returns null for an invalid or ambiguous authoritative verdict or when no
  * valid verdict is present.
@@ -169,7 +187,11 @@ export function parseVerdictRecord(
 
 /**
  * Whether the last valid verdict at `index` is ambiguous: a verdict fragment
- * follows it, or an ACCEPT is contradicted by an earlier rejection signal.
+ * follows it, or an ACCEPT is contradicted by a rejection signal in any span.
+ * The ACCEPT's own span is included safely: coerce already guarantees its root
+ * names ACCEPT with no findings, so only a nested REJECT or findings list in it
+ * can trigger. Later spans that name a verdict never reach here (they return
+ * earlier), so only a later verdict-less findings list adds a signal.
  */
 function ambiguous(
   text: string,
@@ -179,5 +201,5 @@ function ambiguous(
 ): boolean {
   if (trailingVerdictFragment(text, spans, index)) return true
   if (verdict.verdict !== "ACCEPT") return false
-  return spans.slice(0, index).some((span) => signalsRejection(parseSpan(text, span)))
+  return spans.some((span) => spanSignalsRejection(text, span))
 }

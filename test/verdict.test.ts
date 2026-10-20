@@ -124,6 +124,33 @@ describe("ambiguous replies fail closed", () => {
     expect(parseVerdictRecord(text)).toBeNull()
   })
 
+  test.each([
+    { name: "later findings", later: { findings: [{ title: "x" }] } },
+    { name: "later nested findings", later: [{ result: { findings: [{ title: "x" }] } }] },
+  ])("an ACCEPT followed by $name fails closed", ({ later }) => {
+    const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\nAdditional findings: ${JSON.stringify(later)}`
+    expect(parseVerdict(text)).toBeNull()
+    expect(parseVerdictRecord(text)).toBeNull()
+  })
+
+  test("a malformed earlier REJECT block is not overridden by a later ACCEPT", () => {
+    const text =
+      'First draft: {"verdict":"REJECT","findings":[{"title":"x",}]}\nFinal: {"verdict":"ACCEPT","findings":[]}'
+    expect(parseVerdict(text)).toBeNull()
+    expect(parseVerdictRecord(text)).toBeNull()
+    const findingsOnly = 'Draft: {"findings":[{"title":"x",}]}\nFinal: {"verdict":"ACCEPT"}'
+    expect(parseVerdict(findingsOnly)).toBeNull()
+  })
+
+  test.each([{ extra: { findings: [{ title: "t" }] } }, { review: { verdict: "REJECT" } }])(
+    "an ACCEPT nesting a rejection signal in its own object fails closed (%j)",
+    (nested) => {
+      const text = JSON.stringify({ verdict: "ACCEPT", findings: [], ...nested })
+      expect(parseVerdict(text)).toBeNull()
+      expect(parseVerdictRecord(text)).toBeNull()
+    },
+  )
+
   test("an earlier ACCEPT still gives way to a later REJECT", () => {
     const findings = [{ title: "regression" }]
     const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\n${fencedVerdict({ verdict: "REJECT", findings })}`
