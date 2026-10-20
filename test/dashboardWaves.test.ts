@@ -15,6 +15,9 @@ import {
   type WaveTask,
 } from "../src/dashboardWaves.ts"
 
+/** A chart row's absolute alignment spaces plus glyph run, empty for rows without a bar. */
+const bar = (row: WaveRow) => (row.glyphs ? " ".repeat(row.barOffset) + row.glyphs : "")
+
 const WIDE_WIDTH = 63
 const COMPACT_WIDTH = 1
 const THREE_WAVE_THRESHOLD = 22
@@ -71,10 +74,9 @@ describe("dependency waves", () => {
   test("lays out the entire literal width-63 chain geometry", () => {
     const view = layoutTaskWaves(chain, WIDE_WIDTH)
     expect(view.mode).toBe("chart")
-    expect(view.subtitle).toBe("Dependency waves — logical order, not elapsed time")
     expect(view.header).toBe(expectedHeader)
     expect(view.waves.map((wave) => wave.map((row) => row.task.id))).toEqual([["a"], ["b"], ["c"]])
-    expect(view.waves.flat().map((row) => row.bar)).toEqual(expectedChainBars)
+    expect(view.waves.flat().map(bar)).toEqual(expectedChainBars)
     expect(view.waves.flat().map((row) => row.label)).toEqual(expectedChainLabels)
     expect(view.waves.flat().map((row) => row.line)).toEqual(expectedChainLines)
     expect(view.waves.flat().map((row) => row.wave)).toEqual([0, 1, 2])
@@ -122,7 +124,7 @@ describe("duplicate identifiers", () => {
       "! ambiguous-dependency · ref: ref [○ todo]",
       "! duplicate-id · same: Second [○ todo]",
     ])
-    expect(view.unresolved.map((row) => row.bar)).toEqual(["", "", ""])
+    expect(view.unresolved.map(bar)).toEqual(["", "", ""])
     expect(conservationObservations(inputs, view)).not.toContain(false)
   })
 })
@@ -178,7 +180,6 @@ describe("cycle resolution", () => {
       "! cycle, upstream-unresolved · a: a [○ todo]",
       "! cycle, upstream-unresolved · b: b [○ todo]",
     ])
-    expect(view.subtitle).toBe("")
     expect(view.header).toBe("")
     expect(conservationObservations(inputs, view)).not.toContain(false)
   })
@@ -218,7 +219,7 @@ describe("opaque and missing dependencies", () => {
       "! unknown-dependency · bad: bad     [○ todo]",
       "! upstream-unresolved · down: down   [○ todo]",
     ])
-    expect(view.unresolved.map((row) => row.bar)).toEqual(["", ""])
+    expect(view.unresolved.map(bar)).toEqual(["", ""])
     expect(view.waves.flat().map((row) => row.line)).toEqual(["W1 · ok: ok       [○ todo]"])
     expect(conservationObservations(inputs, view)).not.toContain(false)
   })
@@ -244,7 +245,7 @@ describe("wave strings and width policy", () => {
     ]
     const view = layoutTaskWaves(inputs, STATUS_WIDTH)
     expect(view.header).toBe("             W1    ")
-    expect(view.waves.flat().map((row) => row.bar)).toEqual([
+    expect(view.waves.flat().map(bar)).toEqual([
       "             ░░░░░░",
       "             ▓▓▓▓▓▓",
       "             ▒▒▒▒▒▒",
@@ -269,7 +270,7 @@ describe("chart fit", () => {
     const chart = layoutTaskWaves(chain, THREE_WAVE_THRESHOLD)
     expect(chart.mode).toBe("chart")
     expect(chart.header).toBe("             W1 W2 W3 ")
-    expect(chart.waves.flat().map((row) => row.bar)).toEqual([
+    expect(chart.waves.flat().map(bar)).toEqual([
       "             ░░░",
       "                ░░░",
       "                   ░░░",
@@ -292,13 +293,12 @@ describe("degenerate widths", () => {
     const expected = layoutTaskWaves(chain, COMPACT_WIDTH)
     expect(expected.mode).toBe("compact")
     expect(expected.header).toBe("")
-    expect(expected.subtitle).toBe("")
     expect(expected.waves.flat().map((row) => row.line)).toEqual([
       "W1 · a: a [○ todo]",
       "W2 · b: b [○ todo]",
       "W3 · c: c [○ todo]",
     ])
-    expect(expected.waves.flat().map((row) => row.bar)).toEqual(["", "", ""])
+    expect(expected.waves.flat().map(bar)).toEqual(["", "", ""])
     for (const width of widths) {
       expect(layoutTaskWaves(chain, width)).toEqual(expected)
       expect(conservationObservations(chain, layoutTaskWaves(chain, width))).not.toContain(false)
@@ -339,7 +339,6 @@ describe("empty input", () => {
   test("returns the exact empty view at every width without a message", () => {
     const expected: TaskWaveView = {
       mode: "compact",
-      subtitle: "",
       header: "",
       waves: [],
       unresolved: [],
@@ -412,7 +411,7 @@ function rowDisplay(row: WaveRow) {
     wave: row.wave,
     reasons: row.reasons,
     label: row.label,
-    bar: row.bar,
+    bar: bar(row),
     line: row.line,
   }
 }
@@ -697,7 +696,6 @@ describe("wide-character chart rows", () => {
       const rendered = row.label + chartBarTail(row)
       expect(displayWidth(rendered)).toBe(row.barOffset + row.glyphs.length)
       expect(rendered.endsWith(row.glyphs)).toBe(true)
-      expect(row.bar).toBe(" ".repeat(row.barOffset) + row.glyphs)
     }
     const last = view.waves.at(-1)!
     expect(last.every((row) => displayWidth(row.label + chartBarTail(row)) === CHART_WIDTH)).toBe(

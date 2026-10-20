@@ -52,8 +52,6 @@ export interface WaveRow<T extends WaveTask = WaveTask> {
   reasons: UnresolvedReason[]
   /** Truncated label, padded only in chart mode. */
   label: string
-  /** Absolute chart alignment spaces and glyphs, empty for all other rows. */
-  bar: string
   /** Display column where the chart glyph run starts; 0 for rows without a bar. */
   barOffset: number
   /** The chart glyph run alone, without alignment spaces; empty for rows without a bar. */
@@ -66,8 +64,6 @@ export interface WaveRow<T extends WaveTask = WaveTask> {
 export interface TaskWaveView<T extends WaveTask = WaveTask> {
   /** Chart only when at least one wave and all minimum columns fit. */
   mode: "chart" | "compact"
-  /** Logical-order explanation in chart mode, otherwise empty. */
-  subtitle: string
   /** Aligned W1..Wn labels including trailing column spaces, or empty. */
   header: string
   /** Increasing depths, preserving input order within each wave. */
@@ -374,7 +370,6 @@ function displayRow<T extends WaveTask>(node: Node<T>, layout: Geometry): WaveRo
     wave,
     reasons,
     label,
-    bar: glyphs ? " ".repeat(barOffset) + glyphs : "",
     barOffset,
     glyphs,
     line: `${prefix} · ${label} [${taskStatusLabel(task.status)}]`,
@@ -402,7 +397,6 @@ export function layoutTaskWaves<T extends WaveTask>(
   const columns = waves.map((_, index) => `W${index + 1}`.padEnd(layout.waveColumnWidth))
   return {
     mode: layout.chart ? "chart" : "compact",
-    subtitle: layout.chart ? "Dependency waves — logical order, not elapsed time" : "",
     header: layout.chart ? " ".repeat(layout.labelWidth + LABEL_GUTTER) + columns.join("") : "",
     waves,
     unresolved,
