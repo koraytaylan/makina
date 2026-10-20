@@ -301,10 +301,9 @@ describe("multi-digit wave headers", () => {
     expect(view.mode).toBe("chart")
     const labels = view.header.trim().split(HEADER_SEPARATOR)
     expect(labels).toEqual(Array.from({ length: TWO_DIGIT_WAVE_COUNT }, (_, i) => `W${i + 1}`))
-    for (const [index, wave] of view.waves.entries()) {
-      const row = wave[0]!
-      expect(view.header.indexOf(`W${index + 1} `)).toBe(row.barOffset)
-      expect(row.glyphs).toHaveLength(`W${TWO_DIGIT_WAVE_COUNT} `.length)
+    for (const [index, [row]] of view.waves.entries()) {
+      expect(view.header.indexOf(`W${index + 1} `)).toBe(row?.barOffset ?? -1)
+      expect(row?.glyphs).toHaveLength(`W${TWO_DIGIT_WAVE_COUNT} `.length)
     }
     expect(displayWidth(view.header)).toBe(TWO_DIGIT_THRESHOLD)
   })
