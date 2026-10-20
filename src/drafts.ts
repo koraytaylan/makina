@@ -4,7 +4,7 @@ import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { compareCodeUnits } from "./compare.ts"
-import { isGitRepo } from "./git.ts"
+import { git, isGitRepo } from "./git.ts"
 import { decimalArgumentPattern, planDirectoryPattern } from "./patterns.ts"
 import { PLAN_DOCUMENTS, plansDirPath } from "./planPaths.ts"
 
@@ -87,6 +87,30 @@ export function repoKey(root: string): string {
     .slice(0, REPOSITORY_HASH_LENGTH)
   const name = basename(resolve(root)).replace(/[^a-zA-Z0-9._-]+/gu, "-") || "repo"
   return `${name}-${hash}`
+}
+
+/** Basename of a non-bare repository's shared Git directory inside its main worktree. */
+const MAIN_GIT_DIRECTORY = ".git"
+
+/**
+ * One identity for every checkout of a repository, keyed on its shared Git
+ * directory: the main worktree that owns `.git` (spelled exactly as `root`
+ * when `root` is that worktree, so existing per-repository state keeps its
+ * key), or the common Git directory itself for a bare or separately located
+ * repository. A linked worktree therefore shares its main checkout's identity.
+ * A path Git cannot resolve (absent, or outside any repository) keeps the
+ * per-checkout identity `root`.
+ */
+export async function repositoryIdentity(root: string): Promise<string> {
+  const result = await git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).catch(
+    () => undefined,
+  )
+  const common = result?.code === 0 ? result.stdout.trim() : ""
+  if (!common) return root
+  if (basename(common) !== MAIN_GIT_DIRECTORY) return common
+  const main = dirname(common)
+  const [checkout, owner] = await Promise.all([realpath(root), realpath(main)])
+  return checkout === owner ? root : main
 }
 
 /** The staging directory holding this repository's plan drafts. */

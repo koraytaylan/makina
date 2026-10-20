@@ -1,7 +1,8 @@
 /**
  * Kill-switch control for plan approvals running as host-owned background
  * work. Each approval registers a lock naming its server process under the
- * per-user Makina state root (outside every repository); the TUI kill switch
+ * per-user Makina state root (outside every repository), keyed by repository
+ * identity so every checkout of one repository sees the same approvals; the TUI kill switch
  * finds live approvals there and writes a stop marker that the approval's
  * watcher turns into an aborted signal, so the proof run unwinds and nothing
  * lands. Factory runs keep their own markers under `.makina/factory/`.
@@ -10,7 +11,7 @@ import { mkdir, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises
 import { join } from "node:path"
 import process from "node:process"
 import { pidIsLive } from "./checkpoint.ts"
-import { makinaStateHome, repoKey } from "./drafts.ts"
+import { makinaStateHome, repoKey, repositoryIdentity } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { pathPresent } from "./fsPath.ts"
 import { noop } from "./noop.ts"
@@ -43,30 +44,36 @@ export interface ApprovalControl {
   dispose: () => Promise<void>
 }
 
-/** Per-repository directory holding live approval locks and stop markers. */
-export function approvalControlDir(root: string): string {
-  return join(makinaStateHome(), "approval", repoKey(root))
+/**
+ * Directory holding live approval locks and stop markers for the repository
+ * identified by `repository` (see {@link repositoryIdentity}), shared by all of
+ * its checkouts.
+ */
+export function approvalControlDir(repository: string): string {
+  return join(makinaStateHome(), "approval", repoKey(repository))
 }
 
-function lockPath(root: string, token: string): string {
-  return join(approvalControlDir(root), `${token}${LOCK_SUFFIX}`)
+function lockPath(repository: string, token: string): string {
+  return join(approvalControlDir(repository), `${token}${LOCK_SUFFIX}`)
 }
 
-/** Stop marker for one approval; its watcher aborts the approval once it appears. */
-export function approvalStopPath(root: string, token: string): string {
-  return join(approvalControlDir(root), `${token}${STOP_SUFFIX}`)
+/** Stop marker for one approval in `repository`; its watcher aborts the approval once it appears. */
+export function approvalStopPath(repository: string, token: string): string {
+  return join(approvalControlDir(repository), `${token}${STOP_SUFFIX}`)
 }
 
 /**
- * Register an approval and watch for its stop marker. The returned signal
- * aborts when the kill switch requests a stop or the parent signal aborts;
- * callers must dispose the control once the approval settles.
+ * Register an approval started in checkout `root` under its repository identity
+ * and watch for its stop marker. The returned signal aborts when the kill switch
+ * requests a stop or the parent signal aborts; callers must dispose the control
+ * once the approval settles.
  */
 export async function startApprovalControl(
-  root: string,
+  checkout: string,
   parent: AbortSignal,
   pollIntervalMs = APPROVAL_STOP_POLL_INTERVAL_MS,
 ): Promise<ApprovalControl> {
+  const root = await repositoryIdentity(checkout)
   const token = crypto.randomUUID()
   await writeApprovalLock(root, token)
   const controller = new AbortController()
@@ -104,7 +111,7 @@ export async function startApprovalControl(
 }
 
 /**
- * Create the per-repository directory and exclusively write `token`'s lock naming this
+ * Create `root`'s (a repository identity's) directory and exclusively write `token`'s lock naming this
  * process. Another approval's cleanup removes the directory whenever it is empty, so
  * an ENOENT lock write recreates it, at most {@link APPROVAL_LOCK_ATTEMPTS} times in
  * all; any other failure, including an existing lock, is rethrown at once.
@@ -144,8 +151,10 @@ type ApprovalLockState = "live" | "vanished" | "dead"
  * an unverifiable lock fails toward stopping, so it never hides a live approval.
  * A lock whose owner no longer exists is reaped with its stop marker, so crashed
  * approvals do not accumulate and a later reuse of their pid cannot resurrect them.
+ * Approvals started from any checkout of `checkout`'s repository are listed.
  */
-export async function liveApprovals(root: string): Promise<ApprovalStopTarget[]> {
+export async function liveApprovals(checkout: string): Promise<ApprovalStopTarget[]> {
+  const root = await repositoryIdentity(checkout)
   const entries = await readdir(approvalControlDir(root)).catch(
     (error: NodeJS.ErrnoException): string[] => {
       if (error.code === "ENOENT") return []
@@ -174,11 +183,13 @@ export async function liveApprovals(root: string): Promise<ApprovalStopTarget[]>
  * is checked: dispose removes the lock before the marker, so a lock still present
  * after the write guarantees the owner either observes the marker or removes it,
  * while an absent lock means the approval already finished and this request
- * removes its own marker. No interleaving leaves an orphan marker behind.
+ * removes its own marker. No interleaving leaves an orphan marker behind. The
+ * approval may have started from any checkout of `checkout`'s repository.
  * @throws {Error} When the approval's lock is gone, so a finished approval is never reported
  * stopped, or with the real cause when the lock's presence cannot be determined.
  */
-export async function requestApprovalStop(root: string, token: string): Promise<void> {
+export async function requestApprovalStop(checkout: string, token: string): Promise<void> {
+  const root = await repositoryIdentity(checkout)
   const finished = new Error("the plan approval already finished")
   const marker = approvalStopPath(root, token)
   try {

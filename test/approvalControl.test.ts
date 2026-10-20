@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
@@ -12,6 +12,7 @@ import {
   startApprovalControl,
   writeApprovalLock,
 } from "../src/approvalControl.ts"
+import { gitOk } from "../src/git.ts"
 
 /** Fast marker polling so a requested stop is observed well inside the test window. */
 const POLL_INTERVAL_MS = 10
@@ -168,4 +169,45 @@ test("a stop request reports an unverifiable lock's real cause instead of a fini
   await expect(requestApprovalStop(root, "looping")).rejects.toThrow("ELOOP")
   // The marker stays so the owner, if it exists, still observes the stop.
   expect(await Bun.file(approvalStopPath(root, "looping")).exists()).toBe(true)
+})
+
+test("approvals from every checkout of one repository share the kill switch's registry", async () => {
+  const main = await realpath(await mkdtemp(join(tmpdir(), "makina-approval-repo-")))
+  const linked = `${main}-linked`
+  try {
+    await gitOk(main, ["init", "-q", "-b", "main"])
+    await gitOk(main, [
+      "-c",
+      "user.email=t@e.invalid",
+      "-c",
+      "user.name=t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "chore: root",
+    ])
+    await gitOk(main, ["worktree", "add", "-q", "-b", "feature", linked])
+    const control = await startApprovalControl(
+      linked,
+      new AbortController().signal,
+      POLL_INTERVAL_MS,
+    )
+    try {
+      // The main checkout's kill switch sees and stops the linked checkout's approval.
+      const [approval, ...others] = await liveApprovals(main)
+      expect(others).toEqual([])
+      if (!approval) throw new Error("linked approval is not listed from the main checkout")
+      expect(await Bun.file(approvalStopPath(main, approval.token)).exists()).toBe(false)
+      await requestApprovalStop(main, approval.token)
+      expect(await aborted(control.signal)).toBe(true)
+      expect(await liveApprovals(linked)).toEqual([approval])
+    } finally {
+      await control.dispose()
+    }
+    expect(await liveApprovals(main)).toEqual([])
+  } finally {
+    await rm(linked, { recursive: true, force: true })
+    await rm(main, { recursive: true, force: true })
+  }
 })

@@ -12,7 +12,13 @@ export interface PlanBrief {
 /** Host-owned durable branch record; readiness is bound to an exact reviewed commit. */
 export interface PlanningRecord {
   branch: string
+  /** Checkout that authored the batch; it may be a linked worktree that no longer exists. */
   root: string
+  /**
+   * Identity shared by every checkout of the repository, which keys where records
+   * live; absent on records saved before that, whose `root` was their key.
+   */
+  repository?: string
   directory: string
   baseBranch: string
   baseOid: string
