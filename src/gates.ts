@@ -4,6 +4,7 @@ import {
   sharedGitState,
   sharedGitStateChanges,
 } from "./checkoutSnapshot.ts"
+import { gitOk } from "./git.ts"
 import { runShell } from "./runShell.ts"
 import { findSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
@@ -34,6 +35,13 @@ export interface GateProgress {
 export interface GateRunOptions {
   signal?: AbortSignal
   onProgress?: (progress: GateProgress) => void
+  /**
+   * Fail the first gate command that changes project files or checkout Git
+   * state, naming it. Proof sweeps whose gates may write only ignored output
+   * set this; witness runs whose architect actions legitimately create
+   * project files (such as an initial lockfile) leave it unset.
+   */
+  rejectCheckoutChanges?: boolean
 }
 
 /** Execute ordered gates until the first failure; later gates cannot accept a failed checkout. */
@@ -43,14 +51,18 @@ export async function runGates(
   log: (message: string) => void,
   options: GateRunOptions = {},
 ): Promise<GateResult[]> {
-  const { signal, onProgress } = options
+  const { signal, onProgress, rejectCheckoutChanges = false } = options
   const results: GateResult[] = []
   const prepared = new Set<string>()
   // Gate commands can depend on earlier gate effects, so they run in order.
   await findSequentially(gates, async (gate, offset) => {
     signal?.throwIfAborted()
     onProgress?.({ index: offset + 1, total: gates.length, gate })
-    const result = await preparedGate(gate, worktree, log, { prepared, signal })
+    const result = await preparedGate(gate, worktree, log, {
+      prepared,
+      signal,
+      rejectCheckoutChanges,
+    })
     if (result.reused) log(`gate '${gate.name}': reused host proof for identical declared inputs`)
     results.push(result)
     return result.passed ? undefined : result
@@ -67,9 +79,9 @@ async function preparedGate(
   gate: Gate,
   worktree: string,
   log: (message: string) => void,
-  options: { prepared: Set<string>; signal?: AbortSignal },
+  options: { prepared: Set<string>; signal?: AbortSignal; rejectCheckoutChanges: boolean },
 ): Promise<GateResult> {
-  const { prepared, signal } = options
+  const { prepared, signal, rejectCheckoutChanges } = options
   const reused = await reusableProof(gate, worktree, signal)
   if (reused) return reused
   const preparationEvidence: string[] = []
@@ -100,12 +112,44 @@ async function preparedGate(
   const result = await verifiedGate(
     gate,
     worktree,
-    () => executeGate(gate, worktree, log, signal),
+    () =>
+      rejectCheckoutChanges
+        ? checkedGate(gate, worktree, log, signal)
+        : executeGate(gate, worktree, log, signal),
     signal,
   )
   return preparationEvidence.length
     ? { ...result, output: `${preparationEvidence.join("\n")}\n${result.output}` }
     : result
+}
+
+/**
+ * Execute one gate command and fail it when it changed project files or
+ * checkout Git state, naming that gate: a gate may write only ignored output,
+ * so its byproducts can never be blamed on a later role or committed as work.
+ * Shared refs are deliberately not compared, because concurrent host work
+ * legitimately moves them while a gate runs.
+ */
+async function checkedGate(
+  gate: Gate,
+  worktree: string,
+  log: (message: string) => void,
+  signal?: AbortSignal,
+): Promise<GateResult> {
+  const before = await checkoutSnapshot(worktree)
+  const result = await executeGate(gate, worktree, log, signal)
+  if ((await checkoutSnapshot(worktree)) === before) return result
+  const status = await gitOk(worktree, [
+    "status",
+    "--porcelain=v1",
+    "--untracked-files=all",
+    "--no-renames",
+  ])
+  // Default ordering compares UTF-16 code units, so the listing is locale-independent.
+  const paths = status.split("\n").filter(Boolean).toSorted()
+  const output = `${result.output}\ngate '${gate.name}' changed project files or Git state; gates may write only ignored output.\nCheckout status after the gate:\n${paths.join("\n") || "(none listed; HEAD or the index changed)"}`
+  log(`gate '${gate.name}': changed project files or Git state`)
+  return { ...result, passed: false, output, fingerprint: failureFingerprint(output) }
 }
 
 interface PreparationState {

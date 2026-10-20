@@ -5,6 +5,7 @@ import { join } from "node:path"
 import process from "node:process"
 import { gateBlocker, runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
+import { noop } from "../src/noop.ts"
 import type { Gate } from "../src/types.ts"
 import { failureFingerprint } from "../src/verification.ts"
 
@@ -148,6 +149,38 @@ test("preparation writing only ignored output passes without a shared-state viol
   }
   const [result] = await runGates([gate], root, () => undefined)
   expect(result?.passed).toBe(true)
+})
+
+test.each([
+  ["edits a project file", "printf generated >> input", "?? input"],
+  ["creates an untracked file", "touch generated.txt", "?? generated.txt"],
+  ["stages a change", "git add input", "A  input"],
+])("a gate that %s fails, names itself and stops the sweep", async (_, command, status) => {
+  const root = await checkout()
+  const log: string[] = []
+  const results = await runGates(
+    [
+      { name: "ignored-output", command: "mkdir -p out && touch out/report" },
+      { name: "generator", command },
+      { name: "unneeded", command: "true" },
+    ],
+    root,
+    (message) => log.push(message),
+    { rejectCheckoutChanges: true },
+  )
+  expect(results.map((result) => result.passed)).toEqual([true, false])
+  const failure = results[1]
+  expect(failure?.output).toContain(`gate 'generator' (${command}) -> exit 0`)
+  expect(failure?.output).toContain("gate 'generator' changed project files or Git state")
+  expect(failure?.output).toContain(`Checkout status after the gate:\n${status}`)
+  expect(failure?.fingerprint).toBe(failureFingerprint(failure?.output ?? ""))
+  expect(log).toContain("gate 'generator': changed project files or Git state")
+})
+
+test("without rejectCheckoutChanges a witness action may create project files", async () => {
+  const root = await checkout()
+  const results = await runGates([{ name: "lockfile", command: "touch bun.lock" }], root, noop)
+  expect(results).toMatchObject([{ passed: true }])
 })
 
 test("an identical reused proof skips preparation, while changed inputs prepare again", async () => {

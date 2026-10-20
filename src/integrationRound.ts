@@ -89,10 +89,7 @@ async function runIntegrationGateSweep(options: {
   const started = Date.now()
   await beginIntegrationGates(deps, round, gates, started)
   const before = await gateCheckoutState(integrationWorktree)
-  const gateResults = await runGates(gates, integrationWorktree, deps.log, {
-    signal: deps.signal,
-    onProgress: integrationGateReporter(deps, round, started),
-  })
+  const gateResults = await sweepGates(deps, integrationWorktree, gates, { round, started })
   await publishActivity(deps, {
     stage: "gates",
     label: "integration gates",
@@ -144,6 +141,23 @@ async function runIntegrationGateSweep(options: {
     { stage: "gate", round, passed: true },
   )
   return { gates, results }
+}
+
+/**
+ * Run one round's ordered integration gates with progress reporting, failing
+ * the first gate that changes project files or Git state so the report names it.
+ */
+function sweepGates(
+  deps: FactoryDeps,
+  worktree: string,
+  gates: Gate[],
+  progress: { round: number; started: number },
+): Promise<GateResult[]> {
+  return runGates(gates, worktree, deps.log, {
+    signal: deps.signal,
+    onProgress: integrationGateReporter(deps, progress.round, progress.started),
+    rejectCheckoutChanges: true,
+  })
 }
 
 /** The integration checkout's identity before a gate sweep, so gate side effects are attributable. */

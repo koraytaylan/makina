@@ -338,12 +338,10 @@ async function claimTask(context: TaskRunContext): Promise<void> {
 
 function createDevelopPacket(context: TaskRunContext): string {
   const { deps, task, worktree, instructions } = context
-  const { plan, root } = deps
   return developBriefPacket({
-    plan,
+    plan: deps.plan,
     task,
     worktree,
-    root,
     instructions,
     checks: taskChecks(task, deps.config),
   })
@@ -655,7 +653,6 @@ async function advanceTaskImplementation(
           plan: context.deps.plan,
           task: context.task,
           worktree: context.worktree,
-          root: context.worktree,
           instructions: context.instructions,
         })
       : createDevelopPacket(context)
@@ -904,6 +901,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   const before = await checkoutSnapshot(worktree)
   const results = await runGates(taskChecks(context.task, config), worktree, context.deps.log, {
     signal: context.deps.taskSignal,
+    rejectCheckoutChanges: true,
   })
   const recordChanges = await gitOk(worktree, [
     "status",
@@ -1248,7 +1246,7 @@ async function runConflictImplementation(
   conflicts: string[],
 ): Promise<boolean> {
   const { deps, task, worktree, instructions, tstate } = context
-  const input = { plan: deps.plan, task, worktree, root: worktree, instructions }
+  const input = { plan: deps.plan, task, worktree, instructions }
   const brief =
     implementationRole(context) === "architect"
       ? architectTakeoverPacket(input)
