@@ -9,6 +9,7 @@ import {
   isStopRequestReason,
   loadCheckpoint,
   requestStop,
+  runLockIsLive,
   STOP_SOURCES,
   type StopSource,
   saveCheckpoint,
@@ -336,6 +337,28 @@ test("a stop request needs a live run and refuses a crashed run's stale lock", a
     await release()
   }
 })
+
+test.each([
+  ["corrupt", "{not json"],
+  ["ownerless", JSON.stringify({ pid: "none" })],
+])(
+  "a stop request against an indeterminate %s stale lock still writes the marker",
+  async (_label, owner) => {
+    await fixture()
+    const dir = slugDir(root, "0001-a")
+    await mkdir(dir, { recursive: true })
+    const lock = join(dir, "run.lock")
+    await writeFile(lock, owner)
+    await utimes(lock, OLD_LOCK_TIME, OLD_LOCK_TIME)
+    await expect(runLockIsLive(root, "0001-a")).rejects.toThrow("refused: cannot")
+    await requestStop(root, "0001-a", "kill-switch")
+    expect(await stopRequestReason(root, "0001-a")).toBe(
+      "stop requested from the /makina-stop kill switch",
+    )
+    // Acquisition still fails closed on the indeterminate lock rather than replacing it.
+    await expect(acquireLock(root, "0001-a")).rejects.toThrow("refused: cannot")
+  },
+)
 
 test("acquiring the lock clears a leftover marker but a stop sent once the lock exists survives", async () => {
   await fixture()

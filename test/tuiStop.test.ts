@@ -265,7 +265,7 @@ test("a plan approval proving in the background is named and receives its stop m
   }
 })
 
-test("a corrupt stale run lock never keeps the kill switch from interrupting sessions", async () => {
+test("a corrupt stale run lock still receives a stop marker and never blocks interrupts", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
     currentSessionID: "ses-a",
@@ -282,10 +282,14 @@ test("a corrupt stale run lock never keeps the kill switch from interrupting ses
   expect(h.dialogs[0]?.message).toContain("0002-corrupt (lock unverified:")
   expect(h.interrupts).toEqual(["ses-a"])
   expect(await Bun.file(stopRequestPath(h.root, "0001-a")).exists()).toBe(true)
-  expect(toast.message).toContain("1 session(s) interrupted immediately")
-  expect(toast.message).toContain("stop requested for 0001-a")
-  expect(toast.message).toContain("stop marker failed for 0002-corrupt:")
-  expect(toast.variant).toBe("error")
+  // An indeterminate lock fails toward stopping: its run may still be live.
+  expect(await stopRequestReason(h.root, "0002-corrupt")).toBe(
+    "stop requested from the /makina-stop kill switch",
+  )
+  expect(toast.message).toBe(
+    "1 session(s) interrupted immediately; stop requested for 0001-a, 0002-corrupt",
+  )
+  expect(toast.variant).toBe("success")
 })
 
 test("outside a git repository the relevant sessions are still interrupted", async () => {

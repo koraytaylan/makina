@@ -3,6 +3,7 @@ import {
   type FileHandle,
   mkdir,
   open,
+  readdir,
   readFile,
   rename,
   rm,
@@ -53,6 +54,16 @@ export function factoryDir(root: string): string {
   return join(root, FACTORY_STATE_PATH)
 }
 
+/**
+ * Plan slugs that have local run state: the directory names under
+ * `.makina/factory`, in listing order. A missing or unreadable state directory
+ * yields none, so each caller applies its own liveness or ownership filter.
+ */
+export async function factoryRunSlugs(root: string): Promise<string[]> {
+  const entries = await readdir(factoryDir(root), { withFileTypes: true }).catch(() => [])
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+}
+
 /** State directory for a validated plan slug. */
 export function slugDir(root: string, slug: string): string {
   return join(factoryDir(root), slug)
@@ -97,10 +108,15 @@ export const STOP_REASON_PREFIX = "stop requested from "
 /**
  * Write the kill-switch marker for a live run so its stop monitor interrupts
  * every session at once; the marker records which route requested the stop.
+ * A lock whose liveness cannot be decided (corrupt or ownerless) fails toward
+ * stopping: the marker is still written, which is safe because a fresh run
+ * clears any leftover marker when it acquires the lock.
  * @throws {Error} When no live run owns the lock, including a crashed run's stale lock.
  */
 export async function requestStop(root: string, slug: string, source: StopSource): Promise<void> {
-  if (!(await runLockIsLive(root, slug))) {
+  // An indeterminate lock may still belong to a running factory, so it must stay stoppable.
+  const live = await runLockIsLive(root, slug).catch(() => true)
+  if (!live) {
     const stale = await stat(runLockPath(root, slug)).then(
       () => ` (stale lock at ${runLockPath(root, slug)})`,
       () => "",
