@@ -61,7 +61,8 @@ const BLOCKING_SEVERITIES: readonly string[] = ["medium", "high", "critical"]
 const CORRECTABLE_FINDING_KEYS = new Set(["severity", "plan"])
 // Bound a role reply quoted in an error; head and tail keep its opening and final status line.
 const MAX_REPLY_EXCERPT_CHARACTERS = 2000
-const HALF = 2
+// An over-limit excerpt keeps two equal parts: the head and the tail.
+const EXCERPT_PARTS = 2
 
 /**
  * Quote a role reply in a host error without flooding the chat: replies within
@@ -70,8 +71,8 @@ const HALF = 2
  */
 export function replyExcerpt(reply: string): string {
   if (reply.length <= MAX_REPLY_EXCERPT_CHARACTERS) return reply
-  const kept = Math.floor(MAX_REPLY_EXCERPT_CHARACTERS / HALF)
-  const omitted = reply.length - kept * HALF
+  const kept = Math.floor(MAX_REPLY_EXCERPT_CHARACTERS / EXCERPT_PARTS)
+  const omitted = reply.length - kept * EXCERPT_PARTS
   return `${reply.slice(0, kept)}...[${omitted} characters omitted]...${reply.slice(-kept)}`
 }
 
@@ -104,6 +105,8 @@ interface PlanningBinding {
   release?: () => void
   nested: number
   packets: Set<string>
+  /** Set once the owning role released its slot for good; a late re-acquire must not outlive it. */
+  finished?: boolean
 }
 
 type BoundPlanningInput =
@@ -783,7 +786,14 @@ export class Planning {
       prompt: planningReviewPrompt(run.record, plan, feedback, evidence),
       review: { plans: plan ? [plan] : run.record.plans, assertUnchanged },
     })
-    await assertUnchanged()
+    // Fail the whole run, not just this pass: a scope mutation observed after the role
+    // settled (for example during its interruption) must never become authoring feedback.
+    try {
+      await assertUnchanged()
+    } catch (error) {
+      run.controller.abort(error)
+      throw error
+    }
     return planningFindings(reply, plan ? [plan] : run.record.plans)
   }
 
@@ -857,7 +867,10 @@ export class Planning {
     } finally {
       if (id) {
         await this.finish(api, parent, id, binding)
-      } else binding.release?.()
+      } else {
+        binding.finished = true
+        binding.release?.()
+      }
     }
   }
 
@@ -875,6 +888,7 @@ export class Planning {
     } finally {
       this.bindings.delete(id)
       planningRegistry().owners.delete(id)
+      binding.finished = true
       binding.release?.()
     }
   }
@@ -920,8 +934,21 @@ export class Planning {
     } finally {
       binding.packets.delete(file)
       binding.nested -= 1
-      if (binding.nested === 0) binding.release = await run.pool.acquire(run.controller.signal)
+      if (binding.nested === 0) await this.reacquire(binding)
     }
+  }
+
+  /**
+   * Return a parent's slot after its last nested packet author settles. While the
+   * acquire was queued, another packet may have started (and owns the parent's
+   * suspension), a racing re-acquire may already hold the slot, or the parent role
+   * may have finished; in each case the granted slot is released at once instead of
+   * overwriting or outliving the binding's release, so no pool slot can leak.
+   */
+  private async reacquire(binding: PlanningBinding): Promise<void> {
+    const slot = await binding.run.pool.acquire(binding.run.controller.signal)
+    if (binding.nested > 0 || binding.release || binding.finished) slot()
+    else binding.release = slot
   }
 
   private async boundAction(

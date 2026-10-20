@@ -37,6 +37,7 @@ import { readPlanStatusMarker } from "./status.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 
 const MAX_SLUG_WORDS = 3
+const PUBLISHED_PLANS_PREFIX = `${PLAN_RECORDS_ROOT}/`
 const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u
 
 /** Persistent planning worktrees and records; legacy external drafts are never consumed. */
@@ -116,12 +117,7 @@ export async function createPlanningBranch(
   validatePlanningSlug(slug)
   const baseOid = await revParse(root, `refs/heads/${baseBranch}`)
   await validateBaseTree(root, baseOid)
-  const published = (
-    await gitOk(root, ["ls-tree", "--name-only", `${baseOid}:docs/plans`]).catch(() => "")
-  )
-    .trim()
-    .split("\n")
-    .filter((name) => planDirectoryPattern.test(name))
+  const published = await publishedPlans(root, baseOid)
   const pending = await listPlanningRecords(root)
   const plans = numberPlanBriefs(briefs, [
     ...published,
@@ -145,6 +141,42 @@ export async function createPlanningBranch(
   const record = { branch, root, directory, baseBranch, baseOid, plans }
   await savePlanningRecord(record)
   return record
+}
+
+/**
+ * Plan directories published at `oid`. An absent plans directory lists nothing,
+ * while any real Git failure propagates, so numbering never treats an unreadable
+ * tree as empty and reserves numbers that collide with published plans.
+ */
+async function publishedPlans(root: string, oid: string): Promise<string[]> {
+  const listing = await gitOk(root, [
+    "ls-tree",
+    "--full-tree",
+    "--name-only",
+    "-z",
+    oid,
+    "--",
+    PUBLISHED_PLANS_PREFIX,
+  ])
+  return listing
+    .split("\0")
+    .filter((path) => path.startsWith(PUBLISHED_PLANS_PREFIX))
+    .map((path) => path.slice(PUBLISHED_PLANS_PREFIX.length))
+    .filter((name) => planDirectoryPattern.test(name))
+}
+
+/** Whether every path lies inside one of the batch's assigned plan directories. */
+function confinedToBatchPlans(record: PlanningRecord, paths: readonly string[]): boolean {
+  return paths.every((path) =>
+    record.plans.some((plan) => path.startsWith(`${planRecordDir(plan.slug)}/`)),
+  )
+}
+
+/** Paths named by a NUL-delimited `git diff --name-only -z` listing. */
+async function changedPaths(directory: string, args: string[]): Promise<string[]> {
+  return (await gitOk(directory, ["diff", "--name-only", "-z", ...args]))
+    .split("\0")
+    .filter(Boolean)
 }
 
 async function validateBaseTree(root: string, oid: string): Promise<void> {
@@ -262,16 +294,8 @@ export async function validatePlanningRecord(
     }),
   )
   if (!checkDiff) return
-  const paths = (
-    await gitOk(record.directory, ["diff", "--name-only", "-z", record.baseOid, "HEAD"])
-  )
-    .split("\0")
-    .filter(Boolean)
-  if (
-    paths.some(
-      (path) => !record.plans.some((plan) => path.startsWith(`${planRecordDir(plan.slug)}/`)),
-    )
-  )
+  const paths = await changedPaths(record.directory, [record.baseOid, "HEAD"])
+  if (!confinedToBatchPlans(record, paths))
     throw new Error("planning branch changed files outside its assigned plans")
 }
 
@@ -358,6 +382,12 @@ export async function approvePlanningBranch(
   await approvalCheckout(root, record)
   await validatePlanningRecord(record)
   const base = await revParse(root, "HEAD")
+  // The squash diffs against merge-base(base, readyOid); on a base rewritten below the
+  // reviewed baseline that would re-apply dropped non-plan commits, so refuse it here.
+  if ((await git(root, ["merge-base", "--is-ancestor", record.baseOid, base])).code !== 0)
+    throw new Error(
+      "configured base branch no longer contains the planning baseline; re-review the batch against the current base",
+    )
   return await withApprovalCheckout(root, base, log, (directory) =>
     landApproval({ root, record, readyOid, base, directory, log, signal }),
   )
@@ -384,6 +414,16 @@ async function landApproval(landing: ApprovalLanding): Promise<string> {
   if (merged.code !== 0)
     throw new Error(
       `approval conflicts with ${record.baseBranch}: ${merged.stderr || merged.stdout}`,
+    )
+  // The approval commit may carry only the reviewed plan files, whatever the merge base.
+  const staged = await changedPaths(directory, ["--cached", base])
+  if (staged.length === 0)
+    throw new Error(
+      `approval squash stages no plan changes on ${record.baseBranch}; nothing landed`,
+    )
+  if (!confinedToBatchPlans(record, staged))
+    throw new Error(
+      `approval squash would change files outside the batch's plans on ${record.baseBranch}; nothing landed`,
     )
   await validatePlanningRecord({ ...record, directory }, false)
   // Duplicate numeric identities across independently authored batches fail closed.
@@ -474,16 +514,8 @@ async function isRecordedLanding(
   readyOid: string,
   { oid, parent }: { oid: string; parent: string },
 ): Promise<boolean> {
-  const paths = (await gitOk(root, ["diff", "--name-only", "-z", parent, oid]))
-    .split("\0")
-    .filter(Boolean)
-  if (
-    paths.length === 0 ||
-    paths.some(
-      (path) => !record.plans.some((plan) => path.startsWith(`${planRecordDir(plan.slug)}/`)),
-    )
-  )
-    return false
+  const paths = await changedPaths(root, [parent, oid])
+  if (paths.length === 0 || !confinedToBatchPlans(record, paths)) return false
   const trees = await Promise.all(
     record.plans.map(async (plan) => {
       const path = planRecordDir(plan.slug)

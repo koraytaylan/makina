@@ -151,9 +151,18 @@ class PlanningApi implements SessionApi {
   remove(): Promise<void> {
     return Promise.resolve()
   }
-  interrupt(input: { sessionID: string }): Promise<void> {
+  async interrupt(input: { sessionID: string }): Promise<void> {
     this.interrupted.push(input.sessionID)
-    return Promise.resolve()
+    const session = this.sessions.get(input.sessionID)
+    // A reviewer that edits its scope only while being interrupted, after its reply settled.
+    if (
+      session?.title.startsWith("Architect review: 0001-math-core") &&
+      this.controls.delete("mutateReviewOnInterrupt")
+    )
+      await writeFile(
+        join(session.directory, "docs", "plans", "0001-math-core", "STATUS.md"),
+        "mutated while interrupted",
+      )
   }
   wait(): Promise<void> {
     return Promise.resolve()
@@ -2172,3 +2181,110 @@ test(
   },
   TEST_TIMEOUT_MS,
 )
+
+test(
+  "a reviewer mutation observed after its role settles fails the run instead of re-authoring",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("mutateReviewOnInterrupt")
+    await expect(author(planner, [briefs[0]])).rejects.toThrow(
+      "planning reviewer mutated its read-only review scope",
+    )
+    expect(api.controls.has("mutateReviewOnInterrupt")).toBe(false)
+    const titles = [...api.sessions.values()].map((session) => session.title)
+    // No further architect pass may commit the reviewer's unauthorized edit.
+    expect(titles.filter((title) => title.startsWith("Architect: 0001-math-core "))).toHaveLength(1)
+    expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
+  },
+  TEST_TIMEOUT_MS,
+)
+
+/** The private slot hand-back of a plan owner whose nested packet authors settled. */
+interface SlotBinding {
+  run: { pool: PlanningPool; controller: AbortController }
+  release?: () => void
+  nested: number
+  packets: Set<string>
+  finished?: boolean
+}
+
+function reacquire(planner: Planning, binding: SlotBinding): Promise<void> {
+  return (planner as unknown as { reacquire: (binding: SlotBinding) => Promise<void> }).reacquire(
+    binding,
+  )
+}
+
+test("a queued parent slot re-acquire never overwrites, outlives or blocks a later packet", async () => {
+  const { planner } = plannerFor("/unused")
+  const pool = new PlanningPool(1)
+  const binding: SlotBinding = {
+    run: { pool, controller: new AbortController() },
+    nested: 0,
+    packets: new Set(),
+  }
+  // Packet A settled while another role held the only slot, so its re-acquire queues.
+  const holder = await pool.acquire(signal())
+  const queuedA = reacquire(planner, binding)
+  // Packet B starts meanwhile: it suspends the parent and queues for its own author slot.
+  binding.nested = 1
+  const packetB = pool.acquire(signal())
+  holder()
+  await queuedA
+  expect(binding.release).toBeUndefined()
+  const releaseB = await packetB
+  binding.nested = 0
+  releaseB()
+  // B's re-acquire now holds the parent slot; a racing duplicate grant is handed back.
+  await reacquire(planner, binding)
+  const parentSlot = binding.release
+  expect(parentSlot).toBeDefined()
+  const duplicate = reacquire(planner, binding)
+  parentSlot?.()
+  await duplicate
+  expect(binding.release).toBe(parentSlot)
+  // Once the parent finished, a late grant is released instead of assigned to it.
+  binding.release = undefined
+  binding.finished = true
+  await reacquire(planner, binding)
+  expect(binding.release).toBeUndefined()
+  const later = await pool.acquire(signal())
+  later()
+})
+
+test(
+  "approval refuses a base rewritten below the planning baseline instead of re-landing dropped commits",
+  async () => {
+    const root = await fixture()
+    await writeFile(join(root, "collateral.txt"), "dropped by the user\n")
+    await gitOk(root, ["add", "collateral.txt"])
+    await gitOk(root, ["commit", "-qm", "feat: collateral change"])
+    const { planner } = plannerFor(root)
+    const result = (await author(planner, [briefs[0]])) as { branch: string }
+    await gitOk(root, ["reset", "-q", "--hard", "HEAD~1"])
+    const before = await revParse(root, "HEAD")
+    await expect(approvePlanningBranch(root, result.branch)).rejects.toThrow(
+      "configured base branch no longer contains the planning baseline",
+    )
+    expect(await revParse(root, "HEAD")).toBe(before)
+    expect(await statusClean(root)).toBe(true)
+    expect(await Bun.file(join(root, "collateral.txt")).exists()).toBe(false)
+    expect((await listPlanningRecords(root))[0].approvedOid).toBeUndefined()
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test("plan numbering fails closed when the base tree cannot be listed", async () => {
+  const root = await fixture()
+  await mkdir(join(root, "docs", "plans", "0001-published"), { recursive: true })
+  await writeFile(join(root, "docs", "plans", "0001-published", "PLAN.md"), "# Published\n")
+  await gitOk(root, ["add", "docs"])
+  await gitOk(root, ["commit", "-qm", "docs: publish a plan"])
+  const record = await createPlanningBranch(root, "numbering", "main", [briefs[0]])
+  expect(record.plans.map((plan) => plan.slug)).toEqual(["0002-math-core"])
+  // A missing tree object is a real Git failure, never an empty plans directory.
+  const tree = (await gitOk(root, ["rev-parse", "HEAD:docs/plans"])).trim()
+  await rm(join(root, ".git", "objects", tree.slice(0, 2), tree.slice(2)), { force: true })
+  await expect(createPlanningBranch(root, "broken", "main", [briefs[0]])).rejects.toThrow()
+  expect(await gitOk(root, ["branch", "--list", "plans/broken"])).toBe("")
+})
