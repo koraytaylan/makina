@@ -15,6 +15,25 @@ import {
 import { completeReport, failedReport } from "./developerReport.ts"
 import { ACCEPT_REPAIR, repairHarness } from "./repairHarness.ts"
 
+/** Side effects a repair review architect is denied up front rather than only detected afterwards. */
+const REVIEW_DENIED = [
+  "edit",
+  "subagent",
+  "makina_implement",
+  "makina_repair",
+  "makina_repair_feedback",
+  "makina_task",
+  "makina_plan",
+]
+
+/** The exact rules a repair review architect must be created with: allow-all, then each denial. */
+function reviewRules() {
+  return [
+    { action: "*", resource: "*", effect: "allow" },
+    ...REVIEW_DENIED.map((action) => ({ action, resource: "*", effect: "deny" })),
+  ]
+}
+
 const cleanups: Array<() => Promise<void>> = []
 const EXPECTED_ROLE_TURNS = 3
 const DEPENDENCY = "0017-air-view-currents-winds-and-thermals"
@@ -93,7 +112,8 @@ test("the orchestrator runs repair then independent review architects and relays
     resource: "*",
     effect: "allow",
   })
-  expect(created[2]?.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
+  expect(created[1]?.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
+  expect(created[2]?.permissions).toEqual(reviewRules())
   await Promise.all(
     h.shellEnvironments.map(async (input) => {
       const scratch = input.variables.TMPDIR
@@ -131,7 +151,7 @@ test("each nested role uses its own model override, without needing an inherited
   ])
 })
 
-test("repair and review architects execute shell and integration gates without tool restrictions", async () => {
+test("repair and review architects execute shell and integration gates without shell restrictions", async () => {
   const h = await fixture()
   await h.configure('[[gates]]\nname = "check"\ncommand = "git diff --check"\n')
   const ids: string[] = []
@@ -146,9 +166,24 @@ test("repair and review architects execute shell and integration gates without t
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(ids).toHaveLength(2)
   expect(ids.every((id) => !verificationBound(id))).toBe(true)
-  for (const [input] of h.create.mock.calls.slice(1)) {
-    expect(input?.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
+  const [, architect, reviewer] = h.create.mock.calls.map(([input]) => input?.permissions)
+  expect(architect).toEqual([{ action: "*", resource: "*", effect: "allow" }])
+  expect(reviewer).toEqual(reviewRules())
+})
+
+test("repair review architects are denied edits, delegation and lifecycle tools up front", () => {
+  const decision = (rules: ReturnType<typeof repairPermissions>, action: string) =>
+    rules.findLast(
+      (rule) => new Bun.Glob(rule.action).match(action) && new Bun.Glob(rule.resource).match("x"),
+    )?.effect
+  const reviewer = repairPermissions("reviewer")
+  const architect = repairPermissions("architect")
+  for (const action of REVIEW_DENIED) {
+    expect(decision(reviewer, action)).toBe("deny")
+    expect(decision(architect, action)).toBe("allow")
   }
+  for (const action of ["read", "grep", "shell", "makina_verify"])
+    expect(decision(reviewer, action)).toBe("allow")
 })
 
 test.each(["architect", "reviewer"] as const)(

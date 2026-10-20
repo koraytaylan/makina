@@ -345,14 +345,34 @@ export class RepairDriver implements TaskDriver {
   }
 }
 
+/** Side effects a read-only repair review architect must never take: edits, delegation and lifecycle tools. */
+const REVIEWER_DENIED_ACTIONS: readonly string[] = [
+  "edit",
+  "subagent",
+  "makina_implement",
+  "makina_repair",
+  "makina_repair_feedback",
+  "makina_task",
+  "makina_plan",
+]
+
 /**
  * Repair coordinators may only read and call makina_task to delegate: every action is denied
  * first, then read-only inspection and the Code Mode transport that carries makina_task are
  * allowed, and the side effects a coordinator must never take are denied again explicitly.
- * Architect sessions carry no tool-permission restrictions.
+ * Repair architect sessions carry no tool-permission restrictions. Repair review architects keep
+ * shell and gate authority to verify, but edits, delegation and lifecycle tools are denied up
+ * front, so read-only review is enforced rather than only detected afterwards by the snapshot.
  */
 export function repairPermissions(role: RepairRole): PermissionRule[] {
-  if (role !== "orchestrator") return architectVerificationRules()
+  if (role === "architect") return architectVerificationRules()
+  if (role === "reviewer")
+    return [
+      ...architectVerificationRules(),
+      ...REVIEWER_DENIED_ACTIONS.map(
+        (action): PermissionRule => ({ action, resource: "*", effect: "deny" }),
+      ),
+    ]
   return [
     { action: "*", resource: "*", effect: "deny" },
     // Code Mode is the transport for plugin tools; nested calls still enforce their permissions.
@@ -605,15 +625,15 @@ async function interruptedPlans(root: string): Promise<string[]> {
  */
 export async function repairSnapshot(root: string): Promise<string> {
   const hash = createHash("sha256")
-  const [head, refs, worktrees] = await Promise.all([
-    gitOk(root, ["rev-parse", "HEAD"]),
+  const [refs, worktrees] = await Promise.all([
     gitOk(root, ["for-each-ref", "--format=%(refname) %(objectname)"]),
     gitOk(root, ["worktree", "list", "--porcelain", "-z"]),
   ])
   // Host proofs prune stale registrations repository-wide, so only live ones are framed;
   // deleting a live checkout still changes this listing because it becomes prunable.
   const live = liveWorktreeListing(worktrees)
-  for (const stream of [head, refs, live]) frameRecord(hash, stream)
+  for (const stream of [refs, live]) frameRecord(hash, stream)
+  // frameRepository frames HEAD itself and fails closed when the root has none.
   await frameRepository(hash, root)
   const owned = await ownedWorktrees(root, live)
   frameRecord(hash, String(owned.length))
