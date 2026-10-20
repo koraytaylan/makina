@@ -170,12 +170,6 @@ export interface PacketInput {
   task: Task
   /** The task checkout; plan records and instruction references resolve against it. */
   worktree: string
-  /**
-   * The invoking repository, accepted for caller compatibility only. Packet
-   * paths never resolve against it: its working copy may be on another branch,
-   * carry user edits or lack an in-run AUTHORIZATION.md amendment.
-   */
-  root?: string
   instructions: InstructionFiles
   checks?: Gate[]
 }

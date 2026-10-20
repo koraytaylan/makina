@@ -1,12 +1,5 @@
-import { jsonSpans as scanJsonSpans } from "./jsonSpans.ts"
+import { jsonSpans } from "./jsonSpans.ts"
 import type { Finding, Verdict } from "./types.ts"
-
-/**
- * Compatibility alias for callers that still import the span scanner from
- * here; new code imports `jsonSpans` from `./jsonSpans.ts` directly.
- * @deprecated Import from `./jsonSpans.ts`.
- */
-export const jsonSpans = scanJsonSpans
 
 type Severity = Finding["severity"]
 
@@ -100,7 +93,7 @@ export function parseVerdict(text: string): Verdict | null {
 export function parseVerdictRecord(
   text: string,
 ): { verdict: Verdict; raw: Record<string, unknown> } | null {
-  const spans = scanJsonSpans(text)
+  const spans = jsonSpans(text)
   for (let i = spans.length - 1; i >= 0; i--) {
     const slice = text.slice(spans[i][0], spans[i][1])
     let raw: unknown

@@ -610,7 +610,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.gate_iterations` | `5` | legacy setting accepted; task retries now share `developer_retries` |
 | `caps.reviewer_iterations` | `3` | legacy setting accepted; task retries now share `developer_retries` |
 | `caps.developer_retries` | `3` | fresh retries after the initial failed implementation, then direct architect takeover |
-| `caps.agent_retries` | `3` | transient model/network retries, backoff doubling |
+| `caps.agent_retries` | `3` | transient model/network retries, backoff doubling up to 30 s per retry |
 | `caps.agent_retry_backoff_ms` | `500` | backoff before the first retry |
 | `caps.plan_critic_iterations` | `3` | bounded author/independent-review passes per plan |
 | `caps.integration_review_iterations` | `3` | consecutive integration review rounds allowed without a strictly smaller finding count and complete coverage; convergent rounds continue up to four times this value in total, shared across resumes |

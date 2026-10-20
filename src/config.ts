@@ -310,8 +310,3 @@ function applyModels(value: unknown, config: FactoryConfig): void {
   // Retain the legacy key for compatibility; implementation roles always delegate.
   config.models.spawn = spawn === true
 }
-
-/** Return a fresh default configuration, including independent gate and model objects. */
-export function defaultFactoryConfig(): FactoryConfig {
-  return parseFactoryConfig("")
-}
