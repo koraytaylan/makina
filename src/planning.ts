@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { lstat, mkdir, readdir } from "node:fs/promises"
+import { lstat, mkdir, readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
@@ -112,6 +112,7 @@ interface PlanningBinding {
 type BoundPlanningInput =
   | { action: "checkpoint" }
   | { action: "packet"; file: string; instructions: string }
+  | { action: "retire"; file: string }
 
 function boundPlanningInput(input: {
   action?: string
@@ -119,9 +120,15 @@ function boundPlanningInput(input: {
   instructions?: string
 }): BoundPlanningInput {
   if (input.action === "checkpoint") return { action: "checkpoint" }
+  if (input.action === "retire") {
+    // The same filename contract as packet authoring, so only a task packet can be removed.
+    if (typeof input.file !== "string" || !packetFilePattern.test(input.file))
+      throw new CorrectablePlanningRequest("retire requires an existing WWSS-slug.md packet file")
+    return { action: "retire", file: input.file }
+  }
   if (input.action !== "packet")
     throw new CorrectablePlanningRequest(
-      "bound plan architects may only request packet or checkpoint actions",
+      "bound plan architects may only request packet, retire or checkpoint actions",
     )
   if (
     typeof input.file !== "string" ||
@@ -361,7 +368,7 @@ export class Planning {
     if (owner === this) planningRegistry().owners.delete(sessionId)
   }
 
-  /** Execute only main-chat discovery/authoring or the bound architect's packet/checkpoint operation. */
+  /** Execute only main-chat discovery/authoring or the bound architect's packet/retire/checkpoint operation. */
   async execute(sessionId: string, raw: unknown, signal: AbortSignal): Promise<unknown> {
     this.lifetime.signal.throwIfAborted()
     const owner = planningRegistry().owners.get(sessionId)
@@ -919,6 +926,13 @@ export class Planning {
     if (binding.packets.has(file))
       throw new CorrectablePlanningRequest(`packet is already being authored: ${file}`)
     binding.packets.add(file)
+    if (input.action === "retire") {
+      try {
+        return await this.retire(run, plan, file)
+      } finally {
+        binding.packets.delete(file)
+      }
+    }
     binding.nested += 1
     binding.release?.()
     binding.release = undefined
@@ -942,6 +956,28 @@ export class Planning {
       binding.nested -= 1
       if (binding.nested === 0) await this.reacquire(binding)
     }
+  }
+
+  /**
+   * Remove one obsolete committed task packet of the bound plan (a review asked to
+   * drop, merge or rename its task) and commit the removal, so later passes and
+   * validation no longer see it. The caller reserved the file against concurrent
+   * authoring. Only a packet tracked on the planning branch can be retired.
+   * @throws {CorrectablePlanningRequest} When no tracked packet has that name.
+   */
+  private async retire(run: PlanningRun, plan: PlanBrief, file: string): Promise<unknown> {
+    const path = `${planRecordDir(plan.slug)}/tasks/${file}`
+    const directory = run.record.directory
+    // Rejects symlinked parents or a symlinked packet before anything is removed.
+    await inspectPlanningFile(directory, path)
+    if (!(await gitOk(directory, ["ls-files", "--", path])).trim())
+      throw new CorrectablePlanningRequest(
+        `retire requires an existing committed task packet of this plan: ${path}`,
+      )
+    await rm(join(directory, path), { force: true })
+    await this.commit(run, [path], `docs(plans): retire ${plan.slug}/${file}`)
+    run.packetFiles.delete(path)
+    return { file, retired: true, committed: true }
   }
 
   /**

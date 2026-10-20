@@ -126,6 +126,12 @@ class PlanningApi implements SessionApi {
   holdCorrection?: () => Promise<void>
   invalidRequests?: (sessionId: string) => Promise<void>
   readonly reviewPayloads = new Map<string, string>()
+  /** Outcomes of the retire requests a correction pass issues under `retirePacket`. */
+  retireOutcomes?: {
+    concurrent: PromiseSettledResult<unknown>[]
+    rejected: PromiseSettledResult<unknown>[]
+    retired: unknown
+  }
   /** Tracked execution entries observed right after re-checkpointing an emptied execution/. */
   emptiedExecutionTracked?: string
   emptiedExecutionClean?: boolean
@@ -310,6 +316,12 @@ class PlanningApi implements SessionApi {
         this.planner.execute(session.id, packet, signal()),
       ])
     } else await this.planner.execute(session.id, packet, signal())
+    if (this.controls.has("retirePacket")) await this.retireObsoletePacket(session.id, text, packet)
+    await this.disturbDelegatedPackets(path)
+    return "COMPLETE"
+  }
+  /** Packet-directory changes an architect makes after delegation, selected by controls. */
+  private async disturbDelegatedPackets(path: string): Promise<void> {
     if (this.controls.has("undelegatedPacket")) {
       await writeFile(join(path, "tasks", "0102-extra.md"), taskPacket())
     }
@@ -317,7 +329,35 @@ class PlanningApi implements SessionApi {
       await rm(join(path, "tasks"), { recursive: true, force: true })
     if (this.controls.has("emptyDelegatedPackets"))
       await rm(join(path, "tasks", "0101-addition.md"))
-    return "COMPLETE"
+  }
+  /**
+   * The initial pass delegates an extra packet that duplicates the addition task; the
+   * correction pass that follows retires it, after exercising every retire refusal.
+   */
+  private async retireObsoletePacket(
+    sessionId: string,
+    text: string,
+    packet: Record<string, string>,
+  ): Promise<void> {
+    if (text.includes("Initial authoring pass.")) {
+      await this.planner.execute(sessionId, { ...packet, file: "0102-obsolete.md" }, signal())
+      return
+    }
+    const concurrent = await Promise.allSettled([
+      this.planner.execute(sessionId, packet, signal()),
+      this.planner.execute(sessionId, { action: "retire", file: "0101-addition.md" }, signal()),
+    ])
+    const rejected = await Promise.allSettled(
+      ["../0102-obsolete.md", "tasks/0102-obsolete.md", "0199-missing.md", undefined].map((file) =>
+        this.planner.execute(sessionId, { action: "retire", file }, signal()),
+      ),
+    )
+    const retired = await this.planner.execute(
+      sessionId,
+      { action: "retire", file: "0102-obsolete.md" },
+      signal(),
+    )
+    this.retireOutcomes = { concurrent, rejected, retired }
   }
   private async checkpoint(sessionId: string, path: string): Promise<void> {
     await this.planner.execute(sessionId, { action: "checkpoint" }, signal())
@@ -1167,7 +1207,9 @@ test(
         ["discover", "author", "unknown"].map((action) =>
           expect(
             planner.execute(sessionId, { action, objective: "placeholder" }, signal()),
-          ).rejects.toThrow("bound plan architects may only request packet or checkpoint actions"),
+          ).rejects.toThrow(
+            "bound plan architects may only request packet, retire or checkpoint actions",
+          ),
         ),
       )
       await Promise.all(
@@ -2523,3 +2565,47 @@ test("a planning record belongs only at the location, checkout and branch its fi
   ).toBe(false)
   expect(planningRecordAtLocation("/repo", base, "auth.json", {})).toBe(false)
 })
+
+test(
+  "a correction pass retires an obsolete committed packet through the host, refusing unsafe retires",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("retirePacket")
+    const result = (await author(planner, [briefs[0]])) as { branch: string }
+    const outcomes = api.retireOutcomes
+    if (!outcomes) throw new Error("the correction pass never retired the obsolete packet")
+    expect(outcomes.retired).toEqual({ file: "0102-obsolete.md", retired: true, committed: true })
+    // Retiring a packet that is being authored is refused; the authoring itself proceeds.
+    expect(outcomes.concurrent[0]?.status).toBe("fulfilled")
+    const busy = outcomes.concurrent[1]
+    expect(busy?.status === "rejected" && errorText(busy.reason)).toBe(
+      "packet is already being authored: 0101-addition.md",
+    )
+    expect(
+      outcomes.rejected.map(
+        (outcome) => outcome.status === "rejected" && errorText(outcome.reason),
+      ),
+    ).toEqual([
+      "retire requires an existing WWSS-slug.md packet file",
+      "retire requires an existing WWSS-slug.md packet file",
+      "retire requires an existing committed task packet of this plan: docs/plans/0001-math-core/tasks/0199-missing.md",
+      "retire requires an existing WWSS-slug.md packet file",
+    ])
+    const tasks = "docs/plans/0001-math-core/tasks"
+    expect(await gitOk(root, ["ls-tree", "--name-only", `${result.branch}:${tasks}`])).toBe(
+      "0101-addition.md\n",
+    )
+    expect(
+      await gitOk(root, ["log", "--format=%s", "--diff-filter=D", result.branch, "--", tasks]),
+    ).toBe("docs(plans): retire 0001-math-core/0102-obsolete.md\n")
+    const [record] = await listPlanningRecords(root)
+    expect(record.readyOid).toBe(await revParse(root, `refs/heads/${result.branch}`))
+  },
+  TEST_TIMEOUT_MS,
+)
+
+/** The message of a rejection reason. */
+function errorText(reason: unknown): string {
+  return reason instanceof Error ? reason.message : String(reason)
+}
