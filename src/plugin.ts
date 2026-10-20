@@ -1418,7 +1418,6 @@ async function planCommand(
       objective,
       delivery: mode,
       attachments: input.prompt,
-      log,
     })
   } catch (error) {
     // A start refused before begin (a failed host lookup or a location outside

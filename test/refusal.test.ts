@@ -86,7 +86,6 @@ describe("non-repository refusals", () => {
         root,
         invokingSessionID: "parent",
         objective: "do a thing",
-        log: noop,
       }),
     ).rejects.toThrow(`refused: ${root} is not a git repository`)
     expect(api.touched).toEqual([])

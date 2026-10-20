@@ -271,20 +271,17 @@ test(
     const root = await buildRepo("handoff")
     const api = new FakeApi()
     api.bindRoot(root)
-    const logged: string[] = []
     await startPlanAuthor({
       api,
       root,
       invokingSessionID: "main-1",
       objective: "add integer math functions with a unit suite",
-      log: (message) => logged.push(message),
     })
     expect(api.saw.sessionID).toBe("main-1")
     expect(api.saw.delivery).toBe("steer")
     expect(api.saw.created).toBeUndefined()
     for (const instruction of AUTHORING_INSTRUCTIONS) expect(api.saw.prompt).toContain(instruction)
     expect(api.saw.prompt).not.toContain("git commit")
-    expect(logged).toHaveLength(0)
     expect(await existingPlans(root)).toEqual(["0003-existing-thing"])
     const status = await sh(root, "git status --porcelain")
     expect(status.output.trim()).toBe("")
@@ -325,7 +322,6 @@ test("authoring uses the built-in agent without stranding activity in the idle p
     root,
     invokingSessionID: "main-1",
     objective: "plan",
-    log: noop,
   })
   expect(events).toEqual(["admitted"])
 })
@@ -357,7 +353,6 @@ test("rejected main-chat admission creates no child or startup notice", async ()
       root,
       invokingSessionID: "main-1",
       objective: "plan",
-      log: noop,
     }),
   ).rejects.toThrow("admission failed")
   expect(events).toEqual([])
@@ -380,7 +375,6 @@ test(
       root,
       invokingSessionID: "main-1",
       objective: "a second plan",
-      log: noop,
     })
     expect(await listDrafts(root)).toEqual(["0004-add-math-functions"])
     expect(api.saw.created).toBeUndefined()
@@ -401,7 +395,6 @@ test(
       invokingSessionID: "main-1",
       objective: "a queued plan",
       delivery: "queue",
-      log: noop,
     })
     expect(api.saw.delivery).toBe("queue")
   },

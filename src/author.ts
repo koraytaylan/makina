@@ -36,7 +36,6 @@ export interface AuthorDeps {
   /** Delivery for the authoring handoff prompt — the command's own delivery. */
   delivery?: "steer" | "queue"
   attachments?: PlanningAttachments
-  log: (message: string) => void
 }
 
 /**
