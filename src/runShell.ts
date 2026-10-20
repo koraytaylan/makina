@@ -1,8 +1,9 @@
-import { type ChildProcessByStdio, spawn } from "node:child_process"
+import { ChildProcess, type ChildProcessByStdio, spawn } from "node:child_process"
 import { constants } from "node:os"
 import process from "node:process"
 import type { Readable } from "node:stream"
 import { StringDecoder } from "node:string_decoder"
+import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"
 import { withoutGitOverrides } from "./git.ts"
 
@@ -93,7 +94,12 @@ function executeShell(
 ): Promise<ShellResult> {
   const { variables, signal, timeoutMs } = options
   return new Promise((resolve) => {
-    const child = spawnGate(workdir, command, variables)
+    const child = spawnOrFailure(workdir, command, variables)
+    // Nothing was started, so there is no group to reap, deadline to arm or stream to drain.
+    if (!(child instanceof ChildProcess)) {
+      resolve(child)
+      return
+    }
     const output = new BoundedOutput()
     const diagnostics: string[] = []
     let reason: StopReason | undefined
@@ -161,6 +167,24 @@ function spawnGate(
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...withoutGitOverrides(process.env), ...variables },
   })
+}
+
+/**
+ * Spawn the gate, or report a synchronous spawn refusal (for example a NUL byte
+ * in the command, which Node rejects before any process exists) as exit
+ * {@link SPAWN_ERROR_EXIT_CODE} like an asynchronous spawn `error`, so a bad gate
+ * command fails its own proof instead of rejecting the whole gate run.
+ */
+function spawnOrFailure(
+  workdir: string,
+  command: string,
+  variables: Record<string, string>,
+): ChildProcessByStdio<null, Readable, Readable> | ShellResult {
+  try {
+    return spawnGate(workdir, command, variables)
+  } catch (error) {
+    return { code: SPAWN_ERROR_EXIT_CODE, output: errorMessage(error) }
+  }
 }
 
 /**

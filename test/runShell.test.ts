@@ -12,6 +12,8 @@ const TIMEOUT_MS = 100
 const OUTPUT_LIMIT_EXIT_CODE = 124
 const OUTPUT_LIMIT_BYTES = 67_108_864
 const EXPECTED_FAILURE_CODE = 7
+/** Shell convention for a command that could not be started. */
+const SPAWN_ERROR_EXIT_CODE = 127
 const INTERRUPTED_EXIT_CODE = 130
 const SIGTERM_EXIT_CODE = 143
 const SPLIT_DELAY_SECONDS = 0.05
@@ -214,6 +216,23 @@ test("gate environments override shared Cargo targets and clean private scratch"
   } finally {
     if (original === undefined) delete process.env.CARGO_TARGET_DIR
     else process.env.CARGO_TARGET_DIR = original
+  }
+})
+
+test("a command Node refuses to spawn synchronously settles as exit 127 instead of rejecting", async () => {
+  const result = await runShell(process.cwd(), "echo a\u0000b")
+  expect(result.code).toBe(SPAWN_ERROR_EXIT_CODE)
+  expect(result.output).toContain("null bytes")
+})
+
+test("an asynchronous spawn error such as a missing working directory settles as exit 127", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-gate-spawn-"))
+  try {
+    const result = await runShell(join(root, "missing"), "echo unreachable")
+    expect(result.code).toBe(SPAWN_ERROR_EXIT_CODE)
+    expect(result.output).not.toContain("unreachable")
+  } finally {
+    await removeFixtures([root, join(root, "missing")])
   }
 })
 
