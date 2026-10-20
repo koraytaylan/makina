@@ -326,3 +326,37 @@ test("an approved packet without a task id fails with a named record error", asy
     `cannot repair task record ${packet}: approved packet has no task id`,
   )
 })
+
+test("a plan directory under a tasks/ segment repairs PLAN.md and STATUS.md as plan documents", async () => {
+  const plan = { slug: "0001-nested", relPath: "work/tasks/0001-nested" }
+  const packet = `${plan.relPath}/tasks/0101-a.md`
+  const root = join(tmpdir(), `makina-run-repair-${crypto.randomUUID()}`)
+  roots.push(root)
+  await mkdir(join(root, plan.relPath, "tasks"), { recursive: true })
+  await writeFile(join(root, packet), TASK)
+  await writeFile(join(root, plan.relPath, "PLAN.md"), "# Approved plan\n")
+  await writeFile(join(root, plan.relPath, "STATUS.md"), "---\nstatus: todo\n---\n# Status\n")
+  await gitOk(root, ["init", "-q", "-b", "main"])
+  await gitOk(root, ["config", "user.email", "test@example.invalid"])
+  await gitOk(root, ["config", "user.name", "test"])
+  const base = await commit(root)
+  await writeFile(join(root, "implementation.ts"), "export const implemented = true\n")
+  const landingOid = await commit(root)
+  const checkpoint = { base, tasks: { a: done(landingOid) } }
+  await writeFile(join(root, plan.relPath, "PLAN.md"), "# Rewritten plan\n")
+  await writeFile(
+    join(root, plan.relPath, "STATUS.md"),
+    "---\nstatus: failed\n---\n# Rewritten status\n",
+  )
+  await commit(root)
+  const report = await repairRunPlanRecord(root, plan, checkpoint)
+  expect(report.commit).toBe(await revParse(root, "HEAD"))
+  expect(await readFile(join(root, plan.relPath, "PLAN.md"), "utf8")).toBe("# Approved plan\n")
+  const status = await readFile(join(root, plan.relPath, "STATUS.md"), "utf8")
+  expect(status).toContain("status: failed")
+  expect(status).toContain("# Status")
+  const repaired = await readFile(join(root, packet), "utf8")
+  expect(repaired).toContain("status: done")
+  expect(repaired).toContain(`merged_as: "${landingOid}"`)
+  expect(await repairRunPlanRecord(root, plan, checkpoint)).toEqual({ changes: [] })
+})
