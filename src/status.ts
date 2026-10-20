@@ -1,6 +1,7 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { errorCode } from "./errorMessage.ts"
 import { isAbsentPathError } from "./fsPath.ts"
 import {
   completeStatusPattern,
@@ -16,7 +17,7 @@ import {
   trailingLineBreaksPattern,
   trailingPeriodPattern,
 } from "./patterns.ts"
-import { errorCode, normalizePlanStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
+import { normalizePlanStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
 import {
   PLAN_ROLLUP_RECORD,
   planDirPath,

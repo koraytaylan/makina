@@ -2,7 +2,7 @@ import type { Stats } from "node:fs"
 import { lstat, readdir, readFile } from "node:fs/promises"
 import { basename, isAbsolute, join, posix } from "node:path"
 import { parse as parseYaml } from "yaml"
-import { errorMessage } from "./errorMessage.ts"
+import { errorCode, errorMessage } from "./errorMessage.ts"
 import { parseExecutionChecks } from "./executionContract.ts"
 import {
   frontmatterHeaderPattern,
@@ -381,11 +381,6 @@ export async function validatePlan(
   }
   // Metadata and scope come from the same bytes; execution readiness is contextual, not parsing.
   return { plan: materializePlan({ planDir, planDoc, scope, architecture, tasks }), issues: [] }
-}
-
-/** A failure's errno code (`EACCES`, `EISDIR`, ...), else its message, for a diagnostic. */
-export function errorCode(error: unknown): string {
-  return (error as NodeJS.ErrnoException).code ?? errorMessage(error)
 }
 
 function planDirectoryIssue(planDir: string, error: NodeJS.ErrnoException): string {
