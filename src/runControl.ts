@@ -1,11 +1,9 @@
 import { stopRequestReason } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { ignoreRejection } from "./noop.ts"
-import { boundedTurn, type SessionApi } from "./sessions.ts"
+import { boundedTurn, HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "./sessions.ts"
 
 const STOP_POLL_INTERVAL_MS = 500
-/** Bound for one host interrupt request issued by a stop; it never delays the run signal. */
-const STOP_INTERRUPT_TIMEOUT_MS = 30_000
 /** Stop cause recorded when the caller's signal aborts without a usable reason. */
 const PARENT_ABORT_FALLBACK = "parent signal aborted"
 
@@ -42,11 +40,11 @@ export function startStopMonitor(options: {
   sessions: Set<string>
   parentSignal?: AbortSignal
   log: (message: string) => void
-  /** Bound for each host interrupt request; defaults to the host request bound. */
+  /** Bound for each host interrupt request; defaults to `HOST_REQUEST_TIMEOUT_MS`, and never delays the run signal. */
   interruptTimeoutMs?: number
 }): StopMonitor {
   const controller = new AbortController()
-  const interruptTimeoutMs = options.interruptTimeoutMs ?? STOP_INTERRUPT_TIMEOUT_MS
+  const interruptTimeoutMs = options.interruptTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS
   let disposed = false
   let stopping = false
 
