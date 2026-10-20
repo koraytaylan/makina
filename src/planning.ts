@@ -47,7 +47,7 @@ import {
   taskRoleApi,
 } from "./sessions.ts"
 import { structuredReply } from "./structuredReply.ts"
-import type { PermissionRule } from "./types.ts"
+import type { PermissionRule, Plan } from "./types.ts"
 
 const packetFilePattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u
 const REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
@@ -418,13 +418,14 @@ export class Planning {
     if (existing?.discovery) return existing.discovery
     if (existing)
       throw new Error("discovery already completed or active; use its proposed decomposition")
-    const info = await boundedTurn(
+    const info = (await boundedTurn(
       (requestSignal) => this.api.get({ sessionID: sessionId }, { signal: requestSignal }),
       HOST_REQUEST_TIMEOUT_MS,
       "planning session lookup timed out",
       signal,
-    )
-    const directory = sessionDirectoryOf(info.location)
+    )) as { location?: unknown; directory?: unknown }
+    // Older hosts reported the checkout as a legacy `directory.directory` field.
+    const directory = sessionDirectoryOf(info.location) ?? sessionDirectoryOf(info.directory)
     if (!directory) throw new Error("session directory is unavailable")
     const root = await repositoryRoot(directory)
     const repositoryKey = (
@@ -687,27 +688,37 @@ export class Planning {
       const initialIssues = await initialPlanningIssues(validated, run.config, run.record.directory)
       if (initialIssues.length > 0)
         feedback = `Static readiness failed:\n${initialIssues.join("\n")}`
-      else {
-        try {
-          const proof = await verifyPlanningExecution(
-            run.record.directory,
-            validated,
-            run.controller.signal,
-          )
-          const findings = await this.review(parent, run, {
-            plan,
-            feedback: pass.feedback,
-            evidence: proof.join("\n"),
-          })
-          if (findings.length === 0) return
-          feedback = JSON.stringify(findings)
-        } catch (error) {
-          run.controller.signal.throwIfAborted()
-          feedback = `Execution readiness failed: ${errorMessage(error)}`
-        }
-      }
+      else feedback = await this.readinessFeedback(parent, run, { plan, validated, pass })
+      if (!feedback) return
     } else feedback = `Restore agreed plan dependencies: ${JSON.stringify(plan.dependsOn)}`
     await this.planPass(parent, run, plan, { feedback, round: pass.round + 1 })
+  }
+
+  /**
+   * Prove execution readiness, then review the plan with that evidence; an empty result
+   * accepts the plan. Only a readiness failure becomes authoring feedback: review
+   * infrastructure faults are host failures that propagate with their real cause
+   * instead of spending an architect round.
+   */
+  private async readinessFeedback(
+    parent: string,
+    run: PlanningRun,
+    context: { plan: PlanBrief; validated: Plan; pass: { feedback: string } },
+  ): Promise<string> {
+    const { plan, validated, pass } = context
+    let proof: string[]
+    try {
+      proof = await verifyPlanningExecution(run.record.directory, validated, run.controller.signal)
+    } catch (error) {
+      run.controller.signal.throwIfAborted()
+      return `Execution readiness failed: ${errorMessage(error)}`
+    }
+    const findings = await this.review(parent, run, {
+      plan,
+      feedback: pass.feedback,
+      evidence: proof.join("\n"),
+    })
+    return findings.length === 0 ? "" : JSON.stringify(findings)
   }
 
   private async requireDelegatedPackets(
@@ -928,6 +939,10 @@ export class Planning {
         files: [path],
         reviewerModel: true,
       })
+      // A packet author that reports a blocker instead of writing its file fails the run
+      // closed (admitted work is not re-delegated unboundedly), naming the packet and its reply.
+      if (!(await inspectPlanningFile(run.record.directory, path)))
+        throw new Error(`packet author produced no ${path}: ${replyExcerpt(result)}`)
       await this.commit(run, [path], `docs(plans): author ${plan.slug}/${file}`)
       run.packetFiles.add(path)
       return { file, result, committed: true }
@@ -982,7 +997,8 @@ export class Planning {
         paths.map((path) => inspectPlanningFile(run.record.directory, path)),
       )
       const existing = inspected.filter((path) => path !== undefined)
-      if (existing.length === 0) throw new Error("worker produced no owned planning files")
+      if (existing.length === 0)
+        throw new Error(`worker produced no owned planning files: ${paths.join(", ")}`)
       await gitOk(run.record.directory, ["add", "--", ...existing])
       const diff = await gitOk(run.record.directory, [
         "diff",
@@ -1068,9 +1084,8 @@ async function inspectPlanningFile(root: string, path: string): Promise<string |
   })
   if (info?.isSymbolicLink()) throw new Error(`unsafe planning file: ${path}`)
   if (info?.isFile()) return path
-  if (info?.isDirectory()) {
-    return (await inspectPlanningTree(root, path)) ? path : undefined
-  }
+  // A directory without files falls through, so removed tracked contents still stage.
+  if (info?.isDirectory() && (await inspectPlanningTree(root, path))) return path
   const tracked = await gitOk(root, ["ls-files", "--", path])
   if (tracked.trim()) return path
   return undefined

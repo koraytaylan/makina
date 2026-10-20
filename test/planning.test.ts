@@ -47,6 +47,10 @@ const planOwnerPattern = /OWNER of docs\/plans\/([^/]+)\//u
 const worktreeEntryPattern = /^worktree /gmu
 const omissionMarkerPattern = /\.\.\.\[\d+ characters omitted\]\.\.\./u
 const OVER_LIMIT_REPLY_WORDS = 1000
+/** No permission bits: reading the file fails with EACCES for a non-root test user. */
+const UNREADABLE_MODE = 0o000
+const OCTAL_RADIX = 8
+const BLOCKED_PACKET_REPLY = "BLOCKED: the addition contract contradicts INV-1"
 const roots: string[] = []
 const planners: Planning[] = []
 const signal = (): AbortSignal => new AbortController().signal
@@ -118,6 +122,9 @@ class PlanningApi implements SessionApi {
   holdCorrection?: () => Promise<void>
   invalidRequests?: (sessionId: string) => Promise<void>
   readonly reviewPayloads = new Map<string, string>()
+  /** Tracked execution entries observed right after re-checkpointing an emptied execution/. */
+  emptiedExecutionTracked?: string
+  emptiedExecutionClean?: boolean
 
   constructor(private readonly root: string) {}
 
@@ -229,6 +236,7 @@ class PlanningApi implements SessionApi {
       if (!match) throw new Error("missing packet path")
       if (this.controls.has("failedDelegation")) throw new Error("packet author unavailable")
       if (this.controls.has("omitPacket")) return "COMPLETE"
+      if (this.controls.has("blockedPacket")) return BLOCKED_PACKET_REPLY
       await writeFile(
         join(session.directory, "docs", "plans", match[1], "tasks", match[2]),
         this.packetContent(),
@@ -259,7 +267,7 @@ class PlanningApi implements SessionApi {
     const path = join(session.directory, "docs", "plans", slug)
     await writeFile(
       join(path, "PLAN.md"),
-      `---\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\npreflight_checks: [{name: baseline, command: "${this.baselineCommand()}"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, operations: [edit], command: "bun run checks/math.ts", fixtures: [{source: "docs/plans/${slug}/execution/math.ts", target: "src/math.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n${this.controls.has("missingGroupChecks") ? "" : 'checks: [{name: group, command: "git diff --check"}]\n'}---\n# Math\n\nImplement addition only.\n`,
+      `---\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\npreflight_checks: [{name: baseline, command: "${this.baselineCommand()}"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, operations: [edit], command: "bun run checks/math.ts", fixtures: [{source: "docs/plans/${slug}/execution/math.ts", target: "src/math.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "${this.integrationCommand(path)}"}]\n${this.controls.has("missingGroupChecks") ? "" : `checks: [{name: group, command: "${this.integrationCommand(path)}"}]\n`}---\n# Math\n\nImplement addition only.\n`,
     )
     await mkdir(join(path, "execution"), { recursive: true })
     await writeFile(
@@ -285,7 +293,7 @@ class PlanningApi implements SessionApi {
     if (this.controls.has("reusePacket") && text.includes("Clarify the public addition interface"))
       return "COMPLETE"
     await this.invalidRequests?.(session.id)
-    await this.planner.execute(session.id, { action: "checkpoint" }, signal())
+    await this.checkpoint(session.id, path)
     const packet = {
       action: "packet",
       file: "0101-addition.md",
@@ -306,6 +314,33 @@ class PlanningApi implements SessionApi {
     if (this.controls.has("emptyDelegatedPackets"))
       await rm(join(path, "tasks", "0101-addition.md"))
     return "COMPLETE"
+  }
+  private async checkpoint(sessionId: string, path: string): Promise<void> {
+    await this.planner.execute(sessionId, { action: "checkpoint" }, signal())
+    if (this.controls.delete("emptyExecution")) await this.emptyExecution(sessionId, path)
+  }
+  /**
+   * Remove every tracked execution fixture while keeping the directory, re-checkpoint,
+   * record what the branch still tracks, then restore the fixture for the rest of the pass.
+   */
+  private async emptyExecution(sessionId: string, path: string): Promise<void> {
+    const fixturePath = join(path, "execution/math.ts")
+    const content = await readFile(fixturePath, "utf8")
+    await rm(fixturePath)
+    await this.planner.execute(sessionId, { action: "checkpoint" }, signal())
+    this.emptiedExecutionTracked = (await gitOk(path, ["ls-files", "--", "execution"])).trim()
+    this.emptiedExecutionClean = await statusClean(path)
+    await writeFile(fixturePath, content)
+  }
+  /**
+   * The integration witness; `unreadableReviewScope` makes its last action plant an
+   * unreadable untracked file in the planning checkout, so feasibility passes but the
+   * following review snapshot hits a host read fault.
+   */
+  private integrationCommand(path: string): string {
+    if (!this.controls.has("unreadableReviewScope")) return "git diff --check"
+    const planted = join(path, "unreadable.txt")
+    return `git diff --check && printf fault > '${planted}' && chmod ${UNREADABLE_MODE.toString(OCTAL_RADIX)} '${planted}'`
   }
   private baselineCommand(): string {
     if (this.controls.has("baseSensitivePreflight")) return "test ! -f baseline-blocker"
@@ -915,6 +950,8 @@ class LocationShapeApi extends PlanningApi {
     root: string,
     private readonly invokingSession: string,
     private readonly location: unknown,
+    /** An older host's legacy `directory` field, reported beside the location. */
+    private readonly legacyDirectory?: unknown,
   ) {
     super(root)
   }
@@ -922,6 +959,7 @@ class LocationShapeApi extends PlanningApi {
     if (input.sessionID !== this.invokingSession) return super.get(input)
     return Promise.resolve({
       location: this.location,
+      ...(this.legacyDirectory === undefined ? {} : { directory: this.legacyDirectory }),
       model: { providerID: "test", id: "main", variant: "medium" },
     })
   }
@@ -945,6 +983,17 @@ test("discovery accepts the string session location and refuses a missing one", 
     missing.execute("missing-location", { action: "discover", objective: "math" }, signal()),
   ).rejects.toThrow("session directory is unavailable")
   expect(await listPlanningRecords(root)).toEqual([])
+})
+
+test("discovery falls back to an older host's legacy session directory field", async () => {
+  const root = await fixture()
+  const legacyApi = new LocationShapeApi(root, "legacy-directory", undefined, { directory: root })
+  const planner = new Planning(legacyApi, () => Promise.resolve(true))
+  planners.push(planner)
+  await expect(
+    planner.execute("legacy-directory", { action: "discover", objective: "math" }, signal()),
+  ).resolves.toBeDefined()
+  expect(legacyApi.discoveryDirectory).toBeDefined()
 })
 
 test("discovery outcome is host-published for a dropped Code Mode return", async () => {
@@ -988,6 +1037,57 @@ test.each(["invalidPacket", "omitPacket", "precomplete", "precompletePlan"])(
     await expect(author(planner, [briefs[0]])).rejects.toThrow()
     expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
     expect(await statusClean(root)).toBe(true)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a packet author's reported blocker fails the run closed, naming the packet and its reply",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("blockedPacket")
+    await expect(author(planner, [briefs[0]])).rejects.toThrow(
+      `packet author produced no docs/plans/0001-math-core/tasks/0101-addition.md: ${BLOCKED_PACKET_REPLY}`,
+    )
+    expect(
+      [...api.sessions.values()].filter((session) => session.title.startsWith("Architect review:")),
+    ).toHaveLength(0)
+    expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
+    expect(await statusClean(root)).toBe(true)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a checkpoint stages deletions from an execution directory left without files",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("emptyExecution")
+    await author(planner, [briefs[0]])
+    expect(api.emptiedExecutionTracked).toBe("")
+    expect(api.emptiedExecutionClean).toBe(true)
+    expect((await listPlanningRecords(root))[0].readyOid).toBeDefined()
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a review infrastructure fault fails the run with its cause instead of becoming authoring feedback",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("unreadableReviewScope")
+    const rejection = author(planner, [briefs[0]])
+    await expect(rejection).rejects.toThrow("EACCES")
+    await expect(rejection).rejects.not.toThrow("Execution readiness failed")
+    expect(
+      [...api.sessions.values()].filter((session) => session.title.startsWith("Architect: 000")),
+    ).toHaveLength(1)
+    expect(
+      [...api.sessions.values()].filter((session) => session.title.startsWith("Architect review:")),
+    ).toHaveLength(0)
   },
   TEST_TIMEOUT_MS,
 )
