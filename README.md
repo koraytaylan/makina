@@ -494,8 +494,9 @@ the dashboard.
 
 Except for `/makina-init`, commands require the session's directory to be a git repository: they
 refuse with `refused: <dir> is not a git repository` before any work or model
-spend. `/makina-config` reads settings anywhere but writes them only inside a
-git repository.
+spend. `/makina-config`, the role model pickers and the
+`makina_config` tool all refuse outside a git repository; settings live at the
+checkout root.
 
 ```text
 /makina-plan add a retry budget to the HTTP client   # main-chat preflight → discovery → branch-based plan batch
