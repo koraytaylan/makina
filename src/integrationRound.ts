@@ -575,7 +575,7 @@ async function checkedIntegrationVerdict(
   if (verdict !== null) {
     progress.reviewedHead = reviewedHead
     // A skipped delta is an unchanged head: retain the open findings until
-    // the final whole-plan review has actually verified them.
+    // the final delta-closure review has actually verified them.
     if (hasDelta)
       progress.openFindings = verdict.verdict === "REJECT" ? compactFindings(verdict.findings) : []
     await saveCheckpoint(deps.root, checkpoint)
@@ -593,8 +593,8 @@ async function checkedIntegrationVerdict(
 }
 
 /**
- * Whether an incremental delta verdict may proceed to the fresh final
- * whole-plan review: an ACCEPT, or a REJECT whose findings are all minor. A
+ * Whether an incremental delta verdict may proceed to the fresh bounded
+ * delta-closure review: an ACCEPT, or a REJECT whose findings are all minor. A
  * delta covers only the fix-pass changes, so neither may close the plan by
  * itself; a bare REJECT without findings, or any blocking finding, still
  * blocks and goes to a fix pass instead.
@@ -694,7 +694,7 @@ async function verifyReadOnlyReview(
 }
 
 /**
- * Close an incremental round with a fresh final whole-plan review. Its
+ * Close an incremental round with a fresh bounded delta-closure review. Its
  * instruction files are always collected over the whole plan range, so
  * collateral paths changed in earlier rounds keep their instructions even
  * though the last delta review never saw them.
@@ -843,7 +843,7 @@ async function collectReviewInstructions(
 }
 
 /**
- * Close an incremental round with a fresh whole-plan review. The reviewer gets
+ * Close an incremental round with a fresh bounded delta-closure review. The reviewer gets
  * every acceptance criterion and the actual final checkout, not the full diff,
  * so unchanged files are not re-read through a redundant batch partition.
  */
@@ -870,7 +870,7 @@ async function finalIntegrationVerdict(input: {
   const reporter = integrationReviewReporter(deps, round, started)
   await publishActivity(deps, {
     stage: "review",
-    label: "final whole-plan review",
+    label: "final delta-closure review",
     completed: 0,
     total: 1,
     startedAt: started,
@@ -878,7 +878,7 @@ async function finalIntegrationVerdict(input: {
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Integration review round ${round}: delta review raised no blocking finding; starting the fresh final whole-plan review at ${shortOid(reviewedHead)}.`,
+    `Integration review round ${round}: delta review raised no blocking finding; starting the fresh final delta-closure review at ${shortOid(reviewedHead)}.`,
     { stage: "review", round },
   )
   const decision = await runFinalReviewDecision({
@@ -891,7 +891,7 @@ async function finalIntegrationVerdict(input: {
   })
   await publishActivity(deps, {
     stage: "review",
-    label: "final whole-plan review",
+    label: "final delta-closure review",
     completed: 1,
     total: 1,
     startedAt: started,
@@ -925,7 +925,7 @@ function boundedReviewOptions(
   }
 }
 
-/** Use one direct final review unless its complete-plan packet needs bounded partitioning. */
+/** Use one direct final review unless its delta-closure packet needs bounded partitioning. */
 function runFinalReviewDecision(input: {
   options: IntegrationRoundOptions
   packet: string
@@ -938,7 +938,7 @@ function runFinalReviewDecision(input: {
   const { deps, checkpoint, integrationWorktree } = options
   if (Buffer.byteLength(packet) > MAX_INTEGRATION_PACKET_BYTES) {
     deps.log(
-      `Factory ${deps.plan.slug}: final complete-plan review packet is large; using bounded partition`,
+      `Factory ${deps.plan.slug}: final delta-closure review packet is large; using bounded partition`,
     )
     return boundedIntegrationReview(
       boundedReviewOptions(deps, {
@@ -946,14 +946,14 @@ function runFinalReviewDecision(input: {
         base: checkpoint.base,
         head: reviewedHead,
         worktree: integrationWorktree,
-        progress: (progress) => reporter({ ...progress, label: "final whole-plan review" }),
+        progress: (progress) => reporter({ ...progress, label: "final delta-closure review" }),
       }),
       (request) => judgeIntegrationScope(options, reviewedHead, snapshot, request),
     )
   }
   return judgeIntegrationScope(options, reviewedHead, snapshot, {
     packet: `${packet}\n${integrationReceiptInstructions(id)}`,
-    label: "final complete-plan review",
+    label: "final delta-closure review",
     id,
     directory: integrationWorktree,
   })

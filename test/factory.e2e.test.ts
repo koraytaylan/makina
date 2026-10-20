@@ -3687,7 +3687,7 @@ test("only blocking findings are sent to fixers and minor findings converge to a
       )
       return "Fixed the blocking finding."
     },
-    // A minor-only delta covers only the fix pass, so it must reach a fresh whole-plan review.
+    // A minor-only delta covers only the fix pass, so it must reach a fresh delta-closure review.
     finalIntegration: ({ prompt }) => {
       finalPrompts.push(prompt)
       expect(prompt).toContain("stylistic minor")
@@ -3704,7 +3704,7 @@ test("only blocking findings are sent to fixers and minor findings converge to a
   expect(report).toContain("[minor] stylistic minor (src/mathmod.ts:3)")
 })
 
-test("a minor-only delta review cannot close the plan when the final whole-plan review blocks", async () => {
+test("a minor-only delta review cannot close the plan when the final delta-closure review blocks", async () => {
   let fixes = 0
   const h = await harness("minor-delta-final-blocks", "true", {
     develop: DEVELOP,
@@ -3733,7 +3733,7 @@ test("a minor-only delta review cannot close the plan when the final whole-plan 
   ).toHaveLength(2)
 })
 
-test("the final whole-plan review receives instructions for collateral paths fixed in earlier rounds", async () => {
+test("the final delta-closure review receives instructions for collateral paths fixed in earlier rounds", async () => {
   let fixes = 0
   const finalPrompts: string[] = []
   const h = await harness("final-review-instructions", "true", {
