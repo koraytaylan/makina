@@ -317,11 +317,17 @@ class PlanningApi implements SessionApi {
       ])
     } else await this.planner.execute(session.id, packet, signal())
     if (this.controls.has("retirePacket")) await this.retireObsoletePacket(session.id, text, packet)
-    await this.disturbDelegatedPackets(path)
+    await this.disturbDelegatedPackets(path, text)
     return "COMPLETE"
   }
-  /** Packet-directory changes an architect makes after delegation, selected by controls. */
-  private async disturbDelegatedPackets(path: string): Promise<void> {
+  /** Plan-record changes an architect makes after delegation, selected by controls. */
+  private async disturbDelegatedPackets(path: string, text: string): Promise<void> {
+    // The first pass that corrects integration findings breaks the plan's static readiness.
+    if (
+      text.includes("Clarify the public addition interface") &&
+      this.controls.delete("breakFirstCorrection")
+    )
+      await writeFile(join(path, "PLAN.md"), "no frontmatter\n")
     if (this.controls.has("undelegatedPacket")) {
       await writeFile(join(path, "tasks", "0102-extra.md"), taskPacket())
     }
@@ -770,6 +776,39 @@ test("only structured medium-or-higher findings block acceptance", () => {
   expect(() =>
     planningFindings('{"findings":[{"severity":"high","plan":"other","message":"bad"}]}', briefs),
   ).toThrow()
+})
+
+test.each([
+  { name: "an explicit rejection", reply: { decision: "REJECT", findings: [] } },
+  { name: "a lowercase rejection", reply: { summary: "rejected: no owner", findings: [] } },
+  { name: "a negated acceptance", reply: { verdict: "do not ACCEPT", findings: [] } },
+  {
+    name: "a labeled severity",
+    reply: { summary: "critical: plan omits rollback", findings: [] },
+  },
+  {
+    name: "off-schema blocking issues",
+    reply: {
+      findings: [{ severity: "low", plan: briefs[0].slug, message: "Nit." }],
+      issues: [{ severity: "high", plan: briefs[0].slug, message: "Missing owner." }],
+    },
+  },
+])("a valid review with no blocking finding but $name is not acceptance", ({ reply }) => {
+  expect(() => planningFindings(JSON.stringify(reply), briefs)).toThrow(
+    "planning review rejected without a findings entry",
+  )
+})
+
+test("canonical and annotated empty reviews remain acceptance", () => {
+  expect(planningFindings('{"findings":[]}', briefs)).toEqual([])
+  expect(
+    planningFindings('{"verdict":"ACCEPT","recordedFindings":[],"findings":[]}', briefs),
+  ).toEqual([])
+  // A rejection beside a recorded blocking finding is already a non-acceptance.
+  const blocking = { severity: "high" as const, plan: briefs[0].slug, message: "Missing owner." }
+  expect(
+    planningFindings(JSON.stringify({ decision: "REJECT", findings: [blocking] }), briefs),
+  ).toEqual([blocking])
 })
 
 test.each(["bare", "fenced", "prose"])(
@@ -1736,6 +1775,21 @@ test.each([
     original: "Looks mostly fine to me.",
     corrected: EMPTY_PLANNING_REVIEW,
   },
+  {
+    name: "prose that negates its acceptance",
+    original: "I would not ACCEPT this plan: task 0102 has no owner",
+    corrected: EMPTY_PLANNING_REVIEW,
+  },
+  {
+    name: "prose with a lowercase rejection",
+    original: "ACCEPT? No - rejected because task 0102 has no owner",
+    corrected: EMPTY_PLANNING_REVIEW,
+  },
+  {
+    name: "prose with a contracted negation",
+    original: "We can\u2019t really ACCEPT this until task 0102 has an owner",
+    corrected: EMPTY_PLANNING_REVIEW,
+  },
 ])("format correction cannot discard a rejection from $name", ({ original, corrected }) => {
   expect(() => assertReviewEvidence(original, corrected, reviewedPlans)).toThrow(
     "discarded a rejection",
@@ -1746,6 +1800,11 @@ test.each([
   {
     name: "explicit prose acceptance",
     original: "ACCEPT — zero medium-or-higher findings.",
+    corrected: EMPTY_PLANNING_REVIEW,
+  },
+  {
+    name: "prose acceptance that mentions acceptance",
+    original: "No issue blocks acceptance. ACCEPT",
     corrected: EMPTY_PLANNING_REVIEW,
   },
   {
@@ -1989,6 +2048,38 @@ test(
     expect(integrationReviews[0]).toContain("Initial independent review of this scope.")
     expect(integrationReviews[1]).toContain("This is a corrective pass")
     expect(integrationReviews[1]).toContain("Clarify the public addition interface.")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "integration findings stay in every later correction pass and its plan review",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("rejectIntegrationOnce").add("breakFirstCorrection")
+    await author(planner, [briefs[0]])
+    const corrections = api.prompts.filter(
+      (text) => text.includes("You are the architect OWNER") && !text.includes("Initial authoring"),
+    )
+    expect(corrections).toHaveLength(2)
+    expect(corrections[0]).toContain("Clarify the public addition interface.")
+    expect(corrections[0]).not.toContain("Corrective findings this plan must still resolve")
+    expect(corrections[1]).toContain("Static readiness failed")
+    expect(corrections[1]).toContain(
+      'Corrective findings this plan must still resolve: [{"severity":"medium"',
+    )
+    expect(corrections[1]).toContain("Clarify the public addition interface.")
+    const planReviews = api.prompts.filter((text) => text.includes("Review ONLY docs/plans/"))
+    const corrected = planReviews.at(-1) ?? ""
+    expect(corrected).toContain("This is a corrective pass")
+    expect(corrected).toContain("Static readiness failed")
+    expect(corrected).toContain("Clarify the public addition interface.")
+    // The shell-less reviewer audits the host's witness output instead of running it.
+    expect(corrected).toContain(
+      "audit its baseline preflight witness against the host execution evidence above",
+    )
+    expect(corrected).not.toContain("execute its baseline preflight witness")
   },
   TEST_TIMEOUT_MS,
 )

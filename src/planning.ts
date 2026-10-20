@@ -56,8 +56,15 @@ import { structuredReply } from "./structuredReply.ts"
 import type { PermissionRule, Plan } from "./types.ts"
 
 const REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
-const REJECT_DECISION = /\bREJECT\b/u
+// Checkpointable plan record paths, as listed to an architect: "A, B, C or D".
+const CHECKPOINT_PATHS = `${PLAN_DOCUMENTS.join(", ")} or ${EXECUTION_FIXTURE_DIRECTORY}`
+// Case-insensitive prefix: reject, rejects, rejected and rejection all record a rejection.
+const REJECT_DECISION = /\breject/iu
 const ACCEPT_DECISION = /\bACCEPT\b/u
+// A negation within two words before an accept ("would not ACCEPT", "can't really accept")
+// withholds acceptance; "acceptance" is excluded so "nothing blocks acceptance" stays neutral.
+const NEGATED_ACCEPT =
+  /\b(?:not|never|no|cannot|cant|wont|dont|\w+n['\u2019]t|unable\s+to)\s+(?:\w+\s+){0,2}accept(?!ance)/iu
 // A severity used as a finding label ("(high)", "critical:", "severity: medium") records a
 // finding; bare mentions such as "no medium-or-higher findings" do not.
 const LABELED_SEVERITY =
@@ -184,10 +191,30 @@ const CHANGED_REVIEW = "planning review format correction changed existing decis
 
 /**
  * Whether unrecorded review text may be corrected to zero findings: it must state an
- * explicit ACCEPT and neither a REJECT nor a severity-labeled finding.
+ * explicit ACCEPT that is not negated, and no rejection or severity-labeled finding.
  */
 function explicitAcceptance(text: string): boolean {
-  return ACCEPT_DECISION.test(text) && !REJECT_DECISION.test(text) && !LABELED_SEVERITY.test(text)
+  return (
+    ACCEPT_DECISION.test(text) &&
+    !NEGATED_ACCEPT.test(text) &&
+    !REJECT_DECISION.test(text) &&
+    !LABELED_SEVERITY.test(text)
+  )
+}
+
+/**
+ * Whether review fields outside `findings` signal non-acceptance: a rejection, a
+ * negated accept, a severity-labeled finding, or any non-empty array (such as
+ * off-schema `issues`). Absent fields, as in the canonical `{"findings":[]}`, do not.
+ */
+function rejectsOutsideFindings(rest: Record<string, unknown>): boolean {
+  const text = JSON.stringify(rest)
+  return (
+    REJECT_DECISION.test(text) ||
+    NEGATED_ACCEPT.test(text) ||
+    LABELED_SEVERITY.test(text) ||
+    Object.values(rest).some((value) => Array.isArray(value) && value.length > 0)
+  )
 }
 
 /** Whether a parsed review value is a non-empty record of content (not absent or empty). */
@@ -317,16 +344,45 @@ export function assertReviewEvidence(
     throw new Error(DISCARDED_REJECTION)
 }
 
-/** Fail closed on malformed review output; low-severity observations never enter the fix loop. */
+/**
+ * One architect pass: `origin` is the corrective feedback that started this plan's
+ * authoring (empty for initial authoring) and `feedback` is this pass's own result.
+ */
+interface PlanPass {
+  origin: string
+  feedback: string
+  round: number
+}
+
+/**
+ * Feedback for a pass's architect and per-plan reviewer: every fresh session still
+ * receives the originating corrective findings losslessly beside this pass's result.
+ */
+function passFeedback(pass: Pick<PlanPass, "origin" | "feedback">): string {
+  if (!pass.origin || pass.origin === pass.feedback) return pass.feedback
+  return `Corrective findings this plan must still resolve: ${pass.origin}\nThis pass: ${pass.feedback}`
+}
+
+/**
+ * Fail closed on malformed review output; low-severity observations never enter the fix
+ * loop. A review with no blocking finding is acceptance only when its other fields carry
+ * no non-acceptance signal, so a valid `{"decision":"REJECT","findings":[]}` goes to
+ * format correction, whose evidence rules keep the rejection or fail closed.
+ */
 export function planningFindings(text: string, plans: PlanBrief[]): PlanningFinding[] {
   const parsed = structuredReply(text)
-  if (!Array.isArray(parsed?.findings)) throw new Error("review must return a findings array")
-  return parsed.findings.flatMap((raw: unknown) => {
+  if (!(parsed && Array.isArray(parsed.findings)))
+    throw new Error("review must return a findings array")
+  const { findings, ...rest } = parsed
+  const blocking = (findings as unknown[]).flatMap((raw: unknown) => {
     if (!validFinding(raw, plans))
       throw new Error("invalid planning finding severity, plan or evidence")
     if ((raw as Record<string, unknown>).severity === "low") return []
     return [raw as PlanningFinding]
   })
+  if (blocking.length === 0 && rejectsOutsideFindings(rest))
+    throw new Error("planning review rejected without a findings entry")
+  return blocking
 }
 
 /** Host-managed planning lifecycle; the invoking chat remains the only orchestrator. */
@@ -658,14 +714,14 @@ export class Planning {
       `${planRecordDir(plan.slug)}/${TASK_PACKETS_DIRECTORY}`,
     )
     await mkdir(join(path, TASK_PACKETS_DIRECTORY), { recursive: true })
-    await this.planPass(parent, run, plan, { feedback, round: 0 })
+    await this.planPass(parent, run, plan, { origin: feedback, feedback, round: 0 })
   }
 
   private async planPass(
     parent: string,
     run: PlanningRun,
     plan: PlanBrief,
-    pass: { feedback: string; round: number },
+    pass: PlanPass,
   ): Promise<void> {
     if (pass.round >= run.config.planCriticIterations)
       throw new Error(`plan review budget exhausted for ${plan.slug}: ${pass.feedback}`)
@@ -676,7 +732,7 @@ export class Planning {
     })
     const reply = await this.role(parent, run, {
       title: `Architect: ${plan.slug}`,
-      prompt: planAuthorPrompt(run.record, plan, pass.feedback),
+      prompt: planAuthorPrompt(run.record, plan, passFeedback(pass)),
       plan,
       files: [...files, `${recordPrefix}${EXECUTION_FIXTURE_DIRECTORY}**`],
       forwardAttachments: true,
@@ -696,7 +752,11 @@ export class Planning {
       else feedback = await this.readinessFeedback(parent, run, { plan, validated, pass })
       if (!feedback) return
     } else feedback = `Restore agreed plan dependencies: ${JSON.stringify(plan.dependsOn)}`
-    await this.planPass(parent, run, plan, { feedback, round: pass.round + 1 })
+    await this.planPass(parent, run, plan, {
+      origin: pass.origin,
+      feedback,
+      round: pass.round + 1,
+    })
   }
 
   /**
@@ -708,7 +768,7 @@ export class Planning {
   private async readinessFeedback(
     parent: string,
     run: PlanningRun,
-    context: { plan: PlanBrief; validated: Plan; pass: { feedback: string } },
+    context: { plan: PlanBrief; validated: Plan; pass: PlanPass },
   ): Promise<string> {
     const { plan, validated, pass } = context
     let proof: string[]
@@ -720,7 +780,7 @@ export class Planning {
     }
     const findings = await this.review(parent, run, {
       plan,
-      feedback: pass.feedback,
+      feedback: passFeedback(pass),
       evidence: proof.join("\n"),
     })
     return findings.length === 0 ? "" : JSON.stringify(findings)
@@ -759,6 +819,8 @@ export class Planning {
    * (each with its own fresh planCriticIterations budget, so the worst case is
    * integrationReviewIterations x planCriticIterations architect passes per affected
    * plan) and re-reviews with the prior findings as corrective feedback.
+   * integrationReviewIterations is a hard total of review rounds here: the factory's
+   * convergence extension (strictly fewer findings per round) does not apply.
    */
   private async integration(
     parent: string,
@@ -925,7 +987,7 @@ export class Planning {
       )
       if (inspected.every((path) => path === undefined))
         throw new CorrectablePlanningRequest(
-          "checkpoint requires an existing plan document; write PLAN.md, ARCHITECTURE.md, STATUS.md or execution/ first",
+          `checkpoint requires an existing plan document; write ${CHECKPOINT_PATHS} first`,
         )
       await this.commit(run, paths, `docs(plans): checkpoint ${plan.slug}`)
       return { committed: true }
