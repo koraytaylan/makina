@@ -70,7 +70,7 @@ import {
   notifier,
   parseModelRef,
   type SessionApi,
-  sessionDirectoryOf,
+  sessionLocation,
   startActivityHeartbeat,
 } from "./sessions.ts"
 import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
@@ -1559,28 +1559,4 @@ async function sessionDirectory(
   signal?: AbortSignal,
 ): Promise<string> {
   return repositoryRoot(await sessionLocation(api, sessionId, signal))
-}
-
-/**
- * Read the raw session location, including folders that have not been
- * initialized with Git. The host lookup is bounded, so a hung request refuses
- * the command with a timeout instead of blocking it forever.
- * @throws {Error} When the lookup times out, is cancelled, or reports no directory.
- */
-export async function sessionLocation(
-  api: Pick<SessionApi, "get">,
-  sessionId: string,
-  signal?: AbortSignal,
-  timeoutMs = HOST_REQUEST_TIMEOUT_MS,
-): Promise<string> {
-  const info = (await boundedTurn(
-    (requestSignal) => api.get({ sessionID: sessionId }, { signal: requestSignal }),
-    timeoutMs,
-    "host session lookup timed out",
-    signal,
-  )) as { location?: unknown; directory?: unknown }
-  // Older hosts reported the checkout as a legacy `directory.directory` field.
-  const directory = sessionDirectoryOf(info.location) ?? sessionDirectoryOf(info.directory)
-  if (!directory) throw new Error("cannot determine the session's repository directory")
-  return directory
 }

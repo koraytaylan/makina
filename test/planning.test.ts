@@ -984,7 +984,7 @@ test("discovery accepts the string session location and refuses a missing one", 
   planners.push(missing)
   await expect(
     missing.execute("missing-location", { action: "discover", objective: "math" }, signal()),
-  ).rejects.toThrow("session directory is unavailable")
+  ).rejects.toThrow("cannot determine the session's repository directory")
   expect(await listPlanningRecords(root)).toEqual([])
 })
 

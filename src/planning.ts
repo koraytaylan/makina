@@ -42,7 +42,7 @@ import {
   roleMilestone,
   type SessionApi,
   selectedSessionModel,
-  sessionDirectoryOf,
+  sessionLocation,
   spawnSession,
   taskRoleApi,
 } from "./sessions.ts"
@@ -418,16 +418,7 @@ export class Planning {
     if (existing?.discovery) return existing.discovery
     if (existing)
       throw new Error("discovery already completed or active; use its proposed decomposition")
-    const info = (await boundedTurn(
-      (requestSignal) => this.api.get({ sessionID: sessionId }, { signal: requestSignal }),
-      HOST_REQUEST_TIMEOUT_MS,
-      "planning session lookup timed out",
-      signal,
-    )) as { location?: unknown; directory?: unknown }
-    // Older hosts reported the checkout as a legacy `directory.directory` field.
-    const directory = sessionDirectoryOf(info.location) ?? sessionDirectoryOf(info.directory)
-    if (!directory) throw new Error("session directory is unavailable")
-    const root = await repositoryRoot(directory)
+    const root = await repositoryRoot(await sessionLocation(this.api, sessionId, signal))
     const repositoryKey = (
       await gitOk(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
     ).trim()
