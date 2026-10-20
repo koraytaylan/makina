@@ -7,7 +7,9 @@ import {
   acquireLock,
   clearStopRequest,
   ensureGitignore,
+  LockHeldError,
   loadCheckpoint,
+  runLockIsLive,
   saveCheckpoint,
   slugDir,
   stopRequested,
@@ -48,6 +50,7 @@ import { approvedPlanRef, planRecordIntegrityIssues, restorePlanRecord } from ".
 import {
   clearFactoryActivity,
   type FactoryActivity,
+  formatDuration,
   formatRemaining,
   writeFactoryActivity,
 } from "./progress.ts"
@@ -69,7 +72,7 @@ import {
 import { preserveIntegrationEdits } from "./recover.ts"
 import { repairRunPlanRecord } from "./repair.ts"
 import { taskReviewDiff } from "./reviewDiff.ts"
-import { startStopMonitor } from "./runControl.ts"
+import { type StopMonitor, startStopMonitor } from "./runControl.ts"
 import {
   finishRoleSession,
   isSessionLostError,
@@ -119,8 +122,6 @@ const CONFLICT_MARKER_PATTERN = /^(?:<<<<<<< |=======\r?$|>>>>>>> )/mu
 const MAX_ROLE_SUMMARY_CHARACTERS = 4000
 /** Bound fresh-session restarts for one stage; a lost or silent host session is not a code failure. */
 const MAX_ROLE_SESSION_RECOVERIES = 3
-const MILLISECONDS_PER_SECOND = 1000
-const SECONDS_PER_MINUTE = 60
 /** Long integration gate sweeps report progress often enough to look alive without flooding the chat. */
 const INTEGRATION_GATE_MILESTONE_INTERVAL_MS = 30_000
 /** A review round without a valid verdict retries itself here before failing closed. */
@@ -130,6 +131,9 @@ const PRIOR_FINDING_NOTE_LIMIT = 1000
 /** One architect cannot reliably clear an unbounded finding list in a single turn. */
 const MAX_FINDINGS_PER_FIX_PASS = 8
 
+/** Gitignored local factory settings, which must never ride along in a landing commit. */
+const LOCAL_FACTORY_SETTINGS_PATH = ".makina/factory.toml"
+
 /** One owner-authorized amendment escalation per run; a second protected-record finding fails closed. */
 const MAX_PLAN_AMENDMENT_ATTEMPTS = 1
 
@@ -138,26 +142,18 @@ function isRecoverableRoleSession(error: unknown): boolean {
   return error instanceof SessionLostError || error instanceof SessionNoReplyError
 }
 
-/** Role subagents never spawn their own subagents and never touch git history: the host owns branches and commits. */
-const ROLE_DENIALS = [
+/**
+ * Developer and reviewer tool rules: raw shell is denied entirely, so git
+ * history stays host-owned and configured lightweight checks reach the host
+ * only through `makina_verify`; role subagents never spawn further subagents
+ * or start nested implementation runs.
+ */
+const ROLE_TOOL_RULES = [
   { action: "shell", resource: "*", effect: "deny" },
   { action: "makina_verify", resource: "*", effect: "allow" },
   { action: "subagent", resource: "*", effect: "deny" },
   { action: "makina_implement", resource: "*", effect: "deny" },
   { action: "makina_task", resource: "*", effect: "deny" },
-  { action: "shell", resource: "git add*", effect: "deny" },
-  { action: "shell", resource: "git commit*", effect: "deny" },
-  { action: "shell", resource: "git stash*", effect: "deny" },
-  { action: "shell", resource: "git push*", effect: "deny" },
-  { action: "shell", resource: "git rebase*", effect: "deny" },
-  { action: "shell", resource: "git reset*", effect: "deny" },
-  { action: "shell", resource: "git checkout*", effect: "deny" },
-  { action: "shell", resource: "git switch*", effect: "deny" },
-  { action: "shell", resource: "git merge*", effect: "deny" },
-  { action: "shell", resource: "git branch*", effect: "deny" },
-  { action: "shell", resource: "git worktree*", effect: "deny" },
-  { action: "shell", resource: "git cherry-pick*", effect: "deny" },
-  { action: "shell", resource: "git revert*", effect: "deny" },
 ]
 
 /**
@@ -185,7 +181,7 @@ function developerRules(plan: Plan): Array<{ action: string; resource: string; e
       resource: "*",
       effect: "allow",
     })),
-    ...ROLE_DENIALS,
+    ...ROLE_TOOL_RULES,
     ...planRecordRules(plan),
   ]
 }
@@ -288,12 +284,7 @@ async function writeTaskStatus(
   await writeFile(path, withFrontmatter(text, updates))
 }
 
-/**
- * Preflight, lock, and begin a run without waiting for task or integration work.
- * A refusal is returned synchronously so invalid input never starts hidden work;
- * the started outcome always releases the lock and reports activity warnings.
- * @throws {Error} When lock acquisition or model resolution fails.
- */
+/** Either a refusal returned before admission or a started run whose promise settles with its report. */
 export type FactoryStart =
   | { kind: "refused"; message: string }
   | { kind: "started"; outcome: Promise<string> }
@@ -349,12 +340,28 @@ function beginPreflight(deps: FactoryDeps): Promise<string | undefined> {
   return preflightFactory(deps)
 }
 
+/**
+ * Preflight, lock, and begin a run without waiting for task or integration work.
+ * A live run lock refuses before the expensive witness preflight; a refusal is
+ * returned synchronously so invalid input never starts hidden work. The started
+ * outcome releases the lock when it settles and reports activity warnings, and
+ * a failure between lock acquisition and admission releases the lock before
+ * the error propagates.
+ * @throws {LockHeldError} When the plan's run lock is live or contested.
+ * @throws {Error} When model resolution or post-lock setup fails.
+ */
 export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   if (deps.signal?.aborted) {
     return {
       kind: "refused",
       message: "stopped safely before starting: implementation was interrupted",
     }
+  }
+  // Fast path only: acquireLock below remains the authoritative admission check.
+  if (await runLockIsLive(deps.root, deps.plan.slug)) {
+    throw new LockHeldError(
+      `a makina run appears active for plan '${deps.plan.slug}'; if it crashed, remove ${join(slugDir(deps.root, deps.plan.slug), "run.lock")}`,
+    )
   }
   const refusal = await beginPreflight(deps)
   if (refusal) {
@@ -363,24 +370,20 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   const roleDeps = await resolveRoleDependencies(deps)
   announceRoleModels(deps, roleDeps)
   const release = await acquireLock(deps.root, deps.plan.slug)
-  await clearStopRequest(deps.root, deps.plan.slug)
-  await clearFactoryActivity(deps.root, deps.plan.slug)
-  clearAutoResumeMarker(deps.root, deps.plan.slug)
-  const sessions = new Set<string>()
-  const monitor = startStopMonitor({
-    root: deps.root,
-    slug: deps.plan.slug,
-    api: deps.api,
-    sessions,
-    parentSignal: deps.signal,
-    log: deps.log,
-  })
-  const runDeps: FactoryDeps = {
-    ...roleDeps,
-    signal: monitor.controller.signal,
-    trackSession: (sessionId) => sessions.add(sessionId),
-    untrackSession: (sessionId) => sessions.delete(sessionId),
+  let admitted: { monitor: StopMonitor; runDeps: FactoryDeps }
+  try {
+    admitted = await admitLockedRun(deps, roleDeps)
+  } catch (error) {
+    // Nothing owns the lock until the outcome exists; release it here so a
+    // setup failure cannot leave a live-looking lock for this server's pid.
+    await release().catch((releaseError: unknown) =>
+      deps.log(
+        `Factory ${deps.plan.slug}: lock release after failed admission failed: ${errorMessage(releaseError)}`,
+      ),
+    )
+    throw error
   }
+  const { monitor, runDeps } = admitted
   const outcome = (async () => {
     try {
       // A fresh run may move the base before its plan branch exists; a resumed
@@ -405,6 +408,32 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     }
   })()
   return { kind: "started", outcome }
+}
+
+/** Clear stale run-control state, then start the stop monitor last so no setup step can orphan it. */
+async function admitLockedRun(
+  deps: FactoryDeps,
+  roleDeps: FactoryDeps,
+): Promise<{ monitor: StopMonitor; runDeps: FactoryDeps }> {
+  await clearStopRequest(deps.root, deps.plan.slug)
+  await clearFactoryActivity(deps.root, deps.plan.slug)
+  clearAutoResumeMarker(deps.root, deps.plan.slug)
+  const sessions = new Set<string>()
+  const monitor = startStopMonitor({
+    root: deps.root,
+    slug: deps.plan.slug,
+    api: deps.api,
+    sessions,
+    parentSignal: deps.signal,
+    log: deps.log,
+  })
+  const runDeps: FactoryDeps = {
+    ...roleDeps,
+    signal: monitor.controller.signal,
+    trackSession: (sessionId) => sessions.add(sessionId),
+    untrackSession: (sessionId) => sessions.delete(sessionId),
+  }
+  return { monitor, runDeps }
 }
 
 /**
@@ -463,14 +492,6 @@ function compactFindings(findings: Finding[]): Finding[] {
       ? { ...finding, note: `${finding.note.slice(0, PRIOR_FINDING_NOTE_LIMIT)}…` }
       : finding,
   )
-}
-
-/** Compact elapsed time for progress milestones without a timer dependency. */
-function formatElapsed(elapsedMs: number): string {
-  const seconds = Math.max(0, Math.floor(elapsedMs / MILLISECONDS_PER_SECOND))
-  const minutes = Math.floor(seconds / SECONDS_PER_MINUTE)
-  const remainder = seconds % SECONDS_PER_MINUTE
-  return minutes > 0 ? `${minutes}m ${remainder}s` : `${remainder}s`
 }
 
 function runStopRequested(deps: FactoryDeps): Promise<boolean> {
@@ -561,11 +582,18 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
       await saveCheckpoint(root, checkpoint)
       return stoppedCheckpointReport(deps, checkpoint)
     }
+    const cause = `${errorMessage(error)}${lastIntegrationAction(checkpoint)}`
     checkpoint.phase = "failed"
-    checkpoint.failureReason = errorMessage(error)
+    checkpoint.failureReason = cause
     await saveCheckpoint(root, checkpoint)
-    throw error
+    throw cause === errorMessage(error) ? error : new Error(cause, { cause: error })
   }
+}
+
+/** Suffix naming the last recorded integration action, or nothing when integration never acted. */
+function lastIntegrationAction(checkpoint: Checkpoint): string {
+  const last = checkpoint.integration?.lastDetail
+  return last ? `; last action: ${last}` : ""
 }
 
 /** Name the stop cause, landed tasks and last integration action after an interrupted run. */
@@ -574,7 +602,7 @@ function stoppedCheckpointReport(deps: FactoryDeps, checkpoint: Checkpoint): str
   const landed = runnable.filter((task) => checkpoint.tasks[task.id]?.stage === "done").length
   const progress = checkpoint.integration
   const attempted = progress
-    ? `; ${progress.rounds} integration round(s) attempted${progress.lastDetail ? `; last action: ${progress.lastDetail}` : ""}`
+    ? `; ${progress.rounds} integration round(s) attempted${lastIntegrationAction(checkpoint)}`
     : ""
   return `stopped safely: ${landed}/${runnable.length} task(s) landed${attempted}; reason: ${checkpoint.stopReason}; the plan is not landed — the plan branch ${checkpoint.planBranch} is preserved; resume with /makina-implement ${deps.plan.slug}`
 }
@@ -676,9 +704,9 @@ async function taskPoolResult(
     await saveCheckpoint(root, checkpoint)
     const landed = runnable.filter((task) => statuses.get(task.id) === "done").length
     log(
-      `factory ${plan.slug}: stop completed at a safe task boundary (${landed}/${runnable.length} landed); reason: ${cause}`,
+      `factory ${plan.slug}: stopped before integration (${landed}/${runnable.length} landed); in-flight role work was interrupted; reason: ${cause}`,
     )
-    return `stopped safely: ${landed}/${runnable.length} task(s) landed; reason: ${cause}; in-flight tasks finished before stopping, and the plan branch ${planBranch} is preserved — resume with /makina-implement ${plan.slug}`
+    return `stopped safely: ${landed}/${runnable.length} task(s) landed; reason: ${cause}; in-flight role work was interrupted and only landed tasks are kept on the plan branch ${planBranch}, which is preserved — resume with /makina-implement ${plan.slug}`
   }
   const unfinished = runnable.filter((task) => statuses.get(task.id) !== "done")
   if (failed.length === 0 && unfinished.length === 0) {
@@ -700,7 +728,7 @@ async function taskPoolResult(
     const reason = checkpoint.tasks[id]?.failureReason
     return reason ? [`${id}: ${reason}`] : []
   })
-  return `failed: task(s) ${failed.join(", ")} did not complete${blocked.length > 0 ? `; task(s) ${blocked.join(", ")} were blocked by them` : ""} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerun /makina-implement to retry the failed ones${reasons.length > 0 ? `\n${reasons.join("\n")}` : ""}`
+  return `failed: task(s) ${failed.join(", ")} did not complete${blocked.length > 0 ? `; task(s) ${blocked.join(", ")} were blocked by them` : ""} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerunning /makina-implement to retry the failed ones${reasons.length > 0 ? `\n${reasons.join("\n")}` : ""}`
 }
 
 /** Require integration acceptance and plan-record integrity before recording and landing completion. */
@@ -717,12 +745,11 @@ async function integrateAndLand(deps: FactoryDeps, state: FactoryExecutionState)
     return stopAfterReview
   }
   if (!integration.ok) {
-    const last = checkpoint.integration?.lastDetail
-    const detail = last ? `${integration.detail}; last action: ${last}` : integration.detail
+    const detail = `${integration.detail}${lastIntegrationAction(checkpoint)}`
     checkpoint.phase = "failed"
     checkpoint.failureReason = detail
     await saveCheckpoint(root, checkpoint)
-    return `failed: integration review did not close (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerun /makina-implement to retry only this stage`
+    return `failed: integration review did not close (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerunning /makina-implement to retry only this stage`
   }
   log(
     `Factory ${plan.slug}: integration review accepted; landing the plan on ${config.baseBranch}.`,
@@ -730,8 +757,9 @@ async function integrateAndLand(deps: FactoryDeps, state: FactoryExecutionState)
   const recordIssue = await planRecordIssue(plan, checkpoint, integrationWorktree)
   if (recordIssue) {
     checkpoint.phase = "failed"
+    checkpoint.failureReason = recordIssue
     await saveCheckpoint(root, checkpoint)
-    return recordIssue
+    return `failed: ${recordIssue}`
   }
   await assertLandingBase(deps, checkpoint)
   await recordPlanCompletion(deps, state, integration.detail)
@@ -779,12 +807,11 @@ async function stopAfterIntegration(
   checkpoint.phase = "stopped"
   checkpoint.stopReason = cause
   await saveCheckpoint(root, checkpoint)
-  const progress = checkpoint.integration
-  const attempted = `${progress?.rounds ?? 0} round(s) attempted`
-  const last = progress?.lastDetail ? `; last action: ${progress.lastDetail}` : ""
-  return `stopped safely after integration review (${attempted}${last}); reason: ${cause}; the plan is not landed and every task stays landed — the plan branch ${planBranch} is preserved; resume with /makina-implement ${plan.slug}`
+  const attempted = `${checkpoint.integration?.rounds ?? 0} round(s) attempted`
+  return `stopped safely after integration review (${attempted}${lastIntegrationAction(checkpoint)}); reason: ${cause}; the plan is not landed and every task stays landed — the plan branch ${planBranch} is preserved; resume with /makina-implement ${plan.slug}`
 }
 
+/** Describe plan-record drift since approval as a bare cause; callers add the failure prefix. */
 async function planRecordIssue(
   plan: Plan,
   checkpoint: Checkpoint,
@@ -798,7 +825,7 @@ async function planRecordIssue(
   )
   return issues.length === 0
     ? undefined
-    : `failed: the plan record ${plan.relPath} changed during the run — ${issues.join("; ")} — refusing to land ${plan.slug}; the plan branch ${checkpoint.planBranch} is preserved`
+    : `the plan record ${plan.relPath} changed during the run — ${issues.join("; ")} — refusing to land ${plan.slug}; the plan branch ${checkpoint.planBranch} is preserved`
 }
 
 /** Repair once at a verification boundary; changed documents invalidate earlier acceptance. */
@@ -955,10 +982,47 @@ async function mergePlan(options: {
     return
   }
   await gitOk(root, ["merge", "--squash", planBranch])
-  await commitAll(
+  await commitSquashedPlan(
     root,
+    planBranch,
     `chore: land plan ${plan.slug}\n\nPlan ${plan.relPath} executed by the makina factory: ${runnable.length} task(s) landed, integration review closed after ${integrationRounds} round(s)${skipped.length > 0 ? `, ${skipped.length} gated task(s) skipped` : ""}.\n\nTasks:\n${taskLines}\n\nGates:\n${gates.map((gate) => `- ${gate.name}: ${gate.command}`).join("\n")}\n`,
   )
+}
+
+/** NUL-separated path list from a `git diff --name-only -z` invocation. */
+async function diffPaths(root: string, args: string[]): Promise<string[]> {
+  const out = await gitOk(root, ["diff", "--name-only", "--no-renames", "-z", ...args])
+  return out.split("\0").filter((path) => path !== "")
+}
+
+/**
+ * Commit exactly the plan's squash-staged changes in the base checkout. Unlike
+ * `git add -A`, this never sweeps untracked or modified local files into the
+ * landing; a force-staged local settings file the plan did not change is
+ * unstaged while its working copy is kept, and any other index drift fails
+ * closed before a commit is written.
+ * @throws {Error} When the staged paths differ from the plan branch's changes.
+ */
+async function commitSquashedPlan(
+  root: string,
+  planBranch: string,
+  message: string,
+): Promise<void> {
+  const planPaths = new Set(await diffPaths(root, ["HEAD", planBranch]))
+  let staged = await diffPaths(root, ["--cached"])
+  if (staged.includes(LOCAL_FACTORY_SETTINGS_PATH) && !planPaths.has(LOCAL_FACTORY_SETTINGS_PATH)) {
+    await gitOk(root, ["restore", "--staged", "--", LOCAL_FACTORY_SETTINGS_PATH])
+    staged = await diffPaths(root, ["--cached"])
+  }
+  const stagedPaths = new Set(staged)
+  const unexpected = staged.filter((path) => !planPaths.has(path))
+  const missing = [...planPaths].filter((path) => !stagedPaths.has(path))
+  if (unexpected.length > 0 || missing.length > 0) {
+    throw new Error(
+      `refusing to land ${planBranch}: the squash index does not match the plan branch${unexpected.length > 0 ? `; unexpected staged path(s): ${unexpected.join(", ")}` : ""}${missing.length > 0 ? `; missing plan path(s): ${missing.join(", ")}` : ""} — the base checkout keeps the uncommitted squash for inspection and the plan branch is preserved`,
+    )
+  }
+  await gitOk(root, ["commit", "-m", message])
 }
 
 /** One task through develop → gates → review → land, honoring the caps. */
@@ -2533,7 +2597,7 @@ async function runIntegrationGateSweep(options: {
     await roleMilestone(
       deps.api,
       deps.invokingSessionID,
-      `Integration round ${round}: gates stopped at ${failedGate} after ${formatElapsed(Date.now() - started)}; ${outcome.kind === "blocked" ? "reporting a terminal blocker" : "starting a fix pass"}.`,
+      `Integration round ${round}: gates stopped at ${failedGate} after ${formatDuration(Date.now() - started)}; ${outcome.kind === "blocked" ? "reporting a terminal blocker" : "starting a fix pass"}.`,
       { stage: "gate", round, gate: failedGate, passed: false },
     )
     return { gates, results, outcome }
@@ -2541,7 +2605,7 @@ async function runIntegrationGateSweep(options: {
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Integration gates passed: ${gates.length}/${gates.length} in ${formatElapsed(Date.now() - started)}; starting independent review.`,
+    `Integration gates passed: ${gates.length}/${gates.length} in ${formatDuration(Date.now() - started)}; starting independent review.`,
     { stage: "gate", round, passed: true },
   )
   return { gates, results }
@@ -2609,7 +2673,7 @@ function integrationGateReporter(
       roleMilestone(
         deps.api,
         deps.invokingSessionID,
-        `Integration gates ${progress.index}/${progress.total} — ${progress.gate.name} (${formatElapsed(now - started)} elapsed · ${formatRemaining(activity, now)}).`,
+        `Integration gates ${progress.index}/${progress.total} — ${progress.gate.name} (${formatDuration(now - started)} elapsed · ${formatRemaining(activity, now)}).`,
         {
           stage: "gate",
           round,
