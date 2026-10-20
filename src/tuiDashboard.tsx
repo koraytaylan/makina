@@ -63,6 +63,7 @@ const DASHBOARD_REFRESH_INTERVAL_MS = 2000
 const MODEL_REQUIRED_TOAST_DURATION_MS = 8000
 const PLAN_ENTRY_PENDING_SUFFIX = " · pending"
 const PLAN_ENTRY_DRAFT_SUFFIX = " · draft"
+const PLAN_ENTRY_INVALID_SUFFIX = " · invalid"
 const TIMELINE_ROW_INDENT = "  "
 const TIMELINE_ROW_NAME = "Timeline"
 const DASHBOARD_FOOTER_HINT =
@@ -875,9 +876,13 @@ function planTreeOption(
 
 /**
  * Distinguish proposal entries from the published plan that may share their
- * slug: pending batch plans and legacy drafts carry a visible suffix.
+ * slug: pending batch plans and legacy drafts carry a visible suffix, and an
+ * unreadable-record stand-in is never mislabeled as either.
  */
 function planEntrySuffix(plan: DashboardPlan): string {
+  if (plan.invalidRecord) {
+    return PLAN_ENTRY_INVALID_SUFFIX
+  }
   if (!plan.staged) {
     return ""
   }

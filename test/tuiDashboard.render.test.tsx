@@ -1159,6 +1159,37 @@ test("a staged copy sharing a published slug expands separately and names its ap
   ])
 })
 
+test("an unreadable-record stand-in is labeled invalid, never as a draft, and refuses to run", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans(() => [
+    {
+      slug: "plans/planning-records",
+      title: "Planning records unreadable",
+      status: "Unreadable planning records",
+      progress: "—",
+      outcome: "—",
+      scope: "",
+      tasks: [],
+      files: [],
+      staged: true,
+      invalidRecord: true,
+      checkpointError: "planning records unreadable: ENOTDIR",
+      execution: "failed",
+    },
+  ])
+  const ready = "plans/planning-records · invalid"
+  const harness = await renderDashboard(WIDE_WIDTH, undefined, false, ready)
+  const frame = await waitFrame(ready)
+  expect(frame).not.toContain("· draft")
+  const services = recordingRunServices(harness)
+  harness.run("run")
+  await settle()
+  expect(services.created).not.toHaveBeenCalled()
+  expect(services.toasts.map((toast) => toast.message)).toEqual([
+    "Not runnable: planning records unreadable: ENOTDIR",
+  ])
+})
+
 const SIDEBAR_GEOMETRY_WIDTHS = [
   SIDEBAR_MIN_CLAMP_WIDTH,
   SIDEBAR_MID_WIDTH,

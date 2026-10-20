@@ -85,6 +85,12 @@ export interface DashboardPlan {
   staged: boolean
   /** Pending batch's branch; approval remains an explicit command outside the dashboard. */
   planningBranch?: string
+  /**
+   * Present (true) only on an entry standing in for unreadable host records (a
+   * planning record or a plan directory listing); it is never a proposal or a
+   * runnable plan, and `checkpointError` carries the cause.
+   */
+  invalidRecord?: true
   checkpoint?: Checkpoint
   /** Unreadable host state (checkpoint or planning record), isolated to this entry. */
   checkpointError?: string
@@ -107,9 +113,36 @@ export interface ObservedRunState {
 }
 
 const MARKDOWN_FILE_PATTERN = /\.md$/iu
-const TASK_PACKET_PATTERN = /^tasks\/(?<file>[^/]+\.md)$/iu
+/** Exact lowercase `tasks/` directory, like every tree and footer reader; any extension case. */
+const TASK_PACKET_PATTERN = /^tasks\/(?<file>[^/]+\.[Mm][Dd])$/u
 const PLANNING_RECORD_SUFFIX = ".json"
-const PLANNING_DIRECTORY_LABEL = "planning records"
+
+/** Entry identity and labels for a directory whose listing failed for a reason other than absence. */
+interface UnreadableDirectory {
+  slug: string
+  title: string
+  status: string
+  label: string
+}
+
+const UNREADABLE_PLANNING_DIRECTORY: UnreadableDirectory = {
+  slug: "plans/planning-records",
+  title: "Planning records unreadable",
+  status: "Unreadable planning records",
+  label: "planning records",
+}
+const UNREADABLE_PUBLISHED_PLANS: UnreadableDirectory = {
+  slug: "published-plans",
+  title: "Published plans unreadable",
+  status: "Unreadable plans directory",
+  label: "published plans",
+}
+const UNREADABLE_LEGACY_DRAFTS: UnreadableDirectory = {
+  slug: "legacy-drafts",
+  title: "Legacy drafts unreadable",
+  status: "Unreadable drafts directory",
+  label: "legacy drafts",
+}
 
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
@@ -328,6 +361,11 @@ interface InvalidPlanningRecord {
   cause: string
 }
 
+/** True for a missing directory, the only listing failure that means "nothing to show". */
+function isMissing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === "ENOENT"
+}
+
 /**
  * Read pending planning batches for display only. Unlike the strict planning
  * reader, each record fails in isolation, and approved records are dropped
@@ -335,18 +373,17 @@ interface InvalidPlanningRecord {
  */
 async function readPendingPlanningRecords(
   root: string,
-): Promise<{ batches: PlanningRecord[]; invalid: InvalidPlanningRecord[] }> {
+): Promise<{ batches: PlanningRecord[]; invalid: DashboardPlan[] }> {
   const base = planningDirectory(root)
   let entries: string[]
   try {
     entries = await readdir(base)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { batches: [], invalid: [] }
-    }
     return {
       batches: [],
-      invalid: [{ file: PLANNING_DIRECTORY_LABEL, cause: errorMessage(error) }],
+      invalid: isMissing(error)
+        ? []
+        : [unreadableDirectoryPlan(UNREADABLE_PLANNING_DIRECTORY, error)],
     }
   }
   const results = await Promise.all(
@@ -362,7 +399,9 @@ async function readPendingPlanningRecords(
   )
   return {
     batches: results.flatMap((result) => ("batch" in result && result.batch ? [result.batch] : [])),
-    invalid: results.flatMap((result) => ("invalid" in result ? [result.invalid] : [])),
+    invalid: results.flatMap((result) =>
+      "invalid" in result ? [invalidPlanningRecordPlan(result.invalid)] : [],
+    ),
   }
 }
 
@@ -391,47 +430,91 @@ async function readPendingPlanningRecord(
   return (await branchExists(root, batch.branch)) ? batch : undefined
 }
 
-function invalidPlanningRecordPlan({ file, cause }: InvalidPlanningRecord): DashboardPlan {
+/**
+ * A visible, never-runnable stand-in for unreadable host records. It stays
+ * `staged` so every run path refuses it, and `invalidRecord` keeps it from
+ * being presented as a legacy draft or pending proposal.
+ */
+function invalidRecordPlan(entry: {
+  slug: string
+  title: string
+  status: string
+  reason: string
+}): DashboardPlan {
   return {
-    slug: `plans/${basename(file, PLANNING_RECORD_SUFFIX)}`,
-    title: `Invalid planning record ${file}`,
-    status: "Invalid planning record",
+    slug: entry.slug,
+    title: entry.title,
+    status: entry.status,
     progress: "—",
     outcome: "—",
     scope: "",
     tasks: [],
     files: [],
     staged: true,
-    checkpointError: `invalid planning record: ${file}: ${cause}`,
+    invalidRecord: true,
+    checkpointError: entry.reason,
     execution: "failed",
   }
 }
 
-function listPlanDirectories(dir: string): Promise<string[]> {
-  return readdir(dir, { withFileTypes: true })
-    .then((entries) =>
-      entries
+function invalidPlanningRecordPlan({ file, cause }: InvalidPlanningRecord): DashboardPlan {
+  return invalidRecordPlan({
+    slug: `plans/${basename(file, PLANNING_RECORD_SUFFIX)}`,
+    title: `Invalid planning record ${file}`,
+    status: "Invalid planning record",
+    reason: `invalid planning record: ${file}: ${cause}`,
+  })
+}
+
+function unreadableDirectoryPlan(directory: UnreadableDirectory, error: unknown): DashboardPlan {
+  return invalidRecordPlan({
+    slug: directory.slug,
+    title: directory.title,
+    status: directory.status,
+    reason: `${directory.label} unreadable: ${errorMessage(error)}`,
+  })
+}
+
+/**
+ * List plan directory slugs. Only a missing directory reads as empty; any other
+ * listing failure becomes one visible entry, so the other readable sources still
+ * load and the dashboard never claims "no plans" over a hidden cause.
+ */
+async function listPlanDirectories(
+  dir: string,
+  unreadable: UnreadableDirectory,
+): Promise<{ slugs: string[]; invalid: DashboardPlan[] }> {
+  try {
+    const entries = await readdir(dir, { withFileTypes: true })
+    return {
+      slugs: entries
         .filter((entry) => entry.isDirectory() && planDirectoryPattern.test(entry.name))
         .map((entry) => entry.name),
-    )
-    .catch(() => [] as string[])
+      invalid: [],
+    }
+  } catch (error) {
+    return {
+      slugs: [],
+      invalid: isMissing(error) ? [] : [unreadableDirectoryPlan(unreadable, error)],
+    }
+  }
 }
 
 /** Load published plans, pending branch batches, and legacy drafts without authoring validation. */
 export async function loadDashboardPlans(root: string): Promise<DashboardPlan[]> {
   const [published, staged, planning] = await Promise.all([
-    listPlanDirectories(plansDirPath(root)),
-    listPlanDirectories(draftsDir(root)),
+    listPlanDirectories(plansDirPath(root), UNREADABLE_PUBLISHED_PLANS),
+    listPlanDirectories(draftsDir(root), UNREADABLE_LEGACY_DRAFTS),
     readPendingPlanningRecords(root),
   ])
   const plans = await Promise.all([
-    ...published.map((slug) => readPlan(root, slug, false)),
-    ...staged.map((slug) => readPlan(root, slug, true)),
+    ...published.slugs.map((slug) => readPlan(root, slug, false)),
+    ...staged.slugs.map((slug) => readPlan(root, slug, true)),
     ...planning.batches.flatMap((batch) =>
       batch.plans.map((plan) => readPlan(root, plan.slug, true, batch)),
     ),
   ])
-  return [...plans, ...planning.invalid.map(invalidPlanningRecordPlan)].sort(
+  return [...plans, ...published.invalid, ...staged.invalid, ...planning.invalid].sort(
     (left, right) =>
       compareCodeUnits(right.slug, left.slug) || Number(left.staged) - Number(right.staged),
   )

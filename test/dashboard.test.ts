@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test"
 import { mkdir, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import process from "node:process"
 import { requestStop } from "../src/checkpoint.ts"
 import {
@@ -128,11 +128,62 @@ test("isolates invalid planning records and never probes Git for approved batche
     batch.plans[0]?.slug,
     "0001-inherited",
   ])
-  expect(plans[0]).toMatchObject({ staged: true, execution: "failed", tasks: [], files: [] })
+  expect(plans[0]).toMatchObject({
+    staged: true,
+    invalidRecord: true,
+    title: "Invalid planning record moved.json",
+    execution: "failed",
+    tasks: [],
+    files: [],
+  })
   expect(plans[0]?.checkpointError).toStartWith("invalid planning record: moved.json: ")
   expect(plans[1]?.checkpointError).toStartWith("invalid planning record: broken.json: ")
   expect(plans[2]).toMatchObject({ planningBranch: batch.branch, execution: "not started" })
   expect(probe.mock.calls.map(([, branch]) => branch)).toEqual([batch.branch])
+})
+
+test("unreadable plan, draft and planning directories stay visible beside readable plans", async () => {
+  root = join(tmpdir(), `makina-dashboard-unreadable-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-state-${crypto.randomUUID()}`)
+  process.env.XDG_STATE_HOME = draftsBase
+  const drafts = join(draftsBase, "drafts")
+  process.env.MAKINA_DRAFTS_DIR = drafts
+  await mkdir(join(root, "docs"), { recursive: true })
+  // A regular file where a directory is expected fails with ENOTDIR, never ENOENT.
+  await writeFile(join(root, "docs", "plans"), "not a directory")
+  await mkdir(dirname(planningDirectory(root)), { recursive: true })
+  await writeFile(planningDirectory(root), "not a directory")
+  const draft = join(drafts, repoKey(root), "0001-draft")
+  await mkdir(draft, { recursive: true })
+  await writeFile(join(draft, "PLAN.md"), "# Readable draft")
+
+  const plans = await loadDashboardPlans(root)
+  expect(plans.map((plan) => plan.slug)).toEqual([
+    "published-plans",
+    "plans/planning-records",
+    "0001-draft",
+  ])
+  expect(plans[0]).toMatchObject({
+    title: "Published plans unreadable",
+    staged: true,
+    invalidRecord: true,
+    execution: "failed",
+  })
+  expect(plans[0]?.checkpointError).toStartWith("published plans unreadable: ")
+  expect(plans[0]?.checkpointError).toContain("ENOTDIR")
+  expect(plans[1]).toMatchObject({ title: "Planning records unreadable", invalidRecord: true })
+  expect(plans[1]?.checkpointError).toStartWith("planning records unreadable: ")
+  expect(plans[2]).toMatchObject({ staged: true })
+  expect(plans[2]?.invalidRecord).toBeUndefined()
+
+  await rm(drafts, { recursive: true, force: true })
+  await writeFile(drafts, "not a directory")
+  const legacy = await loadDashboardPlans(root)
+  expect(legacy.map((plan) => plan.slug)).toContain("published-plans")
+  expect(legacy.find((plan) => plan.slug === "legacy-drafts")).toMatchObject({
+    title: "Legacy drafts unreadable",
+    invalidRecord: true,
+  })
 })
 
 async function writeDashboardFixtures(
@@ -399,6 +450,20 @@ test("treats task packets case-insensitively so no packet is invisible", async (
     ["widget", "tasks/0101-widget.md"],
     ["upper", "tasks/0201-upper.MD"],
   ])
+})
+
+test("reads packets only from the exact tasks directory, like the footer", async () => {
+  await useDashboardFixtures("directory-case")
+  const planDir = join(root, "docs", "plans", "0001-add-widget")
+  await mkdir(join(planDir, "Tasks"), { recursive: true })
+  await writeFile(
+    join(planDir, "Tasks", "0301-mixed.md"),
+    "---\nid: mixed\ntitle: Mixed\nstatus: todo\n---\n",
+  )
+  const plan = (await loadDashboardPlans(root))[1]
+  expect(plan?.tasks.map((task) => task.id)).toEqual(["widget"])
+  expect(plan?.files.map((file) => file.path)).toContain("Tasks/0301-mixed.md")
+  expect((await readPlanTasks(planDir)).map((task) => task.id)).toEqual(["widget"])
 })
 
 test("compares polled snapshots structurally", async () => {
