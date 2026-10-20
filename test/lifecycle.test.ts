@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -33,7 +34,12 @@ import {
 } from "../src/feasibility.ts"
 import { runGates } from "../src/gates.ts"
 import { gitOk, revParse } from "../src/git.ts"
-import { isolatedCheckout, replayPlanBlockers, runExecutionChecks } from "../src/lifecycle.ts"
+import {
+  guardSharedGitState,
+  isolatedCheckout,
+  replayPlanBlockers,
+  runExecutionChecks,
+} from "../src/lifecycle.ts"
 import { loadPlan, validatePlan, withFrontmatter } from "../src/plan.ts"
 import { pendingTasks, taskChecks } from "../src/planChecks.ts"
 import { initialPlanningIssues } from "../src/planningBranch.ts"
@@ -1365,6 +1371,14 @@ test("shared Git state comparison ignores only host-owned and checked-out branch
     "ref refs/tags/v",
     "repository config, hooks, info, object alternates or shallow state",
   ])
+})
+
+test("shared Git state comparison never exempts branches first held between the reads", () => {
+  const state = (refs: Record<string, string>, checkedOut: string[] = []): SharedGitState => ({
+    refs: new Map(Object.entries(refs)),
+    worktrees: new Map(checkedOut.map((branch) => [`/worktrees/${branch}`, branch])),
+    control: "control",
+  })
   // A branch only the guarded checkout (or a worktree beneath it) holds is not owned elsewhere.
   const guarded = "/worktrees/witness"
   const moved = {
@@ -1374,7 +1388,7 @@ test("shared Git state comparison ignores only host-owned and checked-out branch
       ["refs/heads/created", "c"],
     ]),
     worktrees: new Map([
-      ["/worktrees/main", "refs/heads/main"],
+      ["/worktrees/refs/heads/main", "refs/heads/main"],
       [guarded, "refs/heads/feature"],
       [`${guarded}/nested`, "refs/heads/created"],
     ]),
@@ -1384,9 +1398,52 @@ test("shared Git state comparison ignores only host-owned and checked-out branch
   expect(sharedGitStateChanges(quiet, moved, guarded)).toEqual([
     "ref refs/heads/created",
     "ref refs/heads/feature",
+    `worktree ${guarded}/nested`,
   ])
-  expect(sharedGitStateChanges(quiet, moved, "/worktrees/witness-sibling")).toEqual([])
-  expect(sharedGitStateChanges(quiet, moved)).toEqual([])
+  // Branches first held between the reads are never exempt, wherever their worktree lives.
+  const unowned = [
+    "ref refs/heads/created",
+    "ref refs/heads/feature",
+    `worktree ${guarded}`,
+    `worktree ${guarded}/nested`,
+  ]
+  expect(sharedGitStateChanges(quiet, moved, "/worktrees/witness-sibling")).toEqual(unowned)
+  expect(sharedGitStateChanges(quiet, moved)).toEqual(unowned)
+  // A host-namespace worktree registered concurrently stays exempt.
+  const hostTask = new Map([...quiet.worktrees, ["/worktrees/task", "refs/heads/makina/x/task"]])
+  expect(
+    sharedGitStateChanges(quiet, {
+      ...quiet,
+      refs: new Map([...quiet.refs, ["refs/heads/makina/x/task", "t"]]),
+      worktrees: hostTask,
+    }),
+  ).toEqual([])
+})
+
+test("a witness cannot exempt a branch by creating it in a new worktree outside its checkout", async () => {
+  const { root } = await fixture()
+  const registered = await gitOk(root, ["worktree", "list", "--porcelain"])
+  const outside = await realpath(await mkdtemp(join(tmpdir(), "makina-outside-")))
+  const elsewhere = join(outside, "evil")
+  try {
+    await expect(
+      isolatedCheckout(root, "HEAD", (checkout) =>
+        guardSharedGitState(
+          root,
+          () => gitOk(checkout, ["worktree", "add", "-q", "-b", "evil", elsewhere]),
+          checkout,
+        ),
+      ),
+    ).rejects.toThrow(
+      `Execution witness changed shared Git state: ref refs/heads/evil; worktree ${elsewhere}`,
+    )
+  } finally {
+    await gitOk(root, ["worktree", "remove", "--force", elsewhere]).catch(() => undefined)
+    await gitOk(root, ["worktree", "prune"])
+    await gitOk(root, ["branch", "-D", "evil"]).catch(() => undefined)
+    await rm(outside, { recursive: true, force: true })
+  }
+  expect(await gitOk(root, ["worktree", "list", "--porcelain"])).toBe(registered)
 })
 
 test("a witness that checks out a branch itself cannot create or reset it unnoticed", async () => {

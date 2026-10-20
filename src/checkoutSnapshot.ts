@@ -3,6 +3,7 @@ import { constants, type Stats } from "node:fs"
 import { lstat, open, readdir, readlink, realpath } from "node:fs/promises"
 import { join, sep } from "node:path"
 import { PLAN_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "./checkpoint.ts"
+import { compareCodeUnits } from "./compare.ts"
 import { git, gitOk, revParse, statusClean } from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
 
@@ -355,30 +356,41 @@ async function controlDigest(commonDir: string): Promise<string> {
 /**
  * Describe every shared-state difference between two reads, skipping refs the
  * host may legitimately move concurrently: its own task, plan and planning
- * namespaces, and branches checked out by a registered worktree at either
- * read, whose movement each owning checkout's own guards police. Worktrees at
- * or under the real path `guarded` (the checkout whose commands ran between
- * the reads) own nothing, so a command there cannot exempt a branch it moved
- * or created merely by checking that branch out itself.
+ * namespaces, and branches a worktree already held at the first read, whose
+ * movement each owning checkout's own guards police. Worktrees at or under the
+ * real path `guarded` (the checkout whose commands ran between the reads) own
+ * nothing, so a command there cannot exempt a branch it moved or created
+ * merely by checking that branch out itself. Neither can a branch first held
+ * between the reads, wherever its worktree lives, so `git worktree add -b
+ * <branch> <elsewhere>` cannot exempt the branch it creates; that newly
+ * branch-holding worktree is itself reported unless its branch lies in a host
+ * namespace or it is `guarded`, whose own checkout guards police it.
  */
 export function sharedGitStateChanges(
   before: SharedGitState,
   after: SharedGitState,
   guarded?: string,
 ): string[] {
-  const foreign = ([path]: [string, string]) =>
+  const foreign = (path: string) =>
     guarded === undefined || !(path === guarded || path.startsWith(`${guarded}${sep}`))
+  const hostRef = (name: string) => HOST_REF_PREFIXES.some((prefix) => name.startsWith(prefix))
   const owned = new Set(
-    [...before.worktrees, ...after.worktrees].filter(foreign).map(([, branch]) => branch),
+    [...before.worktrees].filter(([path]) => foreign(path)).map(([, branch]) => branch),
   )
   const names = [...new Set([...before.refs.keys(), ...after.refs.keys()])].sort()
   const changes = names
     .filter(
       (name) =>
-        !(owned.has(name) || HOST_REF_PREFIXES.some((prefix) => name.startsWith(prefix))) &&
-        before.refs.get(name) !== after.refs.get(name),
+        !(owned.has(name) || hostRef(name)) && before.refs.get(name) !== after.refs.get(name),
     )
     .map((name) => `ref ${name}`)
+  const registered = [...after.worktrees]
+    .filter(
+      ([path, branch]) => !(path === guarded || before.worktrees.has(path) || hostRef(branch)),
+    )
+    .map(([path]) => `worktree ${path}`)
+    .sort(compareCodeUnits)
+  changes.push(...registered)
   if (before.control !== after.control) changes.push(SHARED_CONTROL_CHANGE)
   return changes
 }
