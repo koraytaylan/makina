@@ -379,7 +379,7 @@ export async function approvePlanningBranch(
     log(`recorded interrupted approval of ${record.branch} as ${landed}`)
     return alreadyApproved(record, landed)
   }
-  await approvalCheckout(root, record)
+  await assertApprovalPreconditions(root, record)
   await validatePlanningRecord(record)
   const base = await revParse(root, "HEAD")
   // The squash diffs against merge-base(base, readyOid); on a base rewritten below the
@@ -560,7 +560,7 @@ export async function withApprovalCheckout<T>(
   try {
     return await withDisposableWorktree(root, { ref, directory, onCleanupFailure }, work)
   } finally {
-    await cleanupSteps(log, [
+    await cleanupSteps(onCleanupFailure, [
       ["delete scratch", () => environment.dispose()],
       // The path is unique, so its build output can never be reused.
       [
@@ -573,15 +573,15 @@ export async function withApprovalCheckout<T>(
 
 /**
  * Run cleanup steps in order, each after the previous one finished; a failed
- * step is logged and never thrown, so cleanup cannot mask the work's outcome.
+ * step is reported to `onCleanupFailure` and never thrown, so cleanup cannot mask the work's outcome.
  */
 async function cleanupSteps(
-  log: (message: string) => void,
+  onCleanupFailure: (step: string, error: unknown) => void,
   steps: Array<[string, () => Promise<unknown>]>,
 ): Promise<void> {
   await forEachSequentially(steps, async ([name, step]) => {
     await step().catch((error: unknown) => {
-      log(`approval checkout cleanup could not ${name}: ${errorMessage(error)}`)
+      onCleanupFailure(name, error)
     })
   })
 }
@@ -604,7 +604,12 @@ export async function proveApprovalReadiness(
   if (requireExecutionChecks || plan.executionChecks)
     await runExecutionChecks(directory, plan, log, { signal })
 }
-async function approvalCheckout(root: string, record: PlanningRecord): Promise<void> {
+
+/**
+ * Check that the configured base is unchanged, the planning worktree is clean on
+ * its branch, and the user checkout is clean on the base.
+ */
+async function assertApprovalPreconditions(root: string, record: PlanningRecord): Promise<void> {
   const config = parseFactoryConfig(await readFactoryConfigText(root))
   if (config.baseBranch !== record.baseBranch)
     throw new Error(
