@@ -23,6 +23,8 @@ import { architectVerificationRules } from "./verification.ts"
 
 /** Bound supplemental coordinator instructions and role summaries independently of task duration. */
 export const TASK_INSTRUCTIONS_LIMIT = 4000
+/** Role summaries share the task coordinator's instruction bound. */
+export const MAX_ROLE_SUMMARY_CHARACTERS = TASK_INSTRUCTIONS_LIMIT
 const REGISTRY_KEY = Symbol.for("opencode-makina.active-task-orchestrators")
 
 /** An active task conversation that drives its own scoped tools and owns its role children. */
@@ -305,7 +307,7 @@ async function consultArchitect(
   }
   await assertReadOnlyConsultation(entry, before, turnError)
   if ("error" in outcome) throw outcome.error
-  return outcome.reply.slice(0, TASK_INSTRUCTIONS_LIMIT)
+  return outcome.reply.slice(0, MAX_ROLE_SUMMARY_CHARACTERS)
 }
 
 /** Finish the consultation session, releasing its stop-monitor registration however cleanup ends. */
@@ -407,7 +409,7 @@ export async function finishTaskOrchestrator(
   await roleMilestone(
     task.api,
     task.parentId,
-    `Task ${task.slug} ${stage}: ${outcome.detail}\n${summary.slice(0, TASK_INSTRUCTIONS_LIMIT)}${warnings.length > 0 ? `\nTask activity warning(s): ${warnings.join("; ")}` : ""}`,
+    `Task ${task.slug} ${stage}: ${outcome.detail}\n${summary.slice(0, MAX_ROLE_SUMMARY_CHARACTERS)}${warnings.length > 0 ? `\nTask activity warning(s): ${warnings.join("; ")}` : ""}`,
     { childSessionID: task.id, task: task.slug, role: "orchestrator", stage },
   )
 }

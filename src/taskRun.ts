@@ -16,7 +16,6 @@ import {
   finishTrackedSession,
   isRecoverableRoleSession,
   MAX_ROLE_SESSION_RECOVERIES,
-  MAX_ROLE_SUMMARY_CHARACTERS,
   resolvedOrchestratorModel,
   resolvedRoleModel,
   reviewerRules,
@@ -72,6 +71,7 @@ import {
 import {
   driveTaskOrchestrator,
   finishTaskOrchestrator,
+  MAX_ROLE_SUMMARY_CHARACTERS,
   orchestratorStage,
   type TaskDriver,
   type TaskOrchestrator,

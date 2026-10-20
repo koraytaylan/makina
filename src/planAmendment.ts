@@ -7,7 +7,6 @@ import {
   finishTrackedSession,
   type IntegrationRound,
   isRecoverableRoleSession,
-  MAX_ROLE_SUMMARY_CHARACTERS,
   MAX_SCOPE_SESSION_RESTARTS,
   resolvedRoleModel,
   roleSessionLossLabel,
@@ -22,6 +21,7 @@ import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import { planAmendmentPacket } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { promptAndExtract, roleMilestone } from "./sessions.ts"
+import { MAX_ROLE_SUMMARY_CHARACTERS } from "./taskOrchestrator.ts"
 import {
   type Checkpoint,
   type Finding,

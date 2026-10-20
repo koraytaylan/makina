@@ -21,7 +21,7 @@ import {
   type SpawnOptions,
   spawnSession,
 } from "./sessions.ts"
-import { TASK_INSTRUCTIONS_LIMIT, type TaskOrchestrator } from "./taskOrchestrator.ts"
+import type { TaskOrchestrator } from "./taskOrchestrator.ts"
 import type {
   Checkpoint,
   FactoryConfig,
@@ -34,9 +34,6 @@ import type {
   TaskCheckpoint,
   TaskStatus,
 } from "./types.ts"
-
-/** Role summaries share the task coordinator's instruction bound. */
-export const MAX_ROLE_SUMMARY_CHARACTERS = TASK_INSTRUCTIONS_LIMIT
 
 /**
  * Task-level budget of fresh-session restarts for lost or silent role sessions
@@ -351,8 +348,8 @@ export async function persistStop(
 }
 
 /**
- * The run's pinned model for one role. {@link resolveRoleDependencies} pins
- * every role before dispatch, so an absent model is a host invariant breach
+ * The run's pinned model for one role. factory.ts resolves and pins every
+ * role model before dispatch, so an absent model is a host invariant breach
  * that fails closed rather than letting the catalog default substitute one.
  * @throws {Error} When the role model was never resolved.
  */
