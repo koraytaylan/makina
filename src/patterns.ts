@@ -14,8 +14,8 @@ const planTitlePattern = /^# Plan \d{4} — (?<title>.*?)(?: — [^\n]*)?$/mu
 const trailingPeriodPattern = /\.$/u
 const workstreamNumberPattern = /^\d{4}$/u
 // Every command prefix ends at whitespace or end of input, so a bare command yields an empty argument.
-const commandPrefixPattern = /^\/?makina-implement(?:\s+|$)/iu
-const authorCommandPrefixPattern = /^\/?makina-plan(?:\s+|$)/iu
+const implementCommandPrefixPattern = /^\/?makina-implement(?:\s+|$)/iu
+const planCommandPrefixPattern = /^\/?makina-plan(?:\s+|$)/iu
 const approveCommandPrefixPattern = /^\/?makina-plan-approve(?:\s+|$)/iu
 const repairCommandPrefixPattern = /^\/?makina-repair(?:\s+|$)/iu
 const stopPlanCommandPrefixPattern = /^\/?makina-stop-plan(?:\s+|$)/iu
@@ -35,17 +35,17 @@ const sectionHeadingPattern = /^#{1,2}[ \t]/mu
 
 export {
   approveCommandPrefixPattern,
-  authorCommandPrefixPattern,
-  commandPrefixPattern,
   completeStatusPattern,
   decimalArgumentPattern,
   factoryRunsHeadingPattern,
   failedStatusPattern,
   frontmatterHeaderPattern,
+  implementCommandPrefixPattern,
   initCommandPrefixPattern,
   leadingZerosPattern,
   markdownExtensionPattern,
   modelReferencePattern,
+  planCommandPrefixPattern,
   planDirectoryPattern,
   planStatusBulletPattern,
   planTitlePattern,

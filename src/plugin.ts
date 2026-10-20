@@ -39,9 +39,9 @@ import { moveInitializedSession } from "./initSession.ts"
 import { ignoreMessage, ignoreRejection } from "./noop.ts"
 import {
   approveCommandPrefixPattern,
-  authorCommandPrefixPattern,
-  commandPrefixPattern,
+  implementCommandPrefixPattern,
   initCommandPrefixPattern,
+  planCommandPrefixPattern,
   stopPlanCommandPrefixPattern,
 } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
@@ -1128,7 +1128,7 @@ async function registerCommands(
     addPlanCommand(editor, { api, log, planning: workflows.planning })
     addApprovalCommand(editor, { api, log, lifetime: workflows.lifetime })
     addRepairCommand(editor, api, workflows.repairs)
-    addStopCommand(editor, api)
+    addStopPlanCommand(editor, api)
   })
 }
 
@@ -1190,17 +1190,17 @@ async function repairCommand(
   }
 }
 
-function addStopCommand(editor: CommandEditor, api: SessionApi): void {
+function addStopPlanCommand(editor: CommandEditor, api: SessionApi): void {
   editor.add({
     name: "makina-stop-plan",
     description:
       "Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; interactive /makina-stop without a plan is the TUI kill switch.",
-    execute: (input) => stopCommand(api, input),
+    execute: (input) => stopPlanCommand(api, input),
   })
 }
 
 /** Resolve the active plan and write the stop marker observed by the run's kill switch. */
-async function stopCommand(api: SessionApi, input: CommandInvocation): Promise<void> {
+async function stopPlanCommand(api: SessionApi, input: CommandInvocation): Promise<void> {
   const notify = notifier(api, input.sessionID)
   try {
     const root = await sessionDirectory(api, input.sessionID)
@@ -1228,7 +1228,7 @@ function addImplementCommand(editor: CommandEditor, api: SessionApi): void {
 /** Record the command in the main conversation and return as soon as its prompt is admitted. */
 async function implementCommand(api: SessionApi, input: CommandInvocation): Promise<void> {
   const mode = input.delivery ?? "steer"
-  const raw = (input.prompt.text ?? "").trim().replace(commandPrefixPattern, "").trim()
+  const raw = (input.prompt.text ?? "").trim().replace(implementCommandPrefixPattern, "").trim()
   const notify = notifier(api, input.sessionID)
   if (raw === "") {
     await notify.notice(
@@ -1295,18 +1295,18 @@ function addPlanCommand(
     name: "makina-plan",
     description:
       "Make this chat the planning orchestrator: preflight, discover plan boundaries, and delegate branch-based authoring with scoped independent reviews.",
-    execute: (input) => authorCommand(dependencies, input),
+    execute: (input) => planCommand(dependencies, input),
   })
 }
 
 /** Hand authoring to the invoking conversation without publishing or implementing its draft. */
-async function authorCommand(
+async function planCommand(
   dependencies: { api: SessionApi; log: Log; planning: Planning },
   input: CommandInvocation,
 ): Promise<void> {
   const { api, log, planning } = dependencies
   const mode = input.delivery ?? "steer"
-  const objective = (input.prompt.text ?? "").trim().replace(authorCommandPrefixPattern, "").trim()
+  const objective = (input.prompt.text ?? "").trim().replace(planCommandPrefixPattern, "").trim()
   if (objective === "") {
     await notifier(api, input.sessionID).notice(
       "Usage: /makina-plan <objective> — e.g. /makina-plan add a retry budget to the HTTP client",

@@ -4,9 +4,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   approveCommandPrefixPattern,
-  authorCommandPrefixPattern,
-  commandPrefixPattern,
   frontmatterHeaderPattern,
+  implementCommandPrefixPattern,
+  planCommandPrefixPattern,
 } from "../src/patterns.ts"
 import { loadPlan, readFrontmatter, validatePlan, withFrontmatter } from "../src/plan.ts"
 
@@ -356,15 +356,15 @@ describe("plan-level frontmatter (PLAN.md)", () => {
 
 describe("command prefixes", () => {
   test.each([
-    [commandPrefixPattern, "/makina-implement", ""],
-    [commandPrefixPattern, "makina-implement 12", "12"],
-    [authorCommandPrefixPattern, "/makina-plan", ""],
-    [authorCommandPrefixPattern, "/makina-plan add retries", "add retries"],
+    [implementCommandPrefixPattern, "/makina-implement", ""],
+    [implementCommandPrefixPattern, "makina-implement 12", "12"],
+    [planCommandPrefixPattern, "/makina-plan", ""],
+    [planCommandPrefixPattern, "/makina-plan add retries", "add retries"],
     [approveCommandPrefixPattern, "/makina-plan-approve", ""],
     [approveCommandPrefixPattern, "/makina-plan-approve plans/x", "plans/x"],
     [approveCommandPrefixPattern, "/makina-plan-approvefoo", "/makina-plan-approvefoo"],
-    [authorCommandPrefixPattern, "/makina-plan-approve plans/x", "/makina-plan-approve plans/x"],
-    [commandPrefixPattern, "/makina-implementx", "/makina-implementx"],
+    [planCommandPrefixPattern, "/makina-plan-approve plans/x", "/makina-plan-approve plans/x"],
+    [implementCommandPrefixPattern, "/makina-implementx", "/makina-implementx"],
   ])("%p strips %p to %p", (pattern, text, argument) => {
     expect(text.trim().replace(pattern, "").trim()).toBe(argument)
   })
