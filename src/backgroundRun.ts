@@ -27,6 +27,12 @@ interface BackgroundRun {
   /** Set when a host unload aborted this run; its resume marker must survive settlement. */
   reloadAborted?: boolean
   /**
+   * Host-reload attempts the unload's resume marker recorded for this run; unset
+   * when no unload aborted it or the marker write failed, so its settled report
+   * must still offer the manual resume.
+   */
+  resumeAttempts?: number
+  /**
    * Host-reload attempts already spent before this run was admitted. The
    * factory clears the on-disk marker once it holds the lock, so an
    * auto-resumed run carries its count here until the next unload records it.
@@ -172,6 +178,20 @@ export function backgroundRunOutcome(key: string): Promise<string> | undefined {
   return outcomes.get(key)?.outcome
 }
 
+/**
+ * Host-reload attempts recorded in the resume marker a host unload wrote for
+ * exactly this `outcome` of the plan `key`; undefined when no unload aborted
+ * it, its marker write failed, or the plan's latest run is another one. Read it
+ * synchronously when the outcome settles, before its owner drains the entry.
+ */
+export function backgroundRunResumeAttempts(
+  key: string,
+  outcome: Promise<string>,
+): number | undefined {
+  const run = outcomes.get(key)
+  return run?.outcome === outcome ? run.resumeAttempts : undefined
+}
+
 /** Prevent a second setup pass from starting the same plan while its resumed run is active. */
 export function backgroundRunActive(key: string): boolean {
   return active.has(key)
@@ -203,12 +223,11 @@ export function abortBackgroundRun(key: string, reason = "plugin unloaded"): voi
   const run = active.get(key)
   if (!run || run.reloadAborted) return
   const existing = readAutoResumeMarker(run.root, run.slug)
+  const attempts = Math.max(existing?.attempts ?? 0, run.priorAttempts) + 1
   // A marker failure is best effort; the in-process run must still stop.
-  writeAutoResumeMarker(run.root, run.slug, {
-    at: Date.now(),
-    attempts: Math.max(existing?.attempts ?? 0, run.priorAttempts) + 1,
-    reason,
-  })
+  if (writeAutoResumeMarker(run.root, run.slug, { at: Date.now(), attempts, reason })) {
+    run.resumeAttempts = attempts
+  }
   run.reloadAborted = true
   run.controller.abort(new Error(reason))
 }

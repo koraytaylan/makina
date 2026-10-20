@@ -384,14 +384,19 @@ background run cannot survive that module being torn down, so it is aborted,
 its checkpoint is saved as stopped with `interrupted: plugin unloaded`, and a
 gitignored auto-resume marker is written beside the checkpoint; landed work and
 the plan branch are preserved and no role or gate work is left orphaned. The
-next plugin instance for that location reads the marker and automatically
-resumes the saved run through the normal preflight and lock, delivering the
-final report to the original invoking session when it still exists. When the
+interrupted run then sends the invoking session one informational notice naming
+the stop cause and progress, without manual-resume advice, instead of a final
+report. The next plugin instance for that location reads the marker and
+automatically resumes the saved run through the normal preflight and lock,
+delivering the final report to the original invoking session when it still
+exists. When the marker cannot be written or the reload cap is spent, the stop
+is reported as final with the manual `/makina-implement` command. When the
 saved run is not resumed — its preflight refuses, resumption fails, or the
 reload cap is reached — the invoking session receives a report naming the
 actual cause and the manual `/makina-implement` command; a malformed saved
 checkpoint clears its marker instead of being retried on every load. A user
-stop does not create a marker; repeated host reloads are capped at three
+or dashboard stop never auto-resumes, even when an unload also leaves a marker:
+only a checkpoint stopped exactly as `interrupted: plugin unloaded` qualifies; repeated host reloads are capped at three
 attempts so a broken location cannot loop forever. Reload freely between runs
 or during one: the run resumes instead of being silently lost.
 

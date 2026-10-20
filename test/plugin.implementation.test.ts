@@ -657,6 +657,13 @@ test("a plugin unload names the interruption and the next plugin instance auto-r
   expect(state.stopReason).toBe("interrupted: plugin unloaded")
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
 
+  // The interrupted run is not final: one notice keeps its cause without manual-resume advice.
+  const interruption = await api.waitForNoticeContaining(RELOAD_INTERRUPTION)
+  expect(String(interruption.description)).toContain("reason: interrupted: plugin unloaded")
+  expect(String(interruption.description)).toContain("0/1 task(s) landed")
+  expect(String(interruption.description)).toContain("will resume this run automatically")
+  expect(String(interruption.description)).not.toContain("resume with /makina-implement")
+
   api.onDevelop = undefined
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   await command(api)
@@ -664,7 +671,64 @@ test("a plugin unload names the interruption and the next plugin instance auto-r
   expect(resumed).toBeDefined()
   expect(await resumed).toContain("completed: plan 0001-result")
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+  await api.waitForReportContaining("completed: plan 0001-result")
+  expect(factoryReports(api)).toHaveLength(1)
+  expect(factoryReports(api)[0]).toContain("completed: plan 0001-result")
+  expect(reloadInterruptions(api)).toHaveLength(1)
 })
+
+test("an unload past the reload budget reports the stop as final with the manual resume", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { tool } = await command(api)
+  // The admitted run cleared the marker; one left two attempts spent leaves no budget.
+  api.onDevelop = () => {
+    writeAutoResumeMarker(root, RESULT_SLUG, { at: Date.now(), attempts: 2, reason: "test" })
+    unloadFixtureRun()
+  }
+  expect(await executeFactory(tool)).toContain("reason: interrupted: plugin unloaded")
+  const report = await api.waitForReportContaining("reason: interrupted: plugin unloaded")
+  expect(report).toContain(`resume with /makina-implement ${RESULT_SLUG}`)
+  expect(reloadInterruptions(api)).toEqual([])
+})
+
+test("a user stop whose concurrent failure mentions an unload is never auto-resumed", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { tool } = await command(api)
+  api.onDevelop = () => requestStop(root, RESULT_SLUG, "dashboard")
+  expect(await executeFactory(tool)).toContain("stopped safely:")
+  api.onDevelop = undefined
+  const statePath = join(root, ".makina/factory/0001-result/state.json")
+  const state = await Bun.file(statePath).json()
+  expect(state.stopReason).not.toStartWith("interrupted: plugin unloaded")
+  state.stopReason = `${state.stopReason}; concurrent failure: role crashed after plugin unloaded`
+  await writeFile(statePath, JSON.stringify(state))
+  writeAutoResumeMarker(root, RESULT_SLUG, {
+    at: Date.now(),
+    attempts: 0,
+    reason: "plugin unloaded",
+  })
+  const stoppedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  await command(api)
+  expect(await eventually(() => readAutoResumeMarker(root, RESULT_SLUG) === undefined)).toBe(true)
+  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(stoppedOutcome)
+  expect((await Bun.file(statePath).json()).phase).toBe("stopped")
+})
+
+/** Displayed text that opens a run's host-reload interruption notice. */
+const RELOAD_INTERRUPTION = "was interrupted by a host plugin reload"
+
+/** Framed final factory reports delivered to the invoking conversation. */
+const factoryReports = (api: CommandSessions) =>
+  api.reports.filter((text) => text.includes("Makina factory report for"))
+
+/** Host-reload interruption notices delivered to the invoking conversation. */
+const reloadInterruptions = (api: CommandSessions) =>
+  api.notices.filter(
+    (notice) =>
+      notice.sessionID === "parent" && String(notice.description).includes(RELOAD_INTERRUPTION),
+  )
 
 /** Abort the fixture plan's run exactly as its owning plugin instance's unload would. */
 function unloadFixtureRun(): void {
@@ -685,12 +749,10 @@ async function resumedOutcome(
 }
 
 /** Poll asynchronous plugin setup work until the condition holds or the bounded budget ends. */
-async function eventually(condition: () => boolean): Promise<boolean> {
-  for (let attempt = 0; attempt < AUTO_RESUME_POLLS && !condition(); attempt++) {
-    // biome-ignore lint/performance/noAwaitInLoops: polling observes the host's asynchronous setup and admission.
-    await new Promise((resolve) => setTimeout(resolve, AUTO_RESUME_POLL_MS))
-  }
-  return condition()
+async function eventually(condition: () => boolean, attempt = 0): Promise<boolean> {
+  if (attempt >= AUTO_RESUME_POLLS || condition()) return condition()
+  await new Promise((resolve) => setTimeout(resolve, AUTO_RESUME_POLL_MS))
+  return eventually(condition, attempt + 1)
 }
 
 /** Leave one saved run interrupted by a plugin unload with its auto-resume marker. */

@@ -8,6 +8,7 @@ import {
   backgroundRunActive,
   backgroundRunKey,
   backgroundRunOutcome,
+  backgroundRunResumeAttempts,
   clearAutoResumeMarker,
   drainBackgroundRuns,
   readAutoResumeMarker,
@@ -216,6 +217,39 @@ test("a marker is renamed into place and a failed write leaves no temporary file
   expect(writeAutoResumeMarker(root, SLUG, marker)).toBe(false)
   expect(await readdir(slugDir(root, SLUG))).toEqual(["auto-resume.json"])
   expect(readAutoResumeMarker(root, SLUG)).toBeUndefined()
+})
+
+test("only an unload whose resume marker was written records attempts for that exact outcome", async () => {
+  const root = await fixture()
+  const key = backgroundRunKey(root, SLUG)
+  // Every tracked outcome settles before the test ends, so the owners' drains never hang.
+  const settlers: Array<(value: string) => void> = []
+  const pending = (): Promise<string> =>
+    new Promise<string>((resolve) => {
+      settlers.push(resolve)
+    })
+  const settled = pending()
+  trackBackgroundRun({ root, slug: SLUG }, new AbortController(), settled, {
+    owner: OWNER,
+    priorAttempts: PRIOR_RELOAD_ATTEMPTS,
+  })
+  expect(backgroundRunResumeAttempts(key, settled)).toBeUndefined()
+  abortBackgroundRun(key)
+  expect(backgroundRunResumeAttempts(key, settled)).toBe(PRIOR_RELOAD_ATTEMPTS + 1)
+  // Another outcome for the same plan never inherits the record.
+  expect(backgroundRunResumeAttempts(key, pending())).toBeUndefined()
+
+  // A failed marker write leaves the run aborted but records no pending resume.
+  const failing = await fixture()
+  const failingKey = backgroundRunKey(failing, SLUG)
+  await mkdir(join(slugDir(failing, SLUG), "auto-resume.json", "keep"), { recursive: true })
+  const controller = new AbortController()
+  const unmarked = pending()
+  trackBackgroundRun({ root: failing, slug: SLUG }, controller, unmarked, { owner: OTHER_OWNER })
+  abortBackgroundRun(failingKey)
+  expect(controller.signal.aborted).toBe(true)
+  expect(backgroundRunResumeAttempts(failingKey, unmarked)).toBeUndefined()
+  for (const settle of settlers) settle("stopped")
 })
 
 test("a freshly evaluated module copy shares the registry and sees a predecessor's run", async () => {

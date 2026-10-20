@@ -10,6 +10,7 @@ import {
   abortBackgroundRuns,
   backgroundRunActive,
   backgroundRunKey,
+  backgroundRunResumeAttempts,
   clearAutoResumeMarker,
   drainBackgroundRuns,
   readAutoResumeMarker,
@@ -89,8 +90,17 @@ const AUTO_RESUME_LOCK_RETRY_MS = 250
 /** Upper bound for one lock retry delay. */
 const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5000
 const AUTO_RESUME_REGISTRY_KEY = Symbol.for("opencode-makina.auto-resumes")
-/** Abort reason for a host unload; saved checkpoints with it are auto-resumable. */
+/** Abort reason for a host unload; saved checkpoints stopped by it are auto-resumable. */
 const UNLOAD_REASON = "plugin unloaded"
+/**
+ * Exact checkpoint stop cause the factory records for a host unload (an abort
+ * reason that is not a stop request is saved as `interrupted: <reason>`).
+ */
+const UNLOAD_STOP_CAUSE = `interrupted: ${UNLOAD_REASON}`
+/** Separator the factory places between a stop cause and a concurrent failure. */
+const STOP_CAUSE_SUFFIX_SEPARATOR = "; "
+/** Punctuation joining a stop report to its trailing manual-resume advice ("; " or " — "). */
+const trailingAdviceSeparatorPattern = /[\s;,\u2014]+$/u
 /** Implementation tool answer when this plugin instance is unloading and admits no run. */
 const UNLOADING_REFUSAL = "Makina factory refused to start: plugin is unloading"
 /** Owner named in the aggregated failure of plugin unload cleanup. */
@@ -457,7 +467,14 @@ async function startResumedRun(
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
   deliverRunReport(
-    { api, log, sessionID: checkpoint.invokingSessionID, planPath: target.plan.relPath },
+    {
+      api,
+      log,
+      sessionID: checkpoint.invokingSessionID,
+      planPath: target.plan.relPath,
+      root,
+      slug,
+    },
     admission.outcome,
     "makina auto-resume report failed",
   )
@@ -466,25 +483,80 @@ async function startResumedRun(
 
 /**
  * Deliver a background run's settled outcome to its invoking conversation as
- * the framed final report; a delivery failure goes, labelled `failureLabel`, to
- * the plugin's no-op log sink, leaving no trace because the host offers plugins
- * no log API, and never escapes into the run.
+ * the framed final report. A run a host unload stopped with a recorded resume
+ * marker, a remaining reload budget and an auto-resumable checkpoint is not
+ * final: the conversation gets one informational interruption notice keeping
+ * the stop cause and progress, and the auto-resumed run delivers the final
+ * report. A delivery failure goes, labelled `failureLabel`, to the plugin's
+ * no-op log sink, leaving no trace because the host offers plugins no log API,
+ * and never escapes into the run.
  */
 function deliverRunReport(
-  target: { api: SessionApi; log: Log; sessionID: string; planPath: string },
+  target: {
+    api: SessionApi
+    log: Log
+    sessionID: string
+    planPath: string
+    root: string
+    slug: string
+  },
   outcome: Promise<string>,
   failureLabel: string,
 ): void {
-  const { api, log, sessionID, planPath } = target
-  const report = (text: string) => notifier(api, sessionID).report(text)
+  const { api, log, sessionID, planPath, root, slug } = target
+  const notify = notifier(api, sessionID)
+  const settled = async (text: string): Promise<void> => {
+    // Read before awaiting: the owning instance's drain forgets the run once it settles.
+    const attempts = backgroundRunResumeAttempts(backgroundRunKey(root, slug), outcome)
+    if (await awaitsAutoResume({ root, slug, attempts, log })) {
+      await notify.notice(autoResumePendingNotice(planPath, slug, text))
+      return
+    }
+    await notify.report(`Makina factory report for ${planPath}:\n\n${text}`)
+  }
   ignoreRejection(
     outcome
-      .then(
-        (text) => report(`Makina factory report for ${planPath}:\n\n${text}`),
-        (error) => report(`Makina factory failed for ${planPath}: ${errorMessage(error)}`),
+      .then(settled, (error) =>
+        notify.report(`Makina factory failed for ${planPath}: ${errorMessage(error)}`),
       )
       .catch((error) => log(`${failureLabel}: ${errorMessage(error)}`)),
   )
+}
+
+/**
+ * Whether the next plugin instance will auto-resume a settled run: an unload
+ * recorded its resume marker with `attempts` still under the reload budget and
+ * the saved checkpoint is one only a host unload stopped. An unreadable
+ * checkpoint is not resumable, so the final report is delivered rather than lost.
+ */
+async function awaitsAutoResume(input: {
+  root: string
+  slug: string
+  attempts: number | undefined
+  log: Log
+}): Promise<boolean> {
+  const { root, slug, attempts, log } = input
+  if (attempts === undefined || attempts >= MAX_AUTO_RESUME_ATTEMPTS) return false
+  try {
+    return (await resumableCheckpoint(root, slug)) !== undefined
+  } catch (error) {
+    log(`makina auto-resume check for ${slug} failed: ${errorMessage(error)}`)
+    return false
+  }
+}
+
+/**
+ * The interruption notice for a run awaiting auto-resume: the factory's stop
+ * report with its cause, landed count and last integration action, whose
+ * manual-resume advice is replaced because a manual start would race the
+ * automatic one and reset its reload budget.
+ */
+function autoResumePendingNotice(planPath: string, slug: string, text: string): string {
+  const manualResume = `resume with /makina-implement ${slug}`
+  const body = text.endsWith(manualResume)
+    ? text.slice(0, -manualResume.length).replace(trailingAdviceSeparatorPattern, "")
+    : text
+  return `Makina factory run for ${planPath} was interrupted by a host plugin reload: ${body}; the next plugin instance will resume this run automatically and deliver its final report to this conversation.`
 }
 
 /** Why a pending admission was cancelled before the run was admitted. */
@@ -581,10 +653,22 @@ async function resumableCheckpoint(
   if (
     !checkpoint?.invokingSessionID ||
     checkpoint.phase === "landed" ||
-    !checkpoint.stopReason?.includes(UNLOAD_REASON)
+    !isUnloadStopCause(checkpoint.stopReason)
   )
     return undefined
   return checkpoint as ResumableCheckpoint
+}
+
+/**
+ * A stop cause recorded for a host unload: exactly {@link UNLOAD_STOP_CAUSE},
+ * optionally followed by a concurrent-failure suffix. A user or dashboard stop
+ * whose suffix merely mentions an unload never qualifies.
+ */
+function isUnloadStopCause(stopReason: string | undefined): boolean {
+  return (
+    stopReason === UNLOAD_STOP_CAUSE ||
+    stopReason?.startsWith(`${UNLOAD_STOP_CAUSE}${STOP_CAUSE_SUFFIX_SEPARATOR}`) === true
+  )
 }
 
 /**
@@ -1178,7 +1262,14 @@ async function implementTool(
         break
     }
     deliverRunReport(
-      { api, log, sessionID: execution.sessionID, planPath: run.planPath },
+      {
+        api,
+        log,
+        sessionID: execution.sessionID,
+        planPath: run.planPath,
+        root: run.dependencies.root,
+        slug: run.dependencies.plan.slug,
+      },
       admission.outcome,
       "makina background report delivery failed",
     )
