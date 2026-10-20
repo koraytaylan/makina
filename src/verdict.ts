@@ -83,12 +83,24 @@ function parseSpan(text: string, [start, end]: [number, number]): unknown {
 }
 
 /**
- * Whether a parsed span carries a rejection signal: a REJECT verdict or a
- * non-empty findings list, regardless of whether the rest of its shape is valid.
+ * Whether a parsed span carries a rejection signal at any depth: a REJECT
+ * verdict or a non-empty findings list, regardless of whether the rest of its
+ * shape is valid. Nested signals count too, so a rejection wrapped in another
+ * object (`{"review":{"verdict":"REJECT"}}`) cannot be overridden by a later ACCEPT.
  */
 function signalsRejection(raw: unknown): boolean {
-  if (typeof raw !== "object" || raw === null) return false
-  const record = raw as Record<string, unknown>
+  const pending: unknown[] = [raw]
+  while (pending.length > 0) {
+    const node = pending.pop()
+    if (typeof node !== "object" || node === null) continue
+    if (!Array.isArray(node) && directRejection(node as Record<string, unknown>)) return true
+    for (const child of Object.values(node)) pending.push(child)
+  }
+  return false
+}
+
+/** Whether one object itself names a REJECT verdict or a non-empty findings list. */
+function directRejection(record: Record<string, unknown>): boolean {
   return (
     record.verdict === "REJECT" || (Array.isArray(record.findings) && record.findings.length > 0)
   )
@@ -146,7 +158,11 @@ export function parseVerdictRecord(
         ? null
         : { verdict, raw: raw as Record<string, unknown> }
     }
-    if (typeof raw === "object" && raw !== null && "verdict" in raw) return null
+    // A parseable span that names a verdict anywhere (top level with an
+    // invalid shape, or nested such as `{"review":{"verdict":"REJECT"}}`) is
+    // an unrecognized final decision: fail closed exactly like the
+    // unparseable branch instead of falling back to an earlier quoted verdict.
+    if (VERDICT_KEY_PATTERN.test(text.slice(spans[i][0], spans[i][1]))) return null
   }
   return null
 }

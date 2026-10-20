@@ -85,6 +85,23 @@ describe("malformed authoritative verdicts", () => {
     expect(parseVerdictRecord(text)).toBeNull()
   })
 
+  test("a nested final REJECT fails closed over an earlier quoted ACCEPT example", () => {
+    const text =
+      'Example: {"verdict":"ACCEPT","findings":[]}\nFinal: {"review":{"verdict":"REJECT","findings":[{"title":"x"}]}}'
+    expect(parseVerdict(text)).toBeNull()
+    expect(parseVerdictRecord(text)).toBeNull()
+  })
+
+  test("a nested final ACCEPT is not a recognized verdict and fails closed", () => {
+    const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\n${fencedVerdict({ review: { verdict: "ACCEPT" } })}`
+    expect(parseVerdict(text)).toBeNull()
+  })
+
+  test("unrelated parseable JSON after a verdict is skipped", () => {
+    const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\n\nlog: {"status": 1, "note": "verdict"}`
+    expect(parseVerdict(text)?.verdict).toBe("ACCEPT")
+  })
+
   test("unrelated unparseable JSON after a verdict is skipped", () => {
     const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\n\nlog: {"status": 1,}`
     expect(parseVerdict(text)?.verdict).toBe("ACCEPT")
@@ -99,6 +116,8 @@ describe("ambiguous replies fail closed", () => {
       earlier: { verdict: "REJECT", findings: [{ title: "unresolved defect" }] },
     },
     { name: "an earlier invalid object with findings", earlier: { findings: [{ title: "x" }] } },
+    { name: "an earlier nested REJECT", earlier: { review: { verdict: "REJECT" } } },
+    { name: "earlier nested findings", earlier: [{ result: { findings: [{ title: "x" }] } }] },
   ])("a later ACCEPT never overrides $name", ({ earlier }) => {
     const text = `${fencedVerdict(earlier)}\n\nFinal:\n${fencedVerdict({ verdict: "ACCEPT", findings: [] })}`
     expect(parseVerdict(text)).toBeNull()
