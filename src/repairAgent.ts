@@ -1,8 +1,14 @@
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { errorMessage } from "./errorMessage.ts"
 import { repairCommandPrefixPattern } from "./patterns.ts"
 import { repairPacket } from "./prompts.ts"
-import { RepairDriver, type RepairModelRole, repairPermissions } from "./repairDriver.ts"
+import {
+  RepairDriver,
+  type RepairModelRole,
+  repairPermissions,
+  repairRequiredTargets,
+} from "./repairDriver.ts"
 import {
   admitSessionPrompt,
   finishRoleSession,
@@ -20,12 +26,17 @@ interface RepairRun {
   cancellation: AbortController
   root: string
   prompt: CommandInvocation["prompt"]
-  /** The raw request (so attachment mention offsets stay valid) followed by `packet`. */
+  /**
+   * The raw request (so attachment mention offsets stay valid) followed by `packet` and the
+   * host-required repair targets.
+   */
   brief: string
   /** The worker repair protocol, sent once per prompt after the raw request. */
   packet: string
   config?: FactoryConfig
   models?: Record<RepairModelRole, string>
+  /** Plans the host verifies after review regardless of reviewer targets, fixed at admission. */
+  targets?: string[]
   spawn?: SpawnOptions
   driver?: RepairDriver
 }
@@ -78,8 +89,7 @@ export class RepairAgents {
         text: `${input.prompt.text ?? ""}\n\nA Makina repair orchestrator has been spawned (${run.child}); it will delegate repairs to an architect and obtain independent read-only validation from another architect. Tell the user that you will update them based on this workflow's verified feedback, then call makina_repair_feedback exactly once. Do not investigate, repair, spawn alternative workers, or start implementation yourself. Relay the host-verified outcome and remaining blockers after the tool completes; an orchestrator or worker's unsupported success claim is not acceptance. Explain plainly whether implementation can continue; do not present partial fixes as success or make the user manage checkpoints, saved baselines, or recovery internals.`,
       })
     } catch (error) {
-      await this.cancelRun(input.sessionID, run)
-      throw error
+      throw await this.cleanupFailure(input.sessionID, run, error)
     }
   }
 
@@ -106,8 +116,9 @@ export class RepairAgents {
       .trim()
       .replace(repairCommandPrefixPattern, "")
       .trim()
+    run.targets = await repairRequiredTargets(run.root, instructions)
     run.packet = repairPacket({ root: run.root, instructions })
-    run.brief = `${run.prompt.text ?? ""}\n\n${run.packet}`
+    run.brief = `${run.prompt.text ?? ""}\n\n${run.packet}\n\n${requiredTargetsNotice(run.targets)}`
     run.spawn = {
       parentID: parentId,
       title: "Repair orchestrator: Makina repair",
@@ -165,27 +176,65 @@ export class RepairAgents {
       models: run.models,
       turns,
       modelExists: this.modelExists,
+      requiredTargets: run.targets,
     })
+    let verified: string
     try {
       const result = await driveTaskOrchestrator(task, run.driver)
       if (!result.outcome.ok) throw new Error(result.outcome.detail)
-      return `${result.outcome.detail}\n${result.summary}`
-    } finally {
+      verified = `${result.outcome.detail}\n${result.summary}`
+    } catch (error) {
+      throw await this.cleanupFailure(parentId, run, error)
+    }
+    // Cleanup failure cannot retract a host-verified repair, but it is reported, never swallowed.
+    try {
       await this.cancelRun(parentId, run)
+    } catch (cleanup) {
+      return `${verified}\nRepair session cleanup could not be confirmed: ${errorMessage(cleanup)}`
+    }
+    return verified
+  }
+
+  /**
+   * Clean up a run after a primary failure; the failure stays the reported outcome
+   * and any cleanup failure is appended to it rather than replacing it.
+   */
+  private async cleanupFailure(parentId: string, run: RepairRun, error: unknown): Promise<unknown> {
+    try {
+      await this.cancelRun(parentId, run)
+      return error
+    } catch (cleanup) {
+      return new AggregateError(
+        [error, cleanup],
+        `${errorMessage(error)}\nRepair session cleanup also failed: ${errorMessage(cleanup)}`,
+        { cause: error },
+      )
     }
   }
 
   /**
-   * Abort one run and finish its sessions, retaining transcripts. Only that run's own map entry
-   * is released, so cleaning up a superseded run never discards its replacement.
+   * Abort one run and finish all its sessions together, retaining transcripts. Only that run's
+   * own map entry is released, and always, so a cleanup failure never blocks the conversation
+   * from a later repair, and cleaning up a superseded run never discards its replacement.
+   * @throws {AggregateError} When any nested worker or the coordinator could not be finished.
    */
   private async cancelRun(parentId: string, run: RepairRun): Promise<void> {
     run.cancellation.abort()
+    const child = run.child
+    run.child = undefined
     try {
-      await run.driver?.dispose()
-      const child = run.child
-      run.child = undefined
-      if (child) await finishRoleSession(this.api, parentId, child)
+      const results = await Promise.allSettled([
+        run.driver?.dispose(),
+        child ? finishRoleSession(this.api, parentId, child) : undefined,
+      ])
+      const failures = results.flatMap((result) =>
+        result.status === "rejected" ? [result.reason] : [],
+      )
+      if (failures.length)
+        throw new AggregateError(
+          failures,
+          `repair subagent cleanup failed: ${failures.map(errorMessage).join("; ")}`,
+        )
     } finally {
       if (this.runs.get(parentId) === run) this.runs.delete(parentId)
     }
@@ -204,6 +253,15 @@ export class RepairAgents {
         "repair subagent cleanup failed",
       )
   }
+}
+
+/** Tell every role which plans the host itself will verify, whatever the reviewer names. */
+function requiredTargetsNotice(targets: readonly string[]): string {
+  return `# Host-required repair targets\n${
+    targets.length
+      ? `${targets.join(", ")}: the independent review must name every one of these in targets, and the host verifies each of them after an ACCEPT.`
+      : "None: no plan was named and no published plan has an unlanded saved run; the review must still name the plans it verified."
+  }`
 }
 
 /**

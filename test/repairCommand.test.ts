@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { saveCheckpoint } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
 import { repairPacket } from "../src/prompts.ts"
-import { repairPermissions } from "../src/repairDriver.ts"
+import { namedRepairPlans, repairPermissions } from "../src/repairDriver.ts"
 import { REPORT_FRAME } from "../src/sessions.ts"
 import { planStatusError } from "../src/status.ts"
 import {
@@ -382,7 +382,14 @@ test("malformed completion is corrected once in the same architect session witho
   let attempts = 0
   h.setWorker((role, text) => {
     if (role === "reviewer") return Promise.resolve(ACCEPT_REPAIR)
-    if (attempts++ === 0) return Promise.resolve('{"status":"COMPLETE"}')
+    if (attempts++ === 0)
+      return Promise.resolve(
+        JSON.stringify({
+          status: "COMPLETE",
+          summary: "Recovered baseline",
+          attempted: ["Recovered baseline"],
+        }),
+      )
     expect(text).toContain("Invalid repair report")
     expect(text).toContain("status, summary, attempted, reason, and failed")
     expect(text).toContain("Format correction only")
@@ -406,8 +413,8 @@ test("an annotated negative proof is corrected by its original reviewer, not ano
   review.checks.push({
     command: "git merge-base --is-ancestor <unlanded> HEAD",
     exitCode: 1,
-    output:
-      "silent, exit 1 — intentional negative proof, expectedExitCode=1: implementation is unlanded",
+    output: "",
+    note: "silent, exit 1 — intentional negative proof, expectedExitCode=1: implementation is unlanded",
   })
   h.setWorker((role, text) => {
     if (role === "architect")
@@ -849,4 +856,282 @@ test("the repair contract retains evidence, completion, lifecycle, and user-work
     "never claim success from inspection",
   ])
     expect(packet).toContain(rule)
+})
+
+test("the orchestrator may only delegate through makina_task; every other side effect is denied", () => {
+  const rules = repairPermissions("orchestrator")
+  const decision = (action: string) =>
+    rules.findLast((rule) => new Bun.Glob(rule.action).match(action))?.effect
+  expect(decision("makina_task")).toBe("allow")
+  for (const action of [
+    "shell",
+    "edit",
+    "subagent",
+    "makina_implement",
+    "makina_repair",
+    "makina_repair_feedback",
+  ])
+    expect(decision(action)).toBe("deny")
+  expect(rules.filter((rule) => rule.action === "makina_task")).toEqual([
+    { action: "makina_task", resource: "*", effect: "allow" },
+  ])
+})
+
+test.each([
+  ["status", { summary: "Claimed", attempted: ["Claimed"], reason: "", failed: [] }, {}],
+  [
+    "blocker",
+    {
+      status: "FAILED",
+      summary: "Blocked",
+      attempted: [{ command: "probe" }],
+      reason: "r",
+      failed: ["f"],
+    },
+    { blocker: "plan" },
+  ],
+  [
+    "failure evidence",
+    { status: "FAILED", summary: "Blocked", attempted: ["probe"], reason: "r" },
+    { failed: ["fabricated proof"] },
+  ],
+])("an architect format correction cannot add a missing %s", async (_kind, original, added) => {
+  const h = await fixture()
+  let turns = 0
+  h.setWorker((role) => {
+    if (role === "reviewer") return Promise.resolve(ACCEPT_REPAIR)
+    if (turns++ === 0) return Promise.resolve(JSON.stringify(original))
+    const attempted = (original.attempted as unknown[]).map((entry) =>
+      typeof entry === "string" ? entry : JSON.stringify(entry),
+    )
+    return Promise.resolve(
+      JSON.stringify({
+        status: "COMPLETE",
+        failed: [],
+        ...original,
+        attempted,
+        ...added,
+      }),
+    )
+  })
+  await h.invoke()
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("Invalid repair report")
+  expect(turns).toBe(2)
+  expect(h.create).toHaveBeenCalledTimes(2)
+})
+
+test("an architect format correction may serialize attempted records without fabricating evidence", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  let turns = 0
+  const original = {
+    status: "FAILED",
+    summary: "Blocked",
+    attempted: [{ command: "probe" }],
+    reason: "proof still fails",
+    failed: ["proof still fails"],
+  }
+  h.setWorker((role) => {
+    if (role === "reviewer") return Promise.resolve(ACCEPT_REPAIR)
+    if (turns++ === 0) return Promise.resolve(JSON.stringify(original))
+    return Promise.resolve(JSON.stringify({ ...original, attempted: ['{"command":"probe"}'] }))
+  })
+  await h.invoke()
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("Repair attempt did not complete")
+})
+
+test("command output that merely prints an expectedExitCode cannot relabel a failed proof", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  let reviewTurns = 0
+  const review = JSON.parse(ACCEPT_REPAIR)
+  review.checks.push({
+    command: "bun test test/plan.test.ts",
+    exitCode: 1,
+    output: "fixture: {expectedExitCode: 1}\n1 fail",
+  })
+  h.setWorker((role) => {
+    if (role === "architect") return Promise.resolve(completeReport("Run recovered"))
+    if (reviewTurns++ === 0) return Promise.resolve(JSON.stringify(review))
+    review.checks[1].expectedExitCode = 1
+    return Promise.resolve(JSON.stringify(review))
+  })
+  await h.invoke()
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("no valid targeted-plan proof record")
+  expect(reviewTurns).toBe(2)
+})
+
+async function seedHealthyPlan(root: string): Promise<void> {
+  await Bun.$`cp -R ${join(root, "docs/plans/0004-target")} ${join(root, "docs/plans/0003-healthy")}`.quiet()
+  await gitOk(root, ["add", "--", "docs/plans/0003-healthy"])
+  await gitOk(root, ["commit", "-qm", "test: seed a healthy sibling plan"])
+}
+
+test.each(["interrupted run", "named plan"])(
+  "an ACCEPT naming only a healthy plan cannot skip the %s the repair was admitted for",
+  async (kind) => {
+    const h = await fixture()
+    await h.configure(FAST_RETRIES)
+    await seedHealthyPlan(h.root)
+    if (kind === "interrupted run")
+      await saveCheckpoint(h.root, {
+        slug: "0004-target",
+        planDir: "docs/plans/0004-target",
+        baseBranch: "main",
+        base: (await gitOk(h.root, ["rev-parse", "HEAD"])).trim(),
+        phase: "failed",
+        planBranch: "plan/0004-target",
+        integrationWorktree: join(h.root, ".makina/factory/0004-target/wt/plan"),
+        startedAt: Date.now(),
+        updatedAt: Date.now(),
+        tasks: {},
+      })
+    h.setWorker((role) =>
+      Promise.resolve(
+        role === "reviewer"
+          ? ACCEPT_REPAIR.replace("0004-target", "0003-healthy")
+          : completeReport("Claimed repair complete"),
+      ),
+    )
+    await h.invoke(kind === "named plan" ? "repair docs/plans/0004-target/PLAN.md." : "")
+    const result = JSON.parse((await h.feedback()).content)
+    const reviewer = h.prompt.mock.calls.find(([input]) => input.sessionID === "repair-role-2")
+    expect(reviewer?.[0].text).toContain("0004-target: the independent review")
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain("omitted host-required targets 0004-target")
+  },
+)
+
+test("a healthy sibling plan is accepted when the review covers every required target once", async () => {
+  const h = await fixture()
+  await seedHealthyPlan(h.root)
+  const review = JSON.parse(ACCEPT_REPAIR)
+  review.targets = ["0004-target", "0003-healthy", "0004-target"]
+  h.setWorker((role) =>
+    Promise.resolve(
+      role === "reviewer" ? JSON.stringify(review) : completeReport("Verified repair committed"),
+    ),
+  )
+  await h.invoke("repair 0004-target")
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(true)
+  const evidence = String(result.feedback).split("\n")
+  const verified = (slug: string) => evidence.filter((line) => line.includes(slug)).length
+  expect(verified("0004-target")).toBeGreaterThan(0)
+  expect(verified("0004-target")).toBe(verified("0003-healthy"))
+})
+
+test("repair admission refuses a named plan that is not published, before spawning workers", async () => {
+  const h = await fixture()
+  await h.invoke("repair 0009-missing please")
+  expect(h.prompt.mock.calls.at(-1)?.[0].text).toContain(
+    "refused: repair names plan 0009-missing, which is not a published plan",
+  )
+  expect(h.create).not.toHaveBeenCalled()
+})
+
+test("named repair plans come from slugs and plan record paths, never from loose numbers", () => {
+  expect(
+    namedRepairPlans(
+      "fix ./docs/plans/0004-target/PLAN.md, then (0005-other). 11 onwards 0005-other/ and src/0006-x",
+    ),
+  ).toEqual(["0004-target", "0005-other"])
+  expect(namedRepairPlans("repair 11 and onwards")).toEqual([])
+})
+
+test.each(["branch ref", "owned worktree commit", "owned worktree untracked bytes", "checkpoint"])(
+  "a reviewer that changes an %s invalidates the review",
+  async (kind) => {
+    const h = await fixture()
+    await h.configure(FAST_RETRIES)
+    const owned = join(h.root, ".makina/factory/0004-target/wt/plan")
+    await gitOk(h.root, ["worktree", "add", "-q", "-b", "plan/0004-target", owned])
+    await writeFile(join(owned, "scratch.txt"), "before\n")
+    h.setWorker(async (role) => {
+      if (role !== "reviewer") return completeReport("Claimed repair complete")
+      if (kind === "branch ref")
+        await gitOk(h.root, ["branch", "-f", "makina/0004-target/proof", "plan/0004-target"])
+      if (kind === "owned worktree commit") {
+        await writeFile(join(owned, "fix.txt"), "self-repaired\n")
+        await gitOk(owned, ["add", "fix.txt"])
+        await gitOk(owned, ["commit", "-qm", "fix: reviewer self-repair"])
+      }
+      if (kind === "owned worktree untracked bytes")
+        await writeFile(join(owned, "scratch.txt"), "after\n")
+      if (kind === "checkpoint") {
+        await mkdir(join(h.root, ".makina/factory/0099-orphan"), { recursive: true })
+        await writeFile(join(h.root, ".makina/factory/0099-orphan/state.json"), "{}\n")
+      }
+      return ACCEPT_REPAIR
+    })
+    if (kind === "branch ref") {
+      await gitOk(h.root, ["branch", "makina/0004-target/proof"])
+      await gitOk(owned, ["commit", "--allow-empty", "-qm", "chore: run"])
+    }
+    await h.invoke()
+    const result = JSON.parse((await h.feedback()).content)
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain("Reviewer changed the repository")
+  },
+)
+
+/** The orchestrator loop finishes its coordinator once; the run's own cleanup is the next finish. */
+const LOOP_AND_CLEANUP_FINISH = 2
+const ADMISSION_CLEANUP_FINISH = 1
+
+/** Reject exactly the given (1-based) coordinator interrupt, as a transient host failure would. */
+function failCoordinatorInterrupt(h: Awaited<ReturnType<typeof fixture>>, call: number): void {
+  let calls = 0
+  h.interrupt.mockImplementation((input) => {
+    if (input.sessionID !== "repair-child" || ++calls !== call) return Promise.resolve()
+    return Promise.reject(new Error("host interrupt rejected"))
+  })
+}
+
+test("a coordinator cleanup failure keeps a verified result and never blocks the next repair", async () => {
+  const h = await fixture()
+  failCoordinatorInterrupt(h, LOOP_AND_CLEANUP_FINISH)
+  await h.invoke()
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(true)
+  expect(result.feedback).toContain("independently verified")
+  expect(result.feedback).toContain("cleanup could not be confirmed")
+  expect(result.feedback).toContain("host interrupt rejected")
+  await h.invoke()
+  expect(h.prompt.mock.calls.at(-1)?.[0].text).not.toContain("already pending")
+  expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+})
+
+test("a cleanup failure is appended to a failed repair outcome rather than replacing it", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  failCoordinatorInterrupt(h, LOOP_AND_CLEANUP_FINISH)
+  h.setWorker(() => Promise.resolve(failedReport("proof fails", ["probe"], ["proof fails"])))
+  await h.invoke()
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("Architect could not close the repair")
+  expect(result.error).toContain("cleanup also failed")
+  expect(result.error).toContain("host interrupt rejected")
+  await h.invoke()
+  expect(h.prompt.mock.calls.at(-1)?.[0].text).not.toContain("already pending")
+})
+
+test("an admission failure is reported with its cleanup failure and the chat stays usable", async () => {
+  const h = await fixture()
+  failCoordinatorInterrupt(h, ADMISSION_CLEANUP_FINISH)
+  h.prompt.mockRejectedValueOnce(new Error("coordination admission failed"))
+  await h.invoke()
+  const relayed = h.prompt.mock.calls.at(-1)?.[0].text
+  expect(relayed).toContain("coordination admission failed")
+  expect(relayed).toContain("cleanup also failed")
+  await h.invoke()
+  expect(h.prompt.mock.calls.at(-1)?.[0].text).not.toContain("already pending")
+  expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
 })
