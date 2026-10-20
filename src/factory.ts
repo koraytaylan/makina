@@ -29,7 +29,6 @@ import {
   mergeBranch,
   revParse,
   statusClean,
-  unresolvedPaths,
 } from "./git.ts"
 import {
   assertIntegrationPacket,
@@ -120,7 +119,12 @@ const MERGE_TOTAL_CAP = MERGE_CAP * MERGE_REFILLS
 const INTEGRATION_ROUND_CEILING_FACTOR = 4
 const CONFLICT_MARKER_PATTERN = /^(?:<<<<<<< |=======\r?$|>>>>>>> )/mu
 const MAX_ROLE_SUMMARY_CHARACTERS = 4000
-/** Bound fresh-session restarts for one stage; a lost or silent host session is not a code failure. */
+/**
+ * Task-level budget of fresh-session restarts for lost or silent role sessions
+ * and coordinators: it accumulates across stages and survives checkpoint
+ * resumes (persisted as `transientRetries`), and only an explicit retry of a
+ * failed task resets it. A lost host session is not a code failure.
+ */
 const MAX_ROLE_SESSION_RECOVERIES = 3
 /** Long integration gate sweeps report progress often enough to look alive without flooding the chat. */
 const INTEGRATION_GATE_MILESTONE_INTERVAL_MS = 30_000
@@ -131,6 +135,15 @@ const PRIOR_FINDING_NOTE_LIMIT = 1000
 /** One architect cannot reliably clear an unbounded finding list in a single turn. */
 const MAX_FINDINGS_PER_FIX_PASS = 8
 
+/** Failed proof recorded when task gates leave project-file changes behind in their checkout. */
+const GATE_MUTATION_OUTPUT =
+  "Task gates changed project files in the checkout; gates must not modify the code they prove, so this proof is invalid. Keep formatters and generators out of task gates, or commit their output as implementation work."
+const GATE_MUTATION_RESULT: GateResult = {
+  passed: false,
+  output: GATE_MUTATION_OUTPUT,
+  fingerprint: createHash("sha256").update(GATE_MUTATION_OUTPUT).digest("hex"),
+}
+
 /** Gitignored local factory settings, which must never ride along in a landing commit. */
 const LOCAL_FACTORY_SETTINGS_PATH = ".makina/factory.toml"
 
@@ -140,6 +153,36 @@ const MAX_PLAN_AMENDMENT_ATTEMPTS = 1
 /** Host states that require a fresh role conversation rather than another turn on the dead one. */
 function isRecoverableRoleSession(error: unknown): boolean {
   return error instanceof SessionLostError || error instanceof SessionNoReplyError
+}
+
+/** Returned by a {@link repeatSequentially} step to request another ordered attempt. */
+const REPEAT: unique symbol = Symbol("repeat")
+
+/**
+ * Run `step` with attempt numbers 0, 1, 2, … until it settles with a value
+ * other than {@link REPEAT}. Each attempt starts only after the previous one
+ * settled, so host work that must observe its predecessor (persisted
+ * checkpoints, replacement sessions, stop rechecks) stays strictly ordered;
+ * bounding the attempts is the step's responsibility.
+ */
+async function repeatSequentially<T>(
+  step: (attempt: number) => Promise<T | typeof REPEAT>,
+  attempt = 0,
+): Promise<T> {
+  const result = await step(attempt)
+  if (result === REPEAT) return repeatSequentially(step, attempt + 1)
+  return result
+}
+
+/** Visit `items` in order, starting each visit only after the previous one settled. */
+function forEachSequentially<T>(
+  items: readonly T[],
+  visit: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  return items.reduce<Promise<void>>(
+    (previous, item, index) => previous.then(() => visit(item, index)),
+    Promise.resolve(),
+  )
 }
 
 /**
@@ -229,6 +272,8 @@ interface TaskOutcome {
   task: Task
   ok: boolean
   detail: string
+  /** A run stop interrupted the task; it is resumable at its persisted stage, not failed. */
+  stopped?: boolean
 }
 
 /** Shared worker state; tasks are removed from the queue synchronously before execution begins. */
@@ -558,7 +603,7 @@ async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> 
 
 /** Run under the caller's lock and persist the failed phase before propagating lifecycle errors. */
 async function runLockedFactory(deps: FactoryDeps): Promise<string> {
-  const { root, plan, config, invokingSessionID, log } = deps
+  const { root, plan, config, log } = deps
   if (deps.signal?.aborted) return "stopped safely before starting: implementation was interrupted"
   const slug = plan.slug
   const previous = await loadCheckpoint(root, slug)
@@ -660,8 +705,7 @@ async function runActiveFactory(
   planBranch: string,
   integrationWorktree: string,
 ): Promise<string> {
-  const { root, plan, config, log } = deps
-  const slug = plan.slug
+  const { plan } = deps
   await registerIntegrationWorktree(deps, planBranch, integrationWorktree, checkpoint.base)
   await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
   const activePlan = await loadPlan(join(integrationWorktree, plan.relPath))
@@ -856,7 +900,7 @@ async function recordPlanCompletion(
   integrationRounds: string,
 ): Promise<void> {
   const { plan, log } = deps
-  const { checkpoint, integrationWorktree, runnable, skipped } = state
+  const { integrationWorktree, runnable, skipped } = state
   await restorePlanRecord(integrationWorktree, plan.relPath)
   await recordPlanRun(
     join(integrationWorktree, plan.relPath),
@@ -1055,6 +1099,11 @@ async function runTask(
       throw error
     }
     summary = errorMessage(error)
+    // A run stop interrupts role turns and the coordinator; it is not a task failure.
+    if (await runStopRequested(deps)) {
+      outcome = await stopTask(context, stopCause(deps))
+      return outcome
+    }
     outcome = await failTask(context, errorMessage(error))
     return outcome
   } finally {
@@ -1071,16 +1120,19 @@ async function runTask(
 }
 
 /**
- * Drive a coordinator to a verified outcome, replacing a deleted coordinator
- * session with a fresh one bound to the persisted task stage.
+ * Drive a coordinator to a verified outcome, replacing a deleted or silent
+ * coordinator session with a fresh one bound to the persisted task stage.
+ * Replacements draw from the same task-level session-recovery budget as stage
+ * restarts, are parented to the invoking chat with the run-level session API,
+ * and never start after a run stop. Each coordinator is untracked once its
+ * drive settles, because the drive has already finished its session.
  */
-async function driveFreshOrchestrators(
+function driveFreshOrchestrators(
   context: TaskRunContext,
   orchestration: { driven?: boolean },
 ): Promise<{ outcome: { ok: boolean; detail: string }; summary: string }> {
   const { deps, checkpoint, tstate } = context
-  for (let attempt = 0; ; attempt++) {
-    // biome-ignore lint/performance/noAwaitInLoops: each replacement coordinator continues the same task.
+  return repeatSequentially(async () => {
     await startTaskOrchestrator(context)
     const orchestrator = context.deps.taskOrchestrator
     if (!orchestrator) throw new Error("task orchestrator was not created")
@@ -1089,21 +1141,27 @@ async function driveFreshOrchestrators(
       return await driveTaskOrchestrator(orchestrator, createTaskDriver(context))
     } catch (error) {
       // A deleted coordinator is a host-state failure, not a task failure.
+      const recoveries = tstate.transientRetries + 1
       if (
         !isRecoverableRoleSession(error) ||
         tstate.stage === "done" ||
-        attempt >= MAX_ROLE_SESSION_RECOVERIES
+        deps.signal?.aborted ||
+        recoveries > MAX_ROLE_SESSION_RECOVERIES
       )
         throw error
-      context.deps.taskOrchestrator = undefined
-      tstate.transientRetries += 1
+      tstate.transientRetries = recoveries
       await saveCheckpoint(deps.root, checkpoint)
       deps.log(
-        `task ${context.task.id}: orchestrator session ${error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"}; starting a fresh coordinator at ${tstate.stage}`,
+        `task ${context.task.id}: orchestrator session ${error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"}; starting a fresh coordinator at ${tstate.stage} (${recoveries}/${MAX_ROLE_SESSION_RECOVERIES})`,
       )
+      // Retire the dead coordinator's worker under its own scope before restoring run-level deps.
       await removeDeveloper(context)
+      context.deps = deps
+      return REPEAT
+    } finally {
+      deps.untrackSession?.(orchestrator.id)
     }
-  }
+  })
 }
 
 /** Nest task workers under an explicitly titled coordinator, leaving plan-level work in the main chat. */
@@ -1134,9 +1192,11 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     spawn,
     architectModel: deps.config.models.architect ?? "",
     architectGates: architectTaskChecks(deps.plan, task, deps.config),
+    // A run stop cancels the coordinator's own turn, not only the stages it starts.
     turns: {
       retries: deps.config.agentRetries,
       backoffMs: deps.config.agentRetryBackoffMs,
+      signal: deps.signal,
     },
   }
   context.deps = {
@@ -1225,12 +1285,13 @@ async function attachTaskWorktree(context: TaskRunContext): Promise<void> {
 
 /** Restore the host-owned packet before claiming work; failed tasks receive fresh retry counters. */
 async function claimTask(context: TaskRunContext): Promise<void> {
-  const { root, plan, log } = context.deps
+  const { plan, log } = context.deps
   const { task, worktree, tstate } = context
   await restorePlanRecord(worktree, plan.relPath)
   if (task.status === "todo") {
     await writeTaskStatus(worktree, plan, task, { status: "in_progress" })
-    await commitAll(worktree, `chore: claim task ${task.id}`)
+    // A stopped task resumes on a branch that already carries its claim.
+    if (!(await statusClean(worktree))) await commitAll(worktree, `chore: claim task ${task.id}`)
     return
   }
   if (task.status !== "failed") {
@@ -1333,6 +1394,36 @@ async function removeDeveloper(context: TaskRunContext): Promise<void> {
   await finishTrackedSession(context.deps, context.deps.invokingSessionID, sessionId)
 }
 
+/**
+ * Keep a task interrupted by a run stop resumable: its persisted stage and
+ * retry budgets stay as they are, its interrupted work is preserved on the task
+ * branch, no failure record or milestone is written, and the scheduler reports
+ * the run as stopped rather than failed.
+ */
+async function stopTask(context: TaskRunContext, cause: string): Promise<TaskOutcome> {
+  const { deps, task, checkpoint, tstate } = context
+  await preserveInterruptedWork(context)
+  await saveCheckpoint(deps.root, checkpoint)
+  deps.log(`task ${task.id}: stopped at ${tstate.stage} — ${cause}`)
+  return { task, ok: false, stopped: true, detail: `stopped at ${tstate.stage}: ${cause}` }
+}
+
+/**
+ * Leave an interrupted task checkout clean for an owned resume: abandon an
+ * unfinished conflict merge (landing replays it), restore the host-owned plan
+ * record, and commit any in-progress implementation work on the task branch.
+ */
+async function preserveInterruptedWork(context: TaskRunContext): Promise<void> {
+  const { deps, task, worktree } = context
+  if ((await git(worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).code === 0) {
+    await gitOk(worktree, ["merge", "--abort"])
+  }
+  await restorePlanRecord(worktree, deps.plan.relPath)
+  if (!(await statusClean(worktree))) {
+    await commitAll(worktree, `chore: preserve interrupted work on task ${task.id}`)
+  }
+}
+
 /** Preserve failed work, record failure in the scheduler and checkpoint, and release its developer. */
 async function failTask(context: TaskRunContext, detail: string): Promise<TaskOutcome> {
   const { deps, task, statuses, worktree, checkpoint, tstate } = context
@@ -1381,6 +1472,16 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
         return progress
       } catch (error) {
         if (context.tstate.stage === "done") throw error
+        if (signal.aborted || context.deps.signal?.aborted) {
+          // An interrupted tool call, lost coordinator or run stop is not a task failure: keep the
+          // persisted stage and every retry budget, and retire only the interrupted worker.
+          await removeDeveloper(context).catch((cleanupError: unknown) =>
+            context.deps.log(
+              `task ${context.task.id}: interrupted worker cleanup failed: ${errorMessage(cleanupError)}`,
+            ),
+          )
+          throw error
+        }
         return terminalTaskProgress(await failTask(context, errorMessage(error)))
       }
     },
@@ -1396,23 +1497,25 @@ function initialTaskStage(context: TaskRunContext): TaskDriveState["stage"] {
 }
 
 /**
- * Retry one stage after its role session disappeared. Session recovery uses a
- * separate bounded budget and never consumes developer, gate or review caps.
+ * Retry one stage after its role session disappeared or never replied. Session
+ * recovery draws from the task-level {@link MAX_ROLE_SESSION_RECOVERIES} budget,
+ * shared with coordinator replacement, and never consumes developer, gate or
+ * review caps; cancellation (the stage signal or a run stop) is never recovered.
  */
-async function advanceTaskWithSessionRecovery(
+function advanceTaskWithSessionRecovery(
   state: TaskDriveState,
   instructions: string,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<TaskProgress> {
-  for (;;) {
+  return repeatSequentially(async () => {
     try {
-      // biome-ignore lint/performance/noAwaitInLoops: each replacement session continues the same stage.
       return await advanceTaskStage(state, instructions)
     } catch (error) {
-      signal.throwIfAborted()
-      if (!isRecoverableRoleSession(error)) throw error
       const { context } = state
       const { deps, tstate, checkpoint } = context
+      signal?.throwIfAborted()
+      deps.signal?.throwIfAborted()
+      if (!isRecoverableRoleSession(error)) throw error
       const recoveries = tstate.transientRetries + 1
       if (recoveries > MAX_ROLE_SESSION_RECOVERIES) throw error
       const condition =
@@ -1433,8 +1536,9 @@ async function advanceTaskWithSessionRecovery(
         },
       )
       await removeDeveloper(context)
+      return REPEAT
     }
-  }
+  })
 }
 
 function taskProgress(state: TaskDriveState, evidence: string): TaskProgress {
@@ -1664,8 +1768,9 @@ async function retryAssignedArchitect(
   const { context } = state
   const { tstate, deps, checkpoint } = context
   tstate.developerFailureCount = (tstate.developerFailureCount ?? 0) + 1
-  await saveCheckpoint(deps.root, checkpoint)
   if (developerBudgetExhausted(context)) {
+    // Make the spent budget durable before the failure record is written.
+    await saveCheckpoint(deps.root, checkpoint)
     return terminalTaskProgress(
       await failTask(
         context,
@@ -1705,9 +1810,9 @@ async function advanceTaskReview(
   state: TaskDriveState,
   instructions: string,
 ): Promise<TaskProgress> {
-  let verdict: Verdict | null
+  let review: TaskReview
   try {
-    verdict = await requestTaskReview(state.context, instructions)
+    review = await requestTaskReview(state.context, instructions)
   } catch (error) {
     state.context.deps.taskSignal?.throwIfAborted()
     if (!(error instanceof ReviewDeliveryError)) throw error
@@ -1717,15 +1822,17 @@ async function advanceTaskReview(
       `Independent review session failed: ${errorMessage(error)}`,
     )
   }
+  const { verdict, reviewedHead } = review
   if (!verdict)
     return escalateTaskBlocker(
       state,
       "review",
       "Independent review returned no valid verdict after format correction",
     )
-  if (verdict?.verdict === "ACCEPT") {
+  if (verdict.verdict === "ACCEPT") {
     state.accepted = true
-    state.acceptedHead = await revParse(state.context.worktree, "HEAD")
+    // The review's read-only guard already proved HEAD is this snapshot with a clean tree.
+    state.acceptedHead = reviewedHead
     state.stage = "land"
     return taskProgress(state, JSON.stringify(verdict))
   }
@@ -1733,16 +1840,22 @@ async function advanceTaskReview(
   return retryTaskImplementation(state, "review", rejectionChecklist(verdict))
 }
 
-/** Persist the gate stage and run commands in configured order within the shared task checkout. */
+/**
+ * Persist the gate stage and run commands in configured order within the
+ * shared task checkout. Gates prove the tree they were given: a moved HEAD or
+ * plan-record change fails closed, and any other project-file change (ignored
+ * build output excepted) turns the sweep into a failed proof, so gate-produced
+ * edits are never committed as the reviewed snapshot.
+ */
 async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   const { config } = context.deps
   const { tstate, checkpoint, worktree } = context
   tstate.stage = "gate"
-  // biome-ignore lint/performance/noAwaitInLoops: Persist each gate attempt before executing commands.
   await saveCheckpoint(context.deps.root, checkpoint)
   await taskStage(context.deps, "gate")
   await restorePlanRecord(worktree, context.deps.plan.relPath)
   const gateHead = await revParse(worktree, "HEAD")
+  const before = await checkoutSnapshot(worktree)
   const results = await runGates(taskChecks(context.task, config), worktree, context.deps.log, {
     signal: context.deps.taskSignal,
   })
@@ -1756,6 +1869,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
     await restorePlanRecord(worktree, context.deps.plan.relPath)
     throw new Error("Task gate changed the approved plan record; its proof is invalid")
   }
+  if ((await checkoutSnapshot(worktree)) !== before) results.push({ ...GATE_MUTATION_RESULT })
   context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nGroup/full checks are deferred to host integration; their absence at task review is not a finding.`
   await roleMilestone(
     context.deps.api,
@@ -1773,16 +1887,20 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
 /** A failed model turn after successful reviewer cleanup and read-only snapshot validation. */
 class ReviewDeliveryError extends Error {}
 
+/** One independent task review: its verdict, if valid, and the snapshot it judged. */
+interface TaskReview {
+  verdict: Verdict | null
+  /** Commit the reviewer judged; HEAD still equals it with a clean tree after cleanup. */
+  reviewedHead: string
+}
+
 /**
  * Commit the task's review snapshot after restoring the approved plan record.
  * Each configured reviewer gets a fresh read-only session, one verdict-format retry, and cleanup.
  */
-async function requestTaskReview(
-  context: TaskRunContext,
-  instructions = "",
-): Promise<Verdict | null> {
+async function requestTaskReview(context: TaskRunContext, instructions = ""): Promise<TaskReview> {
   const { deps, task, worktree, checkpoint, tstate } = context
-  const { api, config, invokingSessionID, log, plan, root } = deps
+  const { config, invokingSessionID, log, plan, root } = deps
   await restorePlanRecord(worktree, plan.relPath)
   await writeTaskStatus(worktree, plan, task, { status: "in_review" })
   if (!(await statusClean(worktree))) {
@@ -1831,7 +1949,7 @@ async function requestTaskReview(
   // A vanished reviewer session is recoverable in a fresh independent session.
   if (isRecoverableRoleSession(deliveryError)) throw deliveryError
   if (deliveryError) throw new ReviewDeliveryError(deliveryError.message, { cause: deliveryError })
-  return verdict
+  return { verdict, reviewedHead }
 }
 
 async function assertReadOnlyReview(worktree: string, reviewedHead: string): Promise<void> {
@@ -1997,23 +2115,21 @@ async function runTaskWorker(
     serialized: <T>(fn: () => Promise<T>) => Promise<T>
   },
 ): Promise<void> {
-  const { root, plan, log } = deps
   const { pool, checkpoint, serialized } = context
-  for (;;) {
-    // biome-ignore lint/performance/noAwaitInLoops: A worker must recheck the stop flag before claiming each task.
-    if (await runStopRequested(deps)) {
-      return
-    }
+  // A worker must recheck the stop flag before claiming each task.
+  await repeatSequentially(async () => {
+    if (await runStopRequested(deps)) return
     const task = pool.queue.find((candidate) => taskIsReady(candidate, pool.statuses))
     if (!task) {
       if (pool.active === 0) return
       await waitForTaskCompletion(pool)
-      continue
+      return REPEAT
     }
     pool.queue.splice(pool.queue.indexOf(task), 1)
     pool.active += 1
     await executePoolTask(deps, { pool, checkpoint, serialized, task })
-  }
+    return REPEAT
+  })
 }
 
 function waitForTaskCompletion(pool: TaskPoolState): Promise<void> {
@@ -2042,6 +2158,12 @@ function taskIsReady(task: Task, statuses: Map<string, string>): boolean {
   )
 }
 
+function taskOutcomeLabel(outcome: TaskOutcome): string {
+  if (outcome.ok) return "landed"
+  if (outcome.stopped) return outcome.detail
+  return `failed: ${outcome.detail}`
+}
+
 async function executeQueuedTask(
   deps: FactoryDeps,
   context: {
@@ -2063,17 +2185,17 @@ async function executeQueuedTask(
     statuses: pool.statuses,
     serialized,
   })
-  if (!outcome.ok) {
+  if (!(outcome.ok || outcome.stopped)) {
     pool.failed.push(task.id)
   }
   const landedCount = pool.runnable.filter((item) => pool.statuses.get(item.id) === "done").length
   log(
-    `factory ${plan.slug}: ${landedCount}/${pool.runnable.length} landed — ${task.id} ${outcome.ok ? "landed" : `failed: ${outcome.detail}`}`,
+    `factory ${plan.slug}: ${landedCount}/${pool.runnable.length} landed — ${task.id} ${taskOutcomeLabel(outcome)}`,
   )
 }
 
 /** Merge the task branch into the plan branch; replay conflicts into the task worktree. */
-async function landTask(
+function landTask(
   deps: FactoryDeps,
   options: {
     checkpoint: Checkpoint
@@ -2083,20 +2205,18 @@ async function landTask(
 ): Promise<string | undefined> {
   const { checkpoint, task } = options
   const { root } = deps
-  for (let attempt = 1; ; attempt++) {
+  return repeatSequentially(async (index) => {
+    const attempt = index + 1
     checkpoint.tasks[task.id].stage = "land"
     checkpoint.tasks[task.id].mergeAttempts = attempt
-    // biome-ignore lint/performance/noAwaitInLoops: Persist each attempt before performing its merge.
+    // Persist each attempt before performing its merge.
     await saveCheckpoint(root, checkpoint)
     await taskStage(deps, "land")
-    if (attempt > MERGE_TOTAL_CAP) {
-      return undefined
-    }
+    if (attempt > MERGE_TOTAL_CAP) return
     const outcome = await attemptTaskLanding(deps, { ...options, attempt })
-    if (outcome.kind === "landed") {
-      return outcome.oid.slice(0, 10)
-    }
-  }
+    if (outcome.kind === "landed") return outcome.oid.slice(0, 10)
+    return REPEAT
+  })
 }
 
 /** Serialize plan-branch merges, then replay conflicts outside that queue into the task checkout. */
@@ -2109,7 +2229,7 @@ async function attemptTaskLanding(
     attempt: number
   },
 ): Promise<{ kind: "retry" } | { kind: "landed"; oid: string }> {
-  const { root, plan, config, log } = deps
+  const { log } = deps
   const { checkpoint, task, serialized, attempt } = options
   const integrationWorktree = checkpoint.integrationWorktree
   const taskBranch = checkpoint.tasks[task.id].branch
@@ -2134,7 +2254,6 @@ async function attemptTaskLanding(
     deps,
     task,
     planBranch: checkpoint.planBranch,
-    integrationWorktree,
     worktree,
   })
   if (replay.code === 0 && replay.conflicts.length === 0) {
@@ -2154,7 +2273,7 @@ async function finishTaskLanding(
   },
 ): Promise<string> {
   const { root, plan, log } = deps
-  const { checkpoint, task, serialized } = options
+  const { checkpoint, task } = options
   const integrationWorktree = checkpoint.integrationWorktree
   const taskBranch = checkpoint.tasks[task.id].branch
   const worktree = checkpoint.tasks[task.id].worktree
@@ -2183,10 +2302,9 @@ function replayPlanBranch(options: {
   deps: FactoryDeps
   task: Task
   planBranch: string
-  integrationWorktree: string
   worktree: string
 }): Promise<Awaited<ReturnType<typeof mergeBranch>>> {
-  const { deps, task, planBranch, integrationWorktree, worktree } = options
+  const { deps, task, planBranch, worktree } = options
   deps.log(`task ${task.id}: plan-branch landing conflicted, replaying into the task worktree`)
   return mergeBranch(worktree, planBranch, `chore: merge plan head into ${task.id}`)
 }
@@ -2212,10 +2330,8 @@ async function resolveTaskConflict(
   }
   await restorePlanRecord(worktree, plan.relPath, checkpoint.planBranch)
   await writeTaskStatus(worktree, plan, task, { status: "in_review" })
+  // Staging marks every conflicted path resolved; conflict markers were already rejected above.
   await gitOk(worktree, ["add", "-A"])
-  if ((await unresolvedPaths(worktree)).length > 0) {
-    throw new Error("conflict resolution left unresolved index entries")
-  }
   await commitAll(worktree, `chore: resolve plan-branch conflicts for ${task.id}`)
   await verifyConflictReplay(deps, options)
 }
@@ -2311,11 +2427,18 @@ async function verifyConflictReplay(
   }
 }
 
+/**
+ * Drive the conflict-resolved tree through fresh gates and review on its own
+ * replay state, so a lost replay session restarts only that inner stage rather
+ * than the outer landing whose accepted snapshot the resolution superseded.
+ */
 async function verifyReplayRounds(state: TaskDriveState): Promise<void> {
   if (state.stage === "land") return
-  const progress = await advanceTaskStage(
+  const { deps } = state.context
+  const progress = await advanceTaskWithSessionRecovery(
     state,
     "Verify and repair the merged task without repeating failed approaches.",
+    deps.taskSignal ?? deps.signal,
   )
   if (progress.done) throw new Error(progress.evidence)
   return verifyReplayRounds(state)
@@ -2437,7 +2560,7 @@ async function settleIntegrationRound(options: {
  * Keep reviewing and fixing while rounds converge, so a plan reaches ACCEPT
  * without a fresh invocation; fail closed on repeated non-converging rounds.
  */
-async function integrationReview(
+function integrationReview(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
   integrationWorktree: string,
@@ -2448,13 +2571,13 @@ async function integrationReview(
   checkpoint.integration = progress
   const noProgressCap = Math.max(1, config.integrationReviewIterations)
   const ceiling = noProgressCap * INTEGRATION_ROUND_CEILING_FACTOR
-  for (;;) {
+  // Each review/fix round changes the tree judged by the next, so rounds run strictly in order.
+  return repeatSequentially(async () => {
     const budget = integrationBudgetFailure(progress, noProgressCap, ceiling)
     if (budget) return budget
     const round = progress.rounds + 1
     let result: IntegrationRound
     try {
-      // biome-ignore lint/performance/noAwaitInLoops: Each review/fix round changes the tree judged by the next.
       result = await integrationReviewRound({
         deps,
         checkpoint,
@@ -2470,8 +2593,7 @@ async function integrationReview(
         round,
         error,
       })
-      if (recovered) return recovered
-      continue
+      return recovered ?? REPEAT
     }
     progress.sessionRecoveries = 0
     const settled = await settleIntegrationRound({
@@ -2481,8 +2603,8 @@ async function integrationReview(
       result,
       round,
     })
-    if (settled) return settled
-  }
+    return settled ?? REPEAT
+  })
 }
 
 /**
@@ -2841,7 +2963,7 @@ async function blockedPlanAmendment(
 }
 
 /** Run one architect in the integration checkout and commit only an authorized plan-record change. */
-async function amendApprovedPlan(options: {
+function amendApprovedPlan(options: {
   deps: FactoryDeps
   checkpoint: Checkpoint
   integrationWorktree: string
@@ -2858,8 +2980,8 @@ async function amendApprovedPlan(options: {
     authorizationPath: join(integrationWorktree, plan.relPath, "AUTHORIZATION.md"),
   })
   assertIntegrationPacket(packet)
-  for (let attempt = 0; ; attempt++) {
-    // biome-ignore lint/performance/noAwaitInLoops: a vanished amendment architect must be replaced with the same finding.
+  // A vanished amendment architect is replaced with the same finding.
+  return repeatSequentially(async (attempt) => {
     const sessionId = await spawnTrackedSession(deps, {
       parentID: invokingSessionID,
       title: `Architect: plan amendment — round ${round}`,
@@ -2888,10 +3010,11 @@ async function amendApprovedPlan(options: {
       log(
         `Factory ${plan.slug}: plan amendment architect session ${error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"} (${attempt + 1}/${MAX_ROLE_SESSION_RECOVERIES}); starting a fresh architect with the same finding`,
       )
+      return REPEAT
     } finally {
       await finishTrackedSession(deps, invokingSessionID, sessionId)
     }
-  }
+  })
 }
 
 /** A plan amendment may not smuggle in implementation or evidence edits. */
@@ -2999,7 +3122,7 @@ async function checkedIntegrationVerdict(
   options: Parameters<typeof integrationReviewRound>[0],
   gatesOutput: string,
 ): Promise<CheckedVerdict> {
-  const { deps, checkpoint, integrationWorktree, round } = options
+  const { deps, checkpoint, integrationWorktree } = options
   const progress = checkpoint.integration ?? { rounds: 0, stalled: 0 }
   checkpoint.integration = progress
   const reviewedHead = await revParse(integrationWorktree, "HEAD")
@@ -3397,7 +3520,7 @@ function runFinalReviewDecision(input: {
 }
 
 /** Obtain an independent integration decision with one format retry and configured-session cleanup. */
-async function integrationVerdict(options: {
+function integrationVerdict(options: {
   deps: FactoryDeps
   worktree: string
   round: number
@@ -3409,8 +3532,8 @@ async function integrationVerdict(options: {
   const { config, invokingSessionID } = deps
   const model = config.models.architect ?? ""
   assertIntegrationPacket(packet)
-  for (let attempt = 0; ; attempt++) {
-    // biome-ignore lint/performance/noAwaitInLoops: each replacement review session continues the same scope.
+  // Each replacement review session continues the same scope.
+  return repeatSequentially(async (attempt) => {
     const sessionId = await spawnTrackedSession(deps, {
       parentID: invokingSessionID,
       title: `Architect: integration review — round ${round}${options.label ? ` — ${options.label}` : ""}`,
@@ -3429,10 +3552,11 @@ async function integrationVerdict(options: {
       deps.log(
         `Integration review round ${round}${options.label ? ` — ${options.label}` : ""}: no assistant reply; retrying the scope in a fresh review session (${attempt + 1}/${MAX_ROLE_SESSION_RECOVERIES})`,
       )
+      return REPEAT
     } finally {
       await finishTrackedSession(deps, invokingSessionID, sessionId)
     }
-  }
+  })
 }
 
 /** One review conversation: full verdict, then the single bounded format correction. */
@@ -3499,16 +3623,15 @@ async function runIntegrationFixBatches(
   deps.log(
     `Factory ${plan.slug}: fixing ${findings.length} blocking finding(s) in ${batches.length} batch(es)${archModel ? ` on ${archModel}` : ""}`,
   )
-  for (const [index, batch] of batches.entries()) {
+  // Batches edit the same checkout and must finish in order.
+  await forEachSequentially(batches, async (batch, index) => {
     const packet = integrationFixPacket(batch, round, integrationWorktree)
-    // biome-ignore lint/performance/noAwaitInLoops: batches edit the same checkout and must finish in order.
     const request = await boundedIntegrationFix({
       packet: `${packet}\n\n${scope}`,
       worktree: integrationWorktree,
       round,
       evidenceRoot: join(slugDir(deps.root, plan.slug), "reviews"),
     })
-    // biome-ignore lint/performance/noAwaitInLoops: batches edit the same checkout and must finish in order.
     await runIntegrationFixer(deps, {
       integrationWorktree,
       round,
@@ -3517,7 +3640,7 @@ async function runIntegrationFixBatches(
       verify: request.verify,
       label: `batch ${index + 1}/${batches.length}`,
     })
-  }
+  })
 }
 
 /** Apply architect fixes, restore the protected plan record, and commit only when changes remain. */
@@ -3606,8 +3729,8 @@ async function runIntegrationFixer(
 ): Promise<void> {
   const { api, plan, config, invokingSessionID, log } = deps
   const { integrationWorktree, round, archModel, packet, verify, label } = options
-  for (let attempt = 0; ; attempt++) {
-    // biome-ignore lint/performance/noAwaitInLoops: each replacement fixer session continues the same findings.
+  // Each replacement fixer session continues the same findings.
+  await repeatSequentially(async (attempt) => {
     const fixerSessionId = await spawnTrackedSession(deps, {
       parentID: invokingSessionID,
       title: `Architect: integration fixes — round ${round}${label ? ` — ${label}` : ""}`,
@@ -3624,15 +3747,15 @@ async function runIntegrationFixer(
         backoffMs: config.agentRetryBackoffMs,
         signal: deps.signal,
       })
-      return
     } catch (error) {
       if (!isRecoverableRoleSession(error) || attempt >= MAX_ROLE_SESSION_RECOVERIES) throw error
       log(
         `Factory ${plan.slug}: integration fixer session ${error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"} (${attempt + 1}/${MAX_ROLE_SESSION_RECOVERIES}); starting a fresh fixer with the same findings`,
       )
+      return REPEAT
     } finally {
       await finishTrackedSession(deps, invokingSessionID, fixerSessionId)
       await verify()
     }
-  }
+  })
 }

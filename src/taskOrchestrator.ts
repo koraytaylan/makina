@@ -72,7 +72,12 @@ function activeTasks(): Map<string, ActiveTask> {
   return entries
 }
 
-/** Execute only the calling orchestrator's next step; there is no caller-supplied target or phase. */
+/**
+ * Execute only the calling orchestrator's next step; there is no caller-supplied target or phase.
+ * The action observes the tool call's own signal, the binding's lifetime and the coordinator's
+ * run signal (`turns.signal`), so a run stop cancels in-flight prompts and gates even when the
+ * host cannot interrupt the coordinator's tool call.
+ */
 export async function executeTaskAction(
   sessionId: string,
   input: unknown,
@@ -83,14 +88,12 @@ export async function executeTaskAction(
   const request = taskRequest(input)
   if (entry.busy) throw new Error("refused: this task already has an action in flight")
   if (entry.progress.done) return entry.progress
-  signal.throwIfAborted()
-  entry.controller.signal.throwIfAborted()
-  entry.busy = true
-  const pending = performTaskAction(
-    entry,
-    request,
-    AbortSignal.any([signal, entry.controller.signal]),
+  const signals = [signal, entry.controller.signal, entry.task.turns.signal].filter(
+    (candidate): candidate is AbortSignal => candidate !== undefined,
   )
+  for (const candidate of signals) candidate.throwIfAborted()
+  entry.busy = true
+  const pending = performTaskAction(entry, request, AbortSignal.any(signals))
   entry.pending = pending
   try {
     return await pending
@@ -263,13 +266,20 @@ async function consultArchitect(
   }
 }
 
+/** Terminal stage label: a stopped task is resumable, never reported as failed. */
+function outcomeStage(outcome: { ok: boolean; stopped?: boolean }): "done" | "failed" | "stopped" {
+  if (outcome.ok) return "done"
+  if (outcome.stopped) return "stopped"
+  return "failed"
+}
+
 /** Report the actual task outcome and the active orchestrator's own final reply, not a new relay turn. */
 export async function finishTaskOrchestrator(
   task: TaskOrchestrator,
-  outcome: { ok: boolean; detail: string },
+  outcome: { ok: boolean; detail: string; stopped?: boolean },
   summary: string,
 ): Promise<void> {
-  const stage = outcome.ok ? "done" : "failed"
+  const stage = outcomeStage(outcome)
   await orchestratorStage(task, stage)
   const warnings = forwardActivityWarnings(task.api, task.id, task.parentId)
   await roleMilestone(

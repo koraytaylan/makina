@@ -52,6 +52,8 @@ const DEFAULT_DEVELOPER_ATTEMPTS = 4
 const DEFAULT_INTEGRATION_REVIEW_ROUNDS = 3
 const REPEATED_GATE_ATTEMPTS_WITH_ARCHITECT = 3
 const REVIEWS_WITH_ONE_LOST_SESSION = 3
+/** Task-level lost-session restarts shared by stages and coordinators. */
+const ROLE_SESSION_RECOVERY_BUDGET = 3
 const LONG_FAILURE_DETAILS = 4500
 const HOURS_LONG_PROOF_MS = 28_800_000
 const WHITESPACE_CHECK = { name: "whitespace", command: "git diff --check", scope: "task" as const }
@@ -325,8 +327,9 @@ class FakeApi implements SessionApi {
     return this.sessions.get(sessionId)?.prompts ?? []
   }
 
-  /** Simulate the host deleting one session (and, for a parent, its future spawns). */
+  /** Simulate the host deleting one session (and, for a parent, its future spawns); its turn ends. */
   loseSession(sessionId: string): void {
+    this.sessions.get(sessionId)?.actorSignal?.abort()
     this.sessions.delete(sessionId)
   }
 
@@ -549,7 +552,8 @@ class FakeApi implements SessionApi {
   context(input: { sessionID: string }): Promise<readonly unknown[]> {
     const session = this.sessions.get(input.sessionID)
     if (!session) {
-      return Promise.reject(new Error(`context of unknown session: ${input.sessionID}`))
+      // A deleted session reports the host's not-found diagnostic, like get().
+      return Promise.reject(new Error(`Session.NotFoundError: ${input.sessionID} was deleted`))
     }
     return Promise.resolve(
       session.turns.map((turn, index) => ({
@@ -980,6 +984,174 @@ test("a vanished developer session restarts the stage without spending a develop
   expect(task?.transientRetries).toBe(1)
   expect(h.logs.some((line) => line.includes("restarting the stage in a fresh session"))).toBe(true)
 })
+
+/** Delete the live task coordinator for one task file, as the host would on a session deletion. */
+function loseCoordinator(api: FakeApi, taskFile: string): string {
+  const index = api.created.findLastIndex((entry) =>
+    String(entry.title).startsWith(`Task orchestrator: ${taskFile}`),
+  )
+  if (index < 0) throw new Error(`no coordinator was created for ${taskFile}`)
+  const id = `child-${index + 1}`
+  api.loseSession(id)
+  return id
+}
+
+function coordinatorsOf(api: FakeApi, taskFile: string): Record<string, unknown>[] {
+  return api.created.filter((entry) =>
+    String(entry.title).startsWith(`Task orchestrator: ${taskFile}`),
+  )
+}
+
+test(
+  "a lost task coordinator is replaced under the invoking chat without failing its task",
+  async () => {
+    let lost: string | undefined
+    const h = await harness("lost-coordinator", "true", {
+      develop: async ({ prompt }) => {
+        const reply = await devWork(prompt)
+        if (!lost && prompt.includes("# Task 0101-add-math-functions")) {
+          lost = loseCoordinator(h.api, "0101-add-math-functions")
+        }
+        return reply
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    expect(await h.run()).toStartWith("completed:")
+    const coordinators = coordinatorsOf(h.api, "0101-add-math-functions")
+    expect(coordinators).toHaveLength(2)
+    // The replacement nests under the main chat, never under the deleted coordinator.
+    expect(coordinators.map((entry) => entry.parentID)).toEqual(["fake-parent", "fake-parent"])
+    const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+    expect(task?.transientRetries).toBe(1)
+    expect(task?.orchestratorSessionID).not.toBe(lost)
+    expect(task?.developerFailureCount ?? 0).toBe(0)
+    expect(task?.failureReason).toBeUndefined()
+    expect(
+      h.api.activity.some((entry) => String(entry.text).includes("Task add-math-functions failed")),
+    ).toBe(false)
+    expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
+      "mark task add-math-functions failed",
+    )
+    expect(
+      h.logs.some((line) => line.includes("starting a fresh coordinator at develop (1/3)")),
+    ).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "coordinator replacement draws from the same task-level session-recovery budget",
+  async () => {
+    let developers = 0
+    const h = await harness("coordinator-recovery-budget", "true", {
+      develop: async ({ prompt }) => {
+        developers++
+        if (developers <= ROLE_SESSION_RECOVERY_BUDGET)
+          throw new Error("Session.NotFoundError: developer deleted")
+        const reply = await devWork(prompt)
+        loseCoordinator(h.api, "0101-add-math-functions")
+        return reply
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    expect(await h.run()).toStartWith("failed:")
+    expect(coordinatorsOf(h.api, "0101-add-math-functions")).toHaveLength(1)
+    const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+    expect(task?.transientRetries).toBe(ROLE_SESSION_RECOVERY_BUDGET)
+    expect(task?.stage).toBe("failed")
+    expect(task?.developerFailureCount ?? 0).toBe(0)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a dashboard stop cancels a running task gate without failing the task or spending its budgets",
+  async () => {
+    const gateDelaySeconds = 60
+    const promptCancellationMs = 30_000
+    const h = await harness("stop-during-gate", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    // Fixture state lives outside the repository so the base checkout stays clean.
+    const once = `${h.root}-stopped-once`
+    roots.push(once)
+    const marker = stopRequestPath(h.root, "0001-add-math-module")
+    h.config.gates = [
+      {
+        name: "slow",
+        scope: "task",
+        command: `if [ ! -e '${once}' ]; then : > '${once}' && printf now > '${marker}' && sleep ${gateDelaySeconds}; fi`,
+      },
+    ]
+    // Even a host that cannot interrupt the coordinator's tool call must not defer the stop.
+    h.api.interrupt = (input) => {
+      h.api.interrupted.push(input.sessionID)
+      return Promise.resolve(undefined)
+    }
+    const started = Date.now()
+    const stopped = await h.run()
+    expect(Date.now() - started).toBeLessThan(promptCancellationMs)
+    expect(stopped).toStartWith("stopped safely:")
+    expect(stopped).toContain("reason: stop requested from the dashboard")
+    const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+    expect(task?.stage).toBe("gate")
+    expect(task?.gateAttempts).toBe(0)
+    expect(task?.developerFailureCount ?? 0).toBe(0)
+    expect(task?.failureReason).toBeUndefined()
+    expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
+      "mark task add-math-functions failed",
+    )
+    expect(
+      h.api.activity.some((entry) => String(entry.text).includes("Task add-math-functions failed")),
+    ).toBe(false)
+    expect(await h.run()).toStartWith("completed:")
+    // The resumed task continues at its persisted gate stage instead of redeveloping.
+    expect(
+      h.api.prompts.filter(
+        (prompt) =>
+          prompt.startsWith("You are the factory developer") &&
+          prompt.includes("# Task 0101-add-math-functions"),
+      ),
+    ).toHaveLength(1)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "task gates that rewrite project files fail their proof instead of reaching review",
+  async () => {
+    const h = await harness("gate-rewrites-source", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const once = `${h.root}-rewritten-once`
+    roots.push(once)
+    h.config.gates = [
+      {
+        name: "formatter",
+        scope: "task",
+        command: `if [ ! -e '${once}' ]; then : > '${once}' && printf '// gate edit\\n' >> src/mathmod.ts; fi`,
+      },
+    ]
+    expect(await h.run()).toStartWith("completed:")
+    const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+    expect(task?.gateAttempts).toBe(1)
+    expect(task?.developerFailureCount).toBe(1)
+    expect(
+      h.api.prompts.some(
+        (prompt) =>
+          prompt.includes("The prior attempt did not pass") &&
+          prompt.includes("Task gates changed project files"),
+      ),
+    ).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 test("an integration review session that never replies is retried in a fresh session", async () => {
   let reviews = 0
@@ -3956,19 +4128,20 @@ test("parallel task workers serialize shared Git worktree registration", async (
   let active = 0
   let peak = 0
   let registrations = 0
-  const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args) => {
+  // Forward every argument: commits stream their message through the options' stdin input.
+  const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
     if (
       cwd !== h.root ||
       args[0] !== "worktree" ||
       args[1] !== "add" ||
       !args.some((arg) => arg.startsWith("makina/"))
     )
-      return original(cwd, args)
+      return original(cwd, args, options)
     registrations++
     active++
     peak = Math.max(peak, active)
     try {
-      return await original(cwd, args)
+      return await original(cwd, args, options)
     } finally {
       active--
     }
@@ -4018,6 +4191,49 @@ test("parallel conflicts are replayed and staged by the host without losing task
   expect(plan.tasks.every((task) => task.status === "done" && task.mergedAs !== "")).toBe(true)
   expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")
 })
+
+test(
+  "a lost reviewer during conflict replay restarts only the replay review",
+  async () => {
+    let lost = false
+    const h = await harness(
+      "conflict-replay-lost-reviewer",
+      "true",
+      {
+        develop: async ({ prompt }) => {
+          const reply = await devWork(prompt)
+          await writeFile(
+            join(checkoutOf(prompt), "README.md"),
+            `# ${prompt.includes("0101-") ? "mathmod" : "mathops"}\n`,
+          )
+          return reply
+        },
+        // A task's second review only happens after its landing conflict was resolved.
+        review: ({ ordinal }) => {
+          if (ordinal === 2 && !lost) {
+            lost = true
+            throw new Error("Session.NotFoundError: replay reviewer deleted")
+          }
+          return verdictReply("ACCEPT")
+        },
+        resolve: async ({ prompt }) => {
+          await writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod and mathops\n")
+          return "Resolved without git writes."
+        },
+        integration: ACCEPT,
+      },
+      { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
+    )
+    h.config.gates.push(WHITESPACE_CHECK)
+    expect(await h.run()).toStartWith("completed:")
+    expect(lost).toBe(true)
+    const tasks = Object.values((await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks ?? {})
+    expect(tasks.map((task) => task.transientRetries).sort()).toEqual([0, 1])
+    expect(tasks.every((task) => task.stage === "done")).toBe(true)
+    expect(h.logs.some((line) => line.includes("Task checkout changed after review"))).toBe(false)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 test.each(["report", "markers"])(
   "failed conflict %s retries carry diagnostics and transfer to the architect",
