@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import { parseGate } from "./config.ts"
+import { errorMessage } from "./errorMessage.ts"
 import type { FactoryConfig, Gate, Plan, Task } from "./types.ts"
 
 const NO_OP_COMMAND = /^(?:true|:|exit\s+0)\s*;?$/u
@@ -134,7 +135,7 @@ export function verificationIssue(plan: Plan, config: FactoryConfig): string | u
       integrationChecks(plan, config)
     }
   } catch (error) {
-    return (error as Error).message
+    return errorMessage(error)
   }
   return undefined
 }

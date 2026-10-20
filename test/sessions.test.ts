@@ -901,7 +901,7 @@ test("scoped task activity warnings remain visible through the original host API
   api.synthetic = () => Promise.reject(new Error("delivery failed"))
   const scoped = taskRoleApi(api, "orchestrator")
   await roleMilestone(scoped, "main", "task finished")
-  expect(takeActivityWarnings(api, "main")).toEqual(["Error: delivery failed"])
+  expect(takeActivityWarnings(api, "main")).toEqual(["delivery failed"])
 })
 
 test("explicit cancellation interrupts unbounded role retry backoff without admitting another turn", async () => {
@@ -1016,7 +1016,7 @@ test("activity delivery errors are deduplicated and reported without changing ex
   } as unknown as SessionApi
   await roleMilestone(api, "parent", "started")
   await roleMilestone(api, "parent", "finished")
-  expect(takeActivityWarnings(api, "parent")).toEqual(["Error: delivery failed"])
+  expect(takeActivityWarnings(api, "parent")).toEqual(["delivery failed"])
   expect(takeActivityWarnings(api, "parent")).toEqual([])
 })
 

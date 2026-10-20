@@ -492,7 +492,7 @@ test("title and nested delivery diagnostics reach the main coordinator", async (
   const h = fixture(() => "unused")
   h.api.update = () => Promise.reject(new Error("title unavailable"))
   await finishTaskOrchestrator(h.task, { ok: false, detail: "gates failed" }, "Failed proof.")
-  expect(takeActivityWarnings(h.api, "main")).toEqual(["Error: title unavailable"])
+  expect(takeActivityWarnings(h.api, "main")).toEqual(["title unavailable"])
   expect(h.notices.at(-1)?.description).toContain("gates failed")
 })
 

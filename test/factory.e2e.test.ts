@@ -3260,7 +3260,7 @@ test("minor-only integration findings are recorded without forcing another round
     (await loadCheckpoint(h.root, "0001-add-math-module"))?.integration?.openFindings,
   ).toMatchObject([{ title: "typo in a comment", severity: "minor" }])
   const followUp = "[minor] typo in a comment (src/mathmod.ts:1)"
-  expect(report).toContain(`1 minor follow-up(s) recorded in`)
+  expect(report).toContain("1 minor follow-up(s) recorded in")
   expect(report).toContain(followUp)
   expect(
     await readFile(join(h.root, "docs", "plans", "0001-add-math-module", "STATUS.md"), "utf8"),
@@ -3838,7 +3838,7 @@ test("a rejected landing milestone cannot invalidate an already-landed task", as
   }
   const report = await h.run()
   expect(report).toStartWith("completed:")
-  expect(report).toContain("Activity delivery warning(s): Error: activity transport unavailable")
+  expect(report).toContain("Activity delivery warning(s): activity transport unavailable")
   expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")
   expect(h.api.promptsOf("fake-parent")).toEqual([])
 })
@@ -5340,7 +5340,7 @@ test("a real failure coinciding with a dashboard stop keeps the stop label and n
   const report = await h.run()
   expect(report).toStartWith("stopped safely:")
   const reason =
-    "stop requested from the dashboard; concurrent failure: session failed after 1 transient retries: Error: fixer unavailable"
+    "stop requested from the dashboard; concurrent failure: session failed after 1 transient retries: fixer unavailable"
   expect(report).toContain(`reason: ${reason};`)
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
   expect(checkpoint?.phase).toBe("stopped")

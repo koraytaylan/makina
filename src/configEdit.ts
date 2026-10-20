@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 import { parse } from "smol-toml"
 import { parseFactoryConfig } from "./config.ts"
+import { errorMessage } from "./errorMessage.ts"
 import { tomlTableHeaderPattern } from "./patterns.ts"
 import type { FactoryConfig } from "./types.ts"
 
@@ -150,7 +151,8 @@ export function editedConfig(
     config = parseFactoryConfig(next)
   } catch (error) {
     throw new ConfigEditError(
-      `refusing to write settings that fail validation: ${(error as Error).message}`,
+      `refusing to write settings that fail validation: ${errorMessage(error)}`,
+      { cause: error },
     )
   }
   const before = unownedSettings(text)

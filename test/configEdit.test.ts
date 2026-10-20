@@ -135,3 +135,19 @@ describe("factory.toml editor input validation", () => {
     expect(edited.config.baseBranch).toBe("main")
   })
 })
+
+test("a validation refusal names the config error and keeps it as the cause", () => {
+  let thrown: unknown
+  try {
+    // The edit itself is valid; the untouched setting fails whole-file validation.
+    editedConfig('land_strategy = "rebase"\n', { concurrency: 4 })
+  } catch (error) {
+    thrown = error
+  }
+  expect(thrown).toBeInstanceOf(ConfigEditError)
+  const { message, cause } = thrown as ConfigEditError
+  expect(cause).toBeInstanceOf(Error)
+  expect(message).toBe(
+    `refusing to write settings that fail validation: ${(cause as Error).message}`,
+  )
+})

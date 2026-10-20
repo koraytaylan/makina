@@ -12,6 +12,7 @@
  */
 
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
+import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"
 import { modelReferencePattern } from "./patterns.ts"
 import type { Gate } from "./types.ts"
@@ -265,14 +266,14 @@ function recordActivityWarning(api: SessionApi, parentId: string, error: unknown
 
 /**
  * Render a thrown host value without losing its diagnostic: strings pass
- * through, `Error`s keep their usual `Name: message` form, and plain tagged
- * host/provider objects are formatted from their type, status and message
- * (never their response body) instead of collapsing to `[object Object]`.
+ * through, `Error`s render as their message like every other host report, and
+ * plain tagged host/provider objects are formatted from their type, status and
+ * message (never their response body) instead of collapsing to `[object Object]`.
  */
 function describeHostError(error: unknown): string {
-  if (typeof error === "string") return error
-  if (error instanceof Error) return String(error)
-  return formatTurnError(error)
+  return typeof error === "string" || error instanceof Error
+    ? errorMessage(error)
+    : formatTurnError(error)
 }
 
 /** Read the selected parent model without ever falling back to a catalog default. */
@@ -632,7 +633,7 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
     if (cleanupFailures.length === 0) throw primary
     // Name the actual setup failure first; the cause chain keeps session-loss
     // detection, and the leaked-child failures stay reported rather than swallowed.
-    const message = primary instanceof Error ? primary.message : describeHostError(primary)
+    const message = describeHostError(primary)
     throw new AggregateError([primary, ...cleanupFailures], message, { cause: primary })
   }
   return session.id
@@ -695,33 +696,33 @@ async function prepareRoleSession(
  * `Session.NotFoundError`.
  */
 async function createRoleSession(api: SessionApi, options: SpawnOptions): Promise<{ id: string }> {
-  const parentID = await liveParentID(api, options.parentID)
+  const parentId = await liveParentId(api, options.parentID)
   try {
-    return await createChildSession(api, options, parentID)
+    return await createChildSession(api, options, parentId)
   } catch (error) {
-    if (!(parentID && isSessionLostError(error))) throw error
+    if (!(parentId && isSessionLostError(error))) throw error
     return createChildSession(api, options, undefined)
   }
 }
 
-async function liveParentID(api: SessionApi, parentID: string): Promise<string | undefined> {
+async function liveParentId(api: SessionApi, parentId: string): Promise<string | undefined> {
   try {
     await boundedTurn(
-      (signal) => api.get({ sessionID: parentID }, { signal }),
+      (signal) => api.get({ sessionID: parentId }, { signal }),
       HOST_REQUEST_TIMEOUT_MS,
     )
-    return parentID
+    return parentId
   } catch (error) {
     // A transient read failure preserves the normal parented spawn; only a
     // proven missing session authorizes a parentless replacement.
-    return isSessionLostError(error) ? undefined : parentID
+    return isSessionLostError(error) ? undefined : parentId
   }
 }
 
 function createChildSession(
   api: SessionApi,
   options: SpawnOptions,
-  parentID: string | undefined,
+  parentId: string | undefined,
 ): Promise<{ id: string }> {
   const input: Record<string, unknown> = {
     title: `${options.title} · ${options.model}`,
@@ -730,7 +731,7 @@ function createChildSession(
     permissions: options.permissions,
     model: parseModelRef(options.model),
   }
-  if (parentID) input.parentID = parentID
+  if (parentId) input.parentID = parentId
   return boundedTurn((signal) => api.create(input, { signal }), HOST_REQUEST_TIMEOUT_MS)
 }
 

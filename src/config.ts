@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { parse } from "smol-toml"
+import { errorMessage } from "./errorMessage.ts"
 import { modelReferencePattern } from "./patterns.ts"
 import { MAX_GATE_TIMEOUT_MS } from "./runShell.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -127,7 +128,9 @@ function parseToml(text: string): Record<string, unknown> {
   try {
     return parse(text) as Record<string, unknown>
   } catch (error) {
-    throw new ConfigError(`factory.toml is not valid TOML: ${(error as Error).message}`)
+    throw new ConfigError(`factory.toml is not valid TOML: ${errorMessage(error)}`, {
+      cause: error,
+    })
   }
 }
 

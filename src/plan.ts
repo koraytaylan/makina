@@ -1,6 +1,7 @@
 import { lstat, readdir, readFile } from "node:fs/promises"
 import { basename, isAbsolute, join, posix } from "node:path"
 import { parse as parseYaml } from "yaml"
+import { errorMessage } from "./errorMessage.ts"
 import { parseExecutionChecks } from "./executionContract.ts"
 import {
   frontmatterHeaderPattern,
@@ -153,9 +154,7 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
   try {
     document = readFrontmatter(text)
   } catch (error) {
-    return emptyPlanDocument([
-      `PLAN.md: frontmatter is not valid YAML: ${(error as Error).message}`,
-    ])
+    return emptyPlanDocument([`PLAN.md: frontmatter is not valid YAML: ${errorMessage(error)}`])
   }
   if (!document) {
     return emptyPlanDocument()
@@ -197,7 +196,7 @@ function parseProofField<T>(
   try {
     return parse()
   } catch (error) {
-    const message = (error as Error).message
+    const message = errorMessage(error)
     report(message.startsWith(field) ? message : `${field}: ${message}`)
     return undefined
   }
@@ -319,7 +318,7 @@ export async function validatePlan(
 }
 
 function errorCode(error: unknown): string {
-  return (error as NodeJS.ErrnoException).code ?? (error as Error).message
+  return (error as NodeJS.ErrnoException).code ?? errorMessage(error)
 }
 
 function planDirectoryIssue(planDir: string, error: NodeJS.ErrnoException): string {
@@ -790,7 +789,7 @@ async function parseTask(path: string, name: string, authoring: boolean): Promis
   try {
     document = readFrontmatter(text)
   } catch (error) {
-    return { issues: [where(`frontmatter is not valid YAML: ${(error as Error).message}`)] }
+    return { issues: [where(`frontmatter is not valid YAML: ${errorMessage(error)}`)] }
   }
   if (!document) {
     return { issues: [where("missing YAML frontmatter")] }
