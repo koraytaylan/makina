@@ -102,6 +102,13 @@ test("plan amendment packets carry the reviewer's severity and required change u
   expect(packet).toContain(
     "make NO change and report the exact owner authorization that is missing",
   )
+  expect(packet).toContain(
+    "Read the owner authorization record at docs/plans/0001-add-proof/AUTHORIZATION.md",
+  )
+  expect(packet).toContain(
+    "docs/plans/0001-add-proof/AUTHORIZATION.md is read-only: never create, edit or delete it, because any change to it discards the amendment",
+  )
+  expect(packet).not.toContain("record the authorization basis")
 })
 
 test("integration fix passes and re-reviews render every finding field losslessly", () => {
