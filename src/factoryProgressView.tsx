@@ -7,6 +7,7 @@ import type { FactoryProgress as FactoryProgressInfo } from "./factoryProgress.t
 import { loadFactoryProgress, renderProgress } from "./factoryProgress.ts"
 import { ignoreRejection } from "./noop.ts"
 import { formatRemaining } from "./progress.ts"
+import { invokingLocation } from "./tuiCommand.ts"
 
 const REFRESH_INTERVAL_MS = 1000
 /** Live phases carry no suffix; the bar itself shows the work in progress. */
@@ -58,10 +59,7 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
     const current = ++generation
     const sessionId = props.sessionId
     const session = sessionId ? props.context.data.session.get(sessionId) : undefined
-    const directory =
-      session?.location.directory ??
-      props.context.location?.directory ??
-      props.context.data.location.default().directory
+    const directory = session?.location.directory ?? invokingLocation(props.context).directory
     let disposed = false
     let loading = false
     setProgress(undefined)
