@@ -311,11 +311,9 @@ function executionCheckIssue(
   if (constraintError) return constraintError
   if (
     !check.constraints &&
-    tasks.some(
-      (task) => task.checks?.length && !task.checks.some((gate) => gate.command === check.command),
-    )
+    tasks.some((task) => !task.checks?.some((gate) => gate.command === check.command))
   )
-    return `execution check '${check.name}' must execute an actual approved packet check for each represented task, not a generic environment probe`
+    return `execution check '${check.name}' must execute an actual approved packet check for each represented task, not a generic environment probe; without a matching packet/integration command it must supply source-specific constraints`
   return fixtureOwnershipIssue(
     check,
     tasks.map((task) => prerequisitePaths(plan, task)),
@@ -334,12 +332,8 @@ function integrationIssue(
     return `execution check '${check.name}' cannot claim copy/shell operations: the integration witness has no shell actions to demonstrate them`
   const constraintError = constraintIssue(check, [INTEGRATION_EXECUTION])
   if (constraintError) return constraintError
-  if (
-    !check.constraints &&
-    plan.checks?.length &&
-    !plan.checks.some((gate) => gate.command === check.command)
-  )
-    return `execution check '${check.name}' must execute an actual approved integration check, not a generic environment probe`
+  if (!(check.constraints || plan.checks?.some((gate) => gate.command === check.command)))
+    return `execution check '${check.name}' must execute an actual approved integration check, not a generic environment probe; without a matching packet/integration command it must supply source-specific constraints`
   const runnable = plan.tasks.filter((task) => !task.gated).flatMap((task) => task.touches)
   return fixtureOwnershipIssue(check, [runnable], recordPrefix)
 }

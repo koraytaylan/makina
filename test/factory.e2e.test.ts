@@ -126,6 +126,8 @@ if (negate(5) !== -5) {
 console.log("mathops verified")
 `
 
+/** Each packet's approved proof, which its legacy execution witness must execute. */
+const PACKET_PROOF_LINE = 'checks: [{name: whitespace, command: "git diff --check"}]\n'
 const TASK_0101 = `---
 id: add-math-functions
 title: "Add math functions to mathmod"
@@ -137,7 +139,7 @@ touches:
   - src/mathmod.ts
 status: todo
 merged_as: ""
----
+${PACKET_PROOF_LINE}---
 # Add math functions to mathmod
 
 **Steps:**
@@ -156,7 +158,7 @@ touches:
   - src/mathops.ts
 status: todo
 merged_as: ""
----
+${PACKET_PROOF_LINE}---
 # Add negate() to mathops
 
 **Steps:**
@@ -572,7 +574,7 @@ class FakeApi implements SessionApi {
 async function buildRepo(
   name: string,
   gateCommand: string,
-  options: { independent?: boolean; fanout?: boolean } = {},
+  options: { independent?: boolean; fanout?: boolean; packetProofs?: boolean } = {},
 ): Promise<string> {
   const root = join(tmpdir(), `makina-e2e-${name}-${crypto.randomUUID()}`)
   roots.push(root)
@@ -597,14 +599,16 @@ async function buildRepo(
   const ids = ["add-math-functions", "add-negate-function", ...(options.fanout ? ["other"] : [])]
   await writeFile(
     join(planDir, "PLAN.md"),
-    `---\nexecution_checks: [{name: execution, tasks: ${JSON.stringify(ids)}, role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Add a math module\n`,
+    `---\nchecks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: ${JSON.stringify(ids)}, role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Add a math module\n`,
   )
   await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")
-  await writeFile(join(planDir, "tasks", "0101-add-math-functions.md"), TASK_0101)
+  const proofs = (packet: string) =>
+    options.packetProofs === false ? packet.replace(PACKET_PROOF_LINE, "") : packet
+  await writeFile(join(planDir, "tasks", "0101-add-math-functions.md"), proofs(TASK_0101))
   await writeFile(
     join(planDir, "tasks", "0102-add-negate-function.md"),
-    options.independent ? TASK_0102_INDEPENDENT : TASK_0102,
+    proofs(options.independent ? TASK_0102_INDEPENDENT : TASK_0102),
   )
   if (options.fanout) {
     await writeFile(
@@ -639,12 +643,14 @@ async function harness(
     configText?: string
     independent?: boolean
     fanout?: boolean
+    packetProofs?: boolean
     modelExists?: FactoryDeps["modelExists"]
   } = {},
 ): Promise<Harness> {
   const root = await buildRepo(name, gateCommand, {
     independent: options.independent,
     fanout: options.fanout,
+    packetProofs: options.packetProofs,
   })
   if (options.configText !== undefined) {
     await writeFile(join(root, ".makina", "factory.toml"), options.configText)
@@ -1466,7 +1472,12 @@ test(
 )
 
 test("a missing task-proof route refuses before workers, branches, or checkpoints", async () => {
-  const h = await harness("missing-proof-route", "true", {}, { configText: 'base_branch="main"' })
+  const h = await harness(
+    "missing-proof-route",
+    "true",
+    {},
+    { configText: 'base_branch="main"', packetProofs: false },
+  )
   const head = await gitOk(h.root, ["rev-parse", "HEAD"])
   expect(await h.run()).toContain("no approved lightweight proof")
   expect(h.api.created).toEqual([])
@@ -1858,8 +1869,9 @@ test(
     const activity = h.api.activity.map((entry) => String(entry.description))
     expect(activity).toContainEqual(expect.stringContaining("validating the plan, saved baseline"))
     expect(activity).toContainEqual(expect.stringContaining("Models: orchestrator"))
-    expect(activity).toContainEqual(expect.stringContaining("running 1 approved integration gate"))
-    expect(activity).toContainEqual(expect.stringContaining("Integration gates passed: 1/1"))
+    // The configured gate, the plan's integration check and both packet proofs.
+    expect(activity).toContainEqual(expect.stringContaining("running 4 approved integration gates"))
+    expect(activity).toContainEqual(expect.stringContaining("Integration gates passed: 4/4"))
     expect(activity).toContainEqual(
       expect.stringContaining("starting an independent complete review"),
     )
@@ -3938,7 +3950,7 @@ async function writeDependencyFixture(
     join(root, "docs", "plans", "STATUS.md"),
     `# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n${baseRow}`,
   )
-  const frontmatter = `---\nobjective: add a math module\ndepends_on: ${dependency === undefined ? "[]" : `[${dependency}]`}\nstatus: todo\nexecution_checks: [{name: execution, tasks: [add-math-functions, add-negate-function], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n`
+  const frontmatter = `---\nobjective: add a math module\ndepends_on: ${dependency === undefined ? "[]" : `[${dependency}]`}\nstatus: todo\nchecks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [add-math-functions, add-negate-function], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n`
   await writeFile(join(planDir, "PLAN.md"), `${frontmatter}# Add a math module\n`)
   await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")

@@ -335,6 +335,43 @@ test("a generic shared environment probe cannot certify distinct approved packet
   ).toContain("actual approved packet check")
 })
 
+test("a legacy witness cannot certify a task that declares no packet checks", async () => {
+  const { plan } = await fixture()
+  const [bootstrap, consumer, integration] = plan.executionChecks!
+  const tasks = plan.tasks.map((task) =>
+    task.id === "consumer" ? { ...task, checks: undefined } : task,
+  )
+  const probe = { ...consumer!, command: "echo ok" }
+  const issue = executionIssue({
+    ...plan,
+    tasks,
+    executionChecks: [bootstrap!, probe, integration!],
+  })
+  expect(issue).toContain("actual approved packet check")
+  expect(issue).toContain("source-specific constraints")
+  // The unchanged command is still rejected: no packet command exists to match.
+  expect(
+    executionIssue({ ...plan, tasks, executionChecks: [bootstrap!, consumer!, integration!] }),
+  ).toContain("actual approved packet check")
+})
+
+test("a legacy integration witness cannot certify a plan that declares no integration checks", async () => {
+  const { plan } = await fixture()
+  const [bootstrap, consumer, integration] = plan.executionChecks!
+  const probe = { ...integration!, command: "echo ok" }
+  const issue = executionIssue({
+    ...plan,
+    checks: undefined,
+    executionChecks: [bootstrap!, consumer!, probe],
+  })
+  expect(issue).toContain("actual approved integration check")
+  expect(issue).toContain("source-specific constraints")
+  expect(
+    executionIssue({ ...plan, checks: [], executionChecks: [bootstrap!, consumer!, integration!] }),
+  ).toContain("actual approved integration check")
+  expect(executionIssue(plan)).toBeUndefined()
+})
+
 test("host fixture copying cannot grant exact-copy authority to a developer", async () => {
   const { plan } = await fixture()
   const check = { ...plan.executionChecks![1]!, operations: ["copy"] as ["copy"] }

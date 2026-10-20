@@ -53,7 +53,7 @@ async function repository(): Promise<void> {
   )
   await writeFile(
     join(plan, "PLAN.md"),
-    '---\nobjective: Create the result module\ndepends_on: []\nstatus: todo\nexecution_checks: [{name: execution, tasks: [result], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Result\n',
+    '---\nobjective: Create the result module\ndepends_on: []\nstatus: todo\nchecks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [result], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Result\n',
   )
   await writeFile(
     join(plan, "ARCHITECTURE.md"),
@@ -72,6 +72,7 @@ gated: false
 touches: [src/result.ts]
 status: todo
 merged_as: ""
+checks: [{name: whitespace, command: "git diff --check"}]
 ---
 # Create result module
 

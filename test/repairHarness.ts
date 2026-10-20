@@ -266,7 +266,7 @@ async function seedRepairPlan(root: string): Promise<void> {
   await writeFile(join(root, ".makina/factory.toml"), 'base_branch = "main"\n')
   await writeFile(
     join(path, "PLAN.md"),
-    '---\nobjective: Repair target\nstatus: todo\nexecution_checks: [{name: execution, tasks: [proof], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Scope\n',
+    '---\nobjective: Repair target\nstatus: todo\nchecks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [proof], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Scope\n',
   )
   await writeFile(join(path, "STATUS.md"), "---\nstatus: todo\n---\n")
   await writeFile(
