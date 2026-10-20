@@ -191,3 +191,64 @@ test("cancelled callers cannot accept cached evidence or cancel another caller's
     ),
   ).rejects.toThrow("cancel waiting proof")
 })
+
+test("an owner's cancellation never fails a live waiter, which proves the gate itself", async () => {
+  const h = await fixture()
+  let started: () => void = () => undefined
+  const active = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const owner = new AbortController()
+  const running = verifiedGate(
+    h.gate,
+    h.root,
+    () => {
+      started()
+      return new Promise((resolve) => {
+        owner.signal.addEventListener("abort", () =>
+          resolve({ passed: false, output: "gate interrupted" }),
+        )
+      })
+    },
+    owner.signal,
+  )
+  await active
+  const waiter = new AbortController()
+  const waiting = verifiedGate(
+    h.gate,
+    h.root,
+    () => Promise.resolve({ passed: true, output: "waiter proof" }),
+    waiter.signal,
+  )
+  owner.abort(new Error("owner cancelled"))
+  await expect(running).rejects.toThrow("owner cancelled")
+  expect(await waiting).toMatchObject({ passed: true, output: "waiter proof" })
+  const reused = await verifiedGate(h.gate, h.root, () =>
+    Promise.reject(new Error("must reuse the waiter's proof")),
+  )
+  expect(reused.reused).toBe(true)
+})
+
+test("a declared directory input covers edits, additions and deletions beneath it", async () => {
+  const h = await fixture()
+  await mkdir(join(h.root, "dir", "nested"), { recursive: true })
+  await writeFile(join(h.root, "dir", "nested", "file"), "original")
+  h.gate.inputs = ["dir"]
+  await h.run()
+  await h.run()
+  expect(await h.count()).toBe("x")
+  await writeFile(join(h.root, "dir", "nested", "file"), "edited")
+  await h.run()
+  expect(await h.count()).toBe("xx")
+  await writeFile(join(h.root, "dir", "added"), "new")
+  await h.run()
+  expect(await h.count()).toBe("xxx")
+  await rm(join(h.root, "dir", "added"))
+  // Deletion restores the already proven edited state, so its proof is reused.
+  expect((await h.run())[0]?.reused).toBe(true)
+  await rm(join(h.root, "dir", "nested", "file"))
+  await h.run()
+  expect(await h.count()).toBe("xxxx")
+  await symlink(join(h.root, "input"), join(h.root, "dir", "linked"))
+  await expect(h.run()).rejects.toThrow("symlink")
+})
