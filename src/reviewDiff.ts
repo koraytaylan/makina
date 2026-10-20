@@ -1,8 +1,6 @@
 import { basename } from "node:path"
 import { executionPath } from "./executionContract.ts"
-import { diffOmittingLockfiles, git, gitOk, LOCKFILES, revParse } from "./git.ts"
-
-const OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
+import { diffOmittingLockfiles, git, gitOk, LOCKFILES, OBJECT_ID_PATTERN, revParse } from "./git.ts"
 
 /** A pinned, complete implementation diff; protected plan records are independently restored and verified. */
 export interface TaskReviewDiff {
@@ -65,7 +63,7 @@ async function mergeReviewBases(
       `Cannot construct an unambiguous review baseline from inherited changes: ${conflicts.join(", ") || result.stderr.trim()}`,
     )
   }
-  if (!(tree && OBJECT_ID.test(tree)))
+  if (!(tree && OBJECT_ID_PATTERN.test(tree)))
     throw new Error("Git returned an invalid virtual review tree")
   return (
     await gitOk(worktree, [

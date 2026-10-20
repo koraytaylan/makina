@@ -1,15 +1,64 @@
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import {
+  type FileHandle,
+  mkdir,
+  open,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises"
+import { join, posix } from "node:path"
 import process from "node:process"
+import { errorMessage } from "./errorMessage.ts"
+import { git, LOCAL_FACTORY_SETTINGS, OBJECT_ID_PATTERN } from "./git.ts"
 import { noop } from "./noop.ts"
 import { trailingNewlinesPattern } from "./patterns.ts"
-import type { Checkpoint, TaskCheckpoint } from "./types.ts"
+import type { Checkpoint, Severity, TaskCheckpoint } from "./types.ts"
 
 const LOCK_STALE_MINUTES = 30
 const MILLISECONDS_PER_MINUTE = 60_000
 const LOCK_STALE_MS = LOCK_STALE_MINUTES * MILLISECONDS_PER_MINUTE
 const TRAILING_SLASH_PATTERN = /\/$/u
-const COMMIT_OID_PATTERN = /^[0-9a-f]{40}$/u
+/** Repository-relative factory state directory, as Git pathspecs and ignore rules spell it. */
+const FACTORY_STATE_PATH = ".makina/factory"
+/** A file name under the state directory; `git check-ignore` needs a path, not a directory. */
+const FACTORY_STATE_PROBE = `${FACTORY_STATE_PATH}/state.json`
+/** `git check-ignore` exits 1 when none of the queried paths is ignored. */
+const CHECK_IGNORE_NONE_IGNORED = 1
+/** `git check-ignore -v -n` line: `<source>:<line>:<pattern>\t<path>`, empty fields when unmatched. */
+const CHECK_IGNORE_LINE_PATTERN =
+  /^(?<source>[^:\t]*):(?<line>\d*):(?<pattern>[^\t]*)\t(?<path>.*)$/u
+/** Directory fsync is unsupported on some platforms and filesystems; durability then rests on rename. */
+const UNSUPPORTED_DIRECTORY_SYNC_CODES = new Set(["EINVAL", "ENOTSUP", "EISDIR"])
+/** Every checkpoint phase; typed as a record so the compiler rejects a missing or unknown member. */
+const CHECKPOINT_PHASES: Readonly<Record<Checkpoint["phase"], true>> = {
+  registered: true,
+  running: true,
+  stopping: true,
+  stopped: true,
+  integrating: true,
+  landed: true,
+  failed: true,
+}
+/** Every task stage; typed as a record so the compiler rejects a missing or unknown member. */
+const TASK_STAGES: Readonly<Record<TaskCheckpoint["stage"], true>> = {
+  registered: true,
+  develop: true,
+  architect: true,
+  gate: true,
+  review: true,
+  land: true,
+  done: true,
+  failed: true,
+}
+/** Every finding severity; typed as a record so the compiler rejects a missing or unknown member. */
+const SEVERITIES: Readonly<Record<Severity, true>> = { blocker: true, major: true, minor: true }
+
+/** Test membership of an exhaustive literal set without consulting inherited properties. */
+function memberOf(set: Readonly<Record<string, true>>, value: unknown): boolean {
+  return typeof value === "string" && Object.hasOwn(set, value)
+}
 
 /** Signals an active lock owner or competing lock acquisition; callers must not start a run. */
 export class LockHeldError extends Error {}
@@ -24,21 +73,38 @@ export function slugDir(root: string, slug: string): string {
   return join(factoryDir(root), slug)
 }
 
-/** Stop marker observed by the scheduler at safe lifecycle boundaries. */
+/** Run lock path for a validated plan slug. */
+function runLockPath(root: string, slug: string): string {
+  return join(slugDir(root, slug), "run.lock")
+}
+
+/**
+ * Kill-switch marker for one run. The run-control stop monitor polls it and
+ * immediately interrupts every role session through the host cancellation API;
+ * scheduler checks of the same marker are only a secondary backstop, never the
+ * point where a stop takes effect.
+ */
 export function stopRequestPath(root: string, slug: string): string {
   return join(slugDir(root, slug), "stop.requested")
 }
 
-/** Write a cooperative stop marker; refuse when the run lock is absent. */
+/**
+ * Write the kill-switch marker for a live run so its stop monitor interrupts
+ * every session at once.
+ * @throws {Error} When no live run owns the lock, including a crashed run's stale lock.
+ */
 export async function requestStop(root: string, slug: string): Promise<void> {
-  await stat(join(slugDir(root, slug), "run.lock")).catch(() => {
-    throw new Error(`no active Makina run for ${slug}`)
-  })
-  await mkdir(slugDir(root, slug), { recursive: true })
+  if (!(await runLockIsLive(root, slug))) {
+    const stale = await stat(runLockPath(root, slug)).then(
+      () => ` (stale lock at ${runLockPath(root, slug)})`,
+      () => "",
+    )
+    throw new Error(`no active Makina run for ${slug}${stale}`)
+  }
   await writeFile(stopRequestPath(root, slug), `${Date.now()}\n`)
 }
 
-/** Check for a cooperative stop marker; an unavailable marker is treated as absent. */
+/** Check for the kill-switch marker; an unavailable marker is treated as absent. */
 export function stopRequested(root: string, slug: string): Promise<boolean> {
   return stat(stopRequestPath(root, slug)).then(
     () => true,
@@ -52,53 +118,91 @@ export async function clearStopRequest(root: string, slug: string): Promise<void
 }
 
 /**
- * Ensure the repository's `.gitignore` covers `.makina/factory/`.
- * Returns true when a line was appended (the caller commits it on the base
+ * Ensure committed ignore rules cover `.makina/factory/` and the local settings.
+ * Returns true when an ignore file changed (the caller commits it on the base
  * branch before the run branches off it).
  */
 export async function ensureGitignore(root: string): Promise<boolean> {
+  // Older scaffolds un-ignored the local settings; drop that exception first so
+  // the coverage probe below sees the repaired rules.
+  const nestedChanged = await dropLegacySettingsException(root)
   const path = join(root, ".gitignore")
-  let text = ""
-  try {
-    text = await readFile(path, "utf8")
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-    text = ""
-  }
+  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+    return ""
+  })
   const rules = text.split("\n").map((line) => line.trim().replace(TRAILING_SLASH_PATTERN, ""))
-  const coversState = rules.some((rule) =>
-    [".makina", "/.makina", ".makina/factory", "/.makina/factory"].includes(rule),
-  )
-  const coversSettings = rules.some((rule) =>
-    [".makina/factory.toml", "/.makina/factory.toml"].includes(rule),
-  )
-  let changed = false
-  if (!(coversState && coversSettings)) {
-    const missing = [
-      ...(coversState ? [] : ["/.makina/factory/"]),
-      ...(coversSettings ? [] : ["/.makina/factory.toml"]),
-    ]
-    const next =
-      (text === "" ? "" : text.replace(trailingNewlinesPattern, "\n")) +
-      `\n# Makina factory state and local settings\n${missing.join("\n")}\n`
-    await writeFile(path, next)
-    changed = true
-  }
-  // Older scaffolds un-ignored the local settings; drop that exception so the
-  // model/role settings never dirty the checkout.
+  const tracked = await trackedIgnoreCoverage(root)
+  const coversState =
+    tracked.has(FACTORY_STATE_PROBE) ||
+    rules.some((rule) =>
+      [".makina", "/.makina", FACTORY_STATE_PATH, `/${FACTORY_STATE_PATH}`].includes(rule),
+    )
+  const coversSettings =
+    tracked.has(LOCAL_FACTORY_SETTINGS) ||
+    rules.some((rule) => [LOCAL_FACTORY_SETTINGS, `/${LOCAL_FACTORY_SETTINGS}`].includes(rule))
+  if (coversState && coversSettings) return nestedChanged
+  const missing = [
+    ...(coversState ? [] : [`/${FACTORY_STATE_PATH}/`]),
+    ...(coversSettings ? [] : [`/${LOCAL_FACTORY_SETTINGS}`]),
+  ]
+  const next =
+    (text === "" ? "" : text.replace(trailingNewlinesPattern, "\n")) +
+    `\n# Makina factory state and local settings\n${missing.join("\n")}\n`
+  await writeFile(path, next)
+  return true
+}
+
+/** Remove a legacy `!/factory.toml` exception from `.makina/.gitignore`; true when it changed. */
+async function dropLegacySettingsException(root: string): Promise<boolean> {
   const nestedPath = join(root, ".makina", ".gitignore")
   const nested = await readFile(nestedPath, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
   })
-  if (nested !== undefined) {
-    const lines = nested.split("\n")
-    const filtered = lines.filter((line) => line.trim() !== "!/factory.toml")
-    if (filtered.length !== lines.length) {
-      await writeFile(nestedPath, filtered.join("\n"))
-      changed = true
-    }
-  }
-  return changed
+  if (nested === undefined) return false
+  const lines = nested.split("\n")
+  const filtered = lines.filter((line) => line.trim() !== "!/factory.toml")
+  if (filtered.length === lines.length) return false
+  await writeFile(nestedPath, filtered.join("\n"))
+  return true
+}
+
+/**
+ * Ask Git which factory paths a tracked, in-repository `.gitignore` ignores, so
+ * nested scaffolds, wildcards and negations are evaluated exactly as Git does.
+ * Per-user sources (`core.excludesFile`, `.git/info/exclude`) and untracked
+ * ignore files are not shared with other checkouts and never count as coverage.
+ * Outside a repository nothing counts, leaving the literal root rules to decide.
+ */
+async function trackedIgnoreCoverage(root: string): Promise<Set<string>> {
+  const probe = await git(root, [
+    "check-ignore",
+    "--verbose",
+    "--non-matching",
+    "--no-index",
+    "--",
+    FACTORY_STATE_PROBE,
+    LOCAL_FACTORY_SETTINGS,
+  ])
+  if (probe.code !== 0 && probe.code !== CHECK_IGNORE_NONE_IGNORED) return new Set()
+  const matches = probe.stdout
+    .split("\n")
+    .map((line) => CHECK_IGNORE_LINE_PATTERN.exec(line)?.groups)
+    .filter(
+      (match) =>
+        match?.source &&
+        match.pattern &&
+        !match.pattern.startsWith("!") &&
+        !(posix.isAbsolute(match.source) || match.source.startsWith(".git/")) &&
+        posix.basename(match.source) === ".gitignore",
+    )
+  const tracked = await Promise.all(
+    matches.map(
+      async (match) =>
+        (await git(root, ["ls-files", "--error-unmatch", "--", String(match?.source)])).code === 0,
+    ),
+  )
+  return new Set(matches.filter((_, index) => tracked[index]).map((match) => String(match?.path)))
 }
 
 /**
@@ -118,7 +222,9 @@ export async function loadCheckpoint(root: string, slug: string): Promise<Checkp
     }
     return value as Checkpoint
   } catch (error) {
-    throw new Error(`refused: invalid factory checkpoint at ${path}: ${String(error)}`)
+    throw new Error(`refused: invalid factory checkpoint at ${path}: ${errorMessage(error)}`, {
+      cause: error,
+    })
   }
 }
 
@@ -126,11 +232,10 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false
   const record = value as Record<string, unknown>
   const strings = ["planDir", "baseBranch", "base", "planBranch", "integrationWorktree"]
-  const phases = ["registered", "running", "stopping", "stopped", "integrating", "landed", "failed"]
   return (
     record.slug === slug &&
     strings.every((key) => typeof record[key] === "string" && record[key] !== "") &&
-    phases.includes(String(record.phase)) &&
+    memberOf(CHECKPOINT_PHASES, record.phase) &&
     typeof record.startedAt === "number" &&
     Number.isFinite(record.startedAt) &&
     typeof record.updatedAt === "number" &&
@@ -167,7 +272,7 @@ function validIntegrationProgress(value: unknown): boolean {
         Number.isSafeInteger(record.reviewRecoveries) &&
         record.reviewRecoveries >= 0)) &&
     (record.reviewedHead === undefined ||
-      (typeof record.reviewedHead === "string" && COMMIT_OID_PATTERN.test(record.reviewedHead))) &&
+      (typeof record.reviewedHead === "string" && OBJECT_ID_PATTERN.test(record.reviewedHead))) &&
     (record.openFindings === undefined ||
       (Array.isArray(record.openFindings) && record.openFindings.every(validFinding))) &&
     (record.lastDetail === undefined || typeof record.lastDetail === "string")
@@ -177,11 +282,10 @@ function validIntegrationProgress(value: unknown): boolean {
 function validFinding(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false
   const record = value as Record<string, unknown>
-  const severities = ["blocker", "major", "minor"]
   return (
     typeof record.title === "string" &&
     record.title.trim() !== "" &&
-    (record.severity === undefined || severities.includes(String(record.severity))) &&
+    (record.severity === undefined || memberOf(SEVERITIES, record.severity)) &&
     ["file", "note", "fix"].every(
       (key) => record[key] === undefined || typeof record[key] === "string",
     )
@@ -191,10 +295,9 @@ function validFinding(value: unknown): boolean {
 function validTaskCheckpoint(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false
   const record = value as Record<string, unknown>
-  const stages = ["registered", "develop", "architect", "gate", "review", "land", "done", "failed"]
   const counters = ["transientRetries", "gateAttempts", "reviewAttempts", "mergeAttempts"]
   return (
-    stages.includes(String(record.stage)) &&
+    memberOf(TASK_STAGES, record.stage) &&
     typeof record.worktree === "string" &&
     typeof record.branch === "string" &&
     validDeveloperState(record) &&
@@ -247,7 +350,7 @@ function validDeveloperFailure(value: unknown): boolean {
 const checkpointWrites = new Map<string, Promise<void>>()
 
 /**
- * Refresh updatedAt and capture the snapshot before queuing an atomic file replacement.
+ * Refresh updatedAt and capture the snapshot before queuing an atomic, durable file replacement.
  * Writes to the same run are serialized; a rejected write does not block later saves.
  */
 export function saveCheckpoint(root: string, checkpoint: Checkpoint): Promise<void> {
@@ -264,14 +367,40 @@ export function saveCheckpoint(root: string, checkpoint: Checkpoint): Promise<vo
   })
 }
 
+/**
+ * Replace `state.json` so a crash leaves either the previous or the new complete
+ * snapshot: the temporary file is flushed before the rename, and the directory
+ * entry is flushed after it so the rename itself survives power loss.
+ */
 async function writeCheckpoint(dir: string, text: string): Promise<void> {
   await mkdir(dir, { recursive: true })
   const path = join(dir, `state-${crypto.randomUUID()}.json`)
   try {
-    await writeFile(path, text, { flag: "wx" })
+    const file = await open(path, "wx")
+    try {
+      await file.writeFile(text)
+      await file.sync()
+    } finally {
+      await file.close()
+    }
     await rename(path, join(dir, "state.json"))
   } finally {
     await rm(path, { force: true })
+  }
+  await syncDirectory(dir)
+}
+
+/** Flush a directory entry; platforms that cannot sync directories are tolerated. */
+async function syncDirectory(dir: string): Promise<void> {
+  let handle: FileHandle | undefined
+  try {
+    handle = await open(dir, "r")
+    await handle.sync()
+  } catch (error) {
+    if (!UNSUPPORTED_DIRECTORY_SYNC_CODES.has(String((error as NodeJS.ErrnoException).code)))
+      throw error
+  } finally {
+    await handle?.close()
   }
 }
 
@@ -302,7 +431,7 @@ export function taskState(checkpoint: Checkpoint, taskId: string): TaskCheckpoin
 export async function acquireLock(root: string, slug: string): Promise<() => Promise<void>> {
   const dir = slugDir(root, slug)
   await mkdir(dir, { recursive: true })
-  const lockPath = join(dir, "run.lock")
+  const lockPath = runLockPath(root, slug)
   const guard = join(dir, "lock.guard")
   await mkdir(guard).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "EEXIST") {
@@ -319,6 +448,9 @@ export async function acquireLock(root: string, slug: string): Promise<() => Pro
         `a makina run appears active for plan '${slug}'; if it crashed, remove ${lockPath}`,
       )
     }
+    // No live run owns the lock, so any marker is a leftover; clear it before the
+    // lock becomes visible so a stop requested against this run always survives.
+    await clearStopRequest(root, slug)
     await rm(lockPath, { force: true })
     await writeFile(lockPath, `${JSON.stringify({ pid: process.pid, at: Date.now(), token })}\n`, {
       flag: "wx",
@@ -341,7 +473,7 @@ export async function acquireLock(root: string, slug: string): Promise<() => Pro
 
 /** A live owner never expires solely because a long-running task exceeded the stale age. */
 export async function runLockIsLive(root: string, slug: string): Promise<boolean> {
-  const path = join(slugDir(root, slug), "run.lock")
+  const path = runLockPath(root, slug)
   const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
   })

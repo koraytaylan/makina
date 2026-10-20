@@ -4,7 +4,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const MAX_GIT_BUFFER_BYTES = 67_108_864
-const LOCAL_FACTORY_SETTINGS = ".makina/factory.toml"
+/** Repository-relative path of the gitignored, machine-local factory settings file. */
+export const LOCAL_FACTORY_SETTINGS = ".makina/factory.toml"
+/** A full Git object ID in either the SHA-1 (40 hex) or SHA-256 (64 hex) object format. */
+export const OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u
 
 /** Captured process exit and output; invocation failures are rejected separately. */
 export interface RunResult {

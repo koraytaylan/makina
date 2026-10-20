@@ -1,21 +1,26 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import {
   acquireLock,
+  ensureGitignore,
   loadCheckpoint,
+  requestStop,
   saveCheckpoint,
   slugDir,
+  stopRequestPath,
   taskState,
 } from "../src/checkpoint.ts"
+import { gitOk } from "../src/git.ts"
 import type { Checkpoint } from "../src/types.ts"
 
 const OLD_LOCK_TIME = new Date(0)
 const NONEXISTENT_PID = 2_147_483_647
 const CHECKPOINT_WRITES = 20
 const COMMIT_OID_LENGTH = 40
+const SHA256_OID_LENGTH = 64
 let root = ""
 
 afterEach(async () => {
@@ -180,6 +185,11 @@ test.each([
   { integration: { rounds: 1, stalled: 0, sessionRecoveries: "2" } },
   { integration: { rounds: 1, stalled: 0, reviewRecoveries: -1 } },
   { integration: { rounds: 1, stalled: 0, reviewedHead: "short" } },
+  { integration: { rounds: 1, stalled: 0, reviewedHead: "a".repeat(COMMIT_OID_LENGTH + 1) } },
+  { integration: { rounds: 1, stalled: 0, reviewedHead: "A".repeat(SHA256_OID_LENGTH) } },
+  { integration: { rounds: 1, stalled: 0, reviewedHead: "a".repeat(SHA256_OID_LENGTH + 1) } },
+  { integration: { rounds: 1, stalled: 0, openFindings: [{ title: "x", severity: "high" }] } },
+  { phase: "toString" },
   { integration: { rounds: 1, stalled: 0, openFindings: [{ severity: "major" }] } },
   { integration: [] },
 ])("malformed integration progress is refused: %j", async (invalid) => {
@@ -229,4 +239,149 @@ test.each([
   Object.assign(taskState(checkpoint, "a"), invalid)
   await saveCheckpoint(root, checkpoint)
   await expect(loadCheckpoint(root, checkpoint.slug)).rejects.toThrow("invalid factory checkpoint")
+})
+
+function baseCheckpoint(): Checkpoint {
+  return {
+    slug: "0001-a",
+    planDir: "docs/plans/0001-a",
+    baseBranch: "main",
+    base: "abc",
+    phase: "stopped",
+    planBranch: "plan/0001-a",
+    integrationWorktree: join(root, "wt"),
+    startedAt: 0,
+    updatedAt: 0,
+    tasks: {},
+  }
+}
+
+test("a SHA-256 integration review head survives a snapshot round trip", async () => {
+  await fixture()
+  const checkpoint = baseCheckpoint()
+  checkpoint.integration = { rounds: 1, stalled: 0, reviewedHead: "b".repeat(SHA256_OID_LENGTH) }
+  await saveCheckpoint(root, checkpoint)
+  expect((await loadCheckpoint(root, "0001-a"))?.integration?.reviewedHead).toBe(
+    "b".repeat(SHA256_OID_LENGTH),
+  )
+})
+
+test("an unknown task stage is refused", async () => {
+  await fixture()
+  const checkpoint = baseCheckpoint()
+  Object.assign(taskState(checkpoint, "a"), { stage: "constructor" })
+  await saveCheckpoint(root, checkpoint)
+  await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
+})
+
+test("a durable snapshot leaves no temporary files behind", async () => {
+  await fixture()
+  await saveCheckpoint(root, baseCheckpoint())
+  expect(await readdir(slugDir(root, "0001-a"))).toEqual(["state.json"])
+})
+
+test("an unparsable snapshot reports the parser message without a class prefix and keeps the cause", async () => {
+  await fixture()
+  await mkdir(slugDir(root, "0001-a"), { recursive: true })
+  await writeFile(join(slugDir(root, "0001-a"), "state.json"), "broken json")
+  const error = (await loadCheckpoint(root, "0001-a").catch((caught: unknown) => caught)) as Error
+  expect(error.message).toStartWith("refused: invalid factory checkpoint at ")
+  expect(error.message).not.toContain("SyntaxError")
+  expect(error.cause).toBeInstanceOf(SyntaxError)
+})
+
+test("a stop request needs a live run and refuses a crashed run's stale lock", async () => {
+  await fixture()
+  await expect(requestStop(root, "0001-a")).rejects.toThrow("no active Makina run for 0001-a")
+  const dir = slugDir(root, "0001-a")
+  await mkdir(dir, { recursive: true })
+  const lock = join(dir, "run.lock")
+  await writeFile(lock, JSON.stringify({ pid: NONEXISTENT_PID }))
+  await utimes(lock, OLD_LOCK_TIME, OLD_LOCK_TIME)
+  await expect(requestStop(root, "0001-a")).rejects.toThrow(
+    `no active Makina run for 0001-a (stale lock at ${lock})`,
+  )
+  expect(await Bun.file(stopRequestPath(root, "0001-a")).exists()).toBe(false)
+  await rm(lock)
+  const release = await acquireLock(root, "0001-a")
+  try {
+    await requestStop(root, "0001-a")
+    expect(await Bun.file(stopRequestPath(root, "0001-a")).exists()).toBe(true)
+  } finally {
+    await release()
+  }
+})
+
+test("acquiring the lock clears a leftover marker but a stop sent once the lock exists survives", async () => {
+  await fixture()
+  await mkdir(slugDir(root, "0001-a"), { recursive: true })
+  await writeFile(stopRequestPath(root, "0001-a"), "leftover\n")
+  const release = await acquireLock(root, "0001-a")
+  try {
+    expect(await Bun.file(stopRequestPath(root, "0001-a")).exists()).toBe(false)
+    await requestStop(root, "0001-a")
+  } finally {
+    await release()
+  }
+  expect(await Bun.file(stopRequestPath(root, "0001-a")).exists()).toBe(true)
+})
+
+const SCAFFOLD_IGNORE = "/*\n!/.gitignore\n"
+
+async function repository(): Promise<void> {
+  await fixture()
+  await gitOk(root, ["init", "-q", "-b", "main"])
+}
+
+async function commitAll(message: string): Promise<void> {
+  await gitOk(root, ["add", "-A"])
+  await gitOk(root, [
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.com",
+    "commit",
+    "-q",
+    "-m",
+    message,
+  ])
+}
+
+test("a committed nested scaffold already covers factory state and settings", async () => {
+  await repository()
+  await mkdir(join(root, ".makina"), { recursive: true })
+  await writeFile(join(root, ".makina", ".gitignore"), SCAFFOLD_IGNORE)
+  await commitAll("chore: scaffold makina")
+  expect(await ensureGitignore(root)).toBe(false)
+  expect(await Bun.file(join(root, ".gitignore")).exists()).toBe(false)
+})
+
+test("a legacy scaffold exception is repaired before coverage is evaluated", async () => {
+  await repository()
+  await mkdir(join(root, ".makina"), { recursive: true })
+  await writeFile(join(root, ".makina", ".gitignore"), `${SCAFFOLD_IGNORE}!/factory.toml\n`)
+  await commitAll("chore: scaffold makina")
+  expect(await ensureGitignore(root)).toBe(true)
+  expect(await readFile(join(root, ".makina", ".gitignore"), "utf8")).toBe(SCAFFOLD_IGNORE)
+  expect(await Bun.file(join(root, ".gitignore")).exists()).toBe(false)
+})
+
+test("untracked or per-user ignore sources do not count as shared coverage", async () => {
+  await repository()
+  await mkdir(join(root, ".makina"), { recursive: true })
+  await writeFile(join(root, ".makina", ".gitignore"), SCAFFOLD_IGNORE)
+  await mkdir(join(root, ".git", "info"), { recursive: true })
+  await writeFile(join(root, ".git", "info", "exclude"), "/.makina/\n")
+  expect(await ensureGitignore(root)).toBe(true)
+  const text = await readFile(join(root, ".gitignore"), "utf8")
+  expect(text).toContain("/.makina/factory/")
+  expect(text).toContain("/.makina/factory.toml")
+})
+
+test("a negated committed rule leaves the settings uncovered", async () => {
+  await repository()
+  await writeFile(join(root, ".gitignore"), "/.makina/factory/\n.makina/*\n!.makina/factory.toml\n")
+  await commitAll("chore: ignore rules")
+  expect(await ensureGitignore(root)).toBe(true)
+  expect(await readFile(join(root, ".gitignore"), "utf8")).toEndWith("/.makina/factory.toml\n")
 })
