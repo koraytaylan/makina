@@ -92,7 +92,8 @@ function validActivity(value: unknown): value is FactoryActivity {
 
 /**
  * Estimate wall-clock remaining work from completed units and the elapsed
- * observation window. Unknown or unreasonably long estimates are unbounded.
+ * observation window. Only finished work reports zero; unknown, overdue or
+ * unreasonably long estimates for pending work are unbounded.
  */
 export function estimateRemainingMs(
   activity: FactoryActivity,
@@ -106,7 +107,8 @@ export function estimateRemainingMs(
   const idle = now - activity.lastProgressAt
   if (idle > Math.max(perUnit * STALL_FACTOR, MIN_STALL_MS)) return undefined
   const remaining = perUnit * (activity.total - activity.completed) - idle
-  if (!Number.isFinite(remaining) || remaining < 0) return 0
+  // Pending work never has zero time left: an overdue estimate is unknown, not done.
+  if (!Number.isFinite(remaining) || remaining <= 0) return undefined
   return remaining <= MAX_REASONABLE_ETA_MS ? remaining : undefined
 }
 

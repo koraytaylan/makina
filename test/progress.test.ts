@@ -28,6 +28,13 @@ const MINUTES_DURATION_MS = 125_000
 /** Idle time past twice the per-unit pace but inside the five-minute minimum stall grace. */
 const IDLE_WITHIN_GRACE_MS = 240_000
 const MINIMUM_STALL_GRACE_MS = 300_000
+/** Units finished before the overdue poll: one of seventy remains. */
+const NEARLY_DONE_UNITS = 69
+const ALL_UNITS = 70
+/** Six seconds per unit across the sixty-nine finished units. */
+const NEARLY_DONE_OBSERVED_MS = 414_000
+/** Idle time past the last unit's six-second estimate but inside the stall grace. */
+const OVERDUE_IDLE_MS = 30_000
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
@@ -79,6 +86,17 @@ test("fast units keep an estimate through the minimum stall grace, then become u
   expect(
     estimateRemainingMs(fast, MILLISECONDS_PER_MINUTE + MINIMUM_STALL_GRACE_MS + ONE_SECOND),
   ).toBeUndefined()
+})
+
+test("overdue pending work renders the infinity symbol instead of a zero estimate", () => {
+  const overdue = activity({
+    completed: NEARLY_DONE_UNITS,
+    total: ALL_UNITS,
+    lastProgressAt: NEARLY_DONE_OBSERVED_MS,
+  })
+  const now = NEARLY_DONE_OBSERVED_MS + OVERDUE_IDLE_MS
+  expect(estimateRemainingMs(overdue, now)).toBeUndefined()
+  expect(formatRemaining(overdue, now)).toBe("remaining ∞")
 })
 
 test("durations render seconds, then minutes and seconds, then hours and minutes", () => {
