@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
+import { dashboardSidebarWidth, detailContentWidth } from "../src/dashboardLayout.ts"
 
-const source = await readFile(new URL("../src/tuiDashboard.tsx", import.meta.url), "utf8")
+const dashboardSource = await readFile(new URL("../src/tuiDashboard.tsx", import.meta.url), "utf8")
+const source = await readFile(new URL("../src/dashboardLayout.ts", import.meta.url), "utf8")
 const packet = await readFile(
   new URL(
     "../docs/plans/0001-dashboard-wave-chart/tasks/0102-pure-wave-layout.md",
@@ -15,6 +17,8 @@ const TERMINAL_DETAIL = 55
 const DETAIL_TARGET = 24
 const NARROW_CONTENT = 9
 const COMPACT_WAVES = 4
+/** The detail scrollbox's vertical scrollbar column, shown whenever its content overflows. */
+const SCROLLBAR_COLUMNS = 1
 
 function numeric(text: string, pattern: RegExp): number {
   const value = pattern.exec(text)?.[1]
@@ -25,13 +29,13 @@ function numeric(text: string, pattern: RegExp): number {
 const sidebarMinimum = numeric(source, /const SIDEBAR_MIN_WIDTH = ([\d.]+)/u)
 const sidebarMaximum = numeric(source, /const SIDEBAR_MAX_WIDTH = ([\d.]+)/u)
 const sidebarRatio = numeric(source, /const SIDEBAR_WIDTH_RATIO = ([\d.]+)/u)
-const actualSidebarMinimum = numeric(source, /minWidth=\{(\d+)\}/u)
-const left = numeric(source, /paddingLeft=\{(\d+)\}/u)
-const right = numeric(source, /paddingRight=\{(\d+)\}/u)
+const left = numeric(dashboardSource, /paddingLeft=\{(\d+)\}/u)
+const right = numeric(dashboardSource, /paddingRight=\{(\d+)\}/u)
 const label = numeric(packet, /LABEL_COLUMN_MIN = (\d+)/u)
 const gutter = numeric(packet, /LABEL_GUTTER = (\d+)/u)
 const wave = numeric(packet, /WAVE_COLUMN_MIN = (\d+)/u)
 
+/** Detail viewport columns beside the sidebar and inside the pane's padding. */
 function contentWidth(terminal: number): number {
   return (
     terminal -
@@ -42,9 +46,17 @@ function contentWidth(terminal: number): number {
 }
 
 test("preserved sidebar and padding cannot expose detail in a 24-column terminal", () => {
-  expect(actualSidebarMinimum).toBe(sidebarMinimum)
+  expect(dashboardSidebarWidth(TERMINAL_DETAIL)).toBe(sidebarMinimum)
   expect(sidebarMinimum).toBeGreaterThan(TERMINAL_CLIPPED)
   expect(contentWidth(TERMINAL_CLIPPED)).toBeLessThanOrEqual(0)
+  expect(dashboardSidebarWidth(TERMINAL_CLIPPED)).toBe(TERMINAL_CLIPPED)
+  expect(detailContentWidth(TERMINAL_CLIPPED)).toBe(0)
+})
+
+test("the timeline is laid out one column inside the viewport to leave room for the scrollbar", () => {
+  for (const terminal of [TERMINAL_NARROW, TERMINAL_DETAIL]) {
+    expect(detailContentWidth(terminal)).toBe(contentWidth(terminal) - SCROLLBAR_COLUMNS)
+  }
 })
 
 test("a real 55-column terminal supplies the required 24-column detail viewport", () => {
@@ -103,7 +115,7 @@ const FALLBACK_ROW_COLUMNS = 17
 const WORKSTREAM_INDENT_COLUMNS = 4
 const COMPACT_LABEL_COLUMNS = 26
 const COMPACT_WORKSTREAM_ROW_COLUMNS = 30
-const DETAIL_PADDING_COLUMNS = 3
+const DETAIL_PADDING_COLUMNS = 4
 const DETAIL_LEFT_PADDING_COLUMNS = 2
 const DETAIL_RIGHT_PADDING_COLUMNS = 1
 const MINIMAL_GROUP_HEADER_COLUMNS = 24
@@ -145,11 +157,11 @@ test("Timeline minimal group header fits the 55-column terminal detail viewport"
   expect(detailPadding).toBe(DETAIL_PADDING_COLUMNS)
   expect(left).toBe(DETAIL_LEFT_PADDING_COLUMNS)
   expect(right).toBe(DETAIL_RIGHT_PADDING_COLUMNS)
-  expect(detailPadding).toBe(left + right)
+  expect(detailPadding).toBe(left + right + SCROLLBAR_COLUMNS)
   const header = `▾ ${timelineUngroupedLabel} · 1 task`
   const detailWidth = contentWidth(TERMINAL_DETAIL)
   expect(header.length).toBe(MINIMAL_GROUP_HEADER_COLUMNS)
   expect(detailWidth).toBe(DETAIL_TARGET)
-  expect(detailWidth).toBe(TERMINAL_DETAIL - sidebarMinimum - detailPadding)
+  expect(detailWidth).toBe(TERMINAL_DETAIL - sidebarMinimum - detailPadding + SCROLLBAR_COLUMNS)
   expect(header.length).toBeLessThanOrEqual(detailWidth)
 })

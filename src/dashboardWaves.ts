@@ -54,6 +54,10 @@ export interface WaveRow<T extends WaveTask = WaveTask> {
   label: string
   /** Absolute chart alignment spaces and glyphs, empty for all other rows. */
   bar: string
+  /** Display column where the chart glyph run starts; 0 for rows without a bar. */
+  barOffset: number
+  /** The chart glyph run alone, without alignment spaces; empty for rows without a bar. */
+  glyphs: string
   /** Complete textual fallback, available for every row in either mode. */
   line: string
 }
@@ -78,6 +82,8 @@ const LABEL_COLUMN_MIN = 12
 const LABEL_GUTTER = 1
 const COMPACT_LABEL_LIMIT = 26
 const REASON_LABEL_LIMIT = 80
+const ELLIPSIS = "…"
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
 
 const TIMELINE_SUBTITLE = "Timeline — logical order, not elapsed time"
 const TIMELINE_UNGROUPED_LABEL = "No workstream"
@@ -277,10 +283,56 @@ function resolveNodes(nodes: Node[]): number {
   return assignWaves(state.finished)
 }
 
-/** Truncate by Unicode code points with the sidebar's exact ellipsis policy. */
+/** Terminal display columns of `value`: wide (CJK, emoji) graphemes count two, combining marks zero. */
+export function displayWidth(value: string): number {
+  return Bun.stringWidth(value)
+}
+
+const ELLIPSIS_WIDTH = displayWidth(ELLIPSIS)
+
+/**
+ * Fit `value` into `limit` terminal columns with the sidebar's exact ellipsis
+ * policy. Width is measured in display columns and the cut falls on a grapheme
+ * boundary, so wide characters never overflow the column and no grapheme is
+ * split; a nonpositive limit yields the empty string.
+ */
 export function truncateLabel(value: string, limit: number): string {
-  const chars = [...value]
-  return chars.length <= limit ? value : `${chars.slice(0, limit - 1).join("")}…`
+  const budget = Math.max(0, Math.floor(limit))
+  if (displayWidth(value) <= budget) {
+    return value
+  }
+  if (budget < ELLIPSIS_WIDTH) {
+    return ""
+  }
+  const room = budget - ELLIPSIS_WIDTH
+  let kept = ""
+  let width = 0
+  for (const { segment } of graphemes.segment(value)) {
+    const segmentWidth = displayWidth(segment)
+    if (width + segmentWidth > room) {
+      break
+    }
+    kept += segment
+    width += segmentWidth
+  }
+  return `${kept}${ELLIPSIS}`
+}
+
+/** Right-pad `value` with spaces to exactly `width` display columns (never shortening it). */
+export function padLabel(value: string, width: number): string {
+  return value + " ".repeat(Math.max(0, width - displayWidth(value)))
+}
+
+/**
+ * The part of a chart row drawn after its label: alignment spaces measured from
+ * the label's actual display width, then the glyph run, so the bar starts at
+ * its absolute column whatever characters the label contains.
+ */
+export function chartBarTail(row: Pick<WaveRow, "label" | "barOffset" | "glyphs">): string {
+  if (!row.glyphs) {
+    return ""
+  }
+  return " ".repeat(Math.max(0, row.barOffset - displayWidth(row.label))) + row.glyphs
 }
 
 /** Shorten a stop or failure cause identically on every TUI surface. */
@@ -311,20 +363,20 @@ function displayRow<T extends WaveTask>(node: Node<T>, layout: Geometry): WaveRo
   const { task, wave } = node
   const stage = task.stage === undefined ? "" : ` (${task.stage})`
   const raw = truncateLabel(`${task.id}: ${task.title}${stage}`, layout.labelWidth)
-  const label = layout.chart ? raw.padEnd(layout.labelWidth) : raw
+  const label = layout.chart ? padLabel(raw, layout.labelWidth) : raw
   const reasons = UNRESOLVED_REASONS.filter((reason) => node.reasons.has(reason))
   const prefix = wave === undefined ? `! ${reasons.join(", ")}` : `W${wave + 1}`
-  const bar =
-    layout.chart && wave !== undefined
-      ? " ".repeat(layout.labelWidth + LABEL_GUTTER + wave * layout.waveColumnWidth) +
-        WAVE_STATUS_GLYPHS[task.status].repeat(layout.waveColumnWidth)
-      : ""
+  const charted = layout.chart && wave !== undefined
+  const barOffset = charted ? layout.labelWidth + LABEL_GUTTER + wave * layout.waveColumnWidth : 0
+  const glyphs = charted ? WAVE_STATUS_GLYPHS[task.status].repeat(layout.waveColumnWidth) : ""
   return {
     task,
     wave,
     reasons,
     label,
-    bar,
+    bar: glyphs ? " ".repeat(barOffset) + glyphs : "",
+    barOffset,
+    glyphs,
     line: `${prefix} · ${label} [${taskStatusLabel(task.status)}]`,
   }
 }

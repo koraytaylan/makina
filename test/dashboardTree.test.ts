@@ -48,13 +48,13 @@ function tree(plans: DashboardPlan[], branches: string[] = []) {
   return flattenTree({
     plans,
     branches,
-    expanded: plans.map((entry) => entry.slug),
+    expanded: plans.map(planIdentity),
     views: plans.map((entry) => timelineView(entry.tasks, WIDTH)),
   })
 }
 
-function expand(slug: string, item: TreeItem): string {
-  const key = treeBranchKey(slug, item)
+function expand(owner: DashboardPlan, item: TreeItem): string {
+  const key = treeBranchKey(planIdentity(owner), item)
   if (!key) throw new Error("Expected an expandable task branch")
   return key
 }
@@ -64,10 +64,10 @@ test("task hierarchy preserves duplicate occurrences, fallback groups, and sourc
   const plans = [owner]
   const root: TreeItem = { kind: "tasks", planIndex: 0 }
   expect(tree(plans).map((item) => item.kind)).toEqual(["plan", "timeline", "tasks", "file"])
-  const branches = [expand(owner.slug, root)]
+  const branches = [expand(owner, root)]
   const headers = tree(plans, branches).filter((item) => item.kind === "workstream")
   expect(headers).toHaveLength(2)
-  branches.push(...headers.map((item) => expand(owner.slug, item)))
+  branches.push(...headers.map((item) => expand(owner, item)))
   const items = tree(plans, branches)
   const leaves = items.filter((item) => item.kind === "task")
   expect(leaves.map((item) => owner.files[item.fileIndex]?.path)).toEqual([
@@ -89,9 +89,9 @@ test("task hierarchy preserves duplicate occurrences, fallback groups, and sourc
 test("same-named workstreams and expansion state stay isolated per plan", () => {
   const plans = [plan("one", [task("First", "Shared")]), plan("two", [task("Second", "Shared")])]
   const roots = tree(plans).filter((item) => item.kind === "tasks")
-  const branches = roots.map((item) => expand(plans[item.planIndex]!.slug, item))
+  const branches = roots.map((item) => expand(plans[item.planIndex]!, item))
   const headers = tree(plans, branches).filter((item) => item.kind === "workstream")
-  branches.push(expand(plans[0]!.slug, headers[0]!))
+  branches.push(expand(plans[0]!, headers[0]!))
   const items = tree(plans, branches)
   expect(items.filter((item) => item.kind === "task").map((item) => item.planIndex)).toEqual([0])
   expect(treeParentIndex(items, headers[1]!)).toBe(
@@ -112,7 +112,7 @@ test("empty and entirely ungrouped plans retain an expandable Tasks root", () =>
   const plans = [plan("empty", []), flat]
   const branches = tree(plans)
     .filter((item) => item.kind === "tasks")
-    .map((item) => expand(plans[item.planIndex]!.slug, item))
+    .map((item) => expand(plans[item.planIndex]!, item))
   const items = tree(plans, branches)
   expect(items.filter((item) => item.kind === "workstream").map((item) => item.planIndex)).toEqual([
     1,
@@ -141,11 +141,21 @@ test("empty and entirely ungrouped plans retain an expandable Tasks root", () =>
 
 test("selection identity follows a row when plans are inserted above it", () => {
   const original = [plan("0001-a", [task("one")])]
-  const before = flattenTree({ plans: original, expanded: ["0001-a"], branches: [], views: [] })
+  const before = flattenTree({
+    plans: original,
+    expanded: [planIdentity(original[0]!)],
+    branches: [],
+    views: [],
+  })
   const fileIndex = before.findIndex((item) => item.kind === "file")
   const key = treeSelectionKey(original, before, fileIndex)!
   const reloaded = [plan("0002-z", []), ...original]
-  const after = flattenTree({ plans: reloaded, expanded: ["0001-a"], branches: [], views: [] })
+  const after = flattenTree({
+    plans: reloaded,
+    expanded: [planIdentity(original[0]!)],
+    branches: [],
+    views: [],
+  })
   const relocated = relocateTreeSelection(reloaded, after, key)!
   expect(relocated.exact).toBe(true)
   expect(after[relocated.index]).toMatchObject({ kind: "file", planIndex: 1 })
@@ -154,7 +164,12 @@ test("selection identity follows a row when plans are inserted above it", () => 
 
 test("a vanished row falls back to its plan row and a vanished plan to nothing", () => {
   const original = [plan("0001-a", [task("one")])]
-  const before = flattenTree({ plans: original, expanded: ["0001-a"], branches: [], views: [] })
+  const before = flattenTree({
+    plans: original,
+    expanded: [planIdentity(original[0]!)],
+    branches: [],
+    views: [],
+  })
   const key = treeSelectionKey(
     original,
     before,
@@ -175,4 +190,36 @@ test("staged, batch and published copies of one slug have distinct identities", 
   const batch = { ...staged, planningBranch: "plans/a" }
   const copies = [published, staged, batch]
   expect(new Set(copies.map(planIdentity)).size).toBe(copies.length)
+})
+
+test("a published plan and a staged copy sharing its slug keep separate expansion state", () => {
+  const published = plan("0001-a", [task("Published", "Shared")])
+  const staged = { ...plan("0001-a", [task("Draft", "Shared")]), staged: true }
+  const plans = [published, staged]
+  const views = plans.map((entry) => timelineView(entry.tasks, WIDTH))
+  const onlyPublished = flattenTree({
+    plans,
+    expanded: [planIdentity(published)],
+    branches: [],
+    views,
+  })
+  expect(onlyPublished.map((item) => [item.kind, item.planIndex])).toEqual([
+    ["plan", 0],
+    ["timeline", 0],
+    ["tasks", 0],
+    ["file", 0],
+    ["plan", 1],
+  ])
+  const both = plans.map(planIdentity)
+  const root: TreeItem = { kind: "tasks", planIndex: 0 }
+  const branches = [expand(published, root)]
+  const items = flattenTree({ plans, expanded: both, branches, views })
+  expect(items.filter((item) => item.kind === "workstream").map((item) => item.planIndex)).toEqual([
+    0,
+  ])
+  const stagedRoot = items.find((item) => item.kind === "tasks" && item.planIndex === 1)!
+  const option = (owner: DashboardPlan, item: TreeItem, index: number) =>
+    taskTreeOption({ item, plan: owner, view: views[index], branches, limit: WIDTH })?.name
+  expect(option(published, root, 0)).toBe("  ▾ Tasks")
+  expect(option(staged, stagedRoot, 1)).toBe("  ▸ Tasks")
 })

@@ -4,10 +4,16 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { RGBA, TextRenderable } from "@opentui/core"
+import { MarkdownRenderable, RGBA, ScrollBoxRenderable, TextRenderable } from "@opentui/core"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
+import {
+  DASHBOARD_DETAIL_ID,
+  DASHBOARD_SIDEBAR_ID,
+  dashboardSidebarWidth,
+  detailContentWidth,
+} from "../src/dashboardLayout.ts"
 import { truncateLabel } from "../src/dashboardWaves.ts"
 import { noop } from "../src/noop.ts"
 import { MakinaDashboard } from "../src/tuiDashboard.tsx"
@@ -20,6 +26,10 @@ const FRAME_HEIGHT = 60
 const NARROW_WIDTH = 40
 const COMPACT_WIDTH = 55
 const SMALLEST_WIDTH = 24
+/** Panel widths where the sidebar sits at its minimum clamp, just above it, and on its ratio. */
+const SIDEBAR_MIN_CLAMP_WIDTH = 60
+const SIDEBAR_MID_WIDTH = 85
+const SIDEBAR_RATIO_WIDTH = 150
 const SLUG = "0001-widget"
 const ACCENT_HUE_STEP = 400
 const SUBTITLE = "Timeline — logical order, not elapsed time"
@@ -131,6 +141,7 @@ function dashboardTokens() {
 function dashboardHarness(running = false) {
   let tick = noop
   const commands = new Map<string, { run: () => unknown; enabled?: boolean | (() => boolean) }>()
+  const modes = new Map<string, string | undefined>()
   const originalSetInterval = globalThis.setInterval
   spyOn(globalThis, "setInterval").mockImplementation(
     new Proxy(originalSetInterval, {
@@ -145,10 +156,12 @@ function dashboardHarness(running = false) {
     }),
   )
   const layer: TuiContext["keymap"]["layer"] = (factory) => {
-    for (const command of factory().commands ?? []) {
+    const declared = factory()
+    for (const command of declared.commands ?? []) {
       // Inline commands without ids cannot be captured or run by id.
       if (command.id && command.run) {
         commands.set(command.id, { run: command.run, enabled: command.enabled })
+        modes.set(command.id, declared.mode)
       }
     }
     return noop
@@ -168,6 +181,17 @@ function dashboardHarness(running = false) {
     context,
     onClose: mock(noop),
     tick: () => tick(),
+    /**
+     * Whether the host keymap would dispatch a command while `active` is the
+     * current input mode: a layer without a mode belongs to the base mode and
+     * only "global" opts out of mode filtering.
+     */
+    reachable(id: string, active: string) {
+      const command = `makina.dashboard.${id}`
+      if (!commands.has(command)) throw new Error(`Missing command ${id}`)
+      const mode = modes.get(command) ?? "base"
+      return mode === "global" || mode === active
+    },
     run(id: string) {
       const command = commands.get(`makina.dashboard.${id}`)
       if (!command) throw new Error(`Missing command ${id}`)
@@ -945,3 +969,138 @@ test("an older reload that resolves last never replaces a newer snapshot", async
   expect(frame).toContain("Status: Fresh status")
   expect(frame).not.toContain("Stale status")
 })
+
+/** Host services for run admission that also record toasts and gate session creation. */
+function recordingRunServices(
+  harness: ReturnType<typeof dashboardHarness>,
+  create: () => Promise<{ id: string }> = () => Promise.resolve({ id: "run-session" }),
+) {
+  const sent = runServices(harness)
+  const toasts: { title?: string; message: string }[] = []
+  const created = mock(create)
+  Object.assign(harness.context.client.session, { create: created })
+  Object.assign(harness.context.ui, {
+    toast: {
+      show: (toast: { title?: string; message: string }) => {
+        toasts.push(toast)
+        return Promise.resolve()
+      },
+    },
+  })
+  return { sent, toasts, created }
+}
+
+/** Serve `plans` (derived from the real fixture snapshot) for every dashboard load. */
+async function servePlans(
+  derive: (
+    plans: Awaited<ReturnType<typeof import("../src/dashboard.ts").loadDashboardPlans>>,
+  ) => unknown[],
+) {
+  const dashboardModule = await import("../src/dashboard.ts")
+  const plans = await dashboardModule.loadDashboardPlans(root)
+  spyOn(dashboardModule, "loadDashboardPlans").mockImplementation(() =>
+    Promise.resolve(derive(plans) as typeof plans),
+  )
+}
+
+test("dashboard keys are base-mode bindings that go quiet while a host dialog is modal", async () => {
+  await fixture([packet("a", "Ash")])
+  const harness = await renderDashboard()
+  for (const id of ["run", "stop", "refresh", "close.q", "close.escape", "tree.collapse", "pane"]) {
+    expect(harness.reachable(id, "base")).toBe(true)
+    expect(harness.reachable(id, "modal")).toBe(false)
+  }
+})
+
+test("two quick run presses create exactly one run session", async () => {
+  await fixture([packet("a", "Ash")])
+  const harness = await renderDashboard()
+  const pending = Promise.withResolvers<{ id: string }>()
+  const services = recordingRunServices(harness, () => pending.promise)
+  harness.run("run")
+  harness.run("run")
+  await settle()
+  expect(services.created).toHaveBeenCalledTimes(1)
+  pending.resolve({ id: "run-session" })
+  await settle()
+  expect(services.sent).toEqual([expect.objectContaining({ name: "makina-implement", text: SLUG })])
+  expect(services.toasts.at(-1)?.title).toBe("Makina run requested")
+  // The guard is released once the first request settles.
+  services.created.mockImplementation(() => Promise.resolve({ id: "run-session" }))
+  harness.run("run")
+  await settle()
+  expect(services.created).toHaveBeenCalledTimes(2)
+})
+
+test("a landed plan is refused without creating a session", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) => plans.map((plan) => ({ ...plan, execution: "complete" })))
+  const harness = await renderDashboard()
+  await waitFrame("Execution: complete")
+  const services = recordingRunServices(harness)
+  harness.run("run")
+  await settle()
+  expect(services.created).not.toHaveBeenCalled()
+  expect(services.sent).toEqual([])
+  expect(services.toasts).toEqual([
+    expect.objectContaining({ message: `${SLUG} has already landed.` }),
+  ])
+})
+
+test("a staged copy sharing a published slug expands separately and names its approval", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) => [
+    ...plans,
+    { ...plans[0]!, staged: true, status: "Draft — staged", checkpoint: undefined },
+    { ...plans[0]!, staged: true, planningBranch: "plans/widget", checkpoint: undefined },
+  ])
+  const harness = await renderDashboard()
+  let frame = await waitFrame([`${SLUG} · draft`, `${SLUG} · pending`])
+  harness.run("tree.expand.right")
+  frame = await waitFrame("Timeline")
+  expect(occurrences(frame, "Timeline")).toBe(1)
+  expect(frame).toContain(`▸ ${SLUG} · draft`)
+  const services = recordingRunServices(harness)
+  harness.run("tree.collapse")
+  harness.run("plan.next")
+  harness.run("run")
+  harness.run("plan.next")
+  harness.run("run")
+  await settle()
+  expect(services.created).not.toHaveBeenCalled()
+  expect(services.toasts.map((toast) => toast.message)).toEqual([
+    `Legacy draft pending approval: run /makina-plan-approve legacy/${SLUG}`,
+    "Pending approval: run /makina-plan-approve plans/widget",
+  ])
+})
+
+const SIDEBAR_GEOMETRY_WIDTHS = [
+  SIDEBAR_MIN_CLAMP_WIDTH,
+  SIDEBAR_MID_WIDTH,
+  SIDEBAR_RATIO_WIDTH,
+  WIDE_WIDTH,
+]
+const OVERFLOWING_ROWS = 80
+
+for (const width of SIDEBAR_GEOMETRY_WIDTHS) {
+  test(`sidebar renders at its computed width and the detail content fits at width ${width}`, async () => {
+    await fixture(
+      Array.from({ length: OVERFLOWING_ROWS }, (_, index) => packet(`t${index}`, `Row ${index}`)),
+    )
+    const harness = await renderDashboard(width)
+    selectTimeline(harness)
+    await waitFrame("t0: Row 0")
+    const sidebar = setup?.renderer.root.findDescendantById(DASHBOARD_SIDEBAR_ID)
+    const detail = setup?.renderer.root.findDescendantById(DASHBOARD_DETAIL_ID)
+    expect(sidebar?.width).toBe(dashboardSidebarWidth(width))
+    if (!(detail instanceof ScrollBoxRenderable)) throw new Error("Missing detail scrollbox")
+    // Full-width markdown spans exactly the columns the timeline is laid out for.
+    const markdown = detail.content
+      .getChildren()
+      .filter((child) => child instanceof MarkdownRenderable)
+    expect(markdown.length).toBeGreaterThan(0)
+    for (const child of markdown) {
+      expect(child.width).toBeGreaterThanOrEqual(detailContentWidth(width))
+    }
+  })
+}

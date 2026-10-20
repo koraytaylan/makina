@@ -21,6 +21,13 @@ import {
   sameDashboardPlans,
 } from "./dashboard.ts"
 import {
+  DASHBOARD_DETAIL_ID,
+  DASHBOARD_SIDEBAR_ID,
+  dashboardLabelLimit,
+  dashboardSidebarWidth,
+  detailContentWidth,
+} from "./dashboardLayout.ts"
+import {
   chartTaskStatus,
   dashboardTaskStatus,
   TASK_STATUS_WIDTH,
@@ -28,6 +35,7 @@ import {
 } from "./dashboardTaskStatus.ts"
 import {
   flattenTree,
+  planIdentity,
   relocateTreeSelection,
   type TreeItem,
   taskTreeOption,
@@ -36,6 +44,7 @@ import {
   treeSelectionKey,
 } from "./dashboardTree.ts"
 import {
+  chartBarTail,
   type TimelineView,
   timelineView,
   truncateLabel,
@@ -44,16 +53,12 @@ import {
   type WaveStatus,
 } from "./dashboardWaves.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
+import { invokingLocation } from "./tuiCommand.ts"
 
-const SIDEBAR_MAX_WIDTH = 52
-const SIDEBAR_MIN_WIDTH = 28
-const SIDEBAR_WIDTH_RATIO = 0.34
-const SIDEBAR_LABEL_MIN_WIDTH = 12
-const SIDEBAR_LABEL_PADDING = 5
-const DETAIL_PADDING = 3
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
+const PLAN_ENTRY_PENDING_SUFFIX = " · pending"
+const PLAN_ENTRY_DRAFT_SUFFIX = " · draft"
 const TIMELINE_ROW_INDENT = "  "
 const TIMELINE_ROW_NAME = "Timeline"
 const TIMELINE_GROUP_HEADER_TEMPLATE = "{marker} {label} · {count}"
@@ -79,16 +84,17 @@ type DashboardSelection = ReturnType<typeof dashboardSelection>
 /** Timeline-pane navigation over the selected plan's timeline. */
 type DashboardTimelineNavigation = ReturnType<typeof dashboardTimelineNavigation>
 
-function workstreamCollapseKey(slug: string, groupKey: string): string {
-  return `${slug}\u0000${groupKey}`
+/** Collapse identity of one timeline workstream, scoped to its plan entry's identity. */
+function workstreamCollapseKey(owner: string, groupKey: string): string {
+  return JSON.stringify([owner, groupKey])
 }
 
-/** Predicate telling whether a timeline workstream of the given plan is collapsed. */
+/** Predicate telling whether a timeline workstream of the given plan entry is collapsed. */
 function workstreamCollapsed(
   collapsedWorkstreams: () => string[],
-  slug: () => string,
+  owner: () => string,
 ): (groupKey: string) => boolean {
-  return (groupKey) => collapsedWorkstreams().includes(workstreamCollapseKey(slug(), groupKey))
+  return (groupKey) => collapsedWorkstreams().includes(workstreamCollapseKey(owner(), groupKey))
 }
 
 /** Position-independent identity of a timeline row: its group plus its packet source. */
@@ -108,11 +114,12 @@ function dashboardTimelineNavigation(options: {
 }) {
   const { state, selection, views } = options
   const view = () => views()[selection.activeItem()?.planIndex ?? -1]
-  const collapsed = workstreamCollapsed(state.collapsedWorkstreams, () => selection.current()!.slug)
+  const owner = () => planIdentity(selection.current()!)
+  const collapsed = workstreamCollapsed(state.collapsedWorkstreams, owner)
   const items = createMemo(() => timelineItems(view(), collapsed))
   const selected = createMemo(() => items()[Math.min(state.timelineSelected(), items().length - 1)])
   const setCollapsed = (key: string, value: boolean) =>
-    setWorkstreamCollapsed(state, selection.current()!.slug, key, value)
+    setWorkstreamCollapsed(state, owner(), key, value)
   const enter = () => {
     state.setTimelineFile(undefined)
     state.setTimelineSelected(0)
@@ -183,11 +190,11 @@ function restoreTimelineSelection(
 
 function setWorkstreamCollapsed(
   state: DashboardSignals,
-  slug: string,
+  owner: string,
   key: string,
   value: boolean,
 ): void {
-  const identity = workstreamCollapseKey(slug, key)
+  const identity = workstreamCollapseKey(owner, key)
   state.setCollapsedWorkstreams((keys) =>
     value ? [...new Set([...keys, identity])] : keys.filter((entry) => entry !== identity),
   )
@@ -289,7 +296,7 @@ export interface MakinaDashboardProps {
   context: TuiContext
 }
 
-/** Render periodically refreshed plan state with run/resume and confirmed cooperative-stop actions. */
+/** Render periodically refreshed plan state with run/resume and confirmed immediate-stop actions. */
 export function MakinaDashboard(props: MakinaDashboardProps) {
   const renderer = useRenderer()
   const state = createDashboardSignals()
@@ -595,34 +602,17 @@ function expandDashboardSelection(options: {
   state: DashboardSignals
 }): void {
   const { item, state } = options
-  if (!item || item.kind === "file") return
-  const slug = state.plans()[item.planIndex]?.slug
-  if (!slug) return
-  const key = treeBranchKey(slug, item)
-  if (key) {
-    state.setBranches((keys) => (keys.includes(key) ? keys : [...keys, key]))
+  const plan = item && item.kind !== "file" ? state.plans()[item.planIndex] : undefined
+  if (!(item && plan)) {
     return
   }
-  if (item.kind !== "plan") return
-  if (!state.expanded().includes(slug)) state.setExpanded((items) => [...items, slug])
-}
-
-function dashboardSidebarWidth(panelWidth: number): number {
-  return Math.min(
-    SIDEBAR_MAX_WIDTH,
-    Math.max(SIDEBAR_MIN_WIDTH, Math.floor(panelWidth * SIDEBAR_WIDTH_RATIO)),
-  )
-}
-
-function dashboardLabelLimit(panelWidth: number): number {
-  return Math.max(
-    SIDEBAR_LABEL_MIN_WIDTH,
-    dashboardSidebarWidth(panelWidth) - SIDEBAR_LABEL_PADDING,
-  )
-}
-
-function detailContentWidth(panelWidth: number): number {
-  return panelWidth - dashboardSidebarWidth(panelWidth) - DETAIL_PADDING
+  const owner = planIdentity(plan)
+  const key = treeBranchKey(owner, item)
+  if (key) {
+    state.setBranches((keys) => (keys.includes(key) ? keys : [...keys, key]))
+  } else if (item.kind === "plan" && !state.expanded().includes(owner)) {
+    state.setExpanded((items) => [...items, owner])
+  }
 }
 
 function collapseDashboardSelection(options: {
@@ -635,15 +625,16 @@ function collapseDashboardSelection(options: {
   if (!item) return
   const plan = state.plans()[item.planIndex]
   if (!plan) return
+  const owner = planIdentity(plan)
   if (item.kind === "plan") {
-    if (state.expanded().includes(plan.slug)) {
-      state.setExpanded((keys) => keys.filter((entry) => entry !== plan.slug))
+    if (state.expanded().includes(owner)) {
+      state.setExpanded((keys) => keys.filter((entry) => entry !== owner))
     } else {
       onClose()
     }
     return
   }
-  const key = treeBranchKey(plan.slug, item)
+  const key = treeBranchKey(owner, item)
   if (key && state.branches().includes(key)) {
     state.setBranches((keys) => keys.filter((entry) => entry !== key))
     return
@@ -652,10 +643,12 @@ function collapseDashboardSelection(options: {
   if (parentIndex >= 0) state.setSelected(parentIndex)
   if (item.kind === "task") {
     const parent = treeItems[parentIndex]
-    const parentKey = parent && treeBranchKey(plan.slug, parent)
+    const parentKey = parent && treeBranchKey(owner, parent)
     state.setBranches((keys) => keys.filter((entry) => entry !== parentKey))
   }
-  if (item.kind === "file") state.setExpanded((keys) => keys.filter((entry) => entry !== plan.slug))
+  if (item.kind === "file") {
+    state.setExpanded((keys) => keys.filter((entry) => entry !== owner))
+  }
 }
 
 function dashboardDetail(options: {
@@ -779,7 +772,12 @@ function DashboardHeader({ options }: { options: DashboardLayoutOptions }) {
 function DashboardPlanTree({ options }: { options: DashboardLayoutOptions }) {
   const { plans, treeItems, expanded, selected, setSelected, sidebarLabelLimit, theme } = options
   return (
-    <box width="34%" minWidth={28} maxWidth={52} backgroundColor={theme.raised}>
+    <box
+      id={DASHBOARD_SIDEBAR_ID}
+      width={dashboardSidebarWidth(options.props.panelWidth)}
+      flexShrink={0}
+      backgroundColor={theme.raised}
+    >
       <select
         height="100%"
         options={dashboardTreeOptions({
@@ -842,7 +840,7 @@ function dashboardTreeOptions(options: {
       return fileTreeOption(plans[item.planIndex], item.fileIndex, limit)
     }
     const plan = plans[item.planIndex]!
-    return planTreeOption(plan, expanded.includes(plan.slug), limit)
+    return planTreeOption(plan, expanded.includes(planIdentity(plan)), limit)
   })
 }
 
@@ -865,12 +863,23 @@ function planTreeOption(
 ): DashboardTreeOption {
   const marker = expanded ? "▾" : "▸"
   return {
-    name: truncateLabel(`${marker} ${plan.slug}`, labelLimit),
+    name: truncateLabel(`${marker} ${plan.slug}${planEntrySuffix(plan)}`, labelLimit),
     description: truncateLabel(
       `${plan.status} · ${plan.planningBranch ?? executionLabel(plan)}`,
       labelLimit,
     ),
   }
+}
+
+/**
+ * Distinguish proposal entries from the published plan that may share their
+ * slug: pending batch plans and legacy drafts carry a visible suffix.
+ */
+function planEntrySuffix(plan: DashboardPlan): string {
+  if (!plan.staged) {
+    return ""
+  }
+  return plan.planningBranch ? PLAN_ENTRY_PENDING_SUFFIX : PLAN_ENTRY_DRAFT_SUFFIX
 }
 
 function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
@@ -882,6 +891,7 @@ function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
       ref={(node: ScrollBoxRenderable) => {
         scroll = node
       }}
+      id={DASHBOARD_DETAIL_ID}
       flexGrow={1}
       focused={focusedPane() === "details" && !options.timeline.browsing()}
       stickyStart="top"
@@ -907,9 +917,8 @@ function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
       <Show when={options.activeItem()?.kind === "timeline" && !options.timeline.fileDetail()}>
         <DashboardTimeline
           view={() => options.views()[options.activeItem()!.planIndex]!}
-          collapsed={workstreamCollapsed(
-            options.collapsedWorkstreams,
-            () => options.current()!.slug,
+          collapsed={workstreamCollapsed(options.collapsedWorkstreams, () =>
+            planIdentity(options.current()!),
           )}
           theme={theme}
           selected={options.timeline.isSelected}
@@ -1020,10 +1029,8 @@ function DashboardTimeline(props: {
                     >
                       <span {...spanFg(colors[row.task.status])}>{chartTaskStatus(row.task)}</span>
                       <span {...spanFg(props.theme.fg)}>{row.label}</span>
-                      {/* The label has already consumed the bar's absolute offset columns. */}
-                      <span {...spanFg(colors[row.task.status])}>
-                        {row.bar.slice(row.label.length)}
-                      </span>
+                      {/* Alignment after the label is measured in display columns, not code units. */}
+                      <span {...spanFg(colors[row.task.status])}>{chartBarTail(row)}</span>
                     </text>
                   </Show>
                 )}
@@ -1080,8 +1087,9 @@ interface DashboardKeyOptions {
 
 function registerDashboardKeys(options: DashboardKeyOptions): void {
   const { context } = options
+  // Base mode (no `mode`): plain-key bindings go quiet while a host dialog pushes
+  // its modal mode, so keys typed into a confirm never reach the dashboard.
   context.keymap.layer(() => ({
-    mode: "global",
     commands: [...dashboardRunCommands(options), ...dashboardNavigationCommands(options)],
   }))
 }
@@ -1107,7 +1115,7 @@ function dashboardRunCommands(options: DashboardKeyOptions) {
     },
     {
       id: "makina.dashboard.stop",
-      title: "Request safe stop",
+      title: "Stop selected run immediately",
       bind: "s",
       enabled: () => canRequestStop(current()),
       run: () => {
@@ -1208,15 +1216,45 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
   ]
 }
 
+/** Plans whose run request is being admitted, keyed by checkout root and slug. */
+const startingRuns = new Set<string>()
+
+/**
+ * Request a run for `plan` unless it is refused (a proposal, a possibly live
+ * run or a landed plan), at most once at a time per checkout and slug: a
+ * second press while the first request is still being admitted (before a
+ * reload can observe the live run) is ignored instead of creating a duplicate
+ * run session.
+ */
 async function startDashboardRun(options: {
   props: MakinaDashboardProps
   plan: DashboardPlan
   reload: () => Promise<void>
 }): Promise<void> {
-  const { props, plan, reload } = options
-  if (await refuseRun(props, plan)) {
+  const { props, plan } = options
+  const refusal = runRefusal(plan)
+  if (refusal) {
+    await props.context.ui.toast.show({ ...refusal, variant: "info" })
     return
   }
+  const key = JSON.stringify([props.root, plan.slug])
+  if (startingRuns.has(key)) {
+    return
+  }
+  startingRuns.add(key)
+  try {
+    await requestDashboardRun(options)
+  } finally {
+    startingRuns.delete(key)
+  }
+}
+
+async function requestDashboardRun(options: {
+  props: MakinaDashboardProps
+  plan: DashboardPlan
+  reload: () => Promise<void>
+}): Promise<void> {
+  const { props, plan, reload } = options
   try {
     const sessionId = await runSessionId(props, plan)
     if (!sessionId) {
@@ -1232,9 +1270,9 @@ async function startDashboardRun(options: {
       props.context.ui.tabs.focus(sessionId)
     }
     await props.context.ui.toast.show({
-      title: "Makina run started",
-      message: `${plan.slug} is running in its session; the dashboard will update as checkpoints change.`,
-      variant: "success",
+      title: "Makina run requested",
+      message: `Queued /makina-implement ${plan.slug} in its session; the run's report confirms admission and the dashboard updates as checkpoints change.`,
+      variant: "info",
     })
     await reload()
   } catch (cause) {
@@ -1251,23 +1289,29 @@ function canRequestStop(plan: DashboardPlan | undefined): boolean {
   return plan?.execution === "running" || plan?.execution === "lock unverified"
 }
 
-async function refuseRun(props: MakinaDashboardProps, plan: DashboardPlan): Promise<boolean> {
+/** Why `plan` cannot be run from the dashboard, or undefined when a run may be requested. */
+function runRefusal(plan: DashboardPlan): { title?: string; message: string } | undefined {
   if (plan.staged) {
-    await props.context.ui.toast.show({
-      title: "Draft not runnable",
-      message: "Approve the staged proposal before running it.",
-      variant: "info",
-    })
-    return true
+    return { title: "Proposal not runnable", message: proposalRefusal(plan) }
   }
   if (executionMayBeLive(plan.execution)) {
-    await props.context.ui.toast.show({
-      message: `${plan.slug} is already running.`,
-      variant: "info",
-    })
-    return true
+    return { message: `${plan.slug} is already running.` }
   }
-  return false
+  if (plan.execution === "complete") {
+    return { title: "Nothing to run", message: `${plan.slug} has already landed.` }
+  }
+  return undefined
+}
+
+/** Name the exact approval command for a proposal, or why an invalid record cannot run. */
+function proposalRefusal(plan: DashboardPlan): string {
+  if (plan.planningBranch) {
+    return `Pending approval: run /makina-plan-approve ${plan.planningBranch}`
+  }
+  if (plan.checkpointError) {
+    return `Not runnable: ${truncateReason(plan.checkpointError)}`
+  }
+  return `Legacy draft pending approval: run /makina-plan-approve legacy/${plan.slug}`
 }
 
 /** Resume the checkpoint's available session, or create a child pinned to the selected model. */
@@ -1312,7 +1356,7 @@ async function requestDashboardStop(options: {
     title: `Stop ${plan.slug}?`,
     message:
       "Makina interrupts active role turns and gates through the host, preserves landed work, then stops.",
-    label: { confirm: "Request safe stop", cancel: "Keep running" },
+    label: { confirm: "Stop immediately", cancel: "Keep running" },
   })
   if (!confirmed) {
     return
@@ -1343,9 +1387,7 @@ function DashboardPanel(props: Omit<MakinaDashboardProps, "root">) {
   const sessionDirectory = () => props.context.data.session.get(props.sessionID)?.location.directory
   const [fallbackRoot] = createResource(
     () =>
-      sessionDirectory() === undefined
-        ? (props.context.location?.directory ?? props.context.data.location.default().directory)
-        : undefined,
+      sessionDirectory() === undefined ? invokingLocation(props.context).directory : undefined,
     (directory) => checkoutRoot(directory).catch(() => directory),
   )
   const root = () => sessionDirectory() ?? fallbackRoot()
@@ -1419,13 +1461,8 @@ async function openDashboardTab(
     mutation: (draft: { byRoot: Record<string, string> }) => void,
   ) => Promise<void>,
 ): Promise<void> {
-  const invoking = context.location ?? context.data.location.default()
-  const location = {
-    ...invoking,
-    directory: (await isGitRepo(invoking.directory))
-      ? await repositoryRoot(invoking.directory)
-      : invoking.directory,
-  }
+  const invoking = invokingLocation(context)
+  const location = { ...invoking, directory: await checkoutRoot(invoking.directory) }
   let session = findActiveDashboardSession(context, location.directory)
   if (!session) {
     session = await findStoredDashboardSession(

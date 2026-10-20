@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import type { DashboardTask } from "../src/dashboard.ts"
 import {
+  chartBarTail,
+  displayWidth,
   layoutTaskWaves,
   type TaskWaveView,
   timelineView,
@@ -384,10 +386,20 @@ describe("truncateLabel", () => {
     expect(truncateLabel("ab", COMPACT_WIDTH)).toBe("…")
   })
 
-  test("counts supplementary Unicode code points rather than UTF-16 units", () => {
-    expect(truncateLabel("A😀B", UNICODE_LIMIT)).toBe("A😀B")
-    expect(truncateLabel("A😀BC", UNICODE_LIMIT)).toBe("A😀…")
-    expect(truncateLabel("😀😀😀😀", UNICODE_LIMIT)).toBe("😀😀…")
+  test("measures terminal display columns and cuts on grapheme boundaries", () => {
+    expect(truncateLabel("A😀B", UNICODE_LIMIT + 1)).toBe("A😀B")
+    expect(truncateLabel("A😀B", UNICODE_LIMIT)).toBe("A…")
+    expect(truncateLabel("漢字漢字", UNICODE_LIMIT + 2)).toBe("漢字…")
+    expect(truncateLabel("e\u0301e\u0301e\u0301e\u0301", UNICODE_LIMIT)).toBe("e\u0301e\u0301…")
+    expect(truncateLabel("👍🏽👍🏽", UNICODE_LIMIT)).toBe("👍🏽…")
+    for (const value of ["漢字漢字", "A😀BC", "😀😀😀😀"]) {
+      expect(displayWidth(truncateLabel(value, UNICODE_LIMIT))).toBeLessThanOrEqual(UNICODE_LIMIT)
+    }
+  })
+
+  test("returns nothing for a nonpositive limit", () => {
+    expect(truncateLabel("abc", 0)).toBe("")
+    expect(truncateLabel("abc", -1)).toBe("")
   })
 })
 
@@ -568,9 +580,9 @@ describe("timelineView", () => {
 })
 
 describe("timelineView", () => {
-  test("truncates named labels at 26 Unicode code points", () => {
+  test("truncates named labels at 26 display columns", () => {
     const LABEL_LIMIT = 26
-    const prefix = "😀".repeat(LABEL_LIMIT - 1)
+    const prefix = `${"😀".repeat((LABEL_LIMIT - 2) / 2)}x`
     const atLimit = `${prefix}A`
     const overLimit = `${prefix}AB`
     const colliding = `${prefix}AC`
@@ -580,7 +592,7 @@ describe("timelineView", () => {
       WIDE_WIDTH,
     )
     expect(view.groups.map((group) => group.label)).toEqual([atLimit, `${prefix}…`, `${prefix}…`])
-    expect(view.groups.map((group) => [...group.label].length)).toEqual(
+    expect(view.groups.map((group) => displayWidth(group.label))).toEqual(
       names.map(() => LABEL_LIMIT),
     )
     expect(view.groups.map((group) => group.key)).toEqual(
@@ -662,5 +674,40 @@ describe("timelineView", () => {
     expect(fallback.groups).toHaveLength(1)
     expect(fallback.groups[0]?.label).toBe("No workstream")
     expect(fallback.groups[0]?.rows[0]?.task).toBe(existing)
+  })
+})
+
+describe("wide-character chart rows", () => {
+  const CHART_WIDTH = 60
+  const titles = [
+    "plain",
+    "漢字 title",
+    "漢字".repeat(CHART_WIDTH),
+    "😀 emoji",
+    "😀".repeat(CHART_WIDTH),
+  ]
+
+  test("render every row at exactly the layout width with the full glyph run", () => {
+    const inputs = titles.map((title, index) => task(`t${index}`, index ? ["t0"] : [], title))
+    const view = layoutTaskWaves(inputs, CHART_WIDTH)
+    expect(view.mode).toBe("chart")
+    for (const row of view.waves.flat()) {
+      const labelWidth = displayWidth(view.header) - displayWidth(view.header.trimStart())
+      expect(displayWidth(row.label)).toBe(labelWidth - 1)
+      const rendered = row.label + chartBarTail(row)
+      expect(displayWidth(rendered)).toBe(row.barOffset + row.glyphs.length)
+      expect(rendered.endsWith(row.glyphs)).toBe(true)
+      expect(row.bar).toBe(" ".repeat(row.barOffset) + row.glyphs)
+    }
+    const last = view.waves.at(-1)!
+    expect(last.every((row) => displayWidth(row.label + chartBarTail(row)) === CHART_WIDTH)).toBe(
+      true,
+    )
+  })
+
+  test("rows without a bar have no tail", () => {
+    const view = layoutTaskWaves([task("x", ["missing"], "漢字")], CHART_WIDTH)
+    const row = view.unresolved[0]!
+    expect([row.barOffset, row.glyphs, chartBarTail(row)]).toEqual([0, "", ""])
   })
 })

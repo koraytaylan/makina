@@ -9,10 +9,18 @@ export type TreeItem =
   | { kind: "workstream"; planIndex: number; groupIndex: number; groupKey: string }
   | { kind: "task"; planIndex: number; fileIndex: number; groupKey: string; taskIndex: number }
 
-/** Stable expansion identity, scoped independently of the timeline's collapse state. */
-export function treeBranchKey(slug: string, item: TreeItem): string | undefined {
-  if (item.kind === "tasks") return JSON.stringify([slug, "tasks"])
-  if (item.kind === "workstream") return JSON.stringify([slug, "workstream", item.groupKey])
+/**
+ * Stable expansion identity of a task branch, scoped to its owning plan entry's
+ * {@link planIdentity} (never the bare slug, which a published plan and a staged
+ * copy can share) and independent of the timeline's collapse state.
+ */
+export function treeBranchKey(owner: string, item: TreeItem): string | undefined {
+  if (item.kind === "tasks") {
+    return JSON.stringify([owner, "tasks"])
+  }
+  if (item.kind === "workstream") {
+    return JSON.stringify([owner, "workstream", item.groupKey])
+  }
   return undefined
 }
 
@@ -83,7 +91,10 @@ export function relocateTreeSelection(
   return planRow >= 0 ? { index: planRow, exact: false } : undefined
 }
 
-/** Flatten only visible children while keeping task packets out of the document list. */
+/**
+ * Flatten only visible children while keeping task packets out of the document
+ * list; `expanded` holds the {@link planIdentity} of each expanded plan entry.
+ */
 export function flattenTree(options: {
   plans: DashboardPlan[]
   expanded: string[]
@@ -93,7 +104,7 @@ export function flattenTree(options: {
   const { plans, expanded, branches, views } = options
   return plans.flatMap((plan, planIndex): TreeItem[] => [
     { kind: "plan", planIndex },
-    ...(expanded.includes(plan.slug)
+    ...(expanded.includes(planIdentity(plan))
       ? [
           { kind: "timeline" as const, planIndex },
           ...taskTree(plan, planIndex, views[planIndex], branches),
@@ -111,15 +122,16 @@ function taskTree(
   view: TimelineView<DashboardTask> | undefined,
   branches: string[],
 ): TreeItem[] {
+  const owner = planIdentity(plan)
   const root: TreeItem = { kind: "tasks", planIndex }
-  if (!branches.includes(treeBranchKey(plan.slug, root)!)) return [root]
+  if (!branches.includes(treeBranchKey(owner, root)!)) return [root]
   const files = new Map(plan.files.map((file, index) => [file.path, index]))
   const tasks = new Map(plan.tasks.map((task, index) => [task, index]))
   return [
     root,
     ...(view?.groups.flatMap((group, groupIndex): TreeItem[] => {
       const header: TreeItem = { kind: "workstream", planIndex, groupIndex, groupKey: group.key }
-      if (!branches.includes(treeBranchKey(plan.slug, header)!)) return [header]
+      if (!branches.includes(treeBranchKey(owner, header)!)) return [header]
       return [
         header,
         ...group.rows.flatMap(({ task }): TreeItem[] => {
@@ -153,7 +165,7 @@ export function taskTreeOption(options: {
   limit: number
 }): { name: string; description: string } | undefined {
   const { item, plan, view, branches, limit } = options
-  const marker = branches.includes(treeBranchKey(plan.slug, item) ?? "") ? "▾" : "▸"
+  const marker = branches.includes(treeBranchKey(planIdentity(plan), item) ?? "") ? "▾" : "▸"
   if (item.kind === "tasks")
     return { name: `  ${marker} Tasks`, description: taskCount(plan.tasks.length) }
   if (item.kind === "workstream") {
