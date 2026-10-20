@@ -1111,6 +1111,46 @@ test("a plugin unload during preflight aborts the pending admission and refuses 
   expect(await admissionTrace(api)).toEqual(notAdmitted(before))
 })
 
+/** Sessions whose first role-model announcement, sent once preflight admitted the run, calls a hook. */
+class AnnouncingSessions extends CommandSessions {
+  onModelsAnnounced?: () => void
+
+  override synthetic(input: Record<string, unknown>): Promise<unknown> {
+    const announced = this.onModelsAnnounced
+    if (announced && String(input.description).startsWith("Models:")) {
+      this.onModelsAnnounced = undefined
+      announced()
+    }
+    return super.synthetic(input)
+  }
+}
+
+test("an unload right after admission returns the run's own stop report, not a refusal", async () => {
+  await repository()
+  const api = new AnnouncingSessions()
+  let disposing: Promise<void> | undefined
+  const plugin = await command(api)
+  api.onModelsAnnounced = () => {
+    disposing = plugin.dispose()
+  }
+  const report = await executeFactory(plugin.tool)
+  expect(report).toBe(
+    "Makina factory report for docs/plans/0001-result:\n\nstopped safely before starting: interrupted: plugin unloaded",
+  )
+  expect(disposing).toBeDefined()
+  await disposing
+  // The admitted run was aborted for the unload, so it leaves a marker and releases its lock.
+  expect(readAutoResumeMarker(root, RESULT_SLUG)?.attempts).toBe(1)
+  const runDirectory = join(root, ".makina/factory", RESULT_SLUG)
+  expect(await Bun.file(join(runDirectory, "run.lock")).exists()).toBe(false)
+  // It stopped before saving a checkpoint, so the next instance has nothing to resume.
+  expect(await Bun.file(join(runDirectory, "state.json")).exists()).toBe(false)
+  const next = await command(api)
+  expect(await eventually(() => readAutoResumeMarker(root, RESULT_SLUG) === undefined)).toBe(true)
+  expect(resumeNotice(api)).toBeUndefined()
+  expect(await executeFactory(next.tool)).toContain("completed: plan 0001-result")
+})
+
 test("an unload during auto-resume admission keeps the marker without starting the run", async () => {
   await repository()
   const api = new CommandSessions()

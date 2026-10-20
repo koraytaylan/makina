@@ -141,7 +141,7 @@ function autoResumeGuard(): Set<string> {
 export async function setupMakina(context: PluginContext): Promise<() => Promise<void>> {
   const sessions = await pluginSessions(context)
   const api = sessions.api
-  const log = ignoreMessage as Log
+  const log: Log = ignoreMessage
   const lookup = modelLookup(context)
   const repairs = new RepairAgents(api, (model, root) => lookup(parseModelRef(model), root))
   const planning = new Planning(api, (model, root, signal) =>
@@ -283,7 +283,8 @@ interface LoadedResume {
  * Keep a marker whose run lock never released and tell the invoking
  * conversation, since the log is silent. The checkpoint may still be the
  * predecessor's running one, so it names the conversation only when it records
- * one; an unreadable or ownerless checkpoint is logged instead.
+ * one; an unreadable or ownerless checkpoint goes to the plugin's no-op log sink
+ * and leaves no trace, because the host offers plugins no log API.
  */
 async function noticeResumeHeld(input: ResumeInput, message: string): Promise<void> {
   const { log, root, slug } = input
@@ -436,8 +437,9 @@ async function startResumedRun(
 
 /**
  * Deliver a background run's settled outcome to its invoking conversation as
- * the framed final report; a delivery failure is logged under `failureLabel`
- * and never escapes into the run.
+ * the framed final report; a delivery failure goes, labelled `failureLabel`, to
+ * the plugin's no-op log sink, leaving no trace because the host offers plugins
+ * no log API, and never escapes into the run.
  */
 function deliverRunReport(
   target: { api: SessionApi; log: Log; sessionID: string; planPath: string },
@@ -469,8 +471,9 @@ type Admission =
  * Admit one background factory run under the plugin lifetime. Until the factory
  * returns, a plugin unload or the optional caller signal aborts the run's own
  * controller, cancelling preflight witnesses, catalog lookups and an unadmitted
- * start; afterwards only the run registry (dashboard stop or unload) can abort
- * it, so a later caller interruption never touches an admitted run. A run
+ * start; afterwards only the plan's kill-switch marker (dashboard, /makina-stop,
+ * /makina-stop-plan) or a plugin unload through the run registry can abort it,
+ * so a later caller interruption never touches an admitted run. A run
  * admitted while unloading is tracked and aborted at once with a resume marker,
  * so its lock releases through the factory's own settlement and drain awaits it.
  */
@@ -1158,18 +1161,23 @@ async function implementTool(
 }
 
 /**
- * Report a cancelled admission. A run the factory admitted just as the
- * cancellation landed already observes its aborted signal and stops before any
- * task work, so its own report (lock released) is awaited and returned.
+ * Report a cancelled admission. A cancellation before admission never started
+ * the run: an unload refuses it and a caller interruption names the stop. A
+ * run the factory admitted just as either cancellation landed already observes
+ * its aborted signal and stops before any task work, so its own report (lock
+ * released, actual stop cause named) is awaited and returned rather than
+ * claiming it never started; after an unload the reloaded plugin resumes it
+ * only when that stop left a resumable checkpoint.
  */
 async function cancelledStart(
   admission: { cause: CancelCause; outcome?: Promise<string> },
   framed: (text: string) => { content: string },
 ): Promise<{ content: string }> {
-  if (admission.cause === "unload") {
-    return { content: UNLOADING_REFUSAL }
+  if (!admission.outcome) {
+    return admission.cause === "unload"
+      ? { content: UNLOADING_REFUSAL }
+      : framed(INTERRUPTED_BEFORE_START)
   }
-  if (!admission.outcome) return framed(INTERRUPTED_BEFORE_START)
   try {
     return framed(await admission.outcome)
   } catch (error) {
