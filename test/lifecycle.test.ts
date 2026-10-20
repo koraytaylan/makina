@@ -11,7 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import {
   checkoutSnapshot,
   type SharedGitState,
@@ -1467,6 +1467,55 @@ test("disposable witness checkouts refuse new history and are removed even when 
     }),
   ).rejects.toBe(failure)
   await settled(thrown)
+})
+
+/** Owner read and execute only: the directory's entries cannot be deleted. */
+const UNDELETABLE_ENTRIES = 0o500
+/** Owner read, write and execute. */
+const OWNER_ALL = 0o700
+
+test("failed witness scratch cleanup never replaces the witness's result or error", async () => {
+  const { root } = await fixture()
+  const locked: string[] = []
+  // The checkout lives in the scratch directory; an undeletable entry makes its removal fail.
+  const lockScratch = async (checkout: string) => {
+    const entry = join(dirname(checkout), "locked")
+    await mkdir(entry)
+    await writeFile(join(entry, "pinned.txt"), "pinned\n")
+    await chmod(entry, UNDELETABLE_ENTRIES)
+    locked.push(entry)
+  }
+  try {
+    expect(
+      await isolatedCheckout(root, "HEAD", async (checkout) => {
+        await lockScratch(checkout)
+        return "witness result"
+      }),
+    ).toBe("witness result")
+    const failure = new Error("witness failed")
+    await expect(
+      isolatedCheckout(root, "HEAD", async (checkout) => {
+        await lockScratch(checkout)
+        throw failure
+      }),
+    ).rejects.toBe(failure)
+    expect(locked).toHaveLength(2)
+    // Cleanup still removed each checkout and kept only the scratch it failed to delete.
+    const remaining = await Promise.all(
+      locked.flatMap((entry) => [
+        pathExists(join(dirname(entry), "lifecycle")),
+        pathExists(join(entry, "pinned.txt")),
+      ]),
+    )
+    expect(remaining).toEqual([false, true, false, true])
+  } finally {
+    await Promise.all(
+      locked.map(async (entry) => {
+        await chmod(entry, OWNER_ALL)
+        await rm(dirname(entry), { recursive: true, force: true })
+      }),
+    )
+  }
 })
 
 test("fixture seeding refuses a target reached through a committed link", async () => {

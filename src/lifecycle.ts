@@ -21,6 +21,7 @@ import {
 } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
 import { git, gitOk, revParse, withDisposableWorktree } from "./git.ts"
+import { noop } from "./noop.ts"
 import { pendingTasks, taskChecks } from "./planChecks.ts"
 import { foldSequentially, forEachSequentially, mapSequentially } from "./sequential.ts"
 import type { ExecutionCheck, ExecutionConstraint, FactoryConfig, Gate, Plan } from "./types.ts"
@@ -350,13 +351,20 @@ export async function isolatedCheckout<T>(
       return result
     })
   } finally {
-    try {
-      await environment.dispose()
-    } finally {
-      // Unlike real task checkouts, witness checkouts never resume or reuse build output.
-      await removeBuildDirectory(directory)
-    }
+    // Unlike real task checkouts, witness checkouts never resume or reuse build output.
+    await disposeWitnessScratch([environment.dispose, () => removeBuildDirectory(directory)])
   }
+}
+
+/**
+ * Attempt every witness scratch cleanup step in order, like the disposable
+ * checkout's own cleanup: a failed step neither skips the next one nor
+ * replaces the witness's result or error.
+ */
+async function disposeWitnessScratch(steps: readonly (() => Promise<unknown>)[]): Promise<void> {
+  await forEachSequentially(steps, async (run) => {
+    await run().catch(noop)
+  })
 }
 
 /**
