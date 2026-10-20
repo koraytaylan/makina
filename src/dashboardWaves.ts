@@ -1,4 +1,4 @@
-import { taskStatusLabel } from "./dashboardTaskStatus.ts"
+import { taskStateLabel, taskTitleLabel } from "./dashboardTaskStatus.ts"
 import type { TaskStatus } from "./types.ts"
 
 /** Canonical task statuses plus the loader's visible fallback for malformed status. */
@@ -40,6 +40,8 @@ export interface WaveTask {
   dependsOn: string[]
   /** Verbatim optional presentation metadata; absent or trim-blank values use the fallback group. */
   workstream?: string
+  /** Present (true) only for a legacy gated packet, which is labeled but never run or counted. */
+  gated?: boolean
 }
 
 /** One input occurrence with complete mode-specific display strings. */
@@ -359,7 +361,7 @@ function geometry(width: number, waveCount: number): Geometry {
 function displayRow<T extends WaveTask>(node: Node<T>, layout: Geometry): WaveRow<T> {
   const { task, wave } = node
   const stage = task.stage === undefined ? "" : ` (${task.stage})`
-  const raw = truncateLabel(`${task.id}: ${task.title}${stage}`, layout.labelWidth)
+  const raw = truncateLabel(`${taskTitleLabel(task)}${stage}`, layout.labelWidth)
   const label = layout.chart ? padLabel(raw, layout.labelWidth) : raw
   const reasons = UNRESOLVED_REASONS.filter((reason) => node.reasons.has(reason))
   const prefix = wave === undefined ? `! ${reasons.join(", ")}` : `W${wave + 1}`
@@ -373,7 +375,7 @@ function displayRow<T extends WaveTask>(node: Node<T>, layout: Geometry): WaveRo
     label,
     barOffset,
     glyphs,
-    line: `${prefix} · ${label} [${taskStatusLabel(task.status)}]`,
+    line: `${prefix} · ${label} [${taskStateLabel(task)}]`,
   }
 }
 

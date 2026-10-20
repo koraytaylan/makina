@@ -31,7 +31,8 @@ import {
   chartTaskStatus,
   dashboardTaskStatus,
   TASK_STATUS_WIDTH,
-  taskCount,
+  taskCountWithGated,
+  taskTitleLabel,
 } from "./dashboardTaskStatus.ts"
 import {
   flattenTree,
@@ -700,7 +701,7 @@ function taskBranchDetail(item: TreeItem, view?: PlanTimeline): string {
     "# Tasks",
     ...groups.flatMap((group) => [
       `## ${group.label}`,
-      ...group.rows.map(({ task }) => `- ${dashboardTaskStatus(task)} · ${task.id}: ${task.title}`),
+      ...group.rows.map(({ task }) => `- ${dashboardTaskStatus(task)} · ${taskTitleLabel(task)}`),
     ]),
   ].join("\n\n")
 }
@@ -836,7 +837,7 @@ function dashboardTreeOptions(options: {
       const owner = plans[item.planIndex]!
       return {
         name: truncateLabel(`${TIMELINE_ROW_INDENT}${TIMELINE_ROW_NAME}`, limit),
-        description: taskCount(owner.tasks.length),
+        description: taskCountWithGated(owner.tasks),
       }
     }
     if (item.kind === "file") {
@@ -967,9 +968,9 @@ function planCount(count: number): string {
   return `${count} ${count === 1 ? "plan" : "plans"}`
 }
 
-function timelineGroupHeader(label: string, count: number, collapsed: boolean): string {
+function timelineGroupHeader(group: PlanTimeline["groups"][number], collapsed: boolean): string {
   const marker = treeMarker(!collapsed)
-  return `${marker} ${label} · ${taskCount(count)}`
+  return `${marker} ${group.label} · ${taskCountWithGated(group.rows.map((row) => row.task))}`
 }
 
 function DashboardTimeline(props: {
@@ -1008,7 +1009,7 @@ function DashboardTimeline(props: {
                 fg={props.theme.accent}
                 bg={props.selected(group.key) ? props.theme.selected : undefined}
               >
-                {timelineGroupHeader(group.label, group.rows.length, props.collapsed(group.key))}
+                {timelineGroupHeader(group, props.collapsed(group.key))}
               </text>
             </Show>
             <Show when={!(view().grouped && props.collapsed(group.key))}>

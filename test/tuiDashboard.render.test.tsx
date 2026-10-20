@@ -237,11 +237,12 @@ function packet(
   id: string,
   title: string,
   status = "todo",
-  options: { dependencies?: string[]; workstream?: string } = {},
+  options: { dependencies?: string[]; workstream?: string; gated?: boolean } = {},
 ) {
   const group =
     options.workstream === undefined ? "" : `workstream: ${JSON.stringify(options.workstream)}\n`
-  return `---\nid: ${id}\ntitle: ${title}\nstatus: ${status}\ndepends_on: ${JSON.stringify(options.dependencies ?? [])}\n${group}---\nPacket body ${title}.\n`
+  const gated = options.gated ? "gated: true\n" : ""
+  return `---\nid: ${id}\ntitle: ${title}\nstatus: ${status}\ndepends_on: ${JSON.stringify(options.dependencies ?? [])}\n${group}${gated}---\nPacket body ${title}.\n`
 }
 
 async function renderDashboard(
@@ -354,6 +355,26 @@ test("sidebar and chart timeline expose readable statuses for every task state",
   const frame = await waitFrame([...statuses, "Packet body Todo"])
   expect(frame).not.toContain(SUBTITLE)
   for (const status of statuses) expect(occurrences(frame, status)).toBe(1)
+})
+
+test("legacy gated packets stay visible, read as gated and reconcile every task count", async () => {
+  await fixture([packet("a", "Ash"), packet("g", "Gate", "todo", { gated: true })])
+  const harness = await renderDashboard()
+  selectTimeline(harness)
+  let frame = await waitFrame(["Timeline", "2 tasks (1 gated)", "⊘ gated", "g: Gate (gated)"])
+  expect(occurrences(frame, "○ todo")).toBe(1) // Only the runnable packet reads as todo.
+  harness.run("plan.next") // Tasks root.
+  harness.run("tree.expand.right")
+  harness.run("plan.next") // No workstream.
+  harness.run("tree.expand.right")
+  frame = await waitFrame(["No workstream", "- ⊘ gated · g: Gate (gated)"])
+  const reconciledRows = ["Timeline", "Tasks", "No workstream"]
+  expect(occurrences(frame, "2 tasks (1 gated)")).toBe(reconciledRows.length)
+  harness.run("plan.next") // First task leaf.
+  harness.run("plan.next") // Gated task leaf.
+  frame = await waitFrame("Packet body Gate")
+  expect(frame).toContain("g: Gate (gated)")
+  expect(frame).toContain("⊘ gated")
 })
 
 function checkpointTask(stage: TaskCheckpoint["stage"], id: string): TaskCheckpoint {

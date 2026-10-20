@@ -15,6 +15,8 @@ import {
 import { TIMELINE_UNGROUPED_LABEL, timelineView } from "../src/dashboardWaves.ts"
 
 const WIDTH = 80
+/** Chart-mode fallback line of a gated packet: its title and status both say gated. */
+const GATED_ROW_LINE = /^W1 · gate: Gate \(gated\) *\[⊘ gated\]$/u
 
 function plan(slug: string, tasks: DashboardTask[]): DashboardPlan {
   return {
@@ -229,4 +231,26 @@ test("one disclosure marker vocabulary serves every expandable row", () => {
   expect(treeMarker(true)).toBe("▾")
   expect(treeMarker(false)).toBe("▸")
   expect(TIMELINE_UNGROUPED_LABEL).toBe("No workstream")
+})
+
+test("gated packets stay listed, read as gated and are named in every task count", () => {
+  const gate = { ...task("Gate", "Build"), id: "gate", gated: true }
+  const owner = plan("one", [task("Work", "Build"), gate])
+  const root: TreeItem = { kind: "tasks", planIndex: 0 }
+  const branches = [expand(owner, root)]
+  const header = tree([owner], branches).find((item) => item.kind === "workstream")!
+  branches.push(expand(owner, header))
+  const items = tree([owner], branches)
+  const view = timelineView(owner.tasks, WIDTH)
+  const option = (item: TreeItem) =>
+    taskTreeOption({ item, plan: owner, view, branches, limit: WIDTH })
+  expect(option(root)?.description).toBe("2 tasks (1 gated)")
+  expect(option(header)?.description).toBe("2 tasks (1 gated)")
+  const leaves = items.filter((item) => item.kind === "task").map(option)
+  expect(leaves).toEqual([
+    { name: "      duplicate: Work", description: "○ todo" },
+    { name: "      gate: Gate (gated)", description: "⊘ gated" },
+  ])
+  const gatedRow = view.groups.flatMap((group) => group.rows).find((row) => row.task === gate)
+  expect(gatedRow?.line).toMatch(GATED_ROW_LINE)
 })

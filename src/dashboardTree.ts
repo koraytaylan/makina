@@ -1,5 +1,5 @@
 import type { DashboardPlan, DashboardTask } from "./dashboard.ts"
-import { dashboardTaskStatus, taskCount } from "./dashboardTaskStatus.ts"
+import { dashboardTaskStatus, taskCountWithGated, taskTitleLabel } from "./dashboardTaskStatus.ts"
 import { TIMELINE_UNGROUPED_LABEL, type TimelineView, truncateLabel } from "./dashboardWaves.ts"
 
 const TREE_MARKER_EXPANDED = "▾"
@@ -175,18 +175,18 @@ export function taskTreeOption(options: {
   const { item, plan, view, branches, limit } = options
   const marker = treeMarker(branches.includes(treeBranchKey(planIdentity(plan), item) ?? ""))
   if (item.kind === "tasks")
-    return { name: `  ${marker} Tasks`, description: taskCount(plan.tasks.length) }
+    return { name: `  ${marker} Tasks`, description: taskCountWithGated(plan.tasks) }
   if (item.kind === "workstream") {
     const group = view?.groups[item.groupIndex]
     return {
       name: truncateLabel(`    ${marker} ${group?.label ?? TIMELINE_UNGROUPED_LABEL}`, limit),
-      description: taskCount(group?.rows.length ?? 0),
+      description: taskCountWithGated(group?.rows.map((row) => row.task) ?? []),
     }
   }
   if (item.kind !== "task") return undefined
   const task = plan.tasks[item.taskIndex]!
   return {
-    name: truncateLabel(`      ${task.id}: ${task.title}`, limit),
+    name: truncateLabel(`      ${taskTitleLabel(task)}`, limit),
     description: dashboardTaskStatus(task),
   }
 }
