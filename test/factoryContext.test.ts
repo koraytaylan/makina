@@ -6,6 +6,7 @@ import { loadCheckpoint } from "../src/checkpoint.ts"
 import {
   type FactoryDeps,
   persistStop,
+  repairFactoryPlanRecord,
   resolvedOrchestratorModel,
   roleSessionLossLabel,
   roleTurnOptions,
@@ -74,6 +75,39 @@ test("a persisted stop names its actual cause with the suffix and saves the stop
     const saved = await loadCheckpoint(root, "persist-stop")
     expect(saved?.phase).toBe("stopped")
     expect(saved?.stopReason).toBe(cause)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a plan-record repair failure names its cause and the preserved plan branch", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-record-repair-"))
+  try {
+    // An approved revision that does not exist cannot be inspected, so repair fails.
+    const missing = "0000000000000000000000000000000000000000"
+    await Bun.$`git init -q -b main && git -c user.email=t@e.invalid -c user.name=test commit -q --allow-empty -m "chore: base"`
+      .cwd(root)
+      .quiet()
+    const deps = {
+      root,
+      plan: { slug: "record-repair", relPath: "docs/plans/record-repair" },
+      log: () => undefined,
+    } as unknown as FactoryDeps
+    const checkpoint = {
+      base: missing,
+      planBranch: "plan/record-repair",
+      tasks: {},
+    } as unknown as Checkpoint
+    const failure = await repairFactoryPlanRecord(deps, checkpoint, root).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    expect(failure).toBeInstanceOf(Error)
+    const { message, cause } = failure as Error
+    expect(message).toStartWith("failed: automatic plan-record repair failed: ")
+    expect(message).toEndWith(" — the plan branch plan/record-repair is preserved")
+    expect(cause).toBeInstanceOf(Error)
+    expect(message).toContain((cause as Error).message)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
