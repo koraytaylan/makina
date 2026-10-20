@@ -336,7 +336,7 @@ they changed without fresh verification and independent review.
 Landing also rechecks the accepted task snapshot and the original clean base
 checkout, preserving user edits, branch changes and advanced base commits rather
 than restoring over them or landing stale evidence.
-Host gates stop at the first failure, log start/exit timing, and default to a
+Host gates stop at the first failure and default to a
 one-hour execution deadline (override `timeout_ms` on a gate for longer proofs).
 A timeout is an explicit blocker, not an automatic rerun with a larger budget;
 an identical gate failure after one corrective pass escalates the task to its
