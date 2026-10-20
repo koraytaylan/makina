@@ -26,6 +26,8 @@ import type {
   FactoryConfig,
   Finding,
   IntegrationProgress,
+  ModelRef,
+  PermissionRule,
   Plan,
   Task,
 } from "./types.ts"
@@ -55,7 +57,7 @@ export function isRecoverableRoleSession(error: unknown): boolean {
  * only through `makina_verify`; role subagents never spawn further subagents
  * or start nested implementation runs.
  */
-const ROLE_TOOL_RULES = [
+const ROLE_TOOL_RULES: readonly PermissionRule[] = [
   { action: "shell", resource: "*", effect: "deny" },
   { action: "makina_verify", resource: "*", effect: "allow" },
   { action: "subagent", resource: "*", effect: "deny" },
@@ -72,7 +74,7 @@ const ROLE_TOOL_RULES = [
  * whether the edit resource is reported relative to the session directory or
  * absolute.
  */
-function planRecordRules(plan: Plan): Array<{ action: string; resource: string; effect: string }> {
+function planRecordRules(plan: Plan): PermissionRule[] {
   return [
     { action: "edit", resource: `${plan.relPath}/**`, effect: "deny" },
     { action: "edit", resource: `**/${plan.relPath}/**`, effect: "deny" },
@@ -80,25 +82,19 @@ function planRecordRules(plan: Plan): Array<{ action: string; resource: string; 
 }
 
 /** Developers build, but never edit the plan record and never write git history. */
-export function developerRules(
-  plan: Plan,
-): Array<{ action: string; resource: string; effect: string }> {
+export function developerRules(plan: Plan): PermissionRule[] {
   return [
     { action: "*", resource: "*", effect: "deny" },
-    ...["read", "grep", "glob", "edit", "execute", "external_directory"].map((action) => ({
-      action,
-      resource: "*",
-      effect: "allow",
-    })),
+    ...["read", "grep", "glob", "edit", "execute", "external_directory"].map(
+      (action): PermissionRule => ({ action, resource: "*", effect: "allow" }),
+    ),
     ...ROLE_TOOL_RULES,
     ...planRecordRules(plan),
   ]
 }
 
 /** Reviewers judge but never build: all edits denied, on top of the developer denials. */
-export function reviewerRules(
-  plan: Plan,
-): Array<{ action: string; resource: string; effect: string }> {
+export function reviewerRules(plan: Plan): PermissionRule[] {
   return [...developerRules(plan), { action: "edit", resource: "*", effect: "deny" }]
 }
 
@@ -129,10 +125,7 @@ export interface FactoryDeps {
    * against it at run start so a wrong id refuses the run instead of letting
    * opencode silently substitute an arbitrary model from the catalog.
    */
-  modelExists?: (
-    ref: { providerID: string; id: string; variant?: string },
-    directory: string,
-  ) => Promise<boolean>
+  modelExists?: (ref: ModelRef, directory: string) => Promise<boolean>
 }
 
 /** Task-level success or failure returned to the scheduler with a reportable explanation. */

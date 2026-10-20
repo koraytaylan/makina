@@ -15,7 +15,7 @@ import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"
 import { modelReferencePattern } from "./patterns.ts"
-import type { Gate } from "./types.ts"
+import type { Gate, ModelRef, PermissionRule } from "./types.ts"
 import { bindVerification, clearVerification } from "./verification.ts"
 
 /** Host session capabilities used by commands and factory roles; no transport is assumed. */
@@ -591,11 +591,7 @@ function promptMessages(
 }
 
 /** Parse a `provider/model` (optional `#variant`) id into a session Model.Ref. */
-export function parseModelRef(model: string): {
-  providerID: string
-  id: string
-  variant?: string
-} {
+export function parseModelRef(model: string): ModelRef {
   if (!modelReferencePattern.test(model)) {
     throw new Error("model must be a provider/model id (optional #variant)")
   }
@@ -612,7 +608,7 @@ export interface SpawnOptions {
   title: string
   directory: string
   agent: string
-  permissions: Array<{ action: string; resource: string; effect: string }>
+  permissions: PermissionRule[]
   /**
    * `provider/model` id (optional `#variant`). Required: a model-less child
    * session is resolved by the host to an arbitrary catalog default the

@@ -62,9 +62,8 @@ import {
   startActivityHeartbeat,
 } from "./sessions.ts"
 import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
-import type { Checkpoint, FactoryConfig, Plan } from "./types.ts"
+import type { Checkpoint, FactoryConfig, ModelRef, Plan } from "./types.ts"
 
-type ModelRef = ReturnType<typeof parseModelRef>
 type ModelLookup = (ref: ModelRef, directory: string, signal?: AbortSignal) => Promise<boolean>
 type Log = (message: string) => void
 /** Host refusal prefix dropped when a thrown refusal is relabelled "refused to start". */

@@ -59,6 +59,7 @@ import {
   roleMilestone,
   SessionNoReplyError,
   SessionTurnError,
+  type SpawnOptions,
   TransientError,
   taskRoleApi,
 } from "./sessions.ts"
@@ -198,14 +199,13 @@ function driveFreshOrchestrators(
 async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
   const { deps, task, worktree, tstate, checkpoint } = context
   const model = resolvedOrchestratorModel(deps)
-  const spawn = {
+  const spawn: SpawnOptions = {
     parentID: deps.invokingSessionID,
     title: `Task orchestrator: ${task.file}`,
     directory: deps.root,
     agent: "build",
     permissions: [
       ...reviewerRules(deps.plan),
-      { action: "shell", resource: "*", effect: "deny" },
       { action: "makina_task", resource: "*", effect: "allow" },
     ],
     model,

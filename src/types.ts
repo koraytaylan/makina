@@ -114,6 +114,15 @@ export interface Gate {
 }
 
 /**
+ * One host tool-permission rule for a created session: `effect` applies to
+ * `action` (a tool name or `*`) on resources matching the `resource` pattern.
+ */
+export type PermissionRule = { action: string; resource: string; effect: "allow" | "deny" }
+
+/** A parsed `provider/model[#variant]` reference, as the host's session-create model field. */
+export type ModelRef = { providerID: string; id: string; variant?: string }
+
+/**
  * Per-role subagent models from `.makina/factory.toml [models]`, as
  * `provider/model[#variant]` ids; unset roles inherit the invoking session's
  * selected model, but still execute in isolated child sessions.

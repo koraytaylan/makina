@@ -7,7 +7,7 @@ import { hashRegularFile, RegularFileMismatchError } from "./checkoutSnapshot.ts
 import { compareCodeUnits } from "./compare.ts"
 import type { GateResult } from "./gates.ts"
 import { forEachSequentially } from "./sequential.ts"
-import type { Gate } from "./types.ts"
+import type { Gate, PermissionRule } from "./types.ts"
 
 interface VerificationPolicy {
   directory: string
@@ -101,11 +101,7 @@ export function verificationShellRestricted(sessionId: string): boolean {
 }
 
 /** Architects have no plugin-imposed tool restrictions; host acceptance remains independent. */
-export function architectVerificationRules(): Array<{
-  action: string
-  resource: string
-  effect: string
-}> {
+export function architectVerificationRules(): PermissionRule[] {
   return [{ action: "*", resource: "*", effect: "allow" }]
 }
 

@@ -24,7 +24,7 @@ import {
 } from "./sessions.ts"
 import { structuredReply } from "./structuredReply.ts"
 import type { TaskDriver, TaskProgress } from "./taskOrchestrator.ts"
-import type { FactoryConfig, Verdict } from "./types.ts"
+import type { FactoryConfig, PermissionRule, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
 import { architectVerificationRules } from "./verification.ts"
 
@@ -329,18 +329,14 @@ export class RepairDriver implements TaskDriver {
  * allowed, and the side effects a coordinator must never take are denied again explicitly.
  * Architect sessions carry no tool-permission restrictions.
  */
-export function repairPermissions(
-  role: RepairRole,
-): Array<{ action: string; resource: string; effect: string }> {
+export function repairPermissions(role: RepairRole): PermissionRule[] {
   if (role !== "orchestrator") return architectVerificationRules()
   return [
     { action: "*", resource: "*", effect: "deny" },
     // Code Mode is the transport for plugin tools; nested calls still enforce their permissions.
-    ...["read", "grep", "glob", "external_directory", "execute"].map((action) => ({
-      action,
-      resource: "*",
-      effect: "allow",
-    })),
+    ...["read", "grep", "glob", "external_directory", "execute"].map(
+      (action): PermissionRule => ({ action, resource: "*", effect: "allow" }),
+    ),
     ...[
       "edit",
       "shell",
@@ -348,7 +344,7 @@ export function repairPermissions(
       "makina_implement",
       "makina_repair",
       "makina_repair_feedback",
-    ].map((action) => ({ action, resource: "*", effect: "deny" })),
+    ].map((action): PermissionRule => ({ action, resource: "*", effect: "deny" })),
     { action: "makina_task", resource: "*", effect: "allow" },
   ]
 }

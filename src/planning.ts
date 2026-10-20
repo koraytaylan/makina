@@ -47,6 +47,7 @@ import {
   taskRoleApi,
 } from "./sessions.ts"
 import { structuredReply } from "./structuredReply.ts"
+import type { PermissionRule } from "./types.ts"
 
 const packetFilePattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u
 const REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
@@ -1015,11 +1016,7 @@ export class Planning {
   }
 }
 
-function planningPermissions(
-  root: string,
-  paths: string[],
-  delegate: boolean,
-): Array<{ action: string; resource: string; effect: string }> {
+function planningPermissions(root: string, paths: string[], delegate: boolean): PermissionRule[] {
   return [
     { action: "*", resource: "*", effect: "deny" },
     ...[
@@ -1032,11 +1029,13 @@ function planningPermissions(
       "makina_validate_plan",
       // Code Mode is the transport for plugin tools; nested calls still enforce their permissions.
       "execute",
-    ].map((action) => ({ action, resource: "*", effect: "allow" })),
+    ].map((action): PermissionRule => ({ action, resource: "*", effect: "allow" })),
     ...paths.flatMap((path) =>
-      [path, join(root, path)].map((resource) => ({ action: "edit", resource, effect: "allow" })),
+      [path, join(root, path)].map(
+        (resource): PermissionRule => ({ action: "edit", resource, effect: "allow" }),
+      ),
     ),
-    ...(delegate ? [{ action: "makina_plan", resource: "*", effect: "allow" }] : []),
+    ...(delegate ? [{ action: "makina_plan", resource: "*", effect: "allow" } as const] : []),
   ]
 }
 

@@ -55,6 +55,7 @@ import {
 import { errorMessage } from "./errorMessage.ts"
 import { ignoreRejection } from "./noop.ts"
 import { invokingLocation } from "./tuiCommand.ts"
+import type { ModelRef } from "./types.ts"
 
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
 const PLAN_ENTRY_PENDING_SUFFIX = " · pending"
@@ -270,9 +271,7 @@ function executionLabel(plan: DashboardPlan): string {
  * session is resolved by the host to an arbitrary catalog default the user
  * never chose.
  */
-function selectedModelRef(
-  context: TuiContext,
-): { providerID: string; id: string; variant?: string } | undefined {
+function selectedModelRef(context: TuiContext): ModelRef | undefined {
   const current = context.ui.model.current()
   if (!(current?.providerID && current.modelID)) {
     return undefined
