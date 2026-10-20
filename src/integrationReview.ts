@@ -501,9 +501,12 @@ export async function boundedIntegrationReview(
   input.signal?.throwIfAborted()
   const concurrency = Math.max(1, Math.floor(input.concurrency ?? 1))
   if (Buffer.byteLength(input.packet) <= MAX_INTEGRATION_PACKET_BYTES) {
-    assertIntegrationPacket(input.packet)
     input.progress?.({ completed: 0, total: 1, label: "complete review" })
-    const verdict = await judge({ packet: input.packet, label: "" })
+    const verdict = await judge({
+      packet: input.packet,
+      label: "",
+      ...(input.signal ? { signal: input.signal } : {}),
+    })
     input.progress?.({ completed: 1, total: 1, label: "complete review" })
     return verdict
   }

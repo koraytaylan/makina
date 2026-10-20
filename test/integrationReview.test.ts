@@ -74,6 +74,18 @@ test("small packets retain the ordinary fresh review without unnecessary batchin
   expect(await readdir(h.worktree)).toEqual([])
 })
 
+test("a small packet's single review request carries the caller's abort signal", async () => {
+  const h = await fixture("small plan integration packet")
+  const { signal } = new AbortController()
+  const calls: IntegrationReviewRequest[] = []
+  await boundedIntegrationReview({ ...h, signal }, (request) => {
+    calls.push(request)
+    return accept(request)
+  })
+  expect(calls).toHaveLength(1)
+  expect(calls[0]?.signal).toBe(signal)
+})
+
 test("complete packet coverage is lossless and independently acknowledged before a fresh final review", async () => {
   const h = await fixture()
   const calls: IntegrationReviewRequest[] = []
