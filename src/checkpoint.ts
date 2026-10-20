@@ -16,6 +16,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { FACTORY_STATE_PATH, git, LOCAL_FACTORY_SETTINGS, OBJECT_ID_PATTERN } from "./git.ts"
 import { noop } from "./noop.ts"
 import { trailingNewlinesPattern } from "./patterns.ts"
+import { INTEGRATION_CHECKOUT_NAME } from "./plan.ts"
 import {
   CHECKPOINT_PHASES,
   type Checkpoint,
@@ -24,12 +25,20 @@ import {
   type TaskCheckpoint,
 } from "./types.ts"
 
+/** The checkpoint file name inside each plan's factory state directory. */
+export const CHECKPOINT_FILE = "state.json"
+/** Branch namespace of each plan's integration branch, `plan/<slug>`. */
+export const PLAN_BRANCH_PREFIX = "plan/"
+/** Branch namespace of the host's per-task branches, `makina/<slug>/<task id>`. */
+export const TASK_BRANCH_PREFIX = "makina/"
+/** Directory under a plan's state directory that holds the run's worktrees. */
+const WORKTREES_DIR = "wt"
 const LOCK_STALE_MINUTES = 30
 const MILLISECONDS_PER_MINUTE = 60_000
 const LOCK_STALE_MS = LOCK_STALE_MINUTES * MILLISECONDS_PER_MINUTE
 const TRAILING_SLASH_PATTERN = /\/$/u
 /** A file name under the state directory; `git check-ignore` needs a path, not a directory. */
-const FACTORY_STATE_PROBE = `${FACTORY_STATE_PATH}/state.json`
+const FACTORY_STATE_PROBE = `${FACTORY_STATE_PATH}/${CHECKPOINT_FILE}`
 /** `git check-ignore` exits 1 when none of the queried paths is ignored. */
 const CHECK_IGNORE_NONE_IGNORED = 1
 /** `git check-ignore -v -n` line: `<source>:<line>:<pattern>\t<path>`, empty fields when unmatched. */
@@ -84,9 +93,61 @@ export async function factoryRunSlugs(root: string): Promise<string[]> {
   return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
 }
 
+/**
+ * Directory names under the factory state directory, in listing order. Unlike the
+ * best-effort factoryRunSlugs, only a missing state directory yields none; any other
+ * listing failure is rethrown so repair scoping and record snapshots fail closed.
+ * @throws {Error} When the state directory exists but cannot be listed.
+ */
+export async function factoryStateSlugs(root: string): Promise<string[]> {
+  const entries = await readdir(factoryDir(root), { withFileTypes: true }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+      return []
+    },
+  )
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+}
+
 /** State directory for a validated plan slug. */
 export function slugDir(root: string, slug: string): string {
   return join(factoryDir(root), slug)
+}
+
+/** A host-owned checkout: its worktree path and the branch checked out there. */
+export interface OwnedCheckout {
+  path: string
+  branch: string
+}
+
+/** The integration branch a run of a validated plan slug owns. */
+export function planBranchName(slug: string): string {
+  return `${PLAN_BRANCH_PREFIX}${slug}`
+}
+
+/** The branch a run of a validated plan slug owns for one task. */
+export function taskBranchName(slug: string, id: string): string {
+  return `${TASK_BRANCH_PREFIX}${slug}/${id}`
+}
+
+/** The integration worktree a run of a validated plan slug owns. */
+export function integrationWorktreePath(root: string, slug: string): string {
+  return join(slugDir(root, slug), WORKTREES_DIR, INTEGRATION_CHECKOUT_NAME)
+}
+
+/** The worktree a run of a validated plan slug owns for one task. */
+export function taskWorktreePath(root: string, slug: string, id: string): string {
+  return join(slugDir(root, slug), WORKTREES_DIR, id)
+}
+
+/** The integration checkout, worktree and branch, a run of a validated plan slug owns. */
+export function integrationCheckout(root: string, slug: string): OwnedCheckout {
+  return { path: integrationWorktreePath(root, slug), branch: planBranchName(slug) }
+}
+
+/** The checkout, worktree and branch, a run of a validated plan slug owns for one task. */
+export function taskCheckout(root: string, slug: string, id: string): OwnedCheckout {
+  return { path: taskWorktreePath(root, slug, id), branch: taskBranchName(slug, id) }
 }
 
 /** Run lock path for a validated plan slug. */
@@ -327,7 +388,7 @@ async function trackedIgnoreCoverage(root: string): Promise<Set<string>> {
  * Malformed state or a mismatched slug refuses the run rather than resetting it.
  */
 export async function loadCheckpoint(root: string, slug: string): Promise<Checkpoint | undefined> {
-  const path = join(slugDir(root, slug), "state.json")
+  const path = join(slugDir(root, slug), CHECKPOINT_FILE)
   const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
   })
@@ -469,7 +530,7 @@ export function saveCheckpoint(root: string, checkpoint: Checkpoint): Promise<vo
 }
 
 /**
- * Replace `state.json` so a crash leaves either the previous or the new complete
+ * Replace the checkpoint file so a crash leaves either the previous or the new complete
  * snapshot: the temporary file is flushed before the rename, and the directory
  * entry is flushed after it so the rename itself survives power loss.
  */
@@ -484,7 +545,7 @@ async function writeCheckpoint(dir: string, text: string): Promise<void> {
     } finally {
       await file.close()
     }
-    await rename(path, join(dir, "state.json"))
+    await rename(path, join(dir, CHECKPOINT_FILE))
   } finally {
     await rm(path, { force: true })
   }

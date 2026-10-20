@@ -5,10 +5,18 @@ import { join } from "node:path"
 import process from "node:process"
 import {
   acquireLock,
+  CHECKPOINT_FILE,
   ensureGitignore,
+  factoryDir,
+  factoryRunSlugs,
+  factoryStateSlugs,
+  integrationCheckout,
+  integrationWorktreePath,
   isStopRequestReason,
   loadCheckpoint,
+  PLAN_BRANCH_PREFIX,
   pidIsLive,
+  planBranchName,
   requestStop,
   runLockIsLive,
   STOP_SOURCES,
@@ -19,7 +27,11 @@ import {
   stopRequestPath,
   stopRequestReason,
   stopRequestReasonSync,
+  TASK_BRANCH_PREFIX,
+  taskBranchName,
+  taskCheckout,
   taskState,
+  taskWorktreePath,
 } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
 import { forEachSequentially } from "../src/sequential.ts"
@@ -46,6 +58,40 @@ async function fixture(): Promise<string> {
   root = await mkdtemp(join(tmpdir(), "makina-checkpoint-"))
   return root
 }
+
+test("owned checkout names derive from the slug state directory and host branch namespaces", () => {
+  const repo = join("/repo", "checkout")
+  const runDir = slugDir(repo, "0001-a")
+  expect(runDir).toBe(join(repo, ".makina", "factory", "0001-a"))
+  expect(planBranchName("0001-a")).toBe(`${PLAN_BRANCH_PREFIX}0001-a`)
+  expect(planBranchName("0001-a")).toBe("plan/0001-a")
+  expect(taskBranchName("0001-a", "0101")).toBe(`${TASK_BRANCH_PREFIX}0001-a/0101`)
+  expect(taskBranchName("0001-a", "0101")).toBe("makina/0001-a/0101")
+  expect(integrationWorktreePath(repo, "0001-a")).toBe(join(runDir, "wt", "plan"))
+  expect(taskWorktreePath(repo, "0001-a", "0101")).toBe(join(runDir, "wt", "0101"))
+  expect(integrationCheckout(repo, "0001-a")).toEqual({
+    path: join(runDir, "wt", "plan"),
+    branch: "plan/0001-a",
+  })
+  expect(taskCheckout(repo, "0001-a", "0101")).toEqual({
+    path: join(runDir, "wt", "0101"),
+    branch: "makina/0001-a/0101",
+  })
+})
+
+test("strict state slugs list only directories and fail closed on unreadable state", async () => {
+  await fixture()
+  expect(await factoryStateSlugs(root)).toEqual([])
+  await mkdir(slugDir(root, "0001-a"), { recursive: true })
+  await writeFile(join(factoryDir(root), "stray.txt"), "not a run")
+  expect(await factoryStateSlugs(root)).toEqual(["0001-a"])
+  await rm(factoryDir(root), { recursive: true })
+  await mkdir(join(root, ".makina"), { recursive: true })
+  // A state path that is not a directory cannot be listed: strict callers refuse, best-effort ones see none.
+  await writeFile(factoryDir(root), "not a directory")
+  await expect(factoryStateSlugs(root)).rejects.toThrow()
+  expect(await factoryRunSlugs(root)).toEqual([])
+})
 
 test("concurrent lock attempts yield exactly one owner", async () => {
   await fixture()
@@ -106,7 +152,7 @@ test("concurrent checkpoint snapshots are atomic and ordered", async () => {
   })
   await Promise.all(writes)
   expect((await loadCheckpoint(root, "0001-a"))?.startedAt).toBe(CHECKPOINT_WRITES - 1)
-  await writeFile(join(slugDir(root, "0001-a"), "state.json"), "broken json")
+  await writeFile(join(slugDir(root, "0001-a"), CHECKPOINT_FILE), "broken json")
   await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
 })
 

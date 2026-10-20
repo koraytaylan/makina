@@ -1,6 +1,12 @@
 import { join } from "node:path"
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
-import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
+import {
+  acquireLock,
+  integrationWorktreePath,
+  loadCheckpoint,
+  planBranchName,
+  saveCheckpoint,
+} from "./checkpoint.ts"
 import { MODEL_ROLES } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
@@ -43,6 +49,10 @@ import {
 } from "./sessions.ts"
 import { createLandingScheduler, createTaskPool, runTaskWorkers } from "./taskPool.ts"
 import type { Checkpoint, Plan } from "./types.ts"
+
+/** Refusal for a run whose caller was interrupted before the run was admitted. */
+export const INTERRUPTED_BEFORE_START =
+  "stopped safely before starting: implementation was interrupted"
 
 /** Either a refusal returned before admission or a started run whose promise settles with its report. */
 export type FactoryStart =
@@ -93,10 +103,7 @@ function beginPreflight(deps: FactoryDeps): Promise<string | undefined> {
  */
 export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   if (deps.signal?.aborted) {
-    return {
-      kind: "refused",
-      message: "stopped safely before starting: implementation was interrupted",
-    }
+    return { kind: "refused", message: INTERRUPTED_BEFORE_START }
   }
   const release = await acquireLock(deps.root, deps.plan.slug)
   // acquireLock already cleared any leftover stop marker before run.lock became
@@ -338,7 +345,7 @@ async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> 
 /** Run under the caller's lock and persist the failed phase before propagating lifecycle errors. */
 async function runLockedFactory(deps: FactoryDeps): Promise<string> {
   const { root, plan, config, log } = deps
-  if (deps.signal?.aborted) return "stopped safely before starting: implementation was interrupted"
+  if (deps.signal?.aborted) return INTERRUPTED_BEFORE_START
   const slug = plan.slug
   const previous = await loadCheckpoint(root, slug)
   if (previous?.phase === "landed") {
@@ -349,8 +356,8 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
     log(
       `Preserved unaccepted interrupted integration edits at ${preserved}; fresh integration gates and independent review remain required`,
     )
-  const planBranch = `plan/${slug}`
-  const integrationWorktree = join(slugDir(root, slug), "wt", INTEGRATION_CHECKOUT_NAME)
+  const planBranch = planBranchName(slug)
+  const integrationWorktree = integrationWorktreePath(root, slug)
   const checkpoint = await initializeCheckpoint(deps, planBranch, integrationWorktree)
   try {
     return await runActiveFactory(deps, checkpoint, planBranch, integrationWorktree)

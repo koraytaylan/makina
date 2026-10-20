@@ -1,9 +1,9 @@
 import { createHash, type Hash } from "node:crypto"
-import { readdir, realpath } from "node:fs/promises"
+import { realpath } from "node:fs/promises"
 import { isAbsolute, relative } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { frameRecord, frameRepository, snapshotEntry } from "./checkoutSnapshot.ts"
-import { factoryDir, loadCheckpoint } from "./checkpoint.ts"
+import { CHECKPOINT_FILE, factoryDir, factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -503,8 +503,6 @@ function reviewProofs(value: Record<string, unknown>): boolean {
   )
 }
 
-/** The checkpoint file name inside each plan's factory state directory, as checkpoint.ts saves it. */
-const CHECKPOINT_FILE = "state.json"
 /** Separates free-text request words; plan slugs never contain these characters. */
 const PLAN_REFERENCE_SEPARATORS = /[\s,;:()[\]{}<>"'`]+/u
 /** A path naming a plan record directory, such as `./docs/plans/<slug>/PLAN.md`. */
@@ -544,21 +542,6 @@ export async function repairRequiredTargets(root: string, instructions: string):
     })
   })
   return named
-}
-
-/**
- * Directory names under the factory state directory, in listing order. Unlike the
- * best-effort factoryRunSlugs, only a missing state directory yields none; any other
- * listing failure is rethrown so repair scoping and record snapshots fail closed.
- */
-async function factoryStateSlugs(root: string): Promise<string[]> {
-  const entries = await readdir(factoryDir(root), { withFileTypes: true }).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error
-      return []
-    },
-  )
-  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
 }
 
 async function interruptedPlans(root: string): Promise<string[]> {

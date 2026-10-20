@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { lstat, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
-import { saveCheckpoint, slugDir, taskState } from "./checkpoint.ts"
+import { saveCheckpoint, taskBranchName, taskState, taskWorktreePath } from "./checkpoint.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { removeBuildDirectory } from "./execution.ts"
@@ -257,8 +257,8 @@ async function prepareTask(deps: FactoryDeps, options: TaskRunOptions): Promise<
   const { checkpoint, task, statuses, serialized } = options
   const tstate = taskState(checkpoint, task.id)
   const { root, plan } = deps
-  const worktree = join(slugDir(root, plan.slug), "wt", task.id)
-  const taskBranch = `makina/${plan.slug}/${task.id}`
+  const worktree = taskWorktreePath(root, plan.slug, task.id)
+  const taskBranch = taskBranchName(plan.slug, task.id)
   if (
     (tstate.worktree && tstate.worktree !== worktree) ||
     (tstate.branch && tstate.branch !== taskBranch)

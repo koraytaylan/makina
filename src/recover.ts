@@ -1,6 +1,13 @@
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
+import {
+  acquireLock,
+  integrationCheckout,
+  loadCheckpoint,
+  saveCheckpoint,
+  slugDir,
+  taskCheckout,
+} from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { pathPresent } from "./fsPath.ts"
 import {
@@ -22,13 +29,7 @@ import {
 } from "./integrationEdits.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
 import { planDirectoryPattern } from "./patterns.ts"
-import {
-  INTEGRATION_CHECKOUT_NAME,
-  loadPlan,
-  normalizeTaskStatus,
-  readFrontmatter,
-  withFrontmatter,
-} from "./plan.ts"
+import { loadPlan, normalizeTaskStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
 import { PLAN_RECORDS_ROOT, PLAN_ROLLUP_RECORD, planDirPath, planRecordDir } from "./planPaths.ts"
 import {
   approvedPlanRef,
@@ -650,24 +651,20 @@ function recoveryCheckoutPaths(root: string, plan: Plan, checkpoint: Checkpoint)
       throw new Error(`refused: saved task ${id} is absent from the published plan`)
     }
   }
-  const branch = `plan/${plan.slug}`
-  const path = join(slugDir(root, plan.slug), "wt", INTEGRATION_CHECKOUT_NAME)
+  const integration = integrationCheckout(root, plan.slug)
   if (
-    checkpoint.planBranch !== branch ||
-    checkpoint.integrationWorktree !== path ||
+    checkpoint.planBranch !== integration.branch ||
+    checkpoint.integrationWorktree !== integration.path ||
     checkpoint.planDir !== planRecordDir(plan.slug)
   ) {
     throw new Error("refused: saved integration checkout is outside factory ownership")
   }
   return {
-    integration: { path, branch },
+    integration,
     pending: Object.entries(checkpoint.tasks)
       .filter(([, task]) => task.stage !== "done")
       .map(([id, task]) => {
-        const expected = {
-          path: join(slugDir(root, plan.slug), "wt", id),
-          branch: `makina/${plan.slug}/${id}`,
-        }
+        const expected = taskCheckout(root, plan.slug, id)
         if (task.worktree !== expected.path || task.branch !== expected.branch) {
           throw new Error(`refused: saved task ${id} is outside factory ownership`)
         }

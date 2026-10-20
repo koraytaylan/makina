@@ -2,6 +2,7 @@ import { createHash, type Hash } from "node:crypto"
 import { constants, type Stats } from "node:fs"
 import { lstat, open, readdir, readlink, realpath } from "node:fs/promises"
 import { join, sep } from "node:path"
+import { PLAN_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "./checkpoint.ts"
 import { git, gitOk, revParse, statusClean } from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
 
@@ -19,6 +20,16 @@ const READ_CHUNK_BYTES = 65_536
 // file swapped for a FIFO after lstat from stalling the snapshot.
 const SAFE_READ_FLAGS = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
 const MAX_NESTED_REPOSITORY_DEPTH = 8
+/**
+ * Every dirty byte relative to HEAD: untracked-inclusive status, the working
+ * tree against HEAD and the index against HEAD. Callers frame each stream so
+ * staged and unstaged state cannot collide.
+ */
+export const DIRTY_STREAMS = [
+  ["status", "--porcelain", "--untracked-files=all", "-z"],
+  [...SNAPSHOT_DIFF, "HEAD"],
+  [...SNAPSHOT_DIFF, "--cached", "HEAD"],
+]
 const SNAPSHOT_STREAMS = [
   ["branch", "--show-current"],
   [...SNAPSHOT_DIFF, "HEAD"],
@@ -209,7 +220,11 @@ async function snapshotNested(hash: Hash, directory: string, depth: number): Pro
  * Ref namespaces the host itself moves while other work runs: per-task
  * branches, plan integration branches and planning branches.
  */
-const HOST_REF_PREFIXES = ["refs/heads/makina/", "refs/heads/plan/", "refs/heads/plans/"]
+const HOST_REF_PREFIXES = [
+  `refs/heads/${TASK_BRANCH_PREFIX}`,
+  `refs/heads/${PLAN_BRANCH_PREFIX}`,
+  "refs/heads/plans/",
+]
 /**
  * Shared repository files, relative to the common Git directory, that change
  * Git behavior: config, hooks and info, the object alternates that borrow

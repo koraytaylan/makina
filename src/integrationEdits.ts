@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { frameRecord, SNAPSHOT_DIFF, snapshotEntry } from "./checkoutSnapshot.ts"
+import { DIRTY_STREAMS, frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
 import { gitOk } from "./git.ts"
 import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
@@ -37,9 +37,7 @@ export async function integrationEditsFingerprint(directory: string): Promise<st
     [
       // HEAD first: relative diffs alone cannot tell a moved HEAD from unchanged edits.
       ["rev-parse", "--verify", "HEAD"],
-      ["status", "--porcelain", "--untracked-files=all", "-z"],
-      [...SNAPSHOT_DIFF, "HEAD"],
-      [...SNAPSHOT_DIFF, "--cached", "HEAD"],
+      ...DIRTY_STREAMS,
     ].map((args) => gitOk(directory, args)),
   )
   // Each stream is length-framed so HEAD, staged and unstaged state cannot collide.
