@@ -40,7 +40,7 @@ import {
 } from "./planPaths.ts"
 import { foldSequentially, forEachSequentially } from "./sequential.ts"
 import {
-  boundedTurn,
+  boundedHostRequest,
   finishRoleSession,
   HOST_REQUEST_TIMEOUT_MS,
   parseModelRef,
@@ -456,7 +456,7 @@ export class Planning {
         async (selected) => {
           parseModelRef(selected)
           if (
-            !(await boundedTurn(
+            !(await boundedHostRequest(
               (requestSignal) => this.modelExists(selected, root, requestSignal),
               HOST_REQUEST_TIMEOUT_MS,
               "planning model lookup timed out",

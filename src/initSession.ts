@@ -1,7 +1,7 @@
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { errorMessage } from "./errorMessage.ts"
 import {
-  boundedTurn,
+  boundedHostRequest,
   HOST_REQUEST_TIMEOUT_MS,
   type SessionApi,
   sessionDirectoryOf,
@@ -21,7 +21,7 @@ export async function moveInitializedSession(
     (error: unknown) => new Error(errorMessage(error), { cause: error }),
   )
   try {
-    await boundedTurn(
+    await boundedHostRequest(
       (signal) => applyMove(api, target, signal, confirmation),
       timeoutMs,
       "timed out awaiting host confirmation of session movement",

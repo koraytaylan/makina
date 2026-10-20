@@ -1,7 +1,7 @@
 import { stopRequestReason } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { ignoreRejection } from "./noop.ts"
-import { boundedTurn, HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "./sessions.ts"
+import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "./sessions.ts"
 
 const STOP_POLL_INTERVAL_MS = 500
 /** Stop cause recorded when the caller's signal aborts without a usable reason. */
@@ -51,7 +51,7 @@ export function startStopMonitor(options: {
   const interrupt = (sessionId: string): Promise<unknown> => {
     const request = options.api.interrupt?.bind(options.api)
     if (!request) return Promise.resolve()
-    return boundedTurn(
+    return boundedHostRequest(
       (signal) => request({ sessionID: sessionId, resume: false }, { signal }),
       interruptTimeoutMs,
       `host interrupt for ${sessionId} timed out`,

@@ -64,7 +64,7 @@ import { RepairAgents } from "./repairAgent.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import {
   admitSessionPrompt,
-  boundedTurn,
+  boundedHostRequest,
   HOST_REQUEST_TIMEOUT_MS,
   notifier,
   parseModelRef,
@@ -639,7 +639,7 @@ function modelLookup(context: PluginContext): ModelLookup {
   return async (ref, directory, signal) => {
     let output: Awaited<ReturnType<PluginContext["model"]["list"]>>
     try {
-      output = await boundedTurn(
+      output = await boundedHostRequest(
         (requestSignal) =>
           context.model.list({ location: { directory } }, { signal: requestSignal }),
         HOST_REQUEST_TIMEOUT_MS,

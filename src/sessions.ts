@@ -118,7 +118,7 @@ function sendSyntheticNotice(
   timeoutMs: number,
 ): Promise<unknown> {
   const { sessionId, frame, text, metadata } = notice
-  return boundedTurn(
+  return boundedHostRequest(
     (signal) =>
       synthetic(
         {
@@ -187,7 +187,7 @@ export async function admitSessionPrompt(
   input: Parameters<SessionApi["prompt"]>[0],
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
 ): Promise<void> {
-  await boundedTurn((signal) => api.prompt(input, { signal }), timeoutMs)
+  await boundedHostRequest((signal) => api.prompt(input, { signal }), timeoutMs)
 }
 
 /** A session turn exhausted its retries without producing a usable assistant reply. */
@@ -338,7 +338,7 @@ function describeHostError(error: unknown): string {
 
 /** Read the selected parent model without ever falling back to a catalog default. */
 export async function selectedSessionModel(api: SessionApi, sessionId: string): Promise<string> {
-  const info = await boundedTurn(
+  const info = await boundedHostRequest(
     (signal) => api.get({ sessionID: sessionId }, { signal }),
     HOST_REQUEST_TIMEOUT_MS,
   )
@@ -451,7 +451,7 @@ function activityTitleWriter(
   let refreshing = false
   let renamed = false
   let restored = false
-  const original = boundedTurn(
+  const original = boundedHostRequest(
     (signal) => api.get({ sessionID: sessionId }, { signal }),
     HOST_REQUEST_TIMEOUT_MS,
   ).then(
@@ -465,7 +465,7 @@ function activityTitleWriter(
         const known = await original
         const title = known === undefined ? undefined : compose(known)
         if (title === undefined) return
-        await boundedTurn(
+        await boundedHostRequest(
           (signal) => update({ sessionID: sessionId, title }, { signal }),
           HOST_REQUEST_TIMEOUT_MS,
         )
@@ -532,7 +532,7 @@ export async function taskSessionTitle(
   const update = api.update?.bind(api)
   if (!update) return
   try {
-    await boundedTurn(
+    await boundedHostRequest(
       (signal) => update({ sessionID: sessionId, title }, { signal }),
       HOST_REQUEST_TIMEOUT_MS,
     )
@@ -711,7 +711,7 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
 async function discardFailedRoleSession(api: SessionApi, sessionId: string): Promise<unknown[]> {
   const failures: unknown[] = []
   try {
-    await boundedTurn(
+    await boundedHostRequest(
       (signal) => api.remove({ sessionID: sessionId }, { signal }),
       HOST_REQUEST_TIMEOUT_MS,
     )
@@ -778,7 +778,7 @@ async function createRoleSession(api: SessionApi, options: SpawnOptions): Promis
 
 async function liveParentId(api: SessionApi, parentId: string): Promise<string | undefined> {
   try {
-    await boundedTurn(
+    await boundedHostRequest(
       (signal) => api.get({ sessionID: parentId }, { signal }),
       HOST_REQUEST_TIMEOUT_MS,
     )
@@ -803,7 +803,7 @@ function createChildSession(
     model: parseModelRef(options.model),
   }
   if (parentId) input.parentID = parentId
-  return boundedTurn((signal) => api.create(input, { signal }), HOST_REQUEST_TIMEOUT_MS)
+  return boundedHostRequest((signal) => api.create(input, { signal }), HOST_REQUEST_TIMEOUT_MS)
 }
 
 async function isolateRoleEnvironment(
@@ -816,7 +816,7 @@ async function isolateRoleEnvironment(
   const environments = roleEnvironments.get(api) ?? new Map<string, () => Promise<void>>()
   roleEnvironments.set(api, environments)
   environments.set(sessionId, environment.dispose)
-  await boundedTurn(
+  await boundedHostRequest(
     (signal) => isolate({ sessionID: sessionId, variables: environment.variables }, { signal }),
     HOST_REQUEST_TIMEOUT_MS,
   )
@@ -853,7 +853,7 @@ export async function sessionLocation(
   signal?: AbortSignal,
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
 ): Promise<string> {
-  const info = (await boundedTurn(
+  const info = (await boundedHostRequest(
     (requestSignal) => api.get({ sessionID: sessionId }, { signal: requestSignal }),
     timeoutMs,
     "host session lookup timed out",
@@ -877,7 +877,7 @@ async function moveSessionToDirectory(
   directory: string,
 ): Promise<void> {
   try {
-    await boundedTurn(async (signal) => {
+    await boundedHostRequest(async (signal) => {
       await move({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
       await api.wait({ sessionID: sessionId }, { signal })
       const child = await api.get({ sessionID: sessionId }, { signal })
@@ -921,7 +921,7 @@ async function interruptRole(api: SessionApi, sessionId: string, timeoutMs: numb
       `cannot confirm interruption of role session ${sessionId}: host cancellation is unavailable`,
     )
   try {
-    await boundedTurn(
+    await boundedHostRequest(
       (signal) => interrupt({ sessionID: sessionId, resume: false }, { signal }),
       timeoutMs,
     )
@@ -952,8 +952,11 @@ export interface PromptOptions {
   signal?: AbortSignal
 }
 
-/** Bound an operation, clearing its timer on every outcome. */
-export async function boundedTurn<T>(
+/**
+ * Bound one host request or long-poll slice (or a short composite of them),
+ * clearing its timer on every outcome; never role work itself.
+ */
+export async function boundedHostRequest<T>(
   work: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,
   message = HOST_REQUEST_TIMEOUT_MESSAGE,
@@ -1127,7 +1130,7 @@ function turnHostRequest<T>(
   context: TurnContext,
   work: (requestSignal: AbortSignal) => Promise<T>,
 ): Promise<T> {
-  return boundedTurn(
+  return boundedHostRequest(
     work,
     context.options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS,
     HOST_REQUEST_TIMEOUT_MESSAGE,
@@ -1144,7 +1147,7 @@ function waitForTurn(
 ): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const next = (): void => {
-      boundedTurn(
+      boundedHostRequest(
         (signal) => api.wait({ sessionID: sessionId }, { signal }),
         timeoutMs,
         HOST_REQUEST_TIMEOUT_MESSAGE,
