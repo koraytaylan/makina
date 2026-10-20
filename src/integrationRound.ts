@@ -48,6 +48,10 @@ import { promptAndExtract, roleMilestone, SessionNoReplyError } from "./sessions
 import type { Checkpoint, Finding, Gate, Plan, Verdict } from "./types.ts"
 import { architectVerificationRules } from "./verification.ts"
 
+/** Corrective guidance once the host has restored a checkout a gate sweep changed. */
+const DISCARDED_BYPRODUCTS =
+  "The host discarded these byproducts; make the gate write only ignored output (or stop it modifying the checkout) without weakening the gate."
+
 interface IntegrationGateSweep {
   gates: Gate[]
   results: GateResult[]
@@ -114,7 +118,7 @@ async function runIntegrationGateSweep(options: {
   if (mutation && "blocked" in mutation) {
     return { gates, results: gateResults, outcome: { kind: "blocked", detail: mutation.blocked } }
   }
-  const results = mutation ? [...gateResults, mutation.result] : gateResults
+  const results = mutation ? withGateMutation(gateResults, mutation.result) : gateResults
   const outcome = await integrationGateRound({
     deps,
     integrationWorktree,
@@ -215,12 +219,28 @@ async function gateCheckoutMutation(
   return {
     result: {
       passed: false,
-      output: `${detail}\nThe host discarded these byproducts; make the gate write only ignored output (or stop it modifying the checkout) without weakening the gate.`,
+      output: `${detail}\n${DISCARDED_BYPRODUCTS}`,
       fingerprint: createHash("sha256")
         .update(`${moved}\0${paths.join("\0")}`)
         .digest("hex"),
     },
   }
+}
+
+/**
+ * Fold a restored sweep mutation into the gate results exactly once. A gate
+ * that changed the checkout already failed itself, so its result only gains
+ * the restoration notice (its fingerprint is kept, so a repeat stays
+ * terminal); the sweep-wide result is appended only for a change that no
+ * executed gate was charged with, which still fails the sweep closed.
+ */
+function withGateMutation(results: GateResult[], mutation: GateResult): GateResult[] {
+  const failed = results.at(-1)
+  if (!failed || failed.passed) return [...results, mutation]
+  return [
+    ...results.slice(0, -1),
+    { ...failed, output: `${failed.output}\n${DISCARDED_BYPRODUCTS}` },
+  ]
 }
 
 /** Return a formerly clean integration checkout to its recorded branch and commit; true only when verified identical. */

@@ -87,7 +87,10 @@ const CONFLICT_MARKER_PATTERN = /^(?:<{7}|>{7})(?: |\r?$)/mu
 /** Git's binary heuristic: a NUL byte within this many leading bytes marks content as binary. */
 const BINARY_SNIFF_BYTES = 8000
 
-/** Failed proof recorded when task gates leave project-file changes behind in their checkout. */
+/**
+ * Failed proof recorded when a passing task gate sweep still left project-file
+ * changes behind that no individual gate's own checkout guard reported.
+ */
 const GATE_MUTATION_OUTPUT =
   "Task gates changed project files in the checkout; gates must not modify the code they prove, so this proof is invalid. Keep formatters and generators out of task gates, or commit their output as implementation work."
 
@@ -913,7 +916,11 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
     await restorePlanRecord(worktree, context.deps.plan.relPath)
     throw new Error("Task gate changed the approved plan record; its proof is invalid")
   }
-  if ((await checkoutSnapshot(worktree)) !== before) results.push({ ...GATE_MUTATION_RESULT })
+  // Each executed gate already fails itself on a checkout change; this sweep-wide check only
+  // catches a change no gate was charged with, so one cause never yields two failures.
+  if (results.every((result) => result.passed) && (await checkoutSnapshot(worktree)) !== before) {
+    results.push({ ...GATE_MUTATION_RESULT })
+  }
   context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nGroup/full checks are deferred to host integration; their absence at task review is not a finding.`
   await roleMilestone(
     context.deps.api,

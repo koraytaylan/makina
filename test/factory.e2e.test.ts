@@ -1208,13 +1208,10 @@ test(
     const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
     expect(task?.gateAttempts).toBe(1)
     expect(task?.developerFailureCount).toBe(1)
-    expect(
-      h.api.prompts.some(
-        (prompt) =>
-          prompt.includes("The prior attempt did not pass") &&
-          prompt.includes("Task gates changed project files"),
-      ),
-    ).toBe(true)
+    const retry = h.api.prompts.find((prompt) => prompt.includes("The prior attempt did not pass"))
+    expect(retry).toContain("gate 'formatter' changed project files or Git state")
+    // The gate's own failure names the cause; no second, sweep-wide failure repeats it.
+    expect(retry).not.toContain("Task gates changed project files")
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -3569,6 +3566,8 @@ test("integration gate byproducts are discarded, never reviewed or committed, an
   expect(report).toContain("gate-report.txt")
   expect(fixPrompts).toHaveLength(1)
   expect(fixPrompts[0]).toContain("The host discarded these byproducts")
+  // The failing gate carries the restoration notice; the cause is not reported a second time.
+  expect(fixPrompts[0]?.split("changed project files or Git state")).toHaveLength(2)
   expect(fixPrompts[0]).not.toContain("Read-only integration reviewer changed the checkout")
   expect(
     h.api.created.some((entry) => String(entry.title).startsWith("Architect: integration review")),
