@@ -873,8 +873,18 @@ test("the orchestrator may only delegate through makina_task; every other side e
     "makina_implement",
     "makina_repair",
     "makina_repair_feedback",
+    "makina_config",
+    "makina_plan",
+    "makina_validate_plan",
+    "makina_verify",
+    "webfetch",
+    "websearch",
+    "an_unlisted_future_tool",
   ])
     expect(decision(action)).toBe("deny")
+  for (const action of ["read", "grep", "glob", "external_directory", "execute"])
+    expect(decision(action)).toBe("allow")
+  expect(rules[0]).toEqual({ action: "*", resource: "*", effect: "deny" })
   expect(rules.filter((rule) => rule.action === "makina_task")).toEqual([
     { action: "makina_task", resource: "*", effect: "allow" },
   ])
@@ -1037,6 +1047,35 @@ test("repair admission refuses a named plan that is not published, before spawni
     "refused: repair names plan 0009-missing, which is not a published plan",
   )
   expect(h.create).not.toHaveBeenCalled()
+})
+
+test("the orchestrator protocol carries the host-required targets between its contract and the packet", async () => {
+  const h = await fixture()
+  await h.invoke("repair 0004-target")
+  await h.feedback()
+  const protocol = h.prompt.mock.calls.find(([input]) => input.sessionID === "repair-child")?.[0]
+    .text
+  if (!protocol) throw new Error("the orchestrator was never prompted")
+  const contract = protocol.indexOf("You are the Makina repair orchestrator")
+  const notice = protocol.indexOf(
+    "# Host-required repair targets\n0004-target: the independent review must name every one",
+  )
+  const packet = protocol.indexOf("# Worker repair protocol")
+  expect(protocol.startsWith("repair 0004-target")).toBe(true)
+  expect(contract).toBeGreaterThan(0)
+  expect(notice).toBeGreaterThan(contract)
+  expect(packet).toBeGreaterThan(notice)
+})
+
+/** The unload failure counts the failed runs and repeats each run's own cleanup cause. */
+const AGGREGATED_UNLOAD_CLEANUP =
+  /repair subagent cleanup failed for 1 run\(s\): repair subagent cleanup failed: .*host interrupt rejected/u
+
+test("plugin unload names every run's cleanup cause in its aggregated failure", async () => {
+  const h = await fixture()
+  failCoordinatorInterrupt(h, ADMISSION_CLEANUP_FINISH)
+  await h.invoke()
+  await expect(h.dispose()).rejects.toThrow(AGGREGATED_UNLOAD_CLEANUP)
 })
 
 test("named repair plans come from slugs and plan record paths, never from loose numbers", () => {

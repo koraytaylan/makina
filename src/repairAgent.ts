@@ -141,7 +141,7 @@ export class RepairAgents {
   /** Drive the scoped orchestration loop; only host-verified reviewer acceptance can return success. */
   async feedback(parentId: string, signal: AbortSignal): Promise<string> {
     const run = this.runs.get(parentId)
-    if (!(run?.child && run.config && run.models && run.spawn))
+    if (!(run?.child && run.config && run.models && run.spawn && run.targets))
       throw new Error("refused: this conversation has no admitted repair subagent")
     if (run.busy) throw new Error("refused: repair feedback is already being awaited")
     run.busy = true
@@ -165,7 +165,11 @@ export class RepairAgents {
       spawn: run.spawn,
       architectModel: run.models.architect,
       turns,
-      protocol: repairOrchestration(run.prompt.text ?? "", run.packet),
+      protocol: repairOrchestration(
+        run.prompt.text ?? "",
+        run.packet,
+        requiredTargetsNotice(run.targets),
+      ),
     }
     run.driver = new RepairDriver({
       api: this.api,
@@ -246,11 +250,14 @@ export class RepairAgents {
     const results = await Promise.allSettled(
       [...this.runs].map(([id, run]) => this.cancelRun(id, run)),
     )
-    const failures = results.filter((result) => result.status === "rejected")
-    if (failures.length)
+    const reasons = results.flatMap((result) =>
+      result.status === "rejected" ? [result.reason] : [],
+    )
+    // Each reason is already a cancelRun AggregateError naming its own causes.
+    if (reasons.length)
       throw new AggregateError(
-        failures.map((failure) => failure.reason),
-        "repair subagent cleanup failed",
+        reasons,
+        `repair subagent cleanup failed for ${reasons.length} run(s): ${reasons.map(errorMessage).join("; ")}`,
       )
   }
 }
@@ -266,9 +273,10 @@ function requiredTargetsNotice(targets: readonly string[]): string {
 
 /**
  * The orchestrator protocol: the raw request first (attachment mention offsets index into it),
- * then the coordination contract, then the worker packet for reference; the request appears once.
+ * then the coordination contract, the host-required targets notice, and the worker packet for
+ * reference; the request appears once.
  */
-function repairOrchestration(original: string, packet: string): string {
+function repairOrchestration(original: string, packet: string, targetsNotice: string): string {
   return `${original}\n\nYou are the Makina repair orchestrator, reporting to the main chat; own the targeted repair from diagnosis to independently verified closure.
 Call makina_task(action="advance", instructions="focused direction") to run the next host-authorized stage; stay in this model/tool loop until done=true. Follow the returned stage, never the number of calls: stage="architect" spawns a repair architect, stage="review" spawns a fresh independent read-only review architect; a rejected repair report returns to architect and is NOT an independent review; a repair report or review that is still malformed after its single format correction ends the repair as blocked. Never claim review or resumability from a worker's COMPLETE report.
 Read every worker report, failed proof, and reviewer finding and use them to guide the next architect pass; never blindly retry or delegate to developers. Architect repair/review passes are bounded by integration_review_iterations.
@@ -279,6 +287,8 @@ After done=true, report the verified outcome, changes/commits, actual proofs, re
 
 # Initial stage
 architect
+
+${targetsNotice}
 
 # Worker repair protocol (reference only; delegate this checklist, do not execute it yourself)
 ${packet}`

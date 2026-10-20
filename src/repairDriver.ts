@@ -7,7 +7,7 @@ import { factoryDir, loadCheckpoint } from "./checkpoint.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
-import { gitOk, LOCAL_FACTORY_SETTINGS } from "./git.ts"
+import { FACTORY_STATE_PATH, gitOk, LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
 import { verifyFactoryRunRecovery } from "./recover.ts"
@@ -323,7 +323,9 @@ export class RepairDriver implements TaskDriver {
 }
 
 /**
- * Repair coordinators may only call makina_task to delegate; every other side effect is denied.
+ * Repair coordinators may only read and call makina_task to delegate: every action is denied
+ * first, then read-only inspection and the Code Mode transport that carries makina_task are
+ * allowed, and the side effects a coordinator must never take are denied again explicitly.
  * Architect sessions carry no tool-permission restrictions.
  */
 export function repairPermissions(
@@ -331,6 +333,13 @@ export function repairPermissions(
 ): Array<{ action: string; resource: string; effect: string }> {
   if (role !== "orchestrator") return architectVerificationRules()
   return [
+    { action: "*", resource: "*", effect: "deny" },
+    // Code Mode is the transport for plugin tools; nested calls still enforce their permissions.
+    ...["read", "grep", "glob", "external_directory", "execute"].map((action) => ({
+      action,
+      resource: "*",
+      effect: "allow",
+    })),
     ...[
       "edit",
       "shell",
@@ -497,10 +506,12 @@ function reviewProofs(value: Record<string, unknown>): boolean {
   )
 }
 
+/** The checkpoint file name inside each plan's factory state directory, as checkpoint.ts saves it. */
+const CHECKPOINT_FILE = "state.json"
 /** Separates free-text request words; plan slugs never contain these characters. */
 const PLAN_REFERENCE_SEPARATORS = /[\s,;:()[\]{}<>"'`]+/u
 /** A path naming a plan record directory, such as `./docs/plans/<slug>/PLAN.md`. */
-const PLAN_RECORD_REFERENCE = /(?:^|\/)docs\/plans\/([^/]+)/u
+const PLAN_RECORD_REFERENCE = new RegExp(`(?:^|/)${RegExp.escape(PLAN_RECORDS_ROOT)}/([^/]+)`, "u")
 /** Sentence punctuation or a directory slash trailing a referenced slug. */
 const TRAILING_REFERENCE_PUNCTUATION = /[.!?/]+$/u
 
@@ -538,17 +549,25 @@ export async function repairRequiredTargets(root: string, instructions: string):
   return named
 }
 
-async function interruptedPlans(root: string): Promise<string[]> {
+/**
+ * Directory names under the factory state directory, in listing order. Unlike the
+ * best-effort factoryRunSlugs, only a missing state directory yields none; any other
+ * listing failure is rethrown so repair scoping and record snapshots fail closed.
+ */
+async function factoryStateSlugs(root: string): Promise<string[]> {
   const entries = await readdir(factoryDir(root), { withFileTypes: true }).catch(
     (error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error
       return []
     },
   )
-  const slugs = entries
-    .filter((entry) => entry.isDirectory() && planDirectoryPattern.test(entry.name))
-    .map((entry) => entry.name)
-    .sort()
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+}
+
+async function interruptedPlans(root: string): Promise<string[]> {
+  const slugs = (await factoryStateSlugs(root))
+    .filter((slug) => planDirectoryPattern.test(slug))
+    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
   const required = await Promise.all(
     slugs.map(async (slug) => {
       const published = await resolvePlanDir(root, planRecordDir(slug)).then(
@@ -634,21 +653,17 @@ async function protectedRecordPaths(root: string): Promise<string[]> {
   )
     .split("\0")
     .filter(Boolean)
-  const stateDirectories = await readdir(factoryDir(root), { withFileTypes: true }).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error
-      return []
-    },
-  )
+  const recordPrefix = `${PLAN_RECORDS_ROOT}/`
   const slugs = new Set([
     ...paths
-      .map((path) => path.split("/")[2])
+      .filter((path) => path.startsWith(recordPrefix))
+      .map((path) => path.slice(recordPrefix.length).split("/")[0])
       .filter((slug): slug is string => slug !== undefined && planDirectoryPattern.test(slug)),
-    ...stateDirectories.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
+    ...(await factoryStateSlugs(root)),
   ])
   return [
     ...paths.sort(),
     LOCAL_FACTORY_SETTINGS,
-    ...[...slugs].sort().map((slug) => `.makina/factory/${slug}/state.json`),
+    ...[...slugs].sort().map((slug) => `${FACTORY_STATE_PATH}/${slug}/${CHECKPOINT_FILE}`),
   ]
 }
