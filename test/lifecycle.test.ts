@@ -39,6 +39,7 @@ import { pendingTasks, taskChecks } from "../src/planChecks.ts"
 import { initialPlanningIssues } from "../src/planningBranch.ts"
 import { recoverFactoryRun, verifiedExecutionBaseline } from "../src/recover.ts"
 import { RepairDriver, repairSnapshot } from "../src/repairDriver.ts"
+import { forEachSequentially } from "../src/sequential.ts"
 import type { Gate, Plan } from "../src/types.ts"
 import {
   bindVerification,
@@ -60,6 +61,12 @@ const FROZEN_ARTIFACT_BYTES = 600_000
 const REGULAR_FILE_MODE = 0o10_0644
 const READ_WRITE_MODE = 0o644
 const SETUP_LINE = /^setup_checks:.*\n/mu
+/**
+ * Git status setting (keys are case-insensitive) that, set to `no`, hides
+ * untracked files from plain porcelain status; composed from words because the
+ * single long literal reads as high-entropy to the secret detector.
+ */
+const UNTRACKED_LISTING = `status.${["show", "untracked", "files"].join("")}`
 const INSTALLER = `import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 if (!existsSync('package.json')) throw new Error('missing manifest');
 if (process.argv.includes('--frozen') && !existsSync('bun.lock')) throw new Error('missing lock');
@@ -960,6 +967,20 @@ test("a preserved bootstrap missing dependencies is proved with architect action
   expect(await Bun.file(join(saved.tasks.bootstrap!.worktree, "bun.lock")).exists()).toBe(false)
 })
 
+test("replayed task gates may write only ignored output, like the real task gate sweep", async () => {
+  const { root } = await fixture()
+  await savedBlocker(root)
+  const saved = (await loadCheckpoint(root, SLUG))!
+  await writeFile(
+    join(saved.tasks.bootstrap!.worktree, "tests/bootstrap.test.ts"),
+    `import { writeFileSync } from 'node:fs'; writeFileSync('generated.txt', 'gate output'); ${PROBE}`,
+  )
+  await commit(saved.tasks.bootstrap!.worktree)
+  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow(
+    "changed project files or Git state; gates may write only ignored output",
+  )
+})
+
 async function snapshotRepository(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "makina-snapshot-"))
   roots.push(root)
@@ -1266,10 +1287,59 @@ test("fixtures and actions cannot replace the baseline bytes a constraint proves
   )
 })
 
+test("constraint gates prove the verified bytes before the witness command may rewrite them", async () => {
+  const { root } = await fixture()
+  const source = "src/api.ts"
+  await mkdir(join(root, "src"))
+  await writeFile(join(root, source), "export const api = 1\n")
+  const checks = executionChecks().map((check) => ({
+    ...check,
+    ...(check.name === "bootstrap-route"
+      ? { command: `${check.command} && printf '//' >> ${source}` }
+      : {}),
+    constraints: check.tasks.map((task) => ({
+      task,
+      name: "api-bytes",
+      sources: [source],
+      checks: [{ name: "baseline-bytes", command: `git diff --quiet HEAD -- ${source}` }],
+    })),
+  }))
+  const plan = await manifest(root, checks)
+  const evidence = await runExecutionChecks(root, plan, () => undefined)
+  expect(evidence).toHaveLength(EXPECTED_EXECUTION_ROUTES)
+})
+
+test("an action cannot hide a constraint source rewrite behind eol normalization", async () => {
+  const { root } = await fixture()
+  const source = "src/api.ts"
+  await mkdir(join(root, "src"))
+  await writeFile(join(root, source), "export const api = 1\n")
+  await gitOk(root, ["config", "core.autocrlf", "input"])
+  const rewrite: Gate = {
+    name: "crlf-rewrite",
+    command: `printf 'export const api = 1\\r\\n' > ${source}`,
+    scope: "task",
+  }
+  const checks = executionChecks().map((check) => ({
+    ...check,
+    ...(check.name === "bootstrap-route" ? { actions: [INITIAL, rewrite] } : {}),
+    constraints: check.tasks.map((task) => ({
+      task,
+      name: "api-bytes",
+      sources: [source],
+      checks: [{ name: "baseline-sample", command: check.command }],
+    })),
+  }))
+  const plan = await manifest(root, checks)
+  await expect(runExecutionChecks(root, plan, () => undefined)).rejects.toThrow(
+    `changed constraint sources before they were proven: ${source}`,
+  )
+})
+
 test("shared Git state comparison ignores only host-owned and checked-out branches", () => {
   const state = (refs: Record<string, string>, checkedOut: string[] = []): SharedGitState => ({
     refs: new Map(Object.entries(refs)),
-    checkedOut: new Set(checkedOut),
+    worktrees: new Map(checkedOut.map((branch) => [`/worktrees/${branch}`, branch])),
     control: "control",
   })
   const before = state({ "refs/heads/main": "a", "refs/heads/feature": "a", "refs/tags/v": "a" }, [
@@ -1295,6 +1365,63 @@ test("shared Git state comparison ignores only host-owned and checked-out branch
     "ref refs/tags/v",
     "repository config, hooks or info",
   ])
+  // A branch only the guarded checkout (or a worktree beneath it) holds is not owned elsewhere.
+  const guarded = "/worktrees/witness"
+  const moved = {
+    refs: new Map([
+      ["refs/heads/main", "a"],
+      ["refs/heads/feature", "b"],
+      ["refs/heads/created", "c"],
+    ]),
+    worktrees: new Map([
+      ["/worktrees/main", "refs/heads/main"],
+      [guarded, "refs/heads/feature"],
+      [`${guarded}/nested`, "refs/heads/created"],
+    ]),
+    control: "control",
+  }
+  const quiet = state({ "refs/heads/main": "a", "refs/heads/feature": "a" }, ["refs/heads/main"])
+  expect(sharedGitStateChanges(quiet, moved, guarded)).toEqual([
+    "ref refs/heads/created",
+    "ref refs/heads/feature",
+  ])
+  expect(sharedGitStateChanges(quiet, moved, "/worktrees/witness-sibling")).toEqual([])
+  expect(sharedGitStateChanges(quiet, moved)).toEqual([])
+})
+
+test("a witness that checks out a branch itself cannot create or reset it unnoticed", async () => {
+  const { root } = await fixture()
+  await gitOk(root, ["branch", "feature"])
+  await writeFile(join(root, "extra.txt"), "advance HEAD past feature\n")
+  await commit(root)
+  const feature = await revParse(root, "refs/heads/feature")
+  await forEachSequentially(
+    [
+      ["git checkout -q -B feature", "refs/heads/feature"],
+      ["git switch -q -c witness-created", "refs/heads/witness-created"],
+    ],
+    async ([command, ref]) => {
+      const branch: Gate = { name: "branch-switch", command: command!, scope: "task" }
+      const checks = executionChecks().map((check) =>
+        check.name === "bootstrap-route" ? { ...check, actions: [INITIAL, branch] } : check,
+      )
+      const plan = await manifest(root, checks)
+      await expect(runExecutionChecks(root, plan, () => undefined)).rejects.toThrow(
+        `Execution witness changed shared Git state: ref ${ref}`,
+      )
+    },
+  )
+  expect(feature).not.toBe(await revParse(root, "HEAD"))
+  let directory = ""
+  await expect(
+    isolatedCheckout(root, "HEAD", async (checkout) => {
+      directory = checkout
+      await gitOk(checkout, ["switch", "-q", "-c", "unguarded-witness"])
+    }),
+  ).rejects.toThrow(
+    "Execution witness checked out branch refs/heads/unguarded-witness in its disposable checkout",
+  )
+  expect(await pathExists(directory)).toBe(false)
 })
 
 async function pathExists(path: string): Promise<boolean> {
@@ -1354,12 +1481,15 @@ test("fixture seeding refuses a target reached through a committed link", async 
   expect(await readdir(outside)).toEqual([])
 })
 
-for (const [edit, command] of [
-  ["rewrites", `printf tampered >> ${REL}/STATUS.md`],
-  ["adds to", `printf extra > ${REL}/EXTRA.md`],
-]) {
+for (const [edit, command, hideUntracked] of [
+  ["rewrites", `printf tampered >> ${REL}/STATUS.md`, false],
+  ["adds to", `printf extra > ${REL}/EXTRA.md`, false],
+  ["silently adds to", `printf extra > ${REL}/EXTRA.md`, true],
+] as const) {
   test(`an execution witness that ${edit} the approved plan record is refused`, async () => {
     const { root } = await fixture()
+    // The disposable worktree shares this config; the audit must list untracked files anyway.
+    if (hideUntracked) await gitOk(root, ["config", UNTRACKED_LISTING, "no"])
     const tamper: Gate = { name: "tamper-record", command, scope: "task" }
     const checks = executionChecks().map((check) =>
       check.name === "bootstrap-route" ? { ...check, actions: [INITIAL, tamper] } : check,

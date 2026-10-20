@@ -1,6 +1,13 @@
 import { copyFile, lstat, mkdir, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { sharedGitState, sharedGitStateChanges } from "./checkoutSnapshot.ts"
+import {
+  realOrListedPath,
+  SNAPSHOT_DIFF,
+  type SnapshotEntry,
+  sharedGitState,
+  sharedGitStateChanges,
+  snapshotEntry,
+} from "./checkoutSnapshot.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { buildDirectory, executionEnvironment } from "./execution.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
@@ -13,8 +20,8 @@ import {
 import { runGates } from "./gates.ts"
 import { git, gitOk, revParse, withDisposableWorktree } from "./git.ts"
 import { pendingTasks, taskChecks } from "./planChecks.ts"
-import { foldSequentially, forEachSequentially } from "./sequential.ts"
-import type { ExecutionCheck, FactoryConfig, Gate, Plan } from "./types.ts"
+import { foldSequentially, forEachSequentially, mapSequentially } from "./sequential.ts"
+import type { ExecutionCheck, ExecutionConstraint, FactoryConfig, Gate, Plan } from "./types.ts"
 
 /** Exercise pending task routes on accepted prerequisites and integration feasibility on its approved baseline, not product acceptance. */
 export async function runExecutionChecks(
@@ -36,40 +43,64 @@ export async function runExecutionChecks(
     const tasks = pendingTasks(plan).filter((task) => check.tasks.includes(task.id))
     const integration = check.tasks.includes(INTEGRATION_EXECUTION)
     if (!(tasks.length || integration)) return
-    const commandEvidence: string[] = []
     const witnessRef = integration ? (options.integrationBaselineRef ?? baselineRef) : baselineRef
+    const route: WitnessRoute = {
+      check,
+      setup: integration ? integrationPreparation(plan) : tasks[0]!.setupChecks,
+      constraints: applicableConstraints(check, new Set(tasks.map((task) => task.id))),
+      recordPrefix,
+      log,
+      signal,
+    }
     // Integration feasibility was approved before the product existed; final acceptance
     // separately runs the real integration gates on the preserved implementation.
-    await isolatedCheckout(root, witnessRef, (directory) =>
-      guardSharedGitState(root, async () => {
-        await seedFixtures(check, directory)
-        commandEvidence.push(...(await prove(check.actions ?? [], directory, log, signal)))
-        const setup = integration ? integrationPreparation(plan) : tasks[0]!.setupChecks
-        const constraints = applicableConstraints(check, new Set(tasks.map((task) => task.id)))
-        // Existence and regular-file mode at this ref are audited by executionBaselineIssues;
-        // here the constraints must still prove the cited baseline bytes, not a seeded prototype.
-        await assertSourcesUnchanged(
-          directory,
-          constraints.flatMap((constraint) => constraint.sources),
-        )
-        const gates = constraints.flatMap((constraint) =>
-          constraint.checks.map((gate) => ({
-            ...gate,
-            name: `${constraint.task}/${constraint.name}/${gate.name}`,
-            setup,
-          })),
-        )
-        commandEvidence.push(
-          ...(await prove([{ ...check, setup }, ...gates], directory, log, signal)),
-        )
-        await assertWitnessRecord(directory, recordPrefix)
-      }),
+    const commandEvidence = await isolatedCheckout(root, witnessRef, (directory) =>
+      guardSharedGitState(root, () => proveWitnessRoute(directory, route), directory),
     )
     const evidence = `Execution '${check.name}': ${check.role}; ${integration ? "integration" : `${tasks.length} pending task(s)`}; approved setup + execution witness passed in a fresh checkout\n${commandEvidence.join("\n")}`
     log(evidence)
     proof.push(evidence)
   })
   return proof
+}
+
+/** One execution check resolved to what its fresh witness checkout must run. */
+interface WitnessRoute {
+  check: ExecutionCheck
+  setup: Gate[] | undefined
+  constraints: ExecutionConstraint[]
+  recordPrefix: string
+  log: (message: string) => void
+  signal: AbortSignal | undefined
+}
+
+/**
+ * Seed fixtures and run architect actions, then prove every constraint on the
+ * fresh checkout's exact cited bytes before the witness command runs.
+ */
+async function proveWitnessRoute(directory: string, route: WitnessRoute): Promise<string[]> {
+  const { check, setup, constraints, recordPrefix, log, signal } = route
+  // Existence and regular-file mode at this ref are audited by executionBaselineIssues;
+  // here the constraints must still prove the fresh checkout's bytes, not a seeded prototype.
+  const sources = await pinSources(
+    directory,
+    constraints.flatMap((constraint) => constraint.sources),
+  )
+  await seedFixtures(check, directory)
+  const evidence = await prove(check.actions ?? [], directory, log, { signal })
+  await assertSourcesUnchanged(directory, sources)
+  const gates = constraints.flatMap((constraint) =>
+    constraint.checks.map((gate) => ({
+      ...gate,
+      name: `${constraint.task}/${constraint.name}/${gate.name}`,
+      setup,
+    })),
+  )
+  // One sweep runs the approved setup once; constraints precede the witness command,
+  // which may write output, so they prove exactly the bytes just verified.
+  evidence.push(...(await prove([...gates, { ...check, setup }], directory, log, { signal })))
+  await assertWitnessRecord(directory, recordPrefix)
+  return evidence
 }
 
 /** Reproduce structural failures against preserved implementation, not a substitute compatibility program. */
@@ -93,23 +124,31 @@ export async function replayPlanBlockers(
     const commandEvidence: string[] = []
     try {
       await isolatedCheckout(root, progress.branch, (directory) =>
-        guardSharedGitState(root, async () => {
-          // No prototype fixtures here: this is the exact preserved implementation.
-          // Approved actions may add what the architect itself would create (such as an
-          // initial lockfile) but never rewrite, delete or stage its tracked bytes.
-          commandEvidence.push(
-            ...(await prove(check.actions ?? [], directory, () => undefined, signal)),
-          )
-          const rewritten = await changedTrackedPaths(directory)
-          if (rewritten.length > 0)
-            throw new Error(
-              `Replay action changed the preserved implementation: ${rewritten.join(", ")}`,
+        guardSharedGitState(
+          root,
+          async () => {
+            // No prototype fixtures here: this is the exact preserved implementation.
+            // Approved actions may add what the architect itself would create (such as an
+            // initial lockfile) but never rewrite, delete or stage its tracked bytes.
+            commandEvidence.push(
+              ...(await prove(check.actions ?? [], directory, () => undefined, { signal })),
             )
-          commandEvidence.push(
-            ...(await prove(taskChecks(task, config), directory, () => undefined, signal)),
-          )
-          await assertWitnessRecord(directory, recordPrefix)
-        }),
+            const rewritten = await changedTrackedPaths(directory)
+            if (rewritten.length > 0)
+              throw new Error(
+                `Replay action changed the preserved implementation: ${rewritten.join(", ")}`,
+              )
+            // Like the real task gate sweep, a replayed gate may write only ignored output.
+            commandEvidence.push(
+              ...(await prove(taskChecks(task, config), directory, () => undefined, {
+                signal,
+                rejectCheckoutChanges: true,
+              })),
+            )
+            await assertWitnessRecord(directory, recordPrefix)
+          },
+          directory,
+        ),
       )
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -135,18 +174,23 @@ function integrationPreparation(plan: Plan): Gate[] {
   ]
 }
 
+/**
+ * Run `gates` freshly in `directory` and return their evidence, failing on the
+ * first red gate. `rejectCheckoutChanges` is set only for sweeps that replay
+ * real proof gates; architect actions and witness commands may write files.
+ */
 async function prove(
   gates: Gate[],
   directory: string,
   log: (message: string) => void,
-  signal?: AbortSignal,
+  options: { signal?: AbortSignal; rejectCheckoutChanges?: boolean } = {},
 ): Promise<string[]> {
   // Lifecycle evidence must actually execute, never reuse a prior product proof.
   const results = await runGates(
     gates.map((gate) => ({ ...gate, inputs: undefined })),
     directory,
     log,
-    { signal },
+    options,
   )
   const failure = results.find((result) => !result.passed)
   if (failure) throw new Error(`Execution lifecycle proof failed:\n${failure.output}`)
@@ -180,13 +224,35 @@ async function safeTarget(directory: string, target: string): Promise<void> {
 }
 
 /**
- * Fail unless every cited constraint source still matches the witness ref
- * after fixtures and architect actions ran; a deletion or type change is a diff.
+ * Record the fresh checkout's exact bytes, mode and type of each distinct
+ * cited constraint source before any fixture or action runs.
  */
-async function assertSourcesUnchanged(directory: string, sources: string[]): Promise<void> {
-  const paths = [...new Set(sources)]
-  if (paths.length === 0) return
-  const changed = await changedTrackedPaths(directory, paths)
+function pinSources(directory: string, sources: string[]): Promise<SnapshotEntry[]> {
+  return mapSequentially(new Set(sources), (path) => snapshotEntry(directory, path))
+}
+
+/**
+ * Fail unless every pinned constraint source still matches the witness ref in
+ * the index and working tree (a deletion, mode or type change is a diff) and
+ * still has the exact bytes the fresh checkout wrote: Git's own comparison
+ * applies clean filters and eol normalization, which could hide a rewrite.
+ */
+async function assertSourcesUnchanged(directory: string, pinned: SnapshotEntry[]): Promise<void> {
+  if (pinned.length === 0) return
+  const [tracked, current] = await Promise.all([
+    changedTrackedPaths(
+      directory,
+      pinned.map((entry) => entry.path),
+    ),
+    pinSources(
+      directory,
+      pinned.map((entry) => entry.path),
+    ),
+  ])
+  const rewritten = pinned
+    .filter((entry, index) => JSON.stringify(entry) !== JSON.stringify(current[index]))
+    .map((entry) => entry.path)
+  const changed = [...new Set([...tracked, ...rewritten])].sort()
   if (changed.length > 0)
     throw new Error(
       `Execution fixtures or actions changed constraint sources before they were proven: ${changed.join(", ")}`,
@@ -195,25 +261,29 @@ async function assertSourcesUnchanged(directory: string, sources: string[]): Pro
 
 /**
  * Tracked paths (optionally limited to `paths`) whose index or working-tree
- * state differs from HEAD, including deletions, mode and type changes.
- * Untracked additions are not reported.
+ * state differs from HEAD, including deletions, mode and type changes, each
+ * named by its own path because rename detection is off. Untracked additions
+ * are not reported.
  */
 async function changedTrackedPaths(directory: string, paths: string[] = []): Promise<string[]> {
+  const names = [...SOURCE_DIFF, "--name-only", "-z", "--no-renames"]
   const scope = ["HEAD", "--", ...paths]
-  const [worktree, index] = await Promise.all([
-    git(directory, [...SOURCE_DIFF, "--quiet", ...scope]),
-    git(directory, [...SOURCE_DIFF, "--quiet", "--cached", ...scope]),
+  // Without --exit-code a name-only diff exits 0 whether or not paths differ.
+  const results = await Promise.all([
+    git(directory, [...names, ...scope]),
+    git(directory, [...names, "--cached", ...scope]),
   ])
-  for (const result of [worktree, index]) {
-    if (result.code !== 0 && result.code !== DIFF_FOUND)
-      throw new Error(`Tracked source comparison failed: ${result.stderr.trim()}`)
-  }
-  if (worktree.code === 0 && index.code === 0) return []
-  const [unstaged, staged] = await Promise.all([
-    gitOk(directory, [...SOURCE_DIFF, "--name-only", "-z", ...scope]),
-    gitOk(directory, [...SOURCE_DIFF, "--name-only", "-z", "--cached", ...scope]),
-  ])
-  return [...new Set(`${unstaged}${staged}`.split("\0").filter(Boolean))].sort()
+  const failed = results.find((result) => result.code !== 0)
+  if (failed) throw new Error(`Tracked source comparison failed: ${failed.stderr.trim()}`)
+  return [
+    ...new Set(
+      results
+        .map((result) => result.stdout)
+        .join("")
+        .split("\0")
+        .filter(Boolean),
+    ),
+  ].sort()
 }
 
 /**
@@ -221,24 +291,38 @@ async function changedTrackedPaths(directory: string, paths: string[] = []): Pro
  * hooks and info stay fixed: a linked worktree writes those into the common
  * Git directory, where no checkout snapshot can see them.
  */
-export async function guardSharedGitState<T>(root: string, work: () => Promise<T>): Promise<T> {
-  const before = await sharedGitState(root)
+export async function guardSharedGitState<T>(
+  root: string,
+  work: () => Promise<T>,
+  guarded?: string,
+): Promise<T> {
+  // A branch the guarded checkout itself checks out is never exempt as owned elsewhere.
+  const [before, guardedPath] = await Promise.all([
+    sharedGitState(root),
+    guarded === undefined ? undefined : realOrListedPath(guarded),
+  ])
   const result = await work()
-  const changes = sharedGitStateChanges(before, await sharedGitState(root))
+  const changes = sharedGitStateChanges(before, await sharedGitState(root), guardedPath)
   if (changes.length)
     throw new Error(`Execution witness changed shared Git state: ${changes.join("; ")}`)
   return result
 }
 
 async function assertWitnessRecord(directory: string, recordPrefix: string): Promise<void> {
-  if ((await gitOk(directory, ["status", "--porcelain", "--", recordPrefix])) !== "")
+  // Explicit flags, so status.showUntrackedFiles or rename detection cannot hide an addition.
+  const status = ["status", "--porcelain=v1", "--untracked-files=all", "--no-renames"]
+  if ((await gitOk(directory, [...status, "--", recordPrefix])) !== "")
     throw new Error("Execution witness changed the approved plan record")
 }
 
-/** `git diff --quiet` exit status meaning differences were found. */
-const DIFF_FOUND = 1
-/** Byte-level comparison that repository configuration cannot redirect to programs or filters. */
-const SOURCE_DIFF = ["diff", "--no-ext-diff", "--no-textconv"]
+/**
+ * Tracked-state comparison without external diff drivers or textconv; it still
+ * applies clean filters and eol normalization, so exact source bytes are
+ * compared separately against the pinned fresh checkout.
+ */
+const SOURCE_DIFF = [...SNAPSHOT_DIFF]
+/** `git symbolic-ref -q` exit status meaning HEAD is detached. */
+const DETACHED_HEAD = 1
 
 /** Host-owned disposable checkout for lifecycle proofs; no source checkout, index or branch is changed. */
 export async function isolatedCheckout<T>(
@@ -255,6 +339,7 @@ export async function isolatedCheckout<T>(
       const result = await work(checkout)
       if ((await revParse(checkout, "HEAD")) !== base)
         throw new Error("Execution witness changed Git history")
+      await assertDetached(checkout)
       return result
     })
   } finally {
@@ -265,4 +350,19 @@ export async function isolatedCheckout<T>(
       await rm(buildDirectory(directory), { recursive: true, force: true })
     }
   }
+}
+
+/**
+ * Fail unless the disposable checkout is still detached: a witness that
+ * switched it onto a branch, even at the same commit, created or moved that
+ * branch in the shared repository.
+ */
+async function assertDetached(checkout: string): Promise<void> {
+  const head = await git(checkout, ["symbolic-ref", "-q", "HEAD"])
+  if (head.code === DETACHED_HEAD) return
+  throw new Error(
+    head.code === 0
+      ? `Execution witness checked out branch ${head.stdout.trim()} in its disposable checkout`
+      : `Execution witness checkout HEAD cannot be inspected: ${head.stderr.trim()}`,
+  )
 }

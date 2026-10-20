@@ -1,14 +1,16 @@
 import { createHash, type Hash } from "node:crypto"
 import { constants } from "node:fs"
 import { lstat, open, readdir, readlink, realpath } from "node:fs/promises"
-import { join } from "node:path"
+import { join, sep } from "node:path"
 import { git, gitOk } from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
 
 /**
- * Porcelain diff invocation for snapshots: byte-exact binary output with no
- * colour, external diff driver or textconv filter, so a repository or user
- * configuration can neither run programs nor normalize bytes away.
+ * Porcelain diff invocation for snapshots: binary output with no colour,
+ * external diff driver or textconv filter. These flags disable only those
+ * configured programs; comparing the working tree still applies
+ * `.gitattributes` clean filters (`filter.<driver>.clean` runs a program) and
+ * eol/autocrlf normalization, so this is not by itself a byte-exact proof.
  */
 export const SNAPSHOT_DIFF = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--binary"]
 
@@ -151,6 +153,7 @@ const SHARED_CONTROL_PATHS = ["config", "hooks", "info"]
 const REF_FIELD_SEPARATOR = " "
 const REF_FIELDS = ["objectname", "refname"]
 const REF_FORMAT = `--format=${REF_FIELDS.map((field) => `%(${field})`).join(REF_FIELD_SEPARATOR)}`
+const WORKTREE_PATH_PREFIX = "worktree "
 const WORKTREE_BRANCH_PREFIX = "branch "
 
 /**
@@ -162,8 +165,8 @@ const WORKTREE_BRANCH_PREFIX = "branch "
 export interface SharedGitState {
   /** Ref name to object ID, including refs/stash and tags. */
   refs: Map<string, string>
-  /** Branches checked out in some registered worktree when the state was read. */
-  checkedOut: Set<string>
+  /** Real path of each registered worktree that had a branch checked out, to that branch's ref. */
+  worktrees: Map<string, string>
   /** Length-framed digest of the common config, hooks and info entries. */
   control: string
 }
@@ -176,7 +179,7 @@ export interface SharedGitState {
 export async function sharedGitState(directory: string): Promise<SharedGitState> {
   const [refsOutput, worktrees, commonDir] = await Promise.all([
     gitOk(directory, ["for-each-ref", REF_FORMAT]),
-    gitOk(directory, ["worktree", "list", "--porcelain"]),
+    gitOk(directory, ["worktree", "list", "--porcelain", "-z"]),
     gitOk(directory, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
   ])
   const refs = new Map<string, string>()
@@ -184,13 +187,44 @@ export async function sharedGitState(directory: string): Promise<SharedGitState>
     const split = line.indexOf(REF_FIELD_SEPARATOR)
     if (split > 0) refs.set(line.slice(split + 1), line.slice(0, split))
   }
-  const checkedOut = new Set(
-    worktrees
-      .split("\n")
-      .filter((line) => line.startsWith(WORKTREE_BRANCH_PREFIX))
-      .map((line) => line.slice(WORKTREE_BRANCH_PREFIX.length)),
+  const [checkedOut, control] = await Promise.all([
+    branchWorktrees(worktrees),
+    controlDigest(commonDir.trim()),
+  ])
+  return { refs, worktrees: checkedOut, control }
+}
+
+/**
+ * Map each branch-holding worktree in a NUL-separated porcelain listing to its
+ * branch, keyed by real path so a guarded checkout reached through a linked
+ * temporary directory still matches; a missing (prunable) path stays literal.
+ */
+async function branchWorktrees(listing: string): Promise<Map<string, string>> {
+  const pairs: [string, string][] = []
+  let path = ""
+  for (const field of listing.split("\0")) {
+    if (field.startsWith(WORKTREE_PATH_PREFIX)) path = field.slice(WORKTREE_PATH_PREFIX.length)
+    else if (field.startsWith(WORKTREE_BRANCH_PREFIX))
+      pairs.push([path, field.slice(WORKTREE_BRANCH_PREFIX.length)])
+  }
+  return new Map(
+    await Promise.all(
+      pairs.map(
+        async ([listed, branch]): Promise<[string, string]> => [
+          await realOrListedPath(listed),
+          branch,
+        ],
+      ),
+    ),
   )
-  return { refs, checkedOut, control: await controlDigest(commonDir.trim()) }
+}
+
+/** Resolve `path` through links, keeping it literal when it no longer exists. */
+export async function realOrListedPath(path: string): Promise<string> {
+  return await realpath(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error
+    return path
+  })
 }
 
 /** Digest the shared control files in sorted order without following links. */
@@ -216,10 +250,21 @@ async function controlDigest(commonDir: string): Promise<string> {
  * Describe every shared-state difference between two reads, skipping refs the
  * host may legitimately move concurrently: its own task, plan and planning
  * namespaces, and branches checked out by a registered worktree at either
- * read, whose movement each owning checkout's own guards police.
+ * read, whose movement each owning checkout's own guards police. Worktrees at
+ * or under the real path `guarded` (the checkout whose commands ran between
+ * the reads) own nothing, so a command there cannot exempt a branch it moved
+ * or created merely by checking that branch out itself.
  */
-export function sharedGitStateChanges(before: SharedGitState, after: SharedGitState): string[] {
-  const owned = new Set([...before.checkedOut, ...after.checkedOut])
+export function sharedGitStateChanges(
+  before: SharedGitState,
+  after: SharedGitState,
+  guarded?: string,
+): string[] {
+  const foreign = ([path]: [string, string]) =>
+    guarded === undefined || !(path === guarded || path.startsWith(`${guarded}${sep}`))
+  const owned = new Set(
+    [...before.worktrees, ...after.worktrees].filter(foreign).map(([, branch]) => branch),
+  )
   const names = [...new Set([...before.refs.keys(), ...after.refs.keys()])].sort()
   const changes = names
     .filter(

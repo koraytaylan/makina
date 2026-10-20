@@ -1,6 +1,6 @@
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
-import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { MODEL_ROLES, parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
 import { currentBranch, isGitRepo, revParse, statusClean } from "./git.ts"
@@ -34,10 +34,9 @@ async function configuredModelIssue(
   modelExists?: ReadinessModelLookup,
 ): Promise<string | undefined> {
   if (!modelExists) return undefined
-  const roles = ["orchestrator", "developer", "reviewer", "architect"] as const
   const invalidRole = (
     await Promise.all(
-      roles.map(async (role) => {
+      MODEL_ROLES.map(async (role) => {
         const value = config.models[role]
         if (!value) return
         return (await modelExists(value, root)) ? undefined : { role, value }
@@ -140,15 +139,19 @@ async function preflightAt(request: PreflightRequest): Promise<string[]> {
   // Feasibility witnesses must actually execute, never reuse a cached product proof.
   const fresh = checks.map((gate) => ({ ...gate, inputs: undefined }))
   const results = await isolatedCheckout(directory, ref, (checkout) =>
-    guardSharedGitState(directory, async () => {
-      const before = await checkoutSnapshot(checkout)
-      const outcome = await runGates(fresh, checkout, log, { signal })
-      if ((await checkoutSnapshot(checkout)) !== before)
-        throw new Error(
-          "feasibility proof changed the checkout; nothing can be approved or dispatched",
-        )
-      return outcome
-    }),
+    guardSharedGitState(
+      directory,
+      async () => {
+        const before = await checkoutSnapshot(checkout)
+        const outcome = await runGates(fresh, checkout, log, { signal })
+        if ((await checkoutSnapshot(checkout)) !== before)
+          throw new Error(
+            "feasibility proof changed the checkout; nothing can be approved or dispatched",
+          )
+        return outcome
+      },
+      checkout,
+    ),
   )
   const failed = results.find((result) => !result.passed)
   if (failed) throw new Error(`Plan feasibility failed before implementation:\n${failed.output}`)
