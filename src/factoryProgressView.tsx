@@ -1,12 +1,22 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import type { RGBA } from "@opentui/core"
 import { createEffect, createSignal, onCleanup, Show } from "solid-js"
+import { checkoutRoot, RUN_STATE_LABELS, type RunState } from "./dashboard.ts"
+import { truncateReason } from "./dashboardWaves.ts"
 import type { FactoryProgress as FactoryProgressInfo } from "./factoryProgress.ts"
 import { loadFactoryProgress, renderProgress } from "./factoryProgress.ts"
 import { formatRemaining } from "./progress.ts"
 
 const REFRESH_INTERVAL_MS = 1000
-const PROGRESS_REASON_LIMIT = 80
+/** Live phases carry no suffix; the bar itself shows the work in progress. */
+const UNLABELLED_PHASES: ReadonlySet<RunState> = new Set(["running", "integrating"])
+/** Phases whose footer names the cause, so a stopped or unverifiable run is never unexplained. */
+const REASON_PHASES: ReadonlySet<RunState> = new Set([
+  "stopped",
+  "failed",
+  "interrupted",
+  "unverified",
+])
 
 /** Poll local session-owned state without letting overlapping or obsolete reads replace the display. */
 function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
@@ -17,7 +27,7 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
     const current = ++generation
     const sessionId = props.sessionId
     const session = sessionId ? props.context.data.session.get(sessionId) : undefined
-    const root =
+    const directory =
       session?.location.directory ??
       props.context.location?.directory ??
       props.context.data.location.default().directory
@@ -29,11 +39,15 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
     const publish = (next: FactoryProgressInfo | undefined): void => {
       if (!disposed && current === generation) setProgress(next)
     }
+    // Run state lives under the checkout root even when the session opened a subdirectory;
+    // resolve it once per session/directory, keeping the raw path outside a repository.
+    let root: Promise<string> | undefined
     const refresh = async (): Promise<void> => {
       if (loading || disposed) return
       loading = true
       try {
-        publish(await loadFactoryProgress(root, sessionId))
+        root ??= checkoutRoot(directory).catch(() => directory)
+        publish(await loadFactoryProgress(await root, sessionId))
       } catch {
         publish(undefined)
       } finally {
@@ -74,17 +88,12 @@ function progressLabel(
     progress.activity && progress.completed >= progress.total ? progress.activity : undefined
   const counts = renderProgress(activity ?? progress)
   const remaining = activity ? ` · ${formatRemaining(activity)}` : ""
-  const labels: Partial<Record<FactoryProgressInfo["phase"], string>> = {
-    stopping: " · stopping",
-    stopped: " · stopped",
-    failed: " · failed",
-    landed: " · landed",
-    interrupted: " · interrupted",
-  }
-  const stage = labels[progress.phase] ?? ""
+  const stage = UNLABELLED_PHASES.has(progress.phase)
+    ? ""
+    : ` · ${RUN_STATE_LABELS[progress.phase]}`
   const reason =
-    progress.reason && ["stopped", "failed", "interrupted"].includes(progress.phase)
-      ? ` · ${progress.reason.slice(0, PROGRESS_REASON_LIMIT)}`
+    progress.reason && REASON_PHASES.has(progress.phase)
+      ? ` · ${truncateReason(progress.reason)}`
       : ""
   return `${counts}${stage}${remaining}${reason}`
 }

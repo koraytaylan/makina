@@ -1,3 +1,4 @@
+import { taskStatusLabel } from "./dashboardTaskStatus.ts"
 import type { TaskStatus } from "./types.ts"
 
 /** Canonical task statuses plus the loader's visible fallback for malformed status. */
@@ -42,9 +43,9 @@ export interface WaveTask {
 }
 
 /** One input occurrence with complete mode-specific display strings. */
-export interface WaveRow {
+export interface WaveRow<T extends WaveTask = WaveTask> {
   /** Exact input object, never a copy or a duplicate-id replacement. */
-  task: WaveTask
+  task: T
   /** Zero-based longest-chain depth, present exactly when reasons is empty. */
   wave?: number
   /** Unique blocking reasons in UNRESOLVED_REASONS order. */
@@ -58,7 +59,7 @@ export interface WaveRow {
 }
 
 /** Ready-to-render dependency grouping and width-dependent presentation. */
-export interface TaskWaveView {
+export interface TaskWaveView<T extends WaveTask = WaveTask> {
   /** Chart only when at least one wave and all minimum columns fit. */
   mode: "chart" | "compact"
   /** Logical-order explanation in chart mode, otherwise empty. */
@@ -66,9 +67,9 @@ export interface TaskWaveView {
   /** Aligned W1..Wn labels including trailing column spaces, or empty. */
   header: string
   /** Increasing depths, preserving input order within each wave. */
-  waves: WaveRow[][]
+  waves: WaveRow<T>[][]
   /** All blocked occurrences in original input order. */
-  unresolved: WaveRow[]
+  unresolved: WaveRow<T>[]
 }
 
 const WAVE_COLUMN_MIN = 3
@@ -76,22 +77,23 @@ const WAVE_COLUMN_MAX = 6
 const LABEL_COLUMN_MIN = 12
 const LABEL_GUTTER = 1
 const COMPACT_LABEL_LIMIT = 26
+const REASON_LABEL_LIMIT = 80
 
 const TIMELINE_SUBTITLE = "Timeline — logical order, not elapsed time"
 const TIMELINE_UNGROUPED_LABEL = "No workstream"
 
 /** One presentation partition of the whole-plan resolved rows. */
-export interface TimelineGroup {
+export interface TimelineGroup<T extends WaveTask = WaveTask> {
   /** Collision-free per-plan collapse-state identity; never displayed. */
   key: string
   /** Truncated heading; exactly "No workstream" for the fallback group. */
   label: string
   /** Waves ascending in input order within each wave, then unresolved rows in input order. */
-  rows: WaveRow[]
+  rows: WaveRow<T>[]
 }
 
 /** Stateless workstream presentation of a complete plan's dependency layout. */
-export interface TimelineView {
+export interface TimelineView<T extends WaveTask = WaveTask> {
   /** Whole-plan geometry mode, identical to layoutTaskWaves at the same width. */
   mode: "chart" | "compact"
   /** Timeline logical-order explanation for nonempty input, otherwise empty. */
@@ -101,22 +103,22 @@ export interface TimelineView {
   /** True exactly when at least one task has a named workstream. */
   grouped: boolean
   /** Deterministic full partition; empty for empty input, one fallback if no workstream is named. */
-  groups: TimelineGroup[]
+  groups: TimelineGroup<T>[]
 }
 
-interface Node {
-  task: WaveTask
+interface Node<T extends WaveTask = WaveTask> {
+  task: T
   reasons: Set<UnresolvedReason>
-  dependencies: Node[]
-  dependents: Node[]
+  dependencies: Node<T>[]
+  dependents: Node<T>[]
   wave?: number
 }
 
-function indexNodes(tasks: readonly WaveTask[]): Node[] {
-  const nodes = tasks.map((task): Node => {
+function indexNodes<T extends WaveTask>(tasks: readonly T[]): Node<T>[] {
+  const nodes = tasks.map((task): Node<T> => {
     return { task, reasons: new Set(), dependencies: [], dependents: [] }
   })
-  const byId = new Map<string, Node[]>()
+  const byId = new Map<string, Node<T>[]>()
   for (const node of nodes) {
     const occurrences = byId.get(node.task.id) ?? []
     occurrences.push(node)
@@ -131,7 +133,10 @@ function indexNodes(tasks: readonly WaveTask[]): Node[] {
   return nodes
 }
 
-function connectDependencies(node: Node, byId: Map<string, Node[]>): void {
+function connectDependencies<T extends WaveTask>(
+  node: Node<T>,
+  byId: Map<string, Node<T>[]>,
+): void {
   for (const id of new Set(node.task.dependsOn)) {
     const targets = byId.get(id) ?? []
     if (targets.length === 0) {
@@ -278,6 +283,11 @@ export function truncateLabel(value: string, limit: number): string {
   return chars.length <= limit ? value : `${chars.slice(0, limit - 1).join("")}…`
 }
 
+/** Shorten a stop or failure cause identically on every TUI surface. */
+export function truncateReason(reason: string): string {
+  return truncateLabel(reason, REASON_LABEL_LIMIT)
+}
+
 interface Geometry {
   chart: boolean
   labelWidth: number
@@ -297,7 +307,7 @@ function geometry(width: number, waveCount: number): Geometry {
   return { chart, labelWidth: w - LABEL_GUTTER - waveCount * waveColumnWidth, waveColumnWidth }
 }
 
-function displayRow(node: Node, layout: Geometry): WaveRow {
+function displayRow<T extends WaveTask>(node: Node<T>, layout: Geometry): WaveRow<T> {
   const { task, wave } = node
   const stage = task.stage === undefined ? "" : ` (${task.stage})`
   const raw = truncateLabel(`${task.id}: ${task.title}${stage}`, layout.labelWidth)
@@ -309,16 +319,26 @@ function displayRow(node: Node, layout: Geometry): WaveRow {
       ? " ".repeat(layout.labelWidth + LABEL_GUTTER + wave * layout.waveColumnWidth) +
         WAVE_STATUS_GLYPHS[task.status].repeat(layout.waveColumnWidth)
       : ""
-  return { task, wave, reasons, label, bar, line: `${prefix} · ${label} [${task.status}]` }
+  return {
+    task,
+    wave,
+    reasons,
+    label,
+    bar,
+    line: `${prefix} · ${label} [${taskStatusLabel(task.status)}]`,
+  }
 }
 
 /** Resolve every input occurrence, then lay out logical waves without I/O or mutation. */
-export function layoutTaskWaves(tasks: readonly WaveTask[], width: number): TaskWaveView {
+export function layoutTaskWaves<T extends WaveTask>(
+  tasks: readonly T[],
+  width: number,
+): TaskWaveView<T> {
   const nodes = indexNodes(tasks)
   const waveCount = resolveNodes(nodes)
   const layout = geometry(width, waveCount)
-  const waves: WaveRow[][] = Array.from({ length: waveCount }, () => [])
-  const unresolved: WaveRow[] = []
+  const waves: WaveRow<T>[][] = Array.from({ length: waveCount }, () => [])
+  const unresolved: WaveRow<T>[] = []
   for (const node of nodes) {
     const row = displayRow(node, layout)
     if (row.wave === undefined) {
@@ -338,10 +358,13 @@ export function layoutTaskWaves(tasks: readonly WaveTask[], width: number): Task
 }
 
 /** Resolve the complete plan once, then partition existing rows without mutation or I/O. */
-export function timelineView(tasks: readonly WaveTask[], width: number): TimelineView {
+export function timelineView<T extends WaveTask>(
+  tasks: readonly T[],
+  width: number,
+): TimelineView<T> {
   const view = layoutTaskWaves(tasks, width)
-  const named = new Map<string, TimelineGroup>()
-  const fallback: TimelineGroup = {
+  const named = new Map<string, TimelineGroup<T>>()
+  const fallback: TimelineGroup<T> = {
     key: JSON.stringify({ ungrouped: true }),
     label: TIMELINE_UNGROUPED_LABEL,
     rows: [],

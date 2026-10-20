@@ -1,62 +1,34 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
-import { loadCheckpoint, stopRequested } from "./checkpoint.ts"
-import { lockIsLive } from "./dashboard.ts"
-import { loadPlan } from "./plan.ts"
+import { loadCheckpoint } from "./checkpoint.ts"
+import {
+  observeRunState,
+  type RunState,
+  readPlanTasks,
+  type TaskProgress,
+  taskProgress,
+} from "./dashboard.ts"
 import { type FactoryActivity, readFactoryActivity } from "./progress.ts"
-import type { Checkpoint, Task } from "./types.ts"
-
-/** Completion counts for non-gated tasks, combining packet status with checkpoint state. */
-export interface TaskProgress {
-  completed: number
-  total: number
-}
+import type { Checkpoint } from "./types.ts"
 
 /** Most recent session-owned local run, including terminal and interrupted state. */
 export interface FactoryProgress extends TaskProgress {
   slug: string
-  phase: Exclude<Checkpoint["phase"], "registered"> | "interrupted"
-  /** Last stop or failure cause, so a terminal footer names what happened. */
+  phase: RunState
+  /** Last stop or failure cause, or why the run lock could not be verified. */
   reason?: string
   /** Current host-only work, when a live run is doing something observable. */
   activity?: FactoryActivity
 }
 
-/** Count runnable tasks complete, including landed work from an earlier run. */
-export function taskProgress(
-  tasks: Pick<Task, "id" | "gated" | "status">[],
-  checkpointTasks: Record<string, { stage: string } | undefined>,
-): TaskProgress {
-  const runnable = tasks.filter((task) => !task.gated)
-  return {
-    completed: runnable.filter(
-      (task) => task.status === "done" || checkpointTasks[task.id]?.stage === "done",
-    ).length,
-    total: runnable.length,
-  }
-}
+/** Phases in which the run is known to be doing host work worth reporting. */
+const ACTIVE_PHASES: ReadonlySet<RunState> = new Set(["running", "integrating"])
 
-async function progressPhase(
-  root: string,
-  checkpoint: Checkpoint,
-): Promise<FactoryProgress["phase"]> {
-  if (await lockIsLive(root, checkpoint.slug, checkpoint)) {
-    if (checkpoint.phase === "stopping" || (await stopRequested(root, checkpoint.slug))) {
-      return "stopping"
-    }
-    return checkpoint.phase === "integrating" ? "integrating" : "running"
-  }
-  if (
-    checkpoint.phase === "stopped" ||
-    checkpoint.phase === "failed" ||
-    checkpoint.phase === "landed"
-  ) {
-    return checkpoint.phase
-  }
-  return "interrupted"
-}
-
-/** Select the newest session-owned checkpoint deterministically and verify local run liveness. */
+/**
+ * Select the newest session-owned checkpoint deterministically and verify local
+ * run liveness. Tasks are read tolerantly for display, so a plan that stops
+ * validating mid-run still reports progress instead of hiding the footer.
+ */
 export async function loadFactoryProgress(
   root: string,
   sessionId: string,
@@ -78,17 +50,20 @@ export async function loadFactoryProgress(
         right.slug.localeCompare(left.slug),
     )[0]
   if (!checkpoint) return undefined
-  const plan = await loadPlan(join(root, checkpoint.planDir)).catch(() => undefined)
-  if (!plan) return undefined
-  const phase = await progressPhase(root, checkpoint)
-  const activity = ["running", "integrating"].includes(phase)
+  const [tasks, observed] = await Promise.all([
+    readPlanTasks(join(root, checkpoint.planDir)),
+    observeRunState(root, checkpoint.slug, checkpoint),
+  ])
+  const phase = observed.state
+  const activity = ACTIVE_PHASES.has(phase)
     ? await readFactoryActivity(root, checkpoint.slug)
     : undefined
+  const reason = observed.lockError ?? checkpoint.stopReason ?? checkpoint.failureReason
   return {
-    ...taskProgress(plan.tasks, checkpoint.tasks),
+    ...taskProgress(tasks, checkpoint.tasks),
     slug: checkpoint.slug,
     phase,
-    reason: checkpoint.stopReason ?? checkpoint.failureReason,
+    ...(reason === undefined ? {} : { reason }),
     ...(activity ? { activity } : {}),
   }
 }

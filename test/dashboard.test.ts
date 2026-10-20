@@ -1,13 +1,29 @@
-import { afterEach, expect, test } from "bun:test"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { afterEach, expect, mock, spyOn, test } from "bun:test"
+import { mkdir, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { requestStop } from "../src/checkpoint.ts"
-import { type DashboardTask, loadDashboardPlans } from "../src/dashboard.ts"
+import {
+  checkoutRoot,
+  type DashboardPlan,
+  type DashboardTask,
+  loadDashboardPlans,
+  sameDashboardPlans,
+  taskProgress,
+} from "../src/dashboard.ts"
 import { repoKey } from "../src/drafts.ts"
 import { gitOk } from "../src/git.ts"
-import { createPlanningBranch, savePlanningRecord } from "../src/planningBranch.ts"
+import {
+  createPlanningBranch,
+  planningDirectory,
+  savePlanningRecord,
+} from "../src/planningBranch.ts"
+
+const gitModule = await import("../src/git.ts")
+const STALE_LOCK_TIME = new Date(0)
+/** Exceeds every valid pid, so the probe deterministically reports a dead owner. */
+const DEAD_PID = 2_147_483_647
 
 let root = ""
 let draftsBase = ""
@@ -15,6 +31,7 @@ const oldDraftsDir = process.env.MAKINA_DRAFTS_DIR
 const oldStateHome = process.env.XDG_STATE_HOME
 
 afterEach(async () => {
+  mock.restore()
   if (root) {
     await rm(root, { recursive: true, force: true })
   }
@@ -73,6 +90,48 @@ test("dashboard reviews only pending batch plans and hides approved branch copie
   })
   await savePlanningRecord({ ...batch, approvedOid: "approved" })
   expect((await loadDashboardPlans(root)).map((plan) => plan.slug)).toEqual(["0001-inherited"])
+})
+
+test("isolates invalid planning records and never probes Git for approved batches", async () => {
+  root = join(tmpdir(), `makina-dashboard-records-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-state-${crypto.randomUUID()}`)
+  process.env.XDG_STATE_HOME = draftsBase
+  process.env.MAKINA_DRAFTS_DIR = join(draftsBase, "drafts")
+  const inherited = join(root, "docs", "plans", "0001-inherited")
+  await mkdir(inherited, { recursive: true })
+  await writeFile(join(inherited, "PLAN.md"), "# Inherited plan")
+  await gitOk(root, ["init", "-q", "-b", "main"])
+  await gitOk(root, ["config", "user.email", "test@example.com"])
+  await gitOk(root, ["config", "user.name", "Test"])
+  await gitOk(root, ["add", "docs/plans"])
+  await gitOk(root, ["commit", "-qm", "test: seed plan"])
+  const batch = await createPlanningBranch(root, "pending", "main", [
+    { slug: "pending-plan", objective: "Stay visible", dependsOn: [] },
+  ])
+  const approved = await createPlanningBranch(root, "approved", "main", [
+    { slug: "approved-plan", objective: "Already merged", dependsOn: [] },
+  ])
+  await savePlanningRecord({ ...approved, approvedOid: "approved" })
+  const base = planningDirectory(root)
+  await writeFile(join(base, "broken.json"), "{not json")
+  await writeFile(
+    join(base, "moved.json"),
+    JSON.stringify({ ...batch, root: "/elsewhere", branch: "plans/moved" }),
+  )
+  const probe = spyOn(gitModule, "branchExists")
+
+  const plans = await loadDashboardPlans(root)
+  expect(plans.map((plan) => plan.slug)).toEqual([
+    "plans/moved",
+    "plans/broken",
+    batch.plans[0]?.slug,
+    "0001-inherited",
+  ])
+  expect(plans[0]).toMatchObject({ staged: true, execution: "failed", tasks: [], files: [] })
+  expect(plans[0]?.checkpointError).toStartWith("invalid planning record: moved.json: ")
+  expect(plans[1]?.checkpointError).toStartWith("invalid planning record: broken.json: ")
+  expect(plans[2]).toMatchObject({ planningBranch: batch.branch, execution: "not started" })
+  expect(probe.mock.calls.map(([, branch]) => branch)).toEqual([batch.branch])
 })
 
 async function writeDashboardFixtures(
@@ -134,7 +193,7 @@ test("lists published and staged plans with task and execution status", async ()
   const staged = join(draftsBase, repoKey(root), "0011-new-widget")
   await writeDashboardFixtures(published, staged, root)
 
-  const plans = await loadDashboardPlans(root, (sessionId) => sessionId === "run-session")
+  const plans = await loadDashboardPlans(root)
   expect(plans.map((plan) => plan.slug)).toEqual(["0011-new-widget", "0001-add-widget"])
   expect(plans[0]?.staged).toBe(true)
   expect(plans[0]?.tasks).toEqual([
@@ -236,17 +295,120 @@ test.each(["{broken", '{"tasks":{"widget":{"stage":"unknown"}}}'])(
       join(draftsBase, repoKey(root), "0011-new-widget"),
       root,
     )
-    await writeFile(join(root, ".makina", "factory", "0001-add-widget", "state.json"), state)
+    const runDir = join(root, ".makina", "factory", "0001-add-widget")
+    await writeFile(join(runDir, "state.json"), state)
 
+    // A live lock keeps the run live: stop stays available and a duplicate start is refused.
+    const live = await loadDashboardPlans(root)
+    expect(live).toHaveLength(2)
+    expect(live[1]).toMatchObject({ execution: "running", progress: "1/2 tasks" })
+    expect(live[1]?.checkpointError).toContain("invalid factory checkpoint")
+
+    await rm(join(runDir, "run.lock"))
     const plans = await loadDashboardPlans(root)
     expect(plans).toHaveLength(2)
     expect(plans[0]?.execution).toBe("not started")
     expect(plans[1]).toMatchObject({ execution: "failed", progress: "1/2 tasks" })
     expect(plans[1]?.checkpoint).toBeUndefined()
     expect(plans[1]?.checkpointError).toContain("invalid factory checkpoint")
+    expect(plans[1]?.checkpointError).not.toStartWith("Error:")
     expect(plans[1]?.tasks[0]?.status).toBe("in_progress")
   },
 )
+
+async function useDashboardFixtures(label: string): Promise<string> {
+  root = join(tmpdir(), `makina-dashboard-${label}-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
+  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  await writeDashboardFixtures(
+    join(root, "docs", "plans", "0001-add-widget"),
+    join(draftsBase, repoKey(root), "0011-new-widget"),
+    root,
+  )
+  return join(root, ".makina", "factory", "0001-add-widget")
+}
+
+test("judges liveness by the lock owner alone, never by the invoking chat's activity", async () => {
+  const runDir = await useDashboardFixtures("liveness")
+  const lock = join(runDir, "run.lock")
+  await writeFile(lock, JSON.stringify({ pid: DEAD_PID }))
+  await utimes(lock, STALE_LOCK_TIME, STALE_LOCK_TIME)
+  expect((await loadDashboardPlans(root))[1]?.execution).toBe("interrupted")
+
+  await writeFile(lock, JSON.stringify({ pid: process.pid }))
+  await utimes(lock, STALE_LOCK_TIME, STALE_LOCK_TIME)
+  expect((await loadDashboardPlans(root))[1]?.execution).toBe("running")
+})
+
+test("reports an unverifiable lock owner with its cause instead of a dead run", async () => {
+  const runDir = await useDashboardFixtures("unverified")
+  const lock = join(runDir, "run.lock")
+  await writeFile(lock, JSON.stringify({ owner: "unknown" }))
+  await utimes(lock, STALE_LOCK_TIME, STALE_LOCK_TIME)
+  const plan = (await loadDashboardPlans(root))[1]
+  expect(plan?.execution).toBe("lock unverified")
+  expect(plan?.lockError).toContain("cannot determine owner")
+})
+
+test("shows a pending stop marker as stop requested while the lock is live", async () => {
+  const runDir = await useDashboardFixtures("marker")
+  await writeFile(join(runDir, "stop.requested"), "stop\n")
+  expect((await loadDashboardPlans(root))[1]?.execution).toBe("stop requested")
+})
+
+test.each([
+  ["landed", "complete"],
+  ["failed", "failed"],
+  ["stopped", "stopped"],
+  ["running", "interrupted"],
+] as const)("labels a lockless %s checkpoint as %s", async (phase, execution) => {
+  const runDir = await useDashboardFixtures("terminal")
+  await rm(join(runDir, "run.lock"))
+  const path = join(runDir, "state.json")
+  const checkpoint = await Bun.file(path).json()
+  checkpoint.phase = phase
+  await writeFile(path, JSON.stringify(checkpoint))
+  expect((await loadDashboardPlans(root))[1]?.execution).toBe(execution)
+})
+
+test("counts progress over runnable packets exactly like the footer", async () => {
+  await useDashboardFixtures("gated")
+  const tasks = join(root, "docs", "plans", "0001-add-widget", "tasks")
+  await writeFile(
+    join(tasks, "0201-gate.md"),
+    "---\nid: gate\ntitle: Manual gate\nstatus: todo\ngated: true\n---\n",
+  )
+  await writeFile(join(tasks, "0301-done.md"), "---\nid: done\ntitle: Done\nstatus: done\n---\n")
+  const plan = (await loadDashboardPlans(root))[1]
+  expect(plan?.tasks.find((task) => task.id === "gate")?.gated).toBe(true)
+  expect(Object.hasOwn(plan?.tasks.find((task) => task.id === "done") ?? {}, "gated")).toBe(false)
+  const footer = taskProgress(plan?.tasks ?? [], plan?.checkpoint?.tasks ?? {})
+  expect(footer).toEqual({ completed: 1, total: 2 })
+  expect(plan?.progress).toBe(`${footer.completed}/${footer.total} tasks`)
+})
+
+test("treats task packets case-insensitively so no packet is invisible", async () => {
+  await useDashboardFixtures("case")
+  await writeFile(
+    join(root, "docs", "plans", "0001-add-widget", "tasks", "0201-upper.MD"),
+    "---\nid: upper\ntitle: Upper\nstatus: todo\n---\n",
+  )
+  const plan = (await loadDashboardPlans(root))[1]
+  expect(plan?.tasks.map((task) => [task.id, task.filePath])).toEqual([
+    ["widget", "tasks/0101-widget.md"],
+    ["upper", "tasks/0201-upper.MD"],
+  ])
+})
+
+test("compares polled snapshots structurally", async () => {
+  await useDashboardFixtures("snapshot")
+  const first = await loadDashboardPlans(root)
+  const second = await loadDashboardPlans(root)
+  expect(second).not.toBe(first)
+  expect(sameDashboardPlans(first, second)).toBe(true)
+  const changed: DashboardPlan[] = [{ ...(second[0] as DashboardPlan), title: "Changed" }]
+  expect(sameDashboardPlans(second, [...changed, ...second.slice(1)])).toBe(false)
+})
 
 test("shows a stopping checkpoint as stop requested while its lock is live", async () => {
   root = join(tmpdir(), `makina-dashboard-stopping-${crypto.randomUUID()}`)
@@ -457,4 +619,18 @@ test("requests a safe stop only when a run lock exists", async () => {
   await writeFile(join(runDir, "run.lock"), "active\n")
   await requestStop(root, "0001-plan")
   expect(await Bun.file(join(runDir, "stop.requested")).exists()).toBe(true)
+})
+
+test("resolves TUI locations to the checkout root and keeps other directories", async () => {
+  root = join(tmpdir(), `makina-dashboard-root-${crypto.randomUUID()}`)
+  const nested = join(root, "repo", "packages", "app")
+  await mkdir(nested, { recursive: true })
+  await gitOk(join(root, "repo"), ["init", "-q", "-b", "main"])
+  expect(await checkoutRoot(nested)).toBe(
+    await gitOk(nested, ["rev-parse", "--show-toplevel"]).then((out) => out.trim()),
+  )
+  expect(await checkoutRoot(nested)).toEndWith(join("repo"))
+  const outside = join(root, "outside")
+  await mkdir(outside)
+  expect(await checkoutRoot(outside)).toBe(outside)
 })

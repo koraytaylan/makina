@@ -60,9 +60,9 @@ const expectedChainLabels = [
   "c: c                                        ",
 ]
 const expectedChainLines = [
-  "W1 · a: a                                         [todo]",
-  "W2 · b: b                                         [todo]",
-  "W3 · c: c                                         [todo]",
+  "W1 · a: a                                         [○ todo]",
+  "W2 · b: b                                         [○ todo]",
+  "W3 · c: c                                         [○ todo]",
 ]
 
 describe("dependency waves", () => {
@@ -116,9 +116,9 @@ describe("duplicate identifiers", () => {
       ["duplicate-id"],
     ])
     expect(view.unresolved.map((row) => row.line)).toEqual([
-      "! duplicate-id · same: First [todo]",
-      "! ambiguous-dependency · ref: ref [todo]",
-      "! duplicate-id · same: Second [todo]",
+      "! duplicate-id · same: First [○ todo]",
+      "! ambiguous-dependency · ref: ref [○ todo]",
+      "! duplicate-id · same: Second [○ todo]",
     ])
     expect(view.unresolved.map((row) => row.bar)).toEqual(["", "", ""])
     expect(conservationObservations(inputs, view)).not.toContain(false)
@@ -151,13 +151,13 @@ describe("co-occurring failures", () => {
       ["upstream-unresolved"],
     ])
     expect(view.unresolved.map((row) => row.line)).toEqual([
-      "! duplicate-id, unknown-dependency, ambiguous-dependency, upstream-unresolved · dup: dup [todo]",
-      "! duplicate-id · dup: dup [todo]",
-      "! unknown-dependency, ambiguous-dependency, cycle, upstream-unresolved · loop: loop [todo]",
-      "! unknown-dependency, ambiguous-dependency, upstream-unresolved · down: down [todo]",
-      "! upstream-unresolved · tail: tail [todo]",
+      "! duplicate-id, unknown-dependency, ambiguous-dependency, upstream-unresolved · dup: dup [○ todo]",
+      "! duplicate-id · dup: dup [○ todo]",
+      "! unknown-dependency, ambiguous-dependency, cycle, upstream-unresolved · loop: loop [○ todo]",
+      "! unknown-dependency, ambiguous-dependency, upstream-unresolved · down: down [○ todo]",
+      "! upstream-unresolved · tail: tail [○ todo]",
     ])
-    expect(view.waves.flat().map((row) => row.line)).toEqual(["W1 · ok: ok [todo]"])
+    expect(view.waves.flat().map((row) => row.line)).toEqual(["W1 · ok: ok [○ todo]"])
     expect(conservationObservations(inputs, view)).not.toContain(false)
   })
 })
@@ -172,9 +172,9 @@ describe("cycle resolution", () => {
       ["cycle", "upstream-unresolved"],
     ])
     expect(view.unresolved.map((row) => row.line)).toEqual([
-      "! upstream-unresolved · tail: tail [todo]",
-      "! cycle, upstream-unresolved · a: a [todo]",
-      "! cycle, upstream-unresolved · b: b [todo]",
+      "! upstream-unresolved · tail: tail [○ todo]",
+      "! cycle, upstream-unresolved · a: a [○ todo]",
+      "! cycle, upstream-unresolved · b: b [○ todo]",
     ])
     expect(view.subtitle).toBe("")
     expect(view.header).toBe("")
@@ -200,11 +200,11 @@ describe("opaque and missing dependencies", () => {
     const inputs = [task("child", ["", ""]), task(""), task("missing", [" ", " "])]
     const view = layoutTaskWaves(inputs, COMPACT_WIDTH)
     expect(view.waves.map((wave) => wave.map((row) => row.line))).toEqual([
-      ["W1 · :  [todo]"],
-      ["W2 · child: child [todo]"],
+      ["W1 · :  [○ todo]"],
+      ["W2 · child: child [○ todo]"],
     ])
     expect(view.unresolved.map((row) => row.line)).toEqual([
-      "! unknown-dependency · missing: missing [todo]",
+      "! unknown-dependency · missing: missing [○ todo]",
     ])
     expect(conservationObservations(inputs, view)).not.toContain(false)
   })
@@ -213,11 +213,11 @@ describe("opaque and missing dependencies", () => {
     const inputs = [task("bad", ["absent"]), task("ok"), task("down", ["bad"])]
     const view = layoutTaskWaves(inputs, STATUS_WIDTH)
     expect(view.unresolved.map((row) => row.line)).toEqual([
-      "! unknown-dependency · bad: bad     [todo]",
-      "! upstream-unresolved · down: down   [todo]",
+      "! unknown-dependency · bad: bad     [○ todo]",
+      "! upstream-unresolved · down: down   [○ todo]",
     ])
     expect(view.unresolved.map((row) => row.bar)).toEqual(["", ""])
-    expect(view.waves.flat().map((row) => row.line)).toEqual(["W1 · ok: ok       [todo]"])
+    expect(view.waves.flat().map((row) => row.line)).toEqual(["W1 · ok: ok       [○ todo]"])
     expect(conservationObservations(inputs, view)).not.toContain(false)
   })
 })
@@ -251,12 +251,12 @@ describe("wave strings and width policy", () => {
       "             ??????",
     ])
     expect(view.waves.flat().map((row) => row.line)).toEqual([
-      "W1 · a: A (gate)  [todo]",
-      "W1 · b: B         [in_progress]",
-      "W1 · c: C         [in_review]",
-      "W1 · d: D         [done]",
-      "W1 · e: E         [failed]",
-      "W1 · f: F ()      [unknown]",
+      "W1 · a: A (gate)  [○ todo]",
+      "W1 · b: B         [▶ processing]",
+      "W1 · c: C         [◇ review]",
+      "W1 · d: D         [✓ done]",
+      "W1 · e: E         [✗ failed]",
+      "W1 · f: F ()      [? unknown]",
     ])
     expect(conservationObservations(inputs, view)).not.toContain(false)
   })
@@ -292,9 +292,9 @@ describe("degenerate widths", () => {
     expect(expected.header).toBe("")
     expect(expected.subtitle).toBe("")
     expect(expected.waves.flat().map((row) => row.line)).toEqual([
-      "W1 · a: a [todo]",
-      "W2 · b: b [todo]",
-      "W3 · c: c [todo]",
+      "W1 · a: a [○ todo]",
+      "W2 · b: b [○ todo]",
+      "W3 · c: c [○ todo]",
     ])
     expect(expected.waves.flat().map((row) => row.bar)).toEqual(["", "", ""])
     for (const width of widths) {
@@ -312,7 +312,7 @@ describe("deep graph geometry", () => {
     const view = layoutTaskWaves(inputs, WIDE_WIDTH)
     expect(view.mode).toBe("compact")
     expect(view.waves).toHaveLength(DEEP_WAVE_COUNT)
-    expect(view.waves.at(-1)?.[0]?.line).toBe("W20 · 19: 19 [todo]")
+    expect(view.waves.at(-1)?.[0]?.line).toBe("W20 · 19: 19 [○ todo]")
     expect(view.header).toBe("")
     expect(conservationObservations(inputs, view)).not.toContain(false)
   })
@@ -323,12 +323,12 @@ describe("label geometry", () => {
     const inputs = [task("id", [], "aaaaaaaaaaaaaaaaaaaaaaaaaa"), task("bad", ["missing"])]
     const compact = layoutTaskWaves(inputs, COMPACT_WIDTH)
     expect(compact.waves.flat().map((row) => row.line)).toEqual([
-      "W1 · id: aaaaaaaaaaaaaaaaaaaaa… [todo]",
+      "W1 · id: aaaaaaaaaaaaaaaaaaaaa… [○ todo]",
     ])
     const chart = layoutTaskWaves(inputs, STATUS_WIDTH)
-    expect(chart.waves.flat().map((row) => row.line)).toEqual(["W1 · id: aaaaaaa… [todo]"])
+    expect(chart.waves.flat().map((row) => row.line)).toEqual(["W1 · id: aaaaaaa… [○ todo]"])
     expect(chart.unresolved.map((row) => row.line)).toEqual([
-      "! unknown-dependency · bad: bad     [todo]",
+      "! unknown-dependency · bad: bad     [○ todo]",
     ])
   })
 })
@@ -343,7 +343,7 @@ describe("empty input", () => {
       unresolved: [],
     }
     for (const width of [COMPACT_WIDTH, WIDE_WIDTH, Number.NaN]) {
-      const view = layoutTaskWaves([], width)
+      const view: TaskWaveView = layoutTaskWaves([], width)
       expect(view).toEqual(expected)
       expect(conservationObservations([], view)).not.toContain(false)
     }
@@ -475,8 +475,12 @@ describe("timelineView", () => {
 describe("timelineView", () => {
   test("uses one whole-plan layout call before partitioning", async () => {
     const source = await readFile(new URL("../src/dashboardWaves.ts", import.meta.url), "utf8")
-    const signature =
-      "export function timelineView(tasks: readonly WaveTask[], width: number): TimelineView {"
+    const signature = [
+      "export function timelineView<T extends WaveTask>(",
+      "  tasks: readonly T[],",
+      "  width: number,",
+      "): TimelineView<T> {",
+    ].join("\n")
     const DECLARATION_PARTS = 2
     expect(source.split(signature)).toHaveLength(DECLARATION_PARTS)
     const body = source.slice(source.indexOf(signature) + signature.length)

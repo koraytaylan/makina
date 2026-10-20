@@ -3,11 +3,14 @@ import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import { loadFactoryProgress, renderProgress, taskProgress } from "../src/factoryProgress.ts"
+import { taskProgress } from "../src/dashboard.ts"
+import { loadFactoryProgress, renderProgress } from "../src/factoryProgress.ts"
 import { writeFactoryActivity } from "../src/progress.ts"
 import type { Checkpoint } from "../src/types.ts"
 
 const OLD_LOCK_TIME = new Date(0)
+/** Exceeds every valid pid, so the liveness probe deterministically reports a dead owner. */
+const DEAD_PID = 2_147_483_647
 const NEWER_RUN_TIME = 100
 const ACTIVITY_START_AGO_MS = 60_000
 const ACTIVITY_LAST_AGO_MS = 1000
@@ -71,7 +74,33 @@ describe("factory task progress", () => {
   registerLockProgressTests()
   registerActivityProgressTest()
   registerNewestCheckpointTest()
+  registerTolerantTaskTest()
 })
+
+function registerTolerantTaskTest(): void {
+  test("keeps reporting progress when the plan no longer passes authoring validation", async () => {
+    const root = await mkdtemp(join(tmpdir(), "makina-progress-tolerant-"))
+    try {
+      const slug = "0001-progress"
+      const dir = await writeProgressFixture(root, slug)
+      await writeFile(join(root, "docs", "plans", slug, "ARCHITECTURE.md"), "broken\n")
+      await writeFile(
+        join(root, "docs", "plans", slug, "tasks", "0201-malformed.md"),
+        "---\nid: [broken\n---\n",
+      )
+      await writeCheckpoint(root, slug)
+      await writeFile(join(dir, "run.lock"), "active\n")
+      expect(await loadFactoryProgress(root, "session-1")).toEqual({
+        slug,
+        phase: "running",
+        completed: 0,
+        total: 3,
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
 
 function registerCountingTests(): void {
   test("counts runnable tasks completed in the checkpoint and plan", () => {
@@ -252,9 +281,15 @@ function registerLockProgressTests(): void {
       await writeFile(lock, JSON.stringify({ pid: process.pid }))
       await utimes(lock, OLD_LOCK_TIME, OLD_LOCK_TIME)
       expect((await loadFactoryProgress(root, "session-1"))?.phase).toBe("running")
-      await writeFile(lock, "invalid owner")
+      await writeFile(lock, JSON.stringify({ pid: DEAD_PID }))
       await utimes(lock, OLD_LOCK_TIME, OLD_LOCK_TIME)
       expect((await loadFactoryProgress(root, "session-1"))?.phase).toBe("interrupted")
+      // An unverifiable owner is reported with its cause, like the host's refusal to acquire it.
+      await writeFile(lock, JSON.stringify({ owner: "unknown" }))
+      await utimes(lock, OLD_LOCK_TIME, OLD_LOCK_TIME)
+      const unverified = await loadFactoryProgress(root, "session-1")
+      expect(unverified?.phase).toBe("unverified")
+      expect(unverified?.reason).toContain("cannot determine owner")
     } finally {
       await rm(root, { recursive: true, force: true })
     }

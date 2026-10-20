@@ -104,7 +104,8 @@ test("same-named workstreams and expansion state stay isolated per plan", () => 
 })
 
 test("empty and entirely ungrouped plans retain an expandable Tasks root", () => {
-  const plans = [plan("empty", []), plan("flat", [task("Only")])]
+  const flat = plan("flat", [task("Only")])
+  const plans = [plan("empty", []), flat]
   const branches = tree(plans)
     .filter((item) => item.kind === "tasks")
     .map((item) => expand(plans[item.planIndex]!.slug, item))
@@ -122,4 +123,14 @@ test("empty and entirely ungrouped plans retain an expandable Tasks root", () =>
       limit: WIDTH,
     }),
   ).toEqual({ name: "  ▾ Tasks", description: "0 tasks" })
+  const flatView = timelineView(flat.tasks, WIDTH)
+  const singular = items.filter((item) => item.planIndex === 1 && item.kind !== "plan")
+  expect(
+    singular
+      .filter((item) => item.kind === "tasks" || item.kind === "workstream")
+      .map(
+        (item) =>
+          taskTreeOption({ item, plan: flat, view: flatView, branches, limit: WIDTH })?.description,
+      ),
+  ).toEqual(["1 task", "1 task"])
 })

@@ -1,5 +1,5 @@
-import type { DashboardPlan } from "./dashboard.ts"
-import { dashboardTaskStatus } from "./dashboardTaskStatus.ts"
+import type { DashboardPlan, DashboardTask } from "./dashboard.ts"
+import { dashboardTaskStatus, taskCount } from "./dashboardTaskStatus.ts"
 import { type TimelineView, truncateLabel } from "./dashboardWaves.ts"
 
 /** Sidebar hierarchy; packet identity is its source file, never its potentially duplicated ID. */
@@ -21,7 +21,7 @@ export function flattenTree(options: {
   plans: DashboardPlan[]
   expanded: string[]
   branches: string[]
-  views: TimelineView[]
+  views: TimelineView<DashboardTask>[]
 }): TreeItem[] {
   const { plans, expanded, branches, views } = options
   return plans.flatMap((plan, planIndex): TreeItem[] => [
@@ -41,7 +41,7 @@ export function flattenTree(options: {
 function taskTree(
   plan: DashboardPlan,
   planIndex: number,
-  view: TimelineView | undefined,
+  view: TimelineView<DashboardTask> | undefined,
   branches: string[],
 ): TreeItem[] {
   const root: TreeItem = { kind: "tasks", planIndex }
@@ -57,7 +57,7 @@ function taskTree(
         header,
         ...group.rows.flatMap(({ task }): TreeItem[] => {
           const taskIndex = tasks.get(task)
-          const fileIndex = files.get(plan.tasks[taskIndex ?? -1]?.filePath ?? "")
+          const fileIndex = files.get(task.filePath ?? "")
           return taskIndex === undefined || fileIndex === undefined
             ? []
             : [{ kind: "task", planIndex, fileIndex, taskIndex, groupKey: group.key }]
@@ -81,19 +81,19 @@ export function treeParentIndex(items: TreeItem[], item: TreeItem): number {
 export function taskTreeOption(options: {
   item: TreeItem
   plan: DashboardPlan
-  view: TimelineView | undefined
+  view: TimelineView<DashboardTask> | undefined
   branches: string[]
   limit: number
 }): { name: string; description: string } | undefined {
   const { item, plan, view, branches, limit } = options
   const marker = branches.includes(treeBranchKey(plan.slug, item) ?? "") ? "▾" : "▸"
   if (item.kind === "tasks")
-    return { name: `  ${marker} Tasks`, description: `${plan.tasks.length} tasks` }
+    return { name: `  ${marker} Tasks`, description: taskCount(plan.tasks.length) }
   if (item.kind === "workstream") {
     const group = view?.groups[item.groupIndex]
     return {
       name: truncateLabel(`    ${marker} ${group?.label ?? "No workstream"}`, limit),
-      description: `${group?.rows.length ?? 0} tasks`,
+      description: taskCount(group?.rows.length ?? 0),
     }
   }
   if (item.kind !== "task") return undefined

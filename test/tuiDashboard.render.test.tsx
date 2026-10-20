@@ -461,9 +461,9 @@ test("panel width reactively changes chart to compact without new state", async 
   selectTimeline(harness)
   expect(await waitFrame(SUBTITLE)).toContain("W1")
   setWidth(NARROW_WIDTH)
-  const frame = await waitFrame("W2 · b: Bee [done]")
-  expect(occurrences(frame, "W1 · a: Ash [todo]")).toBe(1)
-  expect(occurrences(frame, "W2 · b: Bee [done]")).toBe(1)
+  const frame = await waitFrame("W2 · b: Bee [✓ done]")
+  expect(occurrences(frame, "W1 · a: Ash [○ todo]")).toBe(1)
+  expect(occurrences(frame, "W2 · b: Bee [✓ done]")).toBe(1)
   expect(frame).toContain(SUBTITLE)
 })
 
@@ -522,15 +522,15 @@ test("all unresolved occurrences retain distinct labels and exact reason markers
   ])
   const harness = await renderDashboard()
   selectTimeline(harness)
-  const frame = await waitFrame("! upstream-unresolved · t: Blocked [todo]")
+  const frame = await waitFrame("! upstream-unresolved · t: Blocked [○ todo]")
   expect(occurrences(frame, "Unresolved")).toBe(1)
   for (const line of [
-    "! duplicate-id · d: First [todo]",
-    "! duplicate-id · d: Second [todo]",
-    "! unknown-dependency · u: Missing [todo]",
-    "! cycle, upstream-unresolved · c: Loop [todo]",
-    "! ambiguous-dependency · a: Ambiguous [todo]",
-    "! upstream-unresolved · t: Blocked [todo]",
+    "! duplicate-id · d: First [○ todo]",
+    "! duplicate-id · d: Second [○ todo]",
+    "! unknown-dependency · u: Missing [○ todo]",
+    "! cycle, upstream-unresolved · c: Loop [○ todo]",
+    "! ambiguous-dependency · a: Ambiguous [○ todo]",
+    "! upstream-unresolved · t: Blocked [○ todo]",
   ]) {
     expect(occurrences(frame, line)).toBe(1)
   }
@@ -595,10 +595,10 @@ test("compact panel at width 55 retains all four dependency rows once", async ()
   selectTimeline(harness)
   // Four waves require 25 chart columns; the real detail viewport has only 24.
   const rows = [
-    "W1 · a: Ash [todo]",
-    "W2 · b: Bee [done]",
-    "W3 · c: Cat [failed]",
-    "W4 · d: Dew [todo]",
+    "W1 · a: Ash [○ todo]",
+    "W2 · b: Bee [✓ done]",
+    "W3 · c: Cat [✗ failed]",
+    "W4 · d: Dew [○ todo]",
   ]
   const frame = await waitFrame(rows)
   for (const row of rows) {

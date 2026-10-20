@@ -7,6 +7,7 @@ import type { FactoryProgress as FactoryProgressInfo } from "../src/factoryProgr
 import { FactoryProgress, TaskProgressBar } from "../src/factoryProgressView.tsx"
 
 const progressModule = await import("../src/factoryProgress.ts")
+const dashboardModule = await import("../src/dashboard.ts")
 
 let setup: TestRendererSetup | undefined
 
@@ -18,6 +19,10 @@ afterEach(async () => {
 
 const REVIEW_OBSERVATION_MS = 600_000
 const LAST_PROGRESS_AGO_MS = 1000
+/** Shared footer/dashboard cause limit, in code points. */
+const REASON_LIMIT = 80
+const LONG_REASON_CHARS = 100
+const WIDE_FRAME_WIDTH = 140
 
 const INITIAL_PROGRESS: FactoryProgressInfo = {
   slug: "0001-progress",
@@ -51,6 +56,9 @@ function footerHarness(sessionRoot = () => "session-root") {
   spyOn(globalThis, "setInterval").mockImplementation(capturedSetInterval)
   const cleared = spyOn(globalThis, "clearInterval")
   const load = spyOn(progressModule, "loadFactoryProgress").mockResolvedValue(INITIAL_PROGRESS)
+  const resolveRoot = spyOn(dashboardModule, "checkoutRoot").mockImplementation((directory) =>
+    Promise.resolve(directory),
+  )
   const context = {
     data: {
       session: { get: () => ({ location: { directory: sessionRoot() } }) },
@@ -58,7 +66,7 @@ function footerHarness(sessionRoot = () => "session-root") {
     },
     theme: { hue: { accent: { 400: "#57a3ff" } } },
   } as unknown as TuiContext
-  return { context, load, tick: () => tick(), cleared }
+  return { context, load, resolveRoot, tick: () => tick(), cleared }
 }
 
 test("renders the active task count as a progress bar", async () => {
@@ -81,11 +89,12 @@ test("renders the active task count as a progress bar", async () => {
 test.each([
   ["running", ""],
   ["integrating", ""],
-  ["stopping", " · stopping"],
+  ["stopping", " · stop requested"],
   ["stopped", " · stopped"],
   ["failed", " · failed"],
-  ["landed", " · landed"],
+  ["landed", " · complete"],
   ["interrupted", " · interrupted"],
+  ["unverified", " · lock unverified"],
 ] as const)("renders %s lifecycle progress", async (phase, label) => {
   setup = await testRender(
     () => <TaskProgressBar progress={{ ...INITIAL_PROGRESS, phase }} accent="#57a3ff" />,
@@ -172,7 +181,7 @@ test("preserves the last snapshot while a poll is in flight and ignores overlapp
 
   pending.resolve({ ...INITIAL_PROGRESS, completed: 8, phase: "landed" })
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).toContain("8/8 · landed")
+  expect(setup.captureCharFrame()).toContain("8/8 · complete")
 })
 
 test("reloads session props immediately and discards a previous session's late result", async () => {
@@ -287,4 +296,37 @@ test("disposes polling on unmount and ignores an outstanding rejected read", asy
   await setup.renderOnce()
   expect(harness.load).toHaveBeenCalledTimes(1)
   expect(setup.captureCharFrame()).not.toContain("3/8")
+})
+
+test("reads run state from the checkout root when the session opened a subdirectory", async () => {
+  const harness = footerHarness(() => "repo/packages/app")
+  harness.resolveRoot.mockImplementation(() => Promise.resolve("repo"))
+  setup = await testRender(() => <FactoryProgress context={harness.context} sessionId="first" />, {
+    width: 80,
+    height: 3,
+  })
+  await setup.renderOnce()
+  expect(harness.resolveRoot).toHaveBeenCalledWith("repo/packages/app")
+  expect(harness.load).toHaveBeenLastCalledWith("repo", "first")
+  harness.tick()
+  await setup.renderOnce()
+  // The root is resolved once per session directory, not on every poll.
+  expect(harness.resolveRoot).toHaveBeenCalledTimes(1)
+  expect(harness.load).toHaveBeenCalledTimes(2)
+})
+
+test("names an unverifiable lock and truncates long causes by code point", async () => {
+  const reason = "é".repeat(LONG_REASON_CHARS)
+  setup = await testRender(
+    () => (
+      <TaskProgressBar
+        progress={{ ...INITIAL_PROGRESS, phase: "unverified", reason }}
+        accent="#57a3ff"
+      />
+    ),
+    { width: WIDE_FRAME_WIDTH, height: 3 },
+  )
+  await setup.renderOnce()
+  const kept = "é".repeat(REASON_LIMIT - 1)
+  expect(setup.captureCharFrame()).toContain(`3/8 · lock unverified · ${kept}…`)
 })

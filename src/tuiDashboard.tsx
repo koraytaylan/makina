@@ -1,10 +1,31 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { type CliRenderer, type RGBA, type ScrollBoxRenderable, SyntaxStyle } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createResource,
+  createSignal,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+} from "solid-js"
 import { requestStop } from "./checkpoint.ts"
-import { type DashboardPlan, loadDashboardPlans } from "./dashboard.ts"
-import { chartTaskStatus, dashboardTaskStatus, TASK_STATUS_WIDTH } from "./dashboardTaskStatus.ts"
+import {
+  checkoutRoot,
+  type DashboardPlan,
+  type DashboardTask,
+  executionMayBeLive,
+  loadDashboardPlans,
+  sameDashboardPlans,
+} from "./dashboard.ts"
+import {
+  chartTaskStatus,
+  dashboardTaskStatus,
+  TASK_STATUS_WIDTH,
+  taskCount,
+} from "./dashboardTaskStatus.ts"
 import {
   flattenTree,
   type TreeItem,
@@ -16,6 +37,7 @@ import {
   type TimelineView,
   timelineView,
   truncateLabel,
+  truncateReason,
   type WaveRow,
   type WaveStatus,
 } from "./dashboardWaves.ts"
@@ -30,18 +52,22 @@ const SIDEBAR_LABEL_MIN_WIDTH = 12
 const SIDEBAR_LABEL_PADDING = 5
 const DETAIL_PADDING = 3
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
-const EXECUTION_REASON_LIMIT = 80
 const TIMELINE_ROW_INDENT = "  "
 const TIMELINE_ROW_NAME = "Timeline"
-const TIMELINE_GROUP_HEADER_TEMPLATE = "{marker} {label} · {count} {taskWord}"
+const TIMELINE_GROUP_HEADER_TEMPLATE = "{marker} {label} · {count}"
 const TIMELINE_GROUP_MARKER_EXPANDED = "▾"
 const TIMELINE_GROUP_MARKER_COLLAPSED = "▸"
 const DASHBOARD_FOOTER_HINT =
   "↑↓ navigate · →/enter expand/open · ← collapse/back/close · tab pane · i run/resume · s stop · r refresh · esc/q close"
 
+/** Timeline layout whose rows carry the dashboard's own task records. */
+type PlanTimeline = TimelineView<DashboardTask>
+/** One timeline row carrying its exact dashboard task record. */
+type PlanWaveRow = WaveRow<DashboardTask>
+
 interface TimelineItem {
   groupKey: string
-  row?: WaveRow
+  row?: PlanWaveRow
 }
 
 function workstreamCollapseKey(slug: string, groupKey: string): string {
@@ -51,7 +77,7 @@ function workstreamCollapseKey(slug: string, groupKey: string): string {
 function dashboardTimelineNavigation(options: {
   state: ReturnType<typeof createDashboardSignals>
   selection: ReturnType<typeof dashboardSelection>
-  views: () => TimelineView[]
+  views: () => PlanTimeline[]
 }) {
   const { state, selection, views } = options
   const view = () => views()[selection.activeItem()?.planIndex ?? -1]
@@ -70,9 +96,8 @@ function dashboardTimelineNavigation(options: {
     const item = selected()
     if (!item) return
     if (!item.row) return setCollapsed(item.groupKey, false)
-    const plan = selection.current()!
-    const task = plan.tasks.find((entry) => entry === item.row?.task)
-    if (task?.filePath) state.setTimelineFile(task.filePath)
+    const path = item.row.task.filePath
+    if (path) state.setTimelineFile(path)
   }
   const left = () => {
     if (state.timelineFile()) return state.setTimelineFile(undefined)
@@ -98,7 +123,7 @@ function dashboardTimelineNavigation(options: {
           (Math.min(state.timelineSelected(), count - 1) + delta + count) % count,
         )
     },
-    isSelected: (groupKey: string, row?: WaveRow) =>
+    isSelected: (groupKey: string, row?: PlanWaveRow) =>
       state.focusedPane() === "details" &&
       selected()?.groupKey === groupKey &&
       selected()?.row === row,
@@ -120,7 +145,7 @@ function setWorkstreamCollapsed(
 }
 
 function timelineItems(
-  view: TimelineView | undefined,
+  view: PlanTimeline | undefined,
   collapsed: (key: string) => boolean,
 ): TimelineItem[] {
   return (
@@ -177,8 +202,12 @@ function executionLabel(plan: DashboardPlan): string {
     )
     return `${plan.execution}${phase ? ` · ${phase}` : ""}${task ? ` · ${task[0]} (${task[1].stage})` : ""}`
   }
-  const reason = plan.checkpoint?.stopReason ?? plan.checkpoint?.failureReason
-  if (reason) return `${plan.execution} · ${reason.slice(0, EXECUTION_REASON_LIMIT)}`
+  const reason =
+    plan.lockError ??
+    plan.checkpoint?.stopReason ??
+    plan.checkpoint?.failureReason ??
+    plan.checkpointError
+  if (reason) return `${plan.execution} · ${truncateReason(reason)}`
   return plan.execution
 }
 
@@ -278,7 +307,7 @@ function renderDashboardLayout(options: {
   theme: DashboardTheme
   syntaxStyle: SyntaxStyle
   selection: ReturnType<typeof dashboardSelection>
-  views: () => TimelineView[]
+  views: () => PlanTimeline[]
   timeline: ReturnType<typeof dashboardTimelineNavigation>
 }) {
   const { props, state, theme, syntaxStyle, selection, views } = options
@@ -316,7 +345,8 @@ function renderDashboardLayout(options: {
 }
 
 function createDashboardSignals() {
-  const [plans, setPlans] = createSignal<DashboardPlan[]>([])
+  // Polls usually return an unchanged snapshot; keep the old array so views are not rebuilt.
+  const [plans, setPlans] = createSignal<DashboardPlan[]>([], { equals: sameDashboardPlans })
   const [selected, setSelected] = createSignal(0)
   const [expanded, setExpanded] = createSignal<string[]>([])
   const [branches, setBranches] = createSignal<string[]>([])
@@ -411,7 +441,7 @@ function dashboardSelection(options: {
   plans: () => DashboardPlan[]
   expanded: () => string[]
   branches: () => string[]
-  views: () => TimelineView[]
+  views: () => PlanTimeline[]
   selected: () => number
 }) {
   const { plans, expanded, selected } = options
@@ -453,11 +483,7 @@ async function reloadDashboard(options: {
 }): Promise<void> {
   const { props, treeItems, setPlans, setSelected, setError, setLoading } = options
   try {
-    const plans = await loadDashboardPlans(
-      props.root,
-      (sessionId) => props.context.data.session.status(sessionId) === "running",
-    )
-    setPlans(plans)
+    setPlans(await loadDashboardPlans(props.root))
     setSelected((index) => Math.min(index, Math.max(0, treeItems().length - 1)))
     setError("")
   } catch (cause) {
@@ -541,7 +567,7 @@ function dashboardDetail(options: {
   loading: boolean
   error: string
   item: TreeItem | undefined
-  view: TimelineView | undefined
+  view: PlanTimeline | undefined
 }): string {
   const { plan, file, loading, error } = options
   if (!plan) {
@@ -572,7 +598,7 @@ function dashboardDetail(options: {
     .join("\n")
 }
 
-function taskBranchDetail(item: TreeItem, view?: TimelineView): string {
+function taskBranchDetail(item: TreeItem, view?: PlanTimeline): string {
   const groups =
     item.kind === "workstream"
       ? [view?.groups[item.groupIndex]].filter((group) => group !== undefined)
@@ -592,7 +618,7 @@ function createDashboardDetail(options: {
   activeItem: () => TreeItem | undefined
   loading: () => boolean
   error: () => string
-  views: () => TimelineView[]
+  views: () => PlanTimeline[]
 }): () => string {
   return () =>
     dashboardDetail({
@@ -616,7 +642,7 @@ interface DashboardLayoutOptions {
   branches: () => string[]
   timeline: ReturnType<typeof dashboardTimelineNavigation>
   collapsedWorkstreams: () => string[]
-  views: () => TimelineView[]
+  views: () => PlanTimeline[]
   activeItem: () => TreeItem | undefined
   selected: () => number
   focusedPane: () => "plans" | "details"
@@ -647,7 +673,7 @@ function DashboardHeader({ options }: { options: DashboardLayoutOptions }) {
     <box flexDirection="row" paddingX={1} height={1}>
       <text fg={theme.accent}>Makina</text>
       <text fg={theme.muted} truncate={true}>
-        {`  ${props.context.ui.format.path(props.root)}  ·  ${plans().length} plan(s)`}
+        {`  ${props.context.ui.format.path(props.root)}  ·  ${planCount(plans().length)}`}
       </text>
     </box>
   )
@@ -694,7 +720,7 @@ function dashboardTreeOptions(options: {
   plans: DashboardPlan[]
   expanded: string[]
   branches: string[]
-  views: TimelineView[]
+  views: PlanTimeline[]
   labelLimit: () => number
 }): DashboardTreeOption[] {
   const { items, plans, expanded, labelLimit } = options
@@ -744,7 +770,7 @@ function planTreeOption(
   return {
     name: truncateLabel(`${marker} ${plan.slug}`, labelLimit),
     description: truncateLabel(
-      `${plan.staged ? "DRAFT" : plan.status} · ${plan.planningBranch ?? executionLabel(plan)}`,
+      `${plan.status} · ${plan.planningBranch ?? executionLabel(plan)}`,
       labelLimit,
     ),
   }
@@ -825,8 +851,8 @@ function revealTimelineSelection(scroll?: ScrollBoxRenderable): void {
   else if (offset >= scroll.viewport.height) scroll.scrollBy(offset - scroll.viewport.height + 1)
 }
 
-function taskCount(count: number): string {
-  return `${count} ${count === 1 ? "task" : "tasks"}`
+function planCount(count: number): string {
+  return `${count} ${count === 1 ? "plan" : "plans"}`
 }
 
 function timelineGroupHeader(label: string, count: number, collapsed: boolean): string {
@@ -834,16 +860,15 @@ function timelineGroupHeader(label: string, count: number, collapsed: boolean): 
     "{marker}",
     collapsed ? TIMELINE_GROUP_MARKER_COLLAPSED : TIMELINE_GROUP_MARKER_EXPANDED,
   )
-    .replace("{count}", String(count))
-    .replace("{taskWord}", count === 1 ? "task" : "tasks")
+    .replace("{count}", taskCount(count))
     .replace("{label}", () => label)
 }
 
 function DashboardTimeline(props: {
-  view: () => TimelineView
+  view: () => PlanTimeline
   collapsed: (key: string) => boolean
   theme: DashboardTheme
-  selected: (groupKey: string, row?: WaveRow) => boolean
+  selected: (groupKey: string, row?: PlanWaveRow) => boolean
 }) {
   const view = props.view
   const colors: Record<WaveStatus, RGBA | string> = {
@@ -988,7 +1013,7 @@ function dashboardRunCommands(options: DashboardKeyOptions) {
       id: "makina.dashboard.stop",
       title: "Request safe stop",
       bind: "s",
-      enabled: () => current()?.execution === "running",
+      enabled: () => canRequestStop(current()),
       run: () => {
         const plan = current()
         if (plan) ignoreRejection(stop(plan))
@@ -1125,6 +1150,11 @@ async function startDashboardRun(options: {
   }
 }
 
+/** A stop marker is useful while a run is live or its lock owner cannot be verified. */
+function canRequestStop(plan: DashboardPlan | undefined): boolean {
+  return plan?.execution === "running" || plan?.execution === "lock unverified"
+}
+
 async function refuseRun(props: MakinaDashboardProps, plan: DashboardPlan): Promise<boolean> {
   if (plan.staged) {
     await props.context.ui.toast.show({
@@ -1134,7 +1164,7 @@ async function refuseRun(props: MakinaDashboardProps, plan: DashboardPlan): Prom
     })
     return true
   }
-  if (plan.execution === "running" || plan.execution === "stop requested") {
+  if (executionMayBeLive(plan.execution)) {
     await props.context.ui.toast.show({
       message: `${plan.slug} is already running.`,
       variant: "info",
@@ -1179,7 +1209,7 @@ async function requestDashboardStop(options: {
   reload: () => Promise<void>
 }): Promise<void> {
   const { props, plan, reload } = options
-  if (plan.execution !== "running") {
+  if (!canRequestStop(plan)) {
     return
   }
   const confirmed = await props.context.ui.dialog.confirm({
@@ -1208,6 +1238,36 @@ async function requestDashboardStop(options: {
   }
 }
 
+/**
+ * Mount the dashboard at the checkout root that owns `.makina` state. Dashboard
+ * sessions are created at that root; only the fallback location (no session
+ * found) is resolved, keeping a non-repository directory as-is.
+ */
+function DashboardPanel(props: Omit<MakinaDashboardProps, "root">) {
+  const sessionDirectory = () => props.context.data.session.get(props.sessionID)?.location.directory
+  const [fallbackRoot] = createResource(
+    () =>
+      sessionDirectory() === undefined
+        ? (props.context.location?.directory ?? props.context.data.location.default().directory)
+        : undefined,
+    (directory) => checkoutRoot(directory).catch(() => directory),
+  )
+  const root = () => sessionDirectory() ?? fallbackRoot()
+  return (
+    <Show when={root()}>
+      {(value) => (
+        <MakinaDashboard
+          root={value()}
+          sessionID={props.sessionID}
+          panelWidth={props.panelWidth}
+          onClose={props.onClose}
+          context={props.context}
+        />
+      )}
+    </Show>
+  )
+}
+
 /** Register the dashboard panel and command; return panel-slot cleanup, not session deletion. */
 export function registerMakinaDashboard(context: TuiContext): () => void {
   const panelName = "makina-dashboard"
@@ -1220,12 +1280,7 @@ export function registerMakinaDashboard(context: TuiContext): () => void {
     append: "session.panel",
     render: (panel) => (
       <Show when={panel.name === panelName}>
-        <MakinaDashboard
-          root={
-            context.data.session.get(panel.sessionID)?.location.directory ??
-            context.location?.directory ??
-            context.data.location.default().directory
-          }
+        <DashboardPanel
           sessionID={panel.sessionID}
           panelWidth={panel.width}
           onClose={() => {
