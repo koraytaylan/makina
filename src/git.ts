@@ -5,13 +5,15 @@ import { noop } from "./noop.ts"
 import { createSerializer, forEachSequentially } from "./sequential.ts"
 
 const MAX_GIT_BUFFER_BYTES = 67_108_864
+/** Repository-relative directory holding Makina's local settings and runtime state. */
+export const MAKINA_DIR = ".makina"
 /** Repository-relative path of the gitignored, machine-local factory settings file. */
-export const LOCAL_FACTORY_SETTINGS = ".makina/factory.toml"
+export const LOCAL_FACTORY_SETTINGS = `${MAKINA_DIR}/factory.toml`
 /**
  * Repository-relative directory of host-owned run state (locks, checkpoints,
  * activity, stop markers), as Git pathspecs and ignore rules spell it.
  */
-export const FACTORY_STATE_PATH = ".makina/factory"
+export const FACTORY_STATE_PATH = `${MAKINA_DIR}/factory`
 /** A full Git object ID in either the SHA-1 (40 hex) or SHA-256 (64 hex) object format. */
 export const OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u
 /** Abbreviated object id length used when naming commits in logs, reports and refusals. */

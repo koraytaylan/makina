@@ -1,7 +1,7 @@
 import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
-import { currentBranch, git, gitOk, isGitRepo, repositoryRoot } from "./git.ts"
+import { currentBranch, git, gitOk, isGitRepo, MAKINA_DIR, repositoryRoot } from "./git.ts"
 import { PLAN_GUIDE } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
 
@@ -41,16 +41,16 @@ export async function initializeMakina(
   }
   await ensureDirectory(join(root, "docs"))
   await ensureDirectory(plansDirPath(root))
-  await ensureDirectory(join(root, ".makina"))
+  await ensureDirectory(join(root, MAKINA_DIR))
   const guide = await createFile(join(plansDirPath(root), PLAN_GUIDE_FILE), PLAN_GUIDE)
   const ignore = await createFile(
-    join(root, ".makina", ".gitignore"),
+    join(root, MAKINA_DIR, ".gitignore"),
     "# Local Makina runtime state and settings.\n/*\n!/.gitignore\n",
   )
   const guidePath = `${PLAN_RECORDS_ROOT}/${PLAN_GUIDE_FILE}`
   const paths = [
     ...(guide === "created" ? [guidePath] : []),
-    ...(ignore === "created" ? [".makina/.gitignore"] : []),
+    ...(ignore === "created" ? [`${MAKINA_DIR}/.gitignore`] : []),
   ]
   await commitScaffold(root, paths)
   const committed =

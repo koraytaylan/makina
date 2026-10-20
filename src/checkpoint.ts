@@ -13,7 +13,13 @@ import {
 import { join, posix } from "node:path"
 import process from "node:process"
 import { errorMessage } from "./errorMessage.ts"
-import { FACTORY_STATE_PATH, git, LOCAL_FACTORY_SETTINGS, OBJECT_ID_PATTERN } from "./git.ts"
+import {
+  FACTORY_STATE_PATH,
+  git,
+  LOCAL_FACTORY_SETTINGS,
+  MAKINA_DIR,
+  OBJECT_ID_PATTERN,
+} from "./git.ts"
 import { noop } from "./noop.ts"
 import { trailingNewlinesPattern } from "./patterns.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./plan.ts"
@@ -308,7 +314,7 @@ export async function ensureGitignore(root: string): Promise<boolean> {
   const tracked = await trackedIgnoreCoverage(root)
   // Git cannot re-include a file below an excluded directory, so a whole-directory
   // rule covers both the factory state and the local settings.
-  const directoryRules = [".makina", "/.makina"]
+  const directoryRules = [MAKINA_DIR, `/${MAKINA_DIR}`]
   const coversState =
     tracked.has(FACTORY_STATE_PROBE) ||
     rules.some((rule) =>
@@ -333,7 +339,7 @@ export async function ensureGitignore(root: string): Promise<boolean> {
 
 /** Remove a legacy `!/factory.toml` exception from `.makina/.gitignore`; true when it changed. */
 async function dropLegacySettingsException(root: string): Promise<boolean> {
-  const nestedPath = join(root, ".makina", ".gitignore")
+  const nestedPath = join(root, MAKINA_DIR, ".gitignore")
   const nested = await readFile(nestedPath, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
   })

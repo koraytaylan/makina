@@ -18,6 +18,7 @@ import {
   git,
   gitOk,
   LOCAL_FACTORY_SETTINGS,
+  MAKINA_DIR,
   revParse,
   serializedWorktree,
   shortOid,
@@ -49,8 +50,8 @@ export async function migrateLocalSettings(root: string): Promise<void> {
   const untracked = await untrackFactorySettings(root)
   if (!(ignoreChanged || untracked)) return
   await gitOk(root, ["add", "--", ".gitignore"])
-  if (await pathPresent(join(root, ".makina", ".gitignore"))) {
-    await gitOk(root, ["add", "--", ".makina/.gitignore"])
+  if (await pathPresent(join(root, MAKINA_DIR, ".gitignore"))) {
+    await gitOk(root, ["add", "--", `${MAKINA_DIR}/.gitignore`])
   }
   await gitOk(root, ["commit", "-m", "chore: ignore makina factory settings"])
 }
