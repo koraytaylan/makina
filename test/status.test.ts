@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
+import process from "node:process"
 import { ensureGitignore } from "../src/checkpoint.ts"
 import { gitOk, statusClean } from "../src/git.ts"
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
@@ -250,6 +251,42 @@ test("planStatusError refuses on a missing dependency and on an incomplete one",
   expect(incomplete).toContain("cannot start yet")
 
   // Positive control: every dependency completed in both records.
+  expect(await planStatusError(root, "0002-b", ["0001-a"])).toBeUndefined()
+})
+
+/** Directory mode that grants nobody any access, making a directory unreadable. */
+const NO_ACCESS_MODE = 0o000
+/** Directory mode restored before cleanup so the scratch tree can be removed. */
+const OWNER_ACCESS_MODE = 0o700
+
+test("planStatusError counts a non-directory at the plan path as missing", async () => {
+  const root = await scratch()
+  await mkdir(join(root, "docs/plans"), { recursive: true })
+  await writeFile(join(root, "docs/plans/nope"), "not a plan directory\n")
+  expect(await planStatusError(root, "0002-b", ["nope"])).toContain(
+    "no plan directory at docs/plans/nope",
+  )
+})
+
+test("planStatusError reports an unreadable dependency directory by its error, not as absent", async () => {
+  const root = await scratch()
+  await publishPlan(root, "0001-a", "---\nstatus: completed\n---\n")
+  await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
+  const plans = join(root, "docs/plans")
+  await chmod(plans, NO_ACCESS_MODE)
+  try {
+    // Root bypasses permission bits, so the unreadable case is only observable for other users.
+    if (process.getuid?.() !== 0) {
+      const refusal = await planStatusError(root, "0002-b", ["0001-a"])
+      expect(refusal).toContain(
+        "- 0001-a: plan directory at docs/plans/0001-a is unreadable (EACCES)",
+      )
+      expect(refusal).not.toContain("no plan directory")
+    }
+  } finally {
+    await chmod(plans, OWNER_ACCESS_MODE)
+  }
+  // Positive control: the same dependency releases once it is readable again.
   expect(await planStatusError(root, "0002-b", ["0001-a"])).toBeUndefined()
 })
 

@@ -1,6 +1,8 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { errorMessage } from "./errorMessage.ts"
+import { pathPresent } from "./fsPath.ts"
 import {
   completeStatusPattern,
   factoryRunsHeadingPattern,
@@ -23,7 +25,7 @@ import {
   plansDirPath,
   rollupPath,
 } from "./planPaths.ts"
-import type { PlanStatus } from "./types.ts"
+import type { PlanStatus, TaskStatus } from "./types.ts"
 
 const MINIMUM_PLAN_STATUS_COLUMNS = 6
 /** Roll-up cell indices after splitting a row on `|` (cell 0 precedes the leading pipe). */
@@ -120,7 +122,10 @@ export async function recordPlanRun(planDir: string, line: string): Promise<void
 }
 
 /** Set Markdown frontmatter status, adding the block when absent; missing files are left untouched. */
-export async function writeStatusMarker(path: string, status: string): Promise<void> {
+export async function writeStatusMarker(
+  path: string,
+  status: PlanStatus | TaskStatus,
+): Promise<void> {
   const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") {
       throw error
@@ -473,22 +478,23 @@ export async function planStatusError(
   const missing: string[] = []
   const dependencies = await Promise.all(
     dependsOn.map(async (dep) => {
-      const present = await readdir(planDirPath(root, dep)).then(
-        () => true,
-        () => false,
-      )
-      if (!present) {
-        return { dep, present, detail: undefined }
+      const directory = await planDirectoryState(root, dep)
+      if (directory !== "directory") {
+        return { dep, directory, detail: undefined }
       }
       const assessment = await assessPlanCompletion(root, dep)
-      return { dep, present, detail: assessment.completed ? undefined : assessment.detail }
+      return { dep, directory, detail: assessment.completed ? undefined : assessment.detail }
     }),
   )
-  for (const dependency of dependencies) {
-    if (!dependency.present) {
-      missing.push(dependency.dep)
-    } else if (dependency.detail !== undefined) {
-      blocking.push(dependency.detail)
+  for (const { dep, directory, detail } of dependencies) {
+    if (directory === "missing") {
+      missing.push(dep)
+    } else if (directory !== "directory") {
+      blocking.push(
+        `${dep}: plan directory at ${planRecordDir(dep)} is unreadable (${directory.unreadable})`,
+      )
+    } else if (detail !== undefined) {
+      blocking.push(detail)
     }
   }
   if (missing.length === 0 && blocking.length === 0) {
@@ -499,4 +505,25 @@ export async function planStatusError(
     ...missing.map((dep) => `- ${dep}: no plan directory at ${planRecordDir(dep)}`),
     ...blocking.map((detail) => `- ${detail}`),
   ].join("\n")
+}
+
+/**
+ * Whether a dependency's plan directory exists, without listing it. Only a
+ * provably absent path, or a non-directory at that path, is missing; any other
+ * stat failure (EACCES, EIO, ...) is reported by its error code, so an
+ * unreadable plan is never mistaken for an absent one.
+ */
+async function planDirectoryState(
+  root: string,
+  dep: string,
+): Promise<"directory" | "missing" | { unreadable: string }> {
+  const path = planDirPath(root, dep)
+  try {
+    if (!(await pathPresent(path))) {
+      return "missing"
+    }
+    return (await stat(path)).isDirectory() ? "directory" : "missing"
+  } catch (error) {
+    return { unreadable: (error as NodeJS.ErrnoException).code ?? errorMessage(error) }
+  }
 }
