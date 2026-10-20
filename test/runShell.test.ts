@@ -13,6 +13,14 @@ const INTERRUPTED_EXIT_CODE = 130
 const SIGTERM_EXIT_CODE = 143
 const SPLIT_DELAY_SECONDS = 0.05
 const BACKGROUND_BOUND_MS = 5000
+/** Escaped descendants outlive every bound below, so only a forced settle can end the wait. */
+const ESCAPED_SLEEP_SECONDS = 30
+/** runShell's drain grace plus scheduling slack, far below the escaped descendant's lifetime. */
+const ESCAPED_SETTLE_BOUND_MS = 3000
+/** Lets the background `setsid` leave the group before Bash exits and reaps the group. */
+const SETSID_SETTLE_SECONDS = 0.2
+const ESCAPED_DIAGNOSTIC =
+  "a descendant outside the gate's process group still held the output pipes"
 const EMOJI = "\u{1F600}"
 const REPLACEMENT_CHARACTER = "\uFFFD"
 
@@ -75,6 +83,60 @@ test("a redirected background job is reaped when the gate exits", async () => {
   const result = await runShell(process.cwd(), "sleep 60 >/dev/null 2>&1 & echo $!")
   expect(result.code).toBe(0)
   expect(processGone(Number(result.output))).toBe(true)
+})
+
+/** Run `body` with an escaped `setsid` descendant, killing it afterwards whatever happens. */
+async function withEscapedDescendant(
+  tail: string,
+  run: (command: string) => Promise<Awaited<ReturnType<typeof runShell>>>,
+): Promise<{ result: Awaited<ReturnType<typeof runShell>>; elapsed: number }> {
+  const started = Date.now()
+  const result = await run(`setsid sleep ${ESCAPED_SLEEP_SECONDS} & echo $!${tail}`)
+  const elapsed = Date.now() - started
+  const pid = Number(result.output.split("\n")[0])
+  try {
+    process.kill(pid, "SIGKILL")
+  } catch {
+    // Already gone; the assertions below report any unexpected outcome.
+  }
+  return { result, elapsed }
+}
+
+test("a deadline settles even while an escaped descendant holds the output pipes", async () => {
+  const { result, elapsed } = await withEscapedDescendant("; sleep 60", (command) =>
+    runShell(process.cwd(), command, undefined, TIMEOUT_MS),
+  )
+  expect(elapsed).toBeLessThan(ESCAPED_SETTLE_BOUND_MS)
+  expect(result.code).toBe(OUTPUT_LIMIT_EXIT_CODE)
+  expect(result.timedOut).toBe(true)
+  expect(result.output).toContain(`timed out after ${TIMEOUT_MS} ms`)
+  expect(result.output).toContain(ESCAPED_DIAGNOSTIC)
+})
+
+test("cancellation settles even while an escaped descendant holds the output pipes", async () => {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  const { result, elapsed } = await withEscapedDescendant("; sleep 60", (command) =>
+    runShell(process.cwd(), command, controller.signal),
+  )
+  clearTimeout(timer)
+  expect(elapsed).toBeLessThan(ESCAPED_SETTLE_BOUND_MS)
+  expect(result.code).toBe(INTERRUPTED_EXIT_CODE)
+  expect(result.output).toContain(ESCAPED_DIAGNOSTIC)
+})
+
+test("a normal exit settles with its own status while an escaped descendant holds the pipes", async () => {
+  const { result, elapsed } = await withEscapedDescendant(
+    `; sleep ${SETSID_SETTLE_SECONDS}; echo done; exit 7`,
+    (command) => runShell(process.cwd(), command),
+  )
+  expect(elapsed).toBeLessThan(ESCAPED_SETTLE_BOUND_MS)
+  expect(result.code).toBe(EXPECTED_FAILURE_CODE)
+  expect(result.timedOut).toBeUndefined()
+  expect(result.output.split("\n").slice(1)).toEqual([
+    "done",
+    expect.stringContaining(ESCAPED_DIAGNOSTIC),
+  ])
 })
 
 test("an external signal kill reports its signal rather than command-not-found", async () => {

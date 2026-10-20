@@ -1,6 +1,7 @@
-import { spawn } from "node:child_process"
+import { type ChildProcessByStdio, spawn } from "node:child_process"
 import { constants } from "node:os"
 import process from "node:process"
+import type { Readable } from "node:stream"
 import { StringDecoder } from "node:string_decoder"
 import { executionEnvironment } from "./execution.ts"
 
@@ -25,15 +26,28 @@ interface ShellResult {
 }
 
 /**
+ * Grace after Bash exits or the host stops a gate before the result settles without
+ * waiting for "close": a descendant that left the process group (for example via
+ * `setsid`) can hold the output pipes open indefinitely, so neither a deadline nor a
+ * cancellation may depend on those pipes closing.
+ */
+const STOP_DRAIN_GRACE_MS = 1000
+const ESCAPED_DESCENDANT_DIAGNOSTIC =
+  "a descendant outside the gate's process group still held the output pipes; they were closed without waiting for it"
+
+/**
  * Run a gate in Bash with combined, bounded stdout and stderr, each decoded as UTF-8
  * by its own streaming decoder so a scalar split across reads is never corrupted.
  * Output overflow and deadlines kill the process group and return code 124 with a
  * diagnostic line; explicit cancellation returns 130; an external signal kill returns
  * 128 + the signal number and names the signal; spawn failure returns code 127 rather
  * than rejecting. When Bash exits, remaining members of its process group are reaped
- * so background jobs neither leak nor hold the output pipes open; descendants that
- * leave the group (for example via `setsid`) escape this best-effort reaping.
- * Scratch space is always cleaned up.
+ * so background jobs neither leak nor hold the output pipes open. Descendants that
+ * leave the group (for example via `setsid`) escape this best-effort reaping, but they
+ * can never hold the result open: within {@link STOP_DRAIN_GRACE_MS} of Bash exiting or
+ * of a deadline, overflow or cancellation stop, the host closes its end of the pipes
+ * and settles with a diagnostic naming the escaped descendant. Scratch space is
+ * always cleaned up.
  */
 export async function runShell(
   workdir: string,
@@ -62,6 +76,12 @@ export async function runShell(
   }
 }
 
+/** Raw Bash exit status as Node reports it; both are null until Bash has exited. */
+interface ExitStatus {
+  code: number | null
+  exitSignal: NodeJS.Signals | null
+}
+
 function executeShell(
   workdir: string,
   command: string,
@@ -78,40 +98,67 @@ function executeShell(
     const output = new BoundedOutput()
     const diagnostics: string[] = []
     let reason: StopReason | undefined
+    let exited: ExitStatus = { code: null, exitSignal: null }
+    let drain: ReturnType<typeof setTimeout> | undefined
+    let settled = false
+    const timer = setTimeout(() => stop("timeout"), timeoutMs)
+    const finish = (result: ShellResult): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      clearTimeout(drain)
+      signal?.removeEventListener("abort", cancel)
+      resolve(result)
+    }
+    const report = (status: ExitStatus): void =>
+      finish(shellResult({ ...status, reason, timeoutMs, diagnostics, text: output.text() }))
+    // Only an escaped descendant can still hold the pipes once the grace expires.
+    const forceSettle = (): void => {
+      diagnostics.push(ESCAPED_DESCENDANT_DIAGNOSTIC)
+      child.stdout.destroy()
+      child.stderr.destroy()
+      report(exited)
+    }
+    const armDrain = (): void => {
+      drain ??= setTimeout(forceSettle, STOP_DRAIN_GRACE_MS)
+    }
     const reap = (): void => {
       const failure = child.pid ? killGroup(child.pid) : undefined
       if (failure) diagnostics.push(`gate process group could not be terminated: ${failure}`)
     }
-    const stop = (cause: StopReason): void => {
+    function stop(cause: StopReason): void {
       if (cause === "interrupt" || !reason) reason = cause
       reap()
+      armDrain()
     }
-    const cancel = (): void => stop("interrupt")
+    function cancel(): void {
+      stop("interrupt")
+    }
     signal?.addEventListener("abort", cancel, { once: true })
     if (signal?.aborted) cancel()
-    const timer = setTimeout(() => stop("timeout"), timeoutMs)
-    child.stdout.on("data", (chunk: Buffer) => {
-      if (output.add(output.stdout, chunk)) stop("overflow")
-    })
-    child.stderr.on("data", (chunk: Buffer) => {
-      if (output.add(output.stderr, chunk)) stop("overflow")
-    })
-    const settle = (): void => {
-      clearTimeout(timer)
-      signal?.removeEventListener("abort", cancel)
-    }
-    child.once("error", (error) => {
-      settle()
-      resolve({ code: SPAWN_ERROR_EXIT_CODE, output: error.message })
-    })
+    captureOutput(child, output, () => stop("overflow"))
+    child.once("error", (error) => finish({ code: SPAWN_ERROR_EXIT_CODE, output: error.message }))
     // Bash has exited: reap leftover group members, then let "close" drain the pipes.
-    child.once("exit", reap)
-    child.once("close", (code, exitSignal) => {
-      settle()
-      resolve(
-        shellResult({ code, exitSignal, reason, timeoutMs, diagnostics, text: output.text() }),
-      )
+    child.once("exit", (code, exitSignal) => {
+      exited = { code, exitSignal }
+      reap()
+      armDrain()
     })
+    child.once("close", (code, exitSignal) => report({ code, exitSignal }))
+  })
+}
+
+/** Feed both pipes into `output`, calling `overflow` whenever a chunk crosses its byte bound. */
+function captureOutput(
+  child: ChildProcessByStdio<null, Readable, Readable>,
+  output: BoundedOutput,
+  overflow: () => void,
+): void {
+  child.stdout.on("data", (chunk: Buffer) => {
+    if (output.add(output.stdout, chunk)) overflow()
+  })
+  child.stderr.on("data", (chunk: Buffer) => {
+    if (output.add(output.stderr, chunk)) overflow()
   })
 }
 
