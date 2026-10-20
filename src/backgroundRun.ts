@@ -126,19 +126,29 @@ function clearMarkerForKey(key: string): void {
  * before it settles record one reload attempt rather than inflating the budget.
  */
 export function abortBackgroundRuns(reason = "plugin unloaded"): void {
-  for (const [key, run] of active) {
-    const [root, slug] = key.split("\u0000")
-    if (!(root && slug) || run.reloadAborted) continue
-    const existing = readAutoResumeMarker(root, slug)
-    // A marker failure is best effort; the in-process run must still stop.
-    writeAutoResumeMarker(root, slug, {
-      at: Date.now(),
-      attempts: Math.max(existing?.attempts ?? 0, run.priorAttempts) + 1,
-      reason,
-    })
-    run.reloadAborted = true
-    run.controller.abort(new Error(reason))
-  }
+  for (const key of active.keys()) abortBackgroundRun(key, reason)
+}
+
+/**
+ * Abort one active run for a host unload and leave its resume marker, exactly
+ * as {@link abortBackgroundRuns} does for every run; used for a run admitted
+ * after the unload began. Unknown keys and runs already aborted for an unload
+ * are ignored, and the marker is written even when the run's controller was
+ * already aborted, so its settlement keeps the marker.
+ */
+export function abortBackgroundRun(key: string, reason = "plugin unloaded"): void {
+  const run = active.get(key)
+  const [root, slug] = key.split("\u0000")
+  if (!(run && root && slug) || run.reloadAborted) return
+  const existing = readAutoResumeMarker(root, slug)
+  // A marker failure is best effort; the in-process run must still stop.
+  writeAutoResumeMarker(root, slug, {
+    at: Date.now(),
+    attempts: Math.max(existing?.attempts ?? 0, run.priorAttempts) + 1,
+    reason,
+  })
+  run.reloadAborted = true
+  run.controller.abort(new Error(reason))
 }
 
 /** Await every active run after interrupting role sessions; locks release in their finally blocks. */

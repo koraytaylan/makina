@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test"
-import { parseFactoryConfig } from "../src/config.ts"
+import { chmod, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import {
+  factoryConfigPath,
+  parseFactoryConfig,
+  readFactoryConfigText,
+  writeFactoryConfigText,
+} from "../src/config.ts"
 
 const regexPattern1 = /agent_retry_backoff_ms/u
 const regexPattern2 = /base_branch/u
@@ -214,4 +222,54 @@ architect = "ollama-cloud/deepseek-v4.1-flash:1017#max"
   expect(parseFactoryConfig('[models]\ndeveloper = "local/qwen3.5:397b"').models.developer).toBe(
     "local/qwen3.5:397b",
   )
+})
+
+/** A private permission mode distinct from any default creation mode. */
+const PRIVATE_CONFIG_MODE = 0o600
+/** Remainder of a stat mode by this is its permission part. */
+const PERMISSION_MODULUS = 0o10000
+
+/** Run `body` in a fresh directory that is removed afterwards. */
+async function inTemporaryRoot(body: (root: string) => Promise<void>): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), "makina-config-"))
+  try {
+    await body(root)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+test("writing factory settings creates the directory and ends the text with one newline", async () => {
+  await inTemporaryRoot(async (root) => {
+    await writeFactoryConfigText(root, 'base_branch = "main"')
+    expect(await readFactoryConfigText(root)).toBe('base_branch = "main"\n')
+    await writeFactoryConfigText(root, "concurrency = 2\n")
+    expect(await readFile(factoryConfigPath(root), "utf8")).toBe("concurrency = 2\n")
+    expect(await readdir(join(root, ".makina"))).toEqual(["factory.toml"])
+  })
+})
+
+test("replacing factory settings keeps the existing permission mode", async () => {
+  await inTemporaryRoot(async (root) => {
+    await writeFactoryConfigText(root, "concurrency = 1\n")
+    await chmod(factoryConfigPath(root), PRIVATE_CONFIG_MODE)
+    await writeFactoryConfigText(root, "concurrency = 3\n")
+    const info = await stat(factoryConfigPath(root))
+    expect(info.mode % PERMISSION_MODULUS).toBe(PRIVATE_CONFIG_MODE)
+    expect(await readFactoryConfigText(root)).toBe("concurrency = 3\n")
+  })
+})
+
+test("a symlinked settings file is replaced at its real target, keeping the link", async () => {
+  await inTemporaryRoot(async (root) => {
+    const target = join(root, "shared.toml")
+    await writeFile(target, "concurrency = 1\n")
+    await writeFactoryConfigText(root, "concurrency = 1\n")
+    await rm(factoryConfigPath(root))
+    await symlink(target, factoryConfigPath(root))
+    await writeFactoryConfigText(root, "concurrency = 4")
+    expect(await readFile(target, "utf8")).toBe("concurrency = 4\n")
+    expect(await readFactoryConfigText(root)).toBe("concurrency = 4\n")
+    expect((await readdir(root)).sort()).toEqual([".makina", "shared.toml"])
+  })
 })

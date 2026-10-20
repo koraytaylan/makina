@@ -1,10 +1,11 @@
-import { mkdir, readdir, realpath, writeFile } from "node:fs/promises"
+import { readdir, realpath } from "node:fs/promises"
 import { basename, isAbsolute, join, relative, resolve } from "node:path"
 import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
 import { approvePlan, startPlanAuthor } from "./author.ts"
 import {
+  abortBackgroundRun,
   abortBackgroundRuns,
   backgroundRunActive,
   backgroundRunKey,
@@ -14,11 +15,11 @@ import {
   trackBackgroundRun,
 } from "./backgroundRun.ts"
 import { LockHeldError, loadCheckpoint, requestStop, runLockIsLive } from "./checkpoint.ts"
-import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { parseFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
-import { type FactoryDeps, type runFactory, startFactory } from "./factory.ts"
+import { type FactoryDeps, type FactoryStart, startFactory } from "./factory.ts"
 import { isGitRepo, repositoryRoot } from "./git.ts"
 import { initializeMakina } from "./init.ts"
 import { moveInitializedSession } from "./initSession.ts"
@@ -47,10 +48,12 @@ import {
 import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "./types.ts"
 
-type CommandMode = "steer" | "queue"
 type ModelRef = ReturnType<typeof parseModelRef>
+type ModelLookup = (ref: ModelRef, directory: string, signal?: AbortSignal) => Promise<boolean>
 type Log = (message: string) => void
 const initCommandPrefixPattern = /^\/?makina-init(?:\s+|$)/u
+/** Host refusal prefix dropped when a thrown refusal is relabelled "refused to start". */
+const refusalPrefixPattern = /^refused:\s*/u
 const MAX_AUTO_RESUME_ATTEMPTS = 3
 /** Lock polls while an unloaded predecessor drains; about 100 s in total with the backoff below. */
 const AUTO_RESUME_LOCK_RETRIES = 24
@@ -61,6 +64,47 @@ const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5_000
 /** Bound for one host model-catalog request; it never bounds role work. */
 const MODEL_LOOKUP_TIMEOUT_MS = 30_000
 const AUTO_RESUME_REGISTRY_KEY = Symbol.for("opencode-makina.auto-resumes")
+/** Abort reason for a host unload; saved checkpoints with it are auto-resumable. */
+const UNLOAD_REASON = "plugin unloaded"
+/** Refusal for a run whose caller was interrupted before the run was admitted. */
+const INTERRUPTED_BEFORE_START = "stopped safely before starting: implementation was interrupted"
+
+/**
+ * One plugin instance's lifetime. Ending it aborts every pending admission and
+ * deferred auto-resume wait, refuses new starts, and lets unload wait until each
+ * held admission has either refused or registered its run for abort and drain.
+ */
+class PluginLifetime {
+  private readonly controller = new AbortController()
+  private readonly pending = new Set<Promise<unknown>>()
+
+  /** Aborted once the host unloads this plugin instance. */
+  get signal(): AbortSignal {
+    return this.controller.signal
+  }
+
+  /** Keep unload waiting for `work`, which must settle promptly after the signal aborts. */
+  hold<T>(work: Promise<T>): Promise<T> {
+    this.pending.add(work)
+    const release = (): void => {
+      this.pending.delete(work)
+    }
+    work.then(release, release)
+    return work
+  }
+
+  /** Abort pending admissions and waits; idempotent. */
+  end(): void {
+    this.controller.abort(new Error(UNLOAD_REASON))
+  }
+
+  /** Resolve once every held admission has settled, including ones held while waiting. */
+  async settled(): Promise<void> {
+    if (this.pending.size === 0) return
+    await Promise.allSettled([...this.pending])
+    await this.settled()
+  }
+}
 
 /** One in-process guard shared by every reloaded plugin instance. */
 function autoResumeGuard(): Set<string> {
@@ -80,18 +124,22 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
   const planning = new Planning(api, (model, root, signal) =>
     lookup(parseModelRef(model), root, signal),
   )
-  // Ends deferred auto-resume work, such as waiting for a predecessor's lock, on unload.
-  const lifetime = new AbortController()
-  await registerServerTools(context, log, repairs, { api, planning })
+  // Unload aborts pending admissions and deferred auto-resume waits, then waits for them.
+  const lifetime = new PluginLifetime()
+  await registerServerTools(context, log, repairs, { api, planning, lifetime })
   await registerCommands(context, api, log, { repairs, planning })
   ignoreRejection(
-    autoResumeInterruptedRuns({ context, api, log, signal: lifetime.signal }).catch((error) =>
-      log(`makina auto-resume failed: ${errorMessage(error)}`),
+    lifetime.hold(
+      autoResumeInterruptedRuns({ context, api, log, lifetime }).catch((error) =>
+        log(`makina auto-resume failed: ${errorMessage(error)}`),
+      ),
     ),
   )
   return async () => {
-    lifetime.abort(new Error("plugin unloaded"))
-    abortBackgroundRuns()
+    lifetime.end()
+    abortBackgroundRuns(UNLOAD_REASON)
+    // A run admitted during unload registers itself already aborted before this settles.
+    await lifetime.settled()
     await planning.dispose()
     await repairs.dispose()
     await sessions.dispose()
@@ -103,8 +151,8 @@ interface AutoResumeScope {
   context: PluginContext
   api: SessionApi
   log: Log
-  /** Plugin-lifetime signal; aborting it abandons waits but never touches a saved marker. */
-  signal: AbortSignal
+  /** Plugin lifetime; ending it abandons waits and admissions but never clears a saved marker. */
+  lifetime: PluginLifetime
 }
 
 /**
@@ -176,6 +224,11 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
     }
     if (result.kind === "started") log(`makina auto-resumed ${slug} after a host plugin reload`)
   } catch (error) {
+    // An unload mid-admission keeps the marker so the next plugin instance retries the run.
+    if (input.lifetime.signal.aborted) {
+      log(`makina auto-resume for ${slug} abandoned during unload: ${errorMessage(error)}`)
+      return
+    }
     // Every failure other than a held lock, including an unreadable checkpoint, is not retryable.
     clearAutoResumeMarker(root, slug)
     log(`makina auto-resume failed for ${slug}: ${errorMessage(error)}`)
@@ -203,7 +256,8 @@ async function startWhenLockReleases(
   priorAttempts: number,
   attempt = 0,
 ): Promise<LockWaitResult> {
-  const { root, slug, signal } = input
+  const { root, slug } = input
+  const signal = input.lifetime.signal
   if (attempt > 0) await abortableDelay(lockRetryDelay(attempt), signal)
   if (
     signal.aborted ||
@@ -215,8 +269,7 @@ async function startWhenLockReleases(
   let message = `a makina run appears active for plan '${slug}'`
   if (!(await runLockIsLive(root, slug))) {
     try {
-      const started = await startResumedRun(input, checkpoint, priorAttempts)
-      return { kind: started ? "started" : "refused" }
+      return { kind: await startResumedRun(input, checkpoint, priorAttempts) }
     } catch (error) {
       if (!(error instanceof LockHeldError)) throw error
       message = errorMessage(error)
@@ -249,37 +302,42 @@ type ResumableCheckpoint = Checkpoint & { invokingSessionID: string }
 
 /**
  * Admit a resumed factory run and deliver its final report to the invoking
- * conversation; returns false after clearing the marker when the run is refused.
+ * conversation. A refusal clears the marker and tells the conversation; an
+ * unload during admission abandons the attempt and keeps the marker (a run
+ * admitted mid-unload is aborted with a fresh marker instead).
  */
 async function startResumedRun(
   input: ResumeInput,
   checkpoint: ResumableCheckpoint,
   priorAttempts: number,
-): Promise<boolean> {
+): Promise<"started" | "refused" | "abandoned"> {
   const { api, log, root, slug } = input
   const target = await loadResumeTarget(root, checkpoint.planDir)
-  const controller = new AbortController()
-  const start = await startFactory({
-    api,
-    root,
-    plan: target.plan,
-    config: target.config,
-    invokingSessionID: checkpoint.invokingSessionID,
-    delivery: "steer",
-    signal: controller.signal,
-    log,
-    modelExists: modelLookup(input.context),
+  const admission = await admitBackgroundRun({
+    lifetime: input.lifetime,
+    lookup: modelLookup(input.context),
+    priorAttempts,
+    dependencies: {
+      api,
+      root,
+      plan: target.plan,
+      config: target.config,
+      invokingSessionID: checkpoint.invokingSessionID,
+      delivery: "steer",
+      log,
+    },
   })
-  if (start.kind === "refused") {
+  if (admission.kind === "failed") throw admission.error
+  if (admission.kind === "cancelled") return "abandoned"
+  if (admission.kind === "refused") {
     clearAutoResumeMarker(root, slug)
-    await noticeResumeNotStarted({ api, log, checkpoint, slug }, `refused: ${start.message}`)
-    return false
+    await noticeResumeNotStarted({ api, log, checkpoint, slug }, `refused: ${admission.message}`)
+    return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
-  trackBackgroundRun(backgroundRunKey(root, slug), controller, start.outcome, { priorAttempts })
   const report = notifier(api, checkpoint.invokingSessionID, log)
   ignoreRejection(
-    start.outcome
+    admission.outcome
       .then(
         (outcome) =>
           report.report(`Makina factory report for ${target.plan.relPath}:\n\n${outcome}`),
@@ -287,7 +345,69 @@ async function startResumedRun(
       )
       .catch((error) => log(`makina auto-resume report failed: ${errorMessage(error)}`)),
   )
-  return true
+  return "started"
+}
+
+/** Why a pending admission was cancelled before the run was admitted. */
+type CancelCause = "unload" | "interrupted"
+
+/** Result of {@link admitBackgroundRun}; a started or cancelled-but-admitted run is already tracked. */
+type Admission =
+  | FactoryStart
+  | { kind: "failed"; error: unknown }
+  | { kind: "cancelled"; cause: CancelCause; outcome?: Promise<string> }
+
+/**
+ * Admit one background factory run under the plugin lifetime. Until the factory
+ * returns, a plugin unload or the optional caller signal aborts the run's own
+ * controller, cancelling preflight witnesses, catalog lookups and an unadmitted
+ * start; afterwards only the run registry (dashboard stop or unload) can abort
+ * it, so a later caller interruption never touches an admitted run. A run
+ * admitted while unloading is tracked and aborted at once with a resume marker,
+ * so its lock releases through the factory's own settlement and drain awaits it.
+ */
+function admitBackgroundRun(options: {
+  lifetime: PluginLifetime
+  lookup: ModelLookup
+  dependencies: Omit<FactoryDeps, "signal" | "modelExists">
+  caller?: AbortSignal
+  priorAttempts?: number
+}): Promise<Admission> {
+  const { lifetime, lookup, dependencies, caller, priorAttempts } = options
+  const key = backgroundRunKey(dependencies.root, dependencies.plan.slug)
+  const controller = new AbortController()
+  let cause: CancelCause | undefined
+  const cancel = (next: CancelCause) => (): void => {
+    cause ??= next
+    controller.abort(new Error(next === "unload" ? UNLOAD_REASON : INTERRUPTED_BEFORE_START))
+  }
+  const onUnload = cancel("unload")
+  const onInterrupt = cancel("interrupted")
+  const admit = async (): Promise<Admission> => {
+    let start: FactoryStart
+    try {
+      if (lifetime.signal.aborted) onUnload()
+      else lifetime.signal.addEventListener("abort", onUnload, { once: true })
+      if (caller?.aborted) onInterrupt()
+      else caller?.addEventListener("abort", onInterrupt, { once: true })
+      if (cause) return { kind: "cancelled", cause }
+      start = await startFactory({
+        ...dependencies,
+        signal: controller.signal,
+        modelExists: (ref, directory) => lookup(ref, directory, controller.signal),
+      })
+    } catch (error) {
+      return cause ? { kind: "cancelled", cause } : { kind: "failed", error }
+    } finally {
+      lifetime.signal.removeEventListener("abort", onUnload)
+      caller?.removeEventListener("abort", onInterrupt)
+    }
+    if (start.kind === "refused") return cause ? { kind: "cancelled", cause } : start
+    trackBackgroundRun(key, controller, start.outcome, { priorAttempts })
+    if (lifetime.signal.aborted) abortBackgroundRun(key, UNLOAD_REASON)
+    return cause ? { kind: "cancelled", cause, outcome: start.outcome } : start
+  }
+  return lifetime.hold(admit())
 }
 
 /**
@@ -316,7 +436,7 @@ async function resumableCheckpoint(
   if (
     !checkpoint?.invokingSessionID ||
     checkpoint.phase === "landed" ||
-    !checkpoint.stopReason?.includes("plugin unloaded")
+    !checkpoint.stopReason?.includes(UNLOAD_REASON)
   )
     return undefined
   return checkpoint as ResumableCheckpoint
@@ -339,9 +459,7 @@ async function loadResumeTarget(
  * variant. A failed or timed-out catalog request rethrows naming the outage, so
  * callers fail closed without misreporting it as an unavailable model.
  */
-function modelLookup(
-  context: PluginContext,
-): (ref: ModelRef, directory: string, signal?: AbortSignal) => Promise<boolean> {
+function modelLookup(context: PluginContext): ModelLookup {
   return async (ref, directory, signal) => {
     let output: Awaited<ReturnType<PluginContext["model"]["list"]>>
     try {
@@ -371,15 +489,15 @@ async function registerServerTools(
   context: PluginContext,
   log: Log,
   repairs: RepairAgents,
-  workflows: { api: SessionApi; planning: Planning },
+  workflows: { api: SessionApi; planning: Planning; lifetime: PluginLifetime },
 ): Promise<void> {
-  const { api, planning } = workflows
+  const { api, planning, lifetime } = workflows
   await context.tool.transform((editor) => {
     editor.namespace({ name: "makina", description: "Makina plan factory tooling" })
     addValidatePlanTool(editor, api)
     addPlanningTool(editor, api, planning)
     addConfigTool(editor, api, log)
-    addImplementTool(editor, { context, log, api })
+    addImplementTool(editor, { context, log, api, lifetime })
     addTaskTool(editor, api)
     addRepairTool(editor, api)
     addRepairFeedbackTool(editor, api, repairs)
@@ -749,10 +867,8 @@ async function writeConfigTool(options: {
   const { log, root, path, text, values } = options
   try {
     const edited = editedConfig(text, values)
-    await mkdir(join(root, ".makina"), { recursive: true })
-    const output = edited.text.endsWith("\n") ? edited.text : `${edited.text}\n`
-    await writeFile(path, output)
-    log(`config updated in ${root}`)
+    await writeFactoryConfigText(root, edited.text)
+    log(`config updated in ${path}`)
     return toolResult({ ok: true, config: edited.config })
   } catch (error) {
     return toolResult({ ok: false, error: errorMessage(error) })
@@ -763,10 +879,7 @@ function toolResult(value: unknown): { content: string } {
   return { content: JSON.stringify(value) }
 }
 
-function addImplementTool(
-  editor: ToolEditor,
-  dependencies: { context: PluginContext; log: Log; api: SessionApi },
-): void {
+function addImplementTool(editor: ToolEditor, dependencies: ImplementDependencies): void {
   editor.add({
     name: "implement",
     description:
@@ -821,46 +934,65 @@ function addTaskTool(editor: ToolEditor, api: SessionApi): void {
   })
 }
 
-/** Execute inside the host's model/tool lifecycle, not inside the command's HTTP request. */
+/** Host capabilities the implementation tool binds to each run. */
+interface ImplementDependencies {
+  context: PluginContext
+  log: Log
+  api: SessionApi
+  lifetime: PluginLifetime
+}
+
+/**
+ * Execute inside the host's model/tool lifecycle, not inside the command's HTTP
+ * request. A tool-call interruption before admission refuses and cancels the
+ * pending preflight; after admission the run continues in the background and
+ * reports to this conversation, and only a dashboard stop or unload aborts it.
+ */
 async function implementTool(
-  dependencies: { context: PluginContext; log: Log; api: SessionApi },
+  dependencies: ImplementDependencies,
   rawInput: unknown,
   execution: ToolContext,
 ): Promise<{ content: string }> {
-  const { context, log, api } = dependencies
+  const { context, log, api, lifetime } = dependencies
   const input = (rawInput ?? {}) as { plan?: unknown }
   if (typeof input.plan !== "string" || input.plan.trim() === "") {
     return { content: "refused: plan is required" }
   }
-  if (execution.signal?.aborted) {
-    return {
-      content:
-        "Makina factory report:\n\nstopped safely before starting: implementation was interrupted",
-    }
-  }
+  const interrupted = { content: `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}` }
+  if (execution.signal?.aborted) return interrupted
+  if (lifetime.signal.aborted)
+    return { content: "Makina factory refused to start: plugin is unloading" }
   try {
     const run = await prepareFactoryRun({
-      context,
       api,
       log,
       sessionId: execution.sessionID,
       raw: input.plan.trim(),
-      mode: "steer",
     })
+    if (execution.signal?.aborted) return interrupted
     await execution.progress({ status: "running", plan: run.planPath })
-    const controller = new AbortController()
-    const start = await startFactory({ ...run.dependencies, signal: controller.signal })
-    if (start.kind === "refused") {
-      return { content: `Makina factory report for ${run.planPath}:\n\n${start.message}` }
+    const admission = await admitBackgroundRun({
+      lifetime,
+      lookup: modelLookup(context),
+      dependencies: run.dependencies,
+      caller: execution.signal,
+    })
+    const framed = (text: string) => ({
+      content: `Makina factory report for ${run.planPath}:\n\n${text}`,
+    })
+    switch (admission.kind) {
+      case "failed":
+        return failedStart(admission.error)
+      case "refused":
+        return framed(admission.message)
+      case "cancelled":
+        return cancelledStart(admission, framed)
+      default:
+        break
     }
-    trackBackgroundRun(
-      backgroundRunKey(run.dependencies.root, run.dependencies.plan.slug),
-      controller,
-      start.outcome,
-    )
     const deliver = (text: string) => notifier(api, execution.sessionID, log).report(text)
     ignoreRejection(
-      start.outcome
+      admission.outcome
         .then(
           (outcome) => deliver(`Makina factory report for ${run.planPath}:\n\n${outcome}`),
           (error) => deliver(`Makina factory failed: ${errorMessage(error)}`),
@@ -871,9 +1003,43 @@ async function implementTool(
       content: `Makina implementation started in the background for ${run.planPath}; progress stays visible in the Makina dashboard, where a safe stop can be requested. The verified final report will arrive in this conversation when the run settles.`,
     }
   } catch (error) {
-    const status = error instanceof LockHeldError ? "refused to start" : "failed"
-    return { content: `Makina factory ${status}: ${errorMessage(error)}` }
+    return failedStart(error)
   }
+}
+
+/**
+ * Report a cancelled admission. A run the factory admitted just as the
+ * cancellation landed already observes its aborted signal and stops before any
+ * task work, so its own report (lock released) is awaited and returned.
+ */
+async function cancelledStart(
+  admission: { cause: CancelCause; outcome?: Promise<string> },
+  framed: (text: string) => { content: string },
+): Promise<{ content: string }> {
+  if (admission.cause === "unload") {
+    return { content: "Makina factory refused to start: plugin is unloading" }
+  }
+  if (!admission.outcome) return framed(INTERRUPTED_BEFORE_START)
+  try {
+    return framed(await admission.outcome)
+  } catch (error) {
+    return failedStart(error)
+  }
+}
+
+/**
+ * Label a start that threw: a held lock or a host `refused:` error (such as an
+ * unavailable role model) never started, so it reads "refused to start" without
+ * a duplicated prefix; anything else is a failure.
+ */
+function failedStart(error: unknown): { content: string } {
+  const message = errorMessage(error)
+  if (error instanceof LockHeldError || refusalPrefixPattern.test(message)) {
+    return {
+      content: `Makina factory refused to start: ${message.replace(refusalPrefixPattern, "")}`,
+    }
+  }
+  return { content: `Makina factory failed: ${message}` }
 }
 
 async function registerCommands(
@@ -886,7 +1052,7 @@ async function registerCommands(
     addInitCommand(editor, context, api, log)
     addImplementCommand(editor, api, log)
     addPlanCommand(editor, { api, log, planning: workflows.planning })
-    addApprovalCommand(editor, context, api, log)
+    addApprovalCommand(editor, api, log)
     addRepairCommand(editor, api, log, workflows.repairs)
     addStopCommand(editor, api, log)
   })
@@ -1014,6 +1180,13 @@ async function implementCommand(
     )
     return
   }
+  try {
+    // Cheap fail-closed checks before any model spend; the tool re-resolves authoritatively.
+    await resolvePlanDir(await sessionDirectory(api, input.sessionID), raw)
+  } catch (error) {
+    await notify.report(`Makina implementation refused: ${errorMessage(error)}`, mode)
+    return
+  }
   await admitSessionPrompt(api, {
     ...input.prompt,
     sessionID: input.sessionID,
@@ -1022,19 +1195,21 @@ async function implementCommand(
   })
 }
 
-/** Bind validated plan/config inputs to the invoking repository and a fail-closed model lookup. */
+/**
+ * Bind validated plan/config inputs to the invoking repository. Every factory
+ * turn is delivered as a steer; the admission adds the run signal and the
+ * fail-closed model lookup.
+ */
 async function prepareFactoryRun(options: {
-  context: PluginContext
   api: SessionApi
   log: Log
   sessionId: string
   raw: string
-  mode: CommandMode
 }): Promise<{
   planPath: string
-  dependencies: Parameters<typeof runFactory>[0]
+  dependencies: Omit<FactoryDeps, "signal" | "modelExists">
 }> {
-  const { context, api, log, sessionId, raw, mode } = options
+  const { api, log, sessionId, raw } = options
   const root = await sessionDirectory(api, sessionId)
   const planDir = await resolvePlanDir(root, raw)
   const configText = await readFactoryConfigText(root)
@@ -1052,9 +1227,8 @@ async function prepareFactoryRun(options: {
       plan,
       config,
       invokingSessionID: sessionId,
-      delivery: mode,
+      delivery: "steer",
       log,
-      modelExists: modelLookup(context),
     },
   }
 }
@@ -1106,27 +1280,17 @@ async function authorCommand(
   }
 }
 
-function addApprovalCommand(
-  editor: CommandEditor,
-  context: PluginContext,
-  api: SessionApi,
-  log: Log,
-): void {
+function addApprovalCommand(editor: CommandEditor, api: SessionApi, log: Log): void {
   editor.add({
     name: "makina-plan-approve",
     description:
       "Approve a reviewed planning branch by squash-merging its entire plan batch into the configured base branch, retaining the planning branch; never starts implementation.",
-    execute: (input) => approvalCommand(context, api, log, input),
+    execute: (input) => approvalCommand(api, log, input),
   })
 }
 
 /** Land an explicitly selected reviewed batch; legacy publication requires an explicit prefix. */
-async function approvalCommand(
-  _context: PluginContext,
-  api: SessionApi,
-  log: Log,
-  input: CommandInvocation,
-): Promise<void> {
+async function approvalCommand(api: SessionApi, log: Log, input: CommandInvocation): Promise<void> {
   const mode = input.delivery ?? "steer"
   const arg = (input.prompt.text ?? "").trim().replace(approveCommandPrefixPattern, "").trim()
   try {

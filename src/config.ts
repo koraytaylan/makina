@@ -1,5 +1,6 @@
-import { readFile } from "node:fs/promises"
-import { join } from "node:path"
+import { randomUUID } from "node:crypto"
+import { chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
 import { parse } from "smol-toml"
 import { modelReferencePattern } from "./patterns.ts"
 import { MAX_GATE_TIMEOUT_MS } from "./runShell.ts"
@@ -8,14 +9,56 @@ import type { FactoryConfig } from "./types.ts"
 /** Invalid TOML or a known setting that violates the factory configuration contract. */
 export class ConfigError extends Error {}
 
+/**
+ * One past the largest permission value (including setuid/setgid/sticky): the
+ * remainder of a stat mode by it is the permission part preserved on replace.
+ */
+const PERMISSION_MODULUS = 0o10000
+
 /** Only a missing config uses defaults; unreadable files must never be treated as empty. */
 export function readFactoryConfigText(root: string): Promise<string> {
-  return readFile(join(root, ".makina", "factory.toml"), "utf8").catch(
-    (error: NodeJS.ErrnoException) => {
+  return readFile(factoryConfigPath(root), "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+    return ""
+  })
+}
+
+/** The local factory settings file every reader and editor uses. */
+export function factoryConfigPath(root: string): string {
+  return join(root, ".makina", "factory.toml")
+}
+
+/**
+ * Replace the factory settings with `text`, terminated by exactly one trailing
+ * newline when it lacks one. The file is written to a unique sibling and renamed
+ * over the target (through a symlinked settings file to its real target), so a
+ * crash or a concurrent reader never observes a torn or truncated file, and an
+ * existing file keeps its permission mode. Atomic replacement does not serialize
+ * concurrent read-modify-write editors: the last rename wins.
+ * @throws {Error} When the directory, temporary file or rename fails.
+ */
+export async function writeFactoryConfigText(root: string, text: string): Promise<void> {
+  const path = factoryConfigPath(root)
+  await mkdir(dirname(path), { recursive: true })
+  const target = await realpath(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+    return path
+  })
+  const mode = await stat(target).then(
+    (info): number | undefined => info.mode % PERMISSION_MODULUS,
+    (error: NodeJS.ErrnoException): undefined => {
       if (error.code !== "ENOENT") throw error
-      return ""
     },
   )
+  const temporary = `${target}.${randomUUID()}.tmp`
+  try {
+    await writeFile(temporary, text.endsWith("\n") ? text : `${text}\n`)
+    // chmod is exact; a creation mode would be narrowed by the process umask.
+    if (mode !== undefined) await chmod(temporary, mode)
+    await rename(temporary, target)
+  } finally {
+    await rm(temporary, { force: true })
+  }
 }
 
 type CapSetting =

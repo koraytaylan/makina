@@ -104,6 +104,11 @@ class CommandSessions implements SessionApi {
   private readonly actorTurns = new Map<string, Promise<void>>()
   private readonly actorSignals = new Map<string, AbortController>()
 
+  /** Place a session in another folder, such as one outside Git. */
+  locate(sessionID: string, directory: string): void {
+    this.directories.set(sessionID, directory)
+  }
+
   private admissionUnavailable(): boolean {
     return this.failAdmission
   }
@@ -469,7 +474,10 @@ test("disabled inherited models refuse without spawning or mutating the reposito
   } as never)
   const report = await executeFactory(tool)
   expect(api.children).toEqual([])
-  expect(report).toContain("model test/chosen is unavailable")
+  expect(report).toStartWith(
+    "Makina factory refused to start: orchestrator model test/chosen is unavailable",
+  )
+  expect(report).not.toContain("refused: refused")
   expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)
 })
 
@@ -747,5 +755,152 @@ test("an existing run lock refuses a second tool execution without disturbing it
     expect(await Bun.file(join(root, ".makina/factory/0001-result/run.lock")).exists()).toBe(true)
   } finally {
     await release()
+  }
+})
+
+/** Catalog that calls `onCall` once, then hangs until the host request signal aborts. */
+function hangingCatalog(onCall: () => void): () => Promise<unknown> {
+  let called = false
+  return ((_input: unknown, options?: { signal?: AbortSignal }) => {
+    if (!called) {
+      called = true
+      onCall()
+    }
+    const signal = options?.signal
+    return new Promise((_resolve, reject) => {
+      if (signal?.aborted) reject(signal.reason)
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true })
+    })
+  }) as () => Promise<unknown>
+}
+
+/** Configure a role model so the witness preflight itself queries the host catalog. */
+async function configureRoleModel(): Promise<void> {
+  const path = join(root, ".makina/factory.toml")
+  await writeFile(path, `${await Bun.file(path).text()}[models]\norchestrator = "test/chosen"\n`)
+}
+
+/** Observable admission side effects: role sessions, lock, checkpoint, tracked run and HEAD. */
+async function admissionTrace(api: CommandSessions): Promise<Record<string, unknown>> {
+  const runDirectory = join(root, ".makina/factory", RESULT_SLUG)
+  return {
+    children: api.children.length,
+    lock: await Bun.file(join(runDirectory, "run.lock")).exists(),
+    checkpoint: await Bun.file(join(runDirectory, "state.json")).exists(),
+    tracked: backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG)) !== undefined,
+    head: await gitOk(root, ["rev-parse", "HEAD"]),
+  }
+}
+
+/** The trace of a repository where no run was admitted. */
+const notAdmitted = (head: string) => ({
+  children: 0,
+  lock: false,
+  checkpoint: false,
+  tracked: false,
+  head,
+})
+
+test("a tool-call interruption during preflight refuses and cancels the pending preflight", async () => {
+  await repository()
+  await configureRoleModel()
+  const api = new CommandSessions()
+  const controller = new AbortController()
+  const { tool } = await command(
+    api,
+    true,
+    hangingCatalog(() => controller.abort()),
+  )
+  const before = await gitOk(root, ["rev-parse", "HEAD"])
+  const report = await executeFactory(tool, { signal: controller.signal })
+  expect(report).toBe(
+    "Makina factory report for docs/plans/0001-result:\n\nstopped safely before starting: implementation was interrupted",
+  )
+  expect(await admissionTrace(api)).toEqual(notAdmitted(before))
+})
+
+test("a plugin unload during preflight aborts the pending admission and refuses new starts", async () => {
+  await repository()
+  await configureRoleModel()
+  const api = new CommandSessions()
+  let disposing: Promise<void> | undefined
+  const plugin = await command(
+    api,
+    true,
+    hangingCatalog(() => {
+      disposing = plugin.dispose()
+    }),
+  )
+  const before = await gitOk(root, ["rev-parse", "HEAD"])
+  const report = await executeFactory(plugin.tool)
+  expect(report).toBe("Makina factory refused to start: plugin is unloading")
+  await disposing
+  expect(await admissionTrace(api)).toEqual(notAdmitted(before))
+  expect(await executeFactory(plugin.tool)).toBe(
+    "Makina factory refused to start: plugin is unloading",
+  )
+  expect(await admissionTrace(api)).toEqual(notAdmitted(before))
+})
+
+test("an unload during auto-resume admission keeps the marker without starting the run", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  const children = api.children.length
+  let disposing: Promise<void> | undefined
+  const plugin = await command(
+    api,
+    true,
+    hangingCatalog(() => {
+      disposing = plugin.dispose()
+    }),
+  )
+  expect(await eventually(() => disposing !== undefined)).toBe(true)
+  await disposing
+  expect(api.children).toHaveLength(children)
+  // Disposal drains the registry, so any resumed start would be the only recorded outcome.
+  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBeUndefined()
+  expect(await Bun.file(join(root, ".makina/factory", RESULT_SLUG, "run.lock")).exists()).toBe(
+    false,
+  )
+  expect(readAutoResumeMarker(root, RESULT_SLUG)?.attempts).toBe(1)
+  expect(resumeNotice(api)).toBeUndefined()
+})
+
+/** Admitted coordinator turns; host reports are delivered separately and do not count. */
+const coordinatorPrompts = (api: CommandSessions) =>
+  api.parentPrompts.filter((text) => text.startsWith("/makina-implement"))
+
+test("the implementation command refuses an unknown plan before admitting a model turn", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { command: implement } = await command(api)
+  await implement.execute({
+    sessionID: "parent",
+    prompt: { text: "/makina-implement 99" },
+    delivery: "steer",
+  } as never)
+  expect(coordinatorPrompts(api)).toEqual([])
+  expect(api.reports.at(-1)).toContain("Makina implementation refused:")
+  expect(api.children).toEqual([])
+})
+
+test("the implementation command refuses a session outside Git before admitting a model turn", async () => {
+  await repository()
+  const outside = await mkdtemp(join(tmpdir(), "makina-outside-"))
+  try {
+    const api = new CommandSessions()
+    api.locate("parent", outside)
+    const { command: implement } = await command(api)
+    await implement.execute({
+      sessionID: "parent",
+      prompt: { text: "/makina-implement 1" },
+      delivery: "steer",
+    } as never)
+    expect(coordinatorPrompts(api)).toEqual([])
+    expect(api.reports.at(-1)).toContain("Makina implementation refused:")
+    expect(api.children).toEqual([])
+  } finally {
+    await rm(outside, { recursive: true, force: true })
   }
 })

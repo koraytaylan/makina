@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
+  abortBackgroundRun,
   abortBackgroundRuns,
   backgroundRunActive,
   backgroundRunKey,
@@ -99,4 +100,40 @@ test("repeated unload aborts of one unsettled run record a single reload attempt
   expect(readAutoResumeMarker(root, SLUG)?.attempts).toBe(1)
   settle("stopped")
   await outcome
+})
+
+test("a run admitted during unload is aborted alone and keeps its marker after settling", async () => {
+  const root = await fixture()
+  const key = backgroundRunKey(root, SLUG)
+  const otherKey = backgroundRunKey(root, "0002-other")
+  const other = new AbortController()
+  let settleOther: (value: string) => void = () => undefined
+  trackBackgroundRun(
+    otherKey,
+    other,
+    new Promise<string>((resolve) => {
+      settleOther = resolve
+    }),
+  )
+  // The admission's own controller already observed the unload before the run was tracked.
+  const controller = new AbortController()
+  controller.abort(new Error("plugin unloaded"))
+  let settle: (value: string) => void = () => undefined
+  const outcome = new Promise<string>((resolve) => {
+    settle = resolve
+  })
+  trackBackgroundRun(key, controller, outcome, { priorAttempts: PRIOR_RELOAD_ATTEMPTS })
+  abortBackgroundRun(key)
+  abortBackgroundRun(key)
+  abortBackgroundRun(backgroundRunKey(root, "0003-unknown"))
+  expect(readAutoResumeMarker(root, SLUG)?.attempts).toBe(PRIOR_RELOAD_ATTEMPTS + 1)
+  expect(other.signal.aborted).toBe(false)
+  expect(readAutoResumeMarker(root, "0002-other")).toBeUndefined()
+  expect(readAutoResumeMarker(root, "0003-unknown")).toBeUndefined()
+  settle("stopped safely before starting: implementation was interrupted")
+  await outcome
+  await Promise.resolve()
+  expect(backgroundRunActive(key)).toBe(false)
+  expect(readAutoResumeMarker(root, SLUG)?.attempts).toBe(PRIOR_RELOAD_ATTEMPTS + 1)
+  settleOther("landed")
 })
