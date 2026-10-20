@@ -6,6 +6,8 @@ import {
   factoryRunsHeadingPattern,
   failedStatusPattern,
   frontmatterHeaderPattern,
+  planDirectoryPattern,
+  rollupStatusLinkPattern,
   sectionHeadingPattern,
   taskStatusBulletPattern,
   timestampMillisecondsPattern,
@@ -16,6 +18,11 @@ import { normalizePlanStatus, readFrontmatter, withFrontmatter } from "./plan.ts
 import type { PlanStatus } from "./types.ts"
 
 const MINIMUM_PLAN_STATUS_COLUMNS = 6
+/** Roll-up cell indices after splitting a row on `|` (cell 0 precedes the leading pipe). */
+const ROLLUP_NUMBER_CELL = 1
+const ROLLUP_TITLE_CELL = 2
+const ROLLUP_STATUS_CELL = 3
+const ROLLUP_TASKS_CELL = 4
 
 function stamp(): string {
   return new Date().toISOString().replace("T", " ").replace(timestampMillisecondsPattern, "Z")
@@ -128,25 +135,91 @@ export async function readPlanStatusMarker(planDir: string): Promise<PlanStatus 
     : undefined
 }
 
-/** The roll-up board's status cell for a plan number, if the board has a row. */
+/** The cells of one roll-up table line, including the empty cell before the leading pipe. */
+function rollupCells(line: string): string[] | undefined {
+  const cells = line.split("|").map((cell) => cell.trim())
+  return cells.length >= MINIMUM_PLAN_STATUS_COLUMNS ? cells : undefined
+}
+
+/**
+ * The plan a roll-up row names: the slug in its status-doc link, else a Title
+ * cell that is itself a plan directory name; `undefined` for a hand-written
+ * row that names no plan.
+ */
+function rollupRowPlan(cells: string[]): string | undefined {
+  for (const cell of cells.slice(ROLLUP_TITLE_CELL + 1)) {
+    const slug = rollupStatusLinkPattern.exec(cell)?.groups?.slug
+    if (slug !== undefined) {
+      return slug
+    }
+  }
+  const title = cells[ROLLUP_TITLE_CELL]
+  return planDirectoryPattern.test(title) ? title : undefined
+}
+
+/** Where a plan's roll-up row is: its line index, absent, or ambiguous between several rows. */
+type RollupRowLocation =
+  | { kind: "row"; index: number; cells: string[] }
+  | { kind: "missing" }
+  | { kind: "ambiguous"; rows: number }
+
+/**
+ * Locate a plan's row by its full slug. A row naming no plan is used by plan
+ * number only when it is the board's sole row with that number; any other
+ * shared number, or several rows naming the same plan, is ambiguous so the
+ * caller fails closed instead of reading or overwriting another plan's row.
+ */
+function locateRollupRow(lines: string[], slug: string): RollupRowLocation {
+  const number = slug.split("-")[0]
+  const named: { index: number; cells: string[] }[] = []
+  const numbered: { index: number; cells: string[]; plan?: string }[] = []
+  for (const [index, line] of lines.entries()) {
+    const cells = rollupCells(line)
+    if (cells === undefined) {
+      continue
+    }
+    const plan = rollupRowPlan(cells)
+    if (plan === slug) {
+      named.push({ index, cells })
+    }
+    if (cells[ROLLUP_NUMBER_CELL] === number) {
+      numbered.push({ index, cells, plan })
+    }
+  }
+  if (named.length > 1) {
+    return { kind: "ambiguous", rows: named.length }
+  }
+  if (named.length === 1) {
+    return { kind: "row", ...named[0] }
+  }
+  const anonymous = numbered.filter((row) => row.plan === undefined)
+  if (anonymous.length === 0) {
+    return { kind: "missing" }
+  }
+  if (numbered.length > 1) {
+    return { kind: "ambiguous", rows: numbered.length }
+  }
+  return { kind: "row", index: anonymous[0].index, cells: anonymous[0].cells }
+}
+
+/** The location of a plan's row in the roll-up board, `missing` without a board. */
+async function readRollupRow(root: string, slug: string): Promise<RollupRowLocation> {
+  const text = await readFile(join(root, "docs", "plans", "STATUS.md"), "utf8").catch(
+    () => undefined,
+  )
+  return text === undefined ? { kind: "missing" } : locateRollupRow(text.split("\n"), slug)
+}
+
+/**
+ * The roll-up board's status cell for a plan, if the board has exactly one row
+ * for it; an ambiguous board reads as `undefined` so no dependent is released.
+ */
 export async function readRollupStatus(
   root: string,
   slug: string,
 ): Promise<PlanStatus | undefined> {
-  const text = await readFile(join(root, "docs", "plans", "STATUS.md"), "utf8").catch(
-    () => undefined,
-  )
-  if (text === undefined) {
-    return undefined
-  }
-  const number = slug.split("-")[0]
-  for (const line of text.split("\n")) {
-    const cells = line.split("|").map((cell) => cell.trim())
-    if (cells.length >= MINIMUM_PLAN_STATUS_COLUMNS && cells[1] === number) {
-      return rollupCellStatus(cells[3])
-    }
-  }
-  return undefined
+  const location = await readRollupRow(root, slug)
+  return location.kind === "row" ? rollupCellStatus(location.cells[ROLLUP_STATUS_CELL]) : undefined
 }
 
 /**
@@ -167,6 +240,8 @@ function rollupCellStatus(cell: string): PlanStatus {
  * Update the plan's row in the `docs/plans/STATUS.md` roll-up board, appending
  * one when it is missing, creating the board when necessary so both completion
  * records are always present.
+ * @throws {Error} When several rows could belong to the plan, rather than
+ *   overwriting another plan's row.
  */
 export async function recordRollupRow(
   root: string,
@@ -185,19 +260,18 @@ export async function recordRollupRow(
     return "# Plans\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n"
   })
   const lines = text.split("\n")
-  let rowUpdated = false
-  for (let i = 0; i < lines.length; i++) {
-    const cells = lines[i].split("|").map((cell) => cell.trim())
-    if (cells.length >= MINIMUM_PLAN_STATUS_COLUMNS && cells[1] === number) {
-      cells[3] = status
-      cells[4] = tasks
-      // Rebuild from the split cells; the line always has the leading pipe.
-      lines[i] = `| ${cells.slice(1).join(" | ")}`
-      rowUpdated = true
-      break
-    }
+  const location = locateRollupRow(lines, slug)
+  if (location.kind === "ambiguous") {
+    throw new Error(
+      `refused: docs/plans/STATUS.md has ${location.rows} rows that could belong to ${slug}; give each plan one row naming its status doc`,
+    )
   }
-  if (rowUpdated) {
+  if (location.kind === "row") {
+    const { cells } = location
+    cells[ROLLUP_STATUS_CELL] = status
+    cells[ROLLUP_TASKS_CELL] = tasks
+    // Rebuild from the split cells; the line always has the leading pipe.
+    lines[location.index] = `| ${cells.slice(1).join(" | ")}`
     await writeFile(path, lines.join("\n"))
     return true
   }
@@ -230,7 +304,16 @@ export async function assessPlanCompletion(
   slug: string,
 ): Promise<PlanStatusAssessment> {
   const dir = join(root, "docs", "plans", slug)
-  const [own, rollup] = await Promise.all([readPlanStatusMarker(dir), readRollupStatus(root, slug)])
+  const [own, location] = await Promise.all([readPlanStatusMarker(dir), readRollupRow(root, slug)])
+  if (location.kind === "ambiguous") {
+    return {
+      own,
+      completed: false,
+      detail: `${slug} has ${location.rows} ambiguous rows in docs/plans/STATUS.md`,
+    }
+  }
+  const rollup =
+    location.kind === "row" ? rollupCellStatus(location.cells[ROLLUP_STATUS_CELL]) : undefined
   if (own === undefined || rollup === undefined) {
     return {
       own,

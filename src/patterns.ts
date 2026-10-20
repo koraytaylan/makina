@@ -20,6 +20,8 @@ const repairCommandPrefixPattern = /^\/?makina-repair(?:\s+|$)/iu
 const stopPlanCommandPrefixPattern = /^\/?makina-stop-plan(?:\s+|$)/iu
 const taskStatusBulletPattern = /^- \*\*Status:\*\*\s*(?<status>.+)$/mu
 const timestampMillisecondsPattern = /\.\d+Z$/u
+// A roll-up row's status-doc link, `[status](<slug>/STATUS.md)`, naming the plan the row belongs to.
+const rollupStatusLinkPattern = /\]\((?:\.\/)?(?<slug>[^()\s/]+)\/STATUS\.md\)/u
 const completeStatusPattern = /^(?:✅\s*)?(?:complete|completed|done)$/iu
 const failedStatusPattern = /fail/iu
 const trailingNewlinesPattern = /\n*$/u
@@ -44,6 +46,7 @@ export {
   planDirectoryPattern,
   planTitlePattern,
   repairCommandPrefixPattern,
+  rollupStatusLinkPattern,
   sectionHeadingPattern,
   stopPlanCommandPrefixPattern,
   taskStatusBulletPattern,
