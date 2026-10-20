@@ -12,7 +12,7 @@ import { afterEach, expect, spyOn, test } from "bun:test"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { execFile } from "node:child_process"
 import { writeFileSync } from "node:fs"
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -57,6 +57,11 @@ const REVIEWS_WITH_ONE_LOST_SESSION = 3
 const ROLE_SESSION_RECOVERY_BUDGET = 3
 const LONG_FAILURE_DETAILS = 4500
 const HOURS_LONG_PROOF_MS = 28_800_000
+/** Directory modes that make a checkpoint save fail, then restore it. */
+const READ_ONLY_DIRECTORY_MODE = 0o555
+const WRITABLE_DIRECTORY_MODE = 0o755
+/** The witness preflight's opening milestone; its absence proves no witness ran. */
+const PREFLIGHT_MILESTONE = "validating the plan, saved baseline"
 const WHITESPACE_CHECK = { name: "whitespace", command: "git diff --check", scope: "task" as const }
 const INTEGRATION_SCOPE_ID = /Scope: ([a-f0-9]{64});/u
 const REVIEW_ID_PATTERN = /"review_id":"([a-f0-9]{64})"/u
@@ -1050,6 +1055,53 @@ test(
     expect(
       h.logs.some((line) => line.includes("starting a fresh coordinator at develop (1/3)")),
     ).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a replacement coordinator whose checkpoint save fails is still finished and untracked",
+  async () => {
+    let lost: string | undefined
+    let replacement: string | undefined
+    const h = await harness("replacement-save-failure", "true", {
+      develop: async ({ prompt }) => {
+        const reply = await devWork(prompt)
+        if (!lost && prompt.includes("# Task 0101-add-math-functions")) {
+          lost = loseCoordinator(h.api, "0101-add-math-functions")
+        }
+        return reply
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const stateDir = join(h.root, ".makina", "factory", "0001-add-math-module")
+    const create = h.api.create.bind(h.api)
+    h.api.create = async (input) => {
+      const created = await create(input)
+      if (
+        lost &&
+        !replacement &&
+        String(input?.title).startsWith("Task orchestrator: 0101-add-math-functions")
+      ) {
+        replacement = created.id
+        // The replacement's post-spawn checkpoint save fails while it is tracked but never driven.
+        await chmod(stateDir, READ_ONLY_DIRECTORY_MODE)
+      }
+      return created
+    }
+    const interrupt = h.api.interrupt.bind(h.api)
+    h.api.interrupt = async (input) => {
+      if (input.sessionID === replacement) await chmod(stateDir, WRITABLE_DIRECTORY_MODE)
+      return interrupt(input)
+    }
+    try {
+      await h.run().catch(noop)
+    } finally {
+      await chmod(stateDir, WRITABLE_DIRECTORY_MODE)
+    }
+    if (!replacement) throw new Error("no replacement coordinator was created")
+    expect(h.api.interrupted).toContain(replacement)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -3803,6 +3855,7 @@ test(
 
     expect(report).toStartWith("refused:")
     expect(report).toContain('models.reviewer = "test/rev-model" is not an available model')
+    expect(preflightStarted(h.api)).toBe(false)
     // Nothing was ever spawned: no session, no prompt, no substitution.
     expect(h.api.created).toHaveLength(0)
     expect(h.api.promptsOf("fake-parent")).toHaveLength(0)
@@ -3822,6 +3875,68 @@ test("an unset role without a selected parent model refuses before Git writes or
   expect(h.api.created).toEqual([])
   expect((await sh(h.root, "git rev-parse HEAD")).output).toBe(before)
   expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")
+})
+
+/** Whether the witness preflight announced its start in the invoking chat. */
+function preflightStarted(api: FakeApi): boolean {
+  return api.activity.some((entry) => String(entry.description).includes(PREFLIGHT_MILESTONE))
+}
+
+test("a chat without a selected model is refused before any preflight witness or milestone", async () => {
+  const h = await harness("no-selection-preflight", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  h.api.parentModel = undefined
+  await expect(h.run()).rejects.toThrow("select a model in the main chat")
+  expect(preflightStarted(h.api)).toBe(false)
+  expect(
+    h.logs.filter((line) => line.startsWith("Preflight '") || line.startsWith("Execution '")),
+  ).toEqual([])
+  expect(h.api.created).toEqual([])
+})
+
+test("an unavailable inherited model refuses before preflight, naming the inheriting role", async () => {
+  const h = await harness(
+    "inherited-unavailable",
+    "true",
+    { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+    {
+      configText: MODELS_REVIEWER_ONLY,
+      modelExists: async (ref) => ref.id !== "parent-model",
+    },
+  )
+  await expect(h.run()).rejects.toThrow(
+    "refused: orchestrator model test/parent-model#high is unavailable; select an available main-chat model or orchestrator override",
+  )
+  expect(preflightStarted(h.api)).toBe(false)
+  expect(h.api.created).toEqual([])
+})
+
+test("admission looks up each distinct role model once, before the preflight refusal", async () => {
+  const lookups: string[] = []
+  const h = await harness(
+    "model-lookups-once",
+    "true",
+    { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+    {
+      configText: MODELS_REVIEWER_ONLY,
+      modelExists: (ref) => {
+        lookups.push(`${ref.providerID}/${ref.id}${ref.variant ? `#${ref.variant}` : ""}`)
+        return Promise.resolve(true)
+      },
+    },
+  )
+  await writeFile(join(h.root, "untracked.txt"), "dirty\n")
+  const report = await h.run()
+  expect(report).toStartWith("refused: the working tree is not clean")
+  // Admission resolved the models first; the readiness preflight did not look them up again.
+  expect(lookups.toSorted((left, right) => left.localeCompare(right))).toEqual([
+    "test/parent-model#high",
+    "test/rev-model",
+  ])
+  expect(h.api.created).toEqual([])
 })
 
 test("task orchestrators use their configured model alongside other role overrides", async () => {

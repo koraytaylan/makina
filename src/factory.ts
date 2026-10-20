@@ -1,6 +1,7 @@
 import { join } from "node:path"
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
 import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
+import { MODEL_ROLES } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
   type FactoryDeps,
@@ -16,7 +17,7 @@ import {
   migrateLocalSettings,
 } from "./factoryFinalize.ts"
 import { implementationReadiness } from "./feasibility.ts"
-import { branchExists, gitOk, revParse, serializedWorktree } from "./git.ts"
+import { branchExists, gitOk, isGitRepo, revParse, serializedWorktree } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
 import { loadPlan } from "./plan.ts"
 import { clearFactoryActivity } from "./progress.ts"
@@ -29,11 +30,9 @@ import {
   selectedSessionModel,
   takeActivityWarnings,
 } from "./sessions.ts"
+import { shortOid } from "./taskOrchestrator.ts"
 import { createLandingScheduler, createTaskPool, runTaskWorkers } from "./taskPool.ts"
 import type { Checkpoint } from "./types.ts"
-
-/** Abbreviated object id length used when naming commits in logs and refusals. */
-const SHORT_OID_LENGTH = 10
 
 /** Either a refusal returned before admission or a started run whose promise settles with its report. */
 export type FactoryStart =
@@ -73,8 +72,10 @@ function beginPreflight(deps: FactoryDeps): Promise<string | undefined> {
  * refuses immediately, two preflights never race, and the stop monitor already
  * watches the plan's kill-switch marker: `/makina-stop-plan`, the dashboard and
  * the TUI kill switch can cancel preflight witnesses, and a stop observed before
- * admission refuses the run. A refusal is returned synchronously so invalid input
- * never starts hidden work. The started outcome releases the lock when it
+ * admission refuses the run. Every role model is resolved against the main-chat
+ * selection and the catalog before preflight starts, so a missing selection or an
+ * unavailable configured model refuses before any witness runs. A refusal is
+ * returned synchronously so invalid input never starts hidden work. The started outcome releases the lock when it
  * settles and reports activity warnings; a refusal or failure before admission
  * disposes the monitor and releases the lock before returning or propagating.
  * @throws {LockHeldError} When the plan's run lock is live or contested.
@@ -101,12 +102,12 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   })
   let runDeps: FactoryDeps
   try {
-    const refusal = await admissionRefusal(deps, monitor.controller.signal)
-    if (refusal) {
+    const admission = await admissionDecision(deps, monitor.controller.signal)
+    if (admission.kind === "refused") {
       await abandonAdmission(deps, monitor, release)
-      return { kind: "refused", message: refusal }
+      return admission
     }
-    runDeps = await admitLockedRun(deps, monitor, sessions)
+    runDeps = await admitLockedRun(deps, admission.roleDeps, monitor, sessions)
   } catch (error) {
     // Nothing owns the lock until the outcome exists; release it here so a
     // setup failure cannot leave a live-looking lock for this server's pid.
@@ -140,19 +141,32 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
 }
 
 /**
- * Run the witness preflight under the stop monitor's signal. A stop observed
- * during or right after preflight refuses admission and names its cause, even
- * when an interrupted witness would otherwise report an unrelated failure.
+ * Resolve every role model, then run the witness preflight under the stop
+ * monitor's signal. Model selection and catalog availability are cheap host
+ * reads, so an unrunnable model configuration refuses before the multi-minute
+ * preflight spends any work. A stop observed during or right after preflight
+ * refuses admission and names its cause, even when an interrupted witness would
+ * otherwise report an unrelated failure. Outside a Git repository readiness
+ * refuses structurally before any witness, so that refusal is returned without
+ * reading the invoking session; a preflight that nevertheless passes there still
+ * resolves the models before admission, never admitting unpinned roles.
+ * @throws {Error} When the main chat has no selected model or an inherited model is unavailable.
  */
-async function admissionRefusal(
+async function admissionDecision(
   deps: FactoryDeps,
   signal: AbortSignal,
-): Promise<string | undefined> {
+): Promise<RoleModelResolution> {
+  const resolution = (await isGitRepo(deps.root)) ? await resolveRoleDependencies(deps) : undefined
+  if (resolution?.kind === "refused") return resolution
   const refusal = await beginPreflight({ ...deps, signal })
   if (signal.aborted) {
-    return `stopped safely before admission: ${parentAbortCause(signal.reason)}`
+    return {
+      kind: "refused",
+      message: `stopped safely before admission: ${parentAbortCause(signal.reason)}`,
+    }
   }
-  return refusal
+  if (refusal !== undefined) return { kind: "refused", message: refusal }
+  return resolution ?? (await resolveRoleDependencies(deps))
 }
 
 /** Dispose the monitor and release the lock of a run that was never admitted. */
@@ -169,13 +183,13 @@ async function abandonAdmission(
   )
 }
 
-/** Resolve role models and clear stale run activity once preflight has admitted the run. */
+/** Announce the resolved role models and clear stale run activity once preflight has admitted the run. */
 async function admitLockedRun(
   deps: FactoryDeps,
+  roleDeps: FactoryDeps,
   monitor: StopMonitor,
   sessions: Set<string>,
 ): Promise<FactoryDeps> {
-  const roleDeps = await resolveRoleDependencies(deps)
   announceRoleModels(deps, roleDeps)
   await clearFactoryActivity(deps.root, deps.plan.slug)
   clearAutoResumeMarker(deps.root, deps.plan.slug)
@@ -199,44 +213,89 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
   return start.kind === "refused" ? start.message : start.outcome
 }
 
-/** Resolve all role models once; unset roles inherit a deliberate parent selection, never its work. */
-async function resolveRoleDependencies(deps: FactoryDeps): Promise<FactoryDeps> {
-  const roles = ["developer", "reviewer", "architect"] as const
-  const models = { ...deps.config.models }
-  const inherited = await selectedSessionModel(deps.api, deps.invokingSessionID)
-  const orchestrator = models.orchestrator ?? inherited
-  if (deps.modelExists && !(await deps.modelExists(parseModelRef(orchestrator), deps.root))) {
-    throw new Error(
-      `refused: orchestrator model ${orchestrator} is unavailable; select an available main-chat model or orchestrator override`,
-    )
+/** Pinned role dependencies, or the refusal of a configured model the catalog lacks. */
+type RoleModelResolution =
+  | { kind: "refused"; message: string }
+  | { kind: "admitted"; roleDeps: FactoryDeps }
+
+/** Roles whose unset model inherits the main-chat selection, in refusal-precedence order. */
+const INHERITING_ROLES = ["orchestrator", "developer", "reviewer", "architect"] as const
+
+/**
+ * Catalog availability for model references, looking each distinct reference
+ * up at most once; without a host lookup every reference counts as available.
+ */
+function catalogLookup(deps: FactoryDeps): (model: string) => Promise<boolean> {
+  const lookup = deps.modelExists
+  const results = new Map<string, Promise<boolean>>()
+  return (model) => {
+    if (!lookup) return Promise.resolve(true)
+    let result = results.get(model)
+    if (!result) {
+      result = lookup(parseModelRef(model), deps.root)
+      results.set(model, result)
+    }
+    return result
   }
-  await Promise.all(
-    roles.map(async (role) => {
-      const model = models[role] ?? inherited
-      const ref = parseModelRef(model)
-      if (deps.modelExists && !(await deps.modelExists(ref, deps.root))) {
-        throw new Error(
-          `refused: ${role} model ${model} is unavailable; select an available main-chat model or role override`,
-        )
-      }
-      models[role] = model
-    }),
-  )
-  return { ...deps, orchestratorModel: orchestrator, config: { ...deps.config, models } }
 }
 
-/** Refuse unsafe inputs before dispatch; a missing state ignore rule is committed on the base branch. */
+/**
+ * Resolve all role models once, before any preflight work; unset roles inherit
+ * a deliberate parent selection, never its work. A configured override missing
+ * from the catalog is a returned refusal naming the factory.toml entry, checked
+ * first in {@link MODEL_ROLES} order; every distinct reference is looked up once.
+ * @throws {Error} When the main chat has no selected model or an inherited model is unavailable.
+ */
+async function resolveRoleDependencies(deps: FactoryDeps): Promise<RoleModelResolution> {
+  const configured = deps.config.models
+  const available = catalogLookup(deps)
+  const missing = (
+    await Promise.all(
+      MODEL_ROLES.map(async (role) => {
+        const value = configured[role]
+        return value && !(await available(value)) ? { role, value } : undefined
+      }),
+    )
+  ).find((issue) => issue !== undefined)
+  if (missing) {
+    return {
+      kind: "refused",
+      message: `refused: factory.toml models.${missing.role} = "${missing.value}" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own`,
+    }
+  }
+  const inherited = await selectedSessionModel(deps.api, deps.invokingSessionID)
+  const inheriting = INHERITING_ROLES.find((role) => !configured[role])
+  if (inheriting && !(await available(inherited))) {
+    const override = inheriting === "orchestrator" ? "orchestrator override" : "role override"
+    throw new Error(
+      `refused: ${inheriting} model ${inherited} is unavailable; select an available main-chat model or ${override}`,
+    )
+  }
+  const models = {
+    ...configured,
+    developer: configured.developer ?? inherited,
+    reviewer: configured.reviewer ?? inherited,
+    architect: configured.architect ?? inherited,
+  }
+  return {
+    kind: "admitted",
+    roleDeps: {
+      ...deps,
+      orchestratorModel: configured.orchestrator ?? inherited,
+      config: { ...deps.config, models },
+    },
+  }
+}
+
+/**
+ * Refuse unsafe inputs before dispatch; a missing state ignore rule is committed
+ * on the base branch. Role models were already resolved against the catalog by
+ * {@link resolveRoleDependencies}, so admission does not look them up again.
+ */
 async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> {
   const { root, plan, config, log } = deps
-  const lookup = deps.modelExists
   try {
-    return await implementationReadiness(root, plan, config, {
-      log,
-      signal: deps.signal,
-      modelExists: lookup
-        ? (model, directory) => lookup(parseModelRef(model), directory)
-        : undefined,
-    })
+    return await implementationReadiness(root, plan, config, { log, signal: deps.signal })
   } catch (error) {
     return `refused: ${errorMessage(error)}`
   }
@@ -317,12 +376,12 @@ async function initializeCheckpoint(
   integrationWorktree: string,
 ): Promise<Checkpoint> {
   const { root, plan, config, invokingSessionID } = deps
-  const base = await revParse(root, config.baseBranch)
+  // The base is read only for a fresh checkpoint; a resume keeps its pinned base.
   const checkpoint: Checkpoint = (await loadCheckpoint(root, plan.slug)) ?? {
     slug: plan.slug,
     planDir: plan.relPath,
     baseBranch: config.baseBranch,
-    base,
+    base: await revParse(root, config.baseBranch),
     phase: "registered",
     planBranch,
     integrationWorktree,
@@ -339,9 +398,6 @@ async function initializeCheckpoint(
   ) {
     throw new Error("refused: checkpoint does not match this plan and factory configuration")
   }
-  checkpoint.baseBranch = config.baseBranch
-  checkpoint.planBranch = planBranch
-  checkpoint.integrationWorktree = integrationWorktree
   checkpoint.invokingSessionID = invokingSessionID
   checkpoint.stopReason = undefined
   checkpoint.failureReason = undefined
@@ -411,15 +467,13 @@ async function registerIntegrationWorktree(
   const current = await revParse(root, config.baseBranch)
   if (current !== base) {
     throw new Error(
-      `refused: ${config.baseBranch} moved from the run's saved base ${base.slice(0, SHORT_OID_LENGTH)} to ${current.slice(0, SHORT_OID_LENGTH)} before its plan branch ${planBranch} was created; the saved base moved, so stopped-run recovery is required before the run can continue`,
+      `refused: ${config.baseBranch} moved from the run's saved base ${shortOid(base)} to ${shortOid(current)} before its plan branch ${planBranch} was created; the saved base moved, so stopped-run recovery is required before the run can continue`,
     )
   }
   await serializedWorktree(() =>
     gitOk(root, ["worktree", "add", "-b", planBranch, integrationWorktree, base]),
   )
-  log(
-    `registered: ${planBranch} off the pinned ${config.baseBranch} base ${base.slice(0, SHORT_OID_LENGTH)}`,
-  )
+  log(`registered: ${planBranch} off the pinned ${config.baseBranch} base ${shortOid(base)}`)
 }
 
 export type { FactoryDeps } from "./factoryContext.ts"
