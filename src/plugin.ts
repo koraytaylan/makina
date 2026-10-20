@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises"
 import { basename, isAbsolute, resolve } from "node:path"
 import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import type { Registration } from "@opencode/plugin/promise/registration"
 import type { ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
 import { startApprovalControl } from "./approvalControl.ts"
 import { approvePlan, preselectLegacyDraft, startPlanAuthor } from "./author.ts"
@@ -168,8 +169,17 @@ export async function setupMakina(
   )
   // Unload aborts pending admissions and deferred auto-resume waits, then waits for them.
   const lifetime = new PluginLifetime()
-  await registerServerTools(context, log, repairs, { api, planning, lifetime })
-  await registerCommands(context, api, log, { repairs, planning, lifetime })
+  try {
+    await registerWorkflows(context, log, { api, repairs, planning, lifetime })
+  } catch (error) {
+    // No disposer reaches the host on failure, so release everything built so far here.
+    lifetime.end()
+    return failSetup(error, [
+      () => planning.dispose(),
+      () => repairs.dispose(),
+      () => sessions.dispose(),
+    ])
+  }
   ignoreRejection(
     lifetime.hold(
       autoResumeInterruptedRuns({
@@ -199,6 +209,46 @@ export async function setupMakina(
       PLUGIN_CLEANUP_LABEL,
     )
   }
+}
+
+/**
+ * Register the server tools, then the commands. When the commands fail, the
+ * already-installed tools are removed before the failure propagates, so a
+ * failed setup leaves no Makina tool behind.
+ * @throws {unknown} The registration failure, or it aggregated with a failed tool removal.
+ */
+async function registerWorkflows(
+  context: PluginContext,
+  log: Log,
+  workflows: {
+    api: SessionApi
+    repairs: RepairAgents
+    planning: Planning
+    lifetime: PluginLifetime
+  },
+): Promise<void> {
+  const { api, repairs, planning, lifetime } = workflows
+  const tools = await registerServerTools(context, log, repairs, { api, planning, lifetime })
+  try {
+    await registerCommands(context, api, log, { repairs, planning, lifetime })
+  } catch (error) {
+    return failSetup(error, [() => tools.dispose()])
+  }
+}
+
+/**
+ * Release what a failed setup step left installed, in order, then rethrow the
+ * failure. When the release also fails, an AggregateError names the setup
+ * failure first and keeps the cleanup failures, so neither cause is lost.
+ * @throws {unknown} Always: the setup failure, or both failures aggregated.
+ */
+async function failSetup(error: unknown, steps: Array<() => Promise<void>>): Promise<never> {
+  try {
+    await disposeInOrder(steps, PLUGIN_CLEANUP_LABEL)
+  } catch (cleanup) {
+    throw new AggregateError([error, cleanup], errorMessage(error), { cause: error })
+  }
+  throw error
 }
 
 /** Bounded backoff an auto-resume spends waiting for an unloaded predecessor's run lock. */
@@ -337,9 +387,10 @@ async function noticeResumeHeld(input: ResumeInput, message: string): Promise<vo
   await noticeResumeNotStarted({ ...input, checkpoint: checkpoint as ResumableCheckpoint }, cause)
 }
 
-type LockWaitResult =
-  | { kind: "started" | "refused" | "abandoned" | "not-resumable" | "skipped" }
-  | { kind: "held"; message: string }
+/** How one auto-resume attempt settled once no live run lock blocked it. */
+type ResumeOutcome = "started" | "refused" | "abandoned" | "not-resumable" | "skipped"
+
+type LockWaitResult = { kind: ResumeOutcome } | { kind: "held"; message: string }
 
 /**
  * Start the resumed run once the unloaded predecessor releases its run lock.
@@ -387,10 +438,7 @@ async function startWhenLockReleases(
  * reload budget clears it and tells the conversation, and otherwise the run is
  * admitted with the attempts its freshly read marker records.
  */
-async function resumeReleasedRun(
-  input: ResumeInput,
-  loaded: LoadedResume,
-): Promise<"started" | "refused" | "abandoned" | "not-resumable" | "skipped"> {
+async function resumeReleasedRun(input: ResumeInput, loaded: LoadedResume): Promise<ResumeOutcome> {
   const { root, slug } = input
   const checkpoint = await resumableCheckpoint(root, slug)
   loaded.checkpoint = checkpoint
@@ -442,7 +490,7 @@ async function startResumedRun(
   input: ResumeInput,
   checkpoint: ResumableCheckpoint,
   priorAttempts: number,
-): Promise<"started" | "refused" | "abandoned"> {
+): Promise<Extract<ResumeOutcome, "started" | "refused" | "abandoned">> {
   const { api, log, root, slug } = input
   const target = await loadRunTarget(root, checkpoint.planDir)
   const admission = await admitBackgroundRun({
@@ -686,13 +734,26 @@ async function loadRunTarget(
   const directory = await resolvePlanDir(root, planArg)
   const config = parseFactoryConfig(await readFactoryConfigText(root))
   const plan = await loadPlan(directory)
-  if (!(await isPublishedPlan(root, plan))) {
+  await requirePublishedPlan(root, plan.dir)
+  plan.relPath = (await planRecordPrefix(root, plan)).slice(0, -1)
+  return { plan, config }
+}
+
+/**
+ * Refuse a resolved plan directory that is not the published record its name
+ * identifies. The command pre-check and the tool's run loading share this one
+ * test, so a directory the tool would refuse never costs a model turn first.
+ * `directory` must be canonical, as {@link resolvePlanDir} returns it; the slug
+ * is its basename, exactly as {@link loadPlan} derives it.
+ * @throws {Error} A `refused:` error when the directory is not a published plan
+ *   under {@link PLAN_RECORDS_ROOT}.
+ */
+async function requirePublishedPlan(root: string, directory: string): Promise<void> {
+  if (!(await isPublishedPlan(root, { dir: directory, slug: basename(directory) }))) {
     throw new Error(
       `refused: implementation requires the published plan under ${PLAN_RECORDS_ROOT}`,
     )
   }
-  plan.relPath = (await planRecordPrefix(root, plan)).slice(0, -1)
-  return { plan, config }
 }
 
 /**
@@ -727,14 +788,14 @@ function modelLookup(context: PluginContext): ModelLookup {
   }
 }
 
-async function registerServerTools(
+function registerServerTools(
   context: PluginContext,
   log: Log,
   repairs: RepairAgents,
   workflows: { api: SessionApi; planning: Planning; lifetime: PluginLifetime },
-): Promise<void> {
+): Promise<Registration> {
   const { api, planning, lifetime } = workflows
-  await context.tool.transform((editor) => {
+  return context.tool.transform((editor) => {
     editor.namespace({ name: "makina", description: "Makina plan factory tooling" })
     addValidatePlanTool(editor, api)
     addPlanningTool(editor, api, planning)
@@ -1229,7 +1290,7 @@ async function implementTool(
     return { content: "Makina factory refused to start: plan is required" }
   }
   // The plan path is not resolved yet, so this early interruption cannot name it.
-  if (execution.signal?.aborted)
+  if (execution.signal.aborted)
     return { content: `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}` }
   if (lifetime.signal.aborted) return { content: UNLOADING_REFUSAL }
   try {
@@ -1243,7 +1304,7 @@ async function implementTool(
     const framed = (text: string) => ({
       content: `Makina factory report for ${run.planPath}:\n\n${text}`,
     })
-    if (execution.signal?.aborted) return framed(INTERRUPTED_BEFORE_START)
+    if (execution.signal.aborted) return framed(INTERRUPTED_BEFORE_START)
     await execution.progress({ status: "running", plan: run.planPath })
     const admission = await admitBackgroundRun({
       lifetime,
@@ -1278,7 +1339,7 @@ async function implementTool(
     }
   } catch (error) {
     // A cancelled session lookup throws; it is an interruption, not a failed start.
-    if (execution.signal?.aborted)
+    if (execution.signal.aborted)
       return { content: `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}` }
     return failedStart(error)
   }
@@ -1357,15 +1418,12 @@ function addInitCommand(editor: CommandEditor, context: PluginContext, api: Sess
           sessionId: input.sessionID,
           directory: initialized.directory,
         })
-        await notify.report(
+        // Notices spend no model turn: initialization is complete, or refused, on its own.
+        await notify.notice(
           `${initialized.report} Current session moved to ${initialized.directory}.`,
-          input.delivery ?? "steer",
         )
       } catch (error) {
-        await notify.report(
-          `Makina initialization failed: ${errorMessage(error)}`,
-          input.delivery ?? "steer",
-        )
+        await notify.notice(`Makina initialization failed: ${errorMessage(error)}`)
       }
     },
   })
@@ -1446,7 +1504,8 @@ async function implementCommand(api: SessionApi, input: CommandInvocation): Prom
   }
   try {
     // Cheap fail-closed checks before any model spend; the tool re-resolves authoritatively.
-    await resolvePlanDir(await sessionDirectory(api, input.sessionID), raw)
+    const root = await sessionDirectory(api, input.sessionID)
+    await requirePublishedPlan(root, await resolvePlanDir(root, raw))
   } catch (error) {
     await notify.notice(
       `Makina implementation refused: ${errorMessage(error).replace(refusalPrefixPattern, "")}`,

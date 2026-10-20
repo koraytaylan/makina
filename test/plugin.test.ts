@@ -8,7 +8,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { parseFactoryConfig } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
-import { sessionLocation } from "../src/sessions.ts"
+import { NOTICE_FRAME, sessionLocation } from "../src/sessions.ts"
 import { moveEvents } from "./moveEvents.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 
@@ -239,6 +239,7 @@ async function initCommandFixture(mode = "success") {
   let directory = root
   const commands = new Map<string, CommandDefinition>()
   const prompts: Record<string, unknown>[] = []
+  const notices: Record<string, unknown>[] = []
   const moves: Record<string, unknown>[] = []
   const events = moveEvents()
   let pending = ""
@@ -273,6 +274,10 @@ async function initCommandFixture(mode = "success") {
         prompts.push(input)
         return Promise.resolve({})
       },
+      synthetic: (input: Record<string, unknown>) => {
+        notices.push(input)
+        return Promise.resolve({})
+      },
     },
     tool: {
       transform: async (callback: (editor: unknown) => void) =>
@@ -284,11 +289,16 @@ async function initCommandFixture(mode = "success") {
     },
   } as unknown as PluginContext
   const dispose = await setupMakina(withPluginHooks(context).context)
-  return { command: commands.get("makina-init")!, prompts, moves, dispose, events }
+  return { command: commands.get("makina-init")!, prompts, notices, moves, dispose, events }
+}
+
+/** The displayed text of each synthetic notice, in delivery order. */
+function described(notices: Record<string, unknown>[]): string[] {
+  return notices.map((notice) => String(notice.description))
 }
 
 test("init command uses the raw non-Git session directory, moves it, and reports errors", async () => {
-  const { command, prompts, moves, dispose } = await initCommandFixture()
+  const { command, prompts, notices, moves, dispose } = await initCommandFixture()
   try {
     await command.execute({
       sessionID: "test",
@@ -298,30 +308,33 @@ test("init command uses the raw non-Git session directory, moves it, and reports
     expect(await readFile(join(root, "new project/docs/plans/README.md"), "utf8")).toContain(
       "Makina plans",
     )
-    expect(prompts[0]?.delivery).toBe("queue")
-    expect(String(prompts[0]?.text)).toContain("Makina initialized")
+    // Reports and refusals alike are notices: none of them admits a model turn.
+    expect(notices[0]).toMatchObject({ delivery: "steer", resume: false })
+    expect(String(notices[0]?.text)).toStartWith(NOTICE_FRAME)
+    expect(described(notices)[0]).toContain("Makina initialized")
     expect(moves[0]).toEqual({
       sessionID: "test",
       directory: join(root, "new project"),
       delivery: "steer",
     })
-    expect(String(prompts[0]?.text)).toContain("Current session moved")
+    expect(described(notices)[0]).toContain("Current session moved")
     await command.execute({
       sessionID: "test",
       prompt: { text: ".git" },
       delivery: "steer",
     } as never)
-    expect(String(prompts[1]?.text)).toContain("Makina initialization failed")
+    expect(described(notices)[1]).toContain("Makina initialization failed")
     expect(moves).toHaveLength(1)
     await command.execute({ sessionID: "test", prompt: { text: "" }, delivery: "steer" } as never)
-    expect(String(prompts[2]?.text)).toContain("Makina initialized")
+    expect(described(notices)[2]).toContain("Makina initialized")
+    expect(prompts).toEqual([])
   } finally {
     await dispose()
   }
 })
 
 test("init moves the same session to absolute and session-relative paths", async () => {
-  const { command, prompts, moves, dispose } = await initCommandFixture()
+  const { command, notices, moves, dispose } = await initCommandFixture()
   try {
     const target = join(root, "absolute", "project")
     await command.execute({
@@ -336,14 +349,14 @@ test("init moves the same session to absolute and session-relative paths", async
       delivery: "steer",
     } as never)
     expect(moves[1]?.directory).toBe(join(root, "absolute", "sibling project"))
-    expect(String(prompts[1]?.text)).toContain("Current session moved")
+    expect(described(notices)[1]).toContain("Current session moved")
   } finally {
     await dispose()
   }
 })
 
 test("init awaits deferred host movement without falsely reporting the stale metadata", async () => {
-  const { command, prompts, moves, dispose, events } = await initCommandFixture("delayed")
+  const { command, notices, moves, dispose, events } = await initCommandFixture("delayed")
   try {
     await command.execute({
       sessionID: "test",
@@ -351,8 +364,8 @@ test("init awaits deferred host movement without falsely reporting the stale met
       delivery: "steer",
     } as never)
     expect(moves).toHaveLength(1)
-    expect(String(prompts[0]?.text)).toContain(`Current session moved to ${join(root, "project")}`)
-    expect(String(prompts[0]?.text)).not.toContain("failed")
+    expect(described(notices)[0]).toContain(`Current session moved to ${join(root, "project")}`)
+    expect(described(notices)[0]).not.toContain("failed")
     expect(events.active()).toBe(0)
   } finally {
     await dispose()
@@ -362,20 +375,21 @@ test("init awaits deferred host movement without falsely reporting the stale met
 test.each(["failure", "stale", "missing"])(
   "init reports unsuccessful session movement: %s",
   async (mode) => {
-    const { command, prompts, dispose } = await initCommandFixture(mode)
+    const { command, prompts, notices, dispose } = await initCommandFixture(mode)
     try {
       await command.execute({
         sessionID: "test",
         prompt: { text: "project" },
         delivery: "steer",
       } as never)
-      expect(String(prompts[0]?.text)).toContain("Makina initialization failed")
-      expect(String(prompts[0]?.text)).not.toContain("Current session moved")
+      expect(prompts).toEqual([])
+      expect(described(notices)[0]).toContain("Makina initialization failed")
+      expect(described(notices)[0]).not.toContain("Current session moved")
       if (mode === "missing") {
         await expect(readFile(join(root, "project/docs/plans/README.md"))).rejects.toThrow()
       } else {
-        expect(String(prompts[0]?.text)).toContain("repository initialized")
-        expect(String(prompts[0]?.text)).toContain("session move failed")
+        expect(described(notices)[0]).toContain("repository initialized")
+        expect(described(notices)[0]).toContain("session move failed")
       }
     } finally {
       await dispose()
@@ -520,4 +534,53 @@ test("a session lookup honours caller cancellation and supported location shapes
   await expect(
     sessionLocation({ get: () => Promise.resolve({}) } as never, "test-session"),
   ).rejects.toThrow("cannot determine the session's repository directory")
+})
+
+/**
+ * A host whose command registration rejects after every session hook and tool
+ * registration succeeded, logging each registration's disposal by name.
+ */
+function failingCommandContext(log: string[], toolFailure?: Error): PluginContext {
+  const handle = (name: string, failure?: Error) => ({
+    dispose: () => {
+      log.push(name)
+      return failure ? Promise.reject(failure) : Promise.resolve()
+    },
+  })
+  let tools = 0
+  return {
+    session: { hook: () => Promise.resolve(handle("admissions")) },
+    shell: { hook: () => Promise.resolve(handle("shell")) },
+    tool: {
+      transform: (callback: (editor: unknown) => void) => {
+        callback({ namespace: () => undefined, add: () => undefined, update: () => undefined })
+        tools += 1
+        // The first registration is the session adapter's own verify tool.
+        const name = tools === 1 ? "verify tool" : "makina tools"
+        return Promise.resolve(handle(name, tools === 1 ? undefined : toolFailure))
+      },
+    },
+    command: { transform: () => Promise.reject(new Error("command registration failed")) },
+  } as unknown as PluginContext
+}
+
+test("a failed command registration releases the tools and session hooks it already installed", async () => {
+  const log: string[] = []
+  await expect(setupMakina(failingCommandContext(log))).rejects.toThrow(
+    "command registration failed",
+  )
+  expect(log).toEqual(["makina tools", "verify tool", "admissions", "shell"])
+})
+
+test("a failed setup cleanup keeps both the registration and the cleanup failure", async () => {
+  const log: string[] = []
+  const failure = await setupMakina(
+    failingCommandContext(log, new Error("tool removal failed")),
+  ).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(AggregateError)
+  const aggregate = failure as AggregateError
+  expect(aggregate.message).toBe("command registration failed")
+  expect(String(aggregate.errors[1])).toContain("tool removal failed")
+  // The remaining session hooks are still released after the tool removal failed.
+  expect(log).toEqual(["makina tools", "verify tool", "admissions", "shell"])
 })

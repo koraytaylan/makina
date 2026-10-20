@@ -1299,6 +1299,30 @@ test("the implementation command refuses an unknown plan before admitting a mode
   expect(api.children).toEqual([])
 })
 
+test("the implementation command refuses an existing unpublished directory before admitting a model turn", async () => {
+  await repository()
+  await cp(join(root, "docs/plans/0001-result"), join(root, "drafts/0001-result"), {
+    recursive: true,
+  })
+  const api = new CommandSessions()
+  const { command: implement } = await command(api)
+  const plans = ["src", "drafts/0001-result"]
+  await Promise.all(
+    plans.map((plan) =>
+      implement.execute({
+        sessionID: "parent",
+        prompt: { text: `/makina-implement ${plan}` },
+        delivery: "steer",
+      } as never),
+    ),
+  )
+  const refusal =
+    "Makina implementation refused: implementation requires the published plan under docs/plans"
+  expect(api.notices.map((notice) => notice.description)).toEqual(plans.map(() => refusal))
+  expect(api.parentPrompts).toEqual([])
+  expect(api.children).toEqual([])
+})
+
 test("the implementation command refuses a session outside Git before admitting a model turn", async () => {
   await repository()
   const outside = await mkdtemp(join(tmpdir(), "makina-outside-"))
