@@ -39,6 +39,7 @@ import { RepairAgents } from "./repairAgent.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import {
   admitSessionPrompt,
+  boundedTurn,
   notifier,
   parseModelRef,
   type SessionApi,
@@ -48,9 +49,12 @@ import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.t
 import type { Checkpoint, FactoryConfig, Plan } from "./types.ts"
 
 type CommandMode = "steer" | "queue"
+type ModelRef = ReturnType<typeof parseModelRef>
 type Log = (message: string) => void
 const initCommandPrefixPattern = /^\/?makina-init(?:\s+|$)/u
 const MAX_AUTO_RESUME_ATTEMPTS = 3
+/** Bound for one host model-catalog request; it never bounds role work. */
+const MODEL_LOOKUP_TIMEOUT_MS = 30_000
 const AUTO_RESUME_REGISTRY_KEY = Symbol.for("opencode-makina.auto-resumes")
 
 /** One in-process guard shared by every reloaded plugin instance. */
@@ -66,37 +70,17 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
   const sessions = await pluginSessions(context)
   const api = sessions.api
   const log = ignoreMessage as Log
-  const repairs = new RepairAgents(api, async (model, root) => {
-    const ref = parseModelRef(model)
-    const output = await context.model.list({ location: { directory: root } })
-    return output.data.some(
-      (entry) =>
-        entry.enabled &&
-        entry.providerID === ref.providerID &&
-        entry.id === ref.id &&
-        (!ref.variant || entry.variants.some((variant) => variant.id === ref.variant)),
-    )
-  })
-  const planning = new Planning(api, async (model, root, signal) => {
-    const ref = parseModelRef(model)
-    const output = await context.model.list({ location: { directory: root } }, { signal })
-    return output.data.some(
-      (entry) =>
-        entry.enabled &&
-        entry.providerID === ref.providerID &&
-        entry.id === ref.id &&
-        (!ref.variant || entry.variants.some((variant) => variant.id === ref.variant)),
-    )
-  })
+  const lookup = modelLookup(context)
+  const repairs = new RepairAgents(api, (model, root) => lookup(parseModelRef(model), root))
+  const planning = new Planning(api, (model, root, signal) =>
+    lookup(parseModelRef(model), root, signal),
+  )
   await registerServerTools(context, log, repairs, { api, planning })
   await registerCommands(context, api, log, { repairs, planning })
   ignoreRejection(
     autoResumeInterruptedRuns(context, api, log).catch((error) =>
       log(`makina auto-resume failed: ${errorMessage(error)}`),
     ),
-  )
-  log(
-    "loaded: /makina-init, /makina-plan, /makina-plan-approve, /makina-implement, /makina-stop-plan, /makina-repair, makina_implement, makina_repair, makina_repair_feedback, makina_validate_plan, makina_config (server); /makina-config runs from the TUI plugin)",
   )
   return async () => {
     abortBackgroundRuns()
@@ -149,62 +133,106 @@ async function resumeInterruptedRun(input: {
   const { api, log, root, slug } = input
   const marker = readAutoResumeMarker(root, slug)
   if (!marker) return
-  if (marker.attempts >= MAX_AUTO_RESUME_ATTEMPTS) {
-    clearAutoResumeMarker(root, slug)
-    log(`makina auto-resume skipped for ${slug}: ${marker.attempts} host reload attempts`)
-    return
-  }
   const key = backgroundRunKey(root, slug)
   if (backgroundRunActive(key)) return
-  const checkpoint = await resumableCheckpoint(root, slug)
-  if (!checkpoint) {
-    clearAutoResumeMarker(root, slug)
-    return
-  }
+  let checkpoint: ResumableCheckpoint | undefined
   try {
-    const target = await loadResumeTarget(root, checkpoint.planDir)
-    const controller = new AbortController()
-    const start = await startFactory({
-      api,
-      root,
-      plan: target.plan,
-      config: target.config,
-      invokingSessionID: checkpoint.invokingSessionID,
-      delivery: "steer",
-      signal: controller.signal,
-      log,
-      modelExists: resumeModelLookup(input.context),
-    })
-    if (start.kind === "refused") {
+    checkpoint = await resumableCheckpoint(root, slug)
+    if (!checkpoint) {
       clearAutoResumeMarker(root, slug)
-      log(`makina auto-resume refused for ${slug}: ${start.message}`)
       return
     }
-    trackBackgroundRun(key, controller, start.outcome)
-    const report = notifier(api, checkpoint.invokingSessionID, log)
-    ignoreRejection(
-      start.outcome
-        .then(
-          (outcome) =>
-            report.report(`Makina factory report for ${target.plan.relPath}:\n\n${outcome}`),
-          (error) => report.report(`Makina factory failed: ${errorMessage(error)}`),
-        )
-        .catch((error) => log(`makina auto-resume report failed: ${errorMessage(error)}`)),
-    )
+    if (marker.attempts >= MAX_AUTO_RESUME_ATTEMPTS) {
+      clearAutoResumeMarker(root, slug)
+      await noticeResumeNotStarted(
+        { api, log, checkpoint, slug },
+        `skipped after ${marker.attempts} host reload attempts`,
+      )
+      return
+    }
+    if (!(await startResumedRun(input, checkpoint))) return
     log(`makina auto-resumed ${slug} after a host plugin reload`)
   } catch (error) {
     // A lock still releasing from the unloaded instance keeps the marker for
-    // the next setup or manual run; every other failure is not retryable.
-    if (!(error instanceof LockHeldError)) clearAutoResumeMarker(root, slug)
+    // the next setup or manual run without a notice that it will not resume;
+    // every other failure, including an unreadable checkpoint, is not retryable.
+    if (error instanceof LockHeldError) {
+      log(`makina auto-resume deferred for ${slug}: ${errorMessage(error)}`)
+      return
+    }
+    clearAutoResumeMarker(root, slug)
     log(`makina auto-resume failed for ${slug}: ${errorMessage(error)}`)
+    if (checkpoint) {
+      await noticeResumeNotStarted({ api, log, checkpoint, slug }, `failed: ${errorMessage(error)}`)
+    }
   }
+}
+
+type ResumableCheckpoint = Checkpoint & { invokingSessionID: string }
+
+/**
+ * Admit a resumed factory run and deliver its final report to the invoking
+ * conversation; returns false after clearing the marker when the run is refused.
+ */
+async function startResumedRun(
+  input: { context: PluginContext; api: SessionApi; log: Log; root: string; slug: string },
+  checkpoint: ResumableCheckpoint,
+): Promise<boolean> {
+  const { api, log, root, slug } = input
+  const target = await loadResumeTarget(root, checkpoint.planDir)
+  const controller = new AbortController()
+  const start = await startFactory({
+    api,
+    root,
+    plan: target.plan,
+    config: target.config,
+    invokingSessionID: checkpoint.invokingSessionID,
+    delivery: "steer",
+    signal: controller.signal,
+    log,
+    modelExists: modelLookup(input.context),
+  })
+  if (start.kind === "refused") {
+    clearAutoResumeMarker(root, slug)
+    await noticeResumeNotStarted({ api, log, checkpoint, slug }, `refused: ${start.message}`)
+    return false
+  }
+  trackBackgroundRun(backgroundRunKey(root, slug), controller, start.outcome)
+  const report = notifier(api, checkpoint.invokingSessionID, log)
+  ignoreRejection(
+    start.outcome
+      .then(
+        (outcome) =>
+          report.report(`Makina factory report for ${target.plan.relPath}:\n\n${outcome}`),
+        (error) => report.report(`Makina factory failed: ${errorMessage(error)}`),
+      )
+      .catch((error) => log(`makina auto-resume report failed: ${errorMessage(error)}`)),
+  )
+  return true
+}
+
+/**
+ * Tell the interrupted run's invoking conversation that the host did not
+ * resume it, naming the actual cause; delivery failure never escapes auto-resume.
+ */
+async function noticeResumeNotStarted(
+  target: { api: SessionApi; log: Log; checkpoint: ResumableCheckpoint; slug: string },
+  cause: string,
+): Promise<void> {
+  const { api, log, checkpoint, slug } = target
+  log(`makina auto-resume for ${slug} ${cause}`)
+  await notifier(api, checkpoint.invokingSessionID, log)
+    .report(
+      `Makina did not auto-resume ${checkpoint.planDir} after a host plugin reload; auto-resume ${cause}. The saved run is preserved; resume it manually with /makina-implement ${checkpoint.planDir}.`,
+    )
+    .catch((error) => log(`makina auto-resume notice failed: ${errorMessage(error)}`))
 }
 
 /** A saved run is resumable only when a host unload, not a user stop, interrupted it. */
 async function resumableCheckpoint(
   root: string,
   slug: string,
-): Promise<(Checkpoint & { invokingSessionID: string }) | undefined> {
+): Promise<ResumableCheckpoint | undefined> {
   const checkpoint = await loadCheckpoint(root, slug)
   if (
     !checkpoint?.invokingSessionID ||
@@ -212,7 +240,7 @@ async function resumableCheckpoint(
     !checkpoint.stopReason?.includes("plugin unloaded")
   )
     return undefined
-  return checkpoint as Checkpoint & { invokingSessionID: string }
+  return checkpoint as ResumableCheckpoint
 }
 
 /** Rehydrate the approved plan and local factory settings for a saved run. */
@@ -226,11 +254,31 @@ async function loadResumeTarget(
   return { plan, config: parseFactoryConfig(await readFactoryConfigText(root)) }
 }
 
-/** Host model lookup reused by auto-resumed runs. */
-function resumeModelLookup(context: PluginContext): NonNullable<FactoryDeps["modelExists"]> {
-  return async (ref, directory) => {
-    const output = await context.model.list({ location: { directory } }).catch(() => undefined)
-    return (output?.data ?? []).some(
+/**
+ * One bounded host catalog lookup shared by planning, repair and factory runs:
+ * a model is available only when enabled with the exact provider, id and
+ * variant. A failed or timed-out catalog request rethrows naming the outage, so
+ * callers fail closed without misreporting it as an unavailable model.
+ */
+function modelLookup(
+  context: PluginContext,
+): (ref: ModelRef, directory: string, signal?: AbortSignal) => Promise<boolean> {
+  return async (ref, directory, signal) => {
+    let output: Awaited<ReturnType<PluginContext["model"]["list"]>>
+    try {
+      output = await boundedTurn(
+        (requestSignal) =>
+          context.model.list({ location: { directory } }, { signal: requestSignal }),
+        MODEL_LOOKUP_TIMEOUT_MS,
+        "host model catalog request timed out",
+        signal,
+      )
+    } catch (error) {
+      // Caller cancellation keeps its own error; only host outages are relabelled.
+      if (signal?.aborted) throw error
+      throw new Error(`model catalog lookup failed: ${errorMessage(error)}`, { cause: error })
+    }
+    return output.data.some(
       (entry) =>
         entry.enabled &&
         entry.providerID === ref.providerID &&
@@ -537,23 +585,17 @@ function readConfigTool(text: string): { content: string } {
   }
 }
 
-/** Reject unknown editor keys and invalid settings before writing TOML; never create a commit. */
+/** Reject unknown editor keys and untyped or invalid settings before writing TOML; never create a commit. */
 async function writeConfigTool(options: {
   log: Log
   root: string
   path: string
   text: string
-  values: Record<string, unknown>
+  values: unknown
 }): Promise<{ content: string }> {
   const { log, root, path, text, values } = options
-  const unknown = Object.keys(values).find(
-    (key) => !["base_branch", "land_strategy", "concurrency"].includes(key),
-  )
-  if (unknown) {
-    return toolResult({ ok: false, error: `unknown setting '${unknown}'` })
-  }
   try {
-    const edited = editedConfig(text, values as never)
+    const edited = editedConfig(text, values)
     await mkdir(join(root, ".makina"), { recursive: true })
     const output = edited.text.endsWith("\n") ? edited.text : `${edited.text}\n`
     await writeFile(path, output)
@@ -859,16 +901,7 @@ async function prepareFactoryRun(options: {
       invokingSessionID: sessionId,
       delivery: mode,
       log,
-      modelExists: async (ref, directory) => {
-        const output = await context.model.list({ location: { directory } }).catch(() => undefined)
-        return (output?.data ?? []).some(
-          (model) =>
-            model.enabled &&
-            model.providerID === ref.providerID &&
-            model.id === ref.id &&
-            (!ref.variant || model.variants.some((variant) => variant.id === ref.variant)),
-        )
-      },
+      modelExists: modelLookup(context),
     },
   }
 }
@@ -912,7 +945,7 @@ async function authorCommand(
       log,
     })
   } catch (error) {
-    log(`plan command failed: ${String(error)}`)
+    log(`plan command failed: ${errorMessage(error)}`)
     await notifier(api, input.sessionID, log).report(
       `Makina plan authoring failed: ${errorMessage(error)}`,
       mode,
@@ -951,7 +984,7 @@ async function approvalCommand(
     log(`plan approval finished: ${report.split("\n")[0]}`)
     await notifier(api, input.sessionID, log).report(report, mode)
   } catch (error) {
-    log(`plan approval failed: ${String(error)}`)
+    log(`plan approval failed: ${errorMessage(error)}`)
     await notifier(api, input.sessionID, log).report(
       `Makina plan approval failed: ${errorMessage(error)}`,
       mode,

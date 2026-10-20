@@ -11,6 +11,7 @@ import {
   backgroundRunOutcome,
   drainBackgroundRuns,
   readAutoResumeMarker,
+  writeAutoResumeMarker,
 } from "../src/backgroundRun.ts"
 import { acquireLock, requestStop, stopRequestPath } from "../src/checkpoint.ts"
 import { errorMessage } from "../src/errorMessage.ts"
@@ -253,15 +254,19 @@ class CommandSessions implements SessionApi {
   }
 }
 
-async function command(api: CommandSessions, enabled = true) {
+async function command(
+  api: CommandSessions,
+  enabled = true,
+  catalog: () => Promise<unknown> = async () => ({
+    data: [{ providerID: "test", id: "chosen", enabled, variants: [] }],
+  }),
+) {
   const commands = new Map<string, CommandDefinition>()
   const tools = new Map<string, ToolInfo>()
   const context = {
     session: api,
     location: { directory: root },
-    model: {
-      list: async () => ({ data: [{ providerID: "test", id: "chosen", enabled, variants: [] }] }),
-    },
+    model: { list: catalog },
     tool: {
       transform: async (callback: (editor: unknown) => void) =>
         callback({
@@ -556,6 +561,74 @@ test("a plugin unload names the interruption and the next plugin instance auto-r
   expect(resumed).toBeDefined()
   expect(await resumed).toContain("completed: plan 0001-result")
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+})
+
+/** Poll asynchronous plugin setup work until the condition holds or the bounded budget ends. */
+async function eventually(condition: () => boolean): Promise<boolean> {
+  for (let attempt = 0; attempt < AUTO_RESUME_POLLS && !condition(); attempt++) {
+    // biome-ignore lint/performance/noAwaitInLoops: polling observes the host's asynchronous setup and admission.
+    await new Promise((resolve) => setTimeout(resolve, AUTO_RESUME_POLL_MS))
+  }
+  return condition()
+}
+
+/** Leave one saved run interrupted by a plugin unload with its auto-resume marker. */
+async function interruptedRun(api: CommandSessions): Promise<void> {
+  const { tool } = await command(api)
+  api.onDevelop = () => abortBackgroundRuns("plugin unloaded")
+  const report = await executeFactory(tool)
+  api.onDevelop = undefined
+  if (!report.includes("reason: interrupted: plugin unloaded"))
+    throw new Error(`expected a plugin-unload interruption, got: ${report}`)
+  if (!readAutoResumeMarker(root, RESULT_SLUG)) throw new Error("auto-resume marker missing")
+}
+
+const resumeNotice = (api: CommandSessions) =>
+  api.reports.find((text) => text.includes("did not auto-resume"))
+
+test("a refused auto-resume names its cause to the invoking conversation", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  await command(api, false)
+  expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
+  expect(resumeNotice(api)).toContain("refused: orchestrator model test/chosen is unavailable")
+  expect(resumeNotice(api)).toContain("/makina-implement docs/plans/0001-result")
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+})
+
+test("an exhausted auto-resume budget notifies the invoking conversation", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  writeAutoResumeMarker(root, RESULT_SLUG, { at: Date.now(), attempts: 3, reason: "test" })
+  await command(api)
+  expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
+  expect(resumeNotice(api)).toContain("auto-resume skipped after 3 host reload attempts")
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+})
+
+test("a malformed saved checkpoint clears its auto-resume marker instead of retrying forever", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await mkdir(join(root, ".makina/factory", RESULT_SLUG), { recursive: true })
+  await writeFile(join(root, ".makina/factory", RESULT_SLUG, "state.json"), "{")
+  writeAutoResumeMarker(root, RESULT_SLUG, { at: Date.now(), attempts: 0, reason: "test" })
+  await command(api)
+  expect(await eventually(() => readAutoResumeMarker(root, RESULT_SLUG) === undefined)).toBe(true)
+  expect(api.children).toEqual([])
+})
+
+test("a model catalog outage refuses the run without claiming the model is unavailable", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const before = await gitOk(root, ["rev-parse", "HEAD"])
+  const { tool } = await command(api, true, () => Promise.reject(new Error("catalog offline")))
+  const report = await executeFactory(tool)
+  expect(report).toContain("model catalog lookup failed: catalog offline")
+  expect(report).not.toContain("is unavailable")
+  expect(api.children).toEqual([])
+  expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)
 })
 
 test("the verified final report is delivered as a framed message after the run settles", async () => {

