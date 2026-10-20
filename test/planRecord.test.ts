@@ -546,3 +546,14 @@ test("a task packet document is a direct tasks/ child relative to its own plan d
   expect(taskPacketDocument("docs/plans/tasks/0101-build.md", plan)).toBe(false)
   expect(taskPacketDocument(`${plan}-other/tasks/0101-build.md`, plan)).toBe(false)
 })
+
+test("a status block added to a frontmatter-less CRLF document keeps CRLF line endings", () => {
+  const plan = join(PLAN_REL, "PLAN.md")
+  const repaired = repairedPlanDocument(
+    plan,
+    "# Scope\r\n\r\nApproved.\r\n",
+    "---\nstatus: failed\n---\n# Other\n",
+    PLAN_REL,
+  )
+  expect(repaired).toBe("---\r\nstatus: failed\r\n---\r\n# Scope\r\n\r\nApproved.\r\n")
+})

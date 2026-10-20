@@ -10,8 +10,9 @@ import {
   planStatusBulletPattern,
   rollupStatusLinkPattern,
   sectionHeadingPattern,
+  tableDelimiterCellPattern,
   timestampMillisecondsPattern,
-  trailingNewlinesPattern,
+  trailingLineBreaksPattern,
   trailingPeriodPattern,
 } from "./patterns.ts"
 import { normalizePlanStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
@@ -33,6 +34,14 @@ const ROLLUP_TASKS_CELL = 4
 
 function stamp(): string {
   return new Date().toISOString().replace("T", " ").replace(timestampMillisecondsPattern, "Z")
+}
+
+/**
+ * A document's line ending: CRLF when it uses any, else LF, so a host write
+ * never mixes bare LF lines into a CRLF record.
+ */
+export function documentLineEnding(text: string): "\r\n" | "\n" {
+  return text.includes("\r\n") ? "\r\n" : "\n"
 }
 
 /** The roll-up board cell for a completed plan. */
@@ -99,12 +108,13 @@ export async function recordPlanRun(planDir: string, line: string): Promise<void
     text = "# Plan status\n"
   }
   const entry = `- ${stamp()} — ${line.replaceAll(`${homedir()}/`, "~/")}`
+  const eol = documentLineEnding(text)
   const sections = factoryRunsSections(text)
   if (sections.heading === undefined) {
-    text = `${text.replace(trailingNewlinesPattern, "\n")}\n## Factory runs\n\n${entry}\n`
+    text = `${text.replace(trailingLineBreaksPattern, eol)}${eol}## Factory runs${eol}${eol}${entry}${eol}`
   } else {
-    const runs = `${sections.runs.replace(trailingNewlinesPattern, "\n")}${entry}\n`
-    text = `${sections.before}${sections.heading}${runs}${sections.after === "" ? "" : `\n${sections.after}`}`
+    const runs = `${sections.runs.replace(trailingLineBreaksPattern, eol)}${entry}${eol}`
+    text = `${sections.before}${sections.heading}${runs}${sections.after === "" ? "" : `${eol}${sections.after}`}`
   }
   await writeFile(path, text)
 }
@@ -119,27 +129,75 @@ export async function writeStatusMarker(path: string, status: string): Promise<v
   if (text === undefined) {
     return
   }
+  const eol = documentLineEnding(text)
   const updated = frontmatterHeaderPattern.test(text)
     ? withFrontmatter(text, { status })
-    : `---\nstatus: ${status}\n---\n${text}`
+    : `---${eol}status: ${status}${eol}---${eol}${text}`
   await writeFile(path, updated)
 }
 
-/** Read STATUS.md status; a legacy bullet is used only when no frontmatter block exists. */
-export async function readPlanStatusMarker(planDir: string): Promise<PlanStatus | undefined> {
+/**
+ * What a plan's own STATUS.md records: no readable file, a file whose status
+ * is empty, missing or unrecognized (`raw` is the authored value, absent when
+ * there is none), or a recognized status. Only `status` can release work.
+ */
+export type PlanStatusRecord =
+  | { kind: "absent" }
+  | { kind: "unrecognized"; raw?: string }
+  | { kind: "status"; status: PlanStatus }
+
+/** The authored text of a status value, `undefined` when it is missing or blank. */
+function rawStatus(value: unknown): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined
+  }
+  const raw = (typeof value === "string" ? value : JSON.stringify(value)).trim()
+  return raw === "" ? undefined : raw
+}
+
+/** Classify a raw status value, failing closed to `unrecognized`. */
+function statusRecord(raw: string | undefined, status: PlanStatus | undefined): PlanStatusRecord {
+  return status === undefined ? { kind: "unrecognized", raw } : { kind: "status", status }
+}
+
+/**
+ * Read STATUS.md status and why it is absent; a legacy bullet is used only when
+ * no frontmatter block exists. A legacy bullet matching the roll-up's explicit
+ * completion pattern (such as `✅ Complete`) reads as completed, exactly as the
+ * roll-up cell does; frontmatter values keep the canonical normalization.
+ */
+export async function readPlanStatusRecord(planDir: string): Promise<PlanStatusRecord> {
   const text = await readFile(join(planDir, "STATUS.md"), "utf8").catch(() => undefined)
   if (text === undefined) {
-    return undefined
+    return { kind: "absent" }
   }
   const meta = frontmatter(text)
   if (meta !== undefined) {
-    return normalizePlanStatus(meta.status)
+    return statusRecord(rawStatus(meta.status), normalizePlanStatus(meta.status))
   }
-  const status = planStatusBulletPattern.exec(text)?.groups?.status
+  const bullet = planStatusBulletPattern.exec(text)?.groups?.status
   // normalizePlanStatus lowercases; trimming first lets a trailing period strip before trailing spaces.
-  return status === undefined
-    ? undefined
-    : normalizePlanStatus(status.trim().replace(trailingPeriodPattern, ""))
+  const raw = rawStatus(bullet?.trim().replace(trailingPeriodPattern, ""))
+  if (raw === undefined) {
+    return { kind: "unrecognized" }
+  }
+  return statusRecord(raw, completeStatusPattern.test(raw) ? "completed" : normalizePlanStatus(raw))
+}
+
+/** Read STATUS.md status, `undefined` when the record is absent or its status is unrecognized. */
+export async function readPlanStatusMarker(planDir: string): Promise<PlanStatus | undefined> {
+  const record = await readPlanStatusRecord(planDir)
+  return record.kind === "status" ? record.status : undefined
+}
+
+/** Why a plan's own STATUS.md yields no status, for a refusal; `undefined` when it does. */
+function planStatusRecordProblem(slug: string, record: PlanStatusRecord): string | undefined {
+  if (record.kind !== "unrecognized") {
+    return undefined
+  }
+  return record.raw === undefined
+    ? `${slug}/STATUS.md has no status`
+    : `${slug}/STATUS.md status '${record.raw}' is not a recognized plan status`
 }
 
 /** The cells of one roll-up table line, including the empty cell before the leading pipe. */
@@ -209,6 +267,59 @@ function locateRollupRow(lines: string[], slug: string): RollupRowLocation {
   return { kind: "row", index: anonymous[0].index, cells: anonymous[0].cells }
 }
 
+/** Whether a table line is a GFM delimiter row: every cell is dashes with optional alignment colons. */
+function tableDelimiterRow(line: string): boolean {
+  const cells = line.trim().split("|")
+  // The cells outside a leading and a closing pipe are empty and not part of the row.
+  const inner = cells.slice(cells[0] === "" ? 1 : 0, cells.at(-1) === "" ? -1 : undefined)
+  return inner.length > 0 && inner.every((cell) => tableDelimiterCellPattern.test(cell.trim()))
+}
+
+/**
+ * The index of the last line of the board's first roll-up table — a header row
+ * followed by a delimiter row, then every contiguous pipe line — or
+ * `undefined` when the board has no such table.
+ */
+function rollupTableEnd(lines: string[]): number | undefined {
+  const header = lines.findIndex(
+    (line, index) =>
+      rollupCells(line) !== undefined &&
+      index + 1 < lines.length &&
+      tableDelimiterRow(lines[index + 1]),
+  )
+  if (header === -1) {
+    return undefined
+  }
+  let end = header + 1
+  while (end + 1 < lines.length && lines[end + 1].trimStart().startsWith("|")) {
+    end += 1
+  }
+  return end
+}
+
+/**
+ * The board text with a new row inside its roll-up table, directly after the
+ * table's last line, so a later section such as a legend stays below it;
+ * without a table the row is appended at the end. The board's line ending is kept.
+ */
+function boardWithRow(text: string, row: string): string {
+  const eol = documentLineEnding(text)
+  const lines = text.split("\n")
+  const end = rollupTableEnd(lines)
+  if (end === undefined) {
+    return `${text.replace(trailingLineBreaksPattern, eol)}${row}${eol}`
+  }
+  const carriageReturn = eol === "\r\n" ? "\r" : ""
+  if (end === lines.length - 1) {
+    // The table ends the file without a line break: terminate it, then the new row.
+    lines[end] = `${lines[end]}${carriageReturn}`
+    lines.push(`${row}${carriageReturn}`, "")
+  } else {
+    lines.splice(end + 1, 0, `${row}${carriageReturn}`)
+  }
+  return lines.join("\n")
+}
+
 /** The location of a plan's row in the roll-up board, `missing` without a board. */
 async function readRollupRow(root: string, slug: string): Promise<RollupRowLocation> {
   const text = await readFile(rollupPath(root), "utf8").catch(() => undefined)
@@ -272,10 +383,10 @@ export async function recordRollupRow(
     await writeFile(path, lines.join("\n"))
     return
   }
-  // Board present but no row for this plan: append one so the two records
-  // stay aligned at completion.
+  // Board present but no row for this plan: add one inside the table so the
+  // two records stay aligned at completion.
   const row = `| ${number} | ${slug} | ${status} | ${tasks} | — | [status](${slug}/STATUS.md) |`
-  await writeFile(path, `${text.replace(trailingNewlinesPattern, "\n") + row}\n`)
+  await writeFile(path, boardWithRow(text, row))
 }
 
 /** Dependency-release decision requiring agreement between the plan board and shared roll-up. */
@@ -300,7 +411,11 @@ export async function assessPlanCompletion(
   slug: string,
 ): Promise<PlanStatusAssessment> {
   const dir = planDirPath(root, slug)
-  const [own, location] = await Promise.all([readPlanStatusMarker(dir), readRollupRow(root, slug)])
+  const [record, location] = await Promise.all([
+    readPlanStatusRecord(dir),
+    readRollupRow(root, slug),
+  ])
+  const own = record.kind === "status" ? record.status : undefined
   if (location.kind === "ambiguous") {
     return {
       own,
@@ -311,20 +426,20 @@ export async function assessPlanCompletion(
   const rollup =
     location.kind === "row" ? rollupCellStatus(location.cells[ROLLUP_STATUS_CELL]) : undefined
   if (own === undefined || rollup === undefined) {
-    // Name every absent record, so fixing one never meets a second refusal for the other.
+    // Name every absent or unreadable record, so fixing one never meets a second refusal for the other;
+    // an existing STATUS.md is never reported missing, only its unrecognized status.
     const absent: string[] = []
-    if (own === undefined) {
+    if (record.kind === "absent") {
       absent.push(`${slug}/STATUS.md`)
     }
     if (rollup === undefined) {
       absent.push(PLAN_ROLLUP_RECORD)
     }
-    return {
-      own,
-      rollup,
-      completed: false,
-      detail: `missing completion record in ${absent.join(" and ")}`,
-    }
+    const problems = [
+      ...(absent.length > 0 ? [`missing completion record in ${absent.join(" and ")}`] : []),
+      ...[planStatusRecordProblem(slug, record)].filter((problem) => problem !== undefined),
+    ]
+    return { own, rollup, completed: false, detail: problems.join("; ") }
   }
   if (own !== rollup) {
     return {

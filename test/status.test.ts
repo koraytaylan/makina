@@ -11,6 +11,7 @@ import {
   planStatusError,
   ROLLUP_COMPLETE,
   readPlanStatusMarker,
+  readPlanStatusRecord,
   recordPlanRun,
   recordRollupRow,
   writeStatusMarker,
@@ -20,6 +21,11 @@ import {
 const RUNS_AFTER_SECOND = /^\n\n- 2026-01-01 00:00:00Z — first\n- \S+ \S+ — second\n\n$/u
 /** A runs section created at the end of a document with one stamped entry. */
 const NEW_RUNS_SECTION = /^\n## Factory runs\n\n- \S+ \S+ — completed\n$/u
+/** A CRLF runs section with a stamped entry appended before the following section. */
+const CRLF_RUN_BEFORE_SECTION =
+  /^# Status\r\n\r\n## Factory runs\r\n\r\n- old\r\n- \S+ \S+ — new\r\n\r\n## Notes\r\n$/u
+/** A CRLF runs section created at the end of a document ending in a blank line. */
+const CRLF_NEW_RUNS_SECTION = /^# Status\r\n\r\n## Factory runs\r\n\r\n- \S+ \S+ — first\r\n$/u
 
 let bases: string[] = []
 
@@ -260,7 +266,7 @@ test("neither a single completed record nor an 'incomplete' row releases a depen
 
 test("a refusal names every missing completion record at once", async () => {
   const root = await scratch()
-  await publishPlan(root, "0001-a", "# Status\n")
+  await mkdir(join(root, "docs/plans/0001-a"), { recursive: true })
   expect(await assessPlanCompletion(root, "0001-a")).toMatchObject({
     completed: false,
     detail: `missing completion record in 0001-a/STATUS.md and ${PLAN_ROLLUP_RECORD}`,
@@ -269,6 +275,9 @@ test("a refusal names every missing completion record at once", async () => {
   expect((await assessPlanCompletion(root, "0001-a")).detail).toBe(
     "missing completion record in 0001-a/STATUS.md",
   )
+  // An existing record without a status is not reported as missing.
+  await publishPlan(root, "0001-a", "# Status\n")
+  expect((await assessPlanCompletion(root, "0001-a")).detail).toBe("0001-a/STATUS.md has no status")
   await publishPlan(root, "0002-b", "---\nstatus: completed\n---\n")
   expect((await assessPlanCompletion(root, "0002-b")).detail).toBe(
     `missing completion record in ${PLAN_ROLLUP_RECORD}`,
@@ -398,4 +407,120 @@ test("two rows naming the same plan are refused for reading and writing", async 
   expect((await assessPlanCompletion(root, "0001-a")).rollup).toBeUndefined()
   expect((await assessPlanCompletion(root, "0001-a")).completed).toBe(false)
   await expect(recordRollupRow(root, "0001-a", ROLLUP_COMPLETE, "1/1")).rejects.toThrow("refused")
+})
+
+describe("unreadable plan status is named, never reported missing", () => {
+  test("an unrecognized frontmatter status names the value and fails closed", async () => {
+    const root = await scratch()
+    await publishPlan(root, "0001-a", "---\nstatus: finished\n---\n")
+    await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
+    expect(await readPlanStatusRecord(join(root, "docs/plans/0001-a"))).toEqual({
+      kind: "unrecognized",
+      raw: "finished",
+    })
+    expect(await assessPlanCompletion(root, "0001-a")).toMatchObject({
+      completed: false,
+      detail: "0001-a/STATUS.md status 'finished' is not a recognized plan status",
+    })
+    await rm(join(root, "docs/plans/STATUS.md"))
+    expect((await assessPlanCompletion(root, "0001-a")).detail).toBe(
+      `missing completion record in ${PLAN_ROLLUP_RECORD}; 0001-a/STATUS.md status 'finished' is not a recognized plan status`,
+    )
+  })
+
+  test("a legacy '✅ Complete' bullet reads as completed, like the roll-up cell", async () => {
+    const root = await scratch()
+    await publishPlan(root, "0001-a", "# Plan 0001\n- **Status:** ✅ Complete.\n")
+    await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
+    expect(await readPlanStatusMarker(join(root, "docs/plans/0001-a"))).toBe("completed")
+    expect(await assessPlanCompletion(root, "0001-a")).toMatchObject({
+      own: "completed",
+      rollup: "completed",
+      completed: true,
+    })
+  })
+
+  test("an absent STATUS.md is the only record reported missing", async () => {
+    const root = await scratch()
+    await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
+    expect(await readPlanStatusRecord(join(root, "docs/plans/0001-a"))).toEqual({ kind: "absent" })
+    expect((await assessPlanCompletion(root, "0001-a")).detail).toBe(
+      "missing completion record in 0001-a/STATUS.md",
+    )
+  })
+})
+
+/** A board whose table is followed by a legend section. */
+const LEGEND = "\n## Legend\n\nNotes here.\n"
+const NEW_ROW = "| 0001 | 0001-a | ✅ Complete | 1/1 | — | [status](0001-a/STATUS.md) |"
+const OTHER_ROW = "| 0002 | B | 📋 Planned | 0/1 | x | [status](0002-b/STATUS.md) |"
+
+/** Write the roll-up board text exactly, then add the 0001-a row and return the result. */
+async function boardAfterAppend(text: string): Promise<string> {
+  const root = await scratch()
+  const path = join(root, "docs", "plans", "STATUS.md")
+  await mkdir(join(root, "docs", "plans"), { recursive: true })
+  await writeFile(path, text)
+  await recordRollupRow(root, "0001-a", "✅ Complete", "1/1")
+  return readFile(path, "utf8")
+}
+
+describe("a missing roll-up row is added inside the table", () => {
+  test("an empty table followed by a section gains the row under its delimiter", async () => {
+    expect(await boardAfterAppend(`# Plans\n\n${BOARD_HEADER}${LEGEND}`)).toBe(
+      `# Plans\n\n${BOARD_HEADER}${NEW_ROW}\n${LEGEND}`,
+    )
+  })
+
+  test("a table with rows gains the row after its last row, the section unchanged", async () => {
+    expect(await boardAfterAppend(`# Plans\n\n${BOARD_HEADER}${OTHER_ROW}\n${LEGEND}`)).toBe(
+      `# Plans\n\n${BOARD_HEADER}${OTHER_ROW}\n${NEW_ROW}\n${LEGEND}`,
+    )
+  })
+
+  test("a table ending the file without a line break is terminated before the row", async () => {
+    expect(await boardAfterAppend(`# Plans\n\n${BOARD_HEADER}${OTHER_ROW}`)).toBe(
+      `# Plans\n\n${BOARD_HEADER}${OTHER_ROW}\n${NEW_ROW}\n`,
+    )
+  })
+})
+
+/** Convert LF text to CRLF. */
+const crlf = (text: string) => text.replaceAll("\n", "\r\n")
+
+describe("status writers keep a CRLF record's line endings", () => {
+  test("a row added to a CRLF board, including one ending in a blank line, is CRLF", async () => {
+    const tableBoard = `# Plans\n\n${BOARD_HEADER}${OTHER_ROW}\n`
+    expect(await boardAfterAppend(crlf(`${tableBoard}\n`))).toBe(
+      crlf(`${tableBoard}${NEW_ROW}\n\n`),
+    )
+    expect(await boardAfterAppend(crlf(`${tableBoard}${LEGEND}`))).toBe(
+      crlf(`${tableBoard}${NEW_ROW}\n${LEGEND}`),
+    )
+    // Without a table header the row is appended at the end, with no blank line before it.
+    expect(await boardAfterAppend(crlf(`# board\n\n${OTHER_ROW}\n\n`))).toBe(
+      crlf(`# board\n\n${OTHER_ROW}\n${NEW_ROW}\n`),
+    )
+  })
+
+  test("recordPlanRun appends a CRLF entry before a following section", async () => {
+    const planDir = await scratch()
+    const path = join(planDir, "STATUS.md")
+    await writeFile(path, crlf("# Status\n\n## Factory runs\n\n- old\n\n## Notes\n"))
+    await recordPlanRun(planDir, "new")
+    const text = await readFile(path, "utf8")
+    expect(text.replaceAll("\r\n", "")).not.toContain("\n")
+    expect(text).toMatch(CRLF_RUN_BEFORE_SECTION)
+    await writeFile(path, crlf("# Status\n\n"))
+    await recordPlanRun(planDir, "first")
+    expect(await readFile(path, "utf8")).toMatch(CRLF_NEW_RUNS_SECTION)
+  })
+
+  test("writeStatusMarker adds a CRLF header to a CRLF document", async () => {
+    const root = await scratch()
+    const path = join(root, "task.md")
+    await writeFile(path, "# Task\r\nbody\r\n")
+    await writeStatusMarker(path, "done")
+    expect(await readFile(path, "utf8")).toBe("---\r\nstatus: done\r\n---\r\n# Task\r\nbody\r\n")
+  })
 })

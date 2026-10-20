@@ -9,7 +9,7 @@ import {
   withFrontmatter,
 } from "./plan.ts"
 import { forEachSequentially } from "./sequential.ts"
-import { factoryRunsSections } from "./status.ts"
+import { documentLineEnding, factoryRunsSections } from "./status.ts"
 import type { Checkpoint } from "./types.ts"
 
 // A factory-owned key in any YAML spelling (bare, single- or double-quoted), so the mask drops exactly these keys.
@@ -236,9 +236,11 @@ export function repairedPlanDocument(
   const updates = progressUpdates(kind, current)
   let text = approved
   if (Object.keys(updates).length > 0) {
+    const eol = documentLineEnding(text)
     text = withFrontmatter(
-      // An immediately closed block: its first key opens it, as writeStatusMarker writes it.
-      frontmatterHeaderPattern.test(text) ? text : `---\n---\n${text}`,
+      // An immediately closed block in the document's own line ending: its first key opens it,
+      // as writeStatusMarker writes it.
+      frontmatterHeaderPattern.test(text) ? text : `---${eol}---${eol}${text}`,
       updates,
     )
   }
