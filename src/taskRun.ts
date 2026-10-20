@@ -12,7 +12,6 @@ import {
   isRecoverableRoleSession,
   MAX_ROLE_SESSION_RECOVERIES,
   MAX_ROLE_SUMMARY_CHARACTERS,
-  pathPresent,
   resolvedOrchestratorModel,
   resolvedRoleModel,
   reviewerRules,
@@ -25,6 +24,7 @@ import {
   type TaskRunOptions,
   writeTaskStatus,
 } from "./factoryContext.ts"
+import { pathPresent } from "./fsPath.ts"
 import { type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {
   branchExists,

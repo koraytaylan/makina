@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test"
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   architectTakeoverPacket,
+  collectInstructionFiles,
   developBriefPacket,
   developerFailurePacket,
   integrationBriefPacket,
@@ -261,5 +265,48 @@ describe("role execution authority", () => {
     expect(packets.task).not.toContain("Finish related edits")
     expect(packets.task).toContain("never modify the working tree")
     expect(developBriefPacket(input)).toContain("edit tools for implementation")
+  })
+})
+
+/** Permission bits that deny every access to a directory's entries. */
+const NO_ACCESS_MODE = 0o000
+/** Permission bits that restore owner access for cleanup. */
+const OWNER_ACCESS_MODE = 0o700
+
+describe("collectInstructionFiles", () => {
+  test("names ancestor agreements and nested READMEs, skipping missing files", async () => {
+    const root = await mkdtemp(join(tmpdir(), "makina-instructions-"))
+    try {
+      await mkdir(join(root, "src", "deep"), { recursive: true })
+      await writeFile(join(root, "AGENTS.md"), "root")
+      await writeFile(join(root, "README.md"), "root readme")
+      await writeFile(join(root, "src", "CONTRIBUTING.md"), "src")
+      await writeFile(join(root, "src", "README.md"), "src readme")
+      expect(await collectInstructionFiles(root, ["src/deep/file.ts"])).toEqual({
+        agreements: [join(root, "AGENTS.md"), join(root, "src", "CONTRIBUTING.md")],
+        readmes: [join(root, "src", "README.md")],
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test("fails closed on an unreadable directory instead of dropping its instructions", async () => {
+    const root = await mkdtemp(join(tmpdir(), "makina-instructions-"))
+    const locked = join(root, "locked")
+    try {
+      await mkdir(locked)
+      await writeFile(join(locked, "AGENTS.md"), "binding")
+      await chmod(locked, NO_ACCESS_MODE)
+      // Root bypasses permission bits, so the unreadable case is only observable for other users.
+      if (process.getuid?.() !== 0) {
+        await expect(collectInstructionFiles(root, ["locked/file.ts"])).rejects.toMatchObject({
+          code: "EACCES",
+        })
+      }
+    } finally {
+      await chmod(locked, OWNER_ACCESS_MODE).catch(() => undefined)
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })

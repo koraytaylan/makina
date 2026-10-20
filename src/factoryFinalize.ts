@@ -5,12 +5,12 @@ import {
   type FactoryDeps,
   type FactoryExecutionState,
   type IntegrationAcceptance,
-  pathPresent,
   publishActivity,
   runStopRequested,
   stopCause,
 } from "./factoryContext.ts"
 import { integrationReview } from "./factoryIntegration.ts"
+import { pathPresent } from "./fsPath.ts"
 import {
   commitAll,
   currentBranch,

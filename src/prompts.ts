@@ -1,5 +1,5 @@
-import { access } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
+import { pathPresent } from "./fsPath.ts"
 import type { Finding, Gate, Plan, Task } from "./types.ts"
 
 const PLAN_PATH_GUIDANCE =
@@ -93,16 +93,12 @@ export interface InstructionFiles {
   readmes: string[]
 }
 
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  )
-
 /**
  * Collect the instruction files on the ancestor path of the given repository
  * files, per the factory contract: AGENTS.md / CONTRIBUTING.md are read by the
- * workers; README.md files are named only.
+ * workers; README.md files are named only. Only a provably missing file is
+ * skipped, so an unreadable directory never silently drops binding instructions.
+ * @throws {Error} A stat failure other than a missing path, such as EACCES.
  */
 export async function collectInstructionFiles(
   root: string,
@@ -131,7 +127,10 @@ export async function collectInstructionFiles(
     ...(dir === root ? [] : [{ path: join(dir, "README.md"), kind: "readme" as const }]),
   ])
   const found = await Promise.all(
-    candidates.map(async (candidate) => ({ ...candidate, exists: await exists(candidate.path) })),
+    candidates.map(async (candidate) => ({
+      ...candidate,
+      exists: await pathPresent(candidate.path),
+    })),
   )
   for (const file of found) {
     if (!file.exists) {

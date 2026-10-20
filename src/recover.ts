@@ -1,7 +1,8 @@
-import { stat, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { pathPresent } from "./fsPath.ts"
 import {
   branchExists,
   commitAll,
@@ -827,16 +828,6 @@ async function treeEntries(root: string, tree: string): Promise<TreeEntry[]> {
 function writeTree(root: string, entries: TreeEntry[]): Promise<string> {
   const input = entries.map((entry) => `${entry.mode} ${entry.type} ${entry.oid}\t${entry.name}\0`)
   return gitOkWithInput(root, ["mktree", "-z"], input.join(""))
-}
-
-function pathPresent(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    (error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error
-      return false
-    },
-  )
 }
 
 async function assertOwnedCheckout(

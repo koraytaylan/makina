@@ -7,7 +7,6 @@ import {
   type FactoryDeps,
   INTEGRATION_CHECKOUT_NAME,
   IntegrationReviewStoppedError,
-  pathPresent,
   repairFactoryPlanRecord,
   runStopRequested,
   stopCause,
@@ -18,6 +17,7 @@ import {
   migrateLocalSettings,
 } from "./factoryFinalize.ts"
 import { implementationReadiness } from "./feasibility.ts"
+import { pathPresent } from "./fsPath.ts"
 import {
   branchExists,
   currentBranch,
