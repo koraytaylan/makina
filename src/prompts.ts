@@ -1,12 +1,22 @@
 import { dirname, join, relative } from "node:path"
 import { pathPresent } from "./fsPath.ts"
-import type { Finding, Gate, Plan, Task } from "./types.ts"
+import {
+  type Finding,
+  type Gate,
+  type Plan,
+  SEVERITIES,
+  type Severity,
+  type Task,
+} from "./types.ts"
 
 const PLAN_PATH_GUIDANCE =
   "In plan documents and status updates, prefer repository-relative paths; when a home-directory path is needed, abbreviate the home directory as ~ instead of recording the local username; keep actual filesystem/tool paths unchanged."
 
 /** Severity assumed for a finding whose reviewer omitted one, matching the verdict contract example. */
-const DEFAULT_FINDING_SEVERITY = "major"
+const DEFAULT_FINDING_SEVERITY: Severity = "major"
+
+/** The severity vocabulary as reviewer-facing prose, derived from the single source. */
+const SEVERITY_CHOICES = `${SEVERITIES.slice(0, -1).join(", ")}, or ${SEVERITIES.at(-1)}`
 
 /**
  * Render one review finding as a single lossless bullet: severity, title,
@@ -173,6 +183,34 @@ export interface PacketInput {
   checks?: Gate[]
 }
 
+/** Task-review material shared by reviewer prompt variants. */
+export interface ReviewPacketInput {
+  plan: Plan
+  task: Task
+  /** The task diff under review, rendered losslessly. */
+  diff: string
+  instructions: InstructionFiles
+  /** The task checkout the reviewer inspects. */
+  root: string
+}
+
+/** Integration-review material shared by integration reviewer prompt variants. */
+export interface IntegrationPacketInput {
+  plan: Plan
+  /** The plan-branch checkout under review. */
+  worktree: string
+  base: string
+  head: string
+  instructions: InstructionFiles
+  gatesOutput: string
+  /** Attached diff; absent means the reviewer inspects base..head with read-only Git. */
+  diff?: string
+  /** Bounded review scope; absent means the complete approved range. */
+  scopeNote?: string
+  /** Open findings from the prior review that this range must resolve. */
+  previousFindings?: Finding[]
+}
+
 /** Approved plan records that constrain one task, listed without copying their full contents. */
 function planContext(plan: Plan, root: string): string {
   const directory = join(root, plan.relPath)
@@ -260,7 +298,7 @@ ${developerReportContract()}`
 function verdictContract(): string {
   return `Use ACCEPT only when there are no unresolved findings, with exactly "findings": []. Every unresolved finding, including minor findings, requires REJECT. Do not attach advisory findings to ACCEPT or drop findings to obtain acceptance.
 
-Reply with ONLY one fenced json block, no other text. Each rejection finding has a title naming an actionable defect and may include the keys severity (blocker, major, or minor), file, note (the evidence), and fix.
+Reply with ONLY one fenced json block, no other text. Each rejection finding has a title naming an actionable defect and may include the keys severity (${SEVERITY_CHOICES}), file, note (the evidence), and fix.
 
 For acceptance:
 \`\`\`json
@@ -313,13 +351,7 @@ function architectExecutionRules(): string {
 }
 
 /** The review material shared by both reviewer packet variants. */
-function reviewCore(input: {
-  plan: Plan
-  task: Task
-  diff: string
-  instructions: InstructionFiles
-  root: string
-}): string {
+function reviewCore(input: ReviewPacketInput): string {
   return `${instructionBlock(input.instructions, input.root)}
 
 # Task ${input.task.file} — ${input.task.title}
@@ -343,13 +375,7 @@ ${verdictContract()}`
 }
 
 /** The reviewer packet for a host-spawned read-only subagent on the configured reviewer model. */
-export function reviewBriefPacket(input: {
-  plan: Plan
-  task: Task
-  diff: string
-  instructions: InstructionFiles
-  root: string
-}): string {
+export function reviewBriefPacket(input: ReviewPacketInput): string {
   return `You are the factory reviewer for one task packet, running as an isolated subagent. Judge, do not build: you cannot modify the working tree (edit is denied), and raw shell is denied; read/search and request named makina_verify checks only. Your working directory is the task worktree: ${input.root}.
 
 ${reviewCore(input)}`
@@ -371,17 +397,7 @@ Resolve the conflict markers by editing those files under the task worktree to t
 }
 
 /** The integration review material shared by both packet variants. */
-function integrationCore(input: {
-  plan: Plan
-  worktree: string
-  base: string
-  head: string
-  instructions: InstructionFiles
-  gatesOutput: string
-  diff?: string
-  scopeNote?: string
-  previousFindings?: Finding[]
-}): string {
+function integrationCore(input: IntegrationPacketInput): string {
   const doneWhens = input.plan.tasks
     .filter((task) => !task.gated)
     .map((task) => `- ${task.file} (${task.id}): ${task.doneWhen}`)
@@ -428,32 +444,16 @@ ${verdictContract()}`
 }
 
 /** The integration reviewer packet for a host-spawned subagent on the configured architect model. */
-export function integrationBriefPacket(input: {
-  plan: Plan
-  worktree: string
-  base: string
-  head: string
-  instructions: InstructionFiles
-  gatesOutput: string
-  diff?: string
-  scopeNote?: string
-  previousFindings?: Finding[]
-}): string {
+export function integrationBriefPacket(input: IntegrationPacketInput): string {
   return `You are the integration reviewer for plan ${input.plan.slug}, running as an isolated architect subagent. Judge, do not implement: do not edit source or plan records; diagnostic build/test artifacts are permitted in the host-isolated cache. Your working directory is the plan-branch checkout: ${input.worktree}.
 
 ${integrationCore(input)}`
 }
 
-/** Fresh final acceptance review of the complete final tree after incremental delta rounds. */
-export function integrationFinalReviewPacket(input: {
-  plan: Plan
-  worktree: string
-  base: string
-  head: string
-  instructions: InstructionFiles
-  gatesOutput: string
-  previousFindings?: Finding[]
-}): string {
+/** Fresh, bounded delta-closure review after an incremental integration round: verifies the fix delta, every open finding and the cross-cutting interfaces and invariants it touches, without re-auditing previously accepted scopes. */
+export function integrationFinalReviewPacket(
+  input: Omit<IntegrationPacketInput, "diff" | "scopeNote">,
+): string {
   return `You are the final integration reviewer for plan ${input.plan.slug}, running as a fresh isolated architect subagent. Judge, do not implement: no source, plan record, Git state or review-evidence writes; ignored diagnostic build output is permitted. Your working directory is the plan-branch checkout: ${input.worktree}.
 This is the bounded closure review after an incremental delta round, not a fresh exhaustive audit. Verify the fix delta, every open finding, and the cross-cutting interfaces and invariants touched by the delta against actual source and host evidence. Do not re-audit unchanged scopes that prior independent reviews already accepted; unrelated pre-existing observations are recorded follow-ups, not blockers.
 

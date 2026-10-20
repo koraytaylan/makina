@@ -67,6 +67,12 @@ const finding: Finding = {
 }
 const EMPTY_DIFF_FENCE = /```diff\s*```/u
 
+test("every review packet names the full severity vocabulary from its single source", () => {
+  for (const packet of [packets.task, packets.integration, packets.retry]) {
+    expect(packet).toContain("severity (blocker, major, or minor)")
+  }
+})
+
 test("task developers and reviewers receive the approved plan and frozen-record paths", () => {
   for (const packet of [developBriefPacket(input), packets.task]) {
     expect(packet).toContain("/docs/plans/0001-add-proof/PLAN.md")
