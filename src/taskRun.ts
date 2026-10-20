@@ -1148,6 +1148,10 @@ async function attemptTaskLanding(
       return finishTaskLanding(deps, options)
     }
     if (result.conflicts.length === 0) {
+      // A merge Git started but refused to commit (a rejecting pre-merge-commit
+      // or commit-msg hook) leaves MERGE_HEAD and a staged merge behind; abandon
+      // it so every later landing and integration step sees a clean plan checkout.
+      await git(integrationWorktree, ["merge", "--abort"]).catch(noop)
       throw new Error(`task landing failed: ${result.stderr || result.stdout}`)
     }
     await gitOk(integrationWorktree, ["merge", "--abort"])

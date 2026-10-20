@@ -5620,6 +5620,32 @@ test("a replay merge Git refuses without conflicts fails closed instead of spawn
   expect(task?.failureReason).toStartWith("task replay failed")
 })
 
+test("a landing merge a hook refuses to commit leaves no merge state in the plan checkout", async () => {
+  const h = await harness("landing-hook-refused", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  // A repository-local hooks directory whose pre-merge-commit hook rejects every merge commit.
+  const hooks = join(h.root, ".git", "makina-test-hooks")
+  await mkdir(hooks, { recursive: true })
+  await writeFile(
+    join(hooks, "pre-merge-commit"),
+    "#!/bin/sh\necho 'merge commits are refused' >&2\nexit 1\n",
+    { mode: 0o755 },
+  )
+  await gitOk(h.root, ["config", "core.hooksPath", hooks])
+  const report = await h.run()
+  expect(report).toContain("task landing failed")
+  expect(report).toContain("merge commits are refused")
+  const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
+  expect((await sh(integration, "git rev-parse -q --verify MERGE_HEAD")).code).not.toBe(0)
+  expect(await gitOk(integration, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+  const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
+  expect(task?.stage).toBe("failed")
+  expect(task?.failureReason).toStartWith("task landing failed")
+})
+
 test("a failed landed-checkout cleanup cannot split the landing record from the checkpoint", async () => {
   const h = await harness("landing-cleanup-failure", "true", {
     develop: DEVELOP,
