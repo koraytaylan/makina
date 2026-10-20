@@ -6,7 +6,7 @@ import process from "node:process"
 import { compareCodeUnits } from "./compare.ts"
 import { isGitRepo } from "./git.ts"
 import { decimalArgumentPattern, planDirectoryPattern } from "./patterns.ts"
-import { plansDirPath } from "./planPaths.ts"
+import { PLAN_DOCUMENTS, plansDirPath } from "./planPaths.ts"
 
 const REPOSITORY_HASH_LENGTH = 8
 /** Digits in a canonical plan number prefix such as `0042` in `0042-slug`. */
@@ -147,9 +147,6 @@ export function matchDraftName(drafts: string[], arg: string, staging: string): 
   }
   return undefined
 }
-
-/** A plan's three top-level documents, in review order, before task packets and anything else. */
-export const PLAN_DOCUMENTS: readonly string[] = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
 
 /** Return a sorted copy with plan documents before task packets and other files. */
 export function planDocOrder(paths: string[]): string[] {

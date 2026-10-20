@@ -4,7 +4,6 @@ import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
-import { PLAN_DOCUMENTS } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { EXECUTION_FIXTURE_DIRECTORY, planRecordPrefix } from "./executionContract.ts"
 import { verifyPlanningExecution } from "./feasibility.ts"
@@ -31,7 +30,7 @@ import {
   planningReviewPrompt,
 } from "./planningPrompts.ts"
 import type { PlanBrief, PlanningAttachments, PlanningRun } from "./planningTypes.ts"
-import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir } from "./planPaths.ts"
+import { PLAN_DOCUMENTS, PLAN_RECORDS_ROOT, planDirPath, planRecordDir } from "./planPaths.ts"
 import { foldSequentially, forEachSequentially } from "./sequential.ts"
 import {
   boundedTurn,

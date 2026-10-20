@@ -14,10 +14,10 @@ import {
   listDrafts,
   makinaStateHome,
   matchDraftName,
-  PLAN_DOCUMENTS,
   planDocOrder,
   repoKey,
 } from "../src/drafts.ts"
+import { PLAN_DOCUMENTS } from "../src/planPaths.ts"
 
 const regexPattern1 = /^b-[0-9a-f]{8}$/u
 
