@@ -144,7 +144,7 @@ function parseExecutionCheck(
     throw new Error("execution shell actions require an architect-owned task")
   if (gate.inputs || actions?.some((action) => action.inputs))
     throw new Error("execution witnesses and actions must run uncached")
-  const fixtures = parseFixtures(raw.fixtures)
+  const fixtures = parseFixtures(raw.fixtures, where)
   const operations = parseOperations(raw.operations)
   const constraints = parseConstraints(raw.constraints, where)
   const undeclared = checkUndeclaredFields(raw, where)
@@ -166,24 +166,30 @@ function parseConstraints(value: unknown, where: string): ExecutionConstraint[] 
   if (!(Array.isArray(value) && value.length))
     throw new Error("execution constraints must be a nonempty list")
   return value.map((entry: unknown, index) => {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry))
-      throw new Error("execution constraint must be an object")
-    const raw = entry as Record<string, unknown>
-    const checks = parsePlanChecks(raw.checks, "task", `${where}.constraints[${index}].checks`)
-    if (
-      typeof raw.task !== "string" ||
-      !raw.task ||
-      typeof raw.name !== "string" ||
-      !raw.name.trim() ||
-      !checks
-    )
-      throw new Error("execution constraint requires task, name and executable checks")
-    if (!(Array.isArray(raw.sources) && raw.sources.length && raw.sources.every(executionPath)))
-      throw new Error("execution constraint requires safe, nonempty source paths")
-    if (checks.some((gate) => gate.inputs))
-      throw new Error("execution constraint proofs must run uncached")
-    return { task: raw.task, name: raw.name, sources: raw.sources as string[], checks }
+    const at = `${where}.constraints[${index}]`
+    return located(at, () => parseConstraint(entry, at))
   })
+}
+
+/** Parse one constraint entry; `at` locates its nested proof errors. */
+function parseConstraint(entry: unknown, at: string): ExecutionConstraint {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry))
+    throw new Error("execution constraint must be an object")
+  const raw = entry as Record<string, unknown>
+  const checks = parsePlanChecks(raw.checks, "task", `${at}.checks`)
+  if (
+    typeof raw.task !== "string" ||
+    !raw.task ||
+    typeof raw.name !== "string" ||
+    !raw.name.trim() ||
+    !checks
+  )
+    throw new Error("execution constraint requires task, name and executable checks")
+  if (!(Array.isArray(raw.sources) && raw.sources.length && raw.sources.every(executionPath)))
+    throw new Error("execution constraint requires safe, nonempty source paths")
+  if (checks.some((gate) => gate.inputs))
+    throw new Error("execution constraint proofs must run uncached")
+  return { task: raw.task, name: raw.name, sources: raw.sources as string[], checks }
 }
 
 function parseOperations(value: unknown): ExecutionCheck["operations"] {
@@ -209,11 +215,14 @@ function executionTasks(value: unknown): string[] {
   return value as string[]
 }
 
-function parseFixtures(value: unknown): ExecutionCheck["fixtures"] {
+/** Parse a check's fixtures; each entry's error names `where.fixtures[index]`. */
+function parseFixtures(value: unknown, where: string): ExecutionCheck["fixtures"] {
   if (value === undefined) return undefined
   if (!Array.isArray(value))
     throw new Error("execution fixtures must be a list of source/target paths")
-  const fixtures = value.map(parseFixture)
+  const fixtures = value.map((entry: unknown, index) =>
+    located(`${where}.fixtures[${index}]`, () => parseFixture(entry)),
+  )
   if (new Set(fixtures.map((fixture) => fixture.target)).size !== fixtures.length)
     throw new Error("execution fixtures have duplicate targets")
   return fixtures

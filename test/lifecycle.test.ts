@@ -37,6 +37,7 @@ import { gitOk, revParse } from "../src/git.ts"
 import {
   guardSharedGitState,
   isolatedCheckout,
+  logCheckoutCleanup,
   replayPlanBlockers,
   runExecutionChecks,
 } from "../src/lifecycle.ts"
@@ -249,23 +250,26 @@ test("execution contracts cover every task and integration with matching roles a
   const unsafe = "execution fixtures require safe source/target paths outside Git and factory state"
   const fixtureTo = (target: string) => ({ source: `${REL}/execution/probe.ts`, target })
   const base = { name: "bad", command: "git diff --check", tasks: ["bootstrap"], role: "architect" }
-  for (const [fields, message] of [
-    [{ tasks: [] }, unique],
-    [{ tasks: ["x", "x"] }, unique],
-    [{ role: "reviewer" }, "execution check role must be developer or architect"],
-    [{ inputs: ["."] }, "execution witnesses and actions must run uncached"],
-    [{ fixtures: [{ source: "../outside", target: "package.json" }] }, unsafe],
-    [{ fixtures: [fixtureTo(".git/config")] }, unsafe],
-    [{ fixtures: [fixtureTo("vendor/.git/hooks/post-checkout")] }, unsafe],
-    [{ fixtures: [fixtureTo(".makina/factory.toml")] }, unsafe],
+  // Entry errors name the failing fixture; list-level errors name the check.
+  const check = "execution_checks[0]"
+  const first = `${check}.fixtures[0]`
+  for (const [fields, message, where] of [
+    [{ tasks: [] }, unique, check],
+    [{ tasks: ["x", "x"] }, unique, check],
+    [{ role: "reviewer" }, "execution check role must be developer or architect", check],
+    [{ inputs: ["."] }, "execution witnesses and actions must run uncached", check],
+    [{ fixtures: [{ source: "../outside", target: "package.json" }] }, unsafe, first],
+    [{ fixtures: [fixtureTo(".git/config")] }, unsafe, first],
+    [{ fixtures: [fixtureTo("vendor/.git/hooks/post-checkout")] }, unsafe, first],
+    [{ fixtures: [fixtureTo(".makina/factory.toml")] }, unsafe, first],
+    [{ fixtures: [fixtureTo("a.ts"), fixtureTo(".git/config")] }, unsafe, `${check}.fixtures[1]`],
     [
       { fixtures: [fixtureTo("a.ts"), fixtureTo("a.ts")] },
       "execution fixtures have duplicate targets",
+      check,
     ],
   ] as const) {
-    expect(() => parseExecutionChecks([{ ...base, ...fields }])).toThrow(
-      `execution_checks[0]: ${message}`,
-    )
+    expect(() => parseExecutionChecks([{ ...base, ...fields }])).toThrow(`${where}: ${message}`)
   }
   // Lifecycle scratch is the only factory-state location fixtures may seed.
   expect(
@@ -558,16 +562,21 @@ test("constraint schemas reject absent proofs, unsafe sources and cached evidenc
   }
   const incomplete = "execution constraint requires task, name and executable checks"
   const unsafe = "execution constraint requires safe, nonempty source paths"
-  for (const [constraints, message] of [
-    [[], "execution constraints must be a nonempty list"],
-    [[null], "execution constraint must be an object"],
-    [[{ ...constraint, task: "" }], incomplete],
-    [[{ ...constraint, sources: [] }], unsafe],
-    [[{ ...constraint, sources: ["../outside"] }], unsafe],
-    [[{ ...constraint, checks: undefined }], incomplete],
+  // Entry errors name the failing constraint; the list-level error names the check.
+  const check = "execution_checks[0]"
+  const first = `${check}.constraints[0]`
+  for (const [constraints, message, where] of [
+    [[], "execution constraints must be a nonempty list", check],
+    [[null], "execution constraint must be an object", first],
+    [[{ ...constraint, task: "" }], incomplete, first],
+    [[{ ...constraint, sources: [] }], unsafe, first],
+    [[{ ...constraint, sources: ["../outside"] }], unsafe, first],
+    [[{ ...constraint, checks: undefined }], incomplete, first],
+    [[constraint, { ...constraint, name: " " }], incomplete, `${check}.constraints[1]`],
     [
       [{ ...constraint, checks: [{ name: "cached", command: "bun proof.ts", inputs: ["."] }] }],
       "execution constraint proofs must run uncached",
+      first,
     ],
   ] as const) {
     expect(() =>
@@ -581,7 +590,7 @@ test("constraint schemas reject absent proofs, unsafe sources and cached evidenc
           constraints,
         },
       ]),
-    ).toThrow(`execution_checks[0]: ${message}`)
+    ).toThrow(`${where}: ${message}`)
   }
 })
 
@@ -1542,21 +1551,27 @@ test("failed witness scratch cleanup never replaces the witness's result or erro
     await chmod(entry, UNDELETABLE_ENTRIES)
     locked.push(entry)
   }
+  // Every failed step is reported, never thrown, so a leaked checkout stays observable.
+  const reported: string[] = []
+  const onCleanupFailure = logCheckoutCleanup("witness", (line) => reported.push(line))
+  const lockedRun = <T>(work: () => Promise<T>) =>
+    isolatedCheckout(
+      root,
+      "HEAD",
+      async (checkout) => {
+        await lockScratch(checkout)
+        return await work()
+      },
+      onCleanupFailure,
+    )
   try {
-    expect(
-      await isolatedCheckout(root, "HEAD", async (checkout) => {
-        await lockScratch(checkout)
-        return "witness result"
-      }),
-    ).toBe("witness result")
+    expect(await lockedRun(() => Promise.resolve("witness result"))).toBe("witness result")
     const failure = new Error("witness failed")
-    await expect(
-      isolatedCheckout(root, "HEAD", async (checkout) => {
-        await lockScratch(checkout)
-        throw failure
-      }),
-    ).rejects.toBe(failure)
+    await expect(lockedRun(() => Promise.reject(failure))).rejects.toBe(failure)
     expect(locked).toHaveLength(2)
+    expect(reported).toHaveLength(2)
+    for (const line of reported)
+      expect(line).toStartWith("witness checkout cleanup could not delete scratch: ")
     // Cleanup still removed each checkout and kept only the scratch it failed to delete.
     const remaining = await Promise.all(
       locked.flatMap((entry) => [

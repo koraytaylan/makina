@@ -20,6 +20,7 @@ import {
   implementationPrecheck,
   implementationReadiness,
   runPlanPreflight,
+  verifyPlanningExecution,
   verifyRepairFeasibility,
 } from "../src/feasibility.ts"
 import { gitOk } from "../src/git.ts"
@@ -237,10 +238,18 @@ test("admission distinguishes refusal from nothing to run by kind, not message t
     reason: `nothing to run: every task of ${SLUG} is already done or gated`,
   })
   const logged: string[] = []
-  expect(
-    await implementationAdmission(root, plan, config, { log: (line) => logged.push(line) }),
-  ).toEqual({ kind: "ready" })
-  expect(logged.some((line) => line.startsWith(`Preflight '${SLUG}'`))).toBe(true)
+  const ready = await implementationAdmission(root, plan, config, {
+    log: (line) => logged.push(line),
+  })
+  expect(ready).toMatchObject({ kind: "ready" })
+  // The returned evidence is exactly the preflight and execution blocks, each also logged.
+  const evidence = ready.kind === "ready" ? ready.evidence : []
+  expect(evidence.map((block) => block.split(" ", 1)[0])).toEqual([
+    "Preflight",
+    "Execution",
+    "Execution",
+  ])
+  expect(evidence.every((block) => logged.includes(block))).toBe(true)
 })
 
 test("the structural precheck refuses, finds nothing, or proceeds without any witness", async () => {
@@ -380,7 +389,13 @@ test("repair cannot accept a consistent saved run whose unstarted task remains i
 
 test("repair executes passing baseline witnesses without pretending pending product work is done", async () => {
   const { root } = await fixture("test 55 -ge 31")
-  await verifyRepairFeasibility(root, SLUG)
+  // Repair keeps the admission's returned evidence blocks, never log text matched by prefix.
+  const evidence = await verifyRepairFeasibility(root, SLUG)
+  expect(evidence.map((block) => block.split(" ", 2).join(" "))).toEqual([
+    `Preflight '${SLUG}'`,
+    "Execution 'execution':",
+    "Execution 'integration-execution':",
+  ])
   await savedRun(root)
   await verifyRepairFeasibility(root, SLUG)
   const plan = await loadPlan(join(root, "docs/plans", SLUG))
@@ -602,4 +617,47 @@ test("repair feasibility of a plan with nothing left to run proves nothing and r
   expect(await loadCheckpoint(root, SLUG)).toBeUndefined()
   expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
   expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+})
+
+test("admission cancellation reaches pending configured-model catalog lookups", async () => {
+  const { root, plan } = await fixture()
+  const config = parseFactoryConfig(
+    ['base_branch = "main"', "[models]", 'reviewer = "test/slow"'].join("\n"),
+  )
+  const controller = new AbortController()
+  const received: (AbortSignal | undefined)[] = []
+  let started: () => void = () => undefined
+  const pending = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  // Like the host catalog request, the lookup settles only when its signal aborts.
+  const modelExists = (_model: string, _root: string, lookupSignal?: AbortSignal) => {
+    received.push(lookupSignal)
+    started()
+    return new Promise<boolean>((_resolve, reject) => {
+      lookupSignal?.addEventListener("abort", () => reject(lookupSignal.reason), { once: true })
+    })
+  }
+  const stop = new Error("stopped by the dashboard")
+  const admission = implementationAdmission(root, plan, config, {
+    log: () => undefined,
+    signal: controller.signal,
+    modelExists,
+  })
+  await pending
+  controller.abort(stop)
+  await expect(admission).rejects.toBe(stop)
+  expect(received).toEqual([controller.signal])
+  // An already-aborted signal rejects before any lookup instead of refusing.
+  await expect(configuredModelIssue(root, config, modelExists, controller.signal)).rejects.toBe(
+    stop,
+  )
+  expect(received).toHaveLength(1)
+})
+
+test("planning execution refuses a plan without preflight checks instead of proving it unpinned", async () => {
+  const { root, plan } = await fixture()
+  await expect(
+    verifyPlanningExecution(root, { ...plan, preflightChecks: undefined }),
+  ).rejects.toThrow(`plan ${SLUG} must declare baseline-only preflight_checks`)
 })

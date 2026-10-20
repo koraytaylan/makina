@@ -19,7 +19,8 @@ import {
   planRecordPrefix,
 } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
-import { git, gitOk, revParse, withDisposableScratchCheckout } from "./git.ts"
+import { type CleanupFailure, git, gitOk, revParse, withDisposableScratchCheckout } from "./git.ts"
+import { ignoreMessage } from "./noop.ts"
 import { pendingTasks, taskChecks } from "./planChecks.ts"
 import { foldSequentially, forEachSequentially, mapSequentially } from "./sequential.ts"
 import type { ExecutionCheck, ExecutionConstraint, FactoryConfig, Gate, Plan } from "./types.ts"
@@ -56,8 +57,12 @@ export async function runExecutionChecks(
     }
     // Integration feasibility was approved before the product existed; final acceptance
     // separately runs the real integration gates on the preserved implementation.
-    const commandEvidence = await isolatedCheckout(root, witnessRef, (directory) =>
-      guardSharedGitState(root, () => proveWitnessRoute(directory, route), directory),
+    const commandEvidence = await isolatedCheckout(
+      root,
+      witnessRef,
+      (directory) =>
+        guardSharedGitState(root, () => proveWitnessRoute(directory, route), directory),
+      logCheckoutCleanup("execution witness", log),
     )
     const evidence = `Execution '${check.name}': ${check.role}; ${integration ? "integration" : `${tasks.length} pending task(s)`}; approved setup + execution witness passed in a fresh checkout\n${commandEvidence.join("\n")}`
     log(evidence)
@@ -143,7 +148,7 @@ export async function replayPlanBlockers(
             // Approved actions may add what the architect itself would create (such as an
             // initial lockfile) but never rewrite, delete or stage its tracked bytes.
             commandEvidence.push(
-              ...(await prove(check.actions ?? [], directory, () => undefined, { signal })),
+              ...(await prove(check.actions ?? [], directory, ignoreMessage, { signal })),
             )
             const rewritten = await changedTrackedPaths(directory)
             if (rewritten.length > 0)
@@ -152,7 +157,7 @@ export async function replayPlanBlockers(
               )
             // Like the real task gate sweep, a replayed gate may write only ignored output.
             commandEvidence.push(
-              ...(await prove(taskChecks(task, config), directory, () => undefined, {
+              ...(await prove(taskChecks(task, config), directory, ignoreMessage, {
                 signal,
                 rejectCheckoutChanges: true,
               })),
@@ -330,18 +335,33 @@ async function assertWitnessRecord(directory: string, recordPrefix: string): Pro
 /** `git symbolic-ref -q` exit status meaning HEAD is detached. */
 const DETACHED_HEAD = 1
 
-/** Host-owned disposable checkout for lifecycle proofs; no source checkout, index or branch is changed. */
+/**
+ * Report each failed cleanup step of a disposable checkout to `log`, naming
+ * the checkout's `scope`, so a leaked checkout is observable; cleanup failures
+ * are never thrown and never replace the checkout work's outcome.
+ */
+export function logCheckoutCleanup(scope: string, log: (message: string) => void): CleanupFailure {
+  return (step, error) => log(`${scope} checkout cleanup could not ${step}: ${errorMessage(error)}`)
+}
+
+/**
+ * Host-owned disposable checkout for lifecycle proofs; no source checkout,
+ * index or branch is changed. The checkout is force-removed and pruned on
+ * every exit, and each failed cleanup step reaches `onCleanupFailure` (see
+ * {@link logCheckoutCleanup}) instead of replacing the work's result or error.
+ */
 export async function isolatedCheckout<T>(
   root: string,
   ref: string,
   work: (directory: string) => Promise<T>,
+  onCleanupFailure?: CleanupFailure,
 ): Promise<T> {
   const base = await revParse(root, ref)
   // Hidden checkout hooks must not provision dependencies and conceal a missing approved setup route.
   // Unlike real task checkouts, witness checkouts never resume or reuse build output.
   return await withDisposableScratchCheckout(
     root,
-    { ref: base, name: "lifecycle" },
+    { ref: base, name: "lifecycle", onCleanupFailure },
     async (checkout) => {
       const result = await work(checkout)
       if ((await revParse(checkout, "HEAD")) !== base)

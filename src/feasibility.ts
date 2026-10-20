@@ -6,6 +6,7 @@ import { currentBranch, git, gitOk, isGitRepo, revParse, statusClean } from "./g
 import {
   guardSharedGitState,
   isolatedCheckout,
+  logCheckoutCleanup,
   replayPlanBlockers,
   runExecutionChecks,
 } from "./lifecycle.ts"
@@ -45,23 +46,27 @@ export function configuredModelRefusal(role: ModelRole, value: string): string {
 /**
  * The refusal for the first configured role model, in {@link MODEL_ROLES}
  * order, that the host catalog lacks; unset roles are not looked up and no
- * lookup means no refusal.
+ * lookup means no refusal. `signal` reaches every catalog lookup, so a stop
+ * cancels in-flight requests and rejects with the abort reason, never a refusal.
  */
 export async function configuredModelIssue(
   root: string,
   config: FactoryConfig,
   modelExists?: ReadinessModelLookup,
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
   if (!modelExists) return undefined
+  signal?.throwIfAborted()
   const invalidRole = (
     await Promise.all(
       MODEL_ROLES.map(async (role) => {
         const value = config.models[role]
         if (!value) return
-        return (await modelExists(value, root)) ? undefined : { role, value }
+        return (await modelExists(value, root, signal)) ? undefined : { role, value }
       }),
     )
   ).find((result) => result !== undefined)
+  signal?.throwIfAborted()
   return invalidRole && configuredModelRefusal(invalidRole.role, invalidRole.value)
 }
 
@@ -168,13 +173,17 @@ async function preflightAt(request: PreflightRequest): Promise<string[]> {
   const recordPath = recordPrefix.slice(0, -1)
   // Feasibility witnesses must actually execute, never reuse a cached product proof.
   const fresh = checks.map((gate) => ({ ...gate, inputs: undefined }))
-  const results = await isolatedCheckout(directory, ref, (checkout) =>
-    guardSharedGitState(
-      directory,
-      // Each gate and preparation step fails by name when it changes project files or Git state.
-      () => runGates(fresh, checkout, log, { signal, rejectCheckoutChanges: true }),
-      checkout,
-    ),
+  const results = await isolatedCheckout(
+    directory,
+    ref,
+    (checkout) =>
+      guardSharedGitState(
+        directory,
+        // Each gate and preparation step fails by name when it changes project files or Git state.
+        () => runGates(fresh, checkout, log, { signal, rejectCheckoutChanges: true }),
+        checkout,
+      ),
+    logCheckoutCleanup("preflight", log),
   )
   const failed = results.find((result) => !result.passed)
   if (failed) throw new Error(`Plan feasibility failed before implementation:\n${failed.output}`)
@@ -222,9 +231,13 @@ async function assertRecordPinned(directory: string, recordPrefix: string, ref: 
   if (diff.code !== 0) throw new Error(`plan record comparison failed: ${diff.stderr.trim()}`)
 }
 
-/** Tagged admission outcome; thrown errors remain proof or record failures. */
+/**
+ * Tagged admission outcome; thrown errors remain proof or record failures. A
+ * ready outcome carries the host evidence blocks its preflight and execution
+ * witnesses returned, so callers never reconstruct evidence from log text.
+ */
 export type AdmissionOutcome =
-  | { kind: "ready" }
+  | { kind: "ready"; evidence: string[] }
   | { kind: "nothing"; reason: string }
   | { kind: "refused"; reason: string }
 
@@ -306,7 +319,7 @@ export async function implementationAdmission(
 ): Promise<AdmissionOutcome> {
   const precheck = await implementationPrecheck(root, plan, config)
   if (precheck.kind !== "proceed") return precheck
-  const modelIssue = await configuredModelIssue(root, config, options.modelExists)
+  const modelIssue = await configuredModelIssue(root, config, options.modelExists, options.signal)
   if (modelIssue) return { kind: "refused", reason: modelIssue }
   return await witnessAdmission(root, plan, config, { ...options, saved: precheck.saved })
 }
@@ -339,13 +352,13 @@ async function witnessAdmission(
     signal: options.signal,
   })
   for (const block of preflight) options.log(block)
-  await runExecutionChecks(root, baseline.plan, options.log, {
+  const execution = await runExecutionChecks(root, baseline.plan, options.log, {
     signal: options.signal,
     baselineRef: baseline.ref,
     integrationBaselineRef: baseline.approvalRef,
   })
   await baseline.unchanged()
-  return { kind: "ready" }
+  return { kind: "ready", evidence: [...preflight, ...execution] }
 }
 
 /**
@@ -362,9 +375,6 @@ export async function implementationReadiness(
   return outcome.kind === "ready" ? undefined : outcome.reason
 }
 
-/** Host evidence lines that repair acceptance keeps from the admission log. */
-const REPAIR_EVIDENCE_PREFIXES = ["Preflight '", "Execution '"]
-
 /** Prove admission even when refusal happened before a checkpoint could be created. */
 export async function verifyRepairFeasibility(
   root: string,
@@ -374,16 +384,14 @@ export async function verifyRepairFeasibility(
 ): Promise<string[]> {
   const plan = await loadPlan(planDirPath(root, slug))
   const config = parseFactoryConfig(await readFactoryConfigText(root))
-  const evidence: string[] = []
   const outcome = await implementationAdmission(root, plan, config, {
-    log: (line) => {
-      if (REPAIR_EVIDENCE_PREFIXES.some((prefix) => line.startsWith(prefix))) evidence.push(line)
-    },
+    log: ignoreMessage,
     signal,
     modelExists,
     requireFeasibilityForSavedRun: true,
   })
   if (outcome.kind === "refused") throw new Error(outcome.reason)
+  const evidence = outcome.kind === "ready" ? [...outcome.evidence] : []
   evidence.push(...(await replayPlanBlockers(root, plan, config, signal)))
   return evidence
 }
@@ -401,6 +409,10 @@ export async function verifyPlanningExecution(
   plan: Plan,
   signal?: AbortSignal,
 ): Promise<string[]> {
+  // Without preflight_checks preflightAt would skip the record pin and the
+  // witnesses would prove readiness without feasibility evidence.
+  const issue = feasibilityIssue(plan)
+  if (issue) throw new Error(issue)
   const oid = await revParse(root, "HEAD")
   const evidence = await preflightAt({
     plan,
