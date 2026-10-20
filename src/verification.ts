@@ -49,7 +49,7 @@ export function clearVerification(sessionId: string): void {
   registry().sessions.delete(sessionId)
 }
 
-/** Whether a session has host-bound verification authority. */
+/** Whether a session has host-bound verification authority; a test seam for binding cleanup. */
 export function verificationBound(sessionId: string): boolean {
   return registry().sessions.has(sessionId)
 }
@@ -79,6 +79,69 @@ export function roleVerification(sessionId: string, name?: string): Verification
   return { ...policy, gates: [gate] }
 }
 
+/** The ESC control character that introduces ANSI terminal sequences. */
+const ESCAPE_CODE_POINT = 0x1b
+/** ANSI control sequences (colors, cursor movement) that terminals render invisibly. */
+const ANSI_ESCAPE_PATTERN = new RegExp(
+  `${String.fromCodePoint(ESCAPE_CODE_POINT)}\\[[0-9;?]*[ -/]*[@-~]`,
+  "gu",
+)
+/** ISO-8601 date-times such as `2026-10-20T12:34:56.789Z` or `2026-10-20 12:34`. */
+const ISO_TIMESTAMP_PATTERN =
+  /\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/gu
+/** Wall-clock times such as `12:34:56.789`, excluding `file:line:column` locations. */
+const CLOCK_TIME_PATTERN = /(?<![\d:])\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?(?![\d:])/gu
+/** Elapsed durations such as bun's `[12.34ms]`, `1.23s` or `(450 ms)`. */
+const DURATION_PATTERN = /\b\d+(?:\.\d+)? ?(?:ns|µs|μs|us|ms|min|s|m)\b/gu
+
+/**
+ * Identify a failure independently of elapsed-time diagnostics: the hash covers the
+ * output with ANSI escapes removed and only timestamps and durations replaced, so an
+ * unchanged failure repeats its fingerprint while different assertions stay distinct.
+ */
+export function failureFingerprint(output: string): string {
+  const normalized = output
+    .replace(ANSI_ESCAPE_PATTERN, "")
+    .replace(ISO_TIMESTAMP_PATTERN, "<timestamp>")
+    .replace(CLOCK_TIME_PATTERN, "<time>")
+    .replace(DURATION_PATTERN, "<duration>")
+  return createHash("sha256").update(normalized).digest("hex")
+}
+
+/** Mark a cached proof as reused so evidence never presents it as a fresh execution. */
+function reusedProof(cached: GateResult): GateResult {
+  return {
+    ...cached,
+    reused: true,
+    output: `${cached.output}\nReused host proof for identical declared inputs.`,
+  }
+}
+
+/**
+ * Look up a cached successful proof for the checkout's current declared inputs without
+ * executing anything, so callers can skip preparation that a reused proof never needs.
+ * Gates without declared inputs, and inputs that cannot be keyed yet, are misses; the
+ * normal verified path then reports any input error after preparation.
+ * @throws When `signal` aborts.
+ */
+export async function reusableProof(
+  gate: Gate,
+  directory: string,
+  signal?: AbortSignal,
+): Promise<GateResult | undefined> {
+  signal?.throwIfAborted()
+  if (!gate.inputs) return undefined
+  let key: string
+  try {
+    key = await inputKey(gate, directory, signal)
+  } catch {
+    signal?.throwIfAborted()
+    return undefined
+  }
+  const cached = registry().cache.get(key)
+  return cached ? reusedProof(cached) : undefined
+}
+
 /** Reuse successful proofs only for a declared complete input closure, never failed or interrupted runs. */
 export async function verifiedGate(
   gate: Gate,
@@ -92,12 +155,7 @@ export async function verifiedGate(
   signal?.throwIfAborted()
   const state = registry()
   const cached = state.cache.get(key)
-  if (cached)
-    return {
-      ...cached,
-      reused: true,
-      output: `${cached.output}\nReused host proof for identical declared inputs.`,
-    }
+  if (cached) return reusedProof(cached)
   // Callers wait for existing work, but never cancel another caller's proof.
   const pending = state.pending.get(key)
   if (pending) {
@@ -130,7 +188,7 @@ async function executeVerified(
       ...result,
       passed: false,
       output,
-      fingerprint: createHash("sha256").update(output).digest("hex"),
+      fingerprint: failureFingerprint(output),
     }
   }
   if (result.passed) storeProof(key, result)

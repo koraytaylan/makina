@@ -1,12 +1,14 @@
-import { createHash } from "node:crypto"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { runShell } from "./runShell.ts"
 import type { Gate } from "./types.ts"
-import { verifiedGate } from "./verification.ts"
+import { failureFingerprint, reusableProof, verifiedGate } from "./verification.ts"
 
 const MAX_GATE_OUTPUT_LINES = 40
 
-/** Gate evidence retains failure identity separately from elapsed-time diagnostics. */
+/**
+ * Gate evidence: `output` keeps the raw diagnostics, while a failure's `fingerprint`
+ * hashes them with timestamps and durations normalized, so identity ignores timing.
+ */
 export interface GateResult {
   passed: boolean
   output: string
@@ -50,6 +52,11 @@ export async function runGates(
   return results
 }
 
+/**
+ * Prepare and verify one gate. An identical cached host proof executes nothing, so it
+ * skips preparation entirely; otherwise setup runs first and the proof key is computed
+ * afresh afterwards, because setup may change ignored files that are declared inputs.
+ */
 async function preparedGate(
   gate: Gate,
   worktree: string,
@@ -57,6 +64,8 @@ async function preparedGate(
   options: { prepared: Set<string>; signal?: AbortSignal },
 ): Promise<GateResult> {
   const { prepared, signal } = options
+  const reused = await reusableProof(gate, worktree, signal)
+  if (reused) return reused
   const preparationEvidence: string[] = []
   const setupResults = await (gate.setup ?? []).reduce(
     async (previous, setup) => {
@@ -72,7 +81,7 @@ async function preparedGate(
           ...result,
           passed: false,
           output,
-          fingerprint: createHash("sha256").update(output).digest("hex"),
+          fingerprint: failureFingerprint(output),
         }
       }
       if (!result.passed) return result
@@ -93,6 +102,10 @@ async function preparedGate(
     : result
 }
 
+/**
+ * Run one gate command and render its bounded evidence.
+ * @throws The abort reason when `signal` aborts, so a stop is never recorded as a gate failure.
+ */
 async function executeGate(
   gate: Gate,
   worktree: string,
@@ -102,14 +115,14 @@ async function executeGate(
   log(`gate '${gate.name}': started in ${worktree}`)
   const started = Date.now()
   const result = await runShell(worktree, gate.command, signal, gate.timeoutMs)
+  // runShell reports cancellation as exit 130; it must not consume retries or fail a task.
+  signal?.throwIfAborted()
   const detail = result.output.split("\n").slice(-MAX_GATE_OUTPUT_LINES).join("\n")
   const output = `gate '${gate.name}' (${gate.command}) -> exit ${result.code}${detail ? `\n${detail}` : ""}`
   const evidence = {
     passed: result.code === 0,
     output,
-    ...(result.code === 0
-      ? {}
-      : { fingerprint: createHash("sha256").update(output).digest("hex") }),
+    ...(result.code === 0 ? {} : { fingerprint: failureFingerprint(output) }),
     timedOut: result.timedOut,
   }
   log(`gate '${gate.name}': exit ${result.code} after ${Date.now() - started} ms`)
