@@ -788,9 +788,12 @@ and may not even be callable).
   minor, means rejection. If a reviewer labels findings `ACCEPT`, the host
   treats the reply as `REJECT` and preserves those findings for the fix pass.
 - **Conflict replay**: a landing that conflicts with the plan branch is
-  replayed into the task worktree and sent back to the implementer; the merge
-  budget refills rather than immediately failing the task; conflict edits
-  require gates and fresh independent acceptance before another landing attempt.
+  replayed into the task worktree and sent back to the implementer; each
+  landing attempt, including every conflict replay, spends one of the task's 9
+  persisted merge attempts (the budget survives resumes and is re-armed only
+  when a failed task is explicitly retried), and an exhausted budget fails the
+  task closed; conflict edits require gates and fresh independent acceptance
+  before another landing attempt.
 - **Integration review**: after every task lands, gates run on the plan branch
   and a reviewer judges `base..HEAD` against the plan documents and every
   Done when; findings go to a fix pass. Progress is persisted in the checkpoint
