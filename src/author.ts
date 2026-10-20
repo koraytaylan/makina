@@ -184,13 +184,10 @@ async function publishDraft(publication: DraftPublication): Promise<string | { r
     })
     const collision = await numberCollision(root, publishAs)
     if (collision) return { refusal: collision }
+    if (publishAs !== name) await rewritePlanName(dest, name, publishAs)
+    // Validate only the final content: the commit below publishes exactly this copy.
     const copiedIssue = await copiedDraftIssue(dest, publishAs)
     if (copiedIssue) return { refusal: copiedIssue }
-    if (publishAs !== name) {
-      await rewritePlanName(dest, name, publishAs)
-      const rewrittenIssue = await copiedDraftIssue(dest, publishAs)
-      if (rewrittenIssue) return { refusal: rewrittenIssue }
-    }
     await gitOk(root, ["add", "--", rel])
     await gitOk(root, ["commit", "-m", `chore: author plan ${publishAs}`, "--", rel])
     committed = true
