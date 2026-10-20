@@ -694,13 +694,13 @@ function withActivity<T>(options: {
 }
 
 /** The `makina_plan` actions, in schema order; the planning host parses its own input. */
-const PLANNING_ACTIONS = ["discover", "author", "packet", "checkpoint"] as const
+const PLANNING_ACTIONS = ["discover", "author", "packet", "retire", "checkpoint"] as const
 
 function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning): void {
   editor.add({
     name: "plan",
     description:
-      "Main-chat planning control: discover high-level decomposition, then author the agreed plans on one committed branch through nested, concurrency-limited packet authors and scoped independent architect reviews; bound plan architects alone may request packet authors or checkpoints; never approves or implements. Call it as `return await tools.makina.plan(...)` in Code Mode; an unreturned call yields null, which is not a planning failure.",
+      "Main-chat planning control: discover high-level decomposition, then author the agreed plans on one committed branch through nested, concurrency-limited packet authors and scoped independent architect reviews; bound plan architects alone may request packet authors, packet retirements or checkpoints; never approves or implements. Call it as `return await tools.makina.plan(...)` in Code Mode; an unreturned call yields null, which is not a planning failure.",
     input: {
       type: "object",
       properties: {
@@ -753,6 +753,7 @@ const PLANNING_ACTIVITY: Readonly<Record<PlanningAction, string>> = {
   discover: "Planning discovery is still active; the host is investigating the repository.",
   author: "Planning authoring is still active; the host is authoring and reviewing the plan batch.",
   packet: "A nested packet author is still writing its task packet.",
+  retire: "The host is retiring an obsolete task packet.",
   checkpoint: "The host is committing the plan checkpoint.",
 }
 

@@ -131,9 +131,10 @@ when a proof fails.
 - Planning tools in other locations route admitted sessions to their owning host,
   preserving scoped authority and one concurrency budget; disposing that owner
   cancels its work and revokes bindings, while disposing an unrelated instance
-  does not. Bound plan architects may request only `packet` and `checkpoint`;
-  invalid actions or packet arguments rejected before dispatch can be corrected in
-  the same session without aborting the batch or starting a worker. Admitted
+  does not. Bound plan architects may request only `packet`, `retire` (remove an
+  obsolete committed task packet through a host commit) and `checkpoint`; invalid
+  actions or packet arguments rejected before dispatch can be corrected in the same
+  session without aborting the batch or starting a worker. Admitted
   delegation failures still stop with their original cause instead of spending
   the structural-review budget, and missing packets retain the author's blocker.
   Packet files must also have a successful nested-author commit in the live run;

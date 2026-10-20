@@ -23,6 +23,8 @@ type ConfigTool = (input: unknown, sessionID?: string) => Promise<{ content: str
 
 /** A registered server tool as the fixture's editor captured it. */
 interface RegisteredTool {
+  description?: string
+  input?: { properties?: Record<string, { enum?: string[] }> }
   execute: (input: unknown, execution: unknown) => Promise<{ content: string }>
 }
 
@@ -152,10 +154,24 @@ test("the planning tool heartbeat names each action instead of calling every cal
   expect(await details("packet")).toEqual([
     "A nested packet author is still writing its task packet.",
   ])
+  expect(await details("retire")).toEqual(["The host is retiring an obsolete task packet."])
   expect(await details("checkpoint")).toEqual(["The host is committing the plan checkpoint."])
   expect(await details("toString")).toEqual([
     "Planning discovery is still active; the host is investigating the repository.",
   ])
+})
+
+test("the planning tool schema accepts every action the planning host implements", async () => {
+  await fixture()
+  const plan = registeredTools.get("plan")
+  expect(plan?.input?.properties?.action?.enum).toEqual([
+    "discover",
+    "author",
+    "packet",
+    "retire",
+    "checkpoint",
+  ])
+  expect(plan?.description).toContain("packet authors, packet retirements or checkpoints")
 })
 
 test("config tool rejects malformed values and relative roots without writing", async () => {
