@@ -563,13 +563,26 @@ async function integrationGateRound(options: {
   }
 }
 
-async function checkedIntegrationVerdict(
+/** The committed integration head a review round pins, with its review range. */
+interface PinnedReview {
+  reviewedHead: string
+  snapshot: string
+  reviewBase: string
+  incremental: boolean
+  hasDelta: boolean
+}
+
+/**
+ * Pin the clean integration head and its review range, or block. A dirty
+ * checkout here is host or gate state, never a reviewer mutation, and must not
+ * reach a reviewer or a fix commit. With no reviewed head the base itself is
+ * under review, so a head equal to the run base has nothing reviewed to accept
+ * and fails closed rather than starting from a synthetic acceptance.
+ */
+async function pinIntegrationReview(
   options: IntegrationRoundOptions,
-  gatesOutput: string,
-): Promise<CheckedVerdict> {
-  const { deps, checkpoint, integrationWorktree, progress, round } = options
-  // Review pins a committed head: a dirty checkout here is host or gate state,
-  // never a reviewer mutation, and must not reach a reviewer or a fix commit.
+): Promise<PinnedReview | { kind: "blocked"; detail: string }> {
+  const { checkpoint, integrationWorktree, progress, round } = options
   if (!(await statusClean(integrationWorktree))) {
     return {
       kind: "blocked",
@@ -581,6 +594,25 @@ async function checkedIntegrationVerdict(
   const reviewBase = progress.reviewedHead ?? checkpoint.base
   const incremental = reviewBase !== checkpoint.base
   const hasDelta = reviewBase !== reviewedHead
+  if (!(hasDelta || incremental)) {
+    return {
+      kind: "blocked",
+      detail: `round ${round}: the integration head equals the run base; there is no reviewed implementation to accept`,
+    }
+  }
+  return { reviewedHead, snapshot, reviewBase, incremental, hasDelta }
+}
+
+async function checkedIntegrationVerdict(
+  options: IntegrationRoundOptions,
+  gatesOutput: string,
+): Promise<CheckedVerdict> {
+  const { deps, checkpoint, progress } = options
+  const pinned = await pinIntegrationReview(options)
+  if ("kind" in pinned) return pinned
+  const { reviewedHead, snapshot, reviewBase, incremental, hasDelta } = pinned
+  // Only an incremental closure starts from this seed without a delta, and it
+  // always proceeds to the fresh bounded delta-closure review below.
   let verdict: Verdict | null = { verdict: "ACCEPT", findings: [] }
   if (hasDelta) {
     const delta = await runDeltaReview(options, {
@@ -593,7 +625,7 @@ async function checkedIntegrationVerdict(
     if ("kind" in delta) return delta
     verdict = delta.verdict
   }
-  const changed = await verifyReadOnlyReview(options, reviewedHead, snapshot)
+  const changed = await verifyReadOnlyReview(options, snapshot)
   if (changed) return changed
   if (verdict !== null) {
     progress.reviewedHead = reviewedHead
@@ -676,7 +708,7 @@ async function runDeltaReview(
         worktree: integrationWorktree,
         progress: integrationReviewReporter(deps, round, reviewStarted),
       }),
-      (request) => judgeIntegrationScope(options, reviewedHead, snapshot, request),
+      (request) => judgeIntegrationScope(options, snapshot, request),
     )
     return { verdict }
   } catch (error) {
@@ -689,19 +721,13 @@ async function runDeltaReview(
 /** Confirm no reviewer mutated the pinned integration checkout before recording its verdict. */
 async function verifyReadOnlyReview(
   options: IntegrationRoundOptions,
-  reviewedHead: string,
   snapshot: string,
 ): Promise<CheckedVerdict | undefined> {
   const { deps, checkpoint, integrationWorktree, round } = options
   if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) {
     return { kind: "changed" }
   }
-  if (
-    (await revParse(integrationWorktree, "HEAD")) === reviewedHead &&
-    (await statusClean(integrationWorktree)) &&
-    (await checkoutSnapshot(integrationWorktree)) === snapshot
-  )
-    return undefined
+  if (await checkoutUnchanged(integrationWorktree, snapshot)) return undefined
   await integrationFix(deps, {
     integrationWorktree,
     round,
@@ -771,13 +797,12 @@ class IntegrationReviewChangedError extends Error {}
 
 async function judgeIntegrationScope(
   options: IntegrationRoundOptions,
-  head: string,
   snapshot: string,
   request: IntegrationReviewRequest,
 ): Promise<IntegrationDecision | null> {
   const { deps, integrationWorktree, round } = options
   if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
-  await assertIntegrationSnapshot(integrationWorktree, head, snapshot)
+  await assertIntegrationSnapshot(integrationWorktree, snapshot)
   const worktree = request.directory ?? integrationWorktree
   deps.log(
     `Integration review round ${round}${request.label ? `: ${request.label}` : ""}; ${Buffer.byteLength(request.packet)} UTF-8 packet bytes`,
@@ -798,23 +823,27 @@ async function judgeIntegrationScope(
         "Integration reviewer changed its isolated review checkout",
       )
   } finally {
-    await assertIntegrationSnapshot(integrationWorktree, head, snapshot)
+    await assertIntegrationSnapshot(integrationWorktree, snapshot)
   }
   if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
   return decision
 }
 
-async function assertIntegrationSnapshot(
-  worktree: string,
-  head: string,
-  snapshot: string,
-): Promise<void> {
-  if (
-    (await revParse(worktree, "HEAD")) !== head ||
-    !(await statusClean(worktree)) ||
-    (await checkoutSnapshot(worktree)) !== snapshot
-  )
+async function assertIntegrationSnapshot(worktree: string, snapshot: string): Promise<void> {
+  if (!(await checkoutUnchanged(worktree, snapshot)))
     throw new IntegrationReviewChangedError("Integration reviewer changed the pinned checkout")
+}
+
+/**
+ * Whether the pinned integration checkout is unchanged since review began.
+ * Snapshot equality alone suffices: `checkedIntegrationVerdict` takes the
+ * snapshot right after `statusClean` passes, and the snapshot hashes HEAD's
+ * rev-parse output, the branch, staged and unstaged diffs, porcelain status and
+ * every untracked entry, so an equal snapshot means the same HEAD and a checkout
+ * that is still clean.
+ */
+async function checkoutUnchanged(worktree: string, snapshot: string): Promise<boolean> {
+  return (await checkoutSnapshot(worktree)) === snapshot
 }
 
 async function integrationReviewPacket(options: {
@@ -971,10 +1000,10 @@ function runFinalReviewDecision(input: {
         worktree: integrationWorktree,
         progress: (progress) => reporter({ ...progress, label: "final delta-closure review" }),
       }),
-      (request) => judgeIntegrationScope(options, reviewedHead, snapshot, request),
+      (request) => judgeIntegrationScope(options, snapshot, request),
     )
   }
-  return judgeIntegrationScope(options, reviewedHead, snapshot, {
+  return judgeIntegrationScope(options, snapshot, {
     packet: `${packet}\n${integrationReceiptInstructions(id)}`,
     label: "final delta-closure review",
     id,
