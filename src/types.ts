@@ -170,7 +170,11 @@ export interface TaskCheckpoint {
   implementation?: TaskImplementation
   /** Once true, no further developer is authorized until an explicit retry of the failed task. */
   architectTakenOver?: boolean
-  /** Transient (model/network) retries used, not consuming gate/review caps. */
+  /**
+   * Task-cumulative, resume-surviving budget of fresh-session restarts used for
+   * lost or silent role sessions and coordinators, reset only by an explicit
+   * retry of a failed task; it never consumes gate or review caps.
+   */
   transientRetries: number
   /** Gate attempts consumed. */
   gateAttempts: number
