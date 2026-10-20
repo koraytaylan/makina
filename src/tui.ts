@@ -13,8 +13,7 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { parseFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from "./config.ts"
 import { type ConfigValues, editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { tryRepositoryRoot } from "./git.ts"
-import { invokingLocation, makinaCommand, showCancelledToast } from "./tuiCommand.ts"
+import { makinaCommand, requireRepositoryRoot, showCancelledToast } from "./tuiCommand.ts"
 import { registerMakinaDashboard } from "./tuiDashboard.tsx"
 import { registerRoleModelPickers } from "./tuiModel.ts"
 import { registerFactoryProgress } from "./tuiProgress.ts"
@@ -22,7 +21,7 @@ import { registerStopCommand } from "./tuiStop.ts"
 import type { FactoryConfig } from "./types.ts"
 
 const MAX_CONCURRENCY_PROMPTS = 3
-/** How long the settings refusal and written-summary toasts stay visible. */
+/** How long the written-summary toast stays visible. */
 const TOAST_DURATION_MS = 6000
 
 /** TUI entrypoint for guided settings and the plan/factory dashboard. */
@@ -55,10 +54,8 @@ export default Plugin.define({
 
 /** Edit only confirmed settings in a Git checkout, validating the full result without model calls. */
 async function runConfig(context: TuiContext): Promise<void> {
-  const { directory } = invokingLocation(context)
-  const root = await tryRepositoryRoot(directory)
+  const root = await requireRepositoryRoot(context, "Makina config refused")
   if (!root) {
-    showRefusedToast(context, directory)
     return
   }
   const loaded = await loadSettings(context, root)
@@ -83,15 +80,6 @@ async function runConfig(context: TuiContext): Promise<void> {
     return
   }
   showWrittenToast(context, persisted.before, persisted.after)
-}
-
-function showRefusedToast(context: TuiContext, directory: string): void {
-  context.ui.toast.show({
-    title: "Makina config refused",
-    message: `${directory} is not a git repository — the factory works inside git repositories only`,
-    variant: "error",
-    duration: TOAST_DURATION_MS,
-  })
 }
 
 function showUnchangedToast(context: TuiContext): void {

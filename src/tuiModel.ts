@@ -8,8 +8,12 @@ import {
   writeFactoryConfigText,
 } from "./config.ts"
 import { editedAllRoleModels, editedRoleModel } from "./configModelEdit.ts"
-import { repositoryRoot } from "./git.ts"
-import { invokingLocation, makinaCommand, showCancelledToast } from "./tuiCommand.ts"
+import {
+  invokingLocation,
+  makinaCommand,
+  requireRepositoryRoot,
+  showCancelledToast,
+} from "./tuiCommand.ts"
 
 const INHERIT_MODEL = "inherit"
 const ROLE_LABELS: Record<ModelRole, string> = {
@@ -42,9 +46,9 @@ function registerRoleModelPickers(context: TuiContext): void {
 function roleModelCommand(context: TuiContext, role: ModelRole): KeymapCommand {
   return makinaCommand(context, {
     id: `makina.${role}-model`,
-    title: `Makina ${role} model`,
+    title: `Makina ${ROLE_LABELS[role]} model`,
     slash: `makina-${role}-model`,
-    failureTitle: `Makina ${role} model failed`,
+    failureTitle: `${ROLE_LABELS[role]} model failed`,
     run: (current) => runRoleModelPicker(current, role),
   })
 }
@@ -61,7 +65,10 @@ function modelResetCommand(context: TuiContext): KeymapCommand {
 
 /** Remove every role override in one edit so all roles inherit the main chat model. */
 async function resetRoleModels(context: TuiContext): Promise<void> {
-  const root = await repositoryRoot(invokingLocation(context).directory)
+  const root = await requireRepositoryRoot(context, "Makina model reset refused")
+  if (!root) {
+    return
+  }
   const text = await readFactoryConfigText(root)
   const next = editedAllRoleModels(text)
   if (next === text) {
@@ -80,8 +87,11 @@ async function resetRoleModels(context: TuiContext): Promise<void> {
 }
 
 async function runRoleModelPicker(context: TuiContext, role: ModelRole): Promise<void> {
+  const root = await requireRepositoryRoot(context, `${ROLE_LABELS[role]} model refused`)
+  if (!root) {
+    return
+  }
   const location = invokingLocation(context)
-  const root = await repositoryRoot(location.directory)
   const config = parseFactoryConfig(await readFactoryConfigText(root))
   await context.data.location.model.sync(location)
   const catalog = context.data.location.model.list(location)
@@ -116,7 +126,7 @@ async function pickRoleModel(
 ): Promise<string | null | undefined> {
   const models = catalog.filter((candidate) => candidate.enabled).toSorted(compareModels)
   const selected = await context.ui.dialog.select({
-    title: `Makina ${role} model`,
+    title: `Makina ${ROLE_LABELS[role]} model`,
     placeholder: "Search models or providers…",
     current: current?.split("#")[0] ?? INHERIT_MODEL,
     options: modelOptions(models),

@@ -1,6 +1,7 @@
 import type { KeymapCommand } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { errorMessage } from "./errorMessage.ts"
+import { tryRepositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
 
 /** The host location a TUI command acts on. */
@@ -54,4 +55,29 @@ export function showCancelledToast(context: TuiContext): void {
 /** The location a TUI command was invoked from, or the host default when none is attached. */
 export function invokingLocation(context: TuiContext): TuiLocation {
   return context.location ?? context.data.location.default()
+}
+
+/** How long a non-repository refusal stays visible, long enough to read the reason. */
+export const REFUSAL_TOAST_DURATION_MS = 6000
+
+/**
+ * The checkout root a settings command acts on, or undefined after one refusal
+ * toast titled `refusalTitle` when the invoking location is not inside a Git
+ * repository. Callers stop on undefined before reading or writing anything.
+ */
+export async function requireRepositoryRoot(
+  context: TuiContext,
+  refusalTitle: string,
+): Promise<string | undefined> {
+  const { directory } = invokingLocation(context)
+  const root = await tryRepositoryRoot(directory)
+  if (root === undefined) {
+    context.ui.toast.show({
+      title: refusalTitle,
+      message: `${directory} is not a git repository — the factory works inside git repositories only`,
+      variant: "error",
+      duration: REFUSAL_TOAST_DURATION_MS,
+    })
+  }
+  return root
 }

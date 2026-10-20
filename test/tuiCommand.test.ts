@@ -1,7 +1,16 @@
 import { expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { ToastOptions } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { invokingLocation, makinaCommand } from "../src/tuiCommand.ts"
+import { gitOk } from "../src/git.ts"
+import {
+  invokingLocation,
+  makinaCommand,
+  REFUSAL_TOAST_DURATION_MS,
+  requireRepositoryRoot,
+} from "../src/tuiCommand.ts"
 
 function toastContext(): { context: TuiContext; toasts: Promise<ToastOptions> } {
   const shown = Promise.withResolvers<ToastOptions>()
@@ -63,4 +72,30 @@ test("the invoking location prefers the attached location over the host default"
   const data = { location: { default: () => defaultLocation } }
   expect(invokingLocation({ location: attached, data } as unknown as TuiContext)).toBe(attached)
   expect(invokingLocation({ data } as unknown as TuiContext)).toBe(defaultLocation)
+})
+
+test("the repository requirement resolves a checkout root and refuses anything else once", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "makina-require-root-"))
+  try {
+    const shown: ToastOptions[] = []
+    const context = {
+      location: { directory },
+      ui: { toast: { show: (toast: ToastOptions) => shown.push(toast) } },
+    } as unknown as TuiContext
+    expect(await requireRepositoryRoot(context, "Example refused")).toBeUndefined()
+    expect(shown).toEqual([
+      {
+        title: "Example refused",
+        message: `${directory} is not a git repository — the factory works inside git repositories only`,
+        variant: "error",
+        duration: REFUSAL_TOAST_DURATION_MS,
+      },
+    ])
+    await gitOk(directory, ["init", "-q", "-b", "main"])
+    const root = await requireRepositoryRoot(context, "Example refused")
+    expect(root).toBe((await gitOk(directory, ["rev-parse", "--show-toplevel"])).trim())
+    expect(shown).toHaveLength(1)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })

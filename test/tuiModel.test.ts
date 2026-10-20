@@ -6,9 +6,12 @@ import type { DialogSelectOptions, KeymapCommand, ToastOptions } from "@opencode
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { MODEL_ROLES, type ModelRole, parseFactoryConfig } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
+import { REFUSAL_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
 import { registerRoleModelPickers } from "../src/tuiModel.ts"
 
 const dirs: string[] = []
+/** The capitalized role name every picker title and toast shows. */
+const roleLabel = (role: ModelRole) => role.charAt(0).toUpperCase() + role.slice(1)
 const CHAT_MODEL = { providerID: "example", modelID: "chat", variant: "high" }
 const CATALOG = [
   { providerID: "example", id: "small", name: "Small Model", enabled: true, variants: [] },
@@ -130,7 +133,7 @@ function run(
 test("registers a palette and slash command without a model turn", async () => {
   const h = await fixture()
   expect(h.commands.get("makina.architect-model")).toMatchObject({
-    title: "Makina architect model",
+    title: "Makina Architect model",
     palette: true,
     slash: { name: "makina-architect-model" },
   })
@@ -319,7 +322,7 @@ test("refuses unsupported table syntax without changing existing settings", asyn
 test.each(MODEL_ROLES)("%s registers matching slash and palette commands", async (role) => {
   const h = await fixture()
   expect(h.commands.get(`makina.${role}-model`)).toMatchObject({
-    title: `Makina ${role} model`,
+    title: `Makina ${roleLabel(role)} model`,
     palette: true,
     slash: { name: `makina-${role}-model` },
   })
@@ -358,10 +361,10 @@ test.each(MODEL_ROLES)(
   "%s saves its selected variant without changing another role or the chat",
   async (role) => {
     const h = await fixture({ text: WITH_ALL_MODELS, answers: ["openai/team/large", "high"] })
-    const label = role.charAt(0).toUpperCase() + role.slice(1)
+    const label = roleLabel(role)
     expect(await run(h, role)).toMatchObject({ title: `${label} model saved`, variant: "success" })
     expect(h.dialogs[0]).toMatchObject({
-      title: `Makina ${role} model`,
+      title: `Makina ${label} model`,
       current: "openai/team/large",
     })
     expect(h.dialogs[1]).toMatchObject({ title: `${label} variant · Large Model`, current: "low" })
@@ -402,12 +405,39 @@ test.each(MODEL_ROLES)(
 )
 
 test.each(MODEL_ROLES)("%s reports errors with the corresponding role label", async (role) => {
-  const h = await fixture({ git: false })
+  const h = await fixture({ text: "concurrency = 0\n" })
   expect(await run(h, role)).toMatchObject({
-    title: `Makina ${role} model failed`,
+    title: `${roleLabel(role)} model failed`,
     variant: "error",
   })
   expect(h.select).not.toHaveBeenCalled()
+  expect(await readFile(h.path, "utf8")).toBe("concurrency = 0\n")
+})
+
+test.each(MODEL_ROLES)(
+  "%s refuses a non-repository location like /makina-config, before any read or write",
+  async (role) => {
+    const h = await fixture({ git: false })
+    expect(await run(h, role)).toEqual({
+      title: `${roleLabel(role)} model refused`,
+      message: `${h.location.directory} is not a git repository — the factory works inside git repositories only`,
+      variant: "error",
+      duration: REFUSAL_TOAST_DURATION_MS,
+    })
+    expect(h.sync).not.toHaveBeenCalled()
+    expect(h.select).not.toHaveBeenCalled()
+    expect(await Bun.file(h.path).exists()).toBe(false)
+  },
+)
+
+test("model reset refuses a non-repository location before any read or write", async () => {
+  const h = await fixture({ git: false })
+  h.commands.get("makina.model-reset")?.run()
+  expect(await h.completion).toMatchObject({
+    title: "Makina model reset refused",
+    message: `${h.location.directory} is not a git repository — the factory works inside git repositories only`,
+    variant: "error",
+  })
   expect(await Bun.file(h.path).exists()).toBe(false)
 })
 
