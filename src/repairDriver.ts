@@ -4,6 +4,7 @@ import { isAbsolute, relative } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { checkoutSnapshot, frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
 import { factoryDir, loadCheckpoint } from "./checkpoint.ts"
+import { compareCodeUnits } from "./compare.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
@@ -567,7 +568,7 @@ async function factoryStateSlugs(root: string): Promise<string[]> {
 async function interruptedPlans(root: string): Promise<string[]> {
   const slugs = (await factoryStateSlugs(root))
     .filter((slug) => planDirectoryPattern.test(slug))
-    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+    .sort(compareCodeUnits)
   const required = await Promise.all(
     slugs.map(async (slug) => {
       const published = await resolvePlanDir(root, planRecordDir(slug)).then(

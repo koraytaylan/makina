@@ -3,6 +3,7 @@ import { constants, type Stats } from "node:fs"
 import { lstat, open, readdir, realpath } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
 import process from "node:process"
+import { compareCodeUnits } from "./compare.ts"
 import type { GateResult } from "./gates.ts"
 import { forEachSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
@@ -51,11 +52,6 @@ export interface ProofLookup {
   proof?: GateResult
   /** Absent when the gate declares no inputs or its inputs could not be keyed yet. */
   digest?: string
-}
-
-/** Order strings by UTF-16 code units, independently of the host locale. */
-function compareCodeUnits(left: string, right: string): number {
-  return Number(left > right) - Number(left < right)
 }
 
 /** The cache key for one input digest under one checking mode. */
