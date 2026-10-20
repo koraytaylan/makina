@@ -737,6 +737,22 @@ test("recovery honours an approved amendment made after tasks landed", async () 
   await verifyFactoryRunRecovery(h.root, SLUG)
 })
 
+test("recovery refuses a published plan record that drifted after the approved amendment", async () => {
+  const h = await completedFixture()
+  await writeFile(join(h.path, REL, "SCOPE.md"), "# Amended scope\n")
+  const amendment = await commit(h.path)
+  h.checkpoint.planApproved = amendment
+  await saveCheckpoint(h.root, h.checkpoint)
+  await writeFile(join(h.root, REL, "SCOPE.md"), "# Unapproved published scope\n")
+  await commit(h.root)
+  const state = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
+  await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(
+    "published plan record changed after the approved amendment",
+  )
+  expect(await revParse(h.path, "HEAD")).toBe(amendment)
+  expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(state)
+})
+
 test("recovery restores a plan record directory deleted in a preserved checkout", async () => {
   const h = await fixture()
   await gitOk(h.path, ["rm", "-rq", "--", REL])

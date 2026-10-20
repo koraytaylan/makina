@@ -1,12 +1,18 @@
 import { afterEach, expect, test } from "bun:test"
-import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
-import { integrationEditsSnapshot } from "../src/integrationEdits.ts"
+import {
+  integrationEditsFingerprint,
+  integrationEditsSnapshot,
+  protectedPlanRecordsDirty,
+  readCheckoutEntry,
+} from "../src/integrationEdits.ts"
 
 const roots: string[] = []
 const EXECUTABLE_MODE = 0o755
+const SHA256_HEX = /^[0-9a-f]{64}$/u
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
@@ -56,4 +62,83 @@ test("interrupted edit snapshots cover staged/unstaged binary bytes, deletions, 
   expect(await readFile(index)).toEqual(before)
   expect(await gitOk(root, ["status", "--porcelain"])).toBe(status)
   expect(await revParse(root, "HEAD")).toBe(head)
+})
+
+async function repository(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "makina-integration-edits-"))
+  roots.push(root)
+  await gitOk(root, ["init", "-q", "-b", "develop"])
+  await gitOk(root, ["config", "user.name", "test"])
+  await gitOk(root, ["config", "user.email", "test@example.invalid"])
+  await mkdir(join(root, "docs/plans/0001-plan"), { recursive: true })
+  await writeFile(join(root, "docs/plans/0001-plan/PLAN.md"), "# Plan\n")
+  await writeFile(join(root, "tracked.ts"), "export {}\n")
+  await commitAll(root, "test: plan records")
+  return root
+}
+
+test.each([
+  [
+    "unstaged",
+    async (root: string) => writeFile(join(root, "docs/plans/0001-plan/PLAN.md"), "x\n"),
+  ],
+  [
+    "staged",
+    async (root: string) => {
+      await writeFile(join(root, "docs/plans/0001-plan/PLAN.md"), "x\n")
+      await gitOk(root, ["add", "docs/plans"])
+    },
+  ],
+  [
+    "untracked",
+    async (root: string) => writeFile(join(root, "docs/plans/0001-plan/NEW.md"), "x\n"),
+  ],
+])("snapshots refuse %s protected plan-record edits", async (_kind, edit) => {
+  const root = await repository()
+  await writeFile(join(root, "tracked.ts"), "export const ok = true\n")
+  expect(await protectedPlanRecordsDirty(root)).toBe(false)
+  await integrationEditsSnapshot(root)
+  await edit(root)
+  expect(await protectedPlanRecordsDirty(root)).toBe(true)
+  await expect(integrationEditsSnapshot(root)).rejects.toThrow(
+    "refused: interrupted integration edits change protected plan records",
+  )
+  // The fingerprint itself never judges ownership; admission pins the dirty records too.
+  expect(await integrationEditsFingerprint(root)).toMatch(SHA256_HEX)
+})
+
+test("fingerprints refuse an untracked nested repository instead of silently skipping its bytes", async () => {
+  const root = await repository()
+  const nested = join(root, "vendor/nested")
+  await mkdir(nested, { recursive: true })
+  await gitOk(nested, ["init", "-q"])
+  expect(
+    (await gitOk(root, ["ls-files", "--others", "--exclude-standard", "-z"])).split("\0"),
+  ).toContain("vendor/nested/")
+  await expect(integrationEditsFingerprint(root)).rejects.toThrow(
+    "refused: unsupported interrupted integration file: vendor/nested/",
+  )
+})
+
+test("checkout entries distinguish missing, unsupported, file and symlink paths", async () => {
+  const root = await repository()
+  await symlink("tracked.ts", join(root, "link"))
+  expect(await readCheckoutEntry(join(root, "absent"))).toEqual({ kind: "missing" })
+  expect((await readCheckoutEntry(join(root, "docs"))).kind).toBe("unsupported")
+  const file = await readCheckoutEntry(join(root, "tracked.ts"))
+  expect(file.kind === "content" && file.content.toString()).toBe("export {}\n")
+  const link = await readCheckoutEntry(join(root, "link"))
+  expect(link.kind === "content" && link.content.toString()).toBe("tracked.ts")
+})
+
+test("fingerprints ignore user diff color, external diff and textconv configuration", async () => {
+  const root = await repository()
+  await writeFile(join(root, "tracked.ts"), "export const changed = true\n")
+  const plain = await integrationEditsFingerprint(root)
+  await mkdir(join(root, ".git/info"), { recursive: true })
+  await writeFile(join(root, ".git/info/attributes"), "*.ts diff=noisy\n")
+  await gitOk(root, ["config", "color.ui", "always"])
+  await gitOk(root, ["config", "diff.external", "false"])
+  await gitOk(root, ["config", "diff.noisy.textconv", "date +%s%N"])
+  expect(await integrationEditsFingerprint(root)).toBe(plain)
 })

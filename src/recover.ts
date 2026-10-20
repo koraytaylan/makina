@@ -17,6 +17,7 @@ import {
   integrationEditsFingerprint,
   integrationEditsSnapshot,
   PLAN_RECORDS_ROOT,
+  protectedPlanRecordsDirty,
 } from "./integrationEdits.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
 import { frontmatterHeaderPattern, planDirectoryPattern } from "./patterns.ts"
@@ -126,7 +127,7 @@ export async function verifiedExecutionBaseline(
     ? undefined
     : await loadIntegratedPlan(root, checkout.path, checkpoint.planDir, {
         integration,
-        dirty: await planRecordDirty(checkout.path),
+        dirty: await protectedPlanRecordsDirty(checkout.path),
       })
   return {
     plan: executionProgressPlan(plan, checkpoint, integrated),
@@ -162,17 +163,6 @@ function integrationOverlay(
     checkout,
     resumableIntegrationEdits(plan, admission.checkpoint!, checkout),
   )
-}
-
-async function planRecordDirty(checkout: string): Promise<boolean> {
-  const status = await gitOk(checkout, [
-    "status",
-    "--porcelain",
-    "--untracked-files=all",
-    "--",
-    PLAN_RECORDS_ROOT,
-  ])
-  return status.trim() !== ""
 }
 
 /**
@@ -329,7 +319,7 @@ export async function preserveIntegrationEdits(
 
 /** Roles never write approved plan records; discard such overlay edits before preserving the remainder. */
 async function discardProtectedPlanEdits(checkout: string): Promise<boolean> {
-  if (!(await planRecordDirty(checkout))) return false
+  if (!(await protectedPlanRecordsDirty(checkout))) return false
   await restorePlanRecord(checkout, PLAN_RECORDS_ROOT)
   return true
 }
