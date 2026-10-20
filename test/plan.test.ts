@@ -4,9 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   approveCommandPrefixPattern,
+  commandArgument,
   frontmatterHeaderPattern,
   implementCommandPrefixPattern,
   planCommandPrefixPattern,
+  repairCommandPrefixPattern,
 } from "../src/patterns.ts"
 import { loadPlan, readFrontmatter, validatePlan, withFrontmatter } from "../src/plan.ts"
 
@@ -366,7 +368,18 @@ describe("command prefixes", () => {
     [planCommandPrefixPattern, "/makina-plan-approve plans/x", "/makina-plan-approve plans/x"],
     [implementCommandPrefixPattern, "/makina-implementx", "/makina-implementx"],
   ])("%p strips %p to %p", (pattern, text, argument) => {
-    expect(text.trim().replace(pattern, "").trim()).toBe(argument)
+    expect(commandArgument(text, pattern)).toBe(argument)
+  })
+
+  test.each([
+    [undefined, ""],
+    ["", ""],
+    ["   ", ""],
+    ["  /makina-repair   fix plan x \n", "fix plan x"],
+    ["/makina-repair\tfix x\n\nkeep y", "fix x\n\nkeep y"],
+    ["  unrelated text  ", "unrelated text"],
+  ])("the repair argument of %p is %p", (text, argument) => {
+    expect(commandArgument(text, repairCommandPrefixPattern)).toBe(argument)
   })
 })
 

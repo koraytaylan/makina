@@ -1,7 +1,7 @@
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { repairCommandPrefixPattern } from "./patterns.ts"
+import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { repairPacket } from "./prompts.ts"
 import {
   RepairDriver,
@@ -112,10 +112,7 @@ export class RepairAgents {
     )
     run.config = config
     run.models = models
-    const instructions = (run.prompt.text ?? "")
-      .trim()
-      .replace(repairCommandPrefixPattern, "")
-      .trim()
+    const instructions = commandArgument(run.prompt.text, repairCommandPrefixPattern)
     run.targets = await repairRequiredTargets(run.root, instructions)
     run.packet = repairPacket({ root: run.root, instructions })
     run.brief = `${run.prompt.text ?? ""}\n\n${run.packet}\n\n${requiredTargetsNotice(run.targets)}`

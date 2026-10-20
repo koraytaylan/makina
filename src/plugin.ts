@@ -32,13 +32,19 @@ import { editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { planRecordPrefix } from "./executionContract.ts"
-import { type FactoryDeps, type FactoryStart, startFactory } from "./factory.ts"
+import {
+  type FactoryDeps,
+  type FactoryStart,
+  INTERRUPTED_BEFORE_START,
+  startFactory,
+} from "./factory.ts"
 import { repositoryRoot, tryRepositoryRoot } from "./git.ts"
 import { initializeMakina } from "./init.ts"
 import { moveInitializedSession } from "./initSession.ts"
 import { ignoreMessage, ignoreRejection } from "./noop.ts"
 import {
   approveCommandPrefixPattern,
+  commandArgument,
   implementCommandPrefixPattern,
   initCommandPrefixPattern,
   planCommandPrefixPattern,
@@ -78,8 +84,6 @@ const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5000
 const AUTO_RESUME_REGISTRY_KEY = Symbol.for("opencode-makina.auto-resumes")
 /** Abort reason for a host unload; saved checkpoints with it are auto-resumable. */
 const UNLOAD_REASON = "plugin unloaded"
-/** Refusal for a run whose caller was interrupted before the run was admitted. */
-const INTERRUPTED_BEFORE_START = "stopped safely before starting: implementation was interrupted"
 
 /**
  * One plugin instance's lifetime. Ending it aborts every pending admission and
@@ -1137,7 +1141,7 @@ function addInitCommand(editor: CommandEditor, context: PluginContext, api: Sess
     description:
       "Initialize this folder or a relative/absolute path, commit the scaffold on develop, and move this session there.",
     execute: async (input) => {
-      const folder = (input.prompt.text ?? "").trim().replace(initCommandPrefixPattern, "").trim()
+      const folder = commandArgument(input.prompt.text, initCommandPrefixPattern)
       const notify = notifier(api, input.sessionID)
       try {
         if (!api.move)
@@ -1203,7 +1207,7 @@ async function stopPlanCommand(api: SessionApi, input: CommandInvocation): Promi
   const notify = notifier(api, input.sessionID)
   try {
     const root = await sessionDirectory(api, input.sessionID)
-    const raw = (input.prompt.text ?? "").trim().replace(stopPlanCommandPrefixPattern, "").trim()
+    const raw = commandArgument(input.prompt.text, stopPlanCommandPrefixPattern)
     if (raw === "") throw new Error("pass a plan: /makina-stop-plan <plan>")
     const slug = basename(await resolvePlanDir(root, raw))
     await requestStop(root, slug, "chat")
@@ -1227,7 +1231,7 @@ function addImplementCommand(editor: CommandEditor, api: SessionApi): void {
 /** Record the command in the main conversation and return as soon as its prompt is admitted. */
 async function implementCommand(api: SessionApi, input: CommandInvocation): Promise<void> {
   const mode = input.delivery ?? "steer"
-  const raw = (input.prompt.text ?? "").trim().replace(implementCommandPrefixPattern, "").trim()
+  const raw = commandArgument(input.prompt.text, implementCommandPrefixPattern)
   const notify = notifier(api, input.sessionID)
   if (raw === "") {
     await notify.notice(
@@ -1305,7 +1309,7 @@ async function planCommand(
 ): Promise<void> {
   const { api, log, planning } = dependencies
   const mode = input.delivery ?? "steer"
-  const objective = (input.prompt.text ?? "").trim().replace(planCommandPrefixPattern, "").trim()
+  const objective = commandArgument(input.prompt.text, planCommandPrefixPattern)
   if (objective === "") {
     await notifier(api, input.sessionID).notice(
       "Usage: /makina-plan <objective> — e.g. /makina-plan add a retry budget to the HTTP client",
@@ -1362,7 +1366,7 @@ async function approvalCommand(
   input: CommandInvocation,
 ): Promise<void> {
   const { api, log, lifetime } = dependencies
-  const arg = (input.prompt.text ?? "").trim().replace(approveCommandPrefixPattern, "").trim()
+  const arg = commandArgument(input.prompt.text, approveCommandPrefixPattern)
   const notify = notifier(api, input.sessionID)
   let root: string
   try {

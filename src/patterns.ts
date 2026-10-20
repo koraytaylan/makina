@@ -33,8 +33,19 @@ const factoryRunsHeadingPattern = /^## Factory runs[ \t]*\r?$/mu
 // A level-one or level-two Markdown heading closes the section above it; deeper headings nest inside.
 const sectionHeadingPattern = /^#{1,2}[ \t]/mu
 
+/**
+ * The argument a slash command carries: the trimmed prompt text with the
+ * command's prefix removed and the remainder trimmed. A missing prompt and a
+ * bare command both yield the empty string; text that does not start with the
+ * command is returned trimmed but otherwise unchanged.
+ */
+function commandArgument(text: string | undefined, prefix: RegExp): string {
+  return (text ?? "").trim().replace(prefix, "").trim()
+}
+
 export {
   approveCommandPrefixPattern,
+  commandArgument,
   completeStatusPattern,
   decimalArgumentPattern,
   factoryRunsHeadingPattern,
