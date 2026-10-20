@@ -17,6 +17,7 @@ import {
   type DashboardPlan,
   type DashboardTask,
   executionMayBeLive,
+  isTaskPacketPath,
   loadDashboardPlans,
   runReason,
   sameDashboardPlans,
@@ -853,7 +854,7 @@ function fileTreeOption(
   const file = plan?.files[fileIndex]
   return {
     name: truncateLabel(`  ${file?.path ?? "unknown file"}`, labelLimit),
-    description: file?.path.startsWith("tasks/") ? "Task packet" : "Plan document",
+    description: file && isTaskPacketPath(file.path) ? "Task packet" : "Plan document",
   }
 }
 

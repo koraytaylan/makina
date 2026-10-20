@@ -254,3 +254,21 @@ test("gated packets stay listed, read as gated and are named in every task count
   const gatedRow = view.groups.flatMap((group) => group.rows).find((row) => row.task === gate)
   expect(gatedRow?.line).toMatch(GATED_ROW_LINE)
 })
+
+test("only direct task packets leave the document list; nested tasks/ markdown stays a file row", () => {
+  const packet = { ...task("a"), id: "a" }
+  const owner = plan("nested", [packet])
+  owner.files.push({ path: "tasks/notes/x.md", content: "Notes" })
+  const branches = [expand(owner, { kind: "tasks", planIndex: 0 })]
+  for (const header of tree([owner], branches).filter((item) => item.kind === "workstream")) {
+    branches.push(expand(owner, header))
+  }
+  const items = tree([owner], branches)
+  const files = items.filter((item) => item.kind === "file")
+  expect(files.map((item) => owner.files[item.fileIndex]?.path)).toEqual([
+    "PLAN.md",
+    "tasks/notes/x.md",
+  ])
+  const leaves = items.filter((item) => item.kind === "task")
+  expect(leaves.map((item) => owner.files[item.fileIndex]?.path)).toEqual(["tasks/a.md"])
+})

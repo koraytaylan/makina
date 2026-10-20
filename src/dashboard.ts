@@ -134,6 +134,14 @@ const MARKDOWN_FILE_PATTERN = /\.md$/iu
 /** Exact lowercase `tasks/` directory, like every tree and footer reader; any extension case. */
 const TASK_PACKET_PATTERN = new RegExp(`^${TASK_PACKETS_DIRECTORY}/(?<file>[^/]+\\.[Mm][Dd])$`, "u")
 
+/**
+ * True only for a direct `tasks/<file>.md` packet; markdown nested deeper under
+ * `tasks/` is an ordinary plan document, never a task, so it stays listed.
+ */
+export function isTaskPacketPath(path: string): boolean {
+  return TASK_PACKET_PATTERN.test(path)
+}
+
 /** Entry identity and labels for a directory whose listing failed for a reason other than absence. */
 interface UnreadableDirectory {
   slug: string

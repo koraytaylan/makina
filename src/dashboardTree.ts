@@ -1,4 +1,4 @@
-import type { DashboardPlan, DashboardTask } from "./dashboard.ts"
+import { type DashboardPlan, type DashboardTask, isTaskPacketPath } from "./dashboard.ts"
 import { dashboardTaskStatus, taskCountWithGated, taskTitleLabel } from "./dashboardTaskStatus.ts"
 import { TIMELINE_UNGROUPED_LABEL, type TimelineView, truncateLabel } from "./dashboardWaves.ts"
 
@@ -117,7 +117,7 @@ export function flattenTree(options: {
           { kind: "timeline" as const, planIndex },
           ...taskTree(plan, planIndex, views[planIndex], branches),
           ...plan.files.flatMap((file, fileIndex): TreeItem[] =>
-            file.path.startsWith("tasks/") ? [] : [{ kind: "file", planIndex, fileIndex }],
+            isTaskPacketPath(file.path) ? [] : [{ kind: "file", planIndex, fileIndex }],
           ),
         ]
       : []),
