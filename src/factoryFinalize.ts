@@ -98,14 +98,15 @@ async function taskPoolResult(
     return undefined
   }
   checkpoint.phase = "failed"
-  checkpoint.failureReason =
-    failed.length > 0
-      ? `task(s) ${failed.join(", ")} did not complete`
-      : `unfinished task(s) ${unfinished.map((task) => task.id).join(", ")} are blocked`
-  await saveCheckpoint(root, checkpoint)
   if (failed.length === 0) {
-    return `failed: unfinished task(s) ${unfinished.map((task) => task.id).join(", ")} have no runnable dependencies — refusing to complete ${plan.slug}`
+    // The checkpoint, dashboard and chat report name the same cause.
+    const cause = `unfinished task(s) ${unfinished.map((task) => task.id).join(", ")} have no runnable dependencies`
+    checkpoint.failureReason = cause
+    await saveCheckpoint(root, checkpoint)
+    return `failed: ${cause} — refusing to complete ${plan.slug}`
   }
+  checkpoint.failureReason = `task(s) ${failed.join(", ")} did not complete`
+  await saveCheckpoint(root, checkpoint)
   const blocked = runnable
     .filter((task) => statuses.get(task.id) !== "done" && !failed.includes(task.id))
     .map((task) => task.id)

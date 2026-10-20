@@ -1,0 +1,36 @@
+import { afterEach, expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { FactoryDeps, FactoryExecutionState } from "../src/factoryContext.ts"
+import { finalizeFactoryRun } from "../src/factoryFinalize.ts"
+import { noop } from "../src/noop.ts"
+import type { Checkpoint, Plan, Task } from "../src/types.ts"
+
+const SLUG = "0001-blocked-plan"
+const roots: string[] = []
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+})
+
+test("blocked unfinished tasks report the same cause in the checkpoint and the run report", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-finalize-"))
+  roots.push(root)
+  const deps = { root, plan: { slug: SLUG } as Plan, log: noop } as unknown as FactoryDeps
+  const checkpoint = { slug: SLUG, phase: "running", tasks: {} } as unknown as Checkpoint
+  const blocked = { id: "add-negate" } as Task
+  const state = {
+    checkpoint,
+    planBranch: `makina/${SLUG}`,
+    runnable: [blocked],
+    statuses: new Map([[blocked.id, "todo"]]),
+    failed: [],
+  } as unknown as FactoryExecutionState
+  const report = await finalizeFactoryRun(deps, state)
+  const cause = "unfinished task(s) add-negate have no runnable dependencies"
+  expect(report).toBe(`failed: ${cause} — refusing to complete ${SLUG}`)
+  // The saved checkpoint is this object, so the dashboard reads the same cause.
+  expect(checkpoint.phase).toBe("failed")
+  expect(checkpoint.failureReason).toBe(cause)
+})
