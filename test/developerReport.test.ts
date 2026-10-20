@@ -173,6 +173,27 @@ test("a fenced numeric diagnostic does not leave an empty fence that hides the r
   )
 })
 
+test("a fence holding only several numeric diagnostics is removed whole", () => {
+  const report = completeReport("Proof passed")
+  const fencedReport = `\`\`\`json\n${report}\n\`\`\``
+  const counts = `\`\`\`json\n{"passed":3,"failed":0}\n{"passed":1,"failed":0}\n\`\`\``
+  expect(parseDeveloperReport(`Runs:\n${counts}\nReport:\n${fencedReport}`)).toEqual(
+    JSON.parse(report),
+  )
+  expect(parseDeveloperReport(`${fencedReport}\nRuns:\n${counts}`)).toEqual(JSON.parse(report))
+})
+
+test("an originally empty fence or a fence mixing diagnostics with prose still fails closed", () => {
+  const report = completeReport("Proof passed")
+  const fencedReport = `\`\`\`json\n${report}\n\`\`\``
+  expect(parseDeveloperReport(`\`\`\`json\n\n\`\`\`\n${fencedReport}`)).toBeNull()
+  expect(
+    parseDeveloperReport(
+      `\`\`\`json\n{"passed":3,"failed":0}\nran twice\n{"passed":1,"failed":0}\n\`\`\`\n${fencedReport}`,
+    ),
+  ).toBeNull()
+})
+
 test("a fence that still holds content or a competing decision stays and fails closed", () => {
   const report = completeReport("Proof passed")
   const fencedReport = `\`\`\`json\n${report}\n\`\`\``

@@ -37,38 +37,57 @@ function reportEntry([key, value]: [string, unknown]): boolean {
 
 const WHITESPACE_ONLY = /^\s*$/u
 
+/** A half-open `[start, end)` range of reply text. */
+type Bounds = readonly [number, number]
+
+/** Balanced, parseable spans that are diagnostic data rather than competing decisions. */
+function diagnosticSpans(text: string): Bounds[] {
+  return jsonSpans(text).filter(([spanStart, spanEnd]) => {
+    try {
+      return !competesAsReport(JSON.parse(text.slice(spanStart, spanEnd)))
+    } catch {
+      // Malformed payloads always stay in place, so a broken competing
+      // decision still fails closed in structuredReply.
+      return false
+    }
+  })
+}
+
 /**
- * The bounds to remove for a diagnostic span: the whole enclosing fence when
- * that fence holds nothing but the span and whitespace, else the span itself.
- * A fence with any other content stays, so competing decisions still fail closed.
+ * The ranges to remove for the diagnostic spans: a whole fence when its content
+ * is only those spans and whitespace, else each span itself. A fence that was
+ * empty to begin with, or that holds any other content, stays, so competing or
+ * ambiguous fences still fail closed.
  */
-function diagnosticBounds(text: string, start: number, end: number): [number, number] {
+function removalBounds(text: string, spans: Bounds[]): Bounds[] {
+  const claimed = new Set<Bounds>()
+  const removals: Bounds[] = []
   // structuredReply's own fences, so a fence emptied here is exactly one it would see.
   for (const fence of jsonFences(text)) {
-    if (start < fence.contentStart || end > fence.contentEnd) continue
-    const emptied =
-      WHITESPACE_ONLY.test(text.slice(fence.contentStart, start)) &&
-      WHITESPACE_ONLY.test(text.slice(end, fence.contentEnd))
-    return emptied ? [fence.start, fence.end] : [start, end]
+    const inside = spans.filter(
+      ([start, end]) => start >= fence.contentStart && end <= fence.contentEnd,
+    )
+    if (inside.length === 0) continue
+    for (const span of inside) claimed.add(span)
+    let cursor = fence.contentStart
+    let emptied = true
+    for (const [start, end] of inside) {
+      emptied &&= WHITESPACE_ONLY.test(text.slice(cursor, start))
+      cursor = end
+    }
+    emptied &&= WHITESPACE_ONLY.test(text.slice(cursor, fence.contentEnd))
+    if (emptied) removals.push([fence.start, fence.end])
+    else removals.push(...inside)
   }
-  return [start, end]
+  removals.push(...spans.filter((span) => !claimed.has(span)))
+  return removals.sort(([left], [right]) => left - right)
 }
 
 /** Ignore balanced diagnostic data, never competing reports or incomplete decision objects. */
 function reportReply(text: string): Record<string, unknown> | null {
   let cleaned = text
-  for (const [spanStart, spanEnd] of jsonSpans(text).reverse()) {
-    const candidate = text.slice(spanStart, spanEnd)
-    let raw: unknown
-    try {
-      raw = JSON.parse(candidate)
-    } catch {
-      // Malformed payloads always stay in place, so a broken competing
-      // decision still fails closed in structuredReply.
-      continue
-    }
-    if (competesAsReport(raw)) continue
-    const [start, end] = diagnosticBounds(text, spanStart, spanEnd)
+  // Remove from the end backward so earlier offsets stay valid.
+  for (const [start, end] of removalBounds(text, diagnosticSpans(text)).reverse()) {
     cleaned = cleaned.slice(0, start) + cleaned.slice(end)
   }
   return structuredReply(cleaned)
