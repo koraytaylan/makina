@@ -10,7 +10,17 @@ import { parseVerdictRecord } from "./verdict.ts"
 
 /** Transport envelope in UTF-8 bytes, not a claimed token count or a provider context override. */
 export const MAX_INTEGRATION_PACKET_BYTES = 262_144
-const MATERIAL_BYTES = 196_608
+/**
+ * UTF-8 bytes of each packet reserved for the review instructions, scope and
+ * receipt rules, and authorization text wrapped around `<review-material>`.
+ */
+const PACKET_FRAMING_HEADROOM_BYTES = 65_536
+/**
+ * Per-node material bound in UTF-8 bytes for batch chunks, receipt JSON and
+ * synthesis groups, coupled to the envelope so framed packets stay within it.
+ */
+const MATERIAL_BYTES = MAX_INTEGRATION_PACKET_BYTES - PACKET_FRAMING_HEADROOM_BYTES
+/** Caps a receipt summary carried into synthesis material, measured in UTF-8 bytes as a JSON string. */
 const SUMMARY_BYTES = 2048
 
 /** A batch acceptance must acknowledge its exact host scope and supply bounded cross-cutting evidence. */
