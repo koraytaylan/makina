@@ -1,16 +1,18 @@
-import { afterEach, expect, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { afterEach, expect, spyOn, test } from "bun:test"
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
+import { forEachSequentially } from "../src/sequential.ts"
 import type { Gate } from "../src/types.ts"
 import {
   architectVerificationRules,
   bindVerification,
   clearVerification,
+  MAX_CACHED_PROOFS,
   reusableProof,
   roleVerification,
   verificationBound,
@@ -403,4 +405,50 @@ test("a checked caller waits for a pending unchecked proof, then proves the gate
   expect((await loose).output).toBe("loose proof")
   expect(await strict).toMatchObject({ passed: true, output: "strict proof" })
   expect(order).toEqual(["loose settled", "strict"])
+})
+
+test("the proof cache evicts the least recently used proof, keeping frequently reused ones", async () => {
+  const h = await fixture()
+  const gateFor = (index: number): Gate => ({ ...h.gate, command: `true # ${index}` })
+  const executed: number[] = []
+  const prove = (index: number) =>
+    verifiedGate(gateFor(index), h.root, () => {
+      executed.push(index)
+      return Promise.resolve({ passed: true, output: `proof ${index}` })
+    })
+  const halfway = MAX_CACHED_PROOFS / 2
+  const indexes = Array.from({ length: MAX_CACHED_PROOFS }, (_, index) => index)
+  await forEachSequentially(indexes, async (index) => {
+    await prove(index)
+    if (index === halfway) {
+      expect((await prove(0)).reused).toBe(true)
+    }
+  })
+  expect((await prove(0)).reused).toBe(true)
+  // One more proof overflows the bound: the oldest proof never read again goes first.
+  await prove(MAX_CACHED_PROOFS)
+  executed.length = 0
+  expect((await prove(0)).reused).toBe(true)
+  expect((await prove(2)).reused).toBe(true)
+  expect((await prove(1)).reused).toBeUndefined()
+  expect(executed).toEqual([1])
+})
+
+test("an input swapped while its proof key is computed is named by its declared path", async () => {
+  const h = await fixture()
+  const checkoutSnapshot = await import("../src/checkoutSnapshot.ts")
+  const swapped = spyOn(checkoutSnapshot, "hashRegularFile").mockImplementation(async (path) => {
+    throw new checkoutSnapshot.RegularFileMismatchError(path, await lstat(path))
+  })
+  try {
+    const failure = verifiedGate(h.gate, h.root, () =>
+      Promise.reject(new Error("must not execute")),
+    )
+    await expect(failure).rejects.toThrow(
+      "verification input 'input' changed while its proof key was computed",
+    )
+    await expect(failure).rejects.not.toThrow(h.root)
+  } finally {
+    swapped.mockRestore()
+  }
 })

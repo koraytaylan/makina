@@ -22,7 +22,8 @@ interface VerificationRegistry {
 }
 
 const REGISTRY_KEY = Symbol.for("opencode-makina.verification")
-const MAX_CACHED_PROOFS = 256
+/** Bound on cached successful proofs; the least recently used proof is evicted first. */
+export const MAX_CACHED_PROOFS = 256
 
 /**
  * Proof cache options. `checked` marks a proof sweep that rejects any change to
@@ -153,12 +154,18 @@ function reusedProof(cached: GateResult): GateResult {
   }
 }
 
-/** The first cached proof among `keys`, in order. */
+/**
+ * The first cached proof among `keys`, in order. A hit becomes the most recently
+ * used entry, so proofs reused on every sweep outlive proofs that were never read.
+ */
 function cachedProof(keys: string[]): GateResult | undefined {
   const { cache } = registry()
   for (const key of keys) {
     const cached = cache.get(key)
-    if (cached) return cached
+    if (!cached) continue
+    cache.delete(key)
+    cache.set(key, cached)
+    return cached
   }
   return undefined
 }
@@ -265,11 +272,18 @@ async function executeVerified(
   return result
 }
 
+/**
+ * Cache a successful proof as the most recently used entry, evicting least recently
+ * used proofs only while the bound would otherwise be exceeded; replacing an existing
+ * key never evicts an unrelated proof.
+ */
 function storeProof(key: string, result: GateResult): void {
   const { cache } = registry()
-  if (cache.size >= MAX_CACHED_PROOFS) {
+  cache.delete(key)
+  while (cache.size >= MAX_CACHED_PROOFS) {
     const oldest = cache.keys().next().value
-    if (oldest) cache.delete(oldest)
+    if (oldest === undefined) break
+    cache.delete(oldest)
   }
   cache.set(key, result)
 }
@@ -352,7 +366,7 @@ async function inputDigest(gate: Gate, directory: string, signal?: AbortSignal):
   await forEachSequentially(ordered, async ([path, info]) => {
     signal?.throwIfAborted()
     hash.update(JSON.stringify([path, info.mode]))
-    if (info.isFile()) hash.update(await fileHash(resolve(directory, path), info, signal))
+    if (info.isFile()) hash.update(await fileHash(resolve(directory, path), path, info, signal))
   })
   signal?.throwIfAborted()
   return hash.digest("hex")
@@ -432,18 +446,25 @@ async function inputPaths(
 }
 
 /**
- * Hash the bytes of the regular file `checked` describes without following links or
- * blocking on special files: the opened handle must still be that same regular file,
- * so an input swapped for a symlink, FIFO or other file after validation fails closed.
+ * Hash the bytes of the regular file `checked` describes at `absolute` without
+ * following links or blocking on special files: the opened handle must still be that
+ * same regular file, so an input swapped for a symlink, FIFO or other file after
+ * validation fails closed. Errors name the `declared` checkout-relative input, like
+ * every other input diagnostic, so fingerprints never embed the checkout location.
  * @throws When the file vanished, became a link or special file, or changed identity,
  * or when `signal` aborts.
  */
-async function fileHash(path: string, checked: Stats, signal?: AbortSignal): Promise<Buffer> {
+async function fileHash(
+  absolute: string,
+  declared: string,
+  checked: Stats,
+  signal?: AbortSignal,
+): Promise<Buffer> {
   try {
-    return (await hashRegularFile(path, { expected: checked, signal })).digest
+    return (await hashRegularFile(absolute, { expected: checked, signal })).digest
   } catch (error) {
     if (!(error instanceof RegularFileMismatchError)) throw error
-    throw new Error(`verification input '${path}' changed while its proof key was computed`, {
+    throw new Error(`verification input '${declared}' changed while its proof key was computed`, {
       cause: error,
     })
   }
