@@ -415,7 +415,7 @@ test("a failed batch aborts in-flight siblings, starts no new scope and keeps it
 
 test("receipt parsing uses the authoritative verdict object and rejects an unbounded summary", () => {
   const receipt = { verdict: "ACCEPT", findings: [], review_id: ID, summary: SUMMARY }
-  const quoted = `Example: {"verdict":"REJECT","findings":[]}\n${JSON.stringify(receipt)}`
+  const quoted = `Example: {"verdict":"ACCEPT","findings":[]}\n${JSON.stringify(receipt)}`
   expect(parseIntegrationDecision(quoted, ID)).toEqual({
     verdict: "ACCEPT",
     findings: [],

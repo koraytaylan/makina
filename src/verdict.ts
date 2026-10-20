@@ -73,13 +73,50 @@ function coerce(raw: unknown): Verdict | null {
 /** Textual verdict key, used to recognize a malformed (unparseable) verdict block. */
 const VERDICT_KEY_PATTERN = /"verdict"\s*:/u
 
+/** Parse one balanced span, or undefined when it is not valid JSON. */
+function parseSpan(text: string, [start, end]: [number, number]): unknown {
+  try {
+    return JSON.parse(text.slice(start, end))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether a parsed span carries a rejection signal: a REJECT verdict or a
+ * non-empty findings list, regardless of whether the rest of its shape is valid.
+ */
+function signalsRejection(raw: unknown): boolean {
+  if (typeof raw !== "object" || raw === null) return false
+  const record = raw as Record<string, unknown>
+  return (
+    record.verdict === "REJECT" || (Array.isArray(record.findings) && record.findings.length > 0)
+  )
+}
+
+/**
+ * Whether prose outside the balanced spans after `index` names a verdict, which
+ * marks a truncated or unbalanced final decision such as a trailing `{"verdict":`.
+ */
+function trailingVerdictFragment(text: string, spans: [number, number][], index: number): boolean {
+  for (let next = index + 1; next <= spans.length; next++) {
+    const gap = text.slice(spans[next - 1][1], next < spans.length ? spans[next][0] : text.length)
+    if (VERDICT_KEY_PATTERN.test(gap)) return true
+  }
+  return false
+}
+
 /**
  * Parse a review verdict out of a session reply. The last JSON block that has
  * a verdict key is authoritative, so an earlier quoted example cannot override
- * a malformed final decision, whether it is unparseable JSON or an invalid
- * verdict shape; unrelated JSON objects are skipped.
+ * a malformed final decision, whether it is unparseable JSON, an invalid
+ * verdict shape or an unbalanced trailing verdict fragment; unrelated JSON
+ * objects are skipped. A final ACCEPT never overrides an earlier rejection
+ * signal (a REJECT verdict or reported findings): the reply is ambiguous and
+ * fails closed, while an earlier ACCEPT may still give way to a later REJECT.
  * Validated findings force REJECT even when the reviewer labels them ACCEPT.
- * Returns null for an invalid authoritative verdict or when no valid verdict is present.
+ * Returns null for an invalid or ambiguous authoritative verdict or when no
+ * valid verdict is present.
  */
 export function parseVerdict(text: string): Verdict | null {
   return parseVerdictRecord(text)?.verdict ?? null
@@ -95,20 +132,36 @@ export function parseVerdictRecord(
 ): { verdict: Verdict; raw: Record<string, unknown> } | null {
   const spans = jsonSpans(text)
   for (let i = spans.length - 1; i >= 0; i--) {
-    const slice = text.slice(spans[i][0], spans[i][1])
-    let raw: unknown
-    try {
-      raw = JSON.parse(slice)
-    } catch {
+    const raw = parseSpan(text, spans[i])
+    if (raw === undefined) {
       // A balanced but unparseable span that names a verdict is a malformed
       // final decision: fail closed rather than fall back to an earlier quoted
       // verdict. Unrelated broken JSON is skipped.
-      if (VERDICT_KEY_PATTERN.test(slice)) return null
+      if (VERDICT_KEY_PATTERN.test(text.slice(spans[i][0], spans[i][1]))) return null
       continue
     }
     const verdict = coerce(raw)
-    if (verdict) return { verdict, raw: raw as Record<string, unknown> }
+    if (verdict) {
+      return ambiguous(text, spans, i, verdict)
+        ? null
+        : { verdict, raw: raw as Record<string, unknown> }
+    }
     if (typeof raw === "object" && raw !== null && "verdict" in raw) return null
   }
   return null
+}
+
+/**
+ * Whether the last valid verdict at `index` is ambiguous: a verdict fragment
+ * follows it, or an ACCEPT is contradicted by an earlier rejection signal.
+ */
+function ambiguous(
+  text: string,
+  spans: [number, number][],
+  index: number,
+  verdict: Verdict,
+): boolean {
+  if (trailingVerdictFragment(text, spans, index)) return true
+  if (verdict.verdict !== "ACCEPT") return false
+  return spans.slice(0, index).some((span) => signalsRejection(parseSpan(text, span)))
 }

@@ -91,6 +91,42 @@ describe("malformed authoritative verdicts", () => {
   })
 })
 
+describe("ambiguous replies fail closed", () => {
+  test.each([
+    { name: "an earlier REJECT", earlier: { verdict: "REJECT", findings: [] } },
+    {
+      name: "earlier findings",
+      earlier: { verdict: "REJECT", findings: [{ title: "unresolved defect" }] },
+    },
+    { name: "an earlier invalid object with findings", earlier: { findings: [{ title: "x" }] } },
+  ])("a later ACCEPT never overrides $name", ({ earlier }) => {
+    const text = `${fencedVerdict(earlier)}\n\nFinal:\n${fencedVerdict({ verdict: "ACCEPT", findings: [] })}`
+    expect(parseVerdict(text)).toBeNull()
+    expect(parseVerdictRecord(text)).toBeNull()
+  })
+
+  test("an earlier ACCEPT still gives way to a later REJECT", () => {
+    const findings = [{ title: "regression" }]
+    const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\n${fencedVerdict({ verdict: "REJECT", findings })}`
+    expect(parseVerdict(text)).toEqual({ verdict: "REJECT", findings })
+  })
+
+  test.each([
+    '\n{"verdict":',
+    '\n{"verdict": "REJECT", "findings": [',
+    '\n{"verdict":\n{"note": "balanced but nested"}',
+  ])("a trailing unbalanced verdict fragment fails closed over a complete ACCEPT (%j)", (tail) => {
+    const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [], review_id: "b1", summary: "ok" })}${tail}`
+    expect(parseVerdict(text)).toBeNull()
+    expect(parseVerdictRecord(text)).toBeNull()
+  })
+
+  test("prose after a complete verdict without a verdict key keeps it", () => {
+    const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\nAll checks passed {stray brace`
+    expect(parseVerdict(text)?.verdict).toBe("ACCEPT")
+  })
+})
+
 describe("verdict rejection with unresolved findings", () => {
   test("contradictory acceptance preserves all findings as a rejection", () => {
     const findings: Finding[] = [
@@ -157,7 +193,7 @@ describe("reviewer severity normalization", () => {
 
 describe("authoritative verdict record", () => {
   test("returns the same verdict as parseVerdict with its parsed receipt fields", () => {
-    const text = `example ${JSON.stringify({ verdict: "REJECT", findings: [{ title: "quoted" }] })}\n${fencedVerdict({ verdict: "ACCEPT", findings: [], review_id: "b1", summary: "ok" })}`
+    const text = `example ${JSON.stringify({ verdict: "ACCEPT", findings: [] })}\n${fencedVerdict({ verdict: "ACCEPT", findings: [], review_id: "b1", summary: "ok" })}`
     const record = parseVerdictRecord(text)
     expect(record?.verdict).toEqual(parseVerdict(text) ?? undefined)
     expect(record?.raw).toMatchObject({ review_id: "b1", summary: "ok" })
