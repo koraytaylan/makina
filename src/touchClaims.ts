@@ -1,0 +1,72 @@
+/**
+ * Canonical reading of plan `touches` claims, shared by plan validation and
+ * execution-contract fixture ownership so both judge a claim identically.
+ */
+import { posix } from "node:path"
+
+const GLOB_CHARACTER_PATTERN = /[*?[\]{}]/u
+const LEADING_CURRENT_DIRECTORY_PATTERN = /^(?:\.\/)+/u
+const TRAILING_SLASHES_PATTERN = /\/+$/u
+/** The canonical claim naming the whole repository. */
+export const REPOSITORY_ROOT = "."
+
+/** Repository-relative claim with `./`, `//`, `.` segments and trailing slashes removed. */
+export function canonicalTouch(path: string): string {
+  const normalized = posix
+    .normalize(path)
+    .replace(LEADING_CURRENT_DIRECTORY_PATTERN, "")
+    .replace(TRAILING_SLASHES_PATTERN, "")
+  return normalized === "" ? REPOSITORY_ROOT : normalized
+}
+
+function isGlob(path: string): boolean {
+  return GLOB_CHARACTER_PATTERN.test(path)
+}
+
+/** Whether `parent` names a directory containing `child` (or the repository root). */
+function containsPath(parent: string, child: string): boolean {
+  return parent === REPOSITORY_ROOT || child.startsWith(`${parent}/`)
+}
+
+/** `path` and each of its ancestor directories, so a glob naming a directory covers its files. */
+function pathAndAncestors(path: string): string[] {
+  const segments = path.split("/")
+  return segments.map((_, index) => segments.slice(0, index + 1).join("/"))
+}
+
+/** Whether a glob claim matches the other claim (read literally) or one of its ancestors. */
+function globCovers(glob: string, other: string): boolean {
+  if (!isGlob(glob)) {
+    return false
+  }
+  const matcher = new Bun.Glob(glob)
+  return pathAndAncestors(other).some((candidate) => matcher.match(candidate))
+}
+
+/**
+ * Whether the `touches` claim `touch` owns `path`, under the same reading as
+ * claim overlap: after canonicalizing both (`./` prefixes, `.` segments and
+ * trailing slashes removed), the claim equals the path, names a directory
+ * containing it, or is a glob matching it or one of its ancestors.
+ */
+export function touchCovers(touch: string, path: string): boolean {
+  const claim = canonicalTouch(touch)
+  const target = canonicalTouch(path)
+  return claim === target || containsPath(claim, target) || globCovers(claim, target)
+}
+
+/**
+ * Whether two canonical claims may name a common file: equal, one a directory
+ * prefix of the other, or a glob matching the other. Glob-versus-glob overlap
+ * is detected when either pattern matches the other read literally, which
+ * catches nesting such as `src/**` and `src/*.ts`.
+ */
+export function touchesOverlap(left: string, right: string): boolean {
+  return (
+    left === right ||
+    containsPath(left, right) ||
+    containsPath(right, left) ||
+    globCovers(left, right) ||
+    globCovers(right, left)
+  )
+}

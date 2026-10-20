@@ -1,0 +1,79 @@
+import { expect, test } from "bun:test"
+import { EXECUTION_FIXTURE_DIRECTORY, executionIssue } from "../src/executionContract.ts"
+import type { Gate, Plan, Task } from "../src/types.ts"
+
+const SLUG = "0001-fixture-ownership"
+const RECORD_PREFIX = `docs/plans/${SLUG}/`
+const PROOF: Gate = { name: "proof", command: "bun test", scope: "task" }
+const OWNERSHIP_REFUSAL = "task/prerequisite-owned targets"
+
+/** A one-task plan whose developer witness seeds one fixture onto `target`. */
+function fixturePlan(touch: string, target: string): Plan {
+  const task: Task = {
+    file: "0101-owner.md",
+    id: "owner",
+    title: "Owner",
+    workstream: "01",
+    kind: "task",
+    dependsOn: [],
+    gated: false,
+    touches: [touch],
+    status: "todo",
+    mergedAs: "",
+    body: "",
+    doneWhen: "",
+    checks: [PROOF],
+  }
+  return {
+    dir: `/repo/${RECORD_PREFIX}`,
+    relPath: RECORD_PREFIX,
+    slug: SLUG,
+    dependsOn: [],
+    status: "todo",
+    scope: "",
+    architecture: "",
+    tasks: [task],
+    checks: [{ ...PROOF, scope: "integration" }],
+    executionChecks: [
+      {
+        ...PROOF,
+        name: "owner-witness",
+        tasks: [task.id],
+        role: "developer",
+        operations: ["edit"],
+        fixtures: [{ source: `${RECORD_PREFIX}${EXECUTION_FIXTURE_DIRECTORY}seed.ts`, target }],
+      },
+      {
+        ...PROOF,
+        name: "integration-witness",
+        scope: "integration",
+        tasks: ["$integration"],
+        role: "architect",
+      },
+    ],
+  }
+}
+
+test("a fixture target is owned under the same claim reading as task touches", () => {
+  // A directory claim, with or without a trailing slash, owns the files beneath it.
+  expect(
+    executionIssue(fixturePlan("src/lib", "src/lib/fixture.ts"), RECORD_PREFIX),
+  ).toBeUndefined()
+  expect(
+    executionIssue(fixturePlan("src/lib/", "src/lib/fixture.ts"), RECORD_PREFIX),
+  ).toBeUndefined()
+  // A `./`-prefixed claim names the same repository path.
+  expect(executionIssue(fixturePlan("./src/a.ts", "src/a.ts"), RECORD_PREFIX)).toBeUndefined()
+  // A glob claim still owns what it matches.
+  expect(executionIssue(fixturePlan("src/**/*.ts", "src/a/b.ts"), RECORD_PREFIX)).toBeUndefined()
+})
+
+test("a fixture target outside every task/prerequisite claim is refused", () => {
+  for (const [touch, target] of [
+    ["src/other.ts", "src/a.ts"],
+    ["src/lib", "src/library/fixture.ts"],
+    ["src/*.ts", "test/a.ts"],
+  ] as const) {
+    expect(executionIssue(fixturePlan(touch, target), RECORD_PREFIX)).toContain(OWNERSHIP_REFUSAL)
+  }
+})

@@ -13,6 +13,7 @@ import {
 } from "./patterns.ts"
 import { parsePlanChecks } from "./planChecks.ts"
 import { PLAN_DOCUMENTS } from "./planPaths.ts"
+import { canonicalTouch, REPOSITORY_ROOT, touchesOverlap } from "./touchClaims.ts"
 import {
   isImplementationRole,
   isTaskKind,
@@ -93,10 +94,6 @@ const CARGO_PACKAGE_PROOF_PATTERN = /cargo (?:test|check) -p/gu
 /** Independently runnable package/file proofs across the toolchains plans commonly target. */
 const PACKAGE_PROOF_PATTERN =
   /\b(?:cargo (?:test|check) -p|go test \.\/|bun test |pytest |(?:npm|pnpm|yarn)\b[^`\n]*?\s(?:--filter|--workspace|-w)\b)/gu
-const GLOB_CHARACTER_PATTERN = /[*?[\]{}]/u
-const LEADING_CURRENT_DIRECTORY_PATTERN = /^(?:\.\/)+/u
-const TRAILING_SLASHES_PATTERN = /\/+$/u
-const REPOSITORY_ROOT = "."
 const WORD_CHARACTER_PATTERN = /[\p{L}\p{N}_]/u
 const REQUIRED_ARCHITECTURE_SECTIONS = ["Invariants", "State", "Untrusted inputs"]
 
@@ -721,55 +718,6 @@ function dependencyAncestors(task: Task, byId: Map<string, Task>): Set<string> {
     pending.push(...(byId.get(id)?.dependsOn ?? []))
   }
   return ancestors
-}
-
-/** Repository-relative claim with `./`, `//`, `.` segments and trailing slashes removed. */
-function canonicalTouch(path: string): string {
-  const normalized = posix
-    .normalize(path)
-    .replace(LEADING_CURRENT_DIRECTORY_PATTERN, "")
-    .replace(TRAILING_SLASHES_PATTERN, "")
-  return normalized === "" ? REPOSITORY_ROOT : normalized
-}
-
-function isGlob(path: string): boolean {
-  return GLOB_CHARACTER_PATTERN.test(path)
-}
-
-/** Whether `parent` names a directory containing `child` (or the repository root). */
-function containsPath(parent: string, child: string): boolean {
-  return parent === REPOSITORY_ROOT || child.startsWith(`${parent}/`)
-}
-
-/** `path` and each of its ancestor directories, so a glob naming a directory covers its files. */
-function pathAndAncestors(path: string): string[] {
-  const segments = path.split("/")
-  return segments.map((_, index) => segments.slice(0, index + 1).join("/"))
-}
-
-/** Whether a glob claim matches the other claim (read literally) or one of its ancestors. */
-function globCovers(glob: string, other: string): boolean {
-  if (!isGlob(glob)) {
-    return false
-  }
-  const matcher = new Bun.Glob(glob)
-  return pathAndAncestors(other).some((candidate) => matcher.match(candidate))
-}
-
-/**
- * Whether two canonical claims may name a common file: equal, one a directory
- * prefix of the other, or a glob matching the other. Glob-versus-glob overlap
- * is detected when either pattern matches the other read literally, which
- * catches nesting such as `src/**` and `src/*.ts`.
- */
-function touchesOverlap(left: string, right: string): boolean {
-  return (
-    left === right ||
-    containsPath(left, right) ||
-    containsPath(right, left) ||
-    globCovers(left, right) ||
-    globCovers(right, left)
-  )
 }
 
 function isLockfile(path: string): boolean {
