@@ -6,24 +6,33 @@ import type { FactoryConfig, Gate, Plan, Task } from "./types.ts"
 const NO_OP_COMMAND = /^(?:true|:|exit\s+0)\s*;?$/u
 const FACTORY_CONFIGURATION = "factory configuration"
 
-/** Parse approval-bound commands; packet location, never a worker, assigns their scope. */
-export function parsePlanChecks(value: unknown, scope: "task" | "integration"): Gate[] | undefined {
-  if (value === undefined) return undefined
+/**
+ * Parse approval-bound commands; packet location, never a worker, assigns their scope.
+ * @param field The authored key being parsed, so every error names the key the author wrote.
+ */
+export function parsePlanChecks(
+  value: unknown,
+  scope: "task" | "integration",
+  field = "checks",
+): Gate[] | undefined {
+  if (value === undefined) {
+    return undefined
+  }
   if (!Array.isArray(value) || value.length === 0) {
-    throw new Error("checks must be a non-empty list of named executable proofs")
+    throw new Error(`${field} must be a non-empty list of named executable proofs`)
   }
   const gates = value.map((raw, index) => {
-    const gate = parseGate(raw, index, "checks")
+    const gate = parseGate(raw, index, field)
     if (gate.scope !== undefined && gate.scope !== scope) {
-      throw new Error(`checks in this document must have ${scope} scope`)
+      throw new Error(`${field} in this document must have ${scope} scope`)
     }
     if (NO_OP_COMMAND.test(gate.command.trim())) {
-      throw new Error("checks must prove an outcome, not run a no-op command")
+      throw new Error(`${field} must prove an outcome, not run a no-op command`)
     }
     return { ...gate, scope }
   })
   if (new Set(gates.map((gate) => gate.name)).size !== gates.length) {
-    throw new Error("checks must have unique names within their document")
+    throw new Error(`${field} must have unique names within their document`)
   }
   return gates
 }

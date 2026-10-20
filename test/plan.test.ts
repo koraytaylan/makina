@@ -433,7 +433,7 @@ describe("independent task metadata issues", () => {
     const { issues } = await validatePlan(planDir)
     expect(issues.filter((issue) => issue.startsWith("0101-a.md:"))).toEqual([
       "0101-a.md: checks must be a non-empty list of named executable proofs",
-      "0101-a.md: setup_checks: checks must be a non-empty list of named executable proofs",
+      "0101-a.md: setup_checks must be a non-empty list of named executable proofs",
       "0101-a.md: role must be developer or architect",
     ])
   })
@@ -502,4 +502,117 @@ describe("document structure is read from prose, not substrings", () => {
     })
     expect((await validatePlan(planDir)).issues).toEqual([])
   })
+})
+
+describe("proof-field errors name the authored key", () => {
+  test("PLAN.md preflight and setup check errors name their own field", async () => {
+    const planDir = await makePlan([TASK("0101-a.md", "a")], {
+      plan: '---\npreflight_checks: [{name: "", command: "bun test"}]\nsetup_checks: [{name: s, command: "true"}]\n---\n# Scope\n',
+    })
+    const { issues } = await validatePlan(planDir)
+    expect(issues).toContain("PLAN.md: preflight_checks[0] needs a non-empty name")
+    expect(issues).toContain("PLAN.md: setup_checks must prove an outcome, not run a no-op command")
+    expect(issues.some((issue) => issue.includes(": checks"))).toBe(false)
+  })
+})
+
+describe("task body structure ignores fenced examples", () => {
+  /** Write one task packet with an exact body under the shared valid frontmatter. */
+  async function planWithBody(body: string): Promise<string> {
+    const task = TASK("0101-a.md", "a")
+    const planDir = await makePlan([task])
+    await writeFile(join(planDir, "tasks", task.name), `---\n${task.frontmatter}\n---\n${body}`)
+    return planDir
+  }
+
+  test("a Done when only inside a fence is missing", async () => {
+    const planDir = await planWithBody(
+      "# title\n\n**Steps:**\n1. step.\n\n```md\n- **Done when:** `cargo test -p a` passes. [INV-1]\n```\n",
+    )
+    const { plan, issues } = await validatePlan(planDir)
+    expect(plan).toBeUndefined()
+    expect(issues).toContain("0101-a.md: missing a '- **Done when:**' criterion")
+  })
+
+  test("a fenced Done when example does not count as a second criterion", async () => {
+    const planDir = await planWithBody(
+      "# title\n\n**Steps:**\n1. step.\n\n```md\n- **Done when:** example only\n```\n\n- **Done when:** `cargo test -p a` passes and proves the module. [INV-1]\n",
+    )
+    const { plan, issues } = await validatePlan(planDir)
+    expect(issues).toEqual([])
+    expect(plan?.tasks[0].doneWhen).toContain("cargo test -p a")
+  })
+
+  test("a fenced '# comment' cannot end Steps and hide extra steps", async () => {
+    const steps = Array.from({ length: 8 }, (_, index) => `${index + 1}. step.`).join("\n")
+    const planDir = await planWithBody(
+      `# title\n\n**Steps:**\n\n\`\`\`sh\n# comment\nrun\n\`\`\`\n\n${steps}\n\n- **Done when:** \`cargo test -p a\` passes and proves the module. [INV-1]\n`,
+    )
+    const { plan, issues } = await validatePlan(planDir)
+    expect(plan).toBeUndefined()
+    expect(issues).toContain("task 'a' has 8 numbered steps — more than 6 is too coarse; split it")
+  })
+
+  test("Steps only inside a fence are missing", async () => {
+    const planDir = await planWithBody(
+      "# title\n\n```md\n**Steps:**\n1. step.\n```\n\n- **Done when:** `cargo test -p a` passes and proves the module. [INV-1]\n",
+    )
+    const { issues } = await validatePlan(planDir)
+    expect(issues).toContain("0101-a.md: missing ordered '**Steps:**'")
+  })
+})
+
+describe("merged_as must be a recorded string", () => {
+  /** Issues of the packet itself; an invalid packet also drops its invariant proof. */
+  const packetIssues = (issues: string[]) =>
+    issues.filter((issue) => issue.startsWith("0101-a.md:"))
+
+  test.each(["1234567", "1234e56"])(
+    "an unquoted numeric-looking OID %s is refused, not silently dropped",
+    async (oid) => {
+      const planDir = await makePlan([TASK("0101-a.md", "a", { merged_as: oid })])
+      const { plan, issues } = await validatePlan(planDir)
+      expect(plan).toBeUndefined()
+      expect(packetIssues(issues)).toEqual([
+        "0101-a.md: merged_as must be a quoted string (landing commit OID)",
+      ])
+    },
+  )
+
+  test("a numeric OID on a done task reports the type, not a missing record", async () => {
+    const planDir = await makePlan([
+      TASK("0101-a.md", "a", { status: "done", merged_as: "1234567" }),
+    ])
+    const { issues } = await validatePlan(planDir)
+    expect(packetIssues(issues)).toEqual([
+      "0101-a.md: merged_as must be a quoted string (landing commit OID)",
+    ])
+  })
+
+  test("a bare merged_as key still means not landed", async () => {
+    const todo = await makePlan([TASK("0101-a.md", "a", { merged_as: "" })])
+    expect((await validatePlan(todo)).issues).toEqual([])
+    const done = await makePlan([TASK("0101-a.md", "a", { status: "done", merged_as: "" })])
+    expect(packetIssues((await validatePlan(done)).issues)).toEqual([
+      "0101-a.md: status 'done' requires merged_as to record the landing commit",
+    ])
+  })
+})
+
+test("duplicate task depends_on entries are refused", async () => {
+  const planDir = await makePlan([
+    TASK("0101-a.md", "a"),
+    TASK("0102-b.md", "b", { depends_on: "[a, a]" }),
+  ])
+  const { plan, issues } = await validatePlan(planDir)
+  expect(plan).toBeUndefined()
+  expect(issues).toEqual(["0102-b.md: depends_on contains duplicate task ids"])
+})
+
+test("a missing ARCHITECTURE.md is one issue without missing-section noise", async () => {
+  const planDir = await makePlan([TASK("0101-a.md", "a")])
+  await rm(join(planDir, "ARCHITECTURE.md"))
+  const { issues } = await validatePlan(planDir)
+  expect(issues).toContain("plan is missing ARCHITECTURE.md")
+  expect(issues.some((issue) => issue.startsWith("ARCHITECTURE.md is missing"))).toBe(false)
 })

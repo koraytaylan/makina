@@ -182,7 +182,10 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
   }
 }
 
-/** Parse one proof field, recording its own error so it cannot hide another field's issue. */
+/**
+ * Parse one proof field, recording its own error so it cannot hide another field's issue.
+ * A message that already names the field is kept verbatim; any other is prefixed with it.
+ */
 function parseProofField<T>(
   field: string,
   parse: () => T | undefined,
@@ -201,17 +204,17 @@ function parseDocumentChecks(meta: Record<string, unknown>, issues: string[]) {
   const report = (message: string) => issues.push(`PLAN.md: ${message}`)
   const checks = parseProofField(
     "checks",
-    () => parsePlanChecks(meta.checks, "integration"),
+    () => parsePlanChecks(meta.checks, "integration", "checks"),
     report,
   )
   const preflightChecks = parseProofField(
     "preflight_checks",
-    () => parsePlanChecks(meta.preflight_checks, "integration"),
+    () => parsePlanChecks(meta.preflight_checks, "integration", "preflight_checks"),
     report,
   )
   const setupChecks = parseProofField(
     "setup_checks",
-    () => parsePlanChecks(meta.setup_checks, "task"),
+    () => parsePlanChecks(meta.setup_checks, "task", "setup_checks"),
     report,
   )
   const executionChecks = parseProofField(
@@ -292,8 +295,8 @@ export async function validatePlan(
   }
   const architectureText = entries.includes("ARCHITECTURE.md")
     ? await readPlanFile(planDir, "ARCHITECTURE.md", issues)
-    : ""
-  // An unreadable ARCHITECTURE.md already has its own issue; do not add missing-section noise.
+    : undefined
+  // An absent or unreadable ARCHITECTURE.md already has its own issue; do not add missing-section noise.
   if (architectureText !== undefined) {
     issues.push(...architectureIssues(architectureText))
   }
@@ -506,6 +509,11 @@ function proseLines(markdown: string): string[] {
   })
 }
 
+/** Markdown with fenced code removed, so fenced examples neither satisfy nor end structural sections. */
+function proseText(markdown: string): string {
+  return proseLines(markdown).join("\n")
+}
+
 /** The H2 heading's own name, or `undefined` for any other line. */
 function h2Name(line: string): string | undefined {
   return H2_HEADING_PATTERN.test(line) ? line.slice(2).trim() : undefined
@@ -570,7 +578,11 @@ function validateInvariantClosure(tasks: Task[], declared: Set<string>): string[
   return issues
 }
 
-/** The text of a task's `**Steps:**` section, up to the next heading or bold section label. */
+/**
+ * The text of a task's `**Steps:**` section, up to the next heading or bold
+ * section label. Callers pass {@link proseText} so a fenced `# comment` cannot
+ * end the section early.
+ */
 function stepsSection(body: string): string | undefined {
   const start = STEPS_HEADING_PATTERN.exec(body)
   if (!start) {
@@ -598,7 +610,8 @@ function validateTaskGrain(tasks: Task[], authoring: boolean): string[] {
 
 function taskGrainIssues(task: Task, authoring: boolean): string[] {
   const issues: string[] = []
-  const numberedSteps = [...(stepsSection(task.body) ?? "").matchAll(NUMBERED_STEP_PATTERN)].length
+  const steps = stepsSection(proseText(task.body)) ?? ""
+  const numberedSteps = [...steps.matchAll(NUMBERED_STEP_PATTERN)].length
   if (numberedSteps > MAX_TASK_STEPS) {
     issues.push(
       `task '${task.id}' has ${numberedSteps} numbered steps — more than ${MAX_TASK_STEPS} is too coarse; split it`,
@@ -822,10 +835,14 @@ function parseTaskProofs(
 ): Pick<Task, "checks" | "setupChecks" | "role"> & { issues: string[] } {
   const issues: string[] = []
   const report = (message: string) => issues.push(where(message))
-  const checks = parseProofField("checks", () => parsePlanChecks(meta.checks, "task"), report)
+  const checks = parseProofField(
+    "checks",
+    () => parsePlanChecks(meta.checks, "task", "checks"),
+    report,
+  )
   const setupChecks = parseProofField(
     "setup_checks",
-    () => parsePlanChecks(meta.setup_checks, "task"),
+    () => parsePlanChecks(meta.setup_checks, "task", "setup_checks"),
     report,
   )
   const role = meta.role
@@ -857,7 +874,8 @@ function validateTaskMetadata(
   const mergedAs = typeof meta.merged_as === "string" ? meta.merged_as : ""
   const issues = [
     ...metadataIdentityIssues(meta, id, fileMatch, where),
-    ...metadataStateIssues({ meta, status, dependsOn, touches, mergedAs, where }),
+    ...metadataStateIssues({ meta, status, dependsOn, touches, where }),
+    ...mergedAsIssues(meta.merged_as, status, where),
   ]
   if (issues.length > 0 || id === undefined) {
     return { issues }
@@ -907,10 +925,9 @@ function metadataStateIssues(options: {
   status: TaskStatus | undefined
   dependsOn: unknown
   touches: unknown
-  mergedAs: string
   where: (message: string) => string
 }): string[] {
-  const { meta, status, dependsOn, touches, mergedAs, where } = options
+  const { meta, status, dependsOn, touches, where } = options
   const issues: string[] = []
   if (!status) {
     issues.push(where(`status must be one of ${TASK_STATUSES.join(", ")}`))
@@ -924,10 +941,29 @@ function metadataStateIssues(options: {
   if (!Array.isArray(touches) || touches.some((touch) => !isRepositoryPath(touch))) {
     issues.push(where("touches must be a list of repository-relative paths"))
   }
-  if (status === "done" && mergedAs.trim() === "") {
-    issues.push(where("status 'done' requires merged_as to record the landing commit"))
+  if (Array.isArray(dependsOn) && new Set(dependsOn).size !== dependsOn.length) {
+    issues.push(where("depends_on contains duplicate task ids"))
   }
   return issues
+}
+
+/**
+ * Validate the landing-commit record. YAML reads an unquoted all-digit or
+ * exponent-like OID as a number, so a non-string value is refused rather than
+ * coerced away; a bare `merged_as:` (null) still means "not landed".
+ */
+function mergedAsIssues(
+  value: unknown,
+  status: TaskStatus | undefined,
+  where: (message: string) => string,
+): string[] {
+  if (value !== undefined && value !== null && typeof value !== "string") {
+    return [where("merged_as must be a quoted string (landing commit OID)")]
+  }
+  if (status === "done" && (typeof value !== "string" || value.trim() === "")) {
+    return [where("status 'done' requires merged_as to record the landing commit")]
+  }
+  return []
 }
 
 function isRepositoryPath(value: unknown): boolean {
@@ -945,7 +981,8 @@ function validateTaskBody(
   where: (message: string) => string,
 ): { doneWhen: string; issues: string[] } {
   const issues: string[] = []
-  const criteria = [...body.matchAll(DONE_WHEN_PATTERN)].map((match) => match[1].trim())
+  const prose = proseText(body)
+  const criteria = [...prose.matchAll(DONE_WHEN_PATTERN)].map((match) => match[1].trim())
   if (criteria.length === 0) {
     issues.push(where("missing a '- **Done when:**' criterion"))
   }
@@ -959,7 +996,7 @@ function validateTaskBody(
   if (doneWhen && observable.length < MINIMUM_DONE_WHEN_LENGTH) {
     issues.push(where("the Done when does not name an in-repo observation"))
   }
-  if (stepsSection(body) === undefined) {
+  if (stepsSection(prose) === undefined) {
     issues.push(where("missing ordered '**Steps:**'"))
   }
   return { doneWhen, issues }
