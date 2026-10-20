@@ -1,16 +1,17 @@
 import { describe, expect, test } from "bun:test"
 import {
   architectTakeoverPacket,
-  authorPacket,
-  criticMandate,
   developBriefPacket,
   developerFailurePacket,
   integrationBriefPacket,
+  integrationFinalReviewPacket,
+  integrationFixPacket,
+  planAmendmentPacket,
   repairPacket,
   reviewBriefPacket,
   verdictRetryPacket,
 } from "../src/prompts.ts"
-import type { Plan, Task } from "../src/types.ts"
+import type { Finding, Plan, Task } from "../src/types.ts"
 import { parseVerdict } from "../src/verdict.ts"
 
 const VERDICT_EXAMPLE = /```json\n([\s\S]*?)\n```/gu
@@ -54,22 +55,99 @@ const packets = {
   retry: verdictRetryPacket(),
 }
 
-const authoring = authorPacket({
-  root: "/repo",
-  objective: "Add independently provable features",
-  existingPlans: [],
-  stagedDrafts: [],
-  nextNumber: "0001",
-  draftsDir: "/drafts",
-})
+const finding: Finding = {
+  title: "Criterion contradicts the frozen contract",
+  severity: "blocker",
+  file: "docs/plans/0001-add-proof/ARCHITECTURE.md",
+  note: "INV-1 bound exceeds the frame",
+  fix: "Lower the INV-1 bound to the inner width",
+}
+const EMPTY_DIFF_FENCE = /```diff\s*```/u
 
 test("task developers and reviewers receive the approved plan and frozen-record paths", () => {
   for (const packet of [developBriefPacket(input), packets.task]) {
-    expect(packet).toContain("/repo/docs/plans/0001-add-proof/PLAN.md")
-    expect(packet).toContain("/repo/docs/plans/0001-add-proof/ARCHITECTURE.md")
+    expect(packet).toContain("/docs/plans/0001-add-proof/PLAN.md")
+    expect(packet).toContain("/docs/plans/0001-add-proof/ARCHITECTURE.md")
     expect(packet).toContain("API-CONTRACTS.json")
     expect(packet).toContain("authoritative contract")
   }
+})
+
+test("developer plan records and instruction references resolve under the task worktree", () => {
+  const developer = developBriefPacket({
+    ...input,
+    instructions: { agreements: [], readmes: ["/repo/task/src/README.md"] },
+  })
+  expect(developer).toContain("/repo/task/docs/plans/0001-add-proof/PLAN.md")
+  expect(developer).toContain("/repo/task/docs/plans/0001-add-proof/AUTHORIZATION.md")
+  expect(developer).not.toContain("- Plan: /repo/docs/plans/")
+  expect(developer).toContain("do not read unless needed): src/README.md")
+})
+
+test("plan amendment packets carry the reviewer's severity and required change under authorization-only rules", () => {
+  const packet = planAmendmentPacket({
+    planRelPath: "docs/plans/0001-add-proof",
+    round: 2,
+    finding,
+    authorizationPath: "docs/plans/0001-add-proof/AUTHORIZATION.md",
+  })
+  expect(packet).toStartWith("You are the host-authorized plan amendment architect")
+  expect(packet).toContain("Severity: blocker")
+  expect(packet).toContain("Required change: Lower the INV-1 bound to the inner width")
+  expect(packet).toContain("Finding: INV-1 bound exceeds the frame")
+  expect(packet).toContain("grants no authority by itself")
+  expect(packet).toContain(
+    "If, and only if, that record explicitly authorizes this exact amendment",
+  )
+  expect(packet).toContain(
+    "make NO change and report the exact owner authorization that is missing",
+  )
+})
+
+test("integration fix passes and re-reviews render every finding field losslessly", () => {
+  const bullet =
+    "- [blocker] Criterion contradicts the frozen contract (docs/plans/0001-add-proof/ARCHITECTURE.md) — fix: Lower the INV-1 bound to the inner width — note: INV-1 bound exceeds the frame"
+  expect(integrationFixPacket([finding], 1, "/repo")).toContain(bullet)
+  const review = integrationBriefPacket({
+    plan,
+    root: "/repo",
+    worktree: "/repo",
+    base: "base",
+    head: "head",
+    instructions,
+    gatesOutput: "",
+    previousFindings: [finding, { title: "Untitled severity" }],
+  })
+  expect(review).toContain(bullet)
+  expect(review).toContain("- [major] Untitled severity")
+})
+
+test("integration reviews show a supplied diff and never an empty diff fence", () => {
+  const withDiff = integrationBriefPacket({
+    plan,
+    root: "/repo",
+    worktree: "/repo",
+    base: "base",
+    head: "head",
+    instructions,
+    gatesOutput: "",
+    diff: "+added line",
+  })
+  expect(withDiff).toContain("```diff\n+added line\n```")
+  expect(withDiff).toContain("Inspect the files and supplied diff")
+  const final = integrationFinalReviewPacket({
+    plan,
+    root: "/repo",
+    worktree: "/repo",
+    base: "base",
+    head: "head",
+    instructions,
+    gatesOutput: "",
+  })
+  expect(final).not.toMatch(EMPTY_DIFF_FENCE)
+  expect(final).not.toContain("supplied diff")
+  expect(final).toContain("No diff is attached on purpose; this is not an empty change set.")
+  expect(final).toContain("git diff base..head")
 })
 
 test("integration review treats a recorded owner authorization as approved plan context", () => {
@@ -79,54 +157,11 @@ test("integration review treats a recorded owner authorization as approved plan 
   expect(packets.integration).toContain("Do not report the amendment itself as a finding")
 })
 
-test("plan authors and repair agents keep local usernames out of document paths", () => {
-  for (const packet of [authoring, repairPacket({ root: "/repo", instructions: "" })]) {
-    expect(packet).toContain("prefer repository-relative paths")
-    expect(packet).toContain("abbreviate the home directory as ~")
-    expect(packet).toContain("keep actual filesystem/tool paths unchanged")
-  }
-})
-
-describe("plan task breakdown contract", () => {
-  test.each([
-    ["author", authoring],
-    ["outline critic", criticMandate("outline", "outline material")],
-    ["packet critic", criticMandate("packets", "packet material")],
-    ["closure critic", criticMandate("closure", "complete draft")],
-  ])("%s requires single-outcome junior packets and uncapped safe parallelism", (_name, packet) => {
-    expect(packet).toContain("Every task must achieve exactly one outcome")
-    expect(packet).toContain("split independently achievable outcomes into separate tasks")
-    expect(packet).toContain(
-      "Keep implementation and the tests needed to prove that same outcome together",
-    )
-    expect(packet).toContain(
-      "a junior engineer can finish it from the document alone in 15-30 minutes",
-    )
-    expect(packet).toContain("no unresolved design decisions")
-    expect(packet).toContain("Maximize the number of independently runnable tasks")
-    expect(packet).toContain("Use depends_on only for a genuine prerequisite")
-    expect(packet).toContain("no convenience ordering, arbitrary waves")
-    expect(packet).toContain("without weakening correctness, inventing busywork")
-    expect(packet).toContain("Explain each dependency's necessity")
-    expect(packet).toContain("Do not cap task count, fan-out, or wave width")
-    expect(packet).toContain("do not shape the breakdown around configured concurrency")
-    expect(packet).toContain("the user can limit execution concurrency separately")
-    expect(packet.toLowerCase()).toContain("reject")
-  })
-
-  test("the author relays semantic requirements to independent reviewers before acceptance", () => {
-    expect(authoring).toContain(
-      "Give these requirements to every outline, packet, and final plan reviewer",
-    )
-    expect(authoring).toContain("Reviewers must reject bundled outcomes")
-    expect(authoring).toContain("fix them before acceptance")
-    expect(authoring).toContain(
-      "Validator success alone does not establish these semantic properties",
-    )
-    expect(criticMandate("closure", "complete draft")).toContain(
-      "Reject unless every task is junior-friendly and single-outcome",
-    )
-  })
+test("repair agents keep local usernames out of document paths", () => {
+  const packet = repairPacket({ root: "/repo", instructions: "" })
+  expect(packet).toContain("prefer repository-relative paths")
+  expect(packet).toContain("abbreviate the home directory as ~")
+  expect(packet).toContain("keep actual filesystem/tool paths unchanged")
 })
 
 describe("review verdict contract", () => {
@@ -139,6 +174,7 @@ describe("review verdict contract", () => {
       "Do not attach advisory findings to ACCEPT or drop findings to obtain acceptance.",
     )
     expect(packet).toContain("Reply with ONLY one fenced json block, no other text.")
+    expect(packet).toContain("file, note (the evidence), and fix")
 
     const examples = [...packet.matchAll(VERDICT_EXAMPLE)].map((match) => parseVerdict(match[1]))
     expect(examples.map((example) => example?.verdict)).toEqual(["ACCEPT", "REJECT"])
@@ -164,7 +200,6 @@ describe("review verdict contract", () => {
     (packet) => {
       expect(packet).toContain("bounded, observable foreground command")
       expect(packet).toContain("including hours for approved soak tests")
-      expect(packet).toContain("preserve these variables in every command and subprocess")
       expect(packet).toContain("never use sleep-based polling")
       expect(packet).toContain("rather than accepting a zero-test success")
     },
@@ -185,7 +220,7 @@ test("developers report actionable failures and architects take over without red
   expect(developer).toContain("a nonempty list of approaches and commands tried")
   expect(developer).toContain("If blocked or unsuccessful, use FAILED")
   expect(developer).toContain("never end your turn with a promise to report later")
-  expect(developer).toContain("Finish related edits before requesting the focused task proof")
+  expect(developer).toContain("finish related edits before requesting the focused task proof")
   expect(developer).toContain("You have NO raw shell access")
   expect(developer).toContain("Group/full checks are deferred to host integration")
   expect(developer).toContain("explicitly pending host execution")
@@ -201,4 +236,23 @@ test("developers report actionable failures and architects take over without red
   const diagnosis = developerFailurePacket("proof -> exit 1, missing input")
   expect(diagnosis).toContain("proof -> exit 1, missing input")
   expect(diagnosis).toContain("without editing, running commands, or spawning agents")
+})
+
+describe("role execution authority", () => {
+  test("only shell-capable architects are told to preserve variables in their own commands", () => {
+    expect(packets.integration).toContain(
+      "preserve these variables in every command and subprocess",
+    )
+    for (const packet of [packets.task, developBriefPacket(input)]) {
+      expect(packet).not.toContain("preserve these variables in every command and subprocess")
+      expect(packet).toContain("for its own check execution")
+    }
+  })
+
+  test("read-only task reviewers receive no implementation or edit instructions", () => {
+    expect(packets.task).not.toContain("edit tools for implementation")
+    expect(packets.task).not.toContain("Finish related edits")
+    expect(packets.task).toContain("never modify the working tree")
+    expect(developBriefPacket(input)).toContain("edit tools for implementation")
+  })
 })

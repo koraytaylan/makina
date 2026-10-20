@@ -6,6 +6,15 @@ export function jsonSpans(text: string): [number, number][] {
   return scanJsonSpans(text)
 }
 
+/** The first string value among `keys`, so a documented alias still reaches the finding. */
+function firstString(record: Record<string, unknown>, keys: readonly string[]): string | undefined {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === "string") return value
+  }
+  return undefined
+}
+
 function parseFinding(item: unknown): Finding | null {
   const value = typeof item === "object" && item !== null ? item : {}
   const finding = value as Record<string, unknown>
@@ -22,7 +31,9 @@ function parseFinding(item: unknown): Finding | null {
     title: finding.title,
     severity,
     file: typeof finding.file === "string" ? finding.file : undefined,
-    note: typeof finding.note === "string" ? finding.note : undefined,
+    // Reviewers following prose sometimes name the evidence key "evidence";
+    // keep it rather than silently dropping what the fixer must act on.
+    note: firstString(finding, ["note", "evidence"]),
     fix: typeof finding.fix === "string" ? finding.fix : undefined,
   }
 }
