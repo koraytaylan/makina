@@ -15,6 +15,7 @@ import {
   commitAll,
   currentBranch,
   git,
+  gitCommonDir,
   gitOk,
   gitOkWithInput,
   isAncestor,
@@ -908,11 +909,10 @@ async function assertOwnedCheckout(
 ): Promise<string | undefined> {
   if (!(await pathPresent(checkout.path)))
     throw new Error(`refused: checkout is missing: ${checkout.path}`)
-  const commonArgs = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
   if (
     (await repositoryRoot(checkout.path)) !== checkout.path ||
     (await currentBranch(checkout.path)) !== checkout.branch ||
-    (await gitOk(root, commonArgs)) !== (await gitOk(checkout.path, commonArgs))
+    (await gitCommonDir(root)) !== (await gitCommonDir(checkout.path))
   ) {
     throw new Error(`refused: checkout is outside factory ownership: ${checkout.path}`)
   }

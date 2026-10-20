@@ -11,7 +11,7 @@ import {
   planRecordPrefix,
 } from "./executionContract.ts"
 import { type ReadinessModelLookup, verifyPlanningExecution } from "./feasibility.ts"
-import { gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
+import { gitCommonDir, gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
 import { jsonSpans } from "./jsonSpans.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
 import { noop } from "./noop.ts"
@@ -489,9 +489,7 @@ export class Planning {
     if (existing)
       throw new Error("discovery already completed or active; use its proposed decomposition")
     const root = await repositoryRoot(await sessionLocation(this.api, sessionId, signal))
-    const repositoryKey = (
-      await gitOk(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
-    ).trim()
+    const repositoryKey = await gitCommonDir(root)
     const { activeRepositories } = planningRegistry()
     if (activeRepositories.has(repositoryKey))
       throw new Error("another planning workflow is active in this repository")

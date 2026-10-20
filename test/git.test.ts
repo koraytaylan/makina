@@ -7,6 +7,7 @@ import { buildDirectory } from "../src/execution.ts"
 import {
   commitAll,
   git,
+  gitCommonDir,
   gitOk,
   isAncestor,
   LOCAL_FACTORY_SETTINGS,
@@ -373,4 +374,18 @@ test("a bounded git invocation rejects with a timeout instead of waiting for its
   await expect(
     git(root, ["cat-file", "--batch"], { timeoutMs: SHORT_GIT_TIMEOUT_MS }),
   ).rejects.toThrow(`git cat-file --batch timed out after ${SHORT_GIT_TIMEOUT_MS}ms in ${root}`)
+})
+
+test("every linked worktree reports one absolute common Git directory, refused outside a repository", async () => {
+  const { root, scratch } = await repository()
+  const linked = join(scratch, "linked")
+  await gitOk(root, ["worktree", "add", "-q", "-b", "linked", linked])
+  const common = await realpath(join(root, ".git"))
+  expect(await realpath(await gitCommonDir(root))).toBe(common)
+  expect(await realpath(await gitCommonDir(linked))).toBe(common)
+  expect(await gitCommonDir(linked)).toBe(await gitCommonDir(root))
+  expect((await gitCommonDir(root)).endsWith("\n")).toBe(false)
+  const outside = await mkdtemp(join(tmpdir(), "makina-git-outside-"))
+  roots.push(outside)
+  await expect(gitCommonDir(outside)).rejects.toThrow("--git-common-dir failed in")
 })

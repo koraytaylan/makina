@@ -4,7 +4,7 @@ import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { compareCodeUnits } from "./compare.ts"
-import { git, isGitRepo } from "./git.ts"
+import { gitCommonDir, isGitRepo } from "./git.ts"
 import { decimalArgumentPattern, PLAN_NUMBER_WIDTH, planDirectoryPattern } from "./patterns.ts"
 import { PLAN_DOCUMENTS, plansDirPath, TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 
@@ -100,10 +100,7 @@ const MAIN_GIT_DIRECTORY = ".git"
  * per-checkout identity `root`.
  */
 export async function repositoryIdentity(root: string): Promise<string> {
-  const result = await git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).catch(
-    () => undefined,
-  )
-  const common = result?.code === 0 ? result.stdout.trim() : ""
+  const common = await gitCommonDir(root).catch(() => "")
   if (!common) return root
   if (basename(common) !== MAIN_GIT_DIRECTORY) return common
   const main = dirname(common)

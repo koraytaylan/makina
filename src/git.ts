@@ -330,6 +330,14 @@ export async function gitOk(
   return result.stdout
 }
 
+/**
+ * Resolve the absolute shared (common) Git directory of the repository containing `cwd`,
+ * which every linked worktree of one repository reports identically; throws outside one.
+ */
+export async function gitCommonDir(cwd: string): Promise<string> {
+  return (await gitOk(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim()
+}
+
 /** Resolve a Git reference to its trimmed revision output, refusing unresolved references. */
 export const revParse = (cwd: string, ref: string) =>
   gitOk(cwd, ["rev-parse", ref]).then((out) => out.trim())
