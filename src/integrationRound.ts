@@ -44,7 +44,7 @@ import {
   MAX_INTEGRATION_PACKET_BYTES,
   parseIntegrationDecision,
 } from "./integrationReview.ts"
-import { isolatedCheckout } from "./lifecycle.ts"
+import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
 import { planAuthorizationPath, protectedRecordBlock } from "./planAmendment.ts"
 import { integrationChecks } from "./planChecks.ts"
 import { formatDuration } from "./progress.ts"
@@ -973,7 +973,13 @@ function boundedReviewOptions(
     signal: deps.signal,
     log: deps.log,
     concurrency: deps.config.concurrency,
-    isolate: (work) => isolatedCheckout(deps.root, scope.head, work),
+    isolate: (work) =>
+      isolatedCheckout(
+        deps.root,
+        scope.head,
+        work,
+        logCheckoutCleanup("integration review", deps.log),
+      ),
   }
 }
 
