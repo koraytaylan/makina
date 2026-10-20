@@ -10,6 +10,7 @@ import { Planning, planningFindings } from "../src/planning.ts"
 import {
   approvePlanningBranch,
   createPlanningBranch,
+  initialPlanningIssue,
   listPlanningRecords,
   numberPlanBriefs,
   planningDirectory,
@@ -449,6 +450,42 @@ test.each([
   },
   TEST_TIMEOUT_MS,
 )
+
+test("new plans refuse a gated task even when another task is runnable", async () => {
+  const root = await fixture()
+  const dir = join(root, "docs", "plans", "0001-math-core")
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, "STATUS.md"), "---\nstatus: todo\n---\n")
+  const task = {
+    file: "0101-addition",
+    id: "addition",
+    title: "Add integer addition",
+    workstream: "0001",
+    kind: "task" as const,
+    dependsOn: [],
+    gated: false,
+    touches: ["src/math.ts"],
+    status: "todo" as const,
+    mergedAs: "",
+    body: "",
+    doneWhen: "`bun run checks/math.ts` passes [INV-1]",
+    checks: [{ name: "addition", command: "bun run checks/math.ts", scope: "task" as const }],
+  }
+  const plan = {
+    dir,
+    relPath: dir,
+    slug: "0001-math-core",
+    dependsOn: [],
+    status: "todo" as const,
+    scope: "",
+    architecture: "",
+    tasks: [task, { ...task, file: "0102-owner", id: "owner", gated: true }],
+    checks: [{ name: "group", command: "git diff --check", scope: "integration" as const }],
+  }
+  expect(await initialPlanningIssue(plan)).toContain(
+    "authored plans may contain only unattended factory implementation",
+  )
+})
 
 test(
   "planning rejects proof-name conflicts with the invoking repository configuration",

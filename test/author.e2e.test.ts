@@ -494,6 +494,36 @@ test(
 )
 
 test(
+  "a gated draft is refused fail-closed and stays staged",
+  async () => {
+    stagingFor()
+    const root = await buildRepo("approve-gated")
+    const draft = await stageDraft(root, "0004-add-math-functions")
+    const taskPath = join(draft, "tasks", "0101-add-math-functions.md")
+    await writeFile(taskPath, TASK_0101.replace("gated: false", "gated: true"))
+    await writeFile(
+      join(draft, "tasks", "0102-other.md"),
+      TASK_0101.replace("id: add-math-functions", "id: other").replace(
+        "src/mathmod.ts",
+        "src/other.ts",
+      ),
+    )
+
+    const report = await approvePlan({ root, arg: "0004", log: noop })
+    expect(report).toStartWith(
+      "refused: draft 0004-add-math-functions does not satisfy the authoring contract",
+    )
+    expect(report).toContain("unattended factory implementation")
+
+    expect(await existingPlans(root)).toEqual(["0003-existing-thing"])
+    const log = await sh(root, "git log --oneline")
+    expect(log.output.trim().split("\n")).toHaveLength(1)
+    expect(await listDrafts(root)).toEqual(["0004-add-math-functions"])
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)
+
+test(
   "a draft whose number was taken since drafting is renumbered at publish",
   async () => {
     stagingFor()

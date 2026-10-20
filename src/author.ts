@@ -6,7 +6,7 @@ import { runPlanPreflight } from "./feasibility.ts"
 import { gitOk, isGitRepo, revParse } from "./git.ts"
 import { runExecutionChecks } from "./lifecycle.ts"
 import { planDirectoryPattern } from "./patterns.ts"
-import { validatePlan } from "./plan.ts"
+import { gatedTaskIssue, validatePlan } from "./plan.ts"
 import { planningAttachments, planningCoordinator } from "./planningPrompts.ts"
 import { verifyPlanRecordReadiness } from "./repair.ts"
 import { admitSessionPrompt, type SessionApi } from "./sessions.ts"
@@ -120,6 +120,10 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   const { plan, issues } = await validatePlan(draftPath)
   if (!plan) {
     return `refused: draft ${name} does not satisfy the authoring contract — nothing was written to the repository:\n${issues.map((issue) => `- ${issue}`).join("\n")}`
+  }
+  const gated = gatedTaskIssue(plan)
+  if (gated) {
+    return `refused: draft ${name} does not satisfy the authoring contract — nothing was written to the repository:\n- ${gated}`
   }
 
   const publishAs = await publicationName(root, name, log)

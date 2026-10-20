@@ -41,7 +41,8 @@ Each numbered plan directory contains:
 - STATUS.md: plan status frontmatter and current progress, verification, and run notes.
 - tasks/WWSS-slug.md: one task per packet, ordered by workstream/sequence prefix;
   filename slug matches frontmatter id, with title, workstream, kind (task or chore),
-  depends_on (task IDs), gated (boolean), touches (repository-relative file paths),
+  depends_on (task IDs), gated: false (never true for new plans, and never an external
+  owner, human verifier/validator or approval step), touches (repository-relative file paths),
   status, merged_as (initially an empty string), and nonempty checks (named lightweight
   commands proving this task's Done when, executed by the host with task scope).
 - execution/: architect-owned static fixtures and executable lifecycle probes,
@@ -58,7 +59,9 @@ one outcome with implementation and its tests together; assign one owner per fil
 and use disjoint paths for safe parallel work, not whole-tree construction globs.
 Do not bundle unrelated goals or compound package proofs into a single Done when.
 Use only genuine prerequisite edges: task IDs must be unique, dependencies valid,
-and the graph acyclic; all-gated plans and historical monolithic task lists are refused.
+and the graph acyclic; new plans may contain only unattended factory implementation,
+so gated or externally owned tasks, verification/validation-only packets, all-gated
+plans and historical monolithic task lists are refused.
 Task count and wave width are not capped by execution concurrency.
 Validate drafts with makina_validate_plan and resolve every issue before approval.
 

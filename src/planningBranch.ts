@@ -10,7 +10,7 @@ import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
 import { branchExists, currentBranch, git, gitOk, revParse, statusClean } from "./git.ts"
 import { runExecutionChecks } from "./lifecycle.ts"
 import { planDirectoryPattern } from "./patterns.ts"
-import { loadPlan, validatePlan } from "./plan.ts"
+import { gatedTaskIssue, loadPlan, validatePlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import { verifyPlanRecordReadiness } from "./repair.ts"
@@ -240,7 +240,9 @@ export async function initialPlanningIssue(
     return `new plan ${plan.slug} STATUS.md must declare status: todo`
   if (!plan.checks?.length)
     return `new plan ${plan.slug} PLAN.md must declare integration checks in frontmatter`
-  const missing = plan.tasks.find((task) => !(task.gated || task.checks?.length))
+  const gated = gatedTaskIssue(plan)
+  if (gated) return gated
+  const missing = plan.tasks.find((task) => !task.checks?.length)
   if (missing)
     return `task '${missing.id}' must declare approved lightweight checks in frontmatter; shell access is unavailable to developers/reviewers`
   return (

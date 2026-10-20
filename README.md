@@ -496,10 +496,14 @@ The plan directory follows the Makina authoring contract
 (`PLAN.md` with frontmatter `objective`, `depends_on`, `status`, the plan-level
 scope below it, `ARCHITECTURE.md` with `## Invariants` / `## State` /
 `## Untrusted inputs`, `STATUS.md`, and `tasks/WWSS-*.md` with frontmatter
-`id`, `title`, `workstream`, `kind`, `depends_on`, `gated`, `touches`,
+`id`, `title`, `workstream`, `kind`, `depends_on`, `gated: false`, `touches`,
 `status`, `merged_as`, ordered `**Steps:**`, and exactly one falsifiable
 `- **Done when:**`). Historical monolithic task-list plans are refused, not
-executed. The `makina_validate_plan` tool returns every independent authoring
+executed. Authored plans must contain only unattended factory implementation:
+the contract forbids gated tasks, work assigned to an external owner, human
+verifier/validator or approval step, and verification/validation-only packets;
+planning completion and approval refuse any `gated: true` task, as they refuse
+all-gated plans. The `makina_validate_plan` tool returns every independent authoring
 issue at once: layout, frontmatter, the task DAG, architecture declarations,
 invariant closure (every INV id proved by some task; no task citing an
 undeclared one), and intern grain (one owner per file, at most six steps, no

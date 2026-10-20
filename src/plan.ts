@@ -431,6 +431,14 @@ function validateTouchClaims(tasks: Task[]): string[] {
   return issues
 }
 
+/** New authored plans must be unattended factory implementation, never external gates. */
+export function gatedTaskIssue(plan: Plan): string | undefined {
+  const gated = plan.tasks.find((task) => task.gated)
+  return gated
+    ? `task '${gated.id}' sets gated: true — authored plans may contain only unattended factory implementation, never an external owner, verifier, validator or approval gate; set gated: false and author the work as an implementable task`
+    : undefined
+}
+
 /**
  * Load a validated plan, throwing the first issue when the plan would not
  * publish (with the count of the remaining issues).
