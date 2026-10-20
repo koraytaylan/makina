@@ -134,7 +134,7 @@ function parseTask(file: string, text: string, checkpoint?: Checkpoint): Dashboa
   let frontmatter: Record<string, unknown> = {}
   if (match) {
     try {
-      frontmatter = record(parseYaml(match[1]))
+      frontmatter = record(parseYaml(match.groups?.frontmatter ?? ""))
     } catch {
       // Keep malformed/historical packets visible in the dashboard.
     }

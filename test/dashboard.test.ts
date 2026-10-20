@@ -611,6 +611,25 @@ test("keeps malformed, historical, and duplicate-id packets in filename order", 
   }
 })
 
+test("an empty frontmatter block falls back to the packet filename", async () => {
+  root = join(tmpdir(), `makina-dashboard-empty-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
+  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  const tasks = join(root, "docs", "plans", "0001-empty", "tasks")
+  await mkdir(tasks, { recursive: true })
+  await writeFile(join(tasks, "0101-empty.md"), "---\n---\n# Requirements\n\n---\nid: ruled\n")
+  const plans = await loadDashboardPlans(root)
+  expect(plans[0]?.tasks).toEqual([
+    {
+      id: "0101-empty",
+      filePath: "tasks/0101-empty.md",
+      title: "0101-empty.md",
+      status: "unknown",
+      dependsOn: [],
+    },
+  ])
+})
+
 test("requests a safe stop only when a run lock exists", async () => {
   root = join(tmpdir(), `makina-dashboard-stop-${crypto.randomUUID()}`)
   await expect(requestStop(root, "0001-plan", "dashboard")).rejects.toThrow("no active Makina run")
