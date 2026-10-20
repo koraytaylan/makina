@@ -94,6 +94,7 @@ import {
   driveTaskOrchestrator,
   finishTaskOrchestrator,
   orchestratorStage,
+  TASK_INSTRUCTIONS_LIMIT,
   type TaskDriver,
   type TaskOrchestrator,
   type TaskProgress,
@@ -128,7 +129,16 @@ const INTEGRATION_ROUND_CEILING_FACTOR = 4
 const CONFLICT_MARKER_PATTERN = /^(?:<{7}|>{7})(?: |\r?$)/mu
 /** Git's binary heuristic: a NUL byte within this many leading bytes marks content as binary. */
 const BINARY_SNIFF_BYTES = 8000
-const MAX_ROLE_SUMMARY_CHARACTERS = 4000
+/** Role summaries share the task coordinator's instruction bound. */
+const MAX_ROLE_SUMMARY_CHARACTERS = TASK_INSTRUCTIONS_LIMIT
+/** A finding's trailing `:12`, `:12:4` or `:12-20` locator, so findings group by file. */
+const FINDING_LOCATOR_PATTERN = /:\d+(?:[-:]\d+)*$/u
+const WHITESPACE_RUN_PATTERN = /\s+/gu
+/**
+ * The stop monitor's dashboard abort reason (`startStopMonitor` in
+ * runControl.ts); a stop marker with no aborted signal reports it too.
+ */
+const DASHBOARD_STOP_REASON = "stop requested from the dashboard"
 /**
  * Task-level budget of fresh-session restarts for lost or silent role sessions
  * and coordinators: it accumulates across stages and survives checkpoint
@@ -589,14 +599,33 @@ function runStopRequested(deps: FactoryDeps): Promise<boolean> {
 function stopCause(deps: FactoryDeps): string {
   if (deps.signal?.aborted) {
     const reason = deps.signal.reason
-    if (reason instanceof Error && reason.message === "stop requested from the dashboard") {
+    if (reason instanceof Error && reason.message === DASHBOARD_STOP_REASON) {
       return reason.message
     }
     if (reason instanceof Error && reason.message) return `interrupted: ${reason.message}`
     if (typeof reason === "string" && reason.trim() !== "") return `interrupted: ${reason}`
     return "interrupted by the host or tool"
   }
-  return "stop requested from the dashboard"
+  return DASHBOARD_STOP_REASON
+}
+
+/**
+ * The run's pinned model for one role. {@link resolveRoleDependencies} pins
+ * every role before dispatch, so an absent model is a host invariant breach
+ * that fails closed rather than letting the catalog default substitute one.
+ * @throws {Error} When the role model was never resolved.
+ */
+function resolvedRoleModel(
+  config: FactoryConfig,
+  role: "developer" | "reviewer" | "architect",
+): string {
+  const model = config.models[role]
+  if (!model) {
+    throw new Error(
+      `refused: the ${role} model was not resolved before dispatch; a role never falls back to a catalog default`,
+    )
+  }
+  return model
 }
 
 /** Resolve all role models once; unset roles inherit a deliberate parent selection, never its work. */
@@ -612,7 +641,7 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<FactoryDeps> 
   }
   await Promise.all(
     roles.map(async (role) => {
-      const model = models[role] ?? inherited ?? ""
+      const model = models[role] ?? inherited
       const ref = parseModelRef(model)
       if (deps.modelExists && !(await deps.modelExists(ref, deps.root))) {
         throw new Error(
@@ -847,8 +876,8 @@ async function integrateAndLand(deps: FactoryDeps, state: FactoryExecutionState)
     return `failed: ${recordIssue}`
   }
   await assertLandingBase(deps, checkpoint)
-  await recordPlanCompletion(deps, state, integration.rounds)
-  return landCompletedPlan(deps, state, integration.rounds)
+  await recordPlanCompletion(deps, state, integration)
+  return landCompletedPlan(deps, state, integration)
 }
 
 async function stopBeforeIntegration(
@@ -938,14 +967,15 @@ async function repairFactoryPlanRecord(
 async function recordPlanCompletion(
   deps: FactoryDeps,
   state: FactoryExecutionState,
-  integrationRounds: number,
+  integration: IntegrationAcceptance,
 ): Promise<void> {
   const { plan, log } = deps
   const { integrationWorktree, runnable, skipped } = state
+  const followUps = followUpEntries(integration.followUps)
   await restorePlanRecord(integrationWorktree, plan.relPath)
   await recordPlanRun(
     join(integrationWorktree, plan.relPath),
-    `completed ${runnable.length}/${runnable.length}${skipped.length > 0 ? `, ${skipped.length} gated skipped` : ""}; integration rounds ${integrationRounds}`,
+    `completed ${runnable.length}/${runnable.length}${skipped.length > 0 ? `, ${skipped.length} gated skipped` : ""}; integration rounds ${integration.rounds}${followUps.length > 0 ? `; follow-ups (${followUps.length} minor integration finding(s)): ${followUps.join("; ")}` : ""}`,
   )
   await writeStatusMarker(join(integrationWorktree, plan.relPath, "STATUS.md"), "completed")
   await writeStatusMarker(join(integrationWorktree, plan.relPath, "PLAN.md"), "completed")
@@ -978,7 +1008,7 @@ async function assertLandingBase(deps: FactoryDeps, checkpoint: Checkpoint): Pro
 async function landCompletedPlan(
   deps: FactoryDeps,
   state: FactoryExecutionState,
-  integrationRounds: number,
+  integration: IntegrationAcceptance,
 ): Promise<string> {
   const { root, plan, config } = deps
   const { checkpoint, planBranch, integrationWorktree, runnable, skipped, statuses } = state
@@ -1003,7 +1033,7 @@ async function landCompletedPlan(
     plan,
     runnable,
     skipped,
-    integrationRounds,
+    integration,
     taskLines,
   })
   const landed = await revParse(root, "HEAD")
@@ -1024,7 +1054,34 @@ async function landCompletedPlan(
   } catch (error) {
     deps.log(`Factory ${plan.slug}: local settings migration failed: ${errorMessage(error)}`)
   }
-  return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${skipped.length > 0 ? `, ${skipped.length} gated task(s) skipped` : ""}, integration review closed after ${integrationRounds} round(s), landed on ${config.baseBranch} as ${landed.slice(0, 10)} (${config.landStrategy})`
+  return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${skipped.length > 0 ? `, ${skipped.length} gated task(s) skipped` : ""}, integration review closed after ${integration.rounds} round(s), landed on ${config.baseBranch} as ${landed.slice(0, 10)} (${config.landStrategy})${followUpReport(integration.followUps, plan)}`
+}
+
+/** One single-line `[severity] title (file)` entry per accepted minor finding, in review order. */
+function followUpEntries(findings: readonly Finding[]): string[] {
+  return findings.map(
+    (finding) =>
+      `[${finding.severity ?? "minor"}] ${singleLine(finding.title)}${finding.file ? ` (${singleLine(finding.file)})` : ""}`,
+  )
+}
+
+/** Collapse reviewer-supplied text to one line so it cannot break a record or commit layout. */
+function singleLine(text: string): string {
+  return text.replace(WHITESPACE_RUN_PATTERN, " ").trim()
+}
+
+/** The completion report's follow-up suffix, naming where the host recorded them. */
+function followUpReport(findings: readonly Finding[], plan: Plan): string {
+  const entries = followUpEntries(findings)
+  if (entries.length === 0) return ""
+  return `; ${entries.length} minor follow-up(s) recorded in ${plan.relPath}/STATUS.md and the landing commit: ${entries.join("; ")}`
+}
+
+/** A landing commit body section listing accepted minor findings, or nothing when there are none. */
+function followUpSection(findings: readonly Finding[]): string {
+  const entries = followUpEntries(findings)
+  if (entries.length === 0) return ""
+  return `Follow-ups (minor integration findings accepted at review):\n${entries.map((entry) => `- ${entry}`).join("\n")}\n`
 }
 
 function formatLandedTask(task: Task, checkpoint: Checkpoint): string {
@@ -1040,29 +1097,28 @@ async function mergePlan(options: {
   plan: Plan
   runnable: Task[]
   skipped: string[]
-  integrationRounds: number
+  integration: IntegrationAcceptance
   taskLines: string
 }): Promise<void> {
-  const {
-    root,
-    strategy,
-    gates,
-    planBranch,
-    plan,
-    runnable,
-    skipped,
-    integrationRounds,
-    taskLines,
-  } = options
+  const { root, strategy, gates, planBranch, plan, runnable, skipped, integration, taskLines } =
+    options
+  const followUps = followUpSection(integration.followUps)
   if (strategy === "merge") {
-    await gitOk(root, ["merge", "--no-ff", planBranch, "-m", `chore: merge plan ${plan.slug}`])
+    await gitOk(root, [
+      "merge",
+      "--no-ff",
+      planBranch,
+      "-m",
+      `chore: merge plan ${plan.slug}`,
+      ...(followUps ? ["-m", followUps.trimEnd()] : []),
+    ])
     return
   }
   await gitOk(root, ["merge", "--squash", planBranch])
   await commitSquashedPlan(
     root,
     planBranch,
-    `chore: land plan ${plan.slug}\n\nPlan ${plan.relPath} executed by the makina factory: ${runnable.length} task(s) landed, integration review closed after ${integrationRounds} round(s)${skipped.length > 0 ? `, ${skipped.length} gated task(s) skipped` : ""}.\n\nTasks:\n${taskLines}\n\nGates:\n${gates.map((gate) => `- ${gate.name}: ${gate.command}`).join("\n")}\n`,
+    `chore: land plan ${plan.slug}\n\nPlan ${plan.relPath} executed by the makina factory: ${runnable.length} task(s) landed, integration review closed after ${integration.rounds} round(s)${skipped.length > 0 ? `, ${skipped.length} gated task(s) skipped` : ""}.\n\nTasks:\n${taskLines}\n\nGates:\n${gates.map((gate) => `- ${gate.name}: ${gate.command}`).join("\n")}\n${followUps ? `\n${followUps}` : ""}`,
   )
 }
 
@@ -1220,7 +1276,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     worktree,
     brief: `Approved plan: ${join(worktree, deps.plan.relPath, "PLAN.md")}\nArchitecture: ${join(worktree, deps.plan.relPath, "ARCHITECTURE.md")}\nTask worktree: ${worktree}\n${instructionBlock(context.instructions, worktree)}\n\n# Task ${task.file} — ${task.title}\n\n${task.body.trim()}`,
     spawn,
-    architectModel: deps.config.models.architect ?? "",
+    architectModel: resolvedRoleModel(deps.config, "architect"),
     architectGates: architectTaskChecks(deps.plan, task, deps.config),
     // A run stop cancels the coordinator's own turn, not only the stages it starts.
     turns: {
@@ -1363,7 +1419,7 @@ async function developTask(
   const { api, config, invokingSessionID, log, plan, root } = deps
   const role = implementationRole(context)
   const stage = role === "architect" ? "architect" : "develop"
-  const model = config.models[role] ?? ""
+  const model = resolvedRoleModel(config, role)
   if (!context.developed) {
     context.developed = true
     log(`task ${task.id}: developing in a ${role} subagent on ${model} — ${task.title}`)
@@ -1957,9 +2013,9 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
     planPath: plan.relPath,
   })
   const { diff, head: reviewedHead } = review
-  const model = config.models.reviewer ?? ""
+  const model = resolvedRoleModel(config, "reviewer")
   log(
-    `task ${task.id}: review round ${tstate.reviewAttempts + 1} — a fresh read-only subagent${model ? ` on ${model}` : ""} judges the diff`,
+    `task ${task.id}: review round ${tstate.reviewAttempts + 1} — a fresh read-only subagent on ${model} judges the diff`,
   )
   const packet = `${taskReviewPacket(context, diff, instructions)}\n\n# Host review provenance\nSnapshot: ${reviewedHead}\nAll best common ancestors: ${review.bases.join(", ")}\nComparison base: ${review.base}\nOnly this plan's independently protected records and tool lockfiles are omitted; all implementation changes, including paths outside touches, remain in the diff.`
   const reviewerSessionId = await spawnTrackedSession(deps, {
@@ -2537,7 +2593,7 @@ async function verifyReplayRounds(state: TaskDriveState): Promise<void> {
 }
 
 type IntegrationRound =
-  | { kind: "accept"; detail?: string }
+  | { kind: "accept"; detail?: string; followUps?: Finding[] }
   | { kind: "stop" }
   | { kind: "blocked"; detail: string }
   | { kind: "retry"; detail: string }
@@ -2552,8 +2608,17 @@ type IntegrationRound =
       complete?: boolean
     }
 
-/** An accepted integration names its closing round; a refusal names its cause. */
-type IntegrationOutcome = { ok: true; rounds: number } | { ok: false; detail: string }
+/**
+ * An accepted integration names its closing round and the minor findings it
+ * accepted as follow-ups, which the host records durably at landing; a
+ * refusal names its cause.
+ */
+type IntegrationOutcome =
+  | { ok: true; rounds: number; followUps: Finding[] }
+  | { ok: false; detail: string }
+
+/** The accepted branch of {@link IntegrationOutcome} that completion records and landing consume. */
+type IntegrationAcceptance = Extract<IntegrationOutcome, { ok: true }>
 
 /** Persisted integration-loop progress; {@link integrationReview} always initializes it. */
 type IntegrationProgress = NonNullable<Checkpoint["integration"]>
@@ -2642,7 +2707,7 @@ async function settleIntegrationRound(options: {
     progress.stalled = 0
     progress.lastDetail = result.detail
     await saveCheckpoint(deps.root, checkpoint)
-    return { ok: true, rounds: round }
+    return { ok: true, rounds: round, followUps: result.followUps ?? [] }
   }
   if (result.kind === "stop") {
     await saveCheckpoint(deps.root, checkpoint)
@@ -2784,21 +2849,24 @@ async function runIntegrationGateSweep(options: {
   const gates = integrationChecks(deps.plan, deps.config)
   const started = Date.now()
   await beginIntegrationGates(deps, round, gates, started)
-  const results = await runGates(gates, integrationWorktree, deps.log, {
+  const before = await gateCheckoutState(integrationWorktree)
+  const gateResults = await runGates(gates, integrationWorktree, deps.log, {
     signal: deps.signal,
     onProgress: integrationGateReporter(deps, round, started),
   })
   await publishActivity(deps, {
     stage: "gates",
     label: "integration gates",
-    completed: results.filter((result) => result.passed).length,
+    completed: gateResults.filter((result) => result.passed).length,
     total: gates.length,
     startedAt: started,
   })
+  // Protected plan-record edits keep their dedicated repair route; any other
+  // checkout change a gate made is judged next.
   if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) {
     return {
       gates,
-      results,
+      results: gateResults,
       outcome: {
         kind: "fix",
         changed: false,
@@ -2806,6 +2874,11 @@ async function runIntegrationGateSweep(options: {
       },
     }
   }
+  const mutation = await gateCheckoutMutation(integrationWorktree, before, gates, gateResults)
+  if (mutation && "blocked" in mutation) {
+    return { gates, results: gateResults, outcome: { kind: "blocked", detail: mutation.blocked } }
+  }
+  const results = mutation ? [...gateResults, mutation.result] : gateResults
   const outcome = await integrationGateRound({
     deps,
     integrationWorktree,
@@ -2814,7 +2887,9 @@ async function runIntegrationGateSweep(options: {
     failures,
   })
   if (outcome) {
-    const failedGate = gates[results.length - 1]?.name ?? "unknown gate"
+    const failedGate = gateResults.every((result) => result.passed)
+      ? "checkout cleanliness"
+      : (gates[gateResults.length - 1]?.name ?? "unknown gate")
     await roleMilestone(
       deps.api,
       deps.invokingSessionID,
@@ -2830,6 +2905,84 @@ async function runIntegrationGateSweep(options: {
     { stage: "gate", round, passed: true },
   )
   return { gates, results }
+}
+
+/** The integration checkout's identity before a gate sweep, so gate side effects are attributable. */
+interface GateCheckoutState {
+  head: string
+  branch: string
+  clean: boolean
+  snapshot: string
+}
+
+// Sequential Git reads, so concurrent status refreshes never contend for the index lock.
+async function gateCheckoutState(worktree: string): Promise<GateCheckoutState> {
+  const head = await revParse(worktree, "HEAD")
+  const branch = (await gitOk(worktree, ["branch", "--show-current"])).trim()
+  const clean = await statusClean(worktree)
+  const snapshot = await checkoutSnapshot(worktree)
+  return { head, branch, clean, snapshot }
+}
+
+/**
+ * Gates may write only ignored output. When a sweep changed project files or
+ * Git state, a formerly clean checkout is restored exactly, so the byproducts
+ * can never be blamed on a reviewer or committed by a fix pass, and the
+ * mutation becomes a failed gate result whose fingerprint (the changed paths)
+ * makes a repeat after a corrective pass terminal. A mutation the host cannot
+ * separate from pre-existing edits, or cannot undo, blocks immediately.
+ */
+async function gateCheckoutMutation(
+  worktree: string,
+  before: GateCheckoutState,
+  gates: Gate[],
+  results: GateResult[],
+): Promise<{ result: GateResult } | { blocked: string } | undefined> {
+  const head = await revParse(worktree, "HEAD")
+  if (head === before.head && (await checkoutSnapshot(worktree)) === before.snapshot) return
+  const status = await gitOk(worktree, [
+    "status",
+    "--porcelain=v1",
+    "--untracked-files=all",
+    "--no-renames",
+  ])
+  const paths = status.split("\n").filter(Boolean).toSorted(compareCodeUnits)
+  const ran = gates
+    .slice(0, results.length)
+    .map((gate) => `'${gate.name}'`)
+    .join(", ")
+  const moved =
+    head === before.head ? "" : `; HEAD moved ${before.head.slice(0, 10)} -> ${head.slice(0, 10)}`
+  const detail = `integration gate(s) ${ran} changed project files or Git state; gates may write only ignored output${moved}\nChanged paths:\n${paths.join("\n") || "(none listed; index or HEAD changed)"}`
+  if (!(before.clean && (await restoreGateCheckout(worktree, before)))) {
+    return {
+      blocked: `${detail}\nThe host could not restore the pre-gate checkout, so gate byproducts cannot be separated from product edits; refusing review and fix passes.`,
+    }
+  }
+  return {
+    result: {
+      passed: false,
+      output: `${detail}\nThe host discarded these byproducts; make the gate write only ignored output (or stop it modifying the checkout) without weakening the gate.`,
+      fingerprint: createHash("sha256")
+        .update(`${moved}\0${paths.join("\0")}`)
+        .digest("hex"),
+    },
+  }
+}
+
+/** Return a formerly clean integration checkout to its recorded branch and commit; true only when verified identical. */
+async function restoreGateCheckout(worktree: string, before: GateCheckoutState): Promise<boolean> {
+  if (!before.branch) return false
+  try {
+    await gitOk(worktree, ["checkout", "--force", before.branch])
+    await gitOk(worktree, ["reset", "--hard", before.head])
+    // Without -x, ignored dependency and build output survives.
+    await gitOk(worktree, ["clean", "-fd"])
+    const after = await gateCheckoutState(worktree)
+    return after.head === before.head && after.snapshot === before.snapshot
+  } catch {
+    return false
+  }
 }
 
 /** One progress report: its activity snapshot, whether it is final, and its chat milestone. */
@@ -2944,6 +3097,7 @@ async function integrationReviewRound(options: IntegrationRoundOptions): Promise
   const reviewed = await checkedIntegrationVerdict(options, gatesOutput)
   if (reviewed.kind === "stop") return { kind: "stop" }
   if (reviewed.kind === "changed") return changedReviewCheckout(round)
+  if (reviewed.kind === "blocked") return reviewed
   const verdict = reviewed.verdict
   if (verdict?.verdict === "ACCEPT") {
     deps.log(`integration round ${round}: ACCEPT`)
@@ -2961,7 +3115,7 @@ async function integrationReviewRound(options: IntegrationRoundOptions): Promise
         },
       ]
   const blocking = blockingFindings(findings)
-  if (blocking.length === 0) return acceptMinorFindings(deps, round, findings.length)
+  if (blocking.length === 0) return acceptMinorFindings(deps, round, findings)
   const protectedRecord = await protectedRecordBlock({
     deps,
     checkpoint,
@@ -3131,7 +3285,7 @@ function amendApprovedPlan(options: {
 }): Promise<PlanAmendmentResult> {
   const { deps, checkpoint, integrationWorktree, round, finding } = options
   const { api, plan, config, invokingSessionID, log } = deps
-  const archModel = config.models.architect ?? ""
+  const archModel = resolvedRoleModel(config, "architect")
   const packet = planAmendmentPacket({
     planRelPath: plan.relPath,
     round,
@@ -3276,26 +3430,32 @@ function findingTouchesPlanRecord(finding: Finding, planRelPath: string): boolea
   )
 }
 
-/** Record minor observations and close the plan; they are follow-ups, not blockers. */
+/**
+ * Close the plan over minor observations; they are follow-ups, not blockers,
+ * and travel with the acceptance so the host records them in the plan's
+ * STATUS.md run entry and the landing commit.
+ */
 async function acceptMinorFindings(
   deps: FactoryDeps,
   round: number,
-  count: number,
+  findings: Finding[],
 ): Promise<IntegrationRound> {
+  const count = findings.length
   const detail = `round ${round}: accepted with ${count} minor finding(s) recorded as follow-ups`
   deps.log(detail)
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Integration review accepted with ${count} minor finding(s) recorded as follow-ups.`,
+    `Integration review accepted with ${count} minor finding(s) recorded as follow-ups in the plan's STATUS.md and landing commit.`,
     { stage: "review", round, minorFindings: count },
   )
-  return { kind: "accept", detail }
+  return { kind: "accept", detail, followUps: compactFindings(findings) }
 }
 
 type CheckedVerdict =
   | { kind: "stop" }
   | { kind: "changed" }
+  | { kind: "blocked"; detail: string }
   | { kind: "verdict"; verdict: Verdict | null }
 
 /** Run the gate group and one gate fix pass; undefined means gates passed cleanly. */
@@ -3337,14 +3497,21 @@ async function checkedIntegrationVerdict(
   options: IntegrationRoundOptions,
   gatesOutput: string,
 ): Promise<CheckedVerdict> {
-  const { deps, checkpoint, integrationWorktree, progress } = options
+  const { deps, checkpoint, integrationWorktree, progress, round } = options
+  // Review pins a committed head: a dirty checkout here is host or gate state,
+  // never a reviewer mutation, and must not reach a reviewer or a fix commit.
+  if (!(await statusClean(integrationWorktree))) {
+    return {
+      kind: "blocked",
+      detail: `round ${round}: the integration checkout was not clean after its gates passed, before any reviewer started; refusing to pin a review or commit uncommitted changes the host did not author`,
+    }
+  }
   const reviewedHead = await revParse(integrationWorktree, "HEAD")
   const snapshot = await checkoutSnapshot(integrationWorktree)
   const reviewBase = progress.reviewedHead ?? checkpoint.base
   const incremental = reviewBase !== checkpoint.base
   const hasDelta = reviewBase !== reviewedHead
   let verdict: Verdict | null = { verdict: "ACCEPT", findings: [] }
-  let instructions: InstructionFiles | undefined
   if (hasDelta) {
     const delta = await runDeltaReview(options, {
       reviewBase,
@@ -3355,7 +3522,6 @@ async function checkedIntegrationVerdict(
     })
     if ("kind" in delta) return delta
     verdict = delta.verdict
-    instructions = delta.instructions
   }
   const changed = await verifyReadOnlyReview(options, reviewedHead, snapshot)
   if (changed) return changed
@@ -3367,17 +3533,29 @@ async function checkedIntegrationVerdict(
       progress.openFindings = verdict.verdict === "REJECT" ? compactFindings(verdict.findings) : []
     await saveCheckpoint(deps.root, checkpoint)
   }
-  if (verdict?.verdict === "ACCEPT" && incremental) {
+  if (incremental && deltaClearsForFinalReview(verdict)) {
     return completeIncrementalReview({
       options,
       reviewedHead,
       snapshot,
       gatesOutput,
-      instructions,
       progress,
     })
   }
   return { kind: "verdict", verdict }
+}
+
+/**
+ * Whether an incremental delta verdict may proceed to the fresh final
+ * whole-plan review: an ACCEPT, or a REJECT whose findings are all minor. A
+ * delta covers only the fix-pass changes, so neither may close the plan by
+ * itself; a bare REJECT without findings, or any blocking finding, still
+ * blocks and goes to a fix pass instead.
+ */
+function deltaClearsForFinalReview(verdict: Verdict | null): verdict is Verdict {
+  if (verdict === null) return false
+  if (verdict.verdict === "ACCEPT") return true
+  return verdict.findings.length > 0 && blockingFindings(verdict.findings).length === 0
 }
 
 /** Review only the delta since the last complete review; the initial round remains exhaustive. */
@@ -3390,7 +3568,7 @@ async function runDeltaReview(
     gatesOutput: string
     previousFindings: Finding[]
   },
-): Promise<{ verdict: Verdict | null; instructions: InstructionFiles } | { kind: "stop" }> {
+): Promise<{ verdict: Verdict | null } | { kind: "stop" }> {
   const { deps, checkpoint, integrationWorktree, round } = options
   const { reviewBase, reviewedHead, snapshot, gatesOutput, previousFindings } = input
   const review = await integrationReviewPacket({
@@ -3430,11 +3608,11 @@ async function runDeltaReview(
       }),
       (request) => judgeIntegrationScope(options, reviewedHead, snapshot, request),
     )
-    return { verdict, instructions: review.instructions }
+    return { verdict }
   } catch (error) {
     if (await runStopRequested(deps)) return { kind: "stop" }
     if (!(error instanceof IntegrationReviewChangedError)) throw error
-    return { verdict: null, instructions: review.instructions }
+    return { verdict: null }
   }
 }
 
@@ -3468,16 +3646,20 @@ async function verifyReadOnlyReview(
   return { kind: "changed" }
 }
 
-/** Close an incremental round with a fresh final whole-plan review. */
+/**
+ * Close an incremental round with a fresh final whole-plan review. Its
+ * instruction files are always collected over the whole plan range, so
+ * collateral paths changed in earlier rounds keep their instructions even
+ * though the last delta review never saw them.
+ */
 async function completeIncrementalReview(input: {
   options: IntegrationRoundOptions
   reviewedHead: string
   snapshot: string
   gatesOutput: string
-  instructions?: InstructionFiles
   progress: IntegrationProgress
 }): Promise<CheckedVerdict> {
-  const { options, reviewedHead, snapshot, gatesOutput, instructions, progress } = input
+  const { options, reviewedHead, snapshot, gatesOutput, progress } = input
   const { deps, checkpoint, integrationWorktree, round } = options
   try {
     const final = await finalIntegrationVerdict({
@@ -3485,14 +3667,12 @@ async function completeIncrementalReview(input: {
       reviewedHead,
       snapshot,
       gatesOutput,
-      instructions:
-        instructions ??
-        (await collectReviewInstructions(
-          integrationWorktree,
-          deps.plan,
-          checkpoint.base,
-          reviewedHead,
-        )),
+      instructions: await collectReviewInstructions(
+        integrationWorktree,
+        deps.plan,
+        checkpoint.base,
+        reviewedHead,
+      ),
     })
     if (final) {
       progress.openFindings = final.verdict === "REJECT" ? compactFindings(final.findings) : []
@@ -3577,13 +3757,13 @@ async function integrationReviewPacket(options: {
   head: string
   previousFindings?: Finding[]
   scopeNote?: string
-}): Promise<{ packet: string; instructions: InstructionFiles }> {
+}): Promise<{ packet: string }> {
   const { deps, worktree, round, gatesOutput, base, head, previousFindings, scopeNote } = options
   const { plan, config, log } = deps
   const instructions = await collectReviewInstructions(worktree, plan, base, head)
-  const model = config.models.architect
+  const model = resolvedRoleModel(config, "architect")
   log(
-    `Factory ${plan.slug}: integration review round ${round} — a fresh read-only subagent${model ? ` on ${model}` : ""} judges ${base.slice(0, 10)}..${head.slice(0, 10)}`,
+    `Factory ${plan.slug}: integration review round ${round} — a fresh read-only subagent on ${model} judges ${base.slice(0, 10)}..${head.slice(0, 10)}`,
   )
   const packet = integrationBriefPacket({
     plan,
@@ -3597,7 +3777,7 @@ async function integrationReviewPacket(options: {
     previousFindings,
     scopeNote,
   })
-  return { packet, instructions }
+  return { packet }
 }
 
 /** Instructions relevant to the complete reviewed plan plus every changed path. */
@@ -3653,7 +3833,7 @@ async function finalIntegrationVerdict(input: {
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Integration review round ${round}: delta accepted; starting the fresh final whole-plan review at ${reviewedHead.slice(0, 10)}.`,
+    `Integration review round ${round}: delta review raised no blocking finding; starting the fresh final whole-plan review at ${reviewedHead.slice(0, 10)}.`,
     { stage: "review", round },
   )
   const decision = await runFinalReviewDecision({
@@ -3745,7 +3925,7 @@ function integrationVerdict(options: {
 }): Promise<IntegrationDecision | null> {
   const { deps, worktree, round, packet } = options
   const { config, invokingSessionID } = deps
-  const model = config.models.architect ?? ""
+  const model = resolvedRoleModel(config, "architect")
   assertIntegrationPacket(packet)
   // Each replacement review session continues the same scope.
   return repeatSequentially(async (attempt) => {
@@ -3810,16 +3990,55 @@ async function integrationVerdictAttempt(
   return parseIntegrationDecision(retry, options.id)
 }
 
-/** Group findings by file while keeping each fixer batch small enough to finish. */
+/**
+ * Pack findings into bounded fixer batches, keeping every finding for one file
+ * in the same batch so separate architects never edit one file at once. Files
+ * are ordered by code unit, not locale, so batching is identical on every host;
+ * only a single file with more than {@link MAX_FINDINGS_PER_FIX_PASS} findings
+ * is split, and no finding is ever dropped.
+ */
 function fixBatches(findings: Finding[]): Finding[][] {
-  const sorted = findings.toSorted((left, right) =>
-    (left.file ?? "").localeCompare(right.file ?? ""),
-  )
-  const batches: Finding[][] = []
-  for (let index = 0; index < sorted.length; index += MAX_FINDINGS_PER_FIX_PASS) {
-    batches.push(sorted.slice(index, index + MAX_FINDINGS_PER_FIX_PASS))
+  const groups = new Map<string, Finding[]>()
+  for (const finding of findings) {
+    const path = findingPath(finding)
+    groups.set(path, [...(groups.get(path) ?? []), finding])
   }
+  const batches: Finding[][] = []
+  let current: Finding[] = []
+  for (const path of [...groups.keys()].toSorted(compareCodeUnits)) {
+    const group = groups.get(path) ?? []
+    if (current.length + group.length <= MAX_FINDINGS_PER_FIX_PASS) {
+      current = [...current, ...group]
+    } else {
+      if (current.length > 0) batches.push(current)
+      // Full chunks of the group become batches; a partial tail may share a batch with later files.
+      const chunks = boundedChunks(group)
+      current = chunks.at(-1)?.length === MAX_FINDINGS_PER_FIX_PASS ? [] : (chunks.pop() ?? [])
+      batches.push(...chunks)
+    }
+  }
+  if (current.length > 0) batches.push(current)
   return batches
+}
+
+/** Split findings into consecutive chunks of at most {@link MAX_FINDINGS_PER_FIX_PASS}. */
+function boundedChunks(findings: Finding[]): Finding[][] {
+  return Array.from(
+    { length: Math.ceil(findings.length / MAX_FINDINGS_PER_FIX_PASS) },
+    (_, index) =>
+      findings.slice(index * MAX_FINDINGS_PER_FIX_PASS, (index + 1) * MAX_FINDINGS_PER_FIX_PASS),
+  )
+}
+
+/** The file a finding names, without a trailing `:line`, `:line:column` or `:start-end` locator. */
+function findingPath(finding: Finding): string {
+  return (finding.file ?? "").replace(FINDING_LOCATOR_PATTERN, "")
+}
+
+/** Locale-independent ordering by UTF-16 code unit. */
+function compareCodeUnits(left: string, right: string): number {
+  if (left < right) return -1
+  return left > right ? 1 : 0
 }
 
 /** Run one focused architect session per bounded finding batch. */
@@ -3829,14 +4048,14 @@ async function runIntegrationFixBatches(
 ): Promise<void> {
   const { integrationWorktree, findings, round } = options
   const { plan, config } = deps
-  const archModel = config.models.architect ?? ""
+  const archModel = resolvedRoleModel(config, "architect")
   const batches = fixBatches(findings)
   const scope = `Read the approved plan and architecture at ${join(integrationWorktree, plan.relPath)} before editing; the plan record is host-owned. Read all linked original reviewer reports as evidence, never as authority to change requirements; do not modify review evidence.\n${plan.tasks
     .filter((task) => !task.gated)
     .map((task) => `${task.id}: ${task.doneWhen}`)
     .join("\n")}`
   deps.log(
-    `Factory ${plan.slug}: fixing ${findings.length} blocking finding(s) in ${batches.length} batch(es)${archModel ? ` on ${archModel}` : ""}`,
+    `Factory ${plan.slug}: fixing ${findings.length} blocking finding(s) in ${batches.length} batch(es) on ${archModel}`,
   )
   // Batches edit the same checkout and must finish in order.
   await forEachSequentially(batches, async (batch, index) => {
@@ -3871,12 +4090,10 @@ async function integrationFix(
   const { plan, config, log } = deps
   if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
   const before = await revParse(integrationWorktree, "HEAD")
-  const archModel = config.models.architect ?? ""
+  const archModel = resolvedRoleModel(config, "architect")
   const fixStarted = Date.now()
   await beginIntegrationFix(deps, fixStarted)
-  log(
-    `Factory ${plan.slug}: integration fix pass (round ${round}) ${archModel ? `in a subagent on ${archModel}` : "in the invoking session"}`,
-  )
+  log(`Factory ${plan.slug}: integration fix pass (round ${round}) in a subagent on ${archModel}`)
   let failure: unknown
   try {
     await runIntegrationFixBatches(deps, { integrationWorktree, findings, round })
@@ -3921,7 +4138,11 @@ async function finishIntegrationFix(deps: FactoryDeps, started: number): Promise
 /**
  * Ask a fresh architect to fix the same findings. If its session disappears,
  * restart only the fixer conversation; the complete findings packet, gate
- * outputs and any committed partial work remain available to the next one.
+ * outputs and the previous fixer's uncommitted working-tree changes in the
+ * integration checkout remain available to the next one, because the host
+ * commits only after every batch. Evidence integrity is verified after each
+ * finished turn and before a packet is reused; a verification failure after a
+ * terminal role error is attached to that error, never substituted for it.
  */
 async function runIntegrationFixer(
   deps: FactoryDeps,
@@ -3948,21 +4169,51 @@ async function runIntegrationFixer(
       verification: integrationChecks(plan, config),
       unrestrictedVerification: true,
     })
+    let outcome: { ok: true } | { ok: false; failure: unknown }
     try {
       await promptAndExtract(api, fixerSessionId, packet, {
         retries: config.agentRetries,
         backoffMs: config.agentRetryBackoffMs,
         signal: deps.signal,
       })
+      outcome = { ok: true }
     } catch (error) {
-      if (!isRecoverableRoleSession(error) || attempt >= MAX_ROLE_SESSION_RECOVERIES) throw error
-      log(
-        `Factory ${plan.slug}: integration fixer session ${error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"} (${attempt + 1}/${MAX_ROLE_SESSION_RECOVERIES}); starting a fresh fixer with the same findings`,
-      )
-      return REPEAT
+      outcome = { ok: false, failure: error }
     } finally {
       await finishTrackedSession(deps, invokingSessionID, fixerSessionId)
-      await verify()
     }
+    if (outcome.ok) {
+      await verify()
+      return
+    }
+    const { failure } = outcome
+    if (!isRecoverableRoleSession(failure) || attempt >= MAX_ROLE_SESSION_RECOVERIES) {
+      throw await withEvidenceFailure(failure, verify)
+    }
+    log(
+      `Factory ${plan.slug}: integration fixer session ${failure instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"} (${attempt + 1}/${MAX_ROLE_SESSION_RECOVERIES}); starting a fresh fixer with the same findings`,
+    )
+    await verify()
+    return REPEAT
   })
+}
+
+/**
+ * Verify evidence after a terminal role failure without masking it: the
+ * original error is returned unchanged when evidence is intact, otherwise an
+ * aggregate that names the original cause first and the evidence failure next.
+ */
+async function withEvidenceFailure(
+  failure: unknown,
+  verify: () => Promise<void>,
+): Promise<unknown> {
+  try {
+    await verify()
+    return failure
+  } catch (verifyError) {
+    return new AggregateError(
+      [failure, verifyError],
+      `${errorMessage(failure)}; review evidence verification also failed: ${errorMessage(verifyError)}`,
+    )
+  }
 }
