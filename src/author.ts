@@ -106,7 +106,10 @@ async function rewritePlanName(dir: string, from: string, to: string): Promise<v
  * staged external draft fail-closed, copy it into docs/plans/ (renumbering when
  * its number was taken since drafting), and commit only the plan directory.
  * Any failure after the copy starts removes the partially published directory.
- * Returns the human-readable report.
+ * Returns the human-readable report of a successful approval.
+ * @throws {Error} With the refusal text, unchanged, when nothing is staged, the
+ * selection matches no single draft, the draft or its copy breaks the authoring
+ * contract, or its number was taken while proofs ran; nothing is committed then.
  */
 export async function approvePlan(deps: ApproveDeps): Promise<string> {
   const { root, arg, log, signal } = deps
@@ -120,18 +123,22 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   const drafts = await listDrafts(root)
   const selection = selectDraft(drafts, arg, staging)
   if (typeof selection !== "string") {
-    return selection.message
+    throw new Error(selection.message)
   }
   const name = selection
 
   const draftPath = join(staging, name)
   const { plan, issues } = await validatePlan(draftPath)
   if (!plan) {
-    return `refused: draft ${name} does not satisfy the authoring contract — nothing was written to the repository:\n${issues.map((issue) => `- ${issue}`).join("\n")}`
+    throw new Error(
+      `refused: draft ${name} does not satisfy the authoring contract — nothing was written to the repository:\n${issues.map((issue) => `- ${issue}`).join("\n")}`,
+    )
   }
   const gated = gatedTaskIssue(plan)
   if (gated) {
-    return `refused: draft ${name} does not satisfy the authoring contract — nothing was written to the repository:\n- ${gated}`
+    throw new Error(
+      `refused: draft ${name} does not satisfy the authoring contract — nothing was written to the repository:\n- ${gated}`,
+    )
   }
 
   const publishAs = await publicationName(root, name, log)
@@ -141,9 +148,7 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   if (plan.preflightChecks || plan.executionChecks)
     await verifyDraftPublication(publication, log, signal)
   signal?.throwIfAborted()
-  const published = await publishDraft(publication)
-  if (typeof published !== "string") return published.refusal
-  const oid = published
+  const oid = await publishDraft(publication)
   await rm(draftPath, { recursive: true, force: true })
   log(`approved: ${name} published as ${rel} (${shortOid(oid)})`)
 
@@ -172,7 +177,7 @@ interface DraftPublication {
 }
 
 /**
- * Copy, rename and commit a validated draft; returns the commit OID or a refusal.
+ * Copy, rename and commit a validated draft; returns the commit OID and throws a refusal.
  * Only the plan path is committed, so unrelated staged work stays intact. On any
  * failure after the exclusive destination is created, the plan path is unstaged
  * and removed so a failed approval never leaves an untracked plan that later
@@ -180,7 +185,7 @@ interface DraftPublication {
  * ran, is rechecked once this exclusive directory exists: every racing publisher
  * then sees the others' directories, so at most one of them can commit it.
  */
-async function publishDraft(publication: DraftPublication): Promise<string | { refusal: string }> {
+async function publishDraft(publication: DraftPublication): Promise<string> {
   const { root, name, draftPath, publishAs, rel, dest } = publication
   let created = false
   let committed = false
@@ -189,11 +194,11 @@ async function publishDraft(publication: DraftPublication): Promise<string | { r
       created = true
     })
     const collision = await numberCollision(root, publishAs)
-    if (collision) return { refusal: collision }
+    if (collision) throw new Error(collision)
     if (publishAs !== name) await rewritePlanName(dest, name, publishAs)
     // Validate only the final content: the commit below publishes exactly this copy.
     const copiedIssue = await copiedDraftIssue(dest, publishAs)
-    if (copiedIssue) return { refusal: copiedIssue }
+    if (copiedIssue) throw new Error(copiedIssue)
     await gitOk(root, ["add", "--", rel])
     await gitOk(root, ["commit", "-m", `chore: author plan ${publishAs}`, "--", rel])
     committed = true
@@ -231,8 +236,12 @@ async function takenPlanNames(root: string): Promise<TakenPlanName[]> {
 /** A refusal when a published plan or a pending planning batch already holds `publishAs`'s number. */
 async function numberCollision(root: string, publishAs: string): Promise<string | undefined> {
   const number = parsePlanNumber(publishAs)
+  // Only the directory this publication just created is exempt: a pending batch's plan with
+  // the identical name still reserves the number.
   const rival = (await takenPlanNames(root)).find(
-    (taken) => taken.name !== publishAs && parsePlanNumber(taken.name) === number,
+    (taken) =>
+      parsePlanNumber(taken.name) === number &&
+      (taken.branch !== undefined || taken.name !== publishAs),
   )
   if (!rival) return undefined
   const holder = rival.branch

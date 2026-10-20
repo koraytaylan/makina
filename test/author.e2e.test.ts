@@ -42,6 +42,16 @@ afterEach(async () => {
   delete process.env.MAKINA_DRAFTS_DIR
 })
 
+/** The message of an approval refusal, which is thrown rather than reported as success. */
+async function refusal(approval: Promise<string>): Promise<string> {
+  try {
+    await approval
+  } catch (error) {
+    return (error as Error).message
+  }
+  throw new Error("approval was expected to be refused")
+}
+
 /** Point draft staging at a disposable directory for one test. */
 function stagingFor(): void {
   const base = join(tmpdir(), `makina-drafts-${crypto.randomUUID()}`)
@@ -430,8 +440,9 @@ test(
     expect(files.output).not.toContain("checks/verify-mathmod.ts")
 
     // Approving again finds nothing staged.
-    const again = await approvePlan({ root, arg: "", log: noop })
-    expect(again).toStartWith("nothing to approve")
+    expect(await refusal(approvePlan({ root, arg: "", log: noop }))).toStartWith(
+      "nothing to approve",
+    )
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )
@@ -496,13 +507,14 @@ test(
 
     await stageDraft(root, "0005-second")
     await mkdir(join(draftsDir(root), "0006-third"), { recursive: true })
-    const ambiguous = await approvePlan({ root, arg: "", log: noop })
+    const ambiguous = await refusal(approvePlan({ root, arg: "", log: noop }))
     expect(ambiguous).toStartWith("several drafts are staged")
     expect(ambiguous).toContain("0005-second")
     expect(ambiguous).toContain("0006-third")
 
-    const missing = await approvePlan({ root, arg: "9999", log: noop })
-    expect(missing).toStartWith("no staged draft matches '9999'")
+    expect(await refusal(approvePlan({ root, arg: "9999", log: noop }))).toStartWith(
+      "no staged draft matches '9999'",
+    )
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )
@@ -515,7 +527,7 @@ test(
     const draft = await stageDraft(root, "0004-add-math-functions")
     await rm(join(draft, "STATUS.md"))
 
-    const report = await approvePlan({ root, arg: "0004", log: noop })
+    const report = await refusal(approvePlan({ root, arg: "0004", log: noop }))
     expect(report).toStartWith(
       "refused: draft 0004-add-math-functions does not satisfy the authoring contract",
     )
@@ -546,7 +558,7 @@ test(
       ),
     )
 
-    const report = await approvePlan({ root, arg: "0004", log: noop })
+    const report = await refusal(approvePlan({ root, arg: "0004", log: noop }))
     expect(report).toStartWith(
       "refused: draft 0004-add-math-functions does not satisfy the authoring contract",
     )
@@ -742,7 +754,7 @@ test(
       `${ARCHITECTURE}\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| add-math-functions | Existing baseline | Baseline is readable | baseline |\n`,
     )
     const head = await gitOk(root, ["rev-parse", "HEAD"])
-    const report = await approvePlan({ root, arg: "0004", log: noop })
+    const report = await refusal(approvePlan({ root, arg: "0004", log: noop }))
     expect(report).toStartWith(
       "refused: plan number 0004 was taken by concurrently published plan 0004-rival",
     )
@@ -750,6 +762,52 @@ test(
     expect(await existingPlans(root)).toEqual(["0003-existing-thing", "0004-rival"])
     expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("")
     expect(await listDrafts(root)).toEqual([name])
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a pending batch reserving the identical plan name while proofs ran is refused without committing",
+  async () => {
+    stagingFor()
+    const root = await buildRepo("legacy-batch-race")
+    const name = "0004-add-math-functions"
+    const draft = await stageDraft(root, name)
+    try {
+      // The proof window is where a planning batch reserves exactly this plan name.
+      const base = planningDirectory(root)
+      const head = (await gitOk(root, ["rev-parse", "HEAD"])).trim()
+      const record = {
+        branch: "plans/rival",
+        root,
+        directory: join(base, "rival"),
+        baseBranch: "main",
+        baseOid: head,
+        plans: [{ slug: name, objective: "Rival math", dependsOn: [] }],
+      }
+      const staged = join(root, "..", `rival-record-${crypto.randomUUID()}.json`)
+      roots.push(staged)
+      await writeFile(staged, JSON.stringify(record))
+      const command = `git -C ${JSON.stringify(root)} branch plans/rival ${head} && mkdir -p ${JSON.stringify(base)} && cp ${JSON.stringify(staged)} ${JSON.stringify(join(base, "rival.json"))}`
+      await writeFile(
+        join(draft, "PLAN.md"),
+        `---\npreflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
+      )
+      await writeFile(
+        join(draft, "ARCHITECTURE.md"),
+        `${ARCHITECTURE}\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| add-math-functions | Existing baseline | Baseline is readable | baseline |\n`,
+      )
+      const report = await refusal(approvePlan({ root, arg: "0004", log: noop }))
+      expect(report).toStartWith(
+        `refused: plan number 0004 was taken by pending planning batch plans/rival plan ${name}`,
+      )
+      expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(`${head}\n`)
+      expect(await existingPlans(root)).toEqual(["0003-existing-thing"])
+      expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+      expect(await listDrafts(root)).toEqual([name])
+    } finally {
+      await rm(planningDirectory(root), { recursive: true, force: true })
+    }
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )
@@ -770,7 +828,7 @@ test(
     expect((await validatePlan(draft)).issues).toEqual([])
     const head = await gitOk(root, ["rev-parse", "HEAD"])
 
-    const report = await approvePlan({ root, arg: "0004", log: noop })
+    const report = await refusal(approvePlan({ root, arg: "0004", log: noop }))
     expect(report).toStartWith(
       "refused: copied draft 0005-add-math-functions failed validation — nothing was committed",
     )
