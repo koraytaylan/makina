@@ -256,6 +256,25 @@ test("an invalid later verdict retains earlier findings but cannot claim full re
   expect(verdict?.findings[1]?.note).toContain("coverage cannot be accepted")
 })
 
+test("invalid delivery without any real rejection is retried, never sent to a fix pass or final review", async () => {
+  const h = await fixture()
+  const total = splitIntegrationMaterial(h.packet).length
+  const labels: string[] = []
+  const logs: string[] = []
+  const verdict = await boundedIntegrationReview(
+    { ...h, log: (message) => logs.push(message) },
+    (request) => {
+      labels.push(request.label)
+      return labels.length === total ? null : accept(request)
+    },
+  )
+  expect(verdict).toBeNull()
+  expect(labels).toHaveLength(total)
+  expect(labels.every((label) => label.startsWith("batch"))).toBe(true)
+  expect(logs.some((line) => line.includes("review delivery will be retried"))).toBe(true)
+  expect(logs.some((line) => line.includes("finding(s) retained"))).toBe(false)
+})
+
 test("aggregated fix requests stay bounded without dropping late findings or acceptance requirements", async () => {
   const h = await fixture()
   const packet = `${h.packet}\nLAST FINDING: repair the cross-scope consumer\nALL ORIGINAL GATES REMAIN REQUIRED😀`

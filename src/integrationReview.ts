@@ -294,15 +294,18 @@ type ScopeOutcome = { node: ReviewNode } | { findings: Finding[]; invalid?: bool
 
 /**
  * Review every scope of one level: all accepted scopes with their receipts, or a
- * level-wide REJECT retaining every finding, where a scope without a valid verdict
- * becomes a blocker finding rather than an absent decision.
+ * level-wide REJECT retaining every finding. Beside a real rejection, a scope without
+ * a valid verdict becomes a blocker finding marking coverage incomplete; when invalid
+ * delivery is the only obstacle, the level returns null, so the caller retries the
+ * review of the unchanged head instead of sending an architect to fix a transport
+ * failure. Invalid delivery never establishes coverage either way.
  */
 async function reviewLevel(
   context: ReviewContext,
   nodes: ReviewNode[],
   kind: string,
   concurrency: number,
-): Promise<ReviewNode[] | Verdict> {
+): Promise<ReviewNode[] | Verdict | null> {
   context.progress?.({ completed: 0, total: nodes.length, label: kind })
   const decisions = await mapLimit(
     nodes,
@@ -346,13 +349,20 @@ async function reviewLevel(
     else findings.push(...outcome.findings)
   }
   if (!findings.length) return accepted
+  const invalid = outcomes.filter((outcome) => "invalid" in outcome).length
+  if (outcomes.every((outcome) => "node" in outcome || "invalid" in outcome)) {
+    context.log?.(
+      `Integration ${kind}: ${invalid} scope(s) produced no valid verdict and none rejected; coverage is incomplete, so review delivery will be retried`,
+    )
+    return null
+  }
   const evidence = await store(
     context,
     `findings-${digest(kind)}.json`,
     JSON.stringify(
       {
         kind,
-        complete: !outcomes.some((outcome) => "invalid" in outcome),
+        complete: invalid === 0,
         scopes: nodes.map((node) => node.id),
         findings,
       },
