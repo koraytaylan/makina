@@ -41,6 +41,7 @@ import {
   logCheckoutCleanup,
   replayPlanBlockers,
   runExecutionChecks,
+  WITNESS_SCOPE,
 } from "../src/lifecycle.ts"
 import { loadPlan, validatePlan, withFrontmatter } from "../src/plan.ts"
 import { pendingTasks, taskChecks } from "../src/planChecks.ts"
@@ -1498,10 +1499,15 @@ test("a witness that checks out a branch itself cannot create or reset it unnoti
   expect(feature).not.toBe(await revParse(root, "HEAD"))
   let directory = ""
   await expect(
-    isolatedCheckout(root, "HEAD", async (checkout) => {
-      directory = checkout
-      await gitOk(checkout, ["switch", "-q", "-c", "unguarded-witness"])
-    }),
+    isolatedCheckout(
+      root,
+      "HEAD",
+      async (checkout) => {
+        directory = checkout
+        await gitOk(checkout, ["switch", "-q", "-c", "unguarded-witness"])
+      },
+      { scope: WITNESS_SCOPE },
+    ),
   ).rejects.toThrow(
     "Execution witness checked out branch refs/heads/unguarded-witness in its disposable checkout",
   )
@@ -1528,17 +1534,22 @@ test("disposable witness checkouts refuse new history and are removed even when 
   }
   let committed = ""
   await expect(
-    isolatedCheckout(root, "HEAD", async (directory) => {
-      committed = directory
-      await gitOk(directory, [
-        "commit",
-        "-q",
-        "--no-verify",
-        "--allow-empty",
-        "-m",
-        "test: add witness history",
-      ])
-    }),
+    isolatedCheckout(
+      root,
+      "HEAD",
+      async (directory) => {
+        committed = directory
+        await gitOk(directory, [
+          "commit",
+          "-q",
+          "--no-verify",
+          "--allow-empty",
+          "-m",
+          "test: add witness history",
+        ])
+      },
+      { scope: WITNESS_SCOPE },
+    ),
   ).rejects.toThrow("Execution witness changed Git history")
   await settled(committed)
   const failure = new Error("witness failed")
@@ -1551,6 +1562,60 @@ test("disposable witness checkouts refuse new history and are removed even when 
     }),
   ).rejects.toBe(failure)
   await settled(thrown)
+})
+
+test("a disposable checkout names its caller's scope and keeps a failing work's error", async () => {
+  const { root } = await fixture()
+  await expect(
+    isolatedCheckout(
+      root,
+      "HEAD",
+      (directory) => gitOk(directory, ["switch", "-q", "-c", "review-branch"]),
+      { scope: "integration review" },
+    ),
+  ).rejects.toThrow(
+    "Integration review checked out branch refs/heads/review-branch in its disposable checkout",
+  )
+  const failure = new Error("review batch failed")
+  const rejected = await isolatedCheckout(
+    root,
+    "HEAD",
+    async (directory) => {
+      await gitOk(directory, ["commit", "-q", "--no-verify", "--allow-empty", "-m", "test: x"])
+      await gitOk(directory, ["switch", "-q", "-c", "failing-review"])
+      throw failure
+    },
+    { scope: "integration review" },
+  ).catch((error: unknown) => error as Error)
+  expect(rejected.message).toBe(
+    "review batch failed\nIntegration review changed Git history\nIntegration review checked out branch refs/heads/failing-review in its disposable checkout",
+  )
+  expect(rejected.cause).toBe(failure)
+  await gitOk(root, ["branch", "-D", "review-branch", "failing-review"])
+})
+
+test("a failing witness that also changed shared Git state reports both causes", async () => {
+  const { root } = await fixture()
+  const hook: Gate = {
+    name: "hook-then-fail",
+    command: `node -e "const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');const common=cp.execSync('git rev-parse --git-common-dir').toString().trim();fs.mkdirSync(path.join(common,'hooks'),{recursive:true});fs.writeFileSync(path.join(common,'hooks','x'),'');process.exit(1)"`,
+    scope: "task",
+  }
+  const checks = executionChecks().map((check) =>
+    check.name === "bootstrap-route" ? { ...check, actions: [INITIAL, hook] } : check,
+  )
+  const plan = await manifest(root, checks)
+  const rejected = await runExecutionChecks(root, plan, () => undefined).then(
+    () => new Error("the failing witness was accepted"),
+    (error: unknown) => error as Error,
+  )
+  expect(rejected.message).toStartWith("Execution lifecycle proof failed:")
+  expect(rejected.message).toContain(
+    "\nExecution witness also changed shared Git state: repository config, hooks, info, object alternates or shallow state",
+  )
+  expect(await Bun.file(join(root, ".git/hooks/x")).exists()).toBe(true)
+  const failure = new Error("unchanged")
+  await expect(guardSharedGitState(root, () => Promise.reject(failure))).rejects.toBe(failure)
 })
 
 /** Owner read and execute only: the directory's entries cannot be deleted. */
@@ -1707,6 +1772,30 @@ test("only authoring validation accepts uncommitted plan-owned regular files as 
   ])
   expect(await executionBaselineIssues(root, audited, { allowPlanWorkingTree: true })).toEqual([
     absent(linked),
+    absent(product),
+  ])
+})
+
+test("authoring validation reports a source under a plan-record file as absent", async () => {
+  const { root, plan } = await fixture()
+  const nested = `${REL}/PLAN.md/extra`
+  const product = "src/missing.ts"
+  const proof = { name: "nested-proof", command: "git diff --check", scope: "task" as const }
+  const audited = {
+    ...plan,
+    executionChecks: [
+      {
+        ...plan.executionChecks![1]!,
+        constraints: [
+          { task: "consumer", name: "nested", sources: [nested, product], checks: [proof] },
+        ],
+      },
+    ],
+  }
+  const absent = (path: string) =>
+    `execution check 'consumer-route' constraint 'consumer/nested' source '${path}' is absent at baseline 'HEAD'; cite only files already tracked there and list future files under the task's touches`
+  expect(await executionBaselineIssues(root, audited, { allowPlanWorkingTree: true })).toEqual([
+    absent(nested),
     absent(product),
   ])
 })

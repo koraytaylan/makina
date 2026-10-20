@@ -62,7 +62,7 @@ export async function runExecutionChecks(
       witnessRef,
       (directory) =>
         guardSharedGitState(root, () => proveWitnessRoute(directory, route), directory),
-      logCheckoutCleanup("execution witness", log),
+      { onCleanupFailure: logCheckoutCleanup(WITNESS_SCOPE, log), scope: WITNESS_SCOPE },
     )
     const evidence = `Execution '${check.name}': ${check.role}; ${integration ? "integration" : `${tasks.length} pending task(s)`}; approved setup + execution witness passed in a fresh checkout\n${commandEvidence.join("\n")}`
     log(evidence)
@@ -70,6 +70,9 @@ export async function runExecutionChecks(
   })
   return proof
 }
+
+/** Disposable checkout scope of execution witnesses and replayed plan blockers. */
+export const WITNESS_SCOPE = "execution witness"
 
 /** One execution check resolved to what its fresh witness checkout must run. */
 interface WitnessRoute {
@@ -140,32 +143,36 @@ export async function replayPlanBlockers(
     if (!check) throw new Error(`Missing execution route for original plan blocker '${id}'`)
     const commandEvidence: string[] = []
     try {
-      await isolatedCheckout(root, progress.branch, (directory) =>
-        guardSharedGitState(
-          root,
-          async () => {
-            // No prototype fixtures here: this is the exact preserved implementation.
-            // Approved actions may add what the architect itself would create (such as an
-            // initial lockfile) but never rewrite, delete or stage its tracked bytes.
-            commandEvidence.push(
-              ...(await prove(check.actions ?? [], directory, ignoreMessage, { signal })),
-            )
-            const rewritten = await changedTrackedPaths(directory)
-            if (rewritten.length > 0)
-              throw new Error(
-                `Replay action changed the preserved implementation: ${rewritten.join(", ")}`,
+      await isolatedCheckout(
+        root,
+        progress.branch,
+        (directory) =>
+          guardSharedGitState(
+            root,
+            async () => {
+              // No prototype fixtures here: this is the exact preserved implementation.
+              // Approved actions may add what the architect itself would create (such as an
+              // initial lockfile) but never rewrite, delete or stage its tracked bytes.
+              commandEvidence.push(
+                ...(await prove(check.actions ?? [], directory, ignoreMessage, { signal })),
               )
-            // Like the real task gate sweep, a replayed gate may write only ignored output.
-            commandEvidence.push(
-              ...(await prove(taskChecks(task, config), directory, ignoreMessage, {
-                signal,
-                rejectCheckoutChanges: true,
-              })),
-            )
-            await assertWitnessRecord(directory, recordPrefix)
-          },
-          directory,
-        ),
+              const rewritten = await changedTrackedPaths(directory)
+              if (rewritten.length > 0)
+                throw new Error(
+                  `Replay action changed the preserved implementation: ${rewritten.join(", ")}`,
+                )
+              // Like the real task gate sweep, a replayed gate may write only ignored output.
+              commandEvidence.push(
+                ...(await prove(taskChecks(task, config), directory, ignoreMessage, {
+                  signal,
+                  rejectCheckoutChanges: true,
+                })),
+              )
+              await assertWitnessRecord(directory, recordPrefix)
+            },
+            directory,
+          ),
+        { scope: WITNESS_SCOPE },
       )
     } catch (error) {
       throw new Error(
@@ -318,7 +325,21 @@ export async function guardSharedGitState<T>(
     sharedGitState(root),
     guarded === undefined ? undefined : realOrListedPath(guarded),
   ])
-  const result = await work()
+  let result: T
+  try {
+    result = await work()
+  } catch (error) {
+    // A failing witness may still have mutated the source repository; report both.
+    const changes = await sharedGitState(root).then(
+      (after) => sharedGitStateChanges(before, after, guardedPath),
+      () => [],
+    )
+    if (changes.length === 0) throw error
+    throw new Error(
+      `${errorMessage(error)}\nExecution witness also changed shared Git state: ${changes.join("; ")}`,
+      { cause: error },
+    )
+  }
   const changes = sharedGitStateChanges(before, await sharedGitState(root), guardedPath)
   if (changes.length)
     throw new Error(`Execution witness changed shared Git state: ${changes.join("; ")}`)
@@ -344,45 +365,81 @@ export function logCheckoutCleanup(scope: string, log: (message: string) => void
   return (step, error) => log(`${scope} checkout cleanup could not ${step}: ${errorMessage(error)}`)
 }
 
+/** Label of a disposable checkout whose caller names no scope. */
+const DEFAULT_CHECKOUT_SCOPE = "disposable checkout"
+
+/** Reporting options of {@link isolatedCheckout}. */
+export interface IsolatedCheckoutOptions {
+  /** Receives each failed cleanup step; see {@link logCheckoutCleanup}. */
+  onCleanupFailure?: CleanupFailure
+  /** Who used the checkout, naming the cause of a history or branch violation. */
+  scope?: string
+}
+
 /**
- * Host-owned disposable checkout for lifecycle proofs; no source checkout,
- * index or branch is changed. The checkout is force-removed and pruned on
- * every exit, and each failed cleanup step reaches `onCleanupFailure` (see
- * {@link logCheckoutCleanup}) instead of replacing the work's result or error.
+ * Host-owned disposable checkout of `ref`; no source checkout, index or branch
+ * is changed. After `work` the checkout must still be detached at `ref`, and a
+ * violation is reported under the caller's `scope` (such as "execution
+ * witness" or "integration review"); when `work` itself fails, any violation
+ * is appended to its error instead of replacing it. The checkout is
+ * force-removed and pruned on every exit, and each failed cleanup step reaches
+ * `onCleanupFailure` (see {@link logCheckoutCleanup}) instead of replacing the
+ * work's result or error. A bare `options` function is the cleanup reporter.
  */
 export async function isolatedCheckout<T>(
   root: string,
   ref: string,
   work: (directory: string) => Promise<T>,
-  onCleanupFailure?: CleanupFailure,
+  options: IsolatedCheckoutOptions | CleanupFailure = {},
 ): Promise<T> {
+  const { onCleanupFailure, scope = DEFAULT_CHECKOUT_SCOPE } =
+    typeof options === "function" ? { onCleanupFailure: options } : options
   const base = await revParse(root, ref)
+  const label = scope.charAt(0).toUpperCase() + scope.slice(1)
   // Hidden checkout hooks must not provision dependencies and conceal a missing approved setup route.
   // Unlike real task checkouts, witness checkouts never resume or reuse build output.
   return await withDisposableScratchCheckout(
     root,
     { ref: base, name: "lifecycle", onCleanupFailure },
     async (checkout) => {
-      const result = await work(checkout)
-      if ((await revParse(checkout, "HEAD")) !== base)
-        throw new Error("Execution witness changed Git history")
-      await assertDetached(checkout)
+      let result: T
+      try {
+        result = await work(checkout)
+      } catch (error) {
+        const violations = await checkoutViolations(checkout, base, label).catch(() => [])
+        if (violations.length === 0) throw error
+        throw new Error(`${errorMessage(error)}\n${violations.join("\n")}`, { cause: error })
+      }
+      const [violation] = await checkoutViolations(checkout, base, label)
+      if (violation) throw new Error(violation)
       return result
     },
   )
 }
 
 /**
- * Fail unless the disposable checkout is still detached: a witness that
- * switched it onto a branch, even at the same commit, created or moved that
- * branch in the shared repository.
+ * Every way the disposable checkout left its pinned state, in check order:
+ * new history first, then a HEAD that is no longer detached, since switching
+ * onto a branch, even at the same commit, created or moved that branch in the
+ * shared repository. Each read is independent, so one failed read cannot hide
+ * the other violation.
  */
-async function assertDetached(checkout: string): Promise<void> {
-  const head = await git(checkout, ["symbolic-ref", "-q", "HEAD"])
-  if (head.code === DETACHED_HEAD) return
-  throw new Error(
-    head.code === 0
-      ? `Execution witness checked out branch ${head.stdout.trim()} in its disposable checkout`
-      : `Execution witness checkout HEAD cannot be inspected: ${head.stderr.trim()}`,
-  )
+async function checkoutViolations(
+  checkout: string,
+  base: string,
+  label: string,
+): Promise<string[]> {
+  const [head, symbolic] = await Promise.all([
+    revParse(checkout, "HEAD").then(
+      (oid) => (oid === base ? undefined : `${label} changed Git history`),
+      (error: unknown) => `${label} checkout history cannot be inspected: ${errorMessage(error)}`,
+    ),
+    git(checkout, ["symbolic-ref", "-q", "HEAD"]),
+  ])
+  const issues = head === undefined ? [] : [head]
+  if (symbolic.code === 0)
+    issues.push(`${label} checked out branch ${symbolic.stdout.trim()} in its disposable checkout`)
+  else if (symbolic.code !== DETACHED_HEAD)
+    issues.push(`${label} checkout HEAD cannot be inspected: ${symbolic.stderr.trim()}`)
+  return issues
 }

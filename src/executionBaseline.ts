@@ -1,10 +1,11 @@
+import { lstat } from "node:fs/promises"
 import { join } from "node:path"
-import { lstatIfPresent } from "./checkoutSnapshot.ts"
 import {
   applicableConstraints,
   INTEGRATION_EXECUTION,
   planRecordPrefix,
 } from "./executionContract.ts"
+import { isAbsentPathError } from "./fsPath.ts"
 import { git } from "./git.ts"
 import { pendingTasks } from "./planChecks.ts"
 import type { ExecutionCheck, Plan } from "./types.ts"
@@ -105,20 +106,31 @@ function checkSubjects(
   return [...sources, ...fixtures]
 }
 
-/** Map in input order with at most {@link INSPECTION_CONCURRENCY} calls in flight. */
-async function boundedMap<T, R>(
+/**
+ * Map in input order with at most {@link INSPECTION_CONCURRENCY} calls in
+ * flight. Once any call rejects, no further item starts, so no Git work
+ * outlives the rejected result; calls already in flight still settle.
+ */
+export async function boundedMap<T, R>(
   items: readonly T[],
   signal: AbortSignal | undefined,
   work: (item: T) => Promise<R>,
 ): Promise<R[]> {
   const results = new Array<R>(items.length)
   let next = 0
+  let failed = false
   const worker = async (): Promise<void> => {
+    if (failed) return
     const index = next
     if (index >= items.length) return
     next += 1
-    signal?.throwIfAborted()
-    results[index] = await work(items[index] as T)
+    try {
+      signal?.throwIfAborted()
+      results[index] = await work(items[index] as T)
+    } catch (error) {
+      failed = true
+      throw error
+    }
     return worker()
   }
   await Promise.all(
@@ -139,7 +151,15 @@ async function baselinePathIssue(
     // Authoring validation may see plan-owned files before their checkpoint commit;
     // execution readiness in a fresh checkout never relies on an uncommitted tree.
     if (recordPrefix !== undefined && path.startsWith(recordPrefix)) {
-      if ((await lstatIfPresent(join(root, path)))?.isFile()) return undefined
+      // ENOTDIR (a cited path under a record file) proves absence like ENOENT; other errors fail closed.
+      const draft = await lstat(join(root, path)).then(
+        (info) => info.isFile(),
+        (error: unknown) => {
+          if (isAbsentPathError(error)) return false
+          throw error
+        },
+      )
+      if (draft) return undefined
     }
     return `is absent at baseline '${ref}'; cite only files already tracked there and list future files under the task's touches`
   }

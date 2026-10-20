@@ -9,6 +9,7 @@ import {
   logCheckoutCleanup,
   replayPlanBlockers,
   runExecutionChecks,
+  WITNESS_SCOPE,
 } from "./lifecycle.ts"
 import { ignoreMessage } from "./noop.ts"
 import { loadPlan } from "./plan.ts"
@@ -183,7 +184,7 @@ async function preflightAt(request: PreflightRequest): Promise<string[]> {
         () => runGates(fresh, checkout, log, { signal, rejectCheckoutChanges: true }),
         checkout,
       ),
-    logCheckoutCleanup("preflight", log),
+    { onCleanupFailure: logCheckoutCleanup("preflight", log), scope: WITNESS_SCOPE },
   )
   const failed = results.find((result) => !result.passed)
   if (failed) throw new Error(`Plan feasibility failed before implementation:\n${failed.output}`)
@@ -294,10 +295,7 @@ export async function implementationPrecheck(
   const dependencyError = await planStatusError(root, plan.slug, plan.dependsOn)
   if (dependencyError) return refused(dependencyError)
   const saved = await loadCheckpoint(root, plan.slug)
-  if (
-    (!saved || saved.phase === "landed") &&
-    plan.tasks.filter((task) => !task.gated).every((task) => task.status === "done")
-  ) {
+  if ((!saved || saved.phase === "landed") && pendingTasks(plan).length === 0) {
     return {
       kind: "nothing",
       reason: `nothing to run: every task of ${plan.slug} is already done or gated`,
