@@ -36,18 +36,19 @@ import { foldSequentially, forEachSequentially } from "./sequential.ts"
 import {
   boundedTurn,
   finishRoleSession,
+  HOST_REQUEST_TIMEOUT_MS,
   parseModelRef,
   promptAndExtract,
   roleMilestone,
   type SessionApi,
   selectedSessionModel,
+  sessionDirectoryOf,
   spawnSession,
   taskRoleApi,
 } from "./sessions.ts"
 import { structuredReply } from "./structuredReply.ts"
 
 const packetFilePattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u
-const HOST_REQUEST_TIMEOUT_MS = 30_000
 const REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
 const REJECT_DECISION = /\bREJECT\b/u
 const ACCEPT_DECISION = /\bACCEPT\b/u
@@ -420,9 +421,9 @@ export class Planning {
       "planning session lookup timed out",
       signal,
     )
-    const location = info.location as { directory?: string } | undefined
-    if (!location?.directory) throw new Error("session directory is unavailable")
-    const root = await repositoryRoot(location.directory)
+    const directory = sessionDirectoryOf(info.location)
+    if (!directory) throw new Error("session directory is unavailable")
+    const root = await repositoryRoot(directory)
     const repositoryKey = (
       await gitOk(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
     ).trim()

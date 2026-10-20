@@ -896,6 +896,44 @@ test("discovery rejection, cached duplicate and model unavailability create no b
   expect(failures.at(-1)?.text).toContain("objective is required")
 })
 
+/** A host that reports one invoking conversation's location in a caller-chosen shape. */
+class LocationShapeApi extends PlanningApi {
+  constructor(
+    root: string,
+    private readonly invokingSession: string,
+    private readonly location: unknown,
+  ) {
+    super(root)
+  }
+  override get(input: { sessionID: string }): Promise<Record<string, unknown>> {
+    if (input.sessionID !== this.invokingSession) return super.get(input)
+    return Promise.resolve({
+      location: this.location,
+      model: { providerID: "test", id: "main", variant: "medium" },
+    })
+  }
+}
+
+test("discovery accepts the string session location and refuses a missing one", async () => {
+  const root = await fixture()
+  const stringApi = new LocationShapeApi(root, "string-location", root)
+  const accepted = new Planning(stringApi, () => Promise.resolve(true))
+  planners.push(accepted)
+  await expect(
+    accepted.execute("string-location", { action: "discover", objective: "math" }, signal()),
+  ).resolves.toBeDefined()
+  expect(stringApi.discoveryDirectory).toBeDefined()
+  const missing = new Planning(
+    new LocationShapeApi(root, "missing-location", { directory: 1 }),
+    () => Promise.resolve(true),
+  )
+  planners.push(missing)
+  await expect(
+    missing.execute("missing-location", { action: "discover", objective: "math" }, signal()),
+  ).rejects.toThrow("session directory is unavailable")
+  expect(await listPlanningRecords(root)).toEqual([])
+})
+
 test("discovery outcome is host-published for a dropped Code Mode return", async () => {
   const root = await fixture()
   const { planner, api } = plannerFor(root)

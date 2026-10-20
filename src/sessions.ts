@@ -223,7 +223,8 @@ function throwIfSessionLost(error: unknown, sessionId: string): void {
     throw new SessionLostError(`role session ${sessionId} no longer exists`, { cause: error })
 }
 
-const HOST_REQUEST_TIMEOUT_MS = 30_000
+/** Bound for one host session request (lookup, move, admission); it never bounds role work itself. */
+export const HOST_REQUEST_TIMEOUT_MS = 30_000
 const HOST_REQUEST_TIMEOUT_MESSAGE = "host request timed out"
 const LOST_SESSION_TAG_PATTERN = /Session\.?NotFound(?:Error)?/u
 // Free-text fallbacks are anchored to a sentence about the session itself
@@ -761,6 +762,17 @@ async function disposeRoleEnvironment(api: SessionApi, sessionId: string): Promi
 }
 
 /**
+ * Extract the directory from a host session location, accepting both the bare
+ * string form and the `{ directory }` struct form; anything else is unknown.
+ */
+export function sessionDirectoryOf(location: unknown): string | undefined {
+  if (typeof location === "string") return location
+  if (typeof location !== "object" || location === null) return undefined
+  const { directory } = location as { directory?: unknown }
+  return typeof directory === "string" ? directory : undefined
+}
+
+/**
  * Move a freshly created role child into its checkout and verify the host
  * reports it there before any work is admitted; a vanished child is a lost
  * session the owning stage retries with a fresh role session.
@@ -776,9 +788,7 @@ async function moveSessionToDirectory(
       await api.move?.({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
       await api.wait({ sessionID: sessionId }, { signal })
       const child = await api.get({ sessionID: sessionId }, { signal })
-      const location = child.location as { directory?: string } | string | undefined
-      const actual = typeof location === "string" ? location : location?.directory
-      if (actual !== directory) {
+      if (sessionDirectoryOf(child.location) !== directory) {
         throw new Error(`refused: role child ${sessionId} did not move to ${directory}`)
       }
     }, HOST_REQUEST_TIMEOUT_MS)

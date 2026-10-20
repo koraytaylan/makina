@@ -54,9 +54,11 @@ import { resolvePlanDir } from "./resolvePlanDir.ts"
 import {
   admitSessionPrompt,
   boundedTurn,
+  HOST_REQUEST_TIMEOUT_MS,
   notifier,
   parseModelRef,
   type SessionApi,
+  sessionDirectoryOf,
   startActivityHeartbeat,
 } from "./sessions.ts"
 import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
@@ -74,10 +76,6 @@ const AUTO_RESUME_LOCK_RETRIES = 24
 const AUTO_RESUME_LOCK_RETRY_MS = 250
 /** Upper bound for one lock retry delay. */
 const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5000
-/** Bound for one host model-catalog request; it never bounds role work. */
-const MODEL_LOOKUP_TIMEOUT_MS = 30_000
-/** Bound for one host session-location lookup that resolves a command's checkout. */
-const SESSION_LOOKUP_TIMEOUT_MS = 30_000
 const AUTO_RESUME_REGISTRY_KEY = Symbol.for("opencode-makina.auto-resumes")
 /** Abort reason for a host unload; saved checkpoints with it are auto-resumable. */
 const UNLOAD_REASON = "plugin unloaded"
@@ -482,7 +480,7 @@ function modelLookup(context: PluginContext): ModelLookup {
       output = await boundedTurn(
         (requestSignal) =>
           context.model.list({ location: { directory } }, { signal: requestSignal }),
-        MODEL_LOOKUP_TIMEOUT_MS,
+        HOST_REQUEST_TIMEOUT_MS,
         "host model catalog request timed out",
         signal,
       )
@@ -1387,21 +1385,16 @@ export async function sessionLocation(
   api: Pick<SessionApi, "get">,
   sessionId: string,
   signal?: AbortSignal,
-  timeoutMs = SESSION_LOOKUP_TIMEOUT_MS,
+  timeoutMs = HOST_REQUEST_TIMEOUT_MS,
 ): Promise<string> {
   const info = (await boundedTurn(
     (requestSignal) => api.get({ sessionID: sessionId }, { signal: requestSignal }),
     timeoutMs,
     "host session lookup timed out",
     signal,
-  )) as {
-    location?: { directory?: string } | string
-    directory?: { directory?: string }
-  }
-  const directory =
-    typeof info.location === "string"
-      ? info.location
-      : (info.location?.directory ?? info.directory?.directory)
+  )) as { location?: unknown; directory?: unknown }
+  // Older hosts reported the checkout as a legacy `directory.directory` field.
+  const directory = sessionDirectoryOf(info.location) ?? sessionDirectoryOf(info.directory)
   if (!directory) throw new Error("cannot determine the session's repository directory")
   return directory
 }

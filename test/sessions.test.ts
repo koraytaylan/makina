@@ -19,6 +19,7 @@ import {
   SessionNoReplyError,
   SessionTurnError,
   selectedSessionModel,
+  sessionDirectoryOf,
   spawnSession,
   startActivityHeartbeat,
   takeActivityWarnings,
@@ -1593,4 +1594,13 @@ test("the restore lands after a refresh that is still in flight when work settle
   expect(applied).toHaveLength(2)
   expect(applied[0]).toStartWith("Original ·")
   expect(applied.at(-1)).toBe("Original")
+})
+
+test("session locations resolve from the string and struct forms only", () => {
+  expect(sessionDirectoryOf("/wt")).toBe("/wt")
+  expect(sessionDirectoryOf({ directory: "/wt" })).toBe("/wt")
+  expect(sessionDirectoryOf({ directory: 1 })).toBeUndefined()
+  expect(sessionDirectoryOf({})).toBeUndefined()
+  expect(sessionDirectoryOf(null)).toBeUndefined()
+  expect(sessionDirectoryOf(undefined)).toBeUndefined()
 })

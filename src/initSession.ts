@@ -1,15 +1,18 @@
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { errorMessage } from "./errorMessage.ts"
-import { boundedTurn, type SessionApi } from "./sessions.ts"
-
-const MOVE_TIMEOUT_MS = 30_000
+import {
+  boundedTurn,
+  HOST_REQUEST_TIMEOUT_MS,
+  type SessionApi,
+  sessionDirectoryOf,
+} from "./sessions.ts"
 
 /** Await actual host movement, not just admission, without waiting for the invoking conversation to become idle. */
 export async function moveInitializedSession(
   api: SessionApi,
   events: PluginContext["event"],
   target: { sessionId: string; directory: string },
-  timeoutMs = MOVE_TIMEOUT_MS,
+  timeoutMs = HOST_REQUEST_TIMEOUT_MS,
 ): Promise<void> {
   const { sessionId, directory } = target
   const controller = new AbortController()
@@ -45,9 +48,7 @@ async function applyMove(
   if (!api.move) throw new Error("host cannot move this session")
   await api.move({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
   const info = await api.get({ sessionID: sessionId }, { signal })
-  const location = info.location as { directory?: string } | string | undefined
-  const actual = typeof location === "string" ? location : location?.directory
-  if (actual === directory) return
+  if (sessionDirectoryOf(info.location) === directory) return
   // Admission can return before the inbox move reaches its execution boundary;
   // the matching durable event is authoritative even if metadata still lags.
   const error = await confirmation
