@@ -5,6 +5,7 @@ import {
   observeRunState,
   type RunState,
   readPlanTasks,
+  runReason,
   type TaskCompletionCounts,
   taskCompletionCounts,
 } from "./dashboard.ts"
@@ -53,7 +54,7 @@ export async function loadFactoryProgress(
   const activity = ACTIVE_PHASES.has(phase)
     ? await readFactoryActivity(root, checkpoint.slug)
     : undefined
-  const reason = observed.lockError ?? checkpoint.stopReason ?? checkpoint.failureReason
+  const reason = runReason(observed.lockError, checkpoint)
   return {
     ...taskCompletionCounts(tasks, checkpoint.tasks),
     slug: checkpoint.slug,

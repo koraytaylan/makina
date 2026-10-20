@@ -1,19 +1,17 @@
 import { readdir, readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
-import { parse as parseYaml } from "yaml"
 import { loadCheckpoint, runLockIsLive, stopRequested } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { collectDraftFiles, draftsDir } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { branchExists, tryRepositoryRoot } from "./git.ts"
+import { planDirectoryPattern, planTitlePattern, trailingPeriodPattern } from "./patterns.ts"
+import { normalizeTaskStatus, readFrontmatter } from "./plan.ts"
 import {
-  frontmatterHeaderPattern,
-  planDirectoryPattern,
-  planTitlePattern,
-  trailingPeriodPattern,
-} from "./patterns.ts"
-import { normalizeTaskStatus } from "./plan.ts"
-import { planningDirectory, planningRecordAtLocation } from "./planningBranch.ts"
+  PLANNING_RECORD_EXTENSION,
+  planningDirectory,
+  planningRecordAtLocation,
+} from "./planningBranch.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { planDirPath, plansDirPath } from "./planPaths.ts"
 import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
@@ -68,6 +66,19 @@ export const RUN_STATE_LABELS = {
   unverified: "lock unverified",
 } as const satisfies Record<RunState, string>
 
+/**
+ * The one cause every TUI surface shows for a run: an unverifiable lock first,
+ * then the checkpoint's stop and failure reasons, and finally why the
+ * checkpoint could not be read (absent when it loaded).
+ */
+export function runReason(
+  lockError: string | undefined,
+  checkpoint: Pick<Checkpoint, "stopReason" | "failureReason"> | undefined,
+  checkpointError?: string,
+): string | undefined {
+  return lockError ?? checkpoint?.stopReason ?? checkpoint?.failureReason ?? checkpointError
+}
+
 /** Display label of a run state, or "not started" when no run has been observed. */
 export type RunStateLabel = (typeof RUN_STATE_LABELS)[RunState] | "not started"
 
@@ -115,7 +126,6 @@ export interface ObservedRunState {
 const MARKDOWN_FILE_PATTERN = /\.md$/iu
 /** Exact lowercase `tasks/` directory, like every tree and footer reader; any extension case. */
 const TASK_PACKET_PATTERN = /^tasks\/(?<file>[^/]+\.[Mm][Dd])$/u
-const PLANNING_RECORD_SUFFIX = ".json"
 
 /** Entry identity and labels for a directory whose listing failed for a reason other than absence. */
 interface UnreadableDirectory {
@@ -163,15 +173,13 @@ const stageStatus: Record<TaskCheckpoint["stage"], TaskStatus> = {
   failed: "failed",
 }
 
-function parseTask(file: string, text: string, checkpoint?: Checkpoint): DashboardTask {
-  const match = frontmatterHeaderPattern.exec(text)
+/** Tolerant display record of one packet; unlike the strict plan loader it never throws. */
+function displayTask(file: string, text: string, checkpoint?: Checkpoint): DashboardTask {
   let frontmatter: Record<string, unknown> = {}
-  if (match) {
-    try {
-      frontmatter = record(parseYaml(match.groups?.frontmatter ?? ""))
-    } catch {
-      // Keep malformed/historical packets visible in the dashboard.
-    }
+  try {
+    frontmatter = readFrontmatter(text)?.meta ?? {}
+  } catch {
+    // Keep malformed/historical packets visible in the dashboard.
   }
   const id =
     typeof frontmatter.id === "string" ? frontmatter.id : file.replace(MARKDOWN_FILE_PATTERN, "")
@@ -198,7 +206,7 @@ function packetTasks(
 ): DashboardTask[] {
   return packets
     .toSorted((left, right) => compareCodeUnits(left.file, right.file))
-    .map(({ file, content }) => parseTask(file, content, checkpoint))
+    .map(({ file, content }) => displayTask(file, content, checkpoint))
 }
 
 /**
@@ -388,7 +396,7 @@ async function readPendingPlanningRecords(
   }
   const results = await Promise.all(
     entries
-      .filter((entry) => entry.endsWith(PLANNING_RECORD_SUFFIX))
+      .filter((entry) => entry.endsWith(PLANNING_RECORD_EXTENSION))
       .toSorted()
       .map((file) =>
         readPendingPlanningRecord(root, base, file).then(
@@ -459,7 +467,7 @@ function invalidRecordPlan(entry: {
 
 function invalidPlanningRecordPlan({ file, cause }: InvalidPlanningRecord): DashboardPlan {
   return invalidRecordPlan({
-    slug: `plans/${basename(file, PLANNING_RECORD_SUFFIX)}`,
+    slug: `plans/${basename(file, PLANNING_RECORD_EXTENSION)}`,
     title: `Invalid planning record ${file}`,
     status: "Invalid planning record",
     reason: `invalid planning record: ${file}: ${cause}`,

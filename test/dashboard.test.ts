@@ -10,6 +10,7 @@ import {
   type DashboardTask,
   loadDashboardPlans,
   readPlanTasks,
+  runReason,
   sameDashboardPlans,
   taskCompletionCounts,
 } from "../src/dashboard.ts"
@@ -731,4 +732,16 @@ test("resolves TUI locations to the checkout root and keeps other directories", 
   const outside = join(root, "outside")
   await mkdir(outside)
   expect(await checkoutRoot(outside)).toBe(outside)
+})
+
+test("a run's reason prefers the lock error, then stop, failure and checkpoint-read causes", () => {
+  const both = { stopReason: "stopped by user", failureReason: "gate failed" }
+  expect(runReason("lock unreadable", both, "checkpoint unreadable")).toBe("lock unreadable")
+  expect(runReason(undefined, both, "checkpoint unreadable")).toBe("stopped by user")
+  expect(runReason(undefined, { failureReason: "gate failed" }, "checkpoint unreadable")).toBe(
+    "gate failed",
+  )
+  expect(runReason(undefined, {}, "checkpoint unreadable")).toBe("checkpoint unreadable")
+  expect(runReason(undefined, undefined, "checkpoint unreadable")).toBe("checkpoint unreadable")
+  expect(runReason(undefined, undefined)).toBeUndefined()
 })
