@@ -74,6 +74,7 @@ test("dead locks are skipped and unverifiable locks fail toward stopping", async
   const directory = approvalControlDir(root)
   await mkdir(directory, { recursive: true })
   await writeFile(join(directory, "dead.lock"), `${JSON.stringify({ pid: UNUSED_PID })}\n`)
+  await writeFile(join(directory, "dead.stop"), "")
   await writeFile(join(directory, "corrupt.lock"), "{")
   await writeFile(join(directory, "ownerless.lock"), "{}")
   await writeFile(join(directory, "unrelated.stop"), "")
@@ -83,4 +84,18 @@ test("dead locks are skipped and unverifiable locks fail toward stopping", async
   expect(live.map((approval) => approval.token)).toEqual(["corrupt", "ownerless"])
   expect(live[0]?.lockError).toContain("cannot parse")
   expect(live[1]?.lockError).toContain("cannot determine the owner")
+  // The dead owner's lock and marker are reaped; unverifiable locks and unrelated files stay.
+  expect((await readdir(directory)).toSorted()).toEqual([
+    "corrupt.lock",
+    "ownerless.lock",
+    "unrelated.stop",
+  ])
+})
+
+test("reaping the last dead lock leaves no empty per-repository directory", async () => {
+  const directory = approvalControlDir(root)
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, "dead.lock"), `${JSON.stringify({ pid: UNUSED_PID })}\n`)
+  expect(await liveApprovals(root)).toEqual([])
+  await expect(readdir(directory)).rejects.toThrow("ENOENT")
 })

@@ -95,9 +95,14 @@ export async function startApprovalControl(
   }
 }
 
+/** Lock owner state: running, absent from disk, or a process that no longer exists. */
+type ApprovalLockState = "live" | "vanished" | "dead"
+
 /**
  * Approvals whose lock names a live process, or whose lock cannot be judged;
  * an unverifiable lock fails toward stopping, so it never hides a live approval.
+ * A lock whose owner no longer exists is reaped with its stop marker, so crashed
+ * approvals do not accumulate and a later reuse of their pid cannot resurrect them.
  */
 export async function liveApprovals(root: string): Promise<ApprovalStopTarget[]> {
   const entries = await readdir(approvalControlDir(root)).catch(
@@ -112,7 +117,9 @@ export async function liveApprovals(root: string): Promise<ApprovalStopTarget[]>
   const probed = await Promise.all(
     tokens.map(async (token): Promise<ApprovalStopTarget | undefined> => {
       try {
-        return (await approvalIsLive(root, token)) ? { token } : undefined
+        const state = await approvalLockState(root, token)
+        if (state === "dead") await reapDeadApproval(root, token)
+        return state === "live" ? { token } : undefined
       } catch (error) {
         return { token, lockError: errorMessage(error) }
       }
@@ -135,15 +142,27 @@ export async function requestApprovalStop(root: string, token: string): Promise<
 }
 
 /**
- * Whether an approval lock names a running process; a vanished lock is not live.
+ * Best-effort removal of a dead owner's lock and marker. Only the owner writes its
+ * lock, so a lock whose owner is gone can never again belong to a live approval.
+ */
+async function reapDeadApproval(root: string, token: string): Promise<void> {
+  await rm(lockPath(root, token), { force: true }).catch(noop)
+  await rm(approvalStopPath(root, token), { force: true }).catch(noop)
+  // Another live approval's lock keeps the directory in place.
+  await rmdir(approvalControlDir(root)).catch(noop)
+}
+
+/**
+ * Whether an approval lock names a running process, has vanished, or names a
+ * process that no longer exists.
  * @throws {Error} When the lock's owner cannot be parsed or probed.
  */
-async function approvalIsLive(root: string, token: string): Promise<boolean> {
+async function approvalLockState(root: string, token: string): Promise<ApprovalLockState> {
   const path = lockPath(root, token)
   const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
   })
-  if (text === undefined) return false
+  if (text === undefined) return "vanished"
   let pid: unknown
   try {
     pid = (JSON.parse(text) as { pid?: unknown } | null)?.pid
@@ -154,11 +173,11 @@ async function approvalIsLive(root: string, token: string): Promise<boolean> {
     throw new Error(`cannot determine the owner of ${path}`)
   try {
     process.kill(pid, 0)
-    return true
+    return "live"
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
-    if (code === "ESRCH") return false
-    if (code === "EPERM") return true
+    if (code === "ESRCH") return "dead"
+    if (code === "EPERM") return "live"
     throw error
   }
 }
