@@ -1396,11 +1396,20 @@ interface StoredSession {
   metadata?: Record<string, unknown>
 }
 
-/** A host store tuple whose save applies each mutation to the shared state. */
-function persistedStore<T>(state: T): [T, (mutation: (draft: T) => void) => Promise<void>] {
+/**
+ * A host store tuple whose save applies each mutation to the shared state, or,
+ * when `saveError` is given, rejects every save without mutating it.
+ */
+function persistedStore<T>(
+  state: T,
+  saveError?: Error,
+): [T, (mutation: (draft: T) => void) => Promise<void>] {
   return [
     state,
     (mutation) => {
+      if (saveError) {
+        return Promise.reject(saveError)
+      }
       mutation(state)
       return Promise.resolve()
     },
@@ -1424,6 +1433,8 @@ function openHarness(options: {
   stored?: Record<string, string>
   fetched?: Record<string, StoredSession>
   create?: (input: Record<string, unknown>) => Promise<Record<string, unknown>>
+  /** Rejection of the persisted dashboard-session store's save, as a failing host storage would. */
+  saveError?: Error
 }) {
   const state = { byRoot: { ...options.stored } }
   const commands = new Map<string, () => void>()
@@ -1440,7 +1451,7 @@ function openHarness(options: {
       location: { default: () => ({ directory: root }) },
       session: { list: () => options.listed ?? [] },
     },
-    storage: { store: () => persistedStore(state) },
+    storage: { store: () => persistedStore(state, options.saveError) },
     client: { session: { get: fetchSession(options.fetched ?? {}), create: created } },
     keymap: {
       layer: (factory: () => { commands: { id?: string; run?: () => void }[] }) => {
@@ -1500,6 +1511,18 @@ test("a failing dashboard open is reported instead of silently doing nothing", a
     message: "host offline",
     variant: "error",
   })
+  expect(h.focused).toEqual([])
+})
+
+test("a dashboard session store that cannot be saved is reported instead of silently doing nothing", async () => {
+  await fixture()
+  const h = openHarness({ saveError: new Error("storage unavailable") })
+  expect(await h.openReporting()).toEqual({
+    title: "Could not open Makina",
+    message: "storage unavailable",
+    variant: "error",
+  })
+  expect(h.created).toHaveBeenCalledTimes(1)
   expect(h.focused).toEqual([])
 })
 
