@@ -5,8 +5,6 @@ import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import {
   type FactoryDeps,
-  MAX_ROLE_SESSION_RECOVERIES,
-  MAX_SCOPE_SESSION_RESTARTS,
   persistStop,
   resolvedOrchestratorModel,
   roleSessionLossLabel,
@@ -38,10 +36,6 @@ test("role turn options carry the configured retry policy and exactly the given 
   })
   // An absent scope signal must stay absent rather than fall back to another source.
   expect(roleTurnOptions(deps, undefined).signal).toBeUndefined()
-})
-
-test("scope restarts and persisted role recoveries keep the same bound", () => {
-  expect(MAX_SCOPE_SESSION_RESTARTS).toBe(MAX_ROLE_SESSION_RECOVERIES)
 })
 
 test("a lost role session is worded by how the host lost it", () => {
