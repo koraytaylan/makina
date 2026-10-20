@@ -20,6 +20,7 @@ import {
   RegularFileMismatchError,
   restoreCheckout,
   sameCheckout,
+  sharedControlDigest,
   sharedGitState,
   snapshotEntry,
 } from "../src/checkoutSnapshot.ts"
@@ -183,4 +184,19 @@ test("the shared control digest stays byte-identical and tracks top-level and ne
   const removed = (await sharedGitState(root)).control
   expect(removed).not.toBe(alternates)
   expect(removed).toBe(await referenceControlDigest(commonDir))
+})
+
+test("sharedControlDigest equals sharedGitState's control from every linked worktree", async () => {
+  const root = await repository()
+  await writeNested(join(root, ".git"), "hooks/pre-commit", "#!/bin/sh\n")
+  const linked = `${root}-linked`
+  roots.push(linked)
+  await gitOk(root, ["worktree", "add", "-q", "-b", "linked", linked])
+  const control = (await sharedGitState(root)).control
+  expect(await sharedControlDigest(root)).toBe(control)
+  expect(await sharedControlDigest(linked)).toBe(control)
+  expect((await sharedGitState(linked)).control).toBe(control)
+  await writeNested(join(root, ".git"), "info/exclude", "# changed\n")
+  expect(await sharedControlDigest(linked)).not.toBe(control)
+  expect(await sharedControlDigest(linked)).toBe((await sharedGitState(root)).control)
 })

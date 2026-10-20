@@ -2,6 +2,7 @@ import {
   checkoutSnapshot,
   realOrListedPath,
   type SharedGitState,
+  sharedControlDigest,
   sharedGitState,
   sharedGitStateChanges,
 } from "./checkoutSnapshot.ts"
@@ -141,11 +142,11 @@ interface GateGuardState {
 }
 
 async function gateGuardState(worktree: string): Promise<GateGuardState> {
-  const [checkout, shared] = await Promise.all([
+  const [checkout, control] = await Promise.all([
     checkoutSnapshot(worktree),
-    sharedGitState(worktree),
+    sharedControlDigest(worktree),
   ])
-  return { checkout, control: shared.control }
+  return { checkout, control }
 }
 
 /**

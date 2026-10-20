@@ -4,7 +4,7 @@ import { lstat, open, readdir, readlink, realpath } from "node:fs/promises"
 import { join, sep } from "node:path"
 import { PLAN_BRANCH_PREFIX, PLANNING_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
-import { git, gitOk, revParse, statusClean } from "./git.ts"
+import { git, gitCommonDir, gitOk, revParse, statusClean } from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
 
 /**
@@ -284,21 +284,26 @@ export interface SharedGitState {
  * {@link sharedGitStateChanges}; the read itself records everything.
  */
 export async function sharedGitState(directory: string): Promise<SharedGitState> {
-  const [refsOutput, worktrees, commonDir] = await Promise.all([
+  const [refsOutput, worktrees, control] = await Promise.all([
     gitOk(directory, ["for-each-ref", REF_FORMAT]),
     gitOk(directory, ["worktree", "list", "--porcelain", "-z"]),
-    gitOk(directory, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+    sharedControlDigest(directory),
   ])
   const refs = new Map<string, string>()
   for (const line of refsOutput.split("\n")) {
     const split = line.indexOf(REF_FIELD_SEPARATOR)
     if (split > 0) refs.set(line.slice(split + 1), line.slice(0, split))
   }
-  const [checkedOut, control] = await Promise.all([
-    branchWorktrees(worktrees),
-    controlDigest(commonDir.trim()),
-  ])
-  return { refs, worktrees: checkedOut, control }
+  return { refs, worktrees: await branchWorktrees(worktrees), control }
+}
+
+/**
+ * Digest only the shared control entries ({@link SharedGitState.control}) of the
+ * repository containing `directory`, without listing refs or worktrees; it equals
+ * the `control` field {@link sharedGitState} reports for the same state.
+ */
+export async function sharedControlDigest(directory: string): Promise<string> {
+  return controlDigest(await gitCommonDir(directory))
 }
 
 /**
