@@ -47,8 +47,9 @@ export async function initializeMakina(
     join(root, ".makina", ".gitignore"),
     "# Local Makina runtime state and settings.\n/*\n!/.gitignore\n",
   )
+  const guidePath = `${PLAN_RECORDS_ROOT}/${PLAN_GUIDE_FILE}`
   const paths = [
-    ...(guide === "created" ? [`${PLAN_RECORDS_ROOT}/${PLAN_GUIDE_FILE}`] : []),
+    ...(guide === "created" ? [guidePath] : []),
     ...(ignore === "created" ? [".makina/.gitignore"] : []),
   ]
   await commitScaffold(root, paths)
@@ -58,7 +59,7 @@ export async function initializeMakina(
       : "nothing new to commit"
   return {
     directory: root,
-    report: `Makina initialized in ${root}; docs/plans/README.md ${guide}, .makina/.gitignore ${ignore}; ${committed}.`,
+    report: `Makina initialized in ${root}; ${guidePath} ${guide}, .makina/.gitignore ${ignore}; ${committed}.`,
   }
 }
 
