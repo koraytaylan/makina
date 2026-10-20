@@ -378,6 +378,16 @@ test("untracked or per-user ignore sources do not count as shared coverage", asy
   expect(text).toContain("/.makina/factory.toml")
 })
 
+test.each(["/.makina", ".makina", "/.makina/", ".makina/"])(
+  "a whole-directory rule %s covers the local settings without a redundant rule",
+  async (rule) => {
+    await repository()
+    await writeFile(join(root, ".gitignore"), `${rule}\n`)
+    expect(await ensureGitignore(root)).toBe(false)
+    expect(await readFile(join(root, ".gitignore"), "utf8")).toBe(`${rule}\n`)
+  },
+)
+
 test("a negated committed rule leaves the settings uncovered", async () => {
   await repository()
   await writeFile(join(root, ".gitignore"), "/.makina/factory/\n.makina/*\n!.makina/factory.toml\n")

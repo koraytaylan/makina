@@ -133,14 +133,19 @@ export async function ensureGitignore(root: string): Promise<boolean> {
   })
   const rules = text.split("\n").map((line) => line.trim().replace(TRAILING_SLASH_PATTERN, ""))
   const tracked = await trackedIgnoreCoverage(root)
+  // Git cannot re-include a file below an excluded directory, so a whole-directory
+  // rule covers both the factory state and the local settings.
+  const directoryRules = [".makina", "/.makina"]
   const coversState =
     tracked.has(FACTORY_STATE_PROBE) ||
     rules.some((rule) =>
-      [".makina", "/.makina", FACTORY_STATE_PATH, `/${FACTORY_STATE_PATH}`].includes(rule),
+      [...directoryRules, FACTORY_STATE_PATH, `/${FACTORY_STATE_PATH}`].includes(rule),
     )
   const coversSettings =
     tracked.has(LOCAL_FACTORY_SETTINGS) ||
-    rules.some((rule) => [LOCAL_FACTORY_SETTINGS, `/${LOCAL_FACTORY_SETTINGS}`].includes(rule))
+    rules.some((rule) =>
+      [...directoryRules, LOCAL_FACTORY_SETTINGS, `/${LOCAL_FACTORY_SETTINGS}`].includes(rule),
+    )
   if (coversState && coversSettings) return nestedChanged
   const missing = [
     ...(coversState ? [] : [`/${FACTORY_STATE_PATH}/`]),
