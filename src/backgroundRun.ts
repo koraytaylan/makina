@@ -13,6 +13,12 @@ interface BackgroundRun {
   outcome: Promise<string>
   /** Set when a host unload aborted this run; its resume marker must survive settlement. */
   reloadAborted?: boolean
+  /**
+   * Host-reload attempts already spent before this run was admitted. The
+   * factory clears the on-disk marker once it holds the lock, so an
+   * auto-resumed run carries its count here until the next unload records it.
+   */
+  priorAttempts: number
 }
 
 /** Persisted proof that a host unload interrupted an active run. */
@@ -76,13 +82,19 @@ export function clearAutoResumeMarker(root: string, slug: string): void {
   rmSync(autoResumePath(root, slug), { force: true })
 }
 
-/** Track a started run so plugin unload can abort it and tests can await its outcome. */
+/**
+ * Track a started run so plugin unload can abort it and tests can await its
+ * outcome. An auto-resumed run passes the attempts its marker already recorded
+ * so the reload budget accumulates; a manual start leaves it at zero and
+ * therefore resets the budget.
+ */
 export function trackBackgroundRun(
   key: string,
   controller: AbortController,
   outcome: Promise<string>,
+  options: { priorAttempts?: number } = {},
 ): void {
-  const run: BackgroundRun = { controller, outcome }
+  const run: BackgroundRun = { controller, outcome, priorAttempts: options.priorAttempts ?? 0 }
   active.set(key, run)
   outcomes.set(key, outcome)
   const settle = (): void => {
@@ -108,16 +120,20 @@ function clearMarkerForKey(key: string): void {
   if (root && slug) clearAutoResumeMarker(root, slug)
 }
 
-/** Abort every active run at a safe boundary and leave a marker for the reloaded plugin. */
+/**
+ * Abort every active run at a safe boundary and leave a marker for the reloaded
+ * plugin. A run already aborted for an unload is skipped, so repeated calls
+ * before it settles record one reload attempt rather than inflating the budget.
+ */
 export function abortBackgroundRuns(reason = "plugin unloaded"): void {
   for (const [key, run] of active) {
     const [root, slug] = key.split("\u0000")
-    if (!(root && slug)) continue
+    if (!(root && slug) || run.reloadAborted) continue
     const existing = readAutoResumeMarker(root, slug)
     // A marker failure is best effort; the in-process run must still stop.
     writeAutoResumeMarker(root, slug, {
       at: Date.now(),
-      attempts: (existing?.attempts ?? 0) + 1,
+      attempts: Math.max(existing?.attempts ?? 0, run.priorAttempts) + 1,
       reason,
     })
     run.reloadAborted = true
