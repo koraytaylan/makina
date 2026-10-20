@@ -33,7 +33,7 @@ export function registerStopCommand(context: TuiContext): void {
 async function runStop(context: TuiContext): Promise<void> {
   const root = await stopRoot(context)
   const plans = root ? await liveFactoryPlans(root) : []
-  const relevant = await relevantSessionIDs(context, root, plans)
+  const relevant = relevantSessionIDs(context, plans)
   const markers = root
     ? [...plans.map((plan) => runMarker(root, plan)), ...(await approvalMarkers(root))]
     : []
@@ -75,6 +75,7 @@ async function runStop(context: TuiContext): Promise<void> {
       label: sessionLabel(session),
       result: interruptResults[index],
     })),
+    unresolvedFamilies(plans),
   )
   ignoreRejection(context.ui.toast.show(outcome))
 }
@@ -85,15 +86,23 @@ interface StopOperation {
   result: PromiseSettledResult<unknown> | undefined
 }
 
+/** A live run whose owning session family could not be resolved, so its sessions were not interrupted. */
+interface UnresolvedFamily {
+  label: string
+  cause: string
+}
+
 /**
  * Build the completion toast from per-operation results so it names exactly
  * which runs were asked to stop and which markers or interrupts failed, and
  * why; the title and variant reflect whether everything, something or nothing
- * succeeded.
+ * succeeded. Every unresolved run family counts as a failure because its role
+ * sessions could not be identified and interrupted.
  */
 export function stopOutcome(
   markers: readonly StopOperation[],
   interrupts: readonly StopOperation[],
+  unresolved: readonly UnresolvedFamily[] = [],
 ): { title: string; message: string; variant: "success" | "error" } {
   const requested = markers.filter((marker) => marker.result?.status === "fulfilled")
   const failedMarkers = markers.filter((marker) => marker.result?.status !== "fulfilled")
@@ -109,7 +118,10 @@ export function stopOutcome(
   for (const session of failedInterrupts) {
     parts.push(`interrupt failed for ${session.label}: ${failureReason(session.result)}`)
   }
-  const failures = failedMarkers.length + failedInterrupts.length
+  for (const family of unresolved) {
+    parts.push(`session family unresolved for ${family.label}: ${family.cause}`)
+  }
+  const failures = failedMarkers.length + failedInterrupts.length + unresolved.length
   const successes = requested.length + stopped.length
   return {
     title: stopOutcomeTitle(successes, failures),
@@ -134,12 +146,11 @@ function sessionLabel(session: { id: string; title?: string }): string {
   return title ? `${title} (${session.id})` : session.id
 }
 
-/** Current session family plus the families that own this repository's live Makina runs. */
-async function relevantSessionIDs(
-  context: TuiContext,
-  root: string | undefined,
-  plans: readonly StopPlan[],
-): Promise<Set<string>> {
+/**
+ * Current session family plus the families that own this repository's live
+ * Makina runs, as resolved from each run's checkpoint when it was probed.
+ */
+function relevantSessionIDs(context: TuiContext, plans: readonly StopPlan[]): Set<string> {
   const ids = new Set<string>()
   const addFamily = (sessionId: string | undefined): void => {
     if (!sessionId) return
@@ -151,13 +162,14 @@ async function relevantSessionIDs(
   }
   const route = context.ui.router.current()
   addFamily(route.type === "session" ? route.sessionID : undefined)
-  const checkpoints = await Promise.all(
-    plans.map((plan) =>
-      root ? loadCheckpoint(root, plan.slug).catch(() => undefined) : Promise.resolve(undefined),
-    ),
-  )
-  for (const checkpoint of checkpoints) addFamily(checkpoint?.invokingSessionID)
+  for (const plan of plans) addFamily(plan.invokingSessionID)
   return ids
+}
+
+function unresolvedFamilies(plans: readonly StopPlan[]): UnresolvedFamily[] {
+  return plans.flatMap((plan) =>
+    plan.familyError === undefined ? [] : [{ label: plan.slug, cause: plan.familyError }],
+  )
 }
 
 /** Confirm title naming the scope: relevant running sessions, or only Makina runs. */
@@ -200,7 +212,7 @@ interface StopMarker {
 function runMarker(root: string, plan: StopPlan): StopMarker {
   return {
     label: plan.slug,
-    detail: lockDetail(plan.slug, plan.lockError),
+    detail: familyDetail(lockDetail(plan.slug, plan.lockError), plan.familyError),
     request: () => requestStop(root, plan.slug, "kill-switch"),
   }
 }
@@ -236,6 +248,12 @@ function lockDetail(label: string, lockError: string | undefined): string {
   return lockError === undefined ? label : `${label} (lock unverified: ${lockError})`
 }
 
+function familyDetail(detail: string, familyError: string | undefined): string {
+  return familyError === undefined
+    ? detail
+    : `${detail} (session family unresolved: ${familyError})`
+}
+
 /** The repository whose Makina runs are stoppable; undefined still lets sessions be stopped. */
 function stopRoot(context: TuiContext): Promise<string | undefined> {
   return tryRepositoryRoot(invokingLocation(context).directory)
@@ -244,10 +262,15 @@ function stopRoot(context: TuiContext): Promise<string | undefined> {
 /**
  * A Makina run the kill switch targets. `lockError` records why its lock could
  * not be judged; such a run is still treated as possibly live.
+ * `invokingSessionID` names the session family that owns the run, and
+ * `familyError` records why its checkpoint could not be read, in which case
+ * the run's role sessions cannot be identified for interruption.
  */
 interface StopPlan {
   slug: string
   lockError?: string
+  invokingSessionID?: string
+  familyError?: string
 }
 
 /**
@@ -266,5 +289,22 @@ async function liveFactoryPlans(root: string): Promise<StopPlan[]> {
       }
     }),
   )
-  return probed.filter((plan): plan is StopPlan => plan !== undefined)
+  const live = probed.filter((plan): plan is StopPlan => plan !== undefined)
+  return Promise.all(live.map((plan) => withRunFamily(root, plan)))
+}
+
+/**
+ * Attach the run's owning session family from its checkpoint, loaded once. A
+ * missing checkpoint names no family; an unreadable one records its cause so
+ * the confirmation and outcome name the sessions that could not be resolved.
+ */
+async function withRunFamily(root: string, plan: StopPlan): Promise<StopPlan> {
+  try {
+    const checkpoint = await loadCheckpoint(root, plan.slug)
+    return checkpoint?.invokingSessionID === undefined
+      ? plan
+      : { ...plan, invokingSessionID: checkpoint.invokingSessionID }
+  } catch (error) {
+    return { ...plan, familyError: errorMessage(error) }
+  }
 }

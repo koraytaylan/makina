@@ -13,6 +13,7 @@ import { approvalStopPath, liveApprovals, startApprovalControl } from "../src/ap
 import { stopRequestPath, stopRequestReason } from "../src/checkpoint.ts"
 import { gitOk, repositoryRoot } from "../src/git.ts"
 import { registerStopCommand, stopOutcome } from "../src/tuiStop.ts"
+import type { Checkpoint } from "../src/types.ts"
 
 const dirs: string[] = []
 /** One day: backdates a lock well past the factory's 30-minute stale age so its owner must be parsed. */
@@ -35,6 +36,8 @@ async function fixture(options: {
   git?: boolean
   currentSessionID?: string
   families?: Record<string, string[]>
+  /** Session ids whose family lookup throws, as a host that no longer knows them would. */
+  familyThrows?: ReadonlySet<string>
   /** Session ids whose host interrupt rejects. */
   rejectInterrupt?: ReadonlySet<string>
 }): Promise<{
@@ -64,7 +67,10 @@ async function fixture(options: {
           })),
         status: (sessionId: string) =>
           options.sessions.find((session) => session.id === sessionId)?.status ?? "idle",
-        family: (sessionId: string) => options.families?.[sessionId] ?? [sessionId],
+        family: (sessionId: string) => {
+          if (options.familyThrows?.has(sessionId)) throw new Error(`unknown session ${sessionId}`)
+          return options.families?.[sessionId] ?? [sessionId]
+        },
       },
     },
     client: {
@@ -213,6 +219,88 @@ async function liveRun(root: string, slug: string): Promise<string> {
   await writeFile(join(slugDir, "run.lock"), `${JSON.stringify({ pid: process.pid })}\n`)
   return slugDir
 }
+
+/** Write a valid checkpoint naming the session family that invoked the run. */
+async function runCheckpoint(root: string, slug: string, invokingSessionID: string): Promise<void> {
+  const checkpoint: Checkpoint = {
+    slug,
+    phase: "running",
+    invokingSessionID,
+    planDir: join(root, "docs/plans", slug),
+    baseBranch: "main",
+    base: "base-oid",
+    planBranch: "plan/a",
+    integrationWorktree: root,
+    startedAt: 0,
+    updatedAt: 0,
+    tasks: {},
+  }
+  await writeFile(join(root, ".makina", "factory", slug, "state.json"), JSON.stringify(checkpoint))
+}
+
+test("interrupts a live run's session family outside the current session family", async () => {
+  const h = await fixture({
+    sessions: [
+      { id: "ses-idle", title: "Idle chat", status: "idle" },
+      { id: "ses-run", title: "Run driver", status: "idle" },
+      { id: "ses-role", title: "Developer", status: "running" },
+      { id: "ses-other", title: "Unrelated chat", status: "running" },
+    ],
+    currentSessionID: "ses-idle",
+    families: { "ses-run": ["ses-run", "ses-role"] },
+  })
+  await liveRun(h.root, "0001-a")
+  await runCheckpoint(h.root, "0001-a", "ses-run")
+  h.commands.get("makina.stop")?.run()
+  const toast = await within(h.completion)
+  expect(h.dialogs[0]?.message).toContain("Developer (ses-role)")
+  expect(h.dialogs[0]?.message).not.toContain("Unrelated chat")
+  expect(h.interrupts).toEqual(["ses-role"])
+  expect(toast.message).toBe("1 session(s) interrupted immediately; stop requested for 0001-a")
+  expect(toast.variant).toBe("success")
+})
+
+test("a run family the host cannot expand still interrupts the run's invoking session", async () => {
+  const h = await fixture({
+    sessions: [
+      { id: "ses-idle", title: "Idle chat", status: "idle" },
+      { id: "ses-run", title: "Run driver", status: "running" },
+    ],
+    currentSessionID: "ses-idle",
+    familyThrows: new Set(["ses-run"]),
+  })
+  await liveRun(h.root, "0001-a")
+  await runCheckpoint(h.root, "0001-a", "ses-run")
+  h.commands.get("makina.stop")?.run()
+  await within(h.completion)
+  expect(h.dialogs[0]?.message).toContain("Run driver (ses-run)")
+  expect(h.interrupts).toEqual(["ses-run"])
+})
+
+test("an unreadable checkpoint of a live run is named in the confirmation and outcome", async () => {
+  const h = await fixture({
+    sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
+    currentSessionID: "ses-a",
+  })
+  const slugDir = await liveRun(h.root, "0001-a")
+  await writeFile(join(slugDir, "state.json"), "not json\n")
+  h.commands.get("makina.stop")?.run()
+  const toast = await within(h.completion)
+  expect(h.dialogs[0]?.message).toContain(
+    "0001-a (session family unresolved: refused: invalid factory checkpoint",
+  )
+  // The marker still fails toward stopping even though the run's sessions are unknown.
+  expect(await stopRequestReason(h.root, "0001-a")).toBe(
+    "stop requested from the /makina-stop kill switch",
+  )
+  expect(h.interrupts).toEqual(["ses-a"])
+  expect(toast.message).toContain("stop requested for 0001-a")
+  expect(toast.message).toContain(
+    "session family unresolved for 0001-a: refused: invalid factory checkpoint",
+  )
+  expect(toast.title).toBe("Makina partially stopped")
+  expect(toast.variant).toBe("error")
+})
 
 test("names only the runs whose stop marker was written and the cause of each failed marker", async () => {
   const h = await fixture({
