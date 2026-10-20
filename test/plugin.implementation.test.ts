@@ -356,6 +356,10 @@ async function executeFactory(
   } as unknown as ToolContext)
   if (typeof result.content !== "string") throw new Error("expected textual factory outcome")
   if (!result.content.startsWith("Makina implementation started")) return result.content
+  // The admission notice must describe the dashboard's immediate stop, not a deferred safe stop.
+  if (!result.content.includes("Makina dashboard, where the run can be stopped immediately.")) {
+    throw new Error(`admission notice misdescribes the dashboard stop: ${result.content}`)
+  }
   const outcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   if (!outcome) throw new Error("background factory outcome is missing")
   return outcome.catch((error) => `Makina factory failed: ${errorMessage(error)}`)

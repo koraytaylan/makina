@@ -1,7 +1,6 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { liveApprovals, requestApprovalStop } from "./approvalControl.ts"
-import { loadCheckpoint, requestStop, runLockIsLive } from "./checkpoint.ts"
-import { factoryRunSlugs } from "./dashboard.ts"
+import { factoryRunSlugs, loadCheckpoint, requestStop, runLockIsLive } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { tryRepositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"

@@ -1,7 +1,6 @@
 import { join } from "node:path"
-import { loadCheckpoint } from "./checkpoint.ts"
+import { factoryRunSlugs, loadCheckpoint } from "./checkpoint.ts"
 import {
-  factoryRunSlugs,
   observeRunState,
   type RunState,
   readPlanTasks,

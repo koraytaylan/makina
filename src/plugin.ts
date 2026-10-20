@@ -1,4 +1,4 @@
-import { readdir, realpath } from "node:fs/promises"
+import { realpath } from "node:fs/promises"
 import { basename, isAbsolute, join, resolve } from "node:path"
 import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
@@ -16,7 +16,7 @@ import {
   trackBackgroundRun,
 } from "./backgroundRun.ts"
 import {
-  factoryDir,
+  factoryRunSlugs,
   LockHeldError,
   loadCheckpoint,
   requestStop,
@@ -33,7 +33,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { planRecordPrefix } from "./executionContract.ts"
 import { type FactoryDeps, type FactoryStart, startFactory } from "./factory.ts"
-import { isGitRepo, repositoryRoot } from "./git.ts"
+import { repositoryRoot, tryRepositoryRoot } from "./git.ts"
 import { initializeMakina } from "./init.ts"
 import { moveInitializedSession } from "./initSession.ts"
 import { ignoreMessage, ignoreRejection } from "./noop.ts"
@@ -183,23 +183,18 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
   // A folder outside Git cannot own a factory run.
   const root = await repositoryRoot(directory).catch(() => undefined)
   if (!root) return
-  const entries = await readdir(factoryDir(root), {
-    withFileTypes: true,
-  }).catch(() => [])
   await Promise.allSettled(
-    entries
-      .filter((entry) => entry.isDirectory())
-      .map(async (entry) => {
-        const key = backgroundRunKey(root, entry.name)
-        const guard = autoResumeGuard()
-        if (guard.has(key)) return
-        guard.add(key)
-        try {
-          await resumeInterruptedRun({ ...scope, root, slug: entry.name })
-        } finally {
-          guard.delete(key)
-        }
-      }),
+    (await factoryRunSlugs(root)).map(async (slug) => {
+      const key = backgroundRunKey(root, slug)
+      const guard = autoResumeGuard()
+      if (guard.has(key)) return
+      guard.add(key)
+      try {
+        await resumeInterruptedRun({ ...scope, root, slug })
+      } finally {
+        guard.delete(key)
+      }
+    }),
   )
 }
 
@@ -721,7 +716,7 @@ async function validationPath(
   if (isAbsolute(input.path)) return resolve(input.path)
   if (input.root !== undefined) return resolve(input.root, input.path)
   const location = await sessionLocation(api, execution.sessionID, execution.signal)
-  const base = (await isGitRepo(location)) ? await repositoryRoot(location) : location
+  const base = (await tryRepositoryRoot(location)) ?? location
   return resolve(base, input.path)
 }
 
@@ -824,12 +819,12 @@ async function configRoot(
   execution: Pick<ToolContext, "sessionID" | "signal">,
 ): Promise<string> {
   const location = await sessionLocation(api, execution.sessionID, execution.signal)
-  if (!(await isGitRepo(location))) {
+  const root = await tryRepositoryRoot(location)
+  if (root === undefined) {
     throw new Error(
       `refused: ${location} is not a git repository — the makina factory works inside git repositories only`,
     )
   }
-  const root = await repositoryRoot(location)
   if (supplied === undefined) return root
   const [actual, expected] = await Promise.all([
     realpath(supplied).catch(() => resolve(supplied)),
@@ -1014,7 +1009,7 @@ async function implementTool(
         .catch((error) => log(`makina background report delivery failed: ${errorMessage(error)}`)),
     )
     return {
-      content: `Makina implementation started in the background for ${run.planPath}; progress stays visible in the Makina dashboard, where a safe stop can be requested. The verified final report will arrive in this conversation when the run settles.`,
+      content: `Makina implementation started in the background for ${run.planPath}; progress stays visible in the Makina dashboard, where the run can be stopped immediately. The verified final report will arrive in this conversation when the run settles.`,
     }
   } catch (error) {
     return failedStart(error)

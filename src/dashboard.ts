@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { parse as parseYaml } from "yaml"
-import { factoryDir, loadCheckpoint, runLockIsLive, stopRequested } from "./checkpoint.ts"
+import { loadCheckpoint, runLockIsLive, stopRequested } from "./checkpoint.ts"
 import { collectDraftFiles, draftsDir } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { branchExists, tryRepositoryRoot } from "./git.ts"
@@ -238,16 +238,6 @@ export function executionMayBeLive(execution: RunStateLabel): boolean {
 /** Resolve a TUI location to the checkout root that owns `.makina` state; other paths are kept. */
 export async function checkoutRoot(directory: string): Promise<string> {
   return (await tryRepositoryRoot(directory)) ?? directory
-}
-
-/**
- * Plan slugs that have local run state: the directory names under
- * `.makina/factory`, in listing order. A missing or unreadable state directory
- * yields none, so each caller applies its own liveness or ownership filter.
- */
-export async function factoryRunSlugs(root: string): Promise<string[]> {
-  const entries = await readdir(factoryDir(root), { withFileTypes: true }).catch(() => [])
-  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
 }
 
 async function readPlan(
