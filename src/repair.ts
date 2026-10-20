@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path"
 import { parse as parseYaml } from "yaml"
-import { gitOk, revParse } from "./git.ts"
+import { git, gitOk, revParse } from "./git.ts"
 import { frontmatterHeaderPattern } from "./patterns.ts"
 import { withFrontmatter } from "./plan.ts"
 import {
@@ -17,6 +17,29 @@ import type { Checkpoint, Plan } from "./types.ts"
 export interface RunPlanRepair {
   changes: string[]
   commit?: string
+}
+
+/** `git merge-base --is-ancestor` reports a definite "not an ancestor" with this exit code. */
+const NOT_ANCESTOR_EXIT_CODE = 1
+
+/**
+ * Test Git ancestry without hiding failures: exit 0 is true, exit 1 is false,
+ * and any other exit (for example a missing or invalid object) throws with
+ * Git's diagnostics so callers still fail closed.
+ * @throws {Error} When Git cannot decide ancestry.
+ */
+export async function isAncestor(
+  cwd: string,
+  ancestor: string,
+  descendant: string,
+): Promise<boolean> {
+  const args = ["merge-base", "--is-ancestor", ancestor, descendant]
+  const result = await git(cwd, args)
+  if (result.code === 0) return true
+  if (result.code === NOT_ANCESTOR_EXIT_CODE) return false
+  throw new Error(
+    `git ${args.join(" ")} failed in ${cwd}: ${result.stderr.trim() || result.stdout.trim() || `exit ${result.code}`}`,
+  )
 }
 
 interface RepairDocument {
@@ -113,7 +136,10 @@ async function recoveredTaskProgress(options: {
     status: "done",
     merged_as: JSON.stringify(progress.landingOid),
   })
-  await gitOk(worktree, ["merge-base", "--is-ancestor", progress.landingOid, head])
+  if (!(await isAncestor(worktree, progress.landingOid, head)))
+    throw new Error(
+      `cannot repair task ${meta.id}: landing ${progress.landingOid} is not reachable from ${head}`,
+    )
   return recovered
 }
 

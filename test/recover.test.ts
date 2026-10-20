@@ -9,6 +9,7 @@ import { gitOk, revParse } from "../src/git.ts"
 import { loadPlan, withFrontmatter } from "../src/plan.ts"
 import { setupMakina } from "../src/plugin.ts"
 import {
+  gitOkWithInput,
   preserveIntegrationEdits,
   recoverFactoryRun,
   verifiedExecutionBaseline,
@@ -25,6 +26,9 @@ import { repairSessionHarness } from "./repairHarness.ts"
 const SLUG = "0004-recovery"
 const REL = `docs/plans/${SLUG}`
 const TWO_REPAIR_REVIEW_ROUNDS = 4
+/** Larger than any pipe buffer, so Git exits before consuming it. */
+const LARGE_INPUT_BYTES = 8_388_608
+const SHA1_HEX_LENGTH = 40
 const roots: string[] = []
 interface RepairTool {
   name: string
@@ -389,7 +393,9 @@ test.each(["missing OID", "unreachable OID"])(
     else h.checkpoint.tasks.a!.landingOid = h.published
     await saveCheckpoint(h.root, h.checkpoint)
     const before = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
-    await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow()
+    await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(
+      kind === "missing OID" ? "has no landing OID" : "is not on the integration branch",
+    )
     expect(await revParse(h.path, "HEAD")).toBe(h.oldHead)
     expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(before)
   },
@@ -492,7 +498,7 @@ test("repair drives a partial success back to an architect, fixes the run, and o
 async function repairFeasibilityManifest(root: string): Promise<void> {
   await writeFile(
     join(root, REL, "PLAN.md"),
-    `---\nobjective: Restore exports\npreflight_checks: [{name: baseline, command: "git diff --check"}]\nexecution_checks: ${JSON.stringify(
+    `---\nobjective: Restore exports\nchecks: [{name: integration, command: "git diff --check"}]\npreflight_checks: [{name: baseline, command: "git diff --check"}]\nexecution_checks: ${JSON.stringify(
       [
         ...["a", "b"].map((id) => ({
           name: `${id}-route`,
@@ -573,7 +579,7 @@ test("a live run lock prevents recovery", async () => {
   }
 })
 
-test("interrupted recovery resumes from its backed-up checkpoint without rewriting recovered commits", async () => {
+test("recovery is idempotent after a crash before the checkpoint save, without rewriting recovered commits", async () => {
   const h = await fixture()
   await recoverFactoryRun(h.root, "4")
   const head = await revParse(h.path, "HEAD")
@@ -641,4 +647,155 @@ test("the repair tool recovers the invoking session repository and returns expli
   expect(JSON.parse((await tool.execute({ plan: "missing" }, execution)).content)).toMatchObject({
     ok: false,
   })
+})
+
+test("staged-only interrupted edits are preserved in one staging commit without a failing empty commit", async () => {
+  const h = await completedFixture()
+  const head = await revParse(h.path, "HEAD")
+  await writeFile(join(h.path, "staged.ts"), "staged-only bytes\n")
+  await gitOk(h.path, ["add", "staged.ts"])
+  const release = await acquireLock(h.root, SLUG)
+  try {
+    const preserved = await preserveIntegrationEdits(h.root, h.plan, h.config)
+    expect(preserved).toBe(await revParse(h.path, "HEAD"))
+  } finally {
+    await release()
+  }
+  expect(await gitOk(h.path, ["log", "-1", "--format=%s"])).toBe(
+    "chore: preserve unaccepted integration staging\n",
+  )
+  expect(await revParse(h.path, "HEAD^")).toBe(head)
+  expect(await gitOk(h.path, ["show", "HEAD:staged.ts"])).toBe("staged-only bytes\n")
+  expect(await gitOk(h.path, ["status", "--porcelain"])).toBe("")
+})
+
+test("repair acceptance pins resumable integration edits while recovery refuses to move them", async () => {
+  const h = await completedFixture()
+  expect(await recoverFactoryRun(h.root, "4")).toContain("Recovered")
+  await verifyFactoryRunRecovery(h.root, SLUG)
+  const head = await revParse(h.path, "HEAD")
+  await writeFile(join(h.path, "unaccepted.ts"), "resumable work\n")
+  await verifyFactoryRunRecovery(h.root, SLUG)
+  expect(await revParse(h.path, "HEAD")).toBe(head)
+  expect(await readFile(join(h.path, "unaccepted.ts"), "utf8")).toBe("resumable work\n")
+  const state = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
+  await writeFile(join(h.root, "base.ts"), "advance the base\n")
+  await commit(h.root)
+  await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(
+    "holds resumable interrupted integration edits; resume implementation to preserve them",
+  )
+  expect(await revParse(h.path, "HEAD")).toBe(head)
+  expect(await readFile(join(h.path, "unaccepted.ts"), "utf8")).toBe("resumable work\n")
+  expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(state)
+})
+
+test("recovery refuses a rewritten saved base with an explicit ancestry reason", async () => {
+  const h = await fixture()
+  h.checkpoint.base = (
+    await gitOk(h.root, ["commit-tree", "HEAD^{tree}", "-m", "test: rewritten base"])
+  ).trim()
+  await saveCheckpoint(h.root, h.checkpoint)
+  await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(
+    `refused: saved base ${h.checkpoint.base} is no longer an ancestor of HEAD ${h.published}`,
+  )
+  expect(await revParse(h.path, "HEAD")).toBe(h.oldHead)
+})
+
+test("recovery honours an approved amendment made after tasks landed", async () => {
+  const h = await completedFixture()
+  await writeFile(join(h.path, REL, "SCOPE.md"), "# Amended scope\n")
+  const amendment = await commit(h.path)
+  h.checkpoint.planApproved = amendment
+  await saveCheckpoint(h.root, h.checkpoint)
+  await writeFile(join(h.root, "base.ts"), "advance the base\n")
+  const published = await commit(h.root)
+  expect(await recoverFactoryRun(h.root, "4")).toContain(`Recovered ${SLUG} at ${published}`)
+  expect(await readFile(join(h.path, REL, "SCOPE.md"), "utf8")).toBe("# Amended scope\n")
+  expect(await readFile(join(h.path, "base.ts"), "utf8")).toBe("advance the base\n")
+  const records = await loadPlan(join(h.path, REL))
+  expect(records.tasks.map((task) => `${task.status} ${task.mergedAs}`)).toEqual([
+    `done ${h.checkpoint.tasks.a!.landingOid}`,
+    `done ${h.checkpoint.tasks.b!.landingOid}`,
+  ])
+  await gitOk(h.path, ["merge-base", "--is-ancestor", amendment, "HEAD"])
+  await verifyFactoryRunRecovery(h.root, SLUG)
+})
+
+test("recovery restores a plan record directory deleted in a preserved checkout", async () => {
+  const h = await fixture()
+  await gitOk(h.path, ["rm", "-rq", "--", REL])
+  await gitOk(h.path, ["commit", "-qm", "chore: delete records"])
+  expect(await recoverFactoryRun(h.root, "4")).toContain("Recovered")
+  const records = await loadPlan(join(h.path, REL))
+  expect(records.tasks.find((task) => task.id === "a")).toMatchObject({
+    status: "done",
+    mergedAs: h.checkpoint.tasks.a!.landingOid,
+  })
+  expect(await readFile(join(h.path, REL, "SCOPE.md"), "utf8")).toBe("# Approved scope\n")
+  expect(await readFile(join(h.path, REL, "STATUS.md"), "utf8")).toBe("# Status\n")
+  expect(await gitOk(h.path, ["status", "--porcelain"])).toBe("")
+  await verifyFactoryRunRecovery(h.root, SLUG)
+})
+
+test("recovery reattaches a pending task worktree lost in a crash window and keeps its branch work", async () => {
+  const h = await fixture()
+  await writeFile(join(h.taskPath, "implementation.ts"), "export const preserved = true\n")
+  const implementation = await commit(h.taskPath)
+  await gitOk(h.root, ["worktree", "remove", "--force", h.taskPath])
+  expect(await recoverFactoryRun(h.root, "4")).toContain("Recovered")
+  expect(await readFile(join(h.taskPath, "implementation.ts"), "utf8")).toBe(
+    "export const preserved = true\n",
+  )
+  await gitOk(h.taskPath, ["merge-base", "--is-ancestor", implementation, "HEAD"])
+  await gitOk(h.root, ["worktree", "remove", "--force", h.taskPath])
+  await verifyFactoryRunRecovery(h.root, SLUG)
+  expect(await Bun.file(join(h.taskPath, "implementation.ts")).exists()).toBe(false)
+})
+
+test("recovery restarts a pending task with neither worktree nor branch", async () => {
+  const h = await fixture()
+  await gitOk(h.root, ["worktree", "remove", "--force", h.taskPath])
+  await gitOk(h.root, ["branch", "-D", `makina/${SLUG}/b`])
+  expect(await recoverFactoryRun(h.root, "4")).toContain("Recovered")
+  expect(await Bun.file(h.taskPath).exists()).toBe(false)
+  await verifyFactoryRunRecovery(h.root, SLUG)
+})
+
+test.each(["landed", "registered", "integration"])(
+  "recovery fails closed with the actual cause for a %s missing checkout",
+  async (kind) => {
+    const h = await fixture()
+    const expected = {
+      landed: "task b is recorded as landed",
+      registered: "still registered with Git",
+      integration: `checkout is missing: ${h.path}`,
+    }[kind]!
+    if (kind === "landed") {
+      const record = join(h.path, REL, "tasks/0102-b.md")
+      await writeFile(
+        record,
+        withFrontmatter(await readFile(record, "utf8"), { status: "done", merged_as: h.oldHead }),
+      )
+      await commit(h.path)
+      await gitOk(h.root, ["worktree", "remove", "--force", h.taskPath])
+      await gitOk(h.root, ["branch", "-D", `makina/${SLUG}/b`])
+    }
+    if (kind === "registered") await rm(h.taskPath, { recursive: true, force: true })
+    if (kind === "integration") await rm(h.path, { recursive: true, force: true })
+    const state = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
+    await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(expected)
+    expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(state)
+  },
+)
+
+test("stdin-fed Git survives early exits and reports Git's own diagnostics", async () => {
+  const { root, base } = await seed()
+  const input = "x".repeat(LARGE_INPUT_BYTES)
+  const missing = "0".repeat(SHA1_HEX_LENGTH)
+  expect(await gitOkWithInput(root, ["rev-parse", "HEAD"], input)).toBe(base)
+  await expect(gitOkWithInput(root, ["cat-file", "-t", missing], input)).rejects.toThrow(
+    `git cat-file -t ${missing} failed in ${root}:`,
+  )
+  const blob = new Bun.CryptoHasher("sha1").update("blob 3\0abc").digest("hex")
+  expect(await gitOkWithInput(root, ["hash-object", "--stdin"], "abc")).toBe(blob)
 })

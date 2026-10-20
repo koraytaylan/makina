@@ -221,7 +221,9 @@ test("matching done metadata still requires the landing commit to be an actual a
   await writeFile(join(root, TASK_PATH), progress)
   const head = await commit(root)
   checkpoint.tasks.a = done(orphan)
-  await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow("merge-base")
+  await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow(
+    `landing ${orphan} is not reachable`,
+  )
   expect(await revParse(root, "HEAD")).toBe(head)
   expect(await readFile(join(root, TASK_PATH), "utf8")).toBe(progress)
 })
