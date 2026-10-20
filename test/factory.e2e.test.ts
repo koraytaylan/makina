@@ -31,7 +31,7 @@ import { noop } from "../src/noop.ts"
 import { loadPlan, withFrontmatter } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
-import type { FactoryConfig } from "../src/types.ts"
+import type { FactoryConfig, Plan } from "../src/types.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
 import { runTaskModel } from "./taskModel.ts"
 
@@ -651,6 +651,8 @@ async function harness(
     fanout?: boolean
     packetProofs?: boolean
     modelExists?: FactoryDeps["modelExists"]
+    /** Adjust the loaded plan in memory before the run sees it. */
+    editPlan?: (plan: Plan) => void
   } = {},
 ): Promise<Harness> {
   const root = await buildRepo(name, gateCommand, {
@@ -669,6 +671,7 @@ async function harness(
   )
   const plan = await loadPlan(join(root, "docs", "plans", "0001-add-math-module"))
   plan.relPath = join("docs", "plans", "0001-add-math-module")
+  options.editPlan?.(plan)
   return {
     root,
     api,
@@ -3875,6 +3878,78 @@ test("an unset role without a selected parent model refuses before Git writes or
   expect(h.api.created).toEqual([])
   expect((await sh(h.root, "git rev-parse HEAD")).output).toBe(before)
   expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")
+})
+
+test("a task id naming the integration checkout is refused before any Git write or spawn", async () => {
+  const h = await harness(
+    "reserved-task-id",
+    "true",
+    { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+    {
+      editPlan: (plan) => {
+        const [first] = plan.tasks
+        if (first) first.id = "plan"
+      },
+    },
+  )
+  const before = (await sh(h.root, "git rev-parse HEAD")).output
+  const report = await h.run()
+  expect(report).toBe(
+    'refused: task 0101-add-math-functions uses the reserved id "plan", which names the run\'s integration checkout; rename the task id before implementation',
+  )
+  expect(preflightStarted(h.api)).toBe(false)
+  expect(h.api.created).toEqual([])
+  expect((await sh(h.root, "git rev-parse HEAD")).output).toBe(before)
+  expect((await sh(h.root, "git branch --list 'plan/*' 'makina/*'")).output.trim()).toBe("")
+})
+
+test(
+  "a task checkout path on another branch fails the task instead of committing there",
+  async () => {
+    const h = await harness("stray-task-checkout", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    await writeFile(join(h.root, ".gitignore"), ".makina/factory/\n")
+    await sh(h.root, "git add .gitignore && git commit -qm 'chore: ignore factory state'")
+    const stray = join(
+      h.root,
+      ".makina",
+      "factory",
+      "0001-add-math-module",
+      "wt",
+      "add-math-functions",
+    )
+    await sh(h.root, `git worktree add -q -b stray '${stray}'`)
+    const strayHead = (await sh(h.root, "git rev-parse stray")).output.trim()
+    const report = await h.run().catch((error: unknown) => String(error))
+    expect(report).toContain(
+      `refused: task add-math-functions checkout ${stray} is on branch stray, not its owned branch makina/0001-add-math-module/add-math-functions`,
+    )
+    // Nothing was claimed or committed on the foreign branch.
+    expect((await sh(h.root, "git rev-parse stray")).output.trim()).toBe(strayHead)
+    expect(h.api.created.some((entry) => String(entry.title).startsWith("Developer:"))).toBe(false)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test("an integration checkout path on another branch refuses the run before any task work", async () => {
+  const h = await harness("stray-integration-checkout", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  await writeFile(join(h.root, ".gitignore"), ".makina/factory/\n")
+  await sh(h.root, "git add .gitignore && git commit -qm 'chore: ignore factory state'")
+  const stray = join(h.root, ".makina", "factory", "0001-add-math-module", "wt", "plan")
+  await sh(h.root, `git worktree add -q -b stray-plan '${stray}'`)
+  const strayHead = (await sh(h.root, "git rev-parse stray-plan")).output.trim()
+  await expect(h.run()).rejects.toThrow(
+    `refused: integration checkout ${stray} is on branch stray-plan, not plan/0001-add-math-module`,
+  )
+  expect((await sh(h.root, "git rev-parse stray-plan")).output.trim()).toBe(strayHead)
+  expect(h.api.created.some((entry) => String(entry.title).startsWith("Developer:"))).toBe(false)
 })
 
 /** Whether the witness preflight announced its start in the invoking chat. */

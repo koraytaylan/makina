@@ -29,6 +29,12 @@ import type {
   Task,
 } from "./types.ts"
 
+/**
+ * Directory name of a run's integration checkout under `wt/`, beside the task
+ * checkouts named by task id; a task may therefore never use this id.
+ */
+export const INTEGRATION_CHECKOUT_NAME = "plan"
+
 /** Role summaries share the task coordinator's instruction bound. */
 export const MAX_ROLE_SUMMARY_CHARACTERS = TASK_INSTRUCTIONS_LIMIT
 
@@ -204,12 +210,23 @@ export interface TaskRunContext {
   gatesOutput?: string
 }
 
-/** True when the path exists; any stat failure counts as absent. */
-export function pathPresent(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false,
-  )
+/** Stat error codes that prove a path is absent: it, or a parent position, does not exist as a directory. */
+const ABSENT_PATH_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"])
+
+/**
+ * True when the path exists. Only a provably missing path counts as absent, so
+ * run-ownership decisions never take the "absent" branch on an unreadable path.
+ * @throws {Error} Any other stat failure, such as EACCES or EIO.
+ */
+export async function pathPresent(path: string): Promise<boolean> {
+  try {
+    await stat(path)
+    return true
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code !== undefined && ABSENT_PATH_CODES.has(code)) return false
+    throw error
+  }
 }
 
 /** Merge frontmatter fields into a task packet in `workdir`; the caller commits the change. */

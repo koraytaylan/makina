@@ -29,6 +29,7 @@ import { type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {
   branchExists,
   commitAll,
+  currentBranch,
   git,
   gitOk,
   mergeBranch,
@@ -297,6 +298,14 @@ async function attachTaskWorktree(context: TaskRunContext): Promise<void> {
   const { root, log } = context.deps
   const { task, worktree, taskBranch, checkpoint, serialized } = context
   if (await pathPresent(worktree)) {
+    // Only the task's own branch may be resumed; anything else at this path
+    // (another checkout, a detached HEAD) would receive the task's commits.
+    const branch = await currentBranch(worktree)
+    if (branch !== taskBranch) {
+      throw new Error(
+        `refused: task ${task.id} checkout ${worktree} is on ${branch ? `branch ${branch}` : "a detached HEAD"}, not its owned branch ${taskBranch}; stopped-run recovery is required before the task can resume`,
+      )
+    }
     log(`task ${task.id}: resuming in existing worktree`)
     return
   }

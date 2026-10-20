@@ -5,6 +5,7 @@ import { MODEL_ROLES } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
   type FactoryDeps,
+  INTEGRATION_CHECKOUT_NAME,
   IntegrationReviewStoppedError,
   pathPresent,
   repairFactoryPlanRecord,
@@ -17,7 +18,14 @@ import {
   migrateLocalSettings,
 } from "./factoryFinalize.ts"
 import { implementationReadiness } from "./feasibility.ts"
-import { branchExists, gitOk, isGitRepo, revParse, serializedWorktree } from "./git.ts"
+import {
+  branchExists,
+  currentBranch,
+  gitOk,
+  isGitRepo,
+  revParse,
+  serializedWorktree,
+} from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
 import { loadPlan } from "./plan.ts"
 import { clearFactoryActivity } from "./progress.ts"
@@ -32,7 +40,7 @@ import {
 } from "./sessions.ts"
 import { shortOid } from "./taskOrchestrator.ts"
 import { createLandingScheduler, createTaskPool, runTaskWorkers } from "./taskPool.ts"
-import type { Checkpoint } from "./types.ts"
+import type { Checkpoint, Plan } from "./types.ts"
 
 /** Either a refusal returned before admission or a started run whose promise settles with its report. */
 export type FactoryStart =
@@ -156,6 +164,8 @@ async function admissionDecision(
   deps: FactoryDeps,
   signal: AbortSignal,
 ): Promise<RoleModelResolution> {
+  const reserved = reservedTaskIdRefusal(deps.plan)
+  if (reserved !== undefined) return { kind: "refused", message: reserved }
   const resolution = (await isGitRepo(deps.root)) ? await resolveRoleDependencies(deps) : undefined
   if (resolution?.kind === "refused") return resolution
   const refusal = await beginPreflight({ ...deps, signal })
@@ -167,6 +177,17 @@ async function admissionDecision(
   }
   if (refusal !== undefined) return { kind: "refused", message: refusal }
   return resolution ?? (await resolveRoleDependencies(deps))
+}
+
+/**
+ * Refuse a plan whose task id names the integration checkout: task checkouts
+ * live at `wt/<task id>` beside `wt/plan`, so such a task would resume in the
+ * integration checkout and commit straight onto the plan branch.
+ */
+function reservedTaskIdRefusal(plan: Plan): string | undefined {
+  const task = plan.tasks.find((candidate) => candidate.id === INTEGRATION_CHECKOUT_NAME)
+  if (!task) return
+  return `refused: task ${task.file} uses the reserved id "${INTEGRATION_CHECKOUT_NAME}", which names the run's integration checkout; rename the task id before implementation`
 }
 
 /** Dispose the monitor and release the lock of a run that was never admitted. */
@@ -288,9 +309,11 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<RoleModelReso
 }
 
 /**
- * Refuse unsafe inputs before dispatch; a missing state ignore rule is committed
- * on the base branch. Role models were already resolved against the catalog by
- * {@link resolveRoleDependencies}, so admission does not look them up again.
+ * Run the plan, saved-baseline and witness readiness checks; any failure becomes
+ * a refusal before dispatch. Role models were already resolved against the
+ * catalog by {@link resolveRoleDependencies}, so admission does not look them up
+ * again. The state ignore-rule commit belongs to `migrateLocalSettings`, which
+ * runs later and only for fresh runs.
  */
 async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> {
   const { root, plan, config, log } = deps
@@ -316,7 +339,7 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
       `Preserved unaccepted interrupted integration edits at ${preserved}; fresh integration gates and independent review remain required`,
     )
   const planBranch = `plan/${slug}`
-  const integrationWorktree = join(slugDir(root, slug), "wt", "plan")
+  const integrationWorktree = join(slugDir(root, slug), "wt", INTEGRATION_CHECKOUT_NAME)
   const checkpoint = await initializeCheckpoint(deps, planBranch, integrationWorktree)
   try {
     return await runActiveFactory(deps, checkpoint, planBranch, integrationWorktree)
@@ -454,6 +477,14 @@ async function registerIntegrationWorktree(
 ): Promise<void> {
   const { root, config, log } = deps
   if (await pathPresent(integrationWorktree)) {
+    // Only the plan branch may be resumed here; another branch or a detached
+    // HEAD would receive landings and integration fixes outside the plan branch.
+    const branch = await currentBranch(integrationWorktree)
+    if (branch !== planBranch) {
+      throw new Error(
+        `refused: integration checkout ${integrationWorktree} is on ${branch ? `branch ${branch}` : "a detached HEAD"}, not ${planBranch}; stopped-run recovery is required before the run can continue`,
+      )
+    }
     log(`resumed: integration worktree for ${planBranch} already attached`)
     return
   }
