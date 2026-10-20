@@ -40,9 +40,7 @@ import {
 } from "./planPaths.ts"
 import { foldSequentially, forEachSequentially } from "./sequential.ts"
 import {
-  boundedHostRequest,
   finishRoleSession,
-  HOST_REQUEST_TIMEOUT_MS,
   parseModelRef,
   promptAndExtract,
   roleMilestone,
@@ -389,7 +387,11 @@ export function planningFindings(text: string, plans: PlanBrief[]): PlanningFind
 export class Planning {
   private readonly runs = new Map<string, PlanningRun>()
   private readonly bindings = new Map<string, PlanningBinding>()
-  /** Per-repository commit chains: one index and ref set, so commits serialize per repository. */
+  /**
+   * Per-repository commit chains (keyed by the shared Git common directory): commits
+   * serialize per repository so concurrent workers never race on the planning
+   * worktree's index or on shared refs.
+   */
   private readonly commits = new Map<string, Promise<unknown>>()
   private readonly lifetime = new AbortController()
   private readonly requests = new Map<string, PlanningAttachments>()
@@ -511,14 +513,8 @@ export class Planning {
       [...new Set([config.models.architect ?? model, config.models.reviewer ?? model])].map(
         async (selected) => {
           parseModelRef(selected)
-          if (
-            !(await boundedHostRequest(
-              (requestSignal) => this.modelExists(selected, root, requestSignal),
-              HOST_REQUEST_TIMEOUT_MS,
-              "planning model lookup timed out",
-              signal,
-            ))
-          )
+          // The injected lookup owns its host-request bound and honours cancellation.
+          if (!(await this.modelExists(selected, root, signal)))
             throw new Error(`planning model unavailable: ${selected}`)
         },
       ),

@@ -2534,6 +2534,26 @@ test("plan numbering fails closed when the base tree cannot be listed", async ()
   expect(await gitOk(root, ["branch", "--list", "plans/broken"])).toBe("")
 })
 
+test("discovery hands the caller's signal to the self-bounded model lookup and keeps its error", async () => {
+  const root = await fixture()
+  const caller = signal()
+  const received: (AbortSignal | undefined)[] = []
+  const outage = new Error("model catalog lookup failed: host down")
+  const failing = new Planning(new PlanningApi(root), (_model, _root, lookupSignal) => {
+    received.push(lookupSignal)
+    return Promise.reject(outage)
+  })
+  planners.push(failing)
+  // The injected lookup owns its host-request bound; planning adds no second timer
+  // whose message could race it, and the lookup's own failure surfaces unchanged.
+  await expect(
+    failing.execute("main", { action: "discover", objective: "math" }, caller),
+  ).rejects.toBe(outage)
+  expect(received.length).toBeGreaterThan(0)
+  for (const lookupSignal of received) expect(lookupSignal).toBe(caller)
+  expect(await listPlanningRecords(root)).toEqual([])
+})
+
 test("discovery looks up each distinct role model once before any branch exists", async () => {
   const root = await fixture()
   const lookups = async (configured: Planning): Promise<void> => {
