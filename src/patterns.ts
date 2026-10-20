@@ -1,4 +1,6 @@
 const planDirectoryPattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*$/u
+// An all-numeric slug-shaped word such as the date `2026-10-20`; free text never binds it as a plan.
+const numericSlugWordPattern = /^\d{4}(?:-\d+)+$/u
 const decimalArgumentPattern = /^\d+$/u
 // Leading zeros of a decimal numeral, keeping at least one digit.
 const leadingZerosPattern = /^0+(?=\d)/u
@@ -56,6 +58,7 @@ export {
   leadingZerosPattern,
   markdownExtensionPattern,
   modelReferencePattern,
+  numericSlugWordPattern,
   planCommandPrefixPattern,
   planDirectoryPattern,
   planStatusBulletPattern,

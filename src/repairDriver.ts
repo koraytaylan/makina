@@ -9,7 +9,7 @@ import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
 import { FACTORY_STATE_PATH, gitOk, LOCAL_FACTORY_SETTINGS } from "./git.ts"
-import { planDirectoryPattern } from "./patterns.ts"
+import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
 import { PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
 import { verifyFactoryRunRecovery } from "./recover.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
@@ -538,19 +538,17 @@ const PLAN_RECORD_REFERENCE = new RegExp(`(?:^|/)${RegExp.escape(PLAN_RECORDS_RO
 const TRAILING_REFERENCE_PUNCTUATION = /[.!?/]+$/u
 
 /**
- * An all-numeric slug-shaped word such as the date `2026-10-20`; free text never
- * binds it as a plan, though an explicit `docs/plans/<slug>` record path still does.
+ * Plan slugs a free-text repair request names explicitly, as bare slugs or record
+ * paths. An all-numeric slug-shaped word such as a date is never bound from free
+ * text, though an explicit `docs/plans/<slug>` record path still binds it.
  */
-const NUMERIC_SLUG_WORD = /^\d{4}(?:-\d+)+$/u
-
-/** Plan slugs a free-text repair request names explicitly, as bare slugs or record paths. */
 export function namedRepairPlans(instructions: string): string[] {
   const slugs = instructions.split(PLAN_REFERENCE_SEPARATORS).flatMap((word) => {
     const token = word.replace(TRAILING_REFERENCE_PUNCTUATION, "")
     const record = PLAN_RECORD_REFERENCE.exec(token)?.[1]
     const slug = (record ?? token.split("/")[0] ?? "").replace(TRAILING_REFERENCE_PUNCTUATION, "")
     if (!planDirectoryPattern.test(slug)) return []
-    return record === undefined && NUMERIC_SLUG_WORD.test(slug) ? [] : [slug]
+    return record === undefined && numericSlugWordPattern.test(slug) ? [] : [slug]
   })
   return [...new Set(slugs)]
 }
