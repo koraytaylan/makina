@@ -206,7 +206,7 @@ test("[models] is optional and the legacy spawn key is accepted without being re
 })
 
 test("[models] still fails closed on a malformed legacy spawn value", () => {
-  expect(() => parseFactoryConfig('[models]\nspawn = "yes"\n')).toThrow(
+  expect(() => parseFactoryConfig(`[models]\nspawn = ${JSON.stringify("yes")}\n`)).toThrow(
     "factory.toml: models.spawn must be a boolean",
   )
 })
