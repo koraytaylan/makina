@@ -307,7 +307,7 @@ function executionCheckIssue(
   )
   const [first] = tasks
   if (!first) return undefined
-  if (tasks.some((task) => (task.role === "architect" ? "architect" : "developer") !== check.role))
+  if (tasks.some((task) => (task.role ?? "developer") !== check.role))
     return `execution check '${check.name}' does not match its tasks' implementation role`
   if (tasks.some((task) => !isDeepStrictEqual(task.setupChecks ?? [], first.setupChecks ?? [])))
     return `execution check '${check.name}' groups tasks with different preparation routes`
