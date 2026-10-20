@@ -3,20 +3,40 @@ import { fileURLToPath } from "node:url"
 
 const COVERAGE_THRESHOLD_PERCENT = 80
 
-const result = Bun.spawnSync(["bun", "test", "--coverage"], {
+/**
+ * Copy one child stream to its parent stream as each chunk arrives, so a slow
+ * or hung test stays visible, while keeping the decoded text for the coverage
+ * summary check after the suite exits.
+ */
+async function tee(stream: ReadableStream<Uint8Array>, sink: NodeJS.WriteStream): Promise<string> {
+  const decoder = new TextDecoder()
+  let text = ""
+  for await (const chunk of stream) {
+    sink.write(chunk)
+    text += decoder.decode(chunk, { stream: true })
+  }
+  return text + decoder.decode()
+}
+
+// Run the interpreter executing this script rather than whichever `bun` PATH
+// resolves first. `--coverage` stays explicit although bunfig.toml enables
+// coverage too: without it, removing that setting would drop the summary and
+// silently disable the threshold below.
+const proc = Bun.spawn([process.execPath, "test", "--coverage"], {
   cwd: fileURLToPath(new URL("..", import.meta.url)),
   stdout: "pipe",
   stderr: "pipe",
 })
 
-const output = new TextDecoder().decode(result.stdout)
-const errors = new TextDecoder().decode(result.stderr)
+const [output, errors, exitCode] = await Promise.all([
+  tee(proc.stdout, process.stdout),
+  tee(proc.stderr, process.stderr),
+  proc.exited,
+])
 const report = `${output}\n${errors}`
-process.stdout.write(output)
-process.stderr.write(errors)
 
-if (!result.success) {
-  process.exit(result.exitCode ?? 1)
+if (exitCode !== 0) {
+  process.exit(exitCode)
 }
 
 const aggregateCoverage = /^All files\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)/mu.exec(report)
