@@ -9,7 +9,7 @@ import {
 } from "./configModelEdit.ts"
 import { repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
-import { invokingLocation, makinaCommand } from "./tuiCommand.ts"
+import { invokingLocation, makinaCommand, showCancelledToast } from "./tuiCommand.ts"
 
 const INHERIT_MODEL = "inherit"
 const ROLE_LABELS: Record<ModelRole, string> = {
@@ -94,9 +94,7 @@ async function runRoleModelPicker(context: TuiContext, role: ModelRole): Promise
   }
   const selected = await pickRoleModel(context, role, catalog, config.models[role])
   if (selected === undefined) {
-    ignoreRejection(
-      context.ui.toast.show({ message: "Cancelled — nothing written", variant: "info" }),
-    )
+    showCancelledToast(context)
     return
   }
   // Re-read after the dialogs so unrelated edits made while selecting are retained.

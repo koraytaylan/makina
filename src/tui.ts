@@ -14,7 +14,7 @@ import { type ConfigValues, editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { tryRepositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
-import { invokingLocation, makinaCommand } from "./tuiCommand.ts"
+import { invokingLocation, makinaCommand, showCancelledToast } from "./tuiCommand.ts"
 import { registerMakinaDashboard } from "./tuiDashboard.tsx"
 import { registerRoleModelPickers } from "./tuiModel.ts"
 import { registerFactoryProgress } from "./tuiProgress.ts"
@@ -22,6 +22,8 @@ import { registerStopCommand } from "./tuiStop.ts"
 import type { FactoryConfig } from "./types.ts"
 
 const MAX_CONCURRENCY_PROMPTS = 3
+/** How long the settings refusal and written-summary toasts stay visible. */
+const TOAST_DURATION_MS = 6000
 
 /** TUI entrypoint for guided settings and the plan/factory dashboard. */
 export default Plugin.define({
@@ -89,14 +91,8 @@ function showRefusedToast(context: TuiContext, root: string): void {
       title: "Makina config refused",
       message: `${root} is not a git repository — the factory works inside git repositories only`,
       variant: "error",
-      duration: 6000,
+      duration: TOAST_DURATION_MS,
     }),
-  )
-}
-
-function showCancelledToast(context: TuiContext): void {
-  ignoreRejection(
-    context.ui.toast.show({ message: "Cancelled — nothing written", variant: "info" }),
   )
 }
 
@@ -267,7 +263,7 @@ function showWrittenToast(
       title: "Factory settings written",
       message: summary,
       variant: "success",
-      duration: 6000,
+      duration: TOAST_DURATION_MS,
     }),
   )
 }

@@ -48,6 +48,13 @@ export function makinaCommand(context: TuiContext, spec: MakinaCommandSpec): Key
   }
 }
 
+/** Tell the user a settings dialog was cancelled before anything was written; a failing toast is ignored. */
+export function showCancelledToast(context: TuiContext): void {
+  ignoreRejection(
+    context.ui.toast.show({ message: "Cancelled — nothing written", variant: "info" }),
+  )
+}
+
 /** The location a TUI command was invoked from, or the host default when none is attached. */
 export function invokingLocation(context: TuiContext): TuiLocation {
   return context.location ?? context.data.location.default()

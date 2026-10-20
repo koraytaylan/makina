@@ -58,6 +58,8 @@ import { invokingLocation, makinaCommand } from "./tuiCommand.ts"
 import type { ModelRef } from "./types.ts"
 
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
+/** How long the model-required refusal toast stays visible; longer than default so its explanation can be read. */
+const MODEL_REQUIRED_TOAST_DURATION_MS = 8000
 const PLAN_ENTRY_PENDING_SUFFIX = " · pending"
 const PLAN_ENTRY_DRAFT_SUFFIX = " · draft"
 const TIMELINE_ROW_INDENT = "  "
@@ -1440,7 +1442,7 @@ async function runSessionId(
       message:
         "Makina refuses to create a run session without a selected model — the run session is where the factory's turns evolve, and a model-less session runs on an arbitrary catalog default.",
       variant: "error",
-      duration: 8000,
+      duration: MODEL_REQUIRED_TOAST_DURATION_MS,
     })
     return undefined
   }
