@@ -1,7 +1,15 @@
 import { isDeepStrictEqual } from "node:util"
 import { parsePlanChecks, pendingTasks } from "./planChecks.ts"
 import { canonicalCheckoutChild, PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
-import type { ExecutionCheck, ExecutionConstraint, Gate, Plan, Task } from "./types.ts"
+import { touchCovers } from "./touchClaims.ts"
+import {
+  type ExecutionCheck,
+  type ExecutionConstraint,
+  type Gate,
+  isImplementationRole,
+  type Plan,
+  type Task,
+} from "./types.ts"
 
 export const INTEGRATION_EXECUTION = "$integration"
 
@@ -142,7 +150,7 @@ function parseExecutionCheck(
   raw: Record<string, unknown>,
   where: string,
 ): ExecutionCheck {
-  if (raw.role !== "developer" && raw.role !== "architect")
+  if (!isImplementationRole(raw.role))
     throw new Error("execution check role must be developer or architect")
   const tasks = executionTasks(raw.tasks)
   const actions = parsePlanChecks(raw.actions, "task", `${where}.actions`)
@@ -390,7 +398,7 @@ function fixtureOwnershipIssue(
       fixture.target.startsWith(recordPrefix) ||
       !(
         fixture.target.startsWith(EXECUTION_SCRATCH_DIRECTORY) ||
-        closures.every((paths) => paths.some((path) => new Bun.Glob(path).match(fixture.target)))
+        closures.every((paths) => paths.some((path) => touchCovers(path, fixture.target)))
       )
     ) {
       return `execution check '${check.name}' fixture must use approved ${sources} sources and task/prerequisite-owned targets`

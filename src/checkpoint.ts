@@ -27,6 +27,7 @@ import { INTEGRATION_CHECKOUT_NAME } from "./plan.ts"
 import {
   CHECKPOINT_PHASES,
   type Checkpoint,
+  isImplementationRole,
   SEVERITIES,
   TASK_STAGES,
   type TaskCheckpoint,
@@ -495,7 +496,7 @@ function validImplementation(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false
   const record = value as Record<string, unknown>
   return (
-    (record.role === "developer" || record.role === "architect") &&
+    isImplementationRole(record.role) &&
     typeof record.instructions === "string" &&
     typeof record.report === "string"
   )
