@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { pathPresent, writeFileAtomic } from "../src/fsPath.ts"
+import { isAbsentPathError, pathPresent, writeFileAtomic } from "../src/fsPath.ts"
 
 /** Permission bits that deny every access to a directory's entries. */
 const NO_ACCESS_MODE = 0o000
@@ -16,6 +16,21 @@ const SHARED_FILE_MODE = 0o664
 const PERMISSION_BITS = 0o777
 /** Dividing a stat mode by this leaves its permission bits as the remainder. */
 const PERMISSION_MODULUS = 0o1000
+
+/** A filesystem-shaped error carrying only `code`. */
+function codedError(code: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(code), { code })
+}
+
+test("isAbsentPathError accepts only proven absence and rejects every other failure", () => {
+  expect(isAbsentPathError(codedError("ENOENT"))).toBe(true)
+  expect(isAbsentPathError(codedError("ENOTDIR"))).toBe(true)
+  for (const code of ["EACCES", "EIO", "ELOOP", "ENAMETOOLONG", "ERR_INVALID_ARG_VALUE"])
+    expect(isAbsentPathError(codedError(code))).toBe(false)
+  expect(isAbsentPathError(new Error("no code"))).toBe(false)
+  expect(isAbsentPathError(undefined)).toBe(false)
+  expect(isAbsentPathError(null)).toBe(false)
+})
 
 test("pathPresent reports only a provably missing path as absent and rethrows other failures", async () => {
   const root = await mkdtemp(join(tmpdir(), "makina-path-present-"))

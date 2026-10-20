@@ -1,6 +1,7 @@
 import type { Dirent, Stats } from "node:fs"
 import { readdir, stat } from "node:fs/promises"
 import { join, resolve } from "node:path"
+import { isAbsentPathError } from "./fsPath.ts"
 import {
   decimalArgumentPattern,
   leadingZerosPattern,
@@ -15,26 +16,26 @@ import {
   plansDirPath,
 } from "./planPaths.ts"
 
-/** Error codes that prove a path is absent: it, or a parent position, does not exist as a directory. */
-const ABSENT_PATH_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"])
-
 /**
- * Error codes that prove a path built from the raw argument names no directory.
- * Beyond absence, free text may be too long for a path or contain a NUL byte;
- * those are properties of the argument, not of the filesystem, so they still
- * reach the clear "not found" refusal. Anything else, such as EACCES, EIO or
- * ELOOP, fails closed instead of being reported as a missing plan.
+ * Error codes, beyond proven absence, that show a path built from the raw
+ * argument names no directory: free text may be too long for a path or contain
+ * a NUL byte. Those are properties of the argument, not of the filesystem, so
+ * they still reach the clear "not found" refusal.
  */
-const NO_DIRECTORY_CODES: ReadonlySet<string> = new Set([
-  ...ABSENT_PATH_CODES,
+const INVALID_ARGUMENT_PATH_CODES: ReadonlySet<string> = new Set([
   "ENAMETOOLONG",
   "ERR_INVALID_ARG_VALUE",
 ])
 
-/** Whether a filesystem error's code is one of `codes`. */
-function hasCode(error: unknown, codes: ReadonlySet<string>): boolean {
+/**
+ * Whether an error proves a path built from the raw argument names no
+ * directory: proven absence or an argument that cannot be a path. Anything
+ * else, such as EACCES, EIO or ELOOP, fails closed instead of being reported
+ * as a missing plan.
+ */
+function namesNoDirectory(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code
-  return code !== undefined && codes.has(code)
+  return isAbsentPathError(error) || (code !== undefined && INVALID_ARGUMENT_PATH_CODES.has(code))
 }
 
 /**
@@ -84,7 +85,7 @@ async function tryDirectory(path: string): Promise<string | undefined> {
   try {
     stats = await stat(path)
   } catch (error) {
-    if (hasCode(error, NO_DIRECTORY_CODES)) {
+    if (namesNoDirectory(error)) {
       return
     }
     throw error
@@ -118,7 +119,7 @@ async function numberedPlan(root: string, arg: string): Promise<string | undefin
   const directory = plansDirPath(root)
   const wanted = planNumber(arg)
   const entries = await readdir(directory, { withFileTypes: true }).catch((error: unknown) => {
-    if (hasCode(error, ABSENT_PATH_CODES)) {
+    if (isAbsentPathError(error)) {
       return []
     }
     throw error

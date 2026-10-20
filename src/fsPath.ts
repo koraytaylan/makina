@@ -5,6 +5,16 @@ import { chmod, rename, rm, stat, writeFile } from "node:fs/promises"
 const ABSENT_PATH_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"])
 
 /**
+ * Whether a filesystem error proves its path absent (ENOENT or ENOTDIR). Any
+ * other failure, such as EACCES or EIO, is not proof of absence, so callers
+ * that treat absence as a benign state fail closed on it.
+ */
+export function isAbsentPathError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+  return code !== undefined && ABSENT_PATH_CODES.has(code)
+}
+
+/**
  * True when the path exists. Only a provably missing path counts as absent, so
  * ownership, recovery and instruction-discovery decisions never take the
  * "absent" branch on an unreadable path.
@@ -15,8 +25,7 @@ export async function pathPresent(path: string): Promise<boolean> {
     await stat(path)
     return true
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code !== undefined && ABSENT_PATH_CODES.has(code)) return false
+    if (isAbsentPathError(error)) return false
     throw error
   }
 }
