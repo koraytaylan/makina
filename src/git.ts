@@ -6,6 +6,7 @@ import { join } from "node:path"
 import process from "node:process"
 import type { Writable } from "node:stream"
 import { executionEnvironment, removeBuildDirectory } from "./execution.ts"
+import { PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { noop } from "./noop.ts"
 import { createSerializer, forEachSequentially } from "./sequential.ts"
 
@@ -21,6 +22,14 @@ export const LOCAL_FACTORY_SETTINGS = `${MAKINA_DIR}/factory.toml`
 export const FACTORY_STATE_PATH = `${MAKINA_DIR}/factory`
 /** A full Git object ID in either the SHA-1 (40 hex) or SHA-256 (64 hex) object format. */
 export const OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u
+/**
+ * Disables every repository hook for one host-owned Git command: a pre-commit,
+ * prepare-commit-msg or commit-msg hook could otherwise rewrite reviewed content
+ * or the approval subject after the host validated them, and a post-checkout hook
+ * on a host worktree registration could run repository-controlled code in or
+ * write byproducts into the new checkout.
+ */
+export const WITHOUT_HOOKS = ["-c", "core.hooksPath=/dev/null"] as const
 /** Abbreviated object id length used when naming commits in logs, reports and refusals. */
 const SHORT_OID_LENGTH = 10
 
@@ -128,9 +137,6 @@ async function outputFile(): Promise<FileHandle> {
   }
   return file
 }
-
-/** Owner-only permissions for a captured Git output file. */
-const PRIVATE_FILE_MODE = 0o600
 
 /**
  * Read a finished Git output file from its start (Git advanced the shared
@@ -624,15 +630,7 @@ export async function withDisposableWorktree<T>(
   let attached = false
   try {
     await serializedWorktree(() =>
-      gitOk(root, [
-        "-c",
-        "core.hooksPath=/dev/null",
-        "worktree",
-        "add",
-        "--detach",
-        directory,
-        ref,
-      ]),
+      gitOk(root, [...WITHOUT_HOOKS, "worktree", "add", "--detach", directory, ref]),
     )
     attached = true
     return await work(directory)
