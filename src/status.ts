@@ -248,7 +248,7 @@ export async function recordRollupRow(
   slug: string,
   status: string,
   tasks: string,
-): Promise<boolean> {
+): Promise<void> {
   const path = join(root, "docs", "plans", "STATUS.md")
   const number = slug.split("-")[0]
   // Read once per invocation: appending must see the row a prior plan added.
@@ -273,13 +273,12 @@ export async function recordRollupRow(
     // Rebuild from the split cells; the line always has the leading pipe.
     lines[location.index] = `| ${cells.slice(1).join(" | ")}`
     await writeFile(path, lines.join("\n"))
-    return true
+    return
   }
   // Board present but no row for this plan: append one so the two records
   // stay aligned at completion.
   const row = `| ${number} | ${slug} | ${status} | ${tasks} | — | [status](${slug}/STATUS.md) |`
   await writeFile(path, `${text.replace(trailingNewlinesPattern, "\n") + row}\n`)
-  return true
 }
 
 /** Dependency-release decision requiring agreement between the plan board and shared roll-up. */

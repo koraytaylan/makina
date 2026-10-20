@@ -1,9 +1,8 @@
 import type { Dirent } from "node:fs"
 import { readdir, realpath, stat } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve } from "node:path"
+import { PLAN_NUMBER_WIDTH } from "./drafts.ts"
 import { decimalArgumentPattern, leadingZerosPattern, planDirectoryPattern } from "./patterns.ts"
-
-const PLAN_NUMBER_WIDTH = 4
 
 /**
  * Resolve a path, slug, or decimal number to a canonical plan directory.

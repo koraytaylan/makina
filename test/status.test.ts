@@ -98,8 +98,7 @@ describe("roll-up board row update", () => {
       join(plansDir, "STATUS.md"),
       "# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math/STATUS.md) |\n",
     )
-    const updated = await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")
-    expect(updated).toBe(true)
+    await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")
     const text = await readFile(join(plansDir, "STATUS.md"), "utf8")
     expect(text).toContain("✅ Complete")
     expect(text).toContain("| 2/2 |")
@@ -108,7 +107,7 @@ describe("roll-up board row update", () => {
 
   test("creates a missing board and appends a missing row", async () => {
     const root = await scratch()
-    expect(await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")).toBe(true)
+    await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")
     expect(await readFile(join(root, "docs/plans/STATUS.md"), "utf8")).toContain("| 0001 |")
     const plansDir = join(root, "docs", "plans")
     await mkdir(plansDir, { recursive: true })
@@ -117,7 +116,7 @@ describe("roll-up board row update", () => {
       "# board\n\n| 0002 | other | 📋 Planned | 0/1 | x | y |\n",
     )
     // A board without a row for this plan gains one, so the two records align.
-    expect(await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")).toBe(true)
+    await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")
     const text = await readFile(join(plansDir, "STATUS.md"), "utf8")
     expect(text).toContain("| 0001 | 0001-add-math | ✅ Complete | 2/2 |")
   })

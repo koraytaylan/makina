@@ -758,7 +758,7 @@ async function runNotesBlob(root: string, head: string, context: RecoveryContext
   const file = [...context.recordPath, "STATUS.md"].join("/")
   const present = (await gitOk(root, ["ls-tree", head, "--", file])).trim() !== ""
   const current = present ? await gitOk(root, ["show", `${head}:${file}`]) : undefined
-  const text = repairedPlanDocument(file, context.status, current)
+  const text = repairedPlanDocument(file, context.status, current, context.recordPath.join("/"))
   return gitOkWithInput(root, ["hash-object", "-w", "--stdin"], text)
 }
 

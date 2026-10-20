@@ -979,15 +979,13 @@ async function recordPlanCompletion(
   )
   await writeStatusMarker(join(integrationWorktree, plan.relPath, "STATUS.md"), "completed")
   await writeStatusMarker(join(integrationWorktree, plan.relPath, "PLAN.md"), "completed")
-  const rolledUp = await recordRollupRow(
+  await recordRollupRow(
     integrationWorktree,
     plan.slug,
     ROLLUP_COMPLETE,
     `${runnable.length}/${runnable.length}`,
   )
-  if (rolledUp) {
-    log("updated the docs/plans/STATUS.md roll-up row on the plan branch")
-  }
+  log("updated the docs/plans/STATUS.md roll-up row on the plan branch")
   await commitAll(integrationWorktree, `chore: record completion of ${plan.slug}`)
 }
 

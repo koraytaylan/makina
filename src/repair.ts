@@ -82,6 +82,7 @@ export async function inspectRunPlanRecord(
         path,
         approvedText,
         current ? await gitOk(worktree, ["show", `${head}:${path}`]) : undefined,
+        plan.relPath,
       ),
       checkpoint,
       head,
