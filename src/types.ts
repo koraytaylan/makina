@@ -1,13 +1,29 @@
 /** Shared types for the Makina factory. */
 
-export type TaskKind = "task" | "chore"
+/** Every task packet kind; the single source for {@link TaskKind}. */
+export const TASK_KINDS = ["task", "chore"] as const
+
+export type TaskKind = (typeof TASK_KINDS)[number]
+
+/** Whether a frontmatter value is one of the {@link TASK_KINDS}. */
+export function isTaskKind(value: unknown): value is TaskKind {
+  return (TASK_KINDS as readonly unknown[]).includes(value)
+}
 
 /** Every task packet status, in lifecycle order; the single source for {@link TaskStatus}. */
 export const TASK_STATUSES = ["todo", "in_progress", "in_review", "done", "failed"] as const
 
 export type TaskStatus = (typeof TASK_STATUSES)[number]
 
-export type ImplementationRole = "developer" | "architect"
+/** Every role that may own a task's implementation; the single source for {@link ImplementationRole}. */
+export const IMPLEMENTATION_ROLES = ["developer", "architect"] as const
+
+export type ImplementationRole = (typeof IMPLEMENTATION_ROLES)[number]
+
+/** Whether a frontmatter value is one of the {@link IMPLEMENTATION_ROLES}. */
+export function isImplementationRole(value: unknown): value is ImplementationRole {
+  return (IMPLEMENTATION_ROLES as readonly unknown[]).includes(value)
+}
 
 /** Validated task packet whose execution status and landing revision are host-owned. */
 export interface Task {

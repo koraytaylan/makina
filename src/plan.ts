@@ -2,7 +2,6 @@ import type { Stats } from "node:fs"
 import { lstat, readdir, readFile } from "node:fs/promises"
 import { basename, isAbsolute, join, posix } from "node:path"
 import { parse as parseYaml } from "yaml"
-import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { parseExecutionChecks } from "./executionContract.ts"
 import {
@@ -15,12 +14,13 @@ import {
 import { parsePlanChecks } from "./planChecks.ts"
 import { PLAN_DOCUMENTS } from "./planPaths.ts"
 import {
+  isImplementationRole,
+  isTaskKind,
   PLAN_STATUSES,
   type Plan,
   type PlanStatus,
   TASK_STATUSES,
   type Task,
-  type TaskKind,
   type TaskStatus,
 } from "./types.ts"
 
@@ -39,7 +39,6 @@ export const INTEGRATION_CHECKOUT_NAME = "plan"
  * while loading and repair keep this grammar so older saved plans stay readable.
  */
 const FILE_PATTERN = /^(\d{4})-(?<id>[a-z0-9-]+)\.md$/u
-const KINDS: TaskKind[] = ["task", "chore"]
 const MAX_TASK_STEPS = 6
 const MINIMUM_DONE_WHEN_LENGTH = 8
 const LOCKFILE_PATHS = new Set([
@@ -471,7 +470,7 @@ async function loadPlanTasks(
   const files = entries
     .filter((name) => name.endsWith(".md"))
     // Code-unit order, never locale collation: plan.tasks drives scheduling and listings on every host.
-    .sort(compareCodeUnits)
+    .sort()
   const results = await Promise.all(
     files.map((name) => parseTask(join(taskDir, name), name, authoring)),
   )
@@ -929,13 +928,13 @@ function parseTaskProofs(
     report,
   )
   const role = meta.role
-  if (role !== undefined && role !== "developer" && role !== "architect") {
+  if (role !== undefined && !isImplementationRole(role)) {
     report("role must be developer or architect")
   }
   return {
     ...(checks ? { checks } : {}),
     ...(setupChecks ? { setupChecks } : {}),
-    ...(role === "developer" || role === "architect" ? { role } : {}),
+    ...(isImplementationRole(role) ? { role } : {}),
     issues,
   }
 }
@@ -956,12 +955,13 @@ function validateTaskMetadata(
   const dependsOn = meta.depends_on ?? []
   const touches = meta.touches ?? []
   const mergedAs = typeof meta.merged_as === "string" ? meta.merged_as : ""
+  const kind = isTaskKind(meta.kind) ? meta.kind : undefined
   const issues = [
     ...metadataIdentityIssues({ meta, id, filename: fileMatch, where, authoring }),
     ...metadataStateIssues({ meta, status, dependsOn, touches, where }),
     ...mergedAsIssues(meta.merged_as, status, where),
   ]
-  if (issues.length > 0 || id === undefined) {
+  if (issues.length > 0 || id === undefined || kind === undefined) {
     return { issues }
   }
   return {
@@ -969,7 +969,7 @@ function validateTaskMetadata(
       id,
       title: meta.title as string,
       workstream: meta.workstream as string,
-      kind: meta.kind as TaskKind,
+      kind,
       dependsOn: dependsOn as string[],
       gated: meta.gated as boolean,
       touches: touches as string[],
@@ -1015,7 +1015,7 @@ function metadataIdentityIssues(options: {
   if (typeof meta.workstream !== "string" || !workstreamNumberPattern.test(meta.workstream)) {
     issues.push(where("frontmatter needs a four-digit workstream"))
   }
-  if (!KINDS.includes(meta.kind as TaskKind)) {
+  if (!isTaskKind(meta.kind)) {
     issues.push(where("kind must be 'task' or 'chore'"))
   }
   return issues
