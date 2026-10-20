@@ -1,6 +1,5 @@
 import { stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { parse as parseYaml } from "yaml"
 import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import {
@@ -21,8 +20,8 @@ import {
   protectedPlanRecordsDirty,
 } from "./integrationEdits.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
-import { frontmatterHeaderPattern, planDirectoryPattern } from "./patterns.ts"
-import { loadPlan, withFrontmatter } from "./plan.ts"
+import { planDirectoryPattern } from "./patterns.ts"
+import { loadPlan, normalizeTaskStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
 import { PLAN_RECORDS_ROOT, PLAN_ROLLUP_RECORD, planDirPath, planRecordDir } from "./planPaths.ts"
 import {
   approvedPlanRef,
@@ -32,9 +31,21 @@ import {
 } from "./planRecord.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { forEachSequentially, mapSequentially } from "./sequential.ts"
-import type { Checkpoint, FactoryConfig, Plan, Task } from "./types.ts"
+import type { Checkpoint, FactoryConfig, Plan, Task, TaskStatus } from "./types.ts"
 
 type CheckoutPath = Pick<RecoveryCheckout, "path" | "branch">
+
+/** A pending task's owned checkout, carrying the task id it was derived from. */
+interface PendingCheckoutPath {
+  taskId: string
+  checkout: CheckoutPath
+}
+
+/** Every checkout a saved run owns: its integration checkout and each pending task's checkout. */
+interface RunCheckoutPaths {
+  integration: CheckoutPath
+  pending: PendingCheckoutPath[]
+}
 
 interface RecoveryCheckout {
   path: string
@@ -246,7 +257,8 @@ export async function verifyFactoryRunAdmission(
       `Implementation cannot resume safely for ${plan.slug}; repair its saved run first`,
     )
   }
-  const checkouts = recoveryCheckoutPaths(root, plan, checkpoint)
+  const { integration, pending } = recoveryCheckoutPaths(root, plan, checkpoint)
+  const checkouts = [integration, ...pending.map((entry) => entry.checkout)]
   await forEachSequentially(checkouts, async (checkout) => {
     if (!(await pathPresent(checkout.path))) return
     overlays.set(
@@ -409,7 +421,7 @@ export async function recoverFactoryRun(directory: string, requested: string): P
   const root = await repositoryRoot(directory)
   const plan = await loadPlan(await resolvePlanDir(root, requested))
   if (plan.dir !== planDirPath(root, plan.slug)) {
-    throw new Error("refused: recovery requires the published plan under docs/plans")
+    throw new Error(`refused: recovery requires the published plan under ${PLAN_RECORDS_ROOT}`)
   }
   const release = await acquireLock(root, plan.slug)
   try {
@@ -521,25 +533,24 @@ async function recoveryCheckouts(
   options: { base: string; mode: "verify" | "recover" },
 ): Promise<{ checkouts: RecoveryCheckout[]; overlay?: string }> {
   const { base, mode } = options
-  const [integration, ...pending] = recoveryCheckoutPaths(root, plan, checkpoint)
+  const { integration, pending } = recoveryCheckoutPaths(root, plan, checkpoint)
   const overlay = await assertOwnedCheckout(
     root,
-    integration!,
-    resumableIntegrationEdits(plan, checkpoint, integration!),
+    integration,
+    resumableIntegrationEdits(plan, checkpoint, integration),
   )
   if (overlay !== undefined && mode === "recover")
     throw new Error(
-      `refused: ${integration!.path} holds resumable interrupted integration edits; resume implementation to preserve them before recovery`,
+      `refused: ${integration.path} holds resumable interrupted integration edits; resume implementation to preserve them before recovery`,
     )
-  const integrationHead = await revParse(integration!.path, "HEAD")
+  const integrationHead = await revParse(integration.path, "HEAD")
   await verifyProgress(root, plan, checkpoint, { base, integration: integrationHead })
   const tasks = new Map(plan.tasks.map((task) => [task.id, task]))
-  const ids = Object.entries(checkpoint.tasks)
-    .filter(([, task]) => task.stage !== "done")
-    .map(([id]) => id)
-  const heads = [{ ...integration!, head: integrationHead }]
-  await forEachSequentially(pending, async (checkout, index) => {
-    const task = tasks.get(ids[index]!)!
+  const heads = [{ ...integration, head: integrationHead }]
+  await forEachSequentially(pending, async ({ taskId, checkout }) => {
+    const task = tasks.get(taskId)
+    // recoveryCheckoutPaths already refused saved tasks absent from the published plan.
+    if (!task) throw new Error(`refused: saved task ${taskId} is absent from the published plan`)
     await assertTaskNotLanded(root, checkpoint, task, integrationHead)
     const head = await pendingCheckoutHead(root, checkout, mode)
     if (head !== undefined) heads.push({ ...checkout, head })
@@ -603,27 +614,29 @@ async function assertTaskNotLanded(
 ): Promise<void> {
   const file = `${checkpoint.planDir}/tasks/${task.file}.md`
   if (!(await gitOk(root, ["ls-tree", integrationHead, "--", file])).trim()) return
-  const header = frontmatterHeaderPattern.exec(
-    await gitOk(root, ["show", `${integrationHead}:${file}`]),
-  )
-  if (recordedStatus(header?.groups?.frontmatter) === "done")
+  if (recordedStatus(await gitOk(root, ["show", `${integrationHead}:${file}`])) === "done")
     throw new Error(
       `refused: task ${task.id} is recorded as landed on ${checkpoint.planBranch} but its saved completion is missing; the landing cannot be verified`,
     )
 }
 
-/** Read a record's status; malformed frontmatter carries no landing evidence. */
-function recordedStatus(frontmatter: string | undefined): unknown {
-  let status: unknown
+/**
+ * Read a task record's status through the shared packet frontmatter parser;
+ * malformed frontmatter carries no landing evidence.
+ */
+function recordedStatus(text: string): TaskStatus | undefined {
   try {
-    status = frontmatter && (parseYaml(frontmatter) as { status?: unknown } | null)?.status
+    return normalizeTaskStatus(readFrontmatter(text)?.meta.status)
   } catch {
-    status = undefined
+    return undefined
   }
-  return status
 }
 
-function recoveryCheckoutPaths(root: string, plan: Plan, checkpoint: Checkpoint): CheckoutPath[] {
+/**
+ * The checkouts a saved run owns, in checkpoint order, each paired with the task it serves.
+ * @throws {Error} When a saved task is absent from the plan or a saved checkout is outside factory ownership.
+ */
+function recoveryCheckoutPaths(root: string, plan: Plan, checkpoint: Checkpoint): RunCheckoutPaths {
   const ids = new Set(plan.tasks.map((task) => task.id))
   for (const id of Object.keys(checkpoint.tasks)) {
     if (!ids.has(id)) {
@@ -639,9 +652,9 @@ function recoveryCheckoutPaths(root: string, plan: Plan, checkpoint: Checkpoint)
   ) {
     throw new Error("refused: saved integration checkout is outside factory ownership")
   }
-  return [
-    { path, branch },
-    ...Object.entries(checkpoint.tasks)
+  return {
+    integration: { path, branch },
+    pending: Object.entries(checkpoint.tasks)
       .filter(([, task]) => task.stage !== "done")
       .map(([id, task]) => {
         const expected = {
@@ -651,9 +664,9 @@ function recoveryCheckoutPaths(root: string, plan: Plan, checkpoint: Checkpoint)
         if (task.worktree !== expected.path || task.branch !== expected.branch) {
           throw new Error(`refused: saved task ${id} is outside factory ownership`)
         }
-        return expected
+        return { taskId: id, checkout: expected }
       }),
-  ]
+  }
 }
 
 /** Gather the approved inputs once per recovery; only merging and run notes depend on a checkout. */

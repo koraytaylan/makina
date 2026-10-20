@@ -819,6 +819,23 @@ test.each(["landed", "registered", "integration"])(
   },
 )
 
+test.each([
+  ["unparseable YAML", "---\nstatus: [done\n---\n# B\n"],
+  ["a non-mapping header", "---\n- status: done\n---\n# B\n"],
+  ["an unknown status", "---\nstatus: landed\n---\n# B\n"],
+])(
+  "a task record with %s on the integration branch carries no landing evidence",
+  async (_kind, text) => {
+    const h = await fixture()
+    await writeFile(join(h.path, REL, "tasks/0102-b.md"), text)
+    await commit(h.path)
+    await gitOk(h.root, ["worktree", "remove", "--force", h.taskPath])
+    await gitOk(h.root, ["branch", "-D", `makina/${SLUG}/b`])
+    expect(await recoverFactoryRun(h.root, "4")).toContain("Recovered")
+    await verifyFactoryRunRecovery(h.root, SLUG)
+  },
+)
+
 test("stdin-fed Git survives early exits and reports Git's own diagnostics", async () => {
   const { root, base } = await seed()
   const input = "x".repeat(LARGE_INPUT_BYTES)

@@ -8,6 +8,7 @@ import {
   planRecordIntegrityIssues,
   progressDocument,
   repairedPlanDocument,
+  restorePlanRecord,
 } from "./planRecord.ts"
 import { forEachSequentially } from "./sequential.ts"
 import type { Checkpoint, Plan } from "./types.ts"
@@ -235,15 +236,7 @@ export async function repairRunPlanRecord(
   if (changes.length === 0) return { changes }
 
   const approved = approvedPlanRef(checkpoint)
-  await gitOk(worktree, [
-    "restore",
-    `--source=${approved}`,
-    "--staged",
-    "--worktree",
-    "--",
-    plan.relPath,
-  ])
-  await gitOk(worktree, ["clean", "-fdq", "--", plan.relPath])
+  await restorePlanRecord(worktree, plan.relPath, approved)
   await Promise.all(documents.map((doc) => writeFile(join(worktree, doc.path), doc.text)))
   const commit = await commitRunPlanRepair(worktree, plan)
   const remaining = await planRecordIntegrityIssues(worktree, plan.relPath, approved, "HEAD")
