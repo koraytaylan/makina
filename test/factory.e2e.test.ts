@@ -5417,6 +5417,184 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+test(
+  "strictly converging rounds still stop at the hard integration ceiling, and a resume keeps it",
+  async () => {
+    // Every complete review reports one finding fewer and every fix commits, so
+    // each round is productive and only the hard ceiling can end the loop.
+    // At most one fix batch per round, so fixer sessions count rounds exactly.
+    const firstFindings = 8
+    let reviews = 0
+    let fixes = 0
+    const findings = () =>
+      Array.from({ length: firstFindings - reviews++ }, (_, index) => ({
+        title: `converging finding ${reviews}-${index}`,
+        severity: "major" as const,
+      }))
+    const h = await harness("integration-ceiling", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: () => verdictReply("REJECT", findings()),
+      integrationFix: async ({ prompt }) => {
+        fixes += 1
+        await writeFile(join(checkoutOf(prompt), "docs", `converging-${fixes}.md`), "fixed\n")
+        return "Fix complete; the host still owns proof and acceptance."
+      },
+    })
+    h.config.integrationReviewIterations = 1
+    const ceiling = 4
+    const detail = `reached the ${ceiling}-round integration ceiling at ${ceiling} round(s) without ACCEPT; a fresh invocation does not reset this bound`
+    const report = await h.run()
+    expect(report).toStartWith("failed: integration review did not close")
+    expect(report).toContain(detail)
+    expect(reviews).toBe(ceiling)
+    expect(fixes).toBe(ceiling)
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    if (!checkpoint) throw new Error("missing fixture checkpoint")
+    expect(checkpoint.integration).toMatchObject({ rounds: ceiling, stalled: 0 })
+    expect(checkpoint.failureReason).toContain(detail)
+    // A fresh invocation of the stopped run resumes the spent budget instead of resetting it.
+    checkpoint.phase = "stopped"
+    await saveCheckpoint(h.root, checkpoint)
+    h.logs.length = 0
+    const resumed = await h.run()
+    expect(resumed).toContain(detail)
+    expect(reviews).toBe(ceiling)
+    expect(fixes).toBe(ceiling)
+    expect(h.logs.some((line) => line.includes(`integration round ${ceiling + 1}`))).toBe(false)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "integration review sessions that keep vanishing exhaust the checkpointed recovery budget",
+  async () => {
+    let reviews = 0
+    const h = await harness("lost-integration-sessions", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: () => {
+        reviews++
+        throw new Error("Session.NotFoundError: review session deleted")
+      },
+    })
+    const report = await h.run().catch((error: unknown) => String(error))
+    const attempts = ROLE_SESSION_RECOVERY_BUDGET + 1
+    expect(report).toContain(
+      `role sessions disappeared ${attempts} consecutive times at round 1 after all tasks were accepted`,
+    )
+    expect(reviews).toBe(attempts)
+    expect(await loadCheckpoint(h.root, "0001-add-math-module")).toMatchObject({
+      phase: "failed",
+      integration: { rounds: 0, sessionRecoveries: attempts },
+    })
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a final delta-closure reviewer that edits the checkout forces a fix and a fresh gate and review cycle",
+  async () => {
+    let finals = 0
+    const fixPrompts: string[] = []
+    const h = await harness("mutating-final-review", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ({ ordinal }) =>
+        ordinal === 1
+          ? verdictReply("REJECT", [{ title: "document the contract", severity: "major" }])
+          : verdictReply("ACCEPT"),
+      integrationFix: async ({ prompt }) => {
+        fixPrompts.push(prompt)
+        if (fixPrompts.length === 1)
+          await writeFile(join(checkoutOf(prompt), "docs", "contract.md"), "documented\n")
+        return "Fix pass finished; the host owns proof and acceptance."
+      },
+      finalIntegration: async ({ prompt }) => {
+        finals++
+        if (finals === 1)
+          await writeFile(join(checkoutOf(prompt), "docs", "final-reviewer-edit.md"), "edit\n")
+        return finalVerdictReply(prompt)
+      },
+    })
+    const report = await h.run()
+    expect(report).toStartWith("completed:")
+    // The mutated ACCEPT never closed the plan: a blocker fix ran, then fresh
+    // gates, a delta review and a second final review accepted the new head.
+    expect(fixPrompts).toHaveLength(2)
+    expect(fixPrompts[1]).toContain(
+      "Read-only final integration reviewer changed the checkout; rerun gates and independent review",
+    )
+    expect(finals).toBe(2)
+    const planGates = h.logs.filter(
+      (line) => line.includes("gate 'unit': started") && line.endsWith("/wt/plan"),
+    )
+    const roundsWithGates = 3
+    expect(planGates).toHaveLength(roundsWithGates)
+    // The host committed the reviewer's edit only as fix-pass output, which the
+    // fresh gates and reviews then verified before it landed.
+    expect(await readFile(join(h.root, "docs", "final-reviewer-edit.md"), "utf8")).toBe("edit\n")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "an oversized final delta-closure packet is reviewed through the bounded partition with every receipt",
+  async () => {
+    // Minor-only delta findings let the round reach the final review while their
+    // carried notes push its packet past the transport envelope.
+    const noteBytes = 1000
+    const minorFindings = Math.ceil(MAX_INTEGRATION_PACKET_BYTES / noteBytes) + 1
+    const scopes: string[] = []
+    let reviews = 0
+    const h = await harness("bounded-final-review", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ({ prompt }) => {
+        if (isBoundedReviewPrompt(prompt)) {
+          assertBoundedPacket(prompt)
+          scopes.push(INTEGRATION_SCOPE_ID.exec(prompt)?.[1] ?? "missing-scope")
+          return boundedReceipt(prompt)
+        }
+        reviews++
+        if (reviews === 1)
+          return verdictReply("REJECT", [{ title: "seed a delta round", severity: "major" }])
+        return verdictReply(
+          "REJECT",
+          Array.from({ length: minorFindings }, (_, index) => ({
+            title: `minor observation ${index}`,
+            severity: "minor",
+            note: "N".repeat(noteBytes),
+          })),
+        )
+      },
+      integrationFix: async ({ prompt }) => {
+        await writeFile(join(checkoutOf(prompt), "docs", "delta.md"), "delta round\n")
+        return "Fix pass finished; the host owns proof and acceptance."
+      },
+      finalIntegration: () => {
+        throw new Error("an oversized final packet must never reach one direct reviewer")
+      },
+    })
+    expect(await h.run()).toStartWith("completed:")
+    expect(reviews).toBe(2)
+    expect(
+      h.logs.filter((line) =>
+        line.endsWith("final delta-closure review packet is large; using bounded partition"),
+      ),
+    ).toHaveLength(1)
+    const evidence = h.logs.filter((line) => line.startsWith("Integration review evidence:"))
+    expect(evidence).toHaveLength(1)
+    const batches = Number(/; (\d+) exhaustive batches;/u.exec(evidence[0] ?? "")?.[1])
+    expect(batches).toBeGreaterThan(1)
+    // Every batch and the fresh cross-cutting review returned its own exact receipt.
+    expect(scopes.length).toBeGreaterThan(batches)
+    expect(new Set(scopes).size).toBe(scopes.length)
+    expect(scopes).not.toContain("missing-scope")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 test("unrecoverable landing evidence is refused before admitting a resumed run", async () => {
   const h = await harness("record-repair-error", "true", {
     develop: DEVELOP,
