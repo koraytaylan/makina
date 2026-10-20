@@ -7,14 +7,38 @@ import { isGitRepo } from "./git.ts"
 import { decimalArgumentPattern, planDirectoryPattern } from "./patterns.ts"
 
 const REPOSITORY_HASH_LENGTH = 8
-const PLAN_NUMBER_WIDTH = 4
+/** Digits in a canonical plan number prefix such as `0042` in `0042-slug`. */
+export const PLAN_NUMBER_WIDTH = 4
+const DECIMAL_RADIX = 10
+/** Largest plan number the canonical fixed-width prefix can express. */
+export const MAX_PLAN_NUMBER = DECIMAL_RADIX ** PLAN_NUMBER_WIDTH - 1
 const TASK_PACKET_SORT_ORDER = 10
 const OTHER_FILE_SORT_ORDER = 20
 
 /**
- * Draft staging lives outside every repository: /makina-plan authors plans
- * here, and nothing is written or committed inside the repository until
- * /makina-plan-approve publishes the draft under docs/plans/.
+ * Format a plan number as its canonical zero-padded prefix.
+ * @throws {Error} When the number is not a positive integer within {@link MAX_PLAN_NUMBER},
+ * so callers refuse before any repository mutation instead of producing a name the
+ * plan directory pattern later rejects.
+ */
+export function formatPlanNumber(value: number): string {
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_PLAN_NUMBER) {
+    throw new Error(`refused: plan number ${value} exceeds ${MAX_PLAN_NUMBER}`)
+  }
+  return String(value).padStart(PLAN_NUMBER_WIDTH, "0")
+}
+
+/** The numeric prefix of a canonical `NNNN-slug` plan name, or undefined when it has none. */
+export function parsePlanNumber(name: string): number | undefined {
+  const prefix = name.slice(0, PLAN_NUMBER_WIDTH)
+  if (!(decimalArgumentPattern.test(prefix) && name[PLAN_NUMBER_WIDTH] === "-")) return undefined
+  return Number.parseInt(prefix, DECIMAL_RADIX)
+}
+
+/**
+ * Legacy external draft staging, outside every repository: drafts staged here
+ * are only published under docs/plans/ by `/makina-plan-approve legacy/<N>`;
+ * current planning commits on `plans/<slug>` branches instead.
  */
 export function draftsBase(): string {
   if (process.env.MAKINA_DRAFTS_DIR) {

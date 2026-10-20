@@ -5,11 +5,17 @@
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import { execFile } from "node:child_process"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import { approvePlan, existingPlans, nextPlanNumber, startPlanAuthor } from "../src/author.ts"
+import {
+  approvePlan,
+  existingPlans,
+  nextPlanNumber,
+  replacePlanName,
+  startPlanAuthor,
+} from "../src/author.ts"
 import { draftsDir, ensureDraftsDir, listDrafts } from "../src/drafts.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
@@ -17,6 +23,7 @@ import { validatePlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 
 const AUTHORING_TEST_TIMEOUT_MS = 60_000
+const EXECUTABLE_HOOK_MODE = 0o755
 
 let roots: string[] = []
 let stagingBases: string[] = []
@@ -200,6 +207,35 @@ describe("plan numbering", () => {
   test("next number is max+1, zero-padded", () => {
     expect(nextPlanNumber([])).toBe("0001")
     expect(nextPlanNumber(["0001-a", "0003-c"])).toBe("0004")
+  })
+
+  test("the four-digit ceiling refuses instead of producing an unmatchable name", () => {
+    expect(nextPlanNumber(["9998-x"])).toBe("9999")
+    expect(() => nextPlanNumber(["0001-a", "9999-x"])).toThrow("plan number 10000 exceeds 9999")
+  })
+
+  test("a missing plans directory has no plans, but an unreadable one fails closed", async () => {
+    const root = await mkdtemp(join(tmpdir(), "makina-author-plans-"))
+    roots.push(root)
+    expect(await existingPlans(root)).toEqual([])
+    await mkdir(join(root, "docs"))
+    await writeFile(join(root, "docs", "plans"), "not a directory")
+    await expect(existingPlans(root)).rejects.toThrow("ENOTDIR")
+  })
+})
+
+describe("plan name rewriting", () => {
+  test("only whole plan-name tokens are replaced", () => {
+    const text =
+      "Plan 0002-auth depends on 0002-auth-core and x0002-auth; see docs/plans/0002-auth/PLAN.md."
+    expect(replacePlanName(text, "0002-auth", "0005-auth")).toBe(
+      "Plan 0005-auth depends on 0002-auth-core and x0002-auth; see docs/plans/0005-auth/PLAN.md.",
+    )
+  })
+
+  test("replacement text is literal and absent names leave text unchanged", () => {
+    expect(replacePlanName("0002-a", "0002-a", "0005-$&")).toBe("0005-$&")
+    expect(replacePlanName("nothing here", "0002-a", "0005-a")).toBe("nothing here")
   })
 })
 
@@ -551,6 +587,65 @@ test(
     expect(statusText).not.toContain("0004-add-math-functions")
     const log = await sh(root, "git log --format='%s'")
     expect(log.output).toContain("chore: author plan 0005-add-math-functions")
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)
+
+test(
+  "renumbering keeps references to a published plan that shares the draft's name as a prefix",
+  async () => {
+    stagingFor()
+    const root = await buildRepo("approve-prefix")
+    await mkdir(join(root, "docs", "plans", "0004-add-math-functions-core"), { recursive: true })
+    await writeFile(join(root, "docs", "plans", "0004-add-math-functions-core", "PLAN.md"), "# x\n")
+    await sh(root, "git add -A && git commit -qm 'chore: land 0004-add-math-functions-core'")
+    const draft = await stageDraft(root, "0004-add-math-functions")
+    await appendFile(
+      join(draft, "PLAN.md"),
+      "\nBuilds on 0004-add-math-functions-core; this plan is 0004-add-math-functions.\n",
+    )
+
+    const report = await approvePlan({ root, arg: "0004", log: noop })
+    expect(report).toContain("approved: plan 0005-add-math-functions")
+    const plan = await readFile(
+      join(root, "docs", "plans", "0005-add-math-functions", "PLAN.md"),
+      "utf8",
+    )
+    expect(plan).toContain(
+      "Builds on 0004-add-math-functions-core; this plan is 0005-add-math-functions.",
+    )
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a failed approval commit removes the copied plan and keeps unrelated staged work",
+  async () => {
+    stagingFor()
+    const root = await buildRepo("approve-hook")
+    await writeFile(join(root, "notes.txt"), "user work\n")
+    await gitOk(root, ["add", "notes.txt"])
+    const hooks = join(root, ".git", "hooks")
+    await mkdir(hooks, { recursive: true })
+    await gitOk(root, ["config", "core.hooksPath", hooks])
+    const hook = join(hooks, "pre-commit")
+    await writeFile(hook, "#!/bin/sh\necho rejected by hook >&2\nexit 1\n")
+    await chmod(hook, EXECUTABLE_HOOK_MODE)
+    await stageDraft(root, "0004-add-math-functions")
+
+    await expect(approvePlan({ root, arg: "0004", log: noop })).rejects.toThrow()
+    expect(await existingPlans(root)).toEqual(["0003-existing-thing"])
+    expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("notes.txt\n")
+    expect(await gitOk(root, ["status", "--porcelain", "--", "docs"])).toBe("")
+    expect(await listDrafts(root)).toEqual(["0004-add-math-functions"])
+    const log = await sh(root, "git log --oneline")
+    expect(log.output.trim().split("\n")).toHaveLength(1)
+
+    // The number stays free, so a retry after fixing the hook publishes without renumbering.
+    await rm(hook)
+    const report = await approvePlan({ root, arg: "0004", log: noop })
+    expect(report).toContain("approved: plan 0004-add-math-functions")
+    expect(report).not.toContain("renumbered")
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )

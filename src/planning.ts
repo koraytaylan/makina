@@ -43,6 +43,14 @@ const DOCUMENTS = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
 const HOST_REQUEST_TIMEOUT_MS = 30_000
 const REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
 const REJECT_DECISION = /\bREJECT\b/u
+const ACCEPT_DECISION = /\bACCEPT\b/u
+// A severity used as a finding label ("(high)", "critical:", "severity: medium") records a
+// finding; bare mentions such as "no medium-or-higher findings" do not.
+const LABELED_SEVERITY =
+  /[([]\s*(?:medium|high|critical)\s*[)\]]|\b(?:medium|high|critical)\s*:|\bseverity\W{0,3}(?:medium|high|critical)\b/iu
+const BLOCKING_SEVERITIES: readonly string[] = ["medium", "high", "critical"]
+// Fields a format correction may repair on an otherwise preserved invalid finding.
+const CORRECTABLE_FINDING_KEYS = new Set(["severity", "plan"])
 
 interface PlanningRegistry {
   owners: Map<string, Planning>
@@ -118,7 +126,120 @@ function reviewFormatIssue(reply: string, plans: PlanBrief[]): string | undefine
   }
 }
 
-function assertReviewEvidence(original: string, corrected: string): void {
+const DISCARDED_REJECTION = "planning review format correction discarded a rejection"
+const CHANGED_REVIEW = "planning review format correction changed existing decision or findings"
+
+/**
+ * Whether unrecorded review text may be corrected to zero findings: it must state an
+ * explicit ACCEPT and neither a REJECT nor a severity-labeled finding.
+ */
+function explicitAcceptance(text: string): boolean {
+  return ACCEPT_DECISION.test(text) && !REJECT_DECISION.test(text) && !LABELED_SEVERITY.test(text)
+}
+
+/** Whether a parsed review value is a non-empty record of content (not absent or empty). */
+function hasContent(value: unknown): boolean {
+  if (value === undefined || value === null || value === false) return false
+  if (typeof value === "string") return value.trim() !== ""
+  if (Array.isArray(value)) return value.length > 0
+  if (typeof value === "object") return Object.keys(value).length > 0
+  return true
+}
+
+/**
+ * Whether a parsed original review, outside its findings array, explicitly accepts:
+ * an ACCEPT decision with no REJECT or severity-labeled finding, no non-empty array
+ * (such as off-schema `issues`), and no present non-array `findings` value.
+ */
+function parsedAcceptance(before: Record<string, unknown>): boolean {
+  const { findings, ...rest } = before
+  return (
+    explicitAcceptance(JSON.stringify(rest)) &&
+    !Object.values(rest).some((value) => Array.isArray(value) && value.length > 0) &&
+    (Array.isArray(findings) || !hasContent(findings))
+  )
+}
+
+/** Whether one raw finding already passes {@link planningFindings} validation. */
+function validFinding(raw: unknown, plans: PlanBrief[]): boolean {
+  if (!raw || typeof raw !== "object") return false
+  const finding = raw as Record<string, unknown>
+  if (finding.severity === "low") return true
+  return (
+    typeof finding.severity === "string" &&
+    BLOCKING_SEVERITIES.includes(finding.severity) &&
+    plans.some((plan) => plan.slug === finding.plan) &&
+    typeof finding.message === "string" &&
+    finding.message.trim() !== ""
+  )
+}
+
+/**
+ * Whether a corrected finding faithfully repairs an invalid original: same message and
+ * every other field, a blocking severity (unchanged when the original was already
+ * blocking) and an assigned plan. A bare string finding becomes the message.
+ */
+function faithfulRepair(raw: unknown, corrected: unknown, plans: PlanBrief[]): boolean {
+  if (!(corrected && typeof corrected === "object") || Array.isArray(corrected)) return false
+  const after = corrected as Record<string, unknown>
+  let before: Record<string, unknown>
+  if (typeof raw === "string") before = { message: raw }
+  else if (raw && typeof raw === "object" && !Array.isArray(raw))
+    before = raw as Record<string, unknown>
+  else return false
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)])
+  const preserved = [...keys].every(
+    (key) => CORRECTABLE_FINDING_KEYS.has(key) || isDeepStrictEqual(before[key], after[key]),
+  )
+  const severity = after.severity
+  const keepsSeverity =
+    typeof before.severity === "string" && BLOCKING_SEVERITIES.includes(before.severity)
+      ? severity === before.severity
+      : typeof severity === "string" && BLOCKING_SEVERITIES.includes(severity)
+  return preserved && keepsSeverity && plans.some((plan) => plan.slug === after.plan)
+}
+
+/**
+ * Require a corrected findings array to keep every original entry in order: valid
+ * entries unchanged and invalid entries repaired only in severity and plan.
+ */
+function assertPreservedFindings(
+  original: unknown[],
+  corrected: unknown,
+  plans: PlanBrief[],
+): void {
+  if (!Array.isArray(corrected) || corrected.length !== original.length)
+    throw new Error(CHANGED_REVIEW)
+  original.forEach((raw, index) => {
+    const repaired = validFinding(raw, plans)
+      ? isDeepStrictEqual(raw, corrected[index])
+      : faithfulRepair(raw, corrected[index], plans)
+    if (!repaired) throw new Error(CHANGED_REVIEW)
+  })
+}
+
+/** Count corrected findings that block acceptance. */
+function blockingCount(findings: unknown): number {
+  if (!Array.isArray(findings)) return 0
+  return findings.filter(
+    (raw) =>
+      raw &&
+      typeof raw === "object" &&
+      BLOCKING_SEVERITIES.includes(String((raw as Record<string, unknown>).severity)),
+  ).length
+}
+
+/**
+ * Host-enforced evidence that a format correction only reformatted the original
+ * review: no decision, field or finding may change except repairs of invalid finding
+ * severity labels or plan slugs, and a correction to zero blocking findings requires
+ * an original that explicitly accepted. Ambiguous originals fail closed.
+ */
+export function assertReviewEvidence(
+  original: string,
+  corrected: string,
+  plans: PlanBrief[],
+): void {
   const before = structuredReply(original)
   const after = structuredReply(corrected)
   if (!before) {
@@ -126,20 +247,21 @@ function assertReviewEvidence(original: string, corrected: string): void {
       structuredReply(original.slice(start, end)),
     )
     if (candidates) throw new Error("ambiguous planning review cannot select a convenient payload")
-    if (
-      REJECT_DECISION.test(original) &&
-      Array.isArray(after?.findings) &&
-      after.findings.length === 0
-    )
-      throw new Error("planning review format correction discarded a rejection")
+    if (blockingCount(after?.findings) === 0 && !explicitAcceptance(original))
+      throw new Error(DISCARDED_REJECTION)
     return
   }
-  if (
-    !(after && Object.entries(before).every(([key, value]) => isDeepStrictEqual(value, after[key])))
+  if (!after) throw new Error(CHANGED_REVIEW)
+  const fieldsPreserved = Object.entries(before).every(
+    ([key, value]) => key === "findings" || isDeepStrictEqual(value, after[key]),
   )
-    throw new Error("planning review format correction changed existing decision or findings")
-  if (before.verdict === "REJECT" && Array.isArray(after.findings) && after.findings.length === 0)
-    throw new Error("planning review format correction discarded a rejection")
+  if (!fieldsPreserved) throw new Error(CHANGED_REVIEW)
+  if (Array.isArray(before.findings))
+    assertPreservedFindings(before.findings, after.findings, plans)
+  // Preserved original findings already carry any blocking entries forward; only a
+  // review without them must have explicitly accepted to end with none.
+  if (blockingCount(after.findings) === 0 && !parsedAcceptance(before))
+    throw new Error(DISCARDED_REJECTION)
 }
 
 /** Fail closed on malformed review output; low-severity observations never enter the fix loop. */
@@ -148,18 +270,10 @@ export function planningFindings(text: string, plans: PlanBrief[]): PlanningFind
   if (!Array.isArray(parsed?.findings)) throw new Error("review must return a findings array")
   return parsed.findings.flatMap((raw: unknown) => {
     if (!raw || typeof raw !== "object") throw new Error("invalid planning finding")
-    const finding = raw as PlanningFinding
-    if (finding.severity === ("low" as string)) return []
-    if (
-      !(
-        ["medium", "high", "critical"].includes(finding.severity) &&
-        plans.some((plan) => plan.slug === finding.plan)
-      ) ||
-      typeof finding.message !== "string" ||
-      !finding.message.trim()
-    )
+    if (!validFinding(raw, plans))
       throw new Error("invalid planning finding severity, plan or evidence")
-    return [finding]
+    const finding = raw as PlanningFinding
+    return finding.severity === ("low" as string) ? [] : [finding]
   })
 }
 
@@ -195,6 +309,22 @@ export class Planning {
     planningRegistry().owners.set(sessionId, this)
   }
 
+  /**
+   * Release a command's request after it failed to start (for example outside a Git
+   * repository): only an idle registration with no run is dropped, so retained
+   * discovery, active work and other instances' sessions are never affected.
+   */
+  abandon(sessionId: string): void {
+    const owner = planningRegistry().owners.get(sessionId)
+    if (owner && owner !== this) {
+      owner.abandon(sessionId)
+      return
+    }
+    if (this.runs.has(sessionId)) return
+    this.requests.delete(sessionId)
+    if (owner === this) planningRegistry().owners.delete(sessionId)
+  }
+
   /** Execute only main-chat discovery/authoring or the bound architect's packet/checkpoint operation. */
   async execute(sessionId: string, raw: unknown, signal: AbortSignal): Promise<unknown> {
     this.lifetime.signal.throwIfAborted()
@@ -217,7 +347,8 @@ export class Planning {
         const run = this.runs.get(sessionId)
         if (!run) throw new Error("run discovery from the main chat before authoring")
         if (run.operation) throw new Error("planning operation already active in this conversation")
-        return this.operation(run, signal, () =>
+        // Await inside the try so author rejections publish the host failure milestone.
+        return await this.operation(run, signal, () =>
           this.author(sessionId, run, input.slug ?? "", input.plans ?? []),
         )
       }
@@ -436,6 +567,7 @@ export class Planning {
       activeRepositories.delete(run.repositoryKey)
       if (run.record.branch) {
         this.runs.delete(sessionId)
+        this.requests.delete(sessionId)
         planningRegistry().owners.delete(sessionId)
       }
     }
@@ -608,7 +740,7 @@ export class Planning {
     const remaining = reviewFormatIssue(corrected, review.plans)
     if (remaining)
       throw new Error(`planning review format correction failed in ${id}: ${remaining}`)
-    assertReviewEvidence(reply, corrected)
+    assertReviewEvidence(reply, corrected, review.plans)
     return corrected
   }
 

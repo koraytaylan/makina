@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { existingPlans, nextPlanNumber } from "./author.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
-import { repoKey } from "./drafts.ts"
+import { formatPlanNumber, PLAN_NUMBER_WIDTH, repoKey } from "./drafts.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue } from "./executionContract.ts"
 import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
@@ -19,8 +19,6 @@ import { readPlanStatusMarker } from "./status.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 
 const MAX_SLUG_WORDS = 3
-const PLAN_NUMBER_WIDTH = 4
-const DECIMAL_RADIX = 10
 const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u
 
 /** Persistent planning worktrees and records; legacy external drafts are never consumed. */
@@ -64,12 +62,11 @@ export function numberPlanBriefs(briefs: PlanBrief[], published: string[]): Plan
     resolved.add(name)
   }
   for (const name of names) visit(name)
-  const first = Number.parseInt(nextPlanNumber(published), DECIMAL_RADIX)
+  // Format every reserved number before returning, so a batch that would pass the
+  // four-digit ceiling is refused before any branch, worktree or record exists.
+  const first = Number(nextPlanNumber(published))
   const mapping = new Map(
-    briefs.map((brief, index) => [
-      brief.slug,
-      `${String(first + index).padStart(PLAN_NUMBER_WIDTH, "0")}-${brief.slug}`,
-    ]),
+    briefs.map((brief, index) => [brief.slug, `${formatPlanNumber(first + index)}-${brief.slug}`]),
   )
   return briefs.map((brief) => ({
     ...brief,

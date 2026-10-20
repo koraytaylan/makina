@@ -173,7 +173,8 @@ plans fail closed instead of guessing.
 Rerun /makina-implement to resume a stopped run using preserved host state;
 use /makina-repair [what to check] for independently reviewed record or continuation
 repairs, never fabricate completion or hand-edit checkpoints to release dependencies.
-Keep approved plans and their durable progress records tracked in Git; local
-.makina runtime artifacts are ignored by .makina/.gitignore, while factory.toml
-remains trackable; drafts and build caches normally live outside the repository.
+Keep approved plans and their durable progress records tracked in Git; .makina/.gitignore
+ignores all local .makina runtime state and settings, including factory.toml, and a run
+adds those ignore rules and untracks a previously committed factory.toml without
+changing its content; drafts and build caches normally live outside the repository.
 `

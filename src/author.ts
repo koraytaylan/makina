@@ -1,6 +1,13 @@
 import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
-import { ensureDraftsDir, listDrafts, matchDraftName } from "./drafts.ts"
+import {
+  ensureDraftsDir,
+  formatPlanNumber,
+  listDrafts,
+  matchDraftName,
+  PLAN_NUMBER_WIDTH,
+  parsePlanNumber,
+} from "./drafts.ts"
 import { executionEnvironment } from "./execution.ts"
 import { runPlanPreflight } from "./feasibility.ts"
 import { gitOk, isGitRepo, revParse } from "./git.ts"
@@ -11,12 +18,13 @@ import { planningAttachments, planningCoordinator } from "./planningPrompts.ts"
 import { verifyPlanRecordReadiness } from "./repair.ts"
 import { admitSessionPrompt, type SessionApi } from "./sessions.ts"
 
-const PLAN_NUMBER_WIDTH = 4
-const PLAN_NUMBER_PREFIX_LENGTH = 4
-const PLAN_NAME_SEPARATOR_LENGTH = 5
-const DECIMAL_RADIX = 10
+/** Characters before a plan's slug in its canonical `NNNN-slug` name. */
+const PLAN_SLUG_OFFSET = PLAN_NUMBER_WIDTH + "-".length
+// Characters that may continue a plan-name token; a match bordered by one is a different name.
+const PLAN_NAME_BOUNDARY = "[A-Za-z0-9_-]"
+const regexSpecialCharacters = /[.*+?^${}()|[\]\\]/gu
 
-/** Host capabilities and objective for starting an orchestrated plan draft. */
+/** Host capabilities and objective for the main-chat planning handoff. */
 export interface AuthorDeps {
   api: SessionApi
   root: string
@@ -28,23 +36,28 @@ export interface AuthorDeps {
   log: (message: string) => void
 }
 
-/** Existing plan directory names under docs/plans/. */
+/**
+ * Existing plan directory names under docs/plans/; a missing directory has none.
+ * @throws {Error} For any other read failure, so numbering and collision checks
+ * fail closed instead of treating an unreadable directory as empty.
+ */
 export async function existingPlans(root: string): Promise<string[]> {
   const plansDir = join(root, "docs", "plans")
   try {
     return (await readdir(plansDir)).filter((entry) => planDirectoryPattern.test(entry)).sort()
-  } catch {
-    return []
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
+    throw error
   }
 }
 
-/** The next free four-digit plan number for a repository. */
+/**
+ * The next free four-digit plan number for a repository.
+ * @throws {Error} When the highest existing number leaves no four-digit successor.
+ */
 export function nextPlanNumber(plans: string[]): string {
-  const numbers = plans
-    .map((name) => Number.parseInt(name.slice(0, PLAN_NUMBER_PREFIX_LENGTH), DECIMAL_RADIX))
-    .filter((n) => Number.isFinite(n))
-  const next = (numbers.length > 0 ? Math.max(...numbers) : 0) + 1
-  return String(next).padStart(PLAN_NUMBER_WIDTH, "0")
+  const highest = plans.reduce((max, name) => Math.max(max, parsePlanNumber(name) ?? 0), 0)
+  return formatPlanNumber(highest + 1)
 }
 
 /**
@@ -75,7 +88,19 @@ export interface ApproveDeps {
   log: (message: string) => void
 }
 
-/** Replace every occurrence of the old plan name in the plan's markdown files. */
+/**
+ * Replace whole-token occurrences of `from` in `text`, leaving longer names that merely
+ * share it as a prefix or suffix (such as a published `0002-auth-core`) untouched.
+ */
+export function replacePlanName(text: string, from: string, to: string): string {
+  if (!text.includes(from)) return text
+  const escaped = from.replace(regexSpecialCharacters, "\\$&")
+  const token = new RegExp(`(?<!${PLAN_NAME_BOUNDARY})${escaped}(?!${PLAN_NAME_BOUNDARY})`, "gu")
+  // A replacer function keeps `$` sequences in the new name literal.
+  return text.replace(token, () => to)
+}
+
+/** Replace whole-token occurrences of the old plan name in the plan's markdown files. */
 async function rewritePlanName(dir: string, from: string, to: string): Promise<void> {
   await Promise.all(
     (await readdir(dir, { withFileTypes: true })).map(async (entry) => {
@@ -88,18 +113,20 @@ async function rewritePlanName(dir: string, from: string, to: string): Promise<v
         return
       }
       const text = await readFile(path, "utf8")
-      if (text.includes(from)) {
-        await writeFile(path, text.split(from).join(to))
+      const rewritten = replacePlanName(text, from, to)
+      if (rewritten !== text) {
+        await writeFile(path, rewritten)
       }
     }),
   )
 }
 
 /**
- * Approve a staged draft: validate it fail-closed, copy it into docs/plans/
- * (renumbering when its number was taken since drafting), and commit only the
- * plan directory. This is the only step of plan authoring that writes files
- * or commits in the repository. Returns the human-readable report.
+ * Legacy draft publication for `/makina-plan-approve legacy/<N>`: validate a
+ * staged external draft fail-closed, copy it into docs/plans/ (renumbering when
+ * its number was taken since drafting), and commit only the plan directory.
+ * Any failure after the copy starts removes the partially published directory.
+ * Returns the human-readable report.
  */
 export async function approvePlan(deps: ApproveDeps): Promise<string> {
   const { root, arg, log } = deps
@@ -127,20 +154,12 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   }
 
   const publishAs = await publicationName(root, name, log)
-  if (plan.preflightChecks) await verifyDraftPublication(root, draftPath, publishAs, log)
   const rel = join("docs", "plans", publishAs)
-  const dest = join(root, rel)
-  await copyDraft(root, draftPath, dest)
-  const copiedIssue = await copiedDraftIssue(dest, publishAs)
-  if (copiedIssue) return copiedIssue
-  if (publishAs !== name) {
-    await rewritePlanName(dest, name, publishAs)
-    const rewrittenIssue = await copiedDraftIssue(dest, publishAs)
-    if (rewrittenIssue) return rewrittenIssue
-  }
-  await gitOk(root, ["add", "--", rel])
-  await gitOk(root, ["commit", "-m", `chore: author plan ${publishAs}`, "--", rel])
-  const oid = await revParse(root, "HEAD")
+  const publication = { root, name, draftPath, publishAs, rel, dest: join(root, rel) }
+  if (plan.preflightChecks) await verifyDraftPublication(publication, log)
+  const published = await publishDraft(publication)
+  if (typeof published !== "string") return published.refusal
+  const oid = published
   await rm(draftPath, { recursive: true, force: true })
   log(`approved: ${name} published as ${rel} (${oid.slice(0, 10)})`)
 
@@ -156,23 +175,71 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   ].join("\n")
 }
 
+/** Where a validated legacy draft is copied and committed in the user's checkout. */
+interface DraftPublication {
+  root: string
+  name: string
+  draftPath: string
+  publishAs: string
+  rel: string
+  dest: string
+}
+
+/**
+ * Copy, rename and commit a validated draft; returns the commit OID or a refusal.
+ * Only the plan path is committed, so unrelated staged work stays intact. On any
+ * failure after the exclusive destination is created, the plan path is unstaged
+ * and removed so a failed approval never leaves an untracked plan that later
+ * approvals would count as a taken number.
+ */
+async function publishDraft(publication: DraftPublication): Promise<string | { refusal: string }> {
+  const { root, name, draftPath, publishAs, rel, dest } = publication
+  let created = false
+  let committed = false
+  try {
+    await copyDraft(root, draftPath, dest, () => {
+      created = true
+    })
+    const copiedIssue = await copiedDraftIssue(dest, publishAs)
+    if (copiedIssue) return { refusal: copiedIssue }
+    if (publishAs !== name) {
+      await rewritePlanName(dest, name, publishAs)
+      const rewrittenIssue = await copiedDraftIssue(dest, publishAs)
+      if (rewrittenIssue) return { refusal: rewrittenIssue }
+    }
+    await gitOk(root, ["add", "--", rel])
+    await gitOk(root, ["commit", "-m", `chore: author plan ${publishAs}`, "--", rel])
+    committed = true
+    return await revParse(root, "HEAD")
+  } catch (error) {
+    // Once committed, the plan is published history and must not be deleted from the checkout.
+    if (created && !committed) await discardPublication(root, rel, dest)
+    throw error
+  }
+}
+
+/** Best-effort unstage of only the plan path, then removal of its directory. */
+async function discardPublication(root: string, rel: string, dest: string): Promise<void> {
+  // A failed commit leaves HEAD without the plan, so resetting the path restores its index entry.
+  await gitOk(root, ["reset", "-q", "--", rel]).catch(() => undefined)
+  await rm(dest, { recursive: true, force: true })
+}
+
 /** Prove a legacy draft at its final path on a clean committed baseline, without publishing first. */
 async function verifyDraftPublication(
-  root: string,
-  draftPath: string,
-  publishAs: string,
+  publication: DraftPublication,
   log: (message: string) => void,
 ): Promise<void> {
+  const { root, name, draftPath, publishAs, rel: relPath } = publication
   const environment = await executionEnvironment(root)
   const directory = join(environment.variables.TMPDIR!, "legacy-approval")
   let attached = false
   try {
     await gitOk(root, ["worktree", "add", "--detach", directory, "HEAD"])
     attached = true
-    const relPath = join("docs", "plans", publishAs)
     const dest = join(directory, relPath)
     await copyDraft(directory, draftPath, dest)
-    await rewritePlanName(dest, draftPath.split("/").pop()!, publishAs)
+    if (publishAs !== name) await rewritePlanName(dest, name, publishAs)
     const { plan, issues } = await validatePlan(dest)
     if (!plan) throw new Error(`invalid approval baseline: ${issues.join("; ")}`)
     await gitOk(directory, ["add", "--", relPath])
@@ -197,8 +264,16 @@ async function copiedDraftIssue(dest: string, name: string): Promise<string | un
   return `refused: copied draft ${name} failed validation — nothing was committed: ${issues.join("; ")}`
 }
 
-/** Refuse an escaping parent path or an existing destination before copying a staged draft. */
-async function copyDraft(root: string, draftPath: string, dest: string): Promise<void> {
+/**
+ * Refuse an escaping parent path or an existing destination before copying a staged draft.
+ * `onCreated` runs once the exclusive destination exists, so callers own its cleanup.
+ */
+async function copyDraft(
+  root: string,
+  draftPath: string,
+  dest: string,
+  onCreated?: () => void,
+): Promise<void> {
   await mkdir(dirname(dest), { recursive: true })
   const parent = await realpath(dirname(dest))
   const parentRel = relative(await realpath(root), parent)
@@ -207,6 +282,7 @@ async function copyDraft(root: string, draftPath: string, dest: string): Promise
   }
   // Exclusive creation prevents a concurrent approval from overwriting this plan.
   await mkdir(dest)
+  onCreated?.()
   await Promise.all(
     (await readdir(draftPath)).map((entry) =>
       cp(join(draftPath, entry), join(dest, entry), {
@@ -246,14 +322,12 @@ async function publicationName(
   log: (message: string) => void,
 ): Promise<string> {
   const published = await existingPlans(root)
-  const numberIsTaken = published.some(
-    (existing) =>
-      existing.slice(0, PLAN_NUMBER_PREFIX_LENGTH) === name.slice(0, PLAN_NUMBER_PREFIX_LENGTH),
-  )
+  const number = parsePlanNumber(name)
+  const numberIsTaken = published.some((existing) => parsePlanNumber(existing) === number)
   if (!numberIsTaken) {
     return name
   }
-  const publishAs = `${nextPlanNumber(published)}-${name.slice(PLAN_NAME_SEPARATOR_LENGTH)}`
+  const publishAs = `${nextPlanNumber(published)}-${name.slice(PLAN_SLUG_OFFSET)}`
   log(`draft ${name}'s number is taken by a published plan — publishing as ${publishAs}`)
   return publishAs
 }

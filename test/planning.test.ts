@@ -6,7 +6,7 @@ import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { currentBranch, gitOk, revParse, statusClean } from "../src/git.ts"
-import { Planning, planningFindings } from "../src/planning.ts"
+import { assertReviewEvidence, Planning, planningFindings } from "../src/planning.ts"
 import {
   approvePlanningBranch,
   createPlanningBranch,
@@ -291,24 +291,39 @@ class PlanningApi implements SessionApi {
         : [],
     })
     this.reviewPayloads.set(session.id, reply)
-    if (this.controls.has("rawRejectionReview")) return "REJECT — blocking findings remain."
-    if (this.controls.has("repairableReview")) return "ACCEPT — zero blocking findings."
-    if (this.controls.has("missingFindingsField")) {
+    const format = REVIEW_FORMATS.find(([mode]) => this.controls.has(mode))
+    return format ? format[1](reply) : reply
+  }
+}
+
+/** Reviewer reply shapes selected by test controls, in priority order. */
+const REVIEW_FORMATS: Array<[string, (reply: string) => string]> = [
+  ["majorSeverityReview", (reply) => reply.replace('"severity":"medium"', '"severity":"major"')],
+  [
+    "unnumberedPlanReview",
+    (reply) => reply.replace('"plan":"0001-math-core"', '"plan":"math-core"'),
+  ],
+  ["rawRejectionReview", () => "REJECT — blocking findings remain."],
+  ["repairableReview", () => "ACCEPT — zero blocking findings."],
+  [
+    "missingFindingsField",
+    (reply) => {
       const review = JSON.parse(reply)
       return JSON.stringify({
         verdict: review.findings.length ? "REJECT" : "ACCEPT",
         recordedFindings: review.findings,
       })
-    }
-    if (this.controls.has("ambiguousReview"))
-      return `${reply}\n${JSON.stringify({ findings: [null] })}`
-    if (this.controls.has("braceProseReview"))
-      return `\`\`\`json\n${reply}\n\`\`\`\nVerified theme.text.feedback.{error,warning,success,info}.base.`
-    if (this.controls.has("fencedReview")) return `\`\`\`json\n${reply}\n\`\`\``
-    if (this.controls.has("proseReview")) return `Review complete.\n${reply}\nEnd of review.`
-    return reply
-  }
-}
+    },
+  ],
+  ["ambiguousReview", (reply) => `${reply}\n${JSON.stringify({ findings: [null] })}`],
+  [
+    "braceProseReview",
+    (reply) =>
+      `\`\`\`json\n${reply}\n\`\`\`\nVerified theme.text.feedback.{error,warning,success,info}.base.`,
+  ],
+  ["fencedReview", (reply) => `\`\`\`json\n${reply}\n\`\`\``],
+  ["proseReview", (reply) => `Review complete.\n${reply}\nEnd of review.`],
+]
 
 function architecture(): string {
   return "# Architecture\n\n## Invariants\n\n| id | invariant | guards | enforced at |\n|---|---|---|---|\n| INV-1 | Addition is exact | `export function add(` | checks/math.ts |\n\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| addition | Integer addition with no shared state | Existing TypeScript arithmetic supports a plus b | baseline |\n\n## State\n\nNone — pure functions.\n\n## Untrusted inputs\n\nNone — integer inputs only.\n"
@@ -582,6 +597,8 @@ test(
     expect(() => validatePlanningSlug("one-two-three-four")).toThrow("one to three")
     expect(() => validatePlanningSlug("../escape")).toThrow()
     expect(() => numberPlanBriefs([], [])).toThrow()
+    expect(numberPlanBriefs([briefs[0]], ["9998-prior"])[0].slug).toBe("9999-math-core")
+    expect(() => numberPlanBriefs(briefs, ["9998-prior"])).toThrow("plan number 10000 exceeds 9999")
     expect(() => numberPlanBriefs([briefs[0], briefs[0]], [])).toThrow("unique")
     expect(() => numberPlanBriefs([{ ...briefs[0], dependsOn: ["missing"] }], [])).toThrow(
       "unknown",
@@ -1407,3 +1424,217 @@ test(
   },
   TEST_TIMEOUT_MS,
 )
+
+const reviewedPlans: PlanBrief[] = [
+  { slug: "0001-math-core", objective: "Provide integer addition", dependsOn: [] },
+]
+const blockingFinding = {
+  severity: "high",
+  plan: "0001-math-core",
+  message: "Missing owner for the addition contract.",
+}
+
+test.each([
+  {
+    name: "an off-schema decision with issues",
+    original: JSON.stringify({ decision: "REJECT", issues: [blockingFinding] }),
+    corrected: JSON.stringify({ decision: "REJECT", issues: [blockingFinding], findings: [] }),
+  },
+  {
+    name: "off-schema issues without a decision word",
+    original: JSON.stringify({ outcome: "changes needed", issues: [blockingFinding] }),
+    corrected: JSON.stringify({
+      outcome: "changes needed",
+      issues: [blockingFinding],
+      findings: [],
+    }),
+  },
+  {
+    name: "a parsed review that never accepted",
+    original: JSON.stringify({ summary: "Blocking issue: no owner" }),
+    corrected: JSON.stringify({ summary: "Blocking issue: no owner", findings: [] }),
+  },
+  {
+    name: "a present non-array findings value",
+    original: JSON.stringify({ verdict: "ACCEPT", findings: "owner missing" }),
+    corrected: JSON.stringify({ verdict: "ACCEPT", findings: [] }),
+  },
+  {
+    name: "prose with a severity-labeled finding",
+    original: "Blocking (high): missing owner for X",
+    corrected: EMPTY_PLANNING_REVIEW,
+  },
+  {
+    name: "prose that accepts yet labels a finding",
+    original: "ACCEPT overall. critical: plan omits rollback",
+    corrected: EMPTY_PLANNING_REVIEW,
+  },
+  {
+    name: "prose without an explicit acceptance",
+    original: "Looks mostly fine to me.",
+    corrected: EMPTY_PLANNING_REVIEW,
+  },
+])("format correction cannot discard a rejection from $name", ({ original, corrected }) => {
+  expect(() => assertReviewEvidence(original, corrected, reviewedPlans)).toThrow(
+    "discarded a rejection",
+  )
+})
+
+test.each([
+  {
+    name: "explicit prose acceptance",
+    original: "ACCEPT — zero medium-or-higher findings.",
+    corrected: EMPTY_PLANNING_REVIEW,
+  },
+  {
+    name: "a parsed acceptance missing its findings field",
+    original: JSON.stringify({ verdict: "ACCEPT", notes: "no high-severity risks" }),
+    corrected: JSON.stringify({ verdict: "ACCEPT", notes: "no high-severity risks", findings: [] }),
+  },
+  {
+    name: "a repaired severity label",
+    original: JSON.stringify({ findings: [{ ...blockingFinding, severity: "major" }] }),
+    corrected: JSON.stringify({ findings: [{ ...blockingFinding, severity: "medium" }] }),
+  },
+  {
+    name: "a repaired plan slug beside a preserved low observation",
+    original: JSON.stringify({
+      findings: [
+        { severity: "low", plan: "anything", message: "Nit." },
+        { ...blockingFinding, plan: "math-core" },
+      ],
+    }),
+    corrected: JSON.stringify({
+      findings: [{ severity: "low", plan: "anything", message: "Nit." }, blockingFinding],
+    }),
+  },
+  {
+    name: "a bare string finding given a blocking label",
+    original: JSON.stringify({ findings: [blockingFinding.message] }),
+    corrected: JSON.stringify({ findings: [blockingFinding] }),
+  },
+])("faithful format correction of $name is accepted", ({ original, corrected }) => {
+  expect(() => assertReviewEvidence(original, corrected, reviewedPlans)).not.toThrow()
+})
+
+test.each([
+  {
+    name: "a changed message",
+    corrected: [{ ...blockingFinding, message: "Different evidence." }],
+  },
+  { name: "a dropped entry", corrected: [] },
+  {
+    name: "an added entry",
+    corrected: [blockingFinding, { ...blockingFinding, message: "Extra." }],
+  },
+  { name: "a downgrade to low", corrected: [{ ...blockingFinding, severity: "low" }] },
+  { name: "a changed blocking severity", corrected: [{ ...blockingFinding, severity: "medium" }] },
+  { name: "an unassigned plan", corrected: [{ ...blockingFinding, plan: "0009-other" }] },
+  { name: "an added field", corrected: [{ ...blockingFinding, evidence: "new claim" }] },
+])("format correction with $name fails closed", ({ corrected }) => {
+  const original = JSON.stringify({ findings: [{ ...blockingFinding, plan: "math-core" }] })
+  expect(() =>
+    assertReviewEvidence(original, JSON.stringify({ findings: corrected }), reviewedPlans),
+  ).toThrow("changed existing decision or findings")
+})
+
+test("format correction cannot change an already-valid finding while repairing another", () => {
+  const valid = { severity: "low", plan: "0001-math-core", message: "Nit." }
+  const original = JSON.stringify({ findings: [valid, { ...blockingFinding, severity: "major" }] })
+  const corrected = JSON.stringify({
+    findings: [{ ...valid, message: "Edited nit." }, blockingFinding],
+  })
+  expect(() => assertReviewEvidence(original, corrected, reviewedPlans)).toThrow(
+    "changed existing decision or findings",
+  )
+})
+
+test("format correction cannot change an existing decision field", () => {
+  const original = JSON.stringify({
+    verdict: "REJECT",
+    findings: [{ ...blockingFinding, severity: "major" }],
+  })
+  const corrected = JSON.stringify({ verdict: "ACCEPT", findings: [blockingFinding] })
+  expect(() => assertReviewEvidence(original, corrected, reviewedPlans)).toThrow(
+    "changed existing decision or findings",
+  )
+})
+
+test.each(["majorSeverityReview", "unnumberedPlanReview"])(
+  "%s is repaired by format correction and its finding still reaches the plan author",
+  async (mode) => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add(mode)
+    api.controls.add("rejectPlanOnce")
+    await author(planner, [briefs[0]])
+    expect((await listPlanningRecords(root))[0].readyOid).toBeDefined()
+    expect(
+      api.prompts.some(
+        (text) =>
+          text.startsWith("Format correction only") &&
+          text.includes("invalid planning finding severity, plan or evidence"),
+      ),
+    ).toBe(true)
+    expect(
+      api.prompts.some(
+        (text) =>
+          text.includes("OWNER of docs/plans/") &&
+          text.includes('"severity":"medium"') &&
+          text.includes("Clarify the public addition interface."),
+      ),
+    ).toBe(true)
+    expect(
+      [...api.sessions.values()].filter((session) => session.title.startsWith("Architect: 000")),
+    ).toHaveLength(2)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "author failures publish the host-owned failure milestone",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    await planner.execute("main", { action: "discover", objective: "Build math" }, signal())
+    await expect(
+      planner.execute("main", { action: "author", slug: "Bad Slug", plans: [briefs[0]] }, signal()),
+    ).rejects.toThrow("planning slug")
+    const failure = api.milestones.find(
+      (message) => message.metadata?.action === "planning-author-failed",
+    )
+    expect(failure?.text).toContain("Planning author failed: planning slug must contain")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "finished authoring releases the session's request attachments",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    planner.begin("main", { files: [{ uri: "file:///source/goal.md" }] })
+    await author(planner, [briefs[0]], "main")
+    const forwarded = api.files.length
+    expect(forwarded).toBeGreaterThan(0)
+    await planner.execute("main", { action: "discover", objective: "More math" }, signal())
+    expect(api.files).toHaveLength(forwarded)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test("an abandoned command start releases only an idle request", async () => {
+  const root = await fixture()
+  const { planner, api } = plannerFor(root)
+  planner.begin("main", { files: [{ uri: "file:///source/goal.md" }] })
+  planner.abandon("main")
+  await planner.execute("main", { action: "discover", objective: "Build math" }, signal())
+  expect(api.files).toEqual([])
+  planner.begin("retained", { files: [{ uri: "file:///source/goal.md" }] })
+  await planner.execute("retained", { action: "discover", objective: "Build math" }, signal())
+  planner.abandon("retained")
+  await expect(
+    planner.execute("retained", { action: "discover", objective: "Build math" }, signal()),
+  ).resolves.toBeDefined()
+  expect(api.files).toHaveLength(1)
+})
