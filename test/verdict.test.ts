@@ -78,6 +78,19 @@ describe("verdict parsing", () => {
   })
 })
 
+describe("malformed authoritative verdicts", () => {
+  test("a balanced but unparseable final verdict fails closed over an earlier ACCEPT", () => {
+    const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\n\nFinal decision:\n\n\`\`\`json\n{"verdict":"REJECT","findings":[{"title":"x",}]}\n\`\`\``
+    expect(parseVerdict(text)).toBeNull()
+    expect(parseVerdictRecord(text)).toBeNull()
+  })
+
+  test("unrelated unparseable JSON after a verdict is skipped", () => {
+    const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\n\nlog: {"status": 1,}`
+    expect(parseVerdict(text)?.verdict).toBe("ACCEPT")
+  })
+})
+
 describe("verdict rejection with unresolved findings", () => {
   test("contradictory acceptance preserves all findings as a rejection", () => {
     const findings: Finding[] = [

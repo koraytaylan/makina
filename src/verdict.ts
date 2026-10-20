@@ -77,10 +77,14 @@ function coerce(raw: unknown): Verdict | null {
   return { verdict: findings.length > 0 ? "REJECT" : verdict, findings }
 }
 
+/** Textual verdict key, used to recognize a malformed (unparseable) verdict block. */
+const VERDICT_KEY_PATTERN = /"verdict"\s*:/u
+
 /**
  * Parse a review verdict out of a session reply. The last JSON block that has
  * a verdict key is authoritative, so an earlier quoted example cannot override
- * a malformed final decision; unrelated JSON objects are skipped.
+ * a malformed final decision, whether it is unparseable JSON or an invalid
+ * verdict shape; unrelated JSON objects are skipped.
  * Validated findings force REJECT even when the reviewer labels them ACCEPT.
  * Returns null for an invalid authoritative verdict or when no valid verdict is present.
  */
@@ -103,7 +107,10 @@ export function parseVerdictRecord(
     try {
       raw = JSON.parse(slice)
     } catch {
-      // not valid JSON — keep looking at earlier spans
+      // A balanced but unparseable span that names a verdict is a malformed
+      // final decision: fail closed rather than fall back to an earlier quoted
+      // verdict. Unrelated broken JSON is skipped.
+      if (VERDICT_KEY_PATTERN.test(slice)) return null
       continue
     }
     const verdict = coerce(raw)

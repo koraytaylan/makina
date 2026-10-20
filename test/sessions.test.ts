@@ -1459,10 +1459,19 @@ const failedSetupApi = (overrides: Record<string, unknown>): SessionApi =>
   }) as unknown as SessionApi
 
 test("a failed removal is reported alongside, never instead of, the setup error", async () => {
+  const cleared: string[] = []
   const failure = (await spawnSession(
-    failedSetupApi({ remove: () => Promise.reject(new Error("remove timed out")) }),
+    failedSetupApi({
+      remove: () => Promise.reject(new Error("remove timed out")),
+      clearEnvironment: ({ sessionID }: { sessionID: string }) => {
+        cleared.push(sessionID)
+        return Promise.resolve()
+      },
+    }),
     failedSetupOptions,
   ).catch((error: unknown) => error)) as AggregateError
+  // The environment is still disposed after the removal failure.
+  expect(cleared).toEqual(["child"])
   expect(failure).toBeInstanceOf(AggregateError)
   expect(failure.message).toContain("did not move to /wt")
   expect((failure.cause as Error).message).toContain("did not move to /wt")
