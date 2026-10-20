@@ -7,6 +7,8 @@ import { errorMessage } from "./errorMessage.ts"
 import { verifyPlanningExecution } from "./feasibility.ts"
 import { gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
 import { jsonSpans } from "./jsonSpans.ts"
+import { isolatedCheckout } from "./lifecycle.ts"
+import { noop } from "./noop.ts"
 import { validatePlan } from "./plan.ts"
 import {
   createPlanningBranch,
@@ -51,6 +53,27 @@ const LABELED_SEVERITY =
 const BLOCKING_SEVERITIES: readonly string[] = ["medium", "high", "critical"]
 // Fields a format correction may repair on an otherwise preserved invalid finding.
 const CORRECTABLE_FINDING_KEYS = new Set(["severity", "plan"])
+// Bound a role reply quoted in an error; head and tail keep its opening and final status line.
+const MAX_REPLY_EXCERPT_CHARACTERS = 2000
+const HALF = 2
+
+/**
+ * Quote a role reply in a host error without flooding the chat: replies within
+ * {@link MAX_REPLY_EXCERPT_CHARACTERS} are unchanged, longer ones keep their head and
+ * tail (where the BLOCKED/COMPLETE status line usually is) around an explicit marker.
+ */
+export function replyExcerpt(reply: string): string {
+  if (reply.length <= MAX_REPLY_EXCERPT_CHARACTERS) return reply
+  const kept = Math.floor(MAX_REPLY_EXCERPT_CHARACTERS / HALF)
+  const omitted = reply.length - kept * HALF
+  return `${reply.slice(0, kept)}...[${omitted} characters omitted]...${reply.slice(-kept)}`
+}
+
+/**
+ * A bound architect's request that is rejected before admission: the architect may
+ * correct it in the same session, so it never cancels the role or its batch.
+ */
+class CorrectablePlanningRequest extends Error {}
 
 interface PlanningRegistry {
   owners: Map<string, Planning>
@@ -88,14 +111,18 @@ function boundPlanningInput(input: {
 }): BoundPlanningInput {
   if (input.action === "checkpoint") return { action: "checkpoint" }
   if (input.action !== "packet")
-    throw new Error("bound plan architects may only request packet or checkpoint actions")
+    throw new CorrectablePlanningRequest(
+      "bound plan architects may only request packet or checkpoint actions",
+    )
   if (
     typeof input.file !== "string" ||
     !packetFilePattern.test(input.file) ||
     typeof input.instructions !== "string" ||
     !input.instructions.trim()
   )
-    throw new Error("packet requires a WWSS-slug.md file and complete task instructions")
+    throw new CorrectablePlanningRequest(
+      "packet requires a WWSS-slug.md file and complete task instructions",
+    )
   return { action: "packet", file: input.file, instructions: input.instructions }
 }
 
@@ -111,6 +138,10 @@ interface PlanningRole {
   plan?: PlanBrief
   files?: string[]
   reviewerModel?: boolean
+  /** Checkout the session works in; defaults to the run's planning checkout. */
+  directory?: string
+  /** Forward the invoking request's attachments (discovery and plan owners only). */
+  forwardAttachments?: boolean
   review?: {
     plans: PlanBrief[]
     assertUnchanged: () => Promise<void>
@@ -281,7 +312,8 @@ export function planningFindings(text: string, plans: PlanBrief[]): PlanningFind
 export class Planning {
   private readonly runs = new Map<string, PlanningRun>()
   private readonly bindings = new Map<string, PlanningBinding>()
-  private commits: Promise<unknown> = Promise.resolve()
+  /** Per-repository commit chains: one index and ref set, so commits serialize per repository. */
+  private readonly commits = new Map<string, Promise<unknown>>()
   private readonly lifetime = new AbortController()
   private readonly requests = new Map<string, ReturnType<typeof planningAttachments>>()
 
@@ -334,7 +366,7 @@ export class Planning {
       action?: string
       objective?: string
       slug?: string
-      plans?: PlanBrief[]
+      plans?: unknown
       file?: string
       instructions?: string
     }
@@ -455,17 +487,27 @@ export class Planning {
     const root = run.record.root
     try {
       return await this.operation(run, signal, async () => {
-        const before = await discoverySnapshot(root)
         const pending = await listPlanningRecords(root)
-        const discovery = await this.role(sessionId, run, {
-          title: "Architect: planning discovery",
-          prompt: discoveryPrompt(
-            objective,
-            pending.map((record) => ({ branch: record.branch, plans: record.plans })),
-          ),
+        const prompt = discoveryPrompt(
+          objective,
+          pending.map((record) => ({ branch: record.branch, plans: record.plans })),
+        )
+        // Discover against the base commit the plans target, in a disposable checkout:
+        // the user's live edits are neither read nor mistaken for a discovery mutation.
+        const discovery = await isolatedCheckout(root, run.record.baseOid, async (directory) => {
+          const reply = await this.role(sessionId, run, {
+            title: "Architect: planning discovery",
+            prompt,
+            directory,
+            forwardAttachments: true,
+          })
+          if (
+            (await revParse(directory, "HEAD")) !== run.record.baseOid ||
+            (await gitOk(directory, ["status", "--porcelain"])).trim() !== ""
+          )
+            throw new Error("discovery architect mutated its read-only checkout")
+          return reply
         })
-        if (before !== (await discoverySnapshot(root)))
-          throw new Error("discovery architect mutated the repository")
         const result = {
           discovery,
           next: "Ask only for material choices; otherwise call action=author with the proposed plans.",
@@ -515,12 +557,13 @@ export class Planning {
     sessionId: string,
     run: PlanningRun,
     slug: string,
-    plans: PlanBrief[],
+    plans: unknown,
   ): Promise<unknown> {
     const root = run.record.root
     const { activeRepositories } = planningRegistry()
     if (activeRepositories.has(run.repositoryKey))
       throw new Error("another planning workflow is active in this repository")
+    // Unreachable today (branch-bearing runs are released below); asserts no overwrite.
     if (run.record.branch)
       throw new Error(
         `planning already attempted on ${run.record.branch}; retained work must not be overwritten`,
@@ -614,6 +657,7 @@ export class Planning {
       prompt: planAuthorPrompt(run.record, plan, pass.feedback),
       plan,
       files: [...files, `docs/plans/${plan.slug}/execution/**`],
+      forwardAttachments: true,
     })
     run.controller.signal.throwIfAborted()
     await this.commit(run, files, `docs(plans): architect ${plan.slug}`)
@@ -636,12 +680,11 @@ export class Planning {
             validated,
             run.controller.signal,
           )
-          const findings = await this.review(
-            parent,
-            run,
+          const findings = await this.review(parent, run, {
             plan,
-            `${pass.feedback}\nHost execution evidence:\n${proof.join("\n")}`,
-          )
+            feedback: pass.feedback,
+            evidence: proof.join("\n"),
+          })
           if (findings.length === 0) return
           feedback = JSON.stringify(findings)
         } catch (error) {
@@ -660,7 +703,9 @@ export class Planning {
   ): Promise<void> {
     const directory = `docs/plans/${plan.slug}/tasks`
     if (![...run.packetFiles].some((path) => path.startsWith(`${directory}/`)))
-      throw new Error(`planning author produced no task packets for ${plan.slug}: ${reply}`)
+      throw new Error(
+        `planning author produced no task packets for ${plan.slug}: ${replyExcerpt(reply)}`,
+      )
     const files = await readdir(join(run.record.directory, directory)).catch(
       (error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT") throw error
@@ -669,7 +714,9 @@ export class Planning {
     )
     const packets = files.filter((file) => file.endsWith(".md"))
     if (packets.length === 0)
-      throw new Error(`planning author produced no task packets for ${plan.slug}: ${reply}`)
+      throw new Error(
+        `planning author produced no task packets for ${plan.slug}: ${replyExcerpt(reply)}`,
+      )
     for (const file of packets) {
       const path = `${directory}/${file}`
       if (!run.packetFiles.has(path))
@@ -677,9 +724,22 @@ export class Planning {
     }
   }
 
-  private async integration(parent: string, run: PlanningRun, round = 0): Promise<string> {
+  /**
+   * Bounded high-level review: every correction round re-authors only affected plans
+   * (each with its own fresh planCriticIterations budget, so the worst case is
+   * integrationReviewIterations x planCriticIterations architect passes per affected
+   * plan) and re-reviews with the prior findings as corrective feedback.
+   */
+  private async integration(
+    parent: string,
+    run: PlanningRun,
+    round = 0,
+    previous: PlanningFinding[] = [],
+  ): Promise<string> {
     const head = await revParse(run.record.directory, "HEAD")
-    const findings = await this.review(parent, run)
+    const findings = await this.review(parent, run, {
+      feedback: previous.length > 0 ? JSON.stringify(previous) : "",
+    })
     if ((await revParse(run.record.directory, "HEAD")) !== head)
       throw new Error("planning branch changed during integration review")
     if (findings.length === 0) return head
@@ -692,15 +752,15 @@ export class Planning {
       run,
       affected.map((plan) => () => this.authorPlan(parent, run, plan, JSON.stringify(findings))),
     )
-    return await this.integration(parent, run, round + 1)
+    return await this.integration(parent, run, round + 1, findings)
   }
 
   private async review(
     parent: string,
     run: PlanningRun,
-    plan?: PlanBrief,
-    feedback = "",
+    context: { plan?: PlanBrief; feedback?: string; evidence?: string } = {},
   ): Promise<PlanningFinding[]> {
+    const { plan, feedback = "", evidence = "" } = context
     const scope = plan ? `docs/plans/${plan.slug}` : "docs/plans"
     const before = await planningSnapshot(run.record.directory, scope)
     const assertUnchanged = async (): Promise<void> => {
@@ -709,7 +769,7 @@ export class Planning {
     }
     const reply = await this.role(parent, run, {
       title: plan ? `Architect review: ${plan.slug}` : "Architect review: plan integration",
-      prompt: planningReviewPrompt(run.record, plan, feedback),
+      prompt: planningReviewPrompt(run.record, plan, feedback, evidence),
       review: { plans: plan ? [plan] : run.record.plans, assertUnchanged },
     })
     await assertUnchanged()
@@ -745,7 +805,15 @@ export class Planning {
   }
 
   private async role(parent: string, run: PlanningRun, options: PlanningRole): Promise<string> {
-    const { title, prompt, plan, files = [], reviewerModel = false } = options
+    const {
+      title,
+      prompt,
+      plan,
+      files = [],
+      reviewerModel = false,
+      directory = run.record.directory,
+      forwardAttachments = false,
+    } = options
     const release = await run.pool.acquire(run.controller.signal)
     const binding: PlanningBinding = { run, plan, release, nested: 0, packets: new Set() }
     const api = taskRoleApi(this.api, parent)
@@ -754,21 +822,17 @@ export class Planning {
       id = await spawnSession(api, {
         parentID: parent,
         title,
-        directory: run.record.directory,
+        directory,
         agent: "build",
         model:
           (reviewerModel ? run.config.models.reviewer : run.config.models.architect) ?? run.model,
-        permissions: planningPermissions(
-          run.record.directory,
-          files,
-          Boolean(plan) && !reviewerModel,
-        ),
+        // Only plan owners carry `plan`; packet authors and reviewers never delegate.
+        permissions: planningPermissions(directory, files, Boolean(plan)),
       })
       this.bindings.set(id, binding)
       planningRegistry().owners.set(id, this)
       const reply = await promptAndExtract(api, id, prompt, {
-        attachments:
-          plan || title === "Architect: planning discovery" ? run.attachments : undefined,
+        attachments: forwardAttachments ? run.attachments : undefined,
         retries: run.config.agentRetries,
         backoffMs: run.config.agentRetryBackoffMs,
         signal: run.controller.signal,
@@ -807,18 +871,26 @@ export class Planning {
   private async nested(
     parent: string,
     binding: PlanningBinding,
+    plan: PlanBrief,
     input: BoundPlanningInput,
-    signal: AbortSignal,
   ): Promise<unknown> {
-    const { run, plan } = binding
-    if (!plan) throw new Error("read-only planning roles cannot delegate or checkpoint")
-    signal.throwIfAborted()
+    const { run } = binding
     if (input.action === "checkpoint") {
-      await this.commit(run, planDocumentPaths(plan.slug), `docs(plans): checkpoint ${plan.slug}`)
+      const paths = planDocumentPaths(plan.slug)
+      const inspected = await Promise.all(
+        paths.map((path) => inspectPlanningFile(run.record.directory, path)),
+      )
+      if (inspected.every((path) => path === undefined))
+        throw new CorrectablePlanningRequest(
+          "checkpoint requires an existing plan document; write PLAN.md, ARCHITECTURE.md, STATUS.md or execution/ first",
+        )
+      await this.commit(run, paths, `docs(plans): checkpoint ${plan.slug}`)
       return { committed: true }
     }
     const file = input.file
-    if (binding.packets.has(file)) throw new Error(`packet is already being authored: ${file}`)
+    // Checked and reserved with no intervening await, so admission stays race-free.
+    if (binding.packets.has(file))
+      throw new CorrectablePlanningRequest(`packet is already being authored: ${file}`)
     binding.packets.add(file)
     binding.nested += 1
     binding.release?.()
@@ -847,15 +919,17 @@ export class Planning {
     input: { action?: string; file?: string; instructions?: string },
     signal: AbortSignal,
   ): Promise<unknown> {
-    if (!binding.plan) throw new Error("read-only planning roles cannot delegate or checkpoint")
-    // Argument errors must not cancel an otherwise healthy role or its batch.
-    const validated = boundPlanningInput(input)
+    const { plan } = binding
+    if (!plan) throw new Error("read-only planning roles cannot delegate or checkpoint")
     const abort = (): void => binding.run.controller.abort(signal.reason)
     signal.addEventListener("abort", abort, { once: true })
     try {
-      return await this.nested(parent, binding, validated, signal)
+      signal.throwIfAborted()
+      return await this.nested(parent, binding, plan, boundPlanningInput(input))
     } catch (error) {
-      binding.run.controller.abort(error)
+      // Correctable request errors must not cancel an otherwise healthy role or its batch;
+      // any admitted work failure (including commit's own fail-closed guard) still does.
+      if (!(error instanceof CorrectablePlanningRequest)) binding.run.controller.abort(error)
       throw error
     } finally {
       signal.removeEventListener("abort", abort)
@@ -863,7 +937,8 @@ export class Planning {
   }
 
   private commit(run: PlanningRun, paths: string[], message: string): Promise<unknown> {
-    const operation = this.commits.then(async () => {
+    const key = run.repositoryKey
+    const operation = (this.commits.get(key) ?? Promise.resolve()).then(async () => {
       run.controller.signal.throwIfAborted()
       const inspected = await Promise.all(
         paths.map((path) => inspectPlanningFile(run.record.directory, path)),
@@ -881,7 +956,11 @@ export class Planning {
       if (diff.trim())
         await gitOk(run.record.directory, ["commit", "--only", "-m", message, "--", ...existing])
     })
-    this.commits = operation.catch(() => undefined)
+    // Drop the chain entry only when no later commit has queued behind this one.
+    const tail: Promise<void> = operation.then(noop, noop).then(() => {
+      if (this.commits.get(key) === tail) this.commits.delete(key)
+    })
+    this.commits.set(key, tail)
     return operation
   }
 
@@ -924,18 +1003,15 @@ function planningPermissions(
   ]
 }
 
-async function planningSnapshot(root: string, scope: string, tracked = true): Promise<string> {
+/**
+ * Digest a review scope's tracked and untracked files. Each entry is framed as one
+ * JSON line of path, mode and content digest, so no mutation can shift bytes between
+ * entries and reproduce the same digest.
+ */
+export async function planningSnapshot(root: string, scope: string): Promise<string> {
   const hash = createHash("sha256")
   const files = (
-    await gitOk(root, [
-      "ls-files",
-      ...(tracked ? ["--cached"] : []),
-      "--others",
-      "--exclude-standard",
-      "-z",
-      "--",
-      scope,
-    ])
+    await gitOk(root, ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", scope])
   )
     .split("\0")
     .filter(Boolean)
@@ -952,18 +1028,11 @@ async function planningSnapshot(root: string, scope: string, tracked = true): Pr
       return { file, mode: String(info.mode), content }
     }),
   )
-  for (const item of contents) hash.update(item.file).update(item.mode).update(item.content)
+  for (const item of contents) {
+    const content = createHash("sha256").update(item.content).digest("hex")
+    hash.update(`${JSON.stringify([item.file, item.mode, content])}\n`)
+  }
   return hash.digest("hex")
-}
-
-async function discoverySnapshot(root: string): Promise<string> {
-  const evidence = await Promise.all([
-    revParse(root, "HEAD"),
-    gitOk(root, ["diff", "--binary", "HEAD"]),
-    gitOk(root, ["status", "--porcelain"]),
-    planningSnapshot(root, ".", false),
-  ])
-  return createHash("sha256").update(JSON.stringify(evidence)).digest("hex")
 }
 
 async function inspectPlanningFile(root: string, path: string): Promise<string | undefined> {

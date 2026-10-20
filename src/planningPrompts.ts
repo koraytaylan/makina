@@ -74,11 +74,16 @@ ${instructions}
 Research only the relevant code/APIs needed to make this task executable; assume agreed plan boundaries and interfaces, and report a concrete contradiction rather than rechecking the entire architecture or other packets. Do not edit any other file, delegate, run Git, or implement product code. The host commits your exact packet after you finish; return COMPLETE with its file and any unresolved blocker.`
 }
 
-/** Reviews share one machine-readable severity threshold but have disjoint scopes. */
+/**
+ * Reviews share one machine-readable severity threshold but have disjoint scopes. Only
+ * non-empty prior findings (`feedback`) frame a corrective pass; host execution
+ * `evidence` is always its own section and never turns a first review into one.
+ */
 export function planningReviewPrompt(
   record: PlanningRecord,
   plan?: PlanBrief,
   feedback = "",
+  evidence = "",
 ): string {
   const scope = plan
     ? `Review ONLY docs/plans/${plan.slug}/ for plan-level correctness: architecture/task alignment, scope coverage, ownership, task prerequisites, invariant closure, actionable packets and proof coverage; verify every task's checks authorize its exact focused Done when through makina_verify without developer/reviewer shell access, PLAN.md checks cover required integration proofs, setup has an authorized owner, and architect takeover can finish within approved scope. Reject missing/no-op proof routes, task-level full-suite requirements, forbidden-shell steps, gated: true tasks, externally owned work, verification/validation/approval-only packets, and tasks no authorized architect can safely complete; every task must implement its outcome with a host-run proof; do not approve on an imagined future configuration or claimed diagnostic evidence. Task authors already own their detailed API research, so reopen details only for a concrete material contradiction. Do not audit other plans or product implementation. Review against the agreed objective and declared scope, invariants and authoring contract; do not invent new product behavior or expand the plan's scope. If the agreement is materially incomplete, report the missing owner decision instead of demanding new implementation scope.`
@@ -87,6 +92,7 @@ export function planningReviewPrompt(
 ${scope}
 ${plan ? `Agreed objective: ${plan.objective}; exact plan prerequisites: ${JSON.stringify(plan.dependsOn)}; verify scope against this agreement, not just against the author's own prose.` : ""}
 ${feedback ? `This is a corrective pass: focus on the prior findings and their affected interfaces, trusting unaffected prior work instead of restarting a comprehensive audit; prior feedback: ${feedback}` : "Initial independent review of this scope."}
+${evidence ? `Host execution evidence (actual output of the approved witnesses, to audit against source):\n${evidence}` : ""}
 ${plan ? "Independently audit ## Feasibility for every runnable task: derive each acceptance boundary using the real sources and units, execute its baseline preflight witness with actual output, and reject any incompatible combination, missing witness, or instruction that merely postpones a contradiction to implementation; preserved sidebar/padding minima cannot fit visible detail inside a smaller terminal. Do not assume actionable-looking packets or an architect escalation make an impossible contract feasible." : ""}
 Report ONLY medium, high or critical correctness findings; omit cosmetic/low-severity nitpicks entirely. Never edit, commit, delegate, implement, or change requirements to obtain acceptance.
 Return exactly one JSON object, bare or in one JSON code fence: {"findings":[{"severity":"medium"|"high"|"critical","plan":"numbered-plan-slug","message":"specific evidence and required correction"}]}; findings:[] means ACCEPT with zero blocking findings. Every finding must name an assigned plan; empty, malformed or multiple payloads are not acceptance.`

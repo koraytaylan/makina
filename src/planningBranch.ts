@@ -38,15 +38,33 @@ export function validatePlanningSlug(slug: string): void {
   }
 }
 
+/**
+ * Check one untrusted model-supplied brief's shape, naming the offending plan, so a
+ * malformed request fails with a correctable message before any branch or model spend.
+ */
+function planBrief(raw: unknown, index: number): PlanBrief {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    throw new Error(`plan brief ${index + 1} must be an object with slug, objective and dependsOn`)
+  const { slug, objective, dependsOn } = raw as Record<string, unknown>
+  if (typeof slug !== "string" || !slugPattern.test(slug))
+    throw new Error(`plan brief ${index + 1}: plan slugs must be lowercase hyphen-separated words`)
+  if (typeof objective !== "string" || !objective.trim())
+    throw new Error(`plan ${slug}: objective must be a nonempty scope`)
+  if (!Array.isArray(dependsOn) || dependsOn.some((name) => typeof name !== "string"))
+    throw new Error(`plan ${slug}: dependsOn must be an array of plan names`)
+  if (new Set(dependsOn).size !== dependsOn.length)
+    throw new Error(`plan ${slug}: dependsOn must not repeat a dependency`)
+  return { slug, objective, dependsOn: dependsOn as string[] }
+}
+
 /** Validate a proposed multi-plan DAG, then reserve canonical numeric plan names. */
-export function numberPlanBriefs(briefs: PlanBrief[], published: string[]): PlanBrief[] {
-  if (briefs.length === 0) throw new Error("at least one plan is required")
+export function numberPlanBriefs(input: unknown, published: string[]): PlanBrief[] {
+  if (!Array.isArray(input)) throw new Error("plans must be an array of plan briefs")
+  if (input.length === 0) throw new Error("at least one plan is required")
+  const briefs = input.map(planBrief)
   const names = new Set<string>()
   for (const brief of briefs) {
-    if (!slugPattern.test(brief.slug))
-      throw new Error("plan slugs must be lowercase hyphen-separated words")
-    if (!brief.objective.trim() || names.has(brief.slug))
-      throw new Error("plan scopes must be nonempty and slugs unique")
+    if (names.has(brief.slug)) throw new Error(`plan ${brief.slug}: plan slugs must be unique`)
     names.add(brief.slug)
   }
   const resolved = new Set(published)
@@ -80,7 +98,7 @@ export async function createPlanningBranch(
   root: string,
   slug: string,
   baseBranch: string,
-  briefs: PlanBrief[],
+  briefs: unknown,
 ): Promise<PlanningRecord> {
   validatePlanningSlug(slug)
   const baseOid = await revParse(root, `refs/heads/${baseBranch}`)
@@ -266,15 +284,6 @@ export async function initialPlanningIssues(
   const verification = config ? verificationIssue(plan, config) : undefined
   if (verification) issues.push(verification)
   return [...new Set(issues)]
-}
-
-/** Compatibility wrapper returning the first static authoring issue. */
-export async function initialPlanningIssue(
-  plan: Plan,
-  config?: FactoryConfig,
-  root?: string,
-): Promise<string | undefined> {
-  return (await initialPlanningIssues(plan, config, root))[0]
 }
 
 /** Squash a reviewed batch on the configured base, preserving its branch and all worker commits. */

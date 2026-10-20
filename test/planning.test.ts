@@ -1,16 +1,22 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { currentBranch, gitOk, revParse, statusClean } from "../src/git.ts"
-import { assertReviewEvidence, Planning, planningFindings } from "../src/planning.ts"
+import {
+  assertReviewEvidence,
+  Planning,
+  planningFindings,
+  planningSnapshot,
+  replyExcerpt,
+} from "../src/planning.ts"
 import {
   approvePlanningBranch,
   createPlanningBranch,
-  initialPlanningIssue,
+  initialPlanningIssues,
   listPlanningRecords,
   numberPlanBriefs,
   planningDirectory,
@@ -27,6 +33,9 @@ const TEST_TIMEOUT_MS = 30_000
 const EMPTY_PLANNING_REVIEW = JSON.stringify({ findings: [] })
 const packetPathPattern = /ONLY docs\/plans\/([^/]+)\/tasks\/([^\s.]+\.md)/u
 const planOwnerPattern = /OWNER of docs\/plans\/([^/]+)\//u
+const worktreeEntryPattern = /^worktree /gmu
+const omissionMarkerPattern = /\.\.\.\[\d+ characters omitted\]\.\.\./u
+const OVER_LIMIT_REPLY_WORDS = 1000
 const roots: string[] = []
 const planners: Planning[] = []
 const signal = (): AbortSignal => new AbortController().signal
@@ -82,11 +91,16 @@ class PlanningApi implements SessionApi {
   readonly sessions = new Map<string, FakeSession>()
   readonly prompts: string[] = []
   readonly files: unknown[] = []
+  /** Titles of the sessions whose prompts carried request attachments, in order. */
+  readonly fileTitles: string[] = []
   readonly interrupted: string[] = []
   readonly milestones: Array<Parameters<NonNullable<SessionApi["synthetic"]>>[0]> = []
   planner!: Pick<Planning, "execute">
   readonly controls = new Set<string>()
   discoveryStarted?: () => void
+  discoveryDirectory?: string
+  earlyRequests?: (sessionId: string) => Promise<void>
+  duplicatePacketResults: PromiseSettledResult<unknown>[] = []
   holdDiscovery?: () => Promise<void>
   correctionStarted?: () => void
   holdCorrection?: () => Promise<void>
@@ -142,7 +156,10 @@ class PlanningApi implements SessionApi {
   async prompt(input: Parameters<SessionApi["prompt"]>[0]): Promise<{ id?: string }> {
     const session = this.sessions.get(input.sessionID)
     this.prompts.push(input.text)
-    if (input.files?.length) this.files.push(input.files)
+    if (input.files?.length) {
+      this.files.push(input.files)
+      this.fileTitles.push(session?.title ?? "")
+    }
     if (!session) return { id: input.id }
     session.messages.push({ type: "user", id: input.id, text: input.text })
     const reply = await this.respond(session, input.text)
@@ -179,8 +196,11 @@ class PlanningApi implements SessionApi {
     if (text.startsWith("Format correction only, not another audit:"))
       return await this.correctReviewReply(session)
     if (session.title.startsWith("Architect: planning discovery")) {
+      this.discoveryDirectory = session.directory
       this.discoveryStarted?.()
       await this.holdDiscovery?.()
+      if (this.controls.has("mutateDiscovery"))
+        await writeFile(join(session.directory, "stray.txt"), "discovery must stay read-only")
       return "Two plans: math-core owns addition; math-ui consumes it; no material user decision needed."
     }
     if (session.title.startsWith("Reviewer packet author:")) {
@@ -213,6 +233,7 @@ class PlanningApi implements SessionApi {
     const match = planOwnerPattern.exec(text)
     if (!match) throw new Error("missing plan owner")
     const slug = match[1]
+    await this.earlyRequests?.(session.id)
     const dependency = slug.endsWith("math-ui") ? ["0001-math-core"] : []
     const path = join(session.directory, "docs", "plans", slug)
     await writeFile(
@@ -244,15 +265,18 @@ class PlanningApi implements SessionApi {
       return "COMPLETE"
     await this.invalidRequests?.(session.id)
     await this.planner.execute(session.id, { action: "checkpoint" }, signal())
-    await this.planner.execute(
-      session.id,
-      {
-        action: "packet",
-        file: "0101-addition.md",
-        instructions: "Add integer addition to src/math.ts and prove INV-1.",
-      },
-      signal(),
-    )
+    const packet = {
+      action: "packet",
+      file: "0101-addition.md",
+      instructions: "Add integer addition to src/math.ts and prove INV-1.",
+    }
+    if (this.controls.has("duplicatePacket")) {
+      this.controls.delete("duplicatePacket")
+      this.duplicatePacketResults = await Promise.allSettled([
+        this.planner.execute(session.id, packet, signal()),
+        this.planner.execute(session.id, packet, signal()),
+      ])
+    } else await this.planner.execute(session.id, packet, signal())
     if (this.controls.has("undelegatedPacket")) {
       await writeFile(join(path, "tasks", "0102-extra.md"), taskPacket())
     }
@@ -507,7 +531,7 @@ test("new plans refuse a gated task even when another task is runnable", async (
     tasks: [task, { ...task, file: "0102-owner", id: "owner", gated: true }],
     checks: [{ name: "group", command: "git diff --check", scope: "integration" as const }],
   }
-  expect(await initialPlanningIssue(plan)).toContain(
+  expect((await initialPlanningIssues(plan))[0]).toContain(
     "authored plans may contain only unattended factory implementation",
   )
 })
@@ -1262,6 +1286,10 @@ test(
       [{ uri: "file:///source/goal.md", mention: undefined }],
       [{ uri: "file:///source/goal.md", mention: undefined }],
     ])
+    expect(api.fileTitles.map((title) => title.split(" · ")[0])).toEqual([
+      "Architect: planning discovery",
+      "Architect: 0001-math-core",
+    ])
     await expect(approvePlanningBranch(root, "math-tools")).rejects.toThrow("clean checkout")
   },
   TEST_TIMEOUT_MS,
@@ -1637,4 +1665,149 @@ test("an abandoned command start releases only an idle request", async () => {
     planner.execute("retained", { action: "discover", objective: "Build math" }, signal()),
   ).resolves.toBeDefined()
   expect(api.files).toHaveLength(1)
+})
+
+test("malformed or duplicate plan briefs fail with a correctable message before any branch", async () => {
+  expect(() => numberPlanBriefs(undefined, [])).toThrow("plans must be an array")
+  expect(() => numberPlanBriefs([null], [])).toThrow("plan brief 1 must be an object")
+  expect(() => numberPlanBriefs([{ slug: 1, objective: "x", dependsOn: [] }], [])).toThrow(
+    "plan brief 1: plan slugs must be lowercase",
+  )
+  expect(() => numberPlanBriefs([{ slug: "math-core", objective: 1, dependsOn: [] }], [])).toThrow(
+    "plan math-core: objective must be a nonempty scope",
+  )
+  expect(() => numberPlanBriefs([{ slug: "math-core", objective: "Add" }], [])).toThrow(
+    "plan math-core: dependsOn must be an array of plan names",
+  )
+  expect(() =>
+    numberPlanBriefs([{ slug: "math-core", objective: "Add", dependsOn: [1] }], []),
+  ).toThrow("dependsOn must be an array of plan names")
+  expect(() =>
+    numberPlanBriefs([briefs[0], { ...briefs[1], dependsOn: ["math-core", "math-core"] }], []),
+  ).toThrow("plan math-ui: dependsOn must not repeat a dependency")
+  const root = await fixture()
+  const { planner, api } = plannerFor(root)
+  await planner.execute("main", { action: "discover", objective: "math" }, signal())
+  await expect(
+    planner.execute(
+      "main",
+      { action: "author", slug: "math-tools", plans: [{ slug: "math-core", objective: "Add" }] },
+      signal(),
+    ),
+  ).rejects.toThrow("dependsOn must be an array")
+  expect(await listPlanningRecords(root)).toEqual([])
+  expect(
+    [...api.sessions.values()].filter((session) => session.title.startsWith("Architect: 000")),
+  ).toHaveLength(0)
+})
+
+test(
+  "discovery reads the base commit in a disposable checkout, ignoring live user edits",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    const started = Promise.withResolvers<void>()
+    const hold = Promise.withResolvers<void>()
+    api.discoveryStarted = () => started.resolve()
+    api.holdDiscovery = () => hold.promise
+    await writeFile(join(root, "README.md"), "# Uncommitted user edit\n")
+    const pending = planner.execute("main", { action: "discover", objective: "math" }, signal())
+    await started.promise
+    const directory = api.discoveryDirectory ?? root
+    expect(directory).not.toBe(root)
+    expect(await readFile(join(directory, "README.md"), "utf8")).toBe("# Fixture\n")
+    await writeFile(join(root, "user-notes.txt"), "the user keeps working")
+    hold.resolve()
+    await expect(pending).resolves.toBeDefined()
+    const worktrees = await gitOk(root, ["worktree", "list", "--porcelain"])
+    expect(worktrees.match(worktreeEntryPattern)).toHaveLength(1)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test("a discovery role that mutates its checkout fails closed and releases it", async () => {
+  const root = await fixture()
+  const { planner, api } = plannerFor(root)
+  api.controls.add("mutateDiscovery")
+  await expect(
+    planner.execute("main", { action: "discover", objective: "math" }, signal()),
+  ).rejects.toThrow("discovery architect mutated its read-only checkout")
+  const worktrees = await gitOk(root, ["worktree", "list", "--porcelain"])
+  expect(worktrees.match(worktreeEntryPattern)).toHaveLength(1)
+  expect(await statusClean(root)).toBe(true)
+})
+
+test(
+  "first plan and integration reviews are full audits; only real prior findings frame a corrective pass",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("rejectPlanOnce").add("rejectIntegrationOnce")
+    await author(planner, [briefs[0]])
+    const planReviews = api.prompts.filter((text) => text.includes("Review ONLY docs/plans/"))
+    expect(planReviews[0]).toContain("Initial independent review of this scope.")
+    expect(planReviews[0]).not.toContain("corrective pass")
+    expect(planReviews[0]).toContain("Host execution evidence")
+    expect(planReviews[1]).toContain("This is a corrective pass")
+    expect(planReviews[1]).toContain("Clarify the public addition interface.")
+    const integrationReviews = api.prompts.filter((text) => text.includes("HIGH-LEVEL integration"))
+    expect(integrationReviews).toHaveLength(2)
+    expect(integrationReviews[0]).toContain("Initial independent review of this scope.")
+    expect(integrationReviews[1]).toContain("This is a corrective pass")
+    expect(integrationReviews[1]).toContain("Clarify the public addition interface.")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "duplicate concurrent packets and an early checkpoint are corrected without aborting the batch",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    let early = true
+    api.earlyRequests = async (sessionId) => {
+      if (!early) return
+      early = false
+      await expect(planner.execute(sessionId, { action: "checkpoint" }, signal())).rejects.toThrow(
+        "checkpoint requires an existing plan document",
+      )
+    }
+    api.controls.add("duplicatePacket")
+    const result = (await author(planner, [briefs[0]])) as { reviewedCommit: string }
+    expect(early).toBe(false)
+    const [admitted, duplicate] = api.duplicatePacketResults
+    expect(admitted?.status).toBe("fulfilled")
+    expect(duplicate?.status).toBe("rejected")
+    expect(String((duplicate as PromiseRejectedResult).reason)).toContain(
+      "packet is already being authored: 0101-addition.md",
+    )
+    expect((await listPlanningRecords(root))[0].readyOid).toBe(result.reviewedCommit)
+    const commits = (planner as unknown as { commits: Map<string, Promise<unknown>> }).commits
+    await Promise.all(commits.values())
+    expect(commits.size).toBe(0)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test("an over-limit architect reply is quoted by head and tail with an omission marker", () => {
+  expect(replyExcerpt("BLOCKED: short")).toBe("BLOCKED: short")
+  const reply = `${"start ".repeat(OVER_LIMIT_REPLY_WORDS)}BLOCKED: packet delegation unavailable`
+  const excerpt = replyExcerpt(reply)
+  expect(excerpt.length).toBeLessThan(reply.length)
+  expect(excerpt).toStartWith("start start")
+  expect(excerpt).toEndWith("BLOCKED: packet delegation unavailable")
+  expect(excerpt).toMatch(omissionMarkerPattern)
+})
+
+test("review snapshots frame entries so shifting a deleted file into its neighbour is detected", async () => {
+  const root = await fixture()
+  const scope = "docs/plans"
+  await mkdir(join(root, scope), { recursive: true })
+  await writeFile(join(root, scope, "a.md"), "alpha")
+  await writeFile(join(root, scope, "b.md"), "beta")
+  const before = await planningSnapshot(root, scope)
+  const bMode = String((await lstat(join(root, scope, "b.md"))).mode)
+  await writeFile(join(root, scope, "a.md"), `alpha${scope}/b.md${bMode}beta`)
+  await rm(join(root, scope, "b.md"))
+  expect(await planningSnapshot(root, scope)).not.toBe(before)
 })
