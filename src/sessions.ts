@@ -47,7 +47,10 @@ export interface SessionApi {
   ) => Promise<unknown>
   /** Remove the adapter's variables only after the role has stopped. */
   clearEnvironment?: (input: { sessionID: string }) => Promise<void>
-  /** Delete a role session after its work has finished. */
+  /**
+   * Delete a child role session whose setup failed (see discardFailedRoleSession);
+   * finished roles are retained for inspection (see finishRoleSession).
+   */
   remove: (input: { sessionID: string }, options?: { signal?: AbortSignal }) => Promise<void>
   /** Admit a prompt; callers must wait separately for the assistant's completed turn. */
   prompt: (
@@ -197,7 +200,7 @@ export function isSessionLostError(value: unknown): boolean {
     const record = node as Record<string, unknown>
     for (const key of LOST_SESSION_FIELDS) {
       const field = record[key]
-      if (typeof field === "string" && lostSessionField(field)) return true
+      if (typeof field === "string" && lostSessionField(key, field)) return true
     }
     node = record.cause
   }
@@ -206,11 +209,22 @@ export function isSessionLostError(value: unknown): boolean {
 
 const LOST_SESSION_FIELDS = ["name", "_tag", "type", "code", "message"] as const
 
-function lostSessionField(field: string): boolean {
+/**
+ * Whether one diagnostic field names session loss. Structured tag fields must
+ * equal a known tag exactly; the free-text `message` matches only a sentence
+ * that starts with the tag or describes the session itself, so a provider or
+ * tool failure that merely embeds a tag mid-text stays a terminal turn failure.
+ */
+function lostSessionField(key: (typeof LOST_SESSION_FIELDS)[number], field: string): boolean {
+  if (key !== "message") {
+    return (
+      field === "session.not-found" ||
+      field === "session.not_found" ||
+      LOST_SESSION_TAG_PATTERN.test(field)
+    )
+  }
   return (
-    field === "session.not-found" ||
-    field === "session.not_found" ||
-    LOST_SESSION_TAG_PATTERN.test(field) ||
+    LOST_SESSION_MESSAGE_TAG_PATTERN.test(field) ||
     LOST_SESSION_MESSAGE_PATTERN.test(field) ||
     LOST_SESSION_STATE_PATTERN.test(field)
   )
@@ -226,7 +240,10 @@ function throwIfSessionLost(error: unknown, sessionId: string): void {
 /** Bound for one host session request (lookup, move, admission); it never bounds role work itself. */
 export const HOST_REQUEST_TIMEOUT_MS = 30_000
 const HOST_REQUEST_TIMEOUT_MESSAGE = "host request timed out"
-const LOST_SESSION_TAG_PATTERN = /Session\.?NotFound(?:Error)?/u
+const LOST_SESSION_TAG_PATTERN = /^Session\.?NotFound(?:Error)?$/u
+// A message may lead with the host tag ("Session.NotFoundError: ses_1"), but a
+// tag embedded later in the text belongs to some other failure.
+const LOST_SESSION_MESSAGE_TAG_PATTERN = /^Session\.?NotFound(?:Error)?\b/u
 // Free-text fallbacks are anchored to a sentence about the session itself
 // ("Session not found", "session ses_1 was deleted"), so a provider or tool
 // failure that merely mentions a session ("session.failed: Model not found")
@@ -535,8 +552,10 @@ function extractAssistantText(
  * is the worker, so the user can interject mid-run — their message and its
  * reply land between factory turns — and the last assistant message alone
  * would then be the wrong one. Tool-call continuations are skipped in favor of
- * the final assistant response before the next user message. Falls back to the last assistant message when
- * the prompt is not found in the context (hosts that reshape injected text).
+ * the final assistant response before the next user message. Only when no admission ID
+ * is known does it fall back to the last assistant message for a prompt not found in
+ * the context (hosts that reshape injected text); with an admission ID that is not
+ * found it returns undefined rather than guess.
  */
 export function extractReplyAfter(
   messages: readonly unknown[],
@@ -598,7 +617,8 @@ export interface SpawnOptions {
    * `provider/model` id (optional `#variant`). Required: a model-less child
    * session is resolved by the host to an arbitrary catalog default the
    * caller never chose, so every spawn must carry an explicit model — the
-   * role's `factory.toml` value.
+   * role's configured override, or the invoking chat's selected model
+   * including its variant (the orchestrator and roles without an override).
    */
   model: string
   /** Optional user-facing startup notice; the host still supplies child and model metadata. */
@@ -898,7 +918,9 @@ export async function boundedTurn<T>(
 /**
  * Submit a prompt to a session, wait for the turn to end, and return the
  * reply that answers it (see extractReplyAfter), never a pre-existing reply.
- * Transport/observation failures retry with doubling backoff without resubmission;
+ * Transport/observation failures retry with doubling backoff: a prompt confirmed
+ * admitted is never resubmitted, while one whose admission was not confirmed is
+ * retried under the same idempotent admission ID;
  * explicit failed-turn diagnostics are surfaced immediately, not retried as missing text.
  * @throws {TransientError} When the initial attempt and all retries fail.
  * @throws {SessionTurnError} When the host reports a terminal turn failure or rejects a permanent request.

@@ -1373,6 +1373,10 @@ describe("session-loss classification", () => {
       { status: 404, message: "session prompt failed: file not found" },
       new Error("session prompt failed: file does not exist"),
       new Error("Agent not found for session"),
+      new Error("tool browser_open failed: upstream SessionNotFoundError for remote tab"),
+      { name: "ToolError", message: "remote Session.NotFound while opening tab" },
+      { _tag: "UpstreamSessionNotFoundError" },
+      { code: "SessionNotFoundError: remote tab" },
     ])
       expect(isSessionLostError(value)).toBe(false)
   })
