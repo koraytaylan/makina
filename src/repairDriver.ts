@@ -143,15 +143,17 @@ export class RepairDriver implements TaskDriver {
     required: readonly string[],
     signal: AbortSignal,
   ): Promise<TaskProgress> {
-    if ((await repairSnapshot(this.options.root)) !== this.revision)
-      return this.reject(
-        "Repository changed after repair; re-establish and verify the repair before review",
-      )
+    const afterRepair = await this.changedRejection(
+      "Repository changed after repair; re-establish and verify the repair before review",
+      signal,
+    )
+    if (afterRepair) return afterRepair
     const reply = await this.worker("reviewer", instructions, signal)
-    if ((await repairSnapshot(this.options.root)) !== this.revision)
-      return this.reject(
-        "Reviewer changed the repository; review is invalid and the changes must be investigated, not accepted",
-      )
+    const afterReview = await this.changedRejection(
+      "Reviewer changed the repository; review is invalid and the changes must be investigated, not accepted",
+      signal,
+    )
+    if (afterReview) return afterReview
     const parsed = parseReview(reply)
     if (!parsed)
       return this.fail(
@@ -181,13 +183,33 @@ export class RepairDriver implements TaskDriver {
         `Host continuation proof failed after independent ACCEPT: ${errorMessage(error)}`,
       )
     }
-    if ((await repairSnapshot(this.options.root)) !== this.revision)
-      return this.reject(
-        "Repository changed during the final continuation proof; obtain fresh review",
-      )
+    const afterProof = await this.changedRejection(
+      "Repository changed during the final continuation proof; obtain fresh review",
+      signal,
+    )
+    if (afterProof) return afterProof
     const evidence = `Targeted plans repaired and independently verified.\n${executionEvidence.join("\n")}\n${this.report}\n${reply}`
     this.terminal = { stage: "done", done: true, evidence, outcome: { ok: true, detail: evidence } }
     return this.terminal
+  }
+
+  /**
+   * Compare a fresh host snapshot with the repaired revision: a rejection with
+   * `changed` when they differ, a host snapshot failure (never blamed on a role)
+   * when the snapshot itself fails, or undefined when the repository is unchanged.
+   */
+  private async changedRejection(
+    changed: string,
+    signal: AbortSignal,
+  ): Promise<TaskProgress | undefined> {
+    let snapshot: string
+    try {
+      snapshot = await repairSnapshot(this.options.root)
+    } catch (error) {
+      signal.throwIfAborted()
+      return this.reject(`Host repair snapshot failed: ${errorMessage(error)}`)
+    }
+    return snapshot === this.revision ? undefined : this.reject(changed)
   }
 
   /** Host-owned continuation and feasibility proofs for each target, in order. */
@@ -393,8 +415,13 @@ function reviewProofIssue(review: Record<string, unknown>): string | undefined {
   if (reviewProofs(review)) return undefined
   if (Array.isArray(review.checks)) {
     const index = review.checks.findIndex(
+      // Only an observed integer exit code can disagree with its expectation; a missing
+      // or malformed one falls through to the schema message naming `integer exitCode`.
       (check) =>
-        check && typeof check === "object" && check.exitCode !== (check.expectedExitCode ?? 0),
+        check &&
+        typeof check === "object" &&
+        Number.isInteger(check.exitCode) &&
+        check.exitCode !== (check.expectedExitCode ?? 0),
     )
     if (index >= 0)
       return `checks[${index}] has exitCode different from expectedExitCode (default 0); declare intentional negative-test expectedExitCode as a JSON field, not inside output`
@@ -510,16 +537,21 @@ const PLAN_RECORD_REFERENCE = new RegExp(`(?:^|/)${RegExp.escape(PLAN_RECORDS_RO
 /** Sentence punctuation or a directory slash trailing a referenced slug. */
 const TRAILING_REFERENCE_PUNCTUATION = /[.!?/]+$/u
 
+/**
+ * An all-numeric slug-shaped word such as the date `2026-10-20`; free text never
+ * binds it as a plan, though an explicit `docs/plans/<slug>` record path still does.
+ */
+const NUMERIC_SLUG_WORD = /^\d{4}(?:-\d+)+$/u
+
 /** Plan slugs a free-text repair request names explicitly, as bare slugs or record paths. */
 export function namedRepairPlans(instructions: string): string[] {
-  const slugs = instructions
-    .split(PLAN_REFERENCE_SEPARATORS)
-    .map((word) => {
-      const token = word.replace(TRAILING_REFERENCE_PUNCTUATION, "")
-      const record = PLAN_RECORD_REFERENCE.exec(token)?.[1] ?? token.split("/")[0] ?? ""
-      return record.replace(TRAILING_REFERENCE_PUNCTUATION, "")
-    })
-    .filter((slug) => planDirectoryPattern.test(slug))
+  const slugs = instructions.split(PLAN_REFERENCE_SEPARATORS).flatMap((word) => {
+    const token = word.replace(TRAILING_REFERENCE_PUNCTUATION, "")
+    const record = PLAN_RECORD_REFERENCE.exec(token)?.[1]
+    const slug = (record ?? token.split("/")[0] ?? "").replace(TRAILING_REFERENCE_PUNCTUATION, "")
+    if (!planDirectoryPattern.test(slug)) return []
+    return record === undefined && NUMERIC_SLUG_WORD.test(slug) ? [] : [slug]
+  })
   return [...new Set(slugs)]
 }
 
@@ -527,7 +559,8 @@ export function namedRepairPlans(instructions: string): string[] {
  * The host-owned repair scope, fixed at admission: every plan the request names
  * explicitly, or, when it names none, every published plan with an unlanded saved
  * run (including active or unreadable ones, so their verification fails closed).
- * Decimal plan numbers in free text are too ambiguous to bind and are not targets.
+ * Decimal plan numbers and all-numeric words such as dates in free text are too
+ * ambiguous to bind and are not targets.
  * @throws {Error} When the request names a plan that does not exist under docs/plans.
  */
 export async function repairRequiredTargets(root: string, instructions: string): Promise<string[]> {
@@ -565,7 +598,7 @@ async function interruptedPlans(root: string): Promise<string[]> {
 
 /**
  * Hash everything a read-only reviewer could change to influence host verification:
- * every ref, the worktree registry, the root and every owned factory checkout
+ * every ref, the live (non-prunable) worktree registry, the root and every owned factory checkout
  * (HEAD, branch, index, working tree and untracked bytes, recursing into
  * untracked nested repositories via {@link frameRepository}), plan records,
  * factory settings and every saved run checkpoint. Every git stream and entry is length-framed into
@@ -579,9 +612,12 @@ export async function repairSnapshot(root: string): Promise<string> {
     gitOk(root, ["for-each-ref", "--format=%(refname) %(objectname)"]),
     gitOk(root, ["worktree", "list", "--porcelain", "-z"]),
   ])
-  for (const stream of [head, refs, worktrees]) frameRecord(hash, stream)
+  // Host proofs prune stale registrations repository-wide, so only live ones are framed;
+  // deleting a live checkout still changes this listing because it becomes prunable.
+  const live = liveWorktreeListing(worktrees)
+  for (const stream of [head, refs, live]) frameRecord(hash, stream)
   await frameRepository(hash, root)
-  const owned = await ownedWorktrees(root, worktrees)
+  const owned = await ownedWorktrees(root, live)
   frameRecord(hash, String(owned.length))
   // One running hash: owned checkouts and records are framed strictly in sorted order.
   await forEachSequentially(owned, async (path) => {
@@ -595,7 +631,35 @@ export async function repairSnapshot(root: string): Promise<string> {
   return hash.digest("hex")
 }
 
-/** Registered worktrees inside the factory state directory, whether or not they still exist. */
+/** Separates records of a `git worktree list --porcelain -z` stream; fields are never empty. */
+const WORKTREE_RECORD_SEPARATOR = "\0\0"
+/** The porcelain attribute git sets on a registration whose checkout directory is gone. */
+const PRUNABLE_WORKTREE_FIELD = "prunable"
+
+/**
+ * The porcelain worktree listing without prunable records, which any
+ * `git worktree prune` (including the host's own disposable-checkout cleanup)
+ * may remove at any moment. A locked registration is never prunable and stays.
+ */
+function liveWorktreeListing(listing: string): string {
+  return listing
+    .split(WORKTREE_RECORD_SEPARATOR)
+    .filter(
+      (record) =>
+        !record
+          .split("\0")
+          .some(
+            (field) =>
+              field === PRUNABLE_WORKTREE_FIELD || field.startsWith(`${PRUNABLE_WORKTREE_FIELD} `),
+          ),
+    )
+    .join(WORKTREE_RECORD_SEPARATOR)
+}
+
+/**
+ * Live registered worktrees inside the factory state directory; a locked
+ * registration whose directory vanished is still listed and framed as missing.
+ */
 async function ownedWorktrees(root: string, listing: string): Promise<string[]> {
   const factories = [factoryDir(root), factoryDir(await realpath(root))]
   return listing
