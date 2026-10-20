@@ -1,4 +1,6 @@
+import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { gitOk, revParse, statusClean } from "./git.ts"
 import {
   finishRoleSession,
   forwardActivityWarnings,
@@ -16,7 +18,8 @@ import { architectVerificationRules } from "./verification.ts"
 
 /** Bound supplemental coordinator instructions and role summaries independently of task duration. */
 export const TASK_INSTRUCTIONS_LIMIT = 4000
-const MAX_INSTRUCTIONS_CHARACTERS = TASK_INSTRUCTIONS_LIMIT
+/** Abbreviated object id length used when naming commits in refusals. */
+const SHORT_OID_LENGTH = 10
 const REGISTRY_KEY = Symbol.for("opencode-makina.active-task-orchestrators")
 
 /** An active task conversation that drives its own scoped tools and owns its role children. */
@@ -62,6 +65,11 @@ interface ActiveTask {
   consulted: boolean
   controller: AbortController
   pending?: Promise<TaskProgress>
+  /**
+   * Set when a read-only consultation mutated the checkout beyond host
+   * restoration; every later action is refused so the task fails closed.
+   */
+  poisoned?: string
 }
 
 // Root-location plugin instances and hot reloads must share the same live task bindings.
@@ -85,6 +93,7 @@ export async function executeTaskAction(
 ): Promise<TaskProgress> {
   const entry = activeTasks().get(sessionId)
   if (!entry) throw new Error("refused: this session is not an active task orchestrator")
+  if (entry.poisoned) throw new Error(`refused: ${entry.poisoned}`)
   const request = taskRequest(input)
   if (entry.busy) throw new Error("refused: this task already has an action in flight")
   if (entry.progress.done) return entry.progress
@@ -111,13 +120,15 @@ function taskRequest(input: unknown): { action: "advance" | "architect"; instruc
   ) {
     throw new Error("refused: task requests accept only action and instructions")
   }
-  const request = (input ?? {}) as { action?: unknown; instructions?: unknown }
+  const request = input as { action?: unknown; instructions?: unknown }
   if (request.action !== "advance" && request.action !== "architect") {
     throw new Error("refused: task action must be advance or architect")
   }
   const instructions = request.instructions ?? ""
-  if (typeof instructions !== "string" || instructions.length > MAX_INSTRUCTIONS_CHARACTERS) {
-    throw new Error("refused: task instructions must be a string of at most 4000 characters")
+  if (typeof instructions !== "string" || instructions.length > TASK_INSTRUCTIONS_LIMIT) {
+    throw new Error(
+      `refused: task instructions must be a string of at most ${TASK_INSTRUCTIONS_LIMIT} characters`,
+    )
   }
   return { action: request.action, instructions }
 }
@@ -137,7 +148,7 @@ async function performTaskAction(
       throw new Error("refused: one architect consultation is allowed before each developer pass")
     }
     entry.consulted = true
-    const evidence = await consultArchitect(entry.task, request.instructions, signal)
+    const evidence = await consultArchitect(entry, request.instructions, signal)
     return { ...entry.progress, evidence }
   }
   const progress = await entry.driver.advance(request.instructions, signal)
@@ -214,7 +225,7 @@ ${task.brief}`
   }
   if (!(entry.progress.done && entry.progress.outcome)) {
     throw new Error(
-      `task ${task.slug}: orchestrator ended before its task reached a verified terminal state`,
+      `task ${task.slug}: orchestrator ended before its task reached a verified terminal state${entry.poisoned ? `: ${entry.poisoned}` : ""}`,
     )
   }
   return { outcome: entry.progress.outcome, summary }
@@ -236,11 +247,20 @@ export async function orchestratorStage(task: TaskOrchestrator, stage: string): 
   })
 }
 
+/**
+ * Run the one read-only architecture consultation. The architect keeps its
+ * unrestricted host permissions, so read-only scope is enforced by host
+ * snapshots: the checkout's HEAD, branch, index, working tree and untracked
+ * files must be unchanged after the turn, whether it replied or failed.
+ * @throws {Error} When the consultation changed the checkout; its advice is never returned as evidence.
+ */
 async function consultArchitect(
-  task: TaskOrchestrator,
+  entry: ActiveTask,
   question: string,
   signal: AbortSignal,
 ): Promise<string> {
+  const { task } = entry
+  const before = await checkoutState(task.worktree)
   const api = taskRoleApi(task.api, task.id)
   const id = await spawnSession(api, {
     ...task.spawn,
@@ -252,17 +272,90 @@ async function consultArchitect(
     unrestrictedVerification: true,
     permissions: architectVerificationRules(),
   })
+  let outcome: { reply: string } | { error: unknown }
   try {
-    const reply = await promptAndExtract(
-      api,
-      id,
-      `You are a read-only task architect advising the task orchestrator; do not implement, edit, approve, or spawn agents; you are exempt from worker verification restrictions and may run bounded shell diagnostics or heavy checks when needed, preserving host-owned Git and plan-record boundaries.\n\n${task.brief}\n\nQuestion:\n${question}`,
-      { ...task.turns, signal },
-    )
-    const advice = reply.slice(0, MAX_INSTRUCTIONS_CHARACTERS)
-    return advice
+    outcome = {
+      reply: await promptAndExtract(
+        api,
+        id,
+        `You are a read-only task architect advising the task orchestrator; do not implement, edit, approve, or spawn agents; you are exempt from worker verification restrictions and may run bounded shell diagnostics or heavy checks when needed, preserving host-owned Git and plan-record boundaries.\n\n${task.brief}\n\nQuestion:\n${question}`,
+        { ...task.turns, signal },
+      ),
+    }
+  } catch (error) {
+    outcome = { error }
   } finally {
+    // Interrupt the architect before judging the checkout so it cannot keep mutating it.
     await finishRoleSession(api, task.id, id)
+  }
+  await assertReadOnlyConsultation(entry, before, "error" in outcome ? outcome.error : undefined)
+  if ("error" in outcome) throw outcome.error
+  return outcome.reply.slice(0, TASK_INSTRUCTIONS_LIMIT)
+}
+
+/** Host-observed checkout identity a read-only role must leave untouched. */
+interface CheckoutState {
+  head: string
+  branch: string
+  clean: boolean
+  snapshot: string
+}
+
+// Git commands run in sequence so concurrent status refreshes never contend for the index lock.
+async function checkoutState(worktree: string): Promise<CheckoutState> {
+  const head = await revParse(worktree, "HEAD")
+  const branch = (await gitOk(worktree, ["branch", "--show-current"])).trim()
+  const clean = await statusClean(worktree)
+  const snapshot = await checkoutSnapshot(worktree)
+  return { head, branch, clean, snapshot }
+}
+
+function sameCheckout(left: CheckoutState, right: CheckoutState): boolean {
+  return (
+    left.head === right.head && left.branch === right.branch && left.snapshot === right.snapshot
+  )
+}
+
+/**
+ * Fail closed when a consultation changed the checkout. A previously clean
+ * checkout is restored exactly (branch, HEAD, tracked and non-ignored
+ * untracked files) and the action is refused; a mutation the host cannot undo
+ * poisons the binding so the task stops instead of building on it.
+ */
+async function assertReadOnlyConsultation(
+  entry: ActiveTask,
+  before: CheckoutState,
+  cause: unknown,
+): Promise<void> {
+  const { worktree } = entry.task
+  const after = await checkoutState(worktree)
+  if (sameCheckout(before, after)) return
+  const detail = `the read-only architect consultation changed the task checkout ${worktree} (HEAD ${before.head.slice(0, SHORT_OID_LENGTH)} -> ${after.head.slice(0, SHORT_OID_LENGTH)}${before.branch === after.branch ? "" : `, branch ${before.branch || "detached"} -> ${after.branch || "detached"}`})`
+  if (before.clean && (await restoreCheckout(worktree, before))) {
+    throw new Error(
+      `refused: ${detail}; the host restored the pre-consultation checkout and its advice is not evidence`,
+      { cause },
+    )
+  }
+  entry.poisoned = `${detail} and the host could not restore it; the task stops for authorized recovery`
+  throw new Error(`refused: ${entry.poisoned}`, { cause })
+}
+
+/** Return a formerly clean checkout to its recorded branch and commit; true only when verified identical. */
+async function restoreCheckout(worktree: string, before: CheckoutState): Promise<boolean> {
+  try {
+    await gitOk(
+      worktree,
+      before.branch
+        ? ["checkout", "--force", before.branch]
+        : ["checkout", "--force", "--detach", before.head],
+    )
+    await gitOk(worktree, ["reset", "--hard", before.head])
+    // Without -x, ignored dependency and build output survives.
+    await gitOk(worktree, ["clean", "-fd"])
+    return sameCheckout(before, await checkoutState(worktree))
+  } catch {
+    return false
   }
 }
 
@@ -285,7 +378,7 @@ export async function finishTaskOrchestrator(
   await roleMilestone(
     task.api,
     task.parentId,
-    `Task ${task.slug} ${stage}: ${outcome.detail}\n${summary.slice(0, MAX_INSTRUCTIONS_CHARACTERS)}${warnings.length > 0 ? `\nTask activity warning(s): ${warnings.join("; ")}` : ""}`,
+    `Task ${task.slug} ${stage}: ${outcome.detail}\n${summary.slice(0, TASK_INSTRUCTIONS_LIMIT)}${warnings.length > 0 ? `\nTask activity warning(s): ${warnings.join("; ")}` : ""}`,
     { childSessionID: task.id, task: task.slug, role: "orchestrator", stage },
   )
 }

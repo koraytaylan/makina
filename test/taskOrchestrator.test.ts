@@ -1,4 +1,8 @@
-import { expect, test } from "bun:test"
+import { afterAll, expect, test } from "bun:test"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { gitOk, revParse, statusClean } from "../src/git.ts"
 import { type SessionApi, takeActivityWarnings } from "../src/sessions.ts"
 import {
   driveTaskOrchestrator,
@@ -19,7 +23,30 @@ const COMPLETE = {
   outcome: { ok: true, detail: "landed as abc" },
 } satisfies TaskProgress
 
-function fixture(model: (text: string, sessionId: string) => Promise<string> | string) {
+const repositories: string[] = []
+
+afterAll(async () => {
+  await Promise.all(repositories.map((root) => rm(root, { recursive: true, force: true })))
+})
+
+/** A real committed checkout, so read-only consultation snapshots observe actual Git state. */
+async function repository(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "makina-task-orchestrator-"))
+  repositories.push(root)
+  await gitOk(root, ["init", "--quiet", "--initial-branch=task"])
+  await gitOk(root, ["config", "user.email", "test@example.invalid"])
+  await gitOk(root, ["config", "user.name", "Test"])
+  await gitOk(root, ["config", "commit.gpgsign", "false"])
+  await writeFile(join(root, "README.md"), "# task\n")
+  await gitOk(root, ["add", "README.md"])
+  await gitOk(root, ["commit", "--quiet", "-m", "chore: seed task checkout"])
+  return root
+}
+
+function fixture(
+  model: (text: string, sessionId: string) => Promise<string> | string,
+  worktree = "/owned/worktree",
+) {
   const prompts: Array<{ sessionID: string; text: string }> = []
   const created: Record<string, unknown>[] = []
   const notices: Record<string, unknown>[] = []
@@ -31,7 +58,7 @@ function fixture(model: (text: string, sessionId: string) => Promise<string> | s
       created.push(input ?? {})
       return Promise.resolve({ id: "architect" })
     },
-    get: () => Promise.resolve({ location: { directory: "/owned/worktree" } }),
+    get: () => Promise.resolve({ location: { directory: worktree } }),
     move: () => Promise.resolve(),
     environment: () => Promise.resolve(),
     remove: () => Promise.reject(new Error("must retain transcripts")),
@@ -63,7 +90,7 @@ function fixture(model: (text: string, sessionId: string) => Promise<string> | s
       return Promise.resolve()
     },
   }
-  const task = taskFor(api)
+  const task = { ...taskFor(api), worktree }
   return { task, api, prompts, created, notices, titles, interrupted }
 }
 
@@ -295,6 +322,7 @@ test("the coordinator can recover from ending early, but only by completing its 
 })
 
 test("architect consultation is a nested, read-only action requested by the task coordinator", async () => {
+  const worktree = await repository()
   const h = fixture(async (_text, id) => {
     if (id === "architect") {
       expect(verificationShellRestricted(id)).toBe(false)
@@ -316,16 +344,84 @@ test("architect consultation is a nested, read-only action requested by the task
       new AbortController().signal,
     )
     return "Used architecture guidance and completed the task."
-  })
+  }, worktree)
   h.task.architectGates = [{ name: "heavy", command: "true", scope: "integration" }]
   await driveTaskOrchestrator(h.task, driver())
   expect(h.created[0]).toMatchObject({
     parentID: "orchestrator",
     title: "Architect: 0101-add-result · test/architect",
-    location: { directory: "/owned/worktree" },
+    location: { directory: worktree },
   })
   expect(h.created[0]?.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
   expect(h.interrupted).toEqual(["architect", "orchestrator"])
+})
+
+test("a consultation that edits and commits is refused and the clean checkout is restored", async () => {
+  const worktree = await repository()
+  const head = await revParse(worktree, "HEAD")
+  const advanced: string[] = []
+  const h = fixture(async (_text, id) => {
+    if (id === "architect") {
+      await writeFile(join(worktree, "README.md"), "# rewritten\n")
+      await writeFile(join(worktree, "scratch.txt"), "untracked\n")
+      await gitOk(worktree, ["add", "README.md"])
+      await gitOk(worktree, ["commit", "--quiet", "-m", "chore: architect edit"])
+      return "Use the boundary I just rewrote."
+    }
+    await expect(
+      executeTaskAction(id, { action: "architect", instructions: "Where?" }, AbortSignal.any([])),
+    ).rejects.toThrow("the host restored the pre-consultation checkout")
+    advanced.push((await executeTaskAction(id, { action: "advance" }, AbortSignal.any([]))).stage)
+    return "Completed without the refused advice."
+  }, worktree)
+  expect((await driveTaskOrchestrator(h.task, driver())).outcome.ok).toBe(true)
+  expect(advanced).toEqual(["done"])
+  expect(await revParse(worktree, "HEAD")).toBe(head)
+  expect(await statusClean(worktree)).toBe(true)
+  expect(await Bun.file(join(worktree, "README.md")).text()).toBe("# task\n")
+  expect(await Bun.file(join(worktree, "scratch.txt")).exists()).toBe(false)
+})
+
+test("a consultation that mutates a dirty checkout poisons the task so it fails closed", async () => {
+  const worktree = await repository()
+  await writeFile(join(worktree, "README.md"), "# pending host edit\n")
+  const h = fixture(async (_text, id) => {
+    if (id === "architect") {
+      await writeFile(join(worktree, "README.md"), "# architect edit\n")
+      return "advice"
+    }
+    await expect(
+      executeTaskAction(id, { action: "architect", instructions: "Where?" }, AbortSignal.any([])),
+    ).rejects.toThrow("the host could not restore it")
+    await expect(executeTaskAction(id, { action: "advance" }, AbortSignal.any([]))).rejects.toThrow(
+      "read-only architect consultation changed the task checkout",
+    )
+    return "Tried to continue."
+  }, worktree)
+  await expect(driveTaskOrchestrator(h.task, driver())).rejects.toThrow(
+    "the host could not restore it",
+  )
+  expect(await Bun.file(join(worktree, "README.md")).text()).toBe("# architect edit\n")
+})
+
+test("a failed consultation turn is still checked for checkout mutations", async () => {
+  const worktree = await repository()
+  const h = fixture(async (_text, id) => {
+    if (id === "architect") {
+      await writeFile(join(worktree, "leftover.txt"), "partial\n")
+      throw new Error("architect turn failed")
+    }
+    const refusal = await executeTaskAction(
+      id,
+      { action: "architect", instructions: "Where?" },
+      AbortSignal.any([]),
+    ).catch((error: unknown) => error)
+    expect(String(refusal)).toContain("changed the task checkout")
+    await executeTaskAction(id, { action: "advance" }, AbortSignal.any([]))
+    return "done"
+  }, worktree)
+  expect((await driveTaskOrchestrator(h.task, driver())).outcome.ok).toBe(true)
+  expect(await statusClean(worktree)).toBe(true)
 })
 
 test("a resumed architect takeover exposes retained diagnostics and cannot become a read-only consultation", async () => {
@@ -378,12 +474,13 @@ test("stages and the task orchestrator's final reply report upwards without star
 })
 
 test("title updates remain readable for live task bindings created before the numbered-title reload", async () => {
+  const worktree = await repository()
   const h = fixture(async (_text, id) => {
     if (id === "architect") return "advice"
     await executeTaskAction(id, { action: "architect" }, new AbortController().signal)
     await executeTaskAction(id, { action: "advance" }, new AbortController().signal)
     return "done"
-  })
+  }, worktree)
   h.task.file = undefined
   await orchestratorStage(h.task, "develop")
   await driveTaskOrchestrator(h.task, driver())
