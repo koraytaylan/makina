@@ -1,20 +1,47 @@
 import { jsonSpans } from "./jsonSpans.ts"
 
+/** A whole-line ``` or ```json fence; its content starts right after the opening line's newline. */
 const JSON_FENCE = /^```(?:json)?[^\S\n]*\r?\n([\s\S]*?)^```[^\S\n]*$/gmu
 // Distinguish object fields (including incomplete competing payloads) from prose brace expansions.
 const JSON_OBJECT_START = /\{\s*(?:"|\}|[\w$]+\s*:)/u
 
+/** One fenced block of a reply: the whole fence's bounds and its content's bounds, as offsets. */
+export interface JsonFence {
+  start: number
+  end: number
+  contentStart: number
+  contentEnd: number
+}
+
+/**
+ * Every fence {@link structuredReply} counts, in order. The single fence
+ * definition, so callers that strip fences see exactly the fences it judges.
+ */
+export function jsonFences(text: string): JsonFence[] {
+  return [...text.matchAll(JSON_FENCE)].map((fence) => {
+    const [whole, content = ""] = fence
+    // The opening line holds no newline before its own, so the first one ends it.
+    const contentStart = fence.index + whole.indexOf("\n") + 1
+    return {
+      start: fence.index,
+      end: fence.index + whole.length,
+      contentStart,
+      contentEnd: contentStart + content.length,
+    }
+  })
+}
+
 function replyPayload(text: string): unknown {
-  const fences = [...text.matchAll(JSON_FENCE)]
+  const fences = jsonFences(text)
   if (fences.length > 1) return null
   try {
     return JSON.parse(text)
   } catch {
     const fence = fences[0]
     if (fence) {
-      const outside = text.slice(0, fence.index) + text.slice(fence.index + fence[0].length)
+      const outside = text.slice(0, fence.start) + text.slice(fence.end)
       if (JSON_OBJECT_START.test(outside)) return null
-      return JSON.parse(fence[1])
+      return JSON.parse(text.slice(fence.contentStart, fence.contentEnd))
     }
     const spans = jsonSpans(text).filter(([candidateStart, candidateEnd]) =>
       JSON_OBJECT_START.test(text.slice(candidateStart, candidateEnd)),

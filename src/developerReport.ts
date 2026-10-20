@@ -1,5 +1,5 @@
 import { jsonSpans } from "./jsonSpans.ts"
-import { structuredReply } from "./structuredReply.ts"
+import { jsonFences, structuredReply } from "./structuredReply.ts"
 
 /** Keys that mark a decision object wherever they appear, whatever their value. */
 const DECISION_KEYS: ReadonlySet<string> = new Set([
@@ -35,11 +35,6 @@ function reportEntry([key, value]: [string, unknown]): boolean {
   return key === "failed" && !(typeof value === "number" && Number.isFinite(value))
 }
 
-/**
- * The fences structuredReply counts, with content indices. It mirrors that
- * module's pattern so a fence emptied here is exactly one it would see.
- */
-const JSON_FENCE = /^```(?:json)?[^\S\n]*\r?\n([\s\S]*?)^```[^\S\n]*$/dgmu
 const WHITESPACE_ONLY = /^\s*$/u
 
 /**
@@ -48,13 +43,13 @@ const WHITESPACE_ONLY = /^\s*$/u
  * A fence with any other content stays, so competing decisions still fail closed.
  */
 function diagnosticBounds(text: string, start: number, end: number): [number, number] {
-  for (const fence of text.matchAll(JSON_FENCE)) {
-    const content = fence.indices?.[1]
-    if (!content || start < content[0] || end > content[1]) continue
+  // structuredReply's own fences, so a fence emptied here is exactly one it would see.
+  for (const fence of jsonFences(text)) {
+    if (start < fence.contentStart || end > fence.contentEnd) continue
     const emptied =
-      WHITESPACE_ONLY.test(text.slice(content[0], start)) &&
-      WHITESPACE_ONLY.test(text.slice(end, content[1]))
-    return emptied ? [fence.index, fence.index + fence[0].length] : [start, end]
+      WHITESPACE_ONLY.test(text.slice(fence.contentStart, start)) &&
+      WHITESPACE_ONLY.test(text.slice(end, fence.contentEnd))
+    return emptied ? [fence.start, fence.end] : [start, end]
   }
   return [start, end]
 }

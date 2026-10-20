@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { jsonSpans } from "../src/jsonSpans.ts"
-import { structuredReply } from "../src/structuredReply.ts"
+import { jsonFences, structuredReply } from "../src/structuredReply.ts"
 import { parseVerdict } from "../src/verdict.ts"
 
 const cleanReview = JSON.stringify({ findings: [] })
@@ -72,4 +72,18 @@ test("a stray prose brace before competing payloads stays ambiguous", () => {
   const rejected = JSON.stringify({ findings: [{ severity: "high" }] })
   expect(structuredReply([strayBrace, cleanReview, rejected].join("\n"))).toBeNull()
   expect(structuredReply([strayBrace, cleanReview, '{"status":'].join("\n"))).toBeNull()
+})
+
+test("jsonFences reports each whole fence and its exact content bounds", () => {
+  const text = 'note\n```json  \r\n{"a":1}\n```\nmid\n```\n\n```\n'
+  expect(
+    jsonFences(text).map((match) => [
+      text.slice(match.start, match.end),
+      text.slice(match.contentStart, match.contentEnd),
+    ]),
+  ).toEqual([
+    ['```json  \r\n{"a":1}\n```', '{"a":1}\n'],
+    ["```\n\n```", "\n"],
+  ])
+  expect(jsonFences("no fences here")).toEqual([])
 })
