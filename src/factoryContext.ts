@@ -1,0 +1,365 @@
+import { readFile, stat, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { stopRequested, taskState } from "./checkpoint.ts"
+import { errorMessage } from "./errorMessage.ts"
+import { withFrontmatter } from "./plan.ts"
+import { type FactoryActivity, writeFactoryActivity } from "./progress.ts"
+import type { InstructionFiles } from "./prompts.ts"
+import { repairRunPlanRecord } from "./repair.ts"
+import { DASHBOARD_STOP_REASON } from "./runControl.ts"
+import {
+  finishRoleSession,
+  type SessionApi,
+  SessionLostError,
+  SessionNoReplyError,
+  type SpawnOptions,
+  spawnSession,
+} from "./sessions.ts"
+import { TASK_INSTRUCTIONS_LIMIT, type TaskOrchestrator } from "./taskOrchestrator.ts"
+import type { Checkpoint, FactoryConfig, Finding, Plan, Task } from "./types.ts"
+
+/** Role summaries share the task coordinator's instruction bound. */
+export const MAX_ROLE_SUMMARY_CHARACTERS = TASK_INSTRUCTIONS_LIMIT
+
+/**
+ * Task-level budget of fresh-session restarts for lost or silent role sessions
+ * and coordinators: it accumulates across stages and survives checkpoint
+ * resumes (persisted as `transientRetries`), and only an explicit retry of a
+ * failed task resets it. A lost host session is not a code failure.
+ */
+export const MAX_ROLE_SESSION_RECOVERIES = 3
+
+/** Prior findings are verification context, not a second full evidence transcript. */
+const PRIOR_FINDING_NOTE_LIMIT = 1000
+
+/** Host states that require a fresh role conversation rather than another turn on the dead one. */
+export function isRecoverableRoleSession(error: unknown): boolean {
+  return error instanceof SessionLostError || error instanceof SessionNoReplyError
+}
+
+/**
+ * Developer and reviewer tool rules: raw shell is denied entirely, so git
+ * history stays host-owned and configured lightweight checks reach the host
+ * only through `makina_verify`; role subagents never spawn further subagents
+ * or start nested implementation runs.
+ */
+const ROLE_TOOL_RULES = [
+  { action: "shell", resource: "*", effect: "deny" },
+  { action: "makina_verify", resource: "*", effect: "allow" },
+  { action: "subagent", resource: "*", effect: "deny" },
+  { action: "makina_implement", resource: "*", effect: "deny" },
+  { action: "makina_task", resource: "*", effect: "deny" },
+]
+
+/**
+ * The plan record is host-owned: during a run no role subagent may edit any
+ * file under the plan directory — PLAN.md, ARCHITECTURE.md, STATUS.md, or a
+ * task packet. Only the factory writes status and merged_as, through its own
+ * filesystem calls rather than the agent permission surface. Both the
+ * repository-relative and any-prefix forms are denied so the rule matches
+ * whether the edit resource is reported relative to the session directory or
+ * absolute.
+ */
+function planRecordRules(plan: Plan): Array<{ action: string; resource: string; effect: string }> {
+  return [
+    { action: "edit", resource: `${plan.relPath}/**`, effect: "deny" },
+    { action: "edit", resource: `**/${plan.relPath}/**`, effect: "deny" },
+  ]
+}
+
+/** Developers build, but never edit the plan record and never write git history. */
+export function developerRules(
+  plan: Plan,
+): Array<{ action: string; resource: string; effect: string }> {
+  return [
+    { action: "*", resource: "*", effect: "deny" },
+    ...["read", "grep", "glob", "edit", "execute", "external_directory"].map((action) => ({
+      action,
+      resource: "*",
+      effect: "allow",
+    })),
+    ...ROLE_TOOL_RULES,
+    ...planRecordRules(plan),
+  ]
+}
+
+/** Reviewers judge but never build: all edits denied, on top of the developer denials. */
+export function reviewerRules(
+  plan: Plan,
+): Array<{ action: string; resource: string; effect: string }> {
+  return [...developerRules(plan), { action: "edit", resource: "*", effect: "deny" }]
+}
+
+/** Host capabilities and validated inputs for a run rooted on the configured base branch. */
+export interface FactoryDeps {
+  api: SessionApi
+  root: string
+  plan: Plan
+  config: FactoryConfig
+  /** Delivery stamped on every factory turn — the command's own delivery. */
+  delivery?: "steer" | "queue"
+  invokingSessionID: string
+  /** Resolved main-chat model; task coordinators never inherit a role override. */
+  orchestratorModel?: string
+  /** Present only in the host-owned execution context of one task. */
+  taskOrchestrator?: TaskOrchestrator
+  /** Cancellation of the currently executing task-orchestrator tool. */
+  taskSignal?: AbortSignal
+  /** Run cancellation: dashboard stop, plugin unload, or caller interruption. */
+  signal?: AbortSignal
+  /** Track every spawned role session so a stop can interrupt it through the host. */
+  trackSession?: (sessionId: string) => void
+  untrackSession?: (sessionId: string) => void
+  log: (message: string) => void
+  /**
+   * Reports whether a model is available to this opencode instance in the
+   * given directory. When provided, every configured role model is checked
+   * against it at run start so a wrong id refuses the run instead of letting
+   * opencode silently substitute an arbitrary model from the catalog.
+   */
+  modelExists?: (
+    ref: { providerID: string; id: string; variant?: string },
+    directory: string,
+  ) => Promise<boolean>
+}
+
+/** Task-level success or failure returned to the scheduler with a reportable explanation. */
+export interface TaskOutcome {
+  task: Task
+  ok: boolean
+  detail: string
+  /** A run stop interrupted the task; it is resumable at its persisted stage, not failed. */
+  stopped?: boolean
+}
+
+/** Shared worker state; tasks are removed from the queue synchronously before execution begins. */
+export interface TaskPoolState {
+  statuses: Map<string, string>
+  runnable: Task[]
+  skipped: string[]
+  failed: string[]
+  queue: Task[]
+  active: number
+  wakeups: Array<() => void>
+}
+
+/** Serialize host-owned plan-branch mutations behind one per-run landing chain. */
+export type LandingSerializer = <T>(fn: () => Promise<T>) => Promise<T>
+
+/** Shared worker-pool state each task worker claims from. */
+export interface TaskPoolContext {
+  pool: TaskPoolState
+  checkpoint: Checkpoint
+  serialized: LandingSerializer
+}
+
+/** The checkpoint, task and landing chain one task landing or conflict replay mutates. */
+export interface TaskLandingOptions {
+  checkpoint: Checkpoint
+  task: Task
+  serialized: LandingSerializer
+}
+
+/**
+ * Inputs of one scheduled task run before its worktree context is prepared,
+ * and of its landing, whose conflict replay records outcomes in the same
+ * pool-wide task statuses.
+ */
+export interface TaskRunOptions extends TaskLandingOptions {
+  statuses: Map<string, string>
+}
+
+/** Completed worker-pool state and serialization hooks carried into integration and landing. */
+export interface FactoryExecutionState extends TaskPoolState {
+  checkpoint: Checkpoint
+  serialized: LandingSerializer
+  planBranch: string
+  integrationWorktree: string
+}
+
+/** Mutable lifecycle context for one owned task worktree and its optional developer session. */
+export interface TaskRunContext {
+  deps: FactoryDeps
+  checkpoint: Checkpoint
+  task: Task
+  statuses: Map<string, string>
+  serialized: LandingSerializer
+  tstate: ReturnType<typeof taskState>
+  worktree: string
+  taskBranch: string
+  developerSessionId?: string
+  developed: boolean
+  instructions: InstructionFiles
+  gatesOutput?: string
+}
+
+export function pathPresent(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    () => false,
+  )
+}
+
+export async function writeTaskStatus(
+  workdir: string,
+  plan: Plan,
+  task: Task,
+  updates: Record<string, string>,
+): Promise<void> {
+  const path = join(workdir, plan.relPath, "tasks", `${task.file}.md`)
+  const text = await readFile(path, "utf8")
+  await writeFile(path, withFrontmatter(text, updates))
+}
+
+/** Spawn a role session and register it for immediate host interruption on stop. */
+export async function spawnTrackedSession(
+  deps: FactoryDeps,
+  options: SpawnOptions,
+): Promise<string> {
+  const id = await spawnSession(deps.api, options)
+  deps.trackSession?.(id)
+  return id
+}
+
+/** Finish and unregister a role session after its host turn is cancelled. */
+export async function finishTrackedSession(
+  deps: FactoryDeps,
+  parentId: string,
+  sessionId: string,
+): Promise<void> {
+  try {
+    await finishRoleSession(deps.api, parentId, sessionId)
+  } finally {
+    deps.untrackSession?.(sessionId)
+  }
+}
+
+/** The caller-supplied fields of one activity snapshot; the clock fields are stamped on build. */
+export type ActivityInput = Omit<FactoryActivity, "updatedAt" | "lastProgressAt">
+
+/** Build one activity snapshot with a consistent clock. */
+export function factoryActivity(input: ActivityInput): FactoryActivity {
+  const now = Date.now()
+  return { ...input, updatedAt: now, lastProgressAt: now }
+}
+
+/** Replace this plan's activity snapshot with a freshly stamped one. */
+export function publishActivity(deps: FactoryDeps, input: ActivityInput): Promise<void> {
+  return writeFactoryActivity(deps.root, deps.plan.slug, factoryActivity(input))
+}
+
+/** Minor observations are recorded follow-ups; blockers and majors must be fixed. */
+export function blockingFindings(findings: Finding[]): Finding[] {
+  return findings.filter((finding) => finding.severity !== "minor")
+}
+
+/** Bound prior-finding prose before carrying it into the next delta packet. */
+export function compactFindings(findings: Finding[]): Finding[] {
+  return findings.map((finding) =>
+    finding.note && finding.note.length > PRIOR_FINDING_NOTE_LIMIT
+      ? { ...finding, note: `${finding.note.slice(0, PRIOR_FINDING_NOTE_LIMIT)}…` }
+      : finding,
+  )
+}
+
+export function runStopRequested(deps: FactoryDeps): Promise<boolean> {
+  if (deps.signal?.aborted) return Promise.resolve(true)
+  return stopRequested(deps.root, deps.plan.slug)
+}
+
+/** Name the actual stop source so a report never says only that the run stopped. */
+export function stopCause(deps: FactoryDeps): string {
+  if (deps.signal?.aborted) {
+    const reason = deps.signal.reason
+    if (reason instanceof Error && reason.message === DASHBOARD_STOP_REASON) {
+      return reason.message
+    }
+    if (reason instanceof Error && reason.message) return `interrupted: ${reason.message}`
+    if (typeof reason === "string" && reason.trim() !== "") return `interrupted: ${reason}`
+    return "interrupted by the host or tool"
+  }
+  return DASHBOARD_STOP_REASON
+}
+
+/**
+ * The run's pinned model for one role. {@link resolveRoleDependencies} pins
+ * every role before dispatch, so an absent model is a host invariant breach
+ * that fails closed rather than letting the catalog default substitute one.
+ * @throws {Error} When the role model was never resolved.
+ */
+export function resolvedRoleModel(
+  config: FactoryConfig,
+  role: "developer" | "reviewer" | "architect",
+): string {
+  const model = config.models[role]
+  if (!model) {
+    throw new Error(
+      `refused: the ${role} model was not resolved before dispatch; a role never falls back to a catalog default`,
+    )
+  }
+  return model
+}
+
+/** Repair once at a verification boundary; changed documents invalidate earlier acceptance. */
+export async function repairFactoryPlanRecord(
+  deps: FactoryDeps,
+  checkpoint: Checkpoint,
+  worktree: string,
+): Promise<boolean> {
+  try {
+    const repair = await repairRunPlanRecord(worktree, deps.plan, checkpoint)
+    if (repair.changes.length === 0) return false
+    deps.log(
+      `Factory ${deps.plan.slug}: repaired plan record (${repair.changes.join("; ")})${repair.commit ? ` as ${repair.commit.slice(0, 10)}` : ""}; continuing with fresh verification.`,
+    )
+    return true
+  } catch (error) {
+    throw new Error(
+      `failed: automatic plan-record repair failed: ${errorMessage(error)} — the plan branch ${checkpoint.planBranch} is preserved`,
+      { cause: error },
+    )
+  }
+}
+
+export type IntegrationRound =
+  | { kind: "accept"; detail?: string; followUps?: Finding[] }
+  | { kind: "stop" }
+  | { kind: "blocked"; detail: string }
+  | { kind: "retry"; detail: string }
+  | { kind: "amend"; detail: string }
+  | {
+      kind: "fix"
+      changed: boolean
+      detail: string
+      /** Review finding count; absent for gate or record-repair rounds. */
+      findings?: number
+      /** False when the review produced no valid/complete verdict, never progress. */
+      complete?: boolean
+    }
+
+/**
+ * An accepted integration names its closing round and the minor findings it
+ * accepted as follow-ups, which the host records durably at landing; a
+ * refusal names its cause.
+ */
+export type IntegrationOutcome =
+  | { ok: true; rounds: number; followUps: Finding[] }
+  | { ok: false; detail: string }
+
+/** The accepted branch of {@link IntegrationOutcome} that completion records and landing consume. */
+export type IntegrationAcceptance = Extract<IntegrationOutcome, { ok: true }>
+
+/** Persisted integration-loop progress; {@link integrationReview} always initializes it. */
+export type IntegrationProgress = NonNullable<Checkpoint["integration"]>
+
+/** One integration round's inputs, carrying the loop's initialized progress record. */
+export interface IntegrationRoundOptions {
+  deps: FactoryDeps
+  checkpoint: Checkpoint
+  integrationWorktree: string
+  round: number
+  failures: { previous?: string }
+  progress: IntegrationProgress
+}
+
+export class IntegrationReviewStoppedError extends Error {}
