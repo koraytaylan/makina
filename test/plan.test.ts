@@ -10,7 +10,13 @@ import {
   planCommandPrefixPattern,
   repairCommandPrefixPattern,
 } from "../src/patterns.ts"
-import { loadPlan, readFrontmatter, validatePlan, withFrontmatter } from "../src/plan.ts"
+import {
+  loadPlan,
+  packetFilenameId,
+  readFrontmatter,
+  validatePlan,
+  withFrontmatter,
+} from "../src/plan.ts"
 
 const STATE_SECTION = /## State/u
 const MISSING_PLAN_FILE = /PLAN\.md/u
@@ -750,4 +756,12 @@ test("a missing ARCHITECTURE.md is one issue without missing-section noise", asy
   const { issues } = await validatePlan(planDir)
   expect(issues).toContain("plan is missing ARCHITECTURE.md")
   expect(issues.some((issue) => issue.startsWith("ARCHITECTURE.md is missing"))).toBe(false)
+})
+
+test("a packet filename id follows the exact WWSS-task-id.md contract", () => {
+  expect(packetFilenameId("0101-build-api.md")).toBe("build-api")
+  expect(packetFilenameId("101-build-api.md")).toBeUndefined()
+  expect(packetFilenameId("0101-Build.md")).toBeUndefined()
+  expect(packetFilenameId("0101-build.md.bak")).toBeUndefined()
+  expect(packetFilenameId("tasks/0101-build.md")).toBeUndefined()
 })

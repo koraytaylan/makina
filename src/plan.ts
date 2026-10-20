@@ -32,7 +32,8 @@ class PlanError extends Error {}
  */
 export const INTEGRATION_CHECKOUT_NAME = "plan"
 
-const FILE_PATTERN = /^(\d{4})-([a-z0-9-]+)\.md$/u
+/** The `WWSS-task-id.md` packet filename contract; group 2 is the named task `id`. */
+const FILE_PATTERN = /^(\d{4})-(?<id>[a-z0-9-]+)\.md$/u
 const KINDS: TaskKind[] = ["task", "chore"]
 const MAX_TASK_STEPS = 6
 const MINIMUM_DONE_WHEN_LENGTH = 8
@@ -92,6 +93,14 @@ const TRAILING_SLASHES_PATTERN = /\/+$/u
 const REPOSITORY_ROOT = "."
 const WORD_CHARACTER_PATTERN = /[\p{L}\p{N}_]/u
 const REQUIRED_ARCHITECTURE_SECTIONS = ["Invariants", "State", "Untrusted inputs"]
+
+/**
+ * The task id a packet filename carries under the exact `WWSS-task-id.md`
+ * contract the loader validates, or `undefined` for any other name.
+ */
+export function packetFilenameId(name: string): string | undefined {
+  return FILE_PATTERN.exec(name)?.groups?.id
+}
 
 /** Normalize the common authoring synonym to the factory's canonical status. */
 export function normalizeTaskStatus(value: unknown): TaskStatus | undefined {

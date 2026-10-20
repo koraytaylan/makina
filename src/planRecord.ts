@@ -84,6 +84,16 @@ export function progressDocument(path: string, planRelPath: string): boolean {
   return documentKind(path, planRelPath) !== "other"
 }
 
+/**
+ * Whether a repository-relative path is one of this plan's task packets, a
+ * direct `tasks/` child classified relative to the plan directory, so a plan
+ * whose own path contains a `tasks/` segment never has its PLAN.md or
+ * STATUS.md mistaken for a packet.
+ */
+export function taskPacketDocument(path: string, planRelPath: string): boolean {
+  return documentKind(path, planRelPath) === "task"
+}
+
 /** The role a plan-record path plays, decided by its location relative to the plan directory. */
 type DocumentKind = "plan" | "status" | "task" | "other"
 

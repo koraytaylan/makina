@@ -11,6 +11,7 @@ import {
   planRecordIntegrityIssues,
   repairedPlanDocument,
   restorePlanRecord,
+  taskPacketDocument,
 } from "../src/planRecord.ts"
 import { recordPlanRun } from "../src/status.ts"
 
@@ -516,4 +517,14 @@ describe("plan-record integrity: nested Markdown under tasks/", () => {
       .replace('merged_as: ""', 'merged_as: "abc"')
     expect(repairedPlanDocument(nested, TASK("c"), current, PLAN_REL)).toBe(TASK("c"))
   })
+})
+
+test("a task packet document is a direct tasks/ child relative to its own plan directory", () => {
+  const plan = "docs/plans/tasks/0001-plan"
+  expect(taskPacketDocument(`${plan}/tasks/0101-build.md`, plan)).toBe(true)
+  expect(taskPacketDocument(`${plan}/PLAN.md`, plan)).toBe(false)
+  expect(taskPacketDocument(`${plan}/STATUS.md`, plan)).toBe(false)
+  expect(taskPacketDocument(`${plan}/tasks/nested/0101-build.md`, plan)).toBe(false)
+  expect(taskPacketDocument("docs/plans/tasks/0101-build.md", plan)).toBe(false)
+  expect(taskPacketDocument(`${plan}-other/tasks/0101-build.md`, plan)).toBe(false)
 })

@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises"
-import { join, relative } from "node:path"
+import { basename, join, relative } from "node:path"
 import { git, gitOk, isAncestor, revParse } from "./git.ts"
-import { normalizeTaskStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
+import { normalizeTaskStatus, packetFilenameId, readFrontmatter, withFrontmatter } from "./plan.ts"
 import { PLAN_DOCUMENTS } from "./planPaths.ts"
 import {
   approvedPlanRef,
@@ -10,6 +10,7 @@ import {
   progressDocument,
   repairedPlanDocument,
   restorePlanRecord,
+  taskPacketDocument,
 } from "./planRecord.ts"
 import { forEachSequentially } from "./sequential.ts"
 import type { Checkpoint, Plan } from "./types.ts"
@@ -18,24 +19,6 @@ import type { Checkpoint, Plan } from "./types.ts"
 export interface RunPlanRepair {
   changes: string[]
   commit?: string
-}
-
-/** A task packet's location relative to its plan directory, as the plan record classifies it. */
-const TASK_PACKET_RELATIVE = /^tasks\/(?<name>[^/]+\.md)$/u
-
-/** A packet filename's task id, matching the `WWSS-task-id.md` filename contract exactly. */
-const TASK_PACKET_FILENAME = /^\d{4}-(?<id>[a-z0-9-]+)\.md$/u
-
-/**
- * The filename of a task packet directly under this plan's `tasks/` directory,
- * classified relative to the plan directory so a plan whose own path contains a
- * `tasks/` segment never has its PLAN.md or STATUS.md mistaken for a packet.
- */
-function taskPacketName(path: string, planRelPath: string): string | undefined {
-  if (!path.startsWith(`${planRelPath}/`)) {
-    return undefined
-  }
-  return TASK_PACKET_RELATIVE.exec(path.slice(planRelPath.length + 1))?.groups?.name
 }
 
 interface RepairDocument {
@@ -64,7 +47,7 @@ export async function inspectRunPlanRecord(
   await forEachSequentially(files, async ([path, entry]) => {
     if (!progressDocument(path, plan.relPath)) return
     const current = currentFiles.get(path)
-    const id = TASK_PACKET_FILENAME.exec(taskPacketName(path, plan.relPath) ?? "")?.groups?.id
+    const id = taskPacketDocument(path, plan.relPath) ? packetFilenameId(basename(path)) : undefined
     const recover = id !== undefined && done.has(id)
     if (entry.oid === current?.oid && !recover) return
     const approvedText = await gitOk(worktree, ["show", `${approved}:${path}`])
@@ -196,7 +179,7 @@ async function recoveredTaskProgress(options: {
   head: string
 }): Promise<string> {
   const { worktree, path, planRelPath, approved, text, checkpoint, head } = options
-  if (taskPacketName(path, planRelPath) === undefined) return text
+  if (!taskPacketDocument(path, planRelPath)) return text
   const id = approvedTaskId(path, approved)
   const progress = checkpoint.tasks[id]
   if (progress?.stage !== "done") {
