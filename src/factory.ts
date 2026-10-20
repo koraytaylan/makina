@@ -3125,16 +3125,34 @@ async function integrationReviewRound(options: IntegrationRoundOptions): Promise
     progress,
   })
   if (protectedRecord) return protectedRecord
+  return await integrationFixPass(options, findings, blocking)
+}
+
+/**
+ * Send a rejected review's blocking findings to one fix pass. The in-flight
+ * action is persisted first so a thrown fix-pass failure still names this
+ * round's review rather than an earlier settled round.
+ */
+async function integrationFixPass(
+  options: IntegrationRoundOptions,
+  findings: Finding[],
+  blocking: Finding[],
+): Promise<IntegrationRound> {
+  const { deps, checkpoint, integrationWorktree, round, progress } = options
+  const minor = findings.length - blocking.length
   deps.log(
-    `integration round ${round}: REJECT with ${blocking.length} blocking finding(s) (${findings.length - blocking.length} minor recorded), running a fix pass`,
+    `integration round ${round}: REJECT with ${blocking.length} blocking finding(s) (${minor} minor recorded), running a fix pass`,
   )
+  const rejected = `round ${round}: review rejected ${blocking.length} blocking finding(s) (${minor} minor recorded)`
+  progress.lastDetail = `${rejected}; fix pass running`
+  await saveCheckpoint(deps.root, checkpoint)
   const changed = await integrationFix(deps, { integrationWorktree, findings: blocking, round })
   return {
     kind: "fix",
     changed,
     findings: blocking.length,
     complete: true,
-    detail: `round ${round}: review rejected ${blocking.length} blocking finding(s) (${findings.length - blocking.length} minor recorded); fix pass ${changed ? "committed changes" : "made no product change"}`,
+    detail: `${rejected}; fix pass ${changed ? "committed changes" : "made no product change"}`,
   }
 }
 
@@ -3190,9 +3208,11 @@ async function protectedRecordBlock(options: {
       `the approved plan revision ${approved.slice(0, 10)} has no owner authorization record at ${planAuthorizationRelPath(deps.plan)}`,
     )
   }
-  progress.amendmentAttempts = (progress.amendmentAttempts ?? 0) + 1
-  await saveCheckpoint(deps.root, checkpoint)
   const escalation = `round ${round}: review requires a protected plan-record change (${finding.title}); escalating one owner-authorized amendment to the architect`
+  progress.amendmentAttempts = (progress.amendmentAttempts ?? 0) + 1
+  // Persist the in-flight action so a thrown amendment failure still names it.
+  progress.lastDetail = escalation
+  await saveCheckpoint(deps.root, checkpoint)
   deps.log(escalation)
   await roleMilestone(deps.api, deps.invokingSessionID, escalation, {
     stage: "review",

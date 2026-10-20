@@ -1126,6 +1126,58 @@ test(
 )
 
 test(
+  "a dashboard stop during a task review discards the verdict and resumes with a fresh review",
+  async () => {
+    let reviews = 0
+    const h = await harness("stop-during-review", "true", {
+      develop: DEVELOP,
+      review: async () => {
+        reviews++
+        if (reviews === 1) {
+          // The stop lands while the reviewer is mid-turn; the verdict it sends
+          // only after the host interrupts it must not count.
+          const interrupted = h.api.interrupted.length
+          await requestStop(h.root, "0001-add-math-module")
+          await pollUntil(
+            () => h.api.interrupted.length > interrupted,
+            Date.now() + INTERRUPT_WAIT_MS,
+          )
+        }
+        return verdictReply("ACCEPT")
+      },
+      integration: ACCEPT,
+    })
+    const stopped = await h.run()
+    expect(stopped).toStartWith("stopped safely:")
+    expect(stopped).toContain("reason: stop requested from the dashboard")
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    expect(checkpoint?.phase).toBe("stopped")
+    expect(checkpoint?.stopReason).toBe("stop requested from the dashboard")
+    const task = checkpoint?.tasks["add-math-functions"]
+    expect(task?.stage).toBe("review")
+    expect(task?.reviewAttempts).toBe(0)
+    expect(task?.developerFailureCount ?? 0).toBe(0)
+    expect(task?.failureReason).toBeUndefined()
+    expect(task?.landingOid).toBeUndefined()
+    expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
+      "mark task add-math-functions failed",
+    )
+    const reviewsBeforeResume = reviews
+    expect(await h.run()).toStartWith("completed:")
+    // The resumed task is reviewed afresh at its persisted stage instead of redeveloping.
+    expect(reviews).toBeGreaterThan(reviewsBeforeResume)
+    expect(
+      h.api.prompts.filter(
+        (prompt) =>
+          prompt.startsWith("You are the factory developer") &&
+          prompt.includes("# Task 0101-add-math-functions"),
+      ),
+    ).toHaveLength(1)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "task gates that rewrite project files fail their proof instead of reaching review",
   async () => {
     const h = await harness("gate-rewrites-source", "true", {
@@ -3097,6 +3149,54 @@ test("an amendment architect that edits the owner authorization record is refuse
       "utf8",
     ),
   ).not.toContain("Weakened criterion.")
+})
+
+test("an amendment architect that edits outside the plan record fails closed uncommitted", async () => {
+  const h = await harness("amendment-outside-record", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: () =>
+      verdictReply("REJECT", [
+        {
+          title: "the approved criterion needs an amendment",
+          severity: "major",
+          file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
+        },
+      ]),
+    amendment: async ({ prompt }) => {
+      const criterion = criterionFileOf(prompt)
+      await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmended criterion.\n`)
+      // An implementation edit smuggled in beside the authorized plan-record change.
+      const checkout = join(criterion, "..", "..", "..", "..", "..")
+      await writeFile(join(checkout, "src", "mathmod.ts"), "export const smuggled = true\n")
+      await writeFile(join(checkout, "smuggled-evidence.txt"), "fabricated proof\n")
+      return "Amended the criterion and adjusted the implementation to match."
+    },
+  })
+  await seedOwnerAuthorization(h.root)
+  const rejection = await h.run().then(
+    () => undefined,
+    (thrown: unknown) => thrown,
+  )
+  expect(rejection).toBeInstanceOf(Error)
+  const message = (rejection as Error).message
+  expect(message).toContain(
+    "Plan amendment architect changed paths outside the plan record: src/mathmod.ts, smuggled-evidence.txt",
+  )
+  expect(message).toContain(
+    "; last action: round 1: review requires a protected plan-record change (the approved criterion needs an amendment); escalating one owner-authorized amendment to the architect",
+  )
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  expect(checkpoint?.phase).toBe("failed")
+  expect(checkpoint?.failureReason).toBe(message)
+  expect(checkpoint?.planApproved).toBeUndefined()
+  expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
+    "record owner-authorized amendment",
+  )
+  expect(await readFile(join(h.root, "src", "mathmod.ts"), "utf8").catch(() => "")).not.toContain(
+    "smuggled",
+  )
+  expect(await gitOk(h.root, ["log", "-1", "--format=%s"])).not.toStartWith("chore: land plan")
 })
 
 test("a repeated protected-record finding does not spend a second amendment", async () => {
@@ -5193,7 +5293,10 @@ test("a thrown integration failure names the last integration action", async () 
   expect(rejection).toBeInstanceOf(Error)
   const message = (rejection as Error).message
   expect(message).toContain("fixer unavailable")
-  expect(message).toContain("; last action: round 1: review rejected 1 blocking finding(s)")
+  // The in-flight round-2 fix pass is the last action, not the settled round 1.
+  expect(message).toContain(
+    "; last action: round 2: review rejected 1 blocking finding(s) (0 minor recorded); fix pass running",
+  )
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
   expect(checkpoint?.phase).toBe("failed")
   expect(checkpoint?.failureReason).toBe(message)
@@ -5219,4 +5322,48 @@ test("a squash landing never commits force-staged local settings the plan did no
   expect(landed).not.toContain(".makina/factory.toml")
   expect(await gitOk(h.root, ["ls-files", "--", ".makina/factory.toml"])).toBe("")
   expect(await Bun.file(join(h.root, ".makina/factory.toml")).text()).toBe(settings)
+})
+
+/** `git rev-list --parents` fields for a merge commit: the commit and its two parents. */
+const MERGE_COMMIT_PARENTS_LINE_FIELDS = 3
+
+test("a merge landing records the plan branch history and accepted follow-ups in a merge commit", async () => {
+  const h = await harness("merge-landing", "bun run checks/verify-mathmod.ts", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: () =>
+      verdictReply("REJECT", [
+        { title: "typo in a comment", severity: "minor", file: "src/mathmod.ts:1" },
+      ]),
+  })
+  h.config.landStrategy = "merge"
+  const base = await gitOk(h.root, ["rev-parse", "HEAD"])
+  const report = await h.run()
+  expect(report).toStartWith("completed: plan 0001-add-math-module — 2/2 task(s) landed")
+  expect(report).toContain("(merge)")
+  const parents = (await gitOk(h.root, ["rev-list", "--parents", "-n", "1", "HEAD"]))
+    .trim()
+    .split(" ")
+  // A true merge commit whose plan-branch parent is not already on the base line.
+  expect(parents).toHaveLength(MERGE_COMMIT_PARENTS_LINE_FIELDS)
+  const [, baseParent, planParent] = parents as [string, string, string]
+  const isAncestor = async (ancestor: string, descendant: string): Promise<boolean> =>
+    (await sh(h.root, `git merge-base --is-ancestor ${ancestor} ${descendant}`)).code === 0
+  expect(await isAncestor(base.trim(), baseParent)).toBe(true)
+  expect(await isAncestor(planParent, baseParent)).toBe(false)
+  const message = await gitOk(h.root, ["log", "-1", "--format=%B"])
+  expect(message).toStartWith("chore: merge plan 0001-add-math-module")
+  expect(message).toContain(
+    "Follow-ups (minor integration findings accepted at review):\n- [minor] typo in a comment (src/mathmod.ts:1)",
+  )
+  // The plan branch's individual task landings remain reachable through the merge.
+  const history = await gitOk(h.root, ["log", "--format=%s", `${base.trim()}..HEAD`])
+  expect(history.split("\n").filter(Boolean).length).toBeGreaterThan(1)
+  expect((await sh(h.root, "bun run checks/verify-mathmod.ts")).code).toBe(0)
+  expect((await sh(h.root, "bun run checks/verify-mathops.ts")).code).toBe(0)
+  expect((await sh(h.root, "git status --porcelain")).output.trim()).toBe("")
+  expect((await sh(h.root, "git branch --list 'plan/*' 'makina/*'")).output.trim()).toBe("")
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("landed")
+  const board = await Bun.file(join(h.root, "docs/plans/STATUS.md")).text()
+  expect(board).toContain("| 2/2 |")
 })
