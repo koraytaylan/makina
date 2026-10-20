@@ -254,7 +254,10 @@ async function admitLockedRun(
  * Execute or resume an approved plan through development, gates, review, and landing.
  * Requires a clean checkout on the configured base branch and completed plan dependencies.
  * The host owns commits, worktrees, and checkpoint writes; interrupted work is preserved.
- * Returns a human-readable outcome or preflight refusal and always releases an acquired lock.
+ * Test seam: awaits {@link startFactory}'s admission and background outcome;
+ * production (src/plugin.ts) calls {@link startFactory} directly. Returns a
+ * human-readable outcome or preflight refusal; the lock is released by
+ * {@link startFactory} before this resolves.
  * @throws {Error} When lock acquisition or host lifecycle operations fail.
  */
 export async function runFactory(deps: FactoryDeps): Promise<string> {
@@ -412,26 +415,41 @@ function stoppedBeforeStart(deps: FactoryDeps): string {
 }
 
 /**
+ * Whether an error is purely the stop's own fallout: the run signal's reason,
+ * an abort, an interrupted session turn or a stopped integration review
+ * anywhere in its cause chain, or a non-empty aggregate (such as the worker
+ * pool's) whose every member is fallout. One memo is shared across the whole
+ * walk: an error repeated in an aggregate keeps its verdict, and an error
+ * reached again while still being classified (a cycle) counts as no fallout.
+ */
+function isStopFallout(
+  error: unknown,
+  signal: AbortSignal | undefined,
+  memo: Map<unknown, boolean> = new Map(),
+): boolean {
+  if (error === undefined || error === null) return false
+  const known = memo.get(error)
+  if (known !== undefined) return known
+  memo.set(error, false)
+  const fallout =
+    (signal?.aborted === true && error === signal.reason) ||
+    (error as { name?: unknown }).name === "AbortError" ||
+    error instanceof SessionInterruptedError ||
+    error instanceof IntegrationReviewStoppedError ||
+    (error instanceof AggregateError && error.errors.length > 0
+      ? error.errors.every((member) => isStopFallout(member, signal, memo))
+      : error instanceof Error && isStopFallout(error.cause, signal, memo))
+  memo.set(error, fallout)
+  return fallout
+}
+
+/**
  * Suffix naming a real failure that coincided with a stop, or nothing when the
- * error is the stop's own fallout: the run signal's reason, an abort, an
- * interrupted session turn or a stopped integration review anywhere in its
- * cause chain. The chain is walked with a visited set so a cycle terminates.
+ * error is the stop's own fallout ({@link isStopFallout}); a single real
+ * failure inside a mixed aggregate is still reported.
  */
 function concurrentFailure(error: unknown, signal: AbortSignal | undefined): string {
-  const seen = new Set<unknown>()
-  for (let current = error; current !== undefined && current !== null; ) {
-    if (seen.has(current)) break
-    seen.add(current)
-    if (
-      (signal?.aborted && current === signal.reason) ||
-      (current as { name?: unknown }).name === "AbortError" ||
-      current instanceof SessionInterruptedError ||
-      current instanceof IntegrationReviewStoppedError
-    )
-      return ""
-    current = current instanceof Error ? current.cause : undefined
-  }
-  return `; concurrent failure: ${errorMessage(error)}`
+  return isStopFallout(error, signal) ? "" : `; concurrent failure: ${errorMessage(error)}`
 }
 
 /** Name the stop cause, landed tasks and last integration action after an interrupted run. */

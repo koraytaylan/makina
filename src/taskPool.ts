@@ -125,6 +125,6 @@ async function executeQueuedTask(
   }
   const landedCount = pool.runnable.filter((item) => pool.statuses.get(item.id) === "done").length
   log(
-    `factory ${plan.slug}: ${landedCount}/${pool.runnable.length} landed — ${task.id} ${taskOutcomeLabel(outcome)}`,
+    `Factory ${plan.slug}: ${landedCount}/${pool.runnable.length} landed — ${task.id} ${taskOutcomeLabel(outcome)}`,
   )
 }

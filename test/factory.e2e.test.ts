@@ -2152,7 +2152,7 @@ test(
     )
     expect(
       h.logs.some((line) =>
-        line.startsWith("factory 0001-add-math-module: 2/2 landed — add-negate-function landed"),
+        line.startsWith("Factory 0001-add-math-module: 2/2 landed — add-negate-function landed"),
       ),
     ).toBe(true)
   },
@@ -6798,6 +6798,73 @@ test("a real failure coinciding with a dashboard stop keeps the stop label and n
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
   expect(checkpoint?.phase).toBe("stopped")
   expect(checkpoint?.stopReason).toBe(reason)
+})
+
+/**
+ * Request a dashboard stop when the landed first task's coordinator is
+ * interrupted at the end of its drive, then fail that interruption, so the
+ * coordinator lifecycle rejects its pool worker after the landing and the pool
+ * raises that rejection in an AggregateError.
+ */
+function failLandedCoordinatorInterrupt(h: Harness, failure: () => Error): () => boolean {
+  const interrupt = h.api.interrupt.bind(h.api)
+  let failed = false
+  h.api.interrupt = async (input: { sessionID: string }): Promise<unknown> => {
+    const coordinator = h.api.created.findIndex((entry) =>
+      String(entry.title).startsWith("Task orchestrator: 0101-add-math-functions"),
+    )
+    const landed =
+      (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]?.stage ===
+      "done"
+    if (!failed && landed && input.sessionID === `child-${coordinator + 1}`) {
+      failed = true
+      await requestStop(h.root, "0001-add-math-module", "dashboard")
+      throw failure()
+    }
+    return interrupt(input)
+  }
+  return () => failed
+}
+
+test("a landed task's coordinator interrupted by a dashboard stop reports only the stop cause", async () => {
+  const h = await harness("landed-coordinator-stop", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const failed = failLandedCoordinatorInterrupt(
+    h,
+    () => new DOMException("coordinator interruption aborted by the stop", "AbortError"),
+  )
+  const report = await h.run()
+  expect(failed()).toBe(true)
+  expect(report).toStartWith("stopped safely: 1/2 task(s) landed")
+  // Worker-pool rejections that are all stop fallout never read as a concurrent failure.
+  expect(report).not.toContain("concurrent failure")
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  expect(checkpoint?.phase).toBe("stopped")
+  expect(checkpoint?.stopReason).toBe("stop requested from the dashboard")
+})
+
+test("a real coordinator failure beside a dashboard stop is still named as a concurrent failure", async () => {
+  const h = await harness("landed-coordinator-failure", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const failed = failLandedCoordinatorInterrupt(
+    h,
+    () => new Error("host session store unavailable"),
+  )
+  const report = await h.run()
+  expect(failed()).toBe(true)
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  expect(checkpoint?.phase).toBe("stopped")
+  expect(checkpoint?.stopReason).toStartWith(
+    "stop requested from the dashboard; concurrent failure: factory workers failed: cannot confirm interruption of role session",
+  )
+  expect(checkpoint?.stopReason).toEndWith("host session store unavailable")
+  expect(report).toContain(`reason: ${checkpoint?.stopReason};`)
 })
 
 test("a squash landing never commits force-staged local settings the plan did not change", async () => {

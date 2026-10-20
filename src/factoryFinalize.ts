@@ -86,7 +86,7 @@ async function taskPoolResult(
     const cause = await persistStop(deps, checkpoint)
     const landed = runnable.filter((task) => statuses.get(task.id) === "done").length
     log(
-      `factory ${plan.slug}: stopped before integration (${landed}/${runnable.length} landed); in-flight role work was interrupted; reason: ${cause}`,
+      `Factory ${plan.slug}: stopped before integration (${landed}/${runnable.length} landed); in-flight role work was interrupted; reason: ${cause}`,
     )
     return `stopped safely: ${landed}/${runnable.length} task(s) landed; reason: ${cause}; in-flight role work was interrupted and only landed tasks are kept on the plan branch ${planBranch}, which is preserved — resume with /makina-implement ${plan.slug}`
   }
