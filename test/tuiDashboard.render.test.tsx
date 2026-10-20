@@ -1093,6 +1093,9 @@ test("a failed run request releases the admission guard at once", async () => {
 
 test("an expired admission window reuses the recorded run session instead of creating one", async () => {
   await fixture([packet("a", "Ash")])
+  // A fixed snapshot keeps each post-request reload within the settle frames, so the first
+  // admission window is recorded before the clock moves past it.
+  await servePlans((plans) => plans)
   const harness = await renderDashboard()
   const services = recordingRunServices(harness)
   harness.run("run")
