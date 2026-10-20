@@ -48,7 +48,7 @@ export function applicableConstraints(
 }
 
 /** Authoring location of a plan record before it is resolved against a checkout. */
-export function defaultPlanRecordPrefix(plan: Pick<Plan, "slug">): string {
+function defaultPlanRecordPrefix(plan: Pick<Plan, "slug">): string {
   return `${planRecordDir(plan.slug)}/`
 }
 

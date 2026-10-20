@@ -12,7 +12,7 @@ const REPOSITORY_HASH_LENGTH = 8
 export const PLAN_NUMBER_WIDTH = 4
 const DECIMAL_RADIX = 10
 /** Largest plan number the canonical fixed-width prefix can express. */
-export const MAX_PLAN_NUMBER = DECIMAL_RADIX ** PLAN_NUMBER_WIDTH - 1
+const MAX_PLAN_NUMBER = DECIMAL_RADIX ** PLAN_NUMBER_WIDTH - 1
 const TASK_PACKET_SORT_ORDER = 10
 const OTHER_FILE_SORT_ORDER = 20
 

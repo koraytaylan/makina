@@ -21,7 +21,7 @@ import {
 } from "./types.ts"
 
 /** A plan document or task packet fails the factory's executable-input contract. */
-export class PlanError extends Error {}
+class PlanError extends Error {}
 
 /**
  * Directory name of a run's integration checkout under `wt/`, beside the task

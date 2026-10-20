@@ -315,7 +315,7 @@ export function truncateLabel(value: string, limit: number): string {
 }
 
 /** Right-pad `value` with spaces to exactly `width` display columns (never shortening it). */
-export function padLabel(value: string, width: number): string {
+function padLabel(value: string, width: number): string {
   return value + " ".repeat(Math.max(0, width - displayWidth(value)))
 }
 
