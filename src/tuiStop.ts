@@ -3,8 +3,9 @@ import { liveApprovals, requestApprovalStop } from "./approvalControl.ts"
 import { loadCheckpoint, requestStop, runLockIsLive } from "./checkpoint.ts"
 import { factoryRunSlugs } from "./dashboard.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { tryRepositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
-import { invokingLocation, makinaCommand, tuiRepositoryRoot } from "./tuiCommand.ts"
+import { invokingLocation, makinaCommand } from "./tuiCommand.ts"
 
 const MAX_LISTED_SESSIONS = 20
 
@@ -238,7 +239,7 @@ function lockDetail(label: string, lockError: string | undefined): string {
 
 /** The repository whose Makina runs are stoppable; undefined still lets sessions be stopped. */
 function stopRoot(context: TuiContext): Promise<string | undefined> {
-  return tuiRepositoryRoot(invokingLocation(context).directory)
+  return tryRepositoryRoot(invokingLocation(context).directory)
 }
 
 /**

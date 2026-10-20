@@ -111,10 +111,110 @@ export async function isGitRepo(cwd: string): Promise<boolean> {
   return result.code === 0 && result.stdout.trim() === "true"
 }
 
-/** Resolve an invoking directory to its checkout root, refusing non-repositories. */
+/**
+ * The checkout root containing `cwd`, or undefined outside a work tree (including
+ * inside a `.git` directory or a bare repository), in one Git invocation.
+ * @throws {Error} When Git itself cannot run in `cwd`.
+ */
+export async function tryRepositoryRoot(cwd: string): Promise<string | undefined> {
+  const result = await git(cwd, ["rev-parse", "--show-toplevel"])
+  const root = result.stdout.trim()
+  return result.code === 0 && root !== "" ? root : undefined
+}
+
+/**
+ * Resolve an invoking directory to its checkout root, refusing non-repositories.
+ * @throws {Error} `refused: <cwd> is not a git repository` outside a work tree.
+ */
 export async function repositoryRoot(cwd: string): Promise<string> {
-  if (!(await isGitRepo(cwd))) throw new Error(`refused: ${cwd} is not a git repository`)
-  return (await gitOk(cwd, ["rev-parse", "--show-toplevel"])).trim()
+  const root = await tryRepositoryRoot(cwd)
+  if (root === undefined) throw new Error(`refused: ${cwd} is not a git repository`)
+  return root
+}
+
+/** `git merge-base --is-ancestor` reports a definite "not an ancestor" with this exit code. */
+const NOT_ANCESTOR_EXIT_CODE = 1
+
+/**
+ * Test Git ancestry without hiding failures: exit 0 is true, exit 1 is false,
+ * and any other exit (for example a missing or invalid object) throws with
+ * Git's diagnostics so callers still fail closed.
+ * @throws {Error} When Git cannot decide ancestry.
+ */
+export async function isAncestor(
+  cwd: string,
+  ancestor: string,
+  descendant: string,
+): Promise<boolean> {
+  const args = ["merge-base", "--is-ancestor", ancestor, descendant]
+  const result = await git(cwd, args)
+  if (result.code === 0) return true
+  if (result.code === NOT_ANCESTOR_EXIT_CODE) return false
+  throw new Error(
+    `git ${args.join(" ")} failed in ${cwd}: ${result.stderr.trim() || result.stdout.trim() || `exit ${result.code}`}`,
+  )
+}
+
+/** Default bound for a stdin-fed Git object or tree write. */
+const INPUT_REQUEST_TIMEOUT_MS = 10_000
+
+/**
+ * Run Git with `input` on stdin and return trimmed stdout. Git exiting before
+ * reading all input (EPIPE) never crashes the host; its exit status and
+ * diagnostics decide the result, and a bounded timeout keeps object writes finite.
+ * Repository-locating variables are stripped exactly as for {@link git}.
+ * @throws {Error} On a non-zero exit, timeout, oversized output or spawn failure.
+ */
+export function gitOkWithInput(
+  cwd: string,
+  args: string[],
+  input: string,
+  timeoutMs = INPUT_REQUEST_TIMEOUT_MS,
+): Promise<string> {
+  const command = `git ${args.join(" ")}`
+  return new Promise<string>((resolve, reject) => {
+    let inputError: NodeJS.ErrnoException | undefined
+    const child = execFile(
+      "git",
+      args,
+      { cwd, env: gitEnvironment(), timeout: timeoutMs, maxBuffer: MAX_GIT_BUFFER_BYTES },
+      (error, stdout, stderr) => {
+        const failure = inputCommandFailure(command, cwd, timeoutMs, {
+          error,
+          inputError,
+          output: String(stderr).trim() || String(stdout).trim(),
+        })
+        if (failure) reject(failure)
+        else resolve(String(stdout).trim())
+      },
+    )
+    child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
+      inputError = error
+    })
+    child.stdin?.end(input)
+  })
+}
+
+/** Classify a stdin-fed Git command's outcome; undefined means success. */
+function inputCommandFailure(
+  command: string,
+  cwd: string,
+  timeoutMs: number,
+  outcome: { error: Error | null; inputError?: NodeJS.ErrnoException; output: string },
+): Error | undefined {
+  const { error, inputError } = outcome
+  if (!error) {
+    // EPIPE only means Git finished without reading everything; its exit status decides.
+    if (inputError && inputError.code !== "EPIPE")
+      return new Error(`${command} could not read its input in ${cwd}: ${inputError.message}`)
+    return
+  }
+  // Numeric codes are exits; string codes are spawn or output-limit failures.
+  const { code, killed } = error as { killed?: boolean; code?: unknown }
+  if (typeof code === "number") return new Error(`${command} failed in ${cwd}: ${outcome.output}`)
+  if (typeof code !== "string" && killed)
+    return new Error(`${command} timed out after ${timeoutMs}ms in ${cwd}`)
+  return error
 }
 
 /** Porcelain v1 status codes whose `-z` record carries a second (source) path. */

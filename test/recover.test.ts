@@ -5,11 +5,10 @@ import { join } from "node:path"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
-import { gitOk, revParse } from "../src/git.ts"
+import { gitOk, gitOkWithInput, revParse } from "../src/git.ts"
 import { loadPlan, withFrontmatter } from "../src/plan.ts"
 import { setupMakina } from "../src/plugin.ts"
 import {
-  gitOkWithInput,
   preserveIntegrationEdits,
   recoverFactoryRun,
   verifiedExecutionBaseline,

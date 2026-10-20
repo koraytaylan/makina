@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process"
 import { stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parse as parseYaml } from "yaml"
@@ -9,6 +8,8 @@ import {
   commitAll,
   currentBranch,
   gitOk,
+  gitOkWithInput,
+  isAncestor,
   repositoryRoot,
   revParse,
   serializedWorktree,
@@ -29,7 +30,6 @@ import {
   repairedPlanDocument,
   restorePlanRecord,
 } from "./planRecord.ts"
-import { isAncestor } from "./repair.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { forEachSequentially, mapSequentially } from "./sequential.ts"
 import type { Checkpoint, FactoryConfig, Plan, Task } from "./types.ts"
@@ -89,8 +89,6 @@ const GIT_OPERATION_MARKERS = [
   "BISECT_LOG",
 ] as const
 
-const TREE_REQUEST_TIMEOUT_MS = 10_000
-const MAX_TREE_OUTPUT_BYTES = 67_108_864
 const TREE_MODE = "040000"
 const BLOB_MODE = "100644"
 const EXECUTABLE_BLOB_MODE = "100755"
@@ -816,64 +814,6 @@ async function treeEntries(root: string, tree: string): Promise<TreeEntry[]> {
 function writeTree(root: string, entries: TreeEntry[]): Promise<string> {
   const input = entries.map((entry) => `${entry.mode} ${entry.type} ${entry.oid}\t${entry.name}\0`)
   return gitOkWithInput(root, ["mktree", "-z"], input.join(""))
-}
-
-/**
- * Run Git with `input` on stdin and return trimmed stdout. Git exiting before
- * reading all input (EPIPE) never crashes the host; its exit status and
- * diagnostics decide the result, and a bounded timeout keeps tree writes finite.
- * @throws {Error} On a non-zero exit, timeout, oversized output or spawn failure.
- */
-export function gitOkWithInput(
-  cwd: string,
-  args: string[],
-  input: string,
-  timeoutMs = TREE_REQUEST_TIMEOUT_MS,
-): Promise<string> {
-  const command = `git ${args.join(" ")}`
-  return new Promise<string>((resolve, reject) => {
-    let inputError: NodeJS.ErrnoException | undefined
-    const child = execFile(
-      "git",
-      args,
-      { cwd, timeout: timeoutMs, maxBuffer: MAX_TREE_OUTPUT_BYTES },
-      (error, stdout, stderr) => {
-        const failure = inputCommandFailure(command, cwd, timeoutMs, {
-          error,
-          inputError,
-          output: String(stderr).trim() || String(stdout).trim(),
-        })
-        if (failure) reject(failure)
-        else resolve(String(stdout).trim())
-      },
-    )
-    child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
-      inputError = error
-    })
-    child.stdin?.end(input)
-  })
-}
-
-/** Classify a stdin-fed Git command's outcome; undefined means success. */
-function inputCommandFailure(
-  command: string,
-  cwd: string,
-  timeoutMs: number,
-  outcome: { error: Error | null; inputError?: NodeJS.ErrnoException; output: string },
-): Error | undefined {
-  const { error, inputError } = outcome
-  if (!error) {
-    // EPIPE only means Git finished without reading everything; its exit status decides.
-    if (inputError && inputError.code !== "EPIPE")
-      return new Error(`${command} could not read its input in ${cwd}: ${inputError.message}`)
-    return
-  }
-  // Numeric codes are exits; string codes are spawn or output-limit failures.
-  const { code, killed } = error as { killed?: boolean; code?: unknown }
-  if (typeof code === "number") return new Error(`${command} failed in ${cwd}: ${outcome.output}`)
-  if (typeof code !== "string" && killed)
-    return new Error(`${command} timed out after ${timeoutMs}ms in ${cwd}`)
-  return error
 }
 
 function pathPresent(path: string): Promise<boolean> {

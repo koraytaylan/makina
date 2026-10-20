@@ -4,7 +4,7 @@ import { parse as parseYaml } from "yaml"
 import { factoryDir, loadCheckpoint, runLockIsLive, stopRequested } from "./checkpoint.ts"
 import { collectDraftFiles, draftsDir } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { branchExists } from "./git.ts"
+import { branchExists, tryRepositoryRoot } from "./git.ts"
 import {
   frontmatterHeaderPattern,
   planDirectoryPattern,
@@ -15,7 +15,6 @@ import { normalizeTaskStatus } from "./plan.ts"
 import { planningDirectory } from "./planningBranch.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { planDirPath, plansDirPath } from "./planPaths.ts"
-import { tuiRepositoryRoot } from "./tuiCommand.ts"
 import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
 
 /** Tolerant task display record; unknown status keeps malformed or historical packets visible. */
@@ -238,7 +237,7 @@ export function executionMayBeLive(execution: RunStateLabel): boolean {
 
 /** Resolve a TUI location to the checkout root that owns `.makina` state; other paths are kept. */
 export async function checkoutRoot(directory: string): Promise<string> {
-  return (await tuiRepositoryRoot(directory)) ?? directory
+  return (await tryRepositoryRoot(directory)) ?? directory
 }
 
 /**

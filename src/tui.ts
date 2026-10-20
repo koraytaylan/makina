@@ -12,8 +12,9 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { parseFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from "./config.ts"
 import { type ConfigValues, editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { tryRepositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
-import { invokingLocation, makinaCommand, tuiRepositoryRoot } from "./tuiCommand.ts"
+import { invokingLocation, makinaCommand } from "./tuiCommand.ts"
 import { registerMakinaDashboard } from "./tuiDashboard.tsx"
 import { registerRoleModelPickers } from "./tuiModel.ts"
 import { registerFactoryProgress } from "./tuiProgress.ts"
@@ -53,7 +54,7 @@ export default Plugin.define({
 /** Edit only confirmed settings in a Git checkout, validating the full result without model calls. */
 async function runConfig(context: TuiContext): Promise<void> {
   const { directory } = invokingLocation(context)
-  const root = await tuiRepositoryRoot(directory)
+  const root = await tryRepositoryRoot(directory)
   if (!root) {
     showRefusedToast(context, directory)
     return

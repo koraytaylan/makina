@@ -1,7 +1,6 @@
 import type { KeymapCommand } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { errorMessage } from "./errorMessage.ts"
-import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
 
 /** The host location a TUI command acts on. */
@@ -52,13 +51,4 @@ export function makinaCommand(context: TuiContext, spec: MakinaCommandSpec): Key
 /** The location a TUI command was invoked from, or the host default when none is attached. */
 export function invokingLocation(context: TuiContext): TuiLocation {
   return context.location ?? context.data.location.default()
-}
-
-/**
- * The Git repository root containing `directory`, or undefined outside a
- * repository. Never throws for a non-repository so each caller keeps its own
- * policy (refuse, fall back to the directory, or skip repository state).
- */
-export async function tuiRepositoryRoot(directory: string): Promise<string | undefined> {
-  return (await isGitRepo(directory)) ? repositoryRoot(directory) : undefined
 }

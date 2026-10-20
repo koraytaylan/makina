@@ -7,8 +7,9 @@ import {
   MODEL_ROLES,
   type ModelRole,
 } from "./configModelEdit.ts"
+import { repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
-import { invokingLocation, makinaCommand, tuiRepositoryRoot } from "./tuiCommand.ts"
+import { invokingLocation, makinaCommand } from "./tuiCommand.ts"
 
 const INHERIT_MODEL = "inherit"
 const ROLE_LABELS: Record<ModelRole, string> = {
@@ -60,7 +61,7 @@ function modelResetCommand(context: TuiContext): KeymapCommand {
 
 /** Remove every role override in one edit so all roles inherit the main chat model. */
 async function resetRoleModels(context: TuiContext): Promise<void> {
-  const root = await roleConfigRoot(invokingLocation(context).directory)
+  const root = await repositoryRoot(invokingLocation(context).directory)
   const text = await readFactoryConfigText(root)
   const next = editedAllRoleModels(text)
   if (next === text) {
@@ -82,18 +83,9 @@ async function resetRoleModels(context: TuiContext): Promise<void> {
   )
 }
 
-/** The repository root role settings are written under; refuses outside a Git repository. */
-async function roleConfigRoot(directory: string): Promise<string> {
-  const root = await tuiRepositoryRoot(directory)
-  if (!root) {
-    throw new Error(`refused: ${directory} is not a git repository`)
-  }
-  return root
-}
-
 async function runRoleModelPicker(context: TuiContext, role: ModelRole): Promise<void> {
   const location = invokingLocation(context)
-  const root = await roleConfigRoot(location.directory)
+  const root = await repositoryRoot(location.directory)
   const config = parseFactoryConfig(await readFactoryConfigText(root))
   await context.data.location.model.sync(location)
   const catalog = context.data.location.model.list(location)

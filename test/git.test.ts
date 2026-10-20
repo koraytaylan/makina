@@ -1,8 +1,16 @@
 import { afterEach, expect, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { gitOk, serializedWorktree, statusClean, withDisposableWorktree } from "../src/git.ts"
+import {
+  gitOk,
+  isAncestor,
+  repositoryRoot,
+  serializedWorktree,
+  statusClean,
+  tryRepositoryRoot,
+  withDisposableWorktree,
+} from "../src/git.ts"
 
 /** Owner-executable hook permissions. */
 const EXECUTABLE_MODE = 0o755
@@ -125,4 +133,38 @@ test("untracked root host run state is local, while tracked or look-alike state 
   expect(await statusClean(root)).toBe(true)
   await writeFile(lock, "changed\n")
   expect(await statusClean(root)).toBe(false)
+})
+
+test("the repository root is found from a nested directory and refused outside a work tree", async () => {
+  const { root } = await repository()
+  const canonical = await realpath(root)
+  const nested = join(root, "a", "b")
+  await mkdir(nested, { recursive: true })
+  expect(await tryRepositoryRoot(nested)).toBe(canonical)
+  expect(await repositoryRoot(nested)).toBe(canonical)
+  const outside = await mkdtemp(join(tmpdir(), "makina-git-outside-"))
+  roots.push(outside)
+  const directories = [outside, join(root, ".git")]
+  expect(await Promise.all(directories.map(tryRepositoryRoot))).toEqual([undefined, undefined])
+  await Promise.all(
+    directories.map((directory) =>
+      expect(repositoryRoot(directory)).rejects.toThrow(
+        `refused: ${directory} is not a git repository`,
+      ),
+    ),
+  )
+})
+
+test("ancestry is decided by exit status and an undecidable query throws Git's diagnostics", async () => {
+  const { root } = await repository()
+  const base = (await gitOk(root, ["rev-parse", "HEAD"])).trim()
+  await writeFile(join(root, "tracked.txt"), "next\n")
+  await gitOk(root, ["commit", "-qam", "test: next"])
+  const head = (await gitOk(root, ["rev-parse", "HEAD"])).trim()
+  expect(await isAncestor(root, base, head)).toBe(true)
+  expect(await isAncestor(root, head, base)).toBe(false)
+  const missing = "0".repeat(base.length)
+  await expect(isAncestor(root, missing, head)).rejects.toThrow(
+    `git merge-base --is-ancestor ${missing} ${head} failed in ${root}:`,
+  )
 })

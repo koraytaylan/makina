@@ -5,8 +5,7 @@ import { join } from "node:path"
 import process from "node:process"
 import type { ToastOptions } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { gitOk } from "../src/git.ts"
-import { invokingLocation, makinaCommand, tuiRepositoryRoot } from "../src/tuiCommand.ts"
+import { invokingLocation, makinaCommand } from "../src/tuiCommand.ts"
 
 const dirs: string[] = []
 
@@ -83,14 +82,4 @@ test("the invoking location prefers the attached location over the host default"
   const data = { location: { default: () => defaultLocation } }
   expect(invokingLocation({ location: attached, data } as unknown as TuiContext)).toBe(attached)
   expect(invokingLocation({ data } as unknown as TuiContext)).toBe(defaultLocation)
-})
-
-test("the repository root is found from a nested directory and is undefined outside Git", async () => {
-  const outside = await scratch()
-  expect(await tuiRepositoryRoot(outside)).toBeUndefined()
-  const repository = await scratch()
-  await gitOk(repository, ["init", "-q", "-b", "main"])
-  const nested = join(repository, "a", "b")
-  await mkdir(nested, { recursive: true })
-  expect(await tuiRepositoryRoot(nested)).toBe(repository)
 })

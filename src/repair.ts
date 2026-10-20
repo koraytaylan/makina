@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path"
-import { git, gitOk, revParse } from "./git.ts"
+import { git, gitOk, isAncestor, revParse } from "./git.ts"
 import { normalizeTaskStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
 import {
   approvedPlanRef,
@@ -18,31 +18,8 @@ export interface RunPlanRepair {
   commit?: string
 }
 
-/** `git merge-base --is-ancestor` reports a definite "not an ancestor" with this exit code. */
-const NOT_ANCESTOR_EXIT_CODE = 1
-
 /** A task packet path and its task id, matching the `WWSS-task-id.md` filename contract exactly. */
 const TASK_PACKET_PATTERN = /\/tasks\/\d{4}-(?<id>[a-z0-9-]+)\.md$/u
-
-/**
- * Test Git ancestry without hiding failures: exit 0 is true, exit 1 is false,
- * and any other exit (for example a missing or invalid object) throws with
- * Git's diagnostics so callers still fail closed.
- * @throws {Error} When Git cannot decide ancestry.
- */
-export async function isAncestor(
-  cwd: string,
-  ancestor: string,
-  descendant: string,
-): Promise<boolean> {
-  const args = ["merge-base", "--is-ancestor", ancestor, descendant]
-  const result = await git(cwd, args)
-  if (result.code === 0) return true
-  if (result.code === NOT_ANCESTOR_EXIT_CODE) return false
-  throw new Error(
-    `git ${args.join(" ")} failed in ${cwd}: ${result.stderr.trim() || result.stdout.trim() || `exit ${result.code}`}`,
-  )
-}
 
 interface RepairDocument {
   path: string
