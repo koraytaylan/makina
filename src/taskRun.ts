@@ -13,6 +13,7 @@ import {
   MAX_ROLE_SESSION_RECOVERIES,
   MAX_ROLE_SUMMARY_CHARACTERS,
   pathPresent,
+  resolvedOrchestratorModel,
   resolvedRoleModel,
   reviewerRules,
   runStopRequested,
@@ -62,6 +63,7 @@ import {
   driveTaskOrchestrator,
   finishTaskOrchestrator,
   orchestratorStage,
+  shortOid,
   type TaskDriver,
   type TaskOrchestrator,
   type TaskProgress,
@@ -122,11 +124,6 @@ export async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promi
       throw error
     }
     summary = errorMessage(error)
-    if (error instanceof TaskTerminalError) {
-      // The nested landing work already recorded this failure exactly once.
-      outcome = { task: context.task, ok: false, detail: error.progress.evidence }
-      return outcome
-    }
     // A run stop interrupts role turns and the coordinator; it is not a task failure.
     if (await runStopRequested(deps)) {
       outcome = await stopTask(context, stopCause(deps))
@@ -161,6 +158,9 @@ function driveFreshOrchestrators(
 ): Promise<{ outcome: { ok: boolean; detail: string }; summary: string }> {
   const { deps, checkpoint, tstate } = context
   return repeatSequentially(async () => {
+    // Only a coordinator that reached its drive finishes itself; a replacement
+    // spawned after a recovery must again be finished and untracked by runTask.
+    orchestration.driven = false
     await startTaskOrchestrator(context)
     const orchestrator = context.deps.taskOrchestrator
     if (!orchestrator) throw new Error("task orchestrator was not created")
@@ -195,6 +195,7 @@ function driveFreshOrchestrators(
 /** Nest task workers under an explicitly titled coordinator, leaving plan-level work in the main chat. */
 async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
   const { deps, task, worktree, tstate, checkpoint } = context
+  const model = resolvedOrchestratorModel(deps)
   const spawn = {
     parentID: deps.invokingSessionID,
     title: `Task orchestrator: ${task.file}`,
@@ -205,7 +206,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
       { action: "shell", resource: "*", effect: "deny" },
       { action: "makina_task", resource: "*", effect: "allow" },
     ],
-    model: deps.orchestratorModel ?? "",
+    model,
     verification: [],
   }
   const id = await spawnTrackedSession(deps, spawn)
@@ -1072,13 +1073,8 @@ async function acceptTaskReview(context: TaskRunContext): Promise<TaskOutcome> {
   return { task, ok: true, detail: landed }
 }
 
-function rejectionChecklist(verdict: Verdict | null): string {
-  const findings = verdict?.findings ?? [
-    {
-      title: "reviewer reply was not a valid verdict object after one retry",
-      severity: "major" as const,
-    },
-  ]
+function rejectionChecklist(verdict: Verdict): string {
+  const { findings } = verdict
   return [
     "Files to commit (fix these findings):",
     ...findings.map(
@@ -1120,10 +1116,10 @@ function landTask(deps: FactoryDeps, options: TaskRunOptions): Promise<string | 
     await roleMilestone(
       deps.api,
       deps.invokingSessionID,
-      `Task ${task.id} landed as ${outcome.oid.slice(0, 10)}.`,
+      `Task ${task.id} landed as ${shortOid(outcome.oid)}.`,
       { task: task.id, stage: "done", landingOid: outcome.oid },
     )
-    return outcome.oid.slice(0, 10)
+    return shortOid(outcome.oid)
   })
 }
 
@@ -1190,7 +1186,7 @@ async function finishTaskLanding(deps: FactoryDeps, options: TaskLandingOptions)
   tstate.stage = "done"
   tstate.landingOid = taskOid
   await saveCheckpoint(root, checkpoint)
-  log(`task ${task.id}: landed on ${checkpoint.planBranch} as ${taskOid.slice(0, 10)}`)
+  log(`task ${task.id}: landed on ${checkpoint.planBranch} as ${shortOid(taskOid)}`)
   try {
     await serializedWorktree(() => gitOk(root, ["worktree", "remove", "--force", worktree]))
     await git(root, ["branch", "-D", taskBranch])

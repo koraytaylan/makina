@@ -19,8 +19,15 @@ import {
   type SpawnOptions,
   spawnSession,
 } from "./sessions.ts"
-import { TASK_INSTRUCTIONS_LIMIT, type TaskOrchestrator } from "./taskOrchestrator.ts"
-import type { Checkpoint, FactoryConfig, Finding, Plan, Task } from "./types.ts"
+import { shortOid, TASK_INSTRUCTIONS_LIMIT, type TaskOrchestrator } from "./taskOrchestrator.ts"
+import type {
+  Checkpoint,
+  FactoryConfig,
+  Finding,
+  IntegrationProgress,
+  Plan,
+  Task,
+} from "./types.ts"
 
 /** Role summaries share the task coordinator's instruction bound. */
 export const MAX_ROLE_SUMMARY_CHARACTERS = TASK_INSTRUCTIONS_LIMIT
@@ -311,6 +318,22 @@ export function resolvedRoleModel(
   return model
 }
 
+/**
+ * The run's pinned task-coordinator model. Like {@link resolvedRoleModel}, an
+ * absent model is a host invariant breach that refuses before any coordinator
+ * session exists, never an empty reference the catalog could resolve to a default.
+ * @throws {Error} When the orchestrator model was never resolved.
+ */
+export function resolvedOrchestratorModel(deps: Pick<FactoryDeps, "orchestratorModel">): string {
+  const model = deps.orchestratorModel
+  if (!model) {
+    throw new Error(
+      "refused: the orchestrator model was not resolved before dispatch; a role never falls back to a catalog default",
+    )
+  }
+  return model
+}
+
 /** Repair once at a verification boundary; changed documents invalidate earlier acceptance. */
 export async function repairFactoryPlanRecord(
   deps: FactoryDeps,
@@ -321,7 +344,7 @@ export async function repairFactoryPlanRecord(
     const repair = await repairRunPlanRecord(worktree, deps.plan, checkpoint)
     if (repair.changes.length === 0) return false
     deps.log(
-      `Factory ${deps.plan.slug}: repaired plan record (${repair.changes.join("; ")})${repair.commit ? ` as ${repair.commit.slice(0, 10)}` : ""}; continuing with fresh verification.`,
+      `Factory ${deps.plan.slug}: repaired plan record (${repair.changes.join("; ")})${repair.commit ? ` as ${shortOid(repair.commit)}` : ""}; continuing with fresh verification.`,
     )
     return true
   } catch (error) {
@@ -364,9 +387,6 @@ export type IntegrationOutcome =
 
 /** The accepted branch of {@link IntegrationOutcome} that completion records and landing consume. */
 export type IntegrationAcceptance = Extract<IntegrationOutcome, { ok: true }>
-
-/** Persisted integration-loop progress; {@link integrationReview} always initializes it. */
-export type IntegrationProgress = NonNullable<Checkpoint["integration"]>
 
 /** One integration round's inputs, carrying the loop's initialized progress record. */
 export interface IntegrationRoundOptions {
