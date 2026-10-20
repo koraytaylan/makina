@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { gitOk, revParse, statusClean } from "../src/git.ts"
 import { type SessionApi, takeActivityWarnings } from "../src/sessions.ts"
 import {
@@ -16,6 +17,11 @@ import {
 import { roleVerification, verificationShellRestricted } from "../src/verification.ts"
 
 const OVERSIZED_INSTRUCTIONS = 4001
+/** An unconfirmed interrupt over an unrestorable mutation names both causes, in order. */
+const BOTH_REFUSAL_REASONS = /could not be confirmed stopped .*; also .*host could not restore it/u
+const RELOAD_PROOF = "test/taskOrchestrator.reload.ts"
+/** A fresh Bun process, its preload and both module instances load well within this bound. */
+const RELOAD_PROOF_TIMEOUT_MS = 30_000
 const COMPLETE = {
   stage: "done",
   done: true,
@@ -217,18 +223,27 @@ test("other sessions and concurrent actions cannot take over an active task", as
   await driveTaskOrchestrator(h.task, driver())
 })
 
-test("a reloaded tool module routes to the same bound task instead of requiring an instance-local callback", async () => {
-  const modulePath = "../src/taskOrchestrator.ts?task-tool-reload"
-  const reloaded = (await import(modulePath)) as typeof import("../src/taskOrchestrator.ts")
-  const h = fixture(async (_text, id) => {
-    await reloaded.executeTaskAction(id, { action: "advance" }, new AbortController().signal)
-    return "done"
-  })
-  await driveTaskOrchestrator(h.task, driver())
-  await expect(
-    reloaded.executeTaskAction(h.task.id, { action: "advance" }, new AbortController().signal),
-  ).rejects.toThrow("not an active task orchestrator")
-})
+test(
+  "a reloaded tool module routes to the same bound task instead of requiring an instance-local callback",
+  async () => {
+    // A second module instance runs in a child process: in-process, Bun's coverage would
+    // report the reloaded copy's unexecuted lines against src/taskOrchestrator.ts.
+    const child = Bun.spawn(["bun", "run", RELOAD_PROOF], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    expect(stderr).toBe("")
+    expect(code).toBe(0)
+    expect(stdout).toContain("reloaded instance shared the task binding")
+  },
+  RELOAD_PROOF_TIMEOUT_MS,
+)
 
 test("orchestrator failure cancels and settles in-flight host work before releasing its binding", async () => {
   let stopped = false
@@ -422,6 +437,138 @@ test("a failed consultation turn is still checked for checkout mutations", async
   }, worktree)
   expect((await driveTaskOrchestrator(h.task, driver())).outcome.ok).toBe(true)
   expect(await statusClean(worktree)).toBe(true)
+})
+
+test("an unconfirmed architect interrupt poisons the task even after the checkout is restored", async () => {
+  const worktree = await repository()
+  const head = await revParse(worktree, "HEAD")
+  const h = fixture(async (_text, id) => {
+    if (id === "architect") {
+      await writeFile(join(worktree, "README.md"), "# architect edit\n")
+      return "advice"
+    }
+    await expect(
+      executeTaskAction(id, { action: "architect", instructions: "Where?" }, AbortSignal.any([])),
+    ).rejects.toThrow("session architect could not be confirmed stopped (cannot confirm")
+    await expect(executeTaskAction(id, { action: "advance" }, AbortSignal.any([]))).rejects.toThrow(
+      "refused: the read-only architect consultation session architect could not be confirmed stopped",
+    )
+    return "Tried to continue."
+  }, worktree)
+  const interrupt = h.api.interrupt
+  h.api.interrupt = (input, options) =>
+    input.sessionID === "architect"
+      ? Promise.reject(new Error("host cancellation request failed"))
+      : (interrupt?.(input, options) ?? Promise.resolve())
+  let advances = 0
+  await expect(
+    driveTaskOrchestrator(
+      h.task,
+      driver(() => {
+        advances++
+        return Promise.resolve(COMPLETE)
+      }),
+    ),
+  ).rejects.toThrow("could not be confirmed stopped")
+  expect(advances).toBe(0)
+  // The checkout was still judged and restored, though the binding stays poisoned.
+  expect(await revParse(worktree, "HEAD")).toBe(head)
+  expect(await Bun.file(join(worktree, "README.md")).text()).toBe("# task\n")
+})
+
+test("an unconfirmed interrupt over an unrestorable mutation keeps both refusal reasons", async () => {
+  const worktree = await repository()
+  await writeFile(join(worktree, "README.md"), "# pending host edit\n")
+  const h = fixture(async (text, id) => {
+    if (id === "architect") {
+      await writeFile(join(worktree, "README.md"), "# architect edit\n")
+      return "advice"
+    }
+    if (text.startsWith("Your task is still")) return "Stopped for recovery."
+    const refusal = await executeTaskAction(
+      id,
+      { action: "architect", instructions: "Where?" },
+      AbortSignal.any([]),
+    ).catch((error: unknown) => error)
+    expect(refusal).toBeInstanceOf(Error)
+    const causes = ((refusal as Error).cause as AggregateError).errors.map(String)
+    expect(causes.some((cause) => cause.includes("host could not restore it"))).toBe(true)
+    await expect(executeTaskAction(id, { action: "advance" }, AbortSignal.any([]))).rejects.toThrow(
+      BOTH_REFUSAL_REASONS,
+    )
+    return "Tried to continue."
+  }, worktree)
+  h.api.interrupt = ({ sessionID }) =>
+    sessionID === "architect"
+      ? Promise.reject(new Error("host cancellation request failed"))
+      : Promise.resolve()
+  await expect(driveTaskOrchestrator(h.task, driver())).rejects.toThrow("; also ")
+})
+
+test("an escalating driver hands the architect action to its takeover and adopts the result", async () => {
+  const escalations: string[] = []
+  const h = fixture(async (_text, id) => {
+    const result = await executeTaskAction(
+      id,
+      { action: "architect", instructions: "Take over the repair." },
+      new AbortController().signal,
+    )
+    expect(result).toEqual(COMPLETE)
+    return "Architect takeover verified."
+  })
+  const work = driver(() => Promise.reject(new Error("advance must not run")))
+  work.escalate = (instructions) => {
+    escalations.push(instructions)
+    return Promise.resolve(COMPLETE)
+  }
+  expect((await driveTaskOrchestrator(h.task, work)).outcome).toEqual(COMPLETE.outcome)
+  expect(escalations).toEqual(["Take over the repair."])
+  // A takeover is not a read-only consultation: no architect session is spawned here.
+  expect(h.created).toEqual([])
+})
+
+test("a consultation that commits on a detached HEAD is restored to the detached commit", async () => {
+  const worktree = await repository()
+  await gitOk(worktree, ["checkout", "--quiet", "--detach"])
+  const head = await revParse(worktree, "HEAD")
+  const h = fixture(async (_text, id) => {
+    if (id === "architect") {
+      await writeFile(join(worktree, "README.md"), "# detached edit\n")
+      await gitOk(worktree, ["commit", "--quiet", "-am", "chore: architect edit"])
+      return "advice"
+    }
+    await expect(
+      executeTaskAction(id, { action: "architect", instructions: "Where?" }, AbortSignal.any([])),
+    ).rejects.toThrow("the host restored the pre-consultation checkout")
+    await executeTaskAction(id, { action: "advance" }, AbortSignal.any([]))
+    return "done"
+  }, worktree)
+  expect((await driveTaskOrchestrator(h.task, driver())).outcome.ok).toBe(true)
+  expect(await revParse(worktree, "HEAD")).toBe(head)
+  expect((await gitOk(worktree, ["branch", "--show-current"])).trim()).toBe("")
+  expect(await Bun.file(join(worktree, "README.md")).text()).toBe("# task\n")
+})
+
+test("a consultation whose branch the host cannot restore poisons the task", async () => {
+  const worktree = await repository()
+  const h = fixture(async (_text, id) => {
+    if (id === "architect") {
+      // With its branch deleted, the host's forced checkout of it fails.
+      await gitOk(worktree, ["checkout", "--quiet", "--detach"])
+      await gitOk(worktree, ["branch", "--quiet", "-D", "task"])
+      return "advice"
+    }
+    await expect(
+      executeTaskAction(id, { action: "architect", instructions: "Where?" }, AbortSignal.any([])),
+    ).rejects.toThrow("branch task -> detached) and the host could not restore it")
+    await expect(executeTaskAction(id, { action: "advance" }, AbortSignal.any([]))).rejects.toThrow(
+      "the host could not restore it",
+    )
+    return "Tried to continue."
+  }, worktree)
+  await expect(driveTaskOrchestrator(h.task, driver())).rejects.toThrow(
+    "the host could not restore it",
+  )
 })
 
 test("a resumed architect takeover exposes retained diagnostics and cannot become a read-only consultation", async () => {

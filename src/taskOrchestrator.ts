@@ -284,13 +284,58 @@ async function consultArchitect(
     }
   } catch (error) {
     outcome = { error }
-  } finally {
-    // Interrupt the architect before judging the checkout so it cannot keep mutating it.
-    await finishRoleSession(api, task.id, id)
   }
-  await assertReadOnlyConsultation(entry, before, "error" in outcome ? outcome.error : undefined)
+  const turnError = "error" in outcome ? outcome.error : undefined
+  // Interrupt the architect before judging the checkout so it cannot keep mutating it.
+  const cleanup = await settled(finishRoleSession(api, task.id, id))
+  if ("error" in cleanup) {
+    await refuseUnconfirmedConsultation(entry, { id, before, cleanup: cleanup.error, turnError })
+  }
+  await assertReadOnlyConsultation(entry, before, turnError)
   if ("error" in outcome) throw outcome.error
   return outcome.reply.slice(0, TASK_INSTRUCTIONS_LIMIT)
+}
+
+/** Capture a promise's rejection as data, so a rejected `undefined` still reads as a failure. */
+async function settled(work: Promise<void>): Promise<{ ok: true } | { error: unknown }> {
+  try {
+    await work
+    return { ok: true }
+  } catch (error) {
+    return { error }
+  }
+}
+
+/**
+ * An architect whose interruption the host could not confirm may still be
+ * editing the checkout, so a restore that verifies now proves nothing about
+ * later state. The binding is poisoned before the checkout is judged, the
+ * judgment still runs (restoring or recording a detected mutation), and the
+ * action is always refused with every underlying failure as its cause.
+ * @throws {Error} Always; the poisoned binding refuses every later action.
+ */
+async function refuseUnconfirmedConsultation(
+  entry: ActiveTask,
+  failure: { id: string; before: CheckoutState; cleanup: unknown; turnError: unknown },
+): Promise<never> {
+  const { id, before, turnError } = failure
+  const cleanup = failure.cleanup ?? new Error("role session cleanup failed without a reason")
+  const unconfirmed = `the read-only architect consultation session ${id} could not be confirmed stopped (${errorMessage(cleanup)}); the task stops for authorized recovery`
+  entry.poisoned = unconfirmed
+  const causes = [cleanup, turnError]
+  try {
+    await assertReadOnlyConsultation(entry, before, turnError)
+  } catch (mutation) {
+    causes.push(mutation)
+  }
+  // An unrestorable mutation re-poisons the binding; keep both reasons, never neither.
+  if (entry.poisoned !== unconfirmed) entry.poisoned = `${unconfirmed}; also ${entry.poisoned}`
+  throw new Error(`refused: ${entry.poisoned}`, {
+    cause: new AggregateError(
+      causes.filter((cause) => cause !== undefined),
+      "architect consultation cleanup failed",
+    ),
+  })
 }
 
 /** Host-observed checkout identity a read-only role must leave untouched. */
