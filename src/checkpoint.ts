@@ -471,7 +471,32 @@ export async function acquireLock(root: string, slug: string): Promise<() => Pro
   }
 }
 
-/** A live owner never expires solely because a long-running task exceeded the stale age. */
+/** Parse a run lock's owner pid, failing closed on unreadable or malformed content. */
+function lockOwnerPid(path: string, text: string): number {
+  let owner: unknown
+  try {
+    owner = JSON.parse(text)
+  } catch (error) {
+    throw new LockHeldError(
+      `refused: cannot parse owner of ${path} (${errorMessage(error)}); if no run is active, remove it`,
+      { cause: error },
+    )
+  }
+  const pid = (owner as { pid?: unknown } | null)?.pid
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
+    throw new LockHeldError(
+      `refused: cannot determine owner of ${path}; if no run is active, remove it`,
+    )
+  }
+  return pid
+}
+
+/**
+ * A lock acquired less than the stale age ago is live; an older lock is live while its
+ * owner pid exists, including a process owned by another user (`EPERM`).
+ * A live owner never expires solely because a long-running task exceeded the stale age.
+ * @throws {LockHeldError} When an old lock's owner cannot be parsed, so callers fail closed.
+ */
 export async function runLockIsLive(root: string, slug: string): Promise<boolean> {
   const path = runLockPath(root, slug)
   const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
@@ -479,15 +504,19 @@ export async function runLockIsLive(root: string, slug: string): Promise<boolean
   })
   if (!info) return false
   if (Date.now() - info.mtimeMs < LOCK_STALE_MS) return true
-  const owner = JSON.parse(await readFile(path, "utf8")) as { pid?: number }
-  if (!Number.isInteger(owner.pid) || (owner.pid ?? 0) <= 0) {
-    throw new Error(`refused: cannot determine owner of ${path}`)
-  }
+  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+  })
+  // The owner may release the lock between the stat and the read.
+  if (text === undefined) return false
+  const pid = lockOwnerPid(path, text)
   try {
-    process.kill(owner.pid!, 0)
+    process.kill(pid, 0)
     return true
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === "ESRCH") return false
+    if (code === "EPERM") return true
     throw error
   }
 }
