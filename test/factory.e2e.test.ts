@@ -925,6 +925,24 @@ test("a task reviewer cannot change source and accept its own unverified edit", 
   expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
 })
 
+test("a task reviewer that switches branches at the reviewed commit is refused", async () => {
+  const h = await harness("branch-switching-task-review", "true", {
+    develop: DEVELOP,
+    review: async ({ prompt }) => {
+      // Same commit, clean tree: only the checked-out branch differs.
+      await sh(checkoutOf(prompt), "git switch -q -c reviewer-side-branch")
+      return verdictReply("ACCEPT")
+    },
+    integration: ACCEPT,
+  })
+  const result = await h.run()
+  expect(result).toStartWith("failed:")
+  expect(result).toContain("Read-only task reviewer changed the checkout")
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  expect(checkpoint?.tasks["add-math-functions"].stage).toBe("failed")
+  expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
+})
+
 test("a failure record that cannot be committed is logged while the task still fails", async () => {
   const h = await harness("unrecorded-task-failure", "true", {
     develop: DEVELOP,
@@ -1441,9 +1459,9 @@ test(
     expect(history).not.toContain("chore: address integration round")
     const dirty = await gitOk(checkpoint.integrationWorktree, ["status", "--porcelain"])
     expect(dirty).toContain("docs/partial-fix-1.md")
-    expect(
-      h.logs.some((line) => line.includes("restarting the round in fresh sessions")),
-    ).toBe(false)
+    expect(h.logs.some((line) => line.includes("restarting the round in fresh sessions"))).toBe(
+      false,
+    )
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

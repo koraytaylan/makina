@@ -1,6 +1,11 @@
 import { lstat, readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { checkoutSnapshot } from "./checkoutSnapshot.ts"
+import {
+  type CheckoutState,
+  checkoutSnapshot,
+  checkoutState,
+  sameCheckout,
+} from "./checkoutSnapshot.ts"
 import { saveCheckpoint, taskBranchName, taskState, taskWorktreePath } from "./checkpoint.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -977,6 +982,7 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
     planPath: plan.relPath,
   })
   const { diff, head: reviewedHead } = review
+  const pinned = await pinnedReviewCheckout(worktree, reviewedHead)
   const model = resolvedRoleModel(config, "reviewer")
   log(
     `task ${task.id}: review round ${tstate.reviewAttempts + 1} — a fresh read-only subagent on ${model} judges the diff`,
@@ -996,7 +1002,7 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
   let verdict: Verdict | null = null
   let deliveryError: TransientError | undefined
   try {
-    await assertReadOnlyReview(worktree, reviewedHead)
+    await assertReadOnlyReview(worktree, pinned)
     verdict = await taskReviewVerdict(context, reviewerSessionId, packet)
   } catch (error) {
     if (!(error instanceof TransientError)) throw error
@@ -1005,7 +1011,7 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
     try {
       await finishTrackedSession(deps, invokingSessionID, reviewerSessionId)
     } finally {
-      await assertReadOnlyReview(worktree, reviewedHead)
+      await assertReadOnlyReview(worktree, pinned)
     }
   }
   // Cleanup and snapshot errors must remain terminal, never be mistaken for a recoverable model reply.
@@ -1015,11 +1021,30 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
   return { verdict, reviewedHead }
 }
 
-async function assertReadOnlyReview(worktree: string, reviewedHead: string): Promise<void> {
-  if ((await revParse(worktree, "HEAD")) !== reviewedHead || !(await statusClean(worktree))) {
-    throw new Error(
-      "Read-only task reviewer changed the checkout; review and prior proofs are invalid",
-    )
+const READ_ONLY_REVIEW_CHANGED =
+  "Read-only task reviewer changed the checkout; review and prior proofs are invalid"
+
+/**
+ * Capture the reviewed checkout before any reviewer session exists; it must be
+ * clean at the reviewed snapshot commit, or the review cannot start.
+ */
+async function pinnedReviewCheckout(
+  worktree: string,
+  reviewedHead: string,
+): Promise<CheckoutState> {
+  const pinned = await checkoutState(worktree)
+  if (pinned.head !== reviewedHead || !pinned.clean) throw new Error(READ_ONLY_REVIEW_CHANGED)
+  return pinned
+}
+
+/**
+ * Require the reviewer checkout to match its pinned state: the same HEAD,
+ * branch and content snapshot, so a branch switch at the same commit or any
+ * edit, staged or untracked change fails closed.
+ */
+async function assertReadOnlyReview(worktree: string, pinned: CheckoutState): Promise<void> {
+  if (!sameCheckout(pinned, await checkoutState(worktree))) {
+    throw new Error(READ_ONLY_REVIEW_CHANGED)
   }
 }
 
