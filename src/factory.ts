@@ -79,6 +79,7 @@ import {
   promptAndExtract,
   roleMilestone,
   type SessionApi,
+  SessionInterruptedError,
   SessionLostError,
   SessionNoReplyError,
   SessionTurnError,
@@ -693,7 +694,7 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
   } catch (error) {
     if (await runStopRequested(deps)) {
       checkpoint.phase = "stopped"
-      checkpoint.stopReason = stopCause(deps)
+      checkpoint.stopReason = `${stopCause(deps)}${concurrentFailure(error, deps.signal)}`
       await saveCheckpoint(root, checkpoint)
       return stoppedCheckpointReport(deps, checkpoint)
     }
@@ -703,6 +704,29 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
     await saveCheckpoint(root, checkpoint)
     throw cause === errorMessage(error) ? error : new Error(cause, { cause: error })
   }
+}
+
+/**
+ * Suffix naming a real failure that coincided with a stop, or nothing when the
+ * error is the stop's own fallout: the run signal's reason, an abort, an
+ * interrupted session turn or a stopped integration review anywhere in its
+ * cause chain. The chain is walked with a visited set so a cycle terminates.
+ */
+function concurrentFailure(error: unknown, signal: AbortSignal | undefined): string {
+  const seen = new Set<unknown>()
+  for (let current = error; current !== undefined && current !== null; ) {
+    if (seen.has(current)) break
+    seen.add(current)
+    if (
+      (signal?.aborted && current === signal.reason) ||
+      (current as { name?: unknown }).name === "AbortError" ||
+      current instanceof SessionInterruptedError ||
+      current instanceof IntegrationReviewStoppedError
+    )
+      return ""
+    current = current instanceof Error ? current.cause : undefined
+  }
+  return `; concurrent failure: ${errorMessage(error)}`
 }
 
 /** Suffix naming the last recorded integration action, or nothing when integration never acted. */

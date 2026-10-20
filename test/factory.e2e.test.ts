@@ -5314,6 +5314,39 @@ test("a thrown integration failure names the last integration action", async () 
   expect(checkpoint?.failureReason).toBe(message)
 })
 
+test("a real failure coinciding with a dashboard stop keeps the stop label and names the failure", async () => {
+  let fixes = 0
+  const h = await harness(
+    "integration-throw-during-stop",
+    "true",
+    {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: () => verdictReply("REJECT", [{ title: "keep finding", severity: "major" }]),
+      integrationFix: async ({ prompt }) => {
+        fixes += 1
+        if (fixes > 1) {
+          await requestStop(h.root, "0001-add-math-module")
+          throw new Error("fixer unavailable")
+        }
+        await writeFile(join(checkoutOf(prompt), "docs", "first-fix.md"), "fixed\n")
+        return "Fix committed; the host must review again."
+      },
+    },
+    { configText: MODELS_ALL },
+  )
+  h.config.agentRetries = 1
+  h.config.agentRetryBackoffMs = 1
+  const report = await h.run()
+  expect(report).toStartWith("stopped safely:")
+  const reason =
+    "stop requested from the dashboard; concurrent failure: session failed after 1 transient retries: Error: fixer unavailable"
+  expect(report).toContain(`reason: ${reason};`)
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  expect(checkpoint?.phase).toBe("stopped")
+  expect(checkpoint?.stopReason).toBe(reason)
+})
+
 test("a squash landing never commits force-staged local settings the plan did not change", async () => {
   const h = await harness("settings-squash", "true", {
     develop: DEVELOP,

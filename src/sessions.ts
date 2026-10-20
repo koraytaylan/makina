@@ -180,7 +180,8 @@ export class SessionLostError extends TransientError {}
  */
 export class SessionNoReplyError extends TransientError {}
 
-class SessionInterruptedError extends TransientError {}
+/** A session turn the host cancellation interrupted: fallout of a stop, not a role failure. */
+export class SessionInterruptedError extends TransientError {}
 
 /**
  * Host diagnostic shapes that mean the session itself is gone, never a generic 404.
