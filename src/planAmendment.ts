@@ -22,12 +22,26 @@ import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import { planAmendmentPacket } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { promptAndExtract, roleMilestone } from "./sessions.ts"
-import type { Checkpoint, Finding, IntegrationProgress, Plan } from "./types.ts"
+import {
+  type Checkpoint,
+  type Finding,
+  type IntegrationProgress,
+  type Plan,
+  SEVERITIES,
+  type Severity,
+} from "./types.ts"
 import { findingPath } from "./verdict.ts"
 import { architectVerificationRules } from "./verification.ts"
 
-/** One owner-authorized amendment escalation per run; a second protected-record finding fails closed. */
+/**
+ * One owner-authorized amendment escalation per run. That escalation carries
+ * every protected-record finding of the review that triggered it, so a later
+ * review's protected-record finding fails closed instead of escalating again.
+ */
 const MAX_PLAN_AMENDMENT_ATTEMPTS = 1
+
+/** Severity assumed for a protected finding whose reviewer omitted one, as the verdict contract does. */
+const DEFAULT_FINDING_SEVERITY: Severity = "major"
 
 /** Trailing separators on a checkout path, so a finding inside it is relativized exactly once. */
 const TRAILING_SEPARATOR_PATTERN = /\/+$/u
@@ -35,7 +49,10 @@ const TRAILING_SEPARATOR_PATTERN = /\/+$/u
 /** The plan owner's read-only authorization record, relative to the plan directory. */
 const AUTHORIZATION_RECORD = "AUTHORIZATION.md"
 
-/** Escalate a protected-record finding once to an owner-authorized plan amendment architect. */
+/**
+ * Escalate every protected-record finding of one review, together, once to an
+ * owner-authorized plan amendment architect.
+ */
 export async function protectedRecordBlock(options: {
   deps: FactoryDeps
   checkpoint: Checkpoint
@@ -45,10 +62,11 @@ export async function protectedRecordBlock(options: {
   progress: IntegrationProgress
 }): Promise<IntegrationRound | undefined> {
   const { deps, checkpoint, integrationWorktree, round, blocking, progress } = options
-  const finding = blocking.find((candidate) =>
+  const protectedFindings = blocking.filter((candidate) =>
     findingTouchesPlanRecord(candidate, deps.plan.relPath, integrationWorktree),
   )
-  if (!finding) return undefined
+  if (protectedFindings.length === 0) return undefined
+  const finding = combinedProtectedFinding(protectedFindings)
   if ((progress.amendmentAttempts ?? 0) >= MAX_PLAN_AMENDMENT_ATTEMPTS) {
     return blockedPlanAmendment(
       deps,
@@ -67,18 +85,7 @@ export async function protectedRecordBlock(options: {
       `the approved plan revision ${shortOid(approved)} has no owner authorization record at ${planAuthorizationRelPath(deps.plan)}`,
     )
   }
-  const escalation = `round ${round}: review requires a protected plan-record change (${finding.title}); escalating one owner-authorized amendment to the architect`
-  progress.amendmentAttempts = (progress.amendmentAttempts ?? 0) + 1
-  // Persist the in-flight action so a thrown amendment failure still names it.
-  progress.lastDetail = escalation
-  await saveCheckpoint(deps.root, checkpoint)
-  deps.log(escalation)
-  await roleMilestone(deps.api, deps.invokingSessionID, escalation, {
-    stage: "review",
-    round,
-    protectedRecord: true,
-    amendment: true,
-  })
+  await recordAmendmentEscalation({ deps, checkpoint, round, progress }, finding)
   const amended = await amendApprovedPlan({
     deps,
     checkpoint,
@@ -100,6 +107,62 @@ export async function protectedRecordBlock(options: {
     finding,
     `the architect made no authorized plan-record change${amended.report.trim() ? `: ${amended.report.slice(0, MAX_ROLE_SUMMARY_CHARACTERS)}` : ""}`,
   )
+}
+
+/**
+ * Spend the run's amendment escalation and announce it; the in-flight action
+ * is persisted first so a thrown amendment failure still names it.
+ */
+async function recordAmendmentEscalation(
+  options: {
+    deps: FactoryDeps
+    checkpoint: Checkpoint
+    round: number
+    progress: IntegrationProgress
+  },
+  finding: Finding,
+): Promise<void> {
+  const { deps, checkpoint, round, progress } = options
+  const escalation = `round ${round}: review requires a protected plan-record change (${finding.title}); escalating one owner-authorized amendment to the architect`
+  progress.amendmentAttempts = (progress.amendmentAttempts ?? 0) + 1
+  progress.lastDetail = escalation
+  await saveCheckpoint(deps.root, checkpoint)
+  deps.log(escalation)
+  await roleMilestone(deps.api, deps.invokingSessionID, escalation, {
+    stage: "review",
+    round,
+    protectedRecord: true,
+    amendment: true,
+  })
+}
+
+/** One protected finding as a numbered line naming its severity, title and file. */
+function numberedFinding(finding: Finding, index: number, detail: string | undefined): string {
+  const file = finding.file ? ` (${finding.file})` : ""
+  return `${index + 1}. [${finding.severity ?? DEFAULT_FINDING_SEVERITY}] ${finding.title}${file}: ${detail ?? "not specified"}`
+}
+
+/**
+ * Fold every protected-record finding of one review losslessly into the single
+ * finding the amendment packet carries: a lone finding passes unchanged, while
+ * several are numbered with each title, severity, file, note and requested fix
+ * so one escalation covers them all. The architect applies only the numbered
+ * changes the owner record explicitly authorizes and reports every other one.
+ */
+export function combinedProtectedFinding(findings: Finding[]): Finding {
+  const [only] = findings
+  if (only && findings.length === 1) return only
+  const severity = SEVERITIES.find((level) =>
+    findings.some((finding) => finding.severity === level),
+  )
+  const files = [...new Set(findings.flatMap((finding) => (finding.file ? [finding.file] : [])))]
+  return {
+    title: `${findings.length} protected plan-record findings: ${findings.map((finding) => finding.title).join("; ")}`,
+    severity: severity ?? DEFAULT_FINDING_SEVERITY,
+    ...(files.length > 0 ? { file: files.join(", ") } : {}),
+    note: `\n${findings.map((finding, index) => numberedFinding(finding, index, finding.note)).join("\n")}`,
+    fix: `apply each numbered change only where the owner authorization record explicitly authorizes it, and report every numbered change it does not cover:\n${findings.map((finding, index) => numberedFinding(finding, index, finding.fix)).join("\n")}`,
+  }
 }
 
 /** Leave the plan untouched and require a stopped-run repair with the missing owner authorization. */

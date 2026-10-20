@@ -3629,6 +3629,64 @@ test("a repeated protected-record finding does not spend a second amendment", as
   expect(amendments).toBe(1)
 })
 
+test("every protected-record finding of one review rides the single amendment escalation", async () => {
+  const packets: string[] = []
+  const h = await harness("aggregated-protected-amendment", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ({ ordinal }) =>
+      ordinal === 1
+        ? verdictReply("REJECT", [
+            {
+              title: "the approved criterion needs the owner's recorded amendment",
+              severity: "major",
+              file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
+              note: "criterion contradicts the frozen API",
+              fix: "amend the 0101 criterion",
+            },
+            {
+              title: "the architecture record repeats the superseded criterion",
+              severity: "blocker",
+              file: `${PLAN_RECORD_PATH}/ARCHITECTURE.md`,
+              note: "architecture cites the old bound",
+              fix: "align the architecture record",
+            },
+          ])
+        : verdictReply("ACCEPT"),
+    amendment: async ({ prompt }) => {
+      packets.push(prompt)
+      const criterion = criterionFileOf(prompt)
+      await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmended criterion.\n`)
+      const architecture = join(criterion, "..", "..", "ARCHITECTURE.md")
+      await writeFile(architecture, `${await readFile(architecture, "utf8")}\nAmended bound.\n`)
+      return "Applied both owner-authorized amendments."
+    },
+  })
+  await seedOwnerAuthorization(h.root)
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  expect(report).not.toContain("already spent its one owner-authorized amendment escalation")
+  expect(packets).toHaveLength(1)
+  const [packet] = packets
+  expect(packet).toContain("2 protected plan-record findings")
+  expect(packet).toContain("Severity: blocker")
+  for (const text of [
+    "1. [major] the approved criterion needs the owner's recorded amendment",
+    "criterion contradicts the frozen API",
+    "amend the 0101 criterion",
+    "2. [blocker] the architecture record repeats the superseded criterion",
+    "architecture cites the old bound",
+    "align the architecture record",
+  ])
+    expect(packet).toContain(text)
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: plan amendment")),
+  ).toHaveLength(1)
+  expect(await readFile(join(h.root, PLAN_RECORD_PATH, "ARCHITECTURE.md"), "utf8")).toContain(
+    "Amended bound.",
+  )
+})
+
 test("minor-only integration findings are recorded without forcing another round", async () => {
   const h = await harness("minor-only-integration", "true", {
     develop: DEVELOP,
@@ -5901,6 +5959,35 @@ test("a task verdict recovered by the verdict retry is still reported in the mai
   expect(malformed).toBe(true)
   expect(milestones).toContain("Task add-math-functions: ACCEPT (0 findings).")
   expect(milestones).toContain("Task add-negate-function: ACCEPT (0 findings).")
+})
+
+test("an integration verdict recovered by the verdict retry is still reported in the main chat", async () => {
+  let malformed = false
+  const h = await harness("integration-verdict-retry-milestone", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: () => {
+      if (malformed) return verdictReply("ACCEPT")
+      malformed = true
+      return "The integration looks fine to me."
+    },
+  })
+  const sessionsModule = await import("../src/sessions.ts")
+  const original = sessionsModule.roleMilestone
+  const milestones: string[] = []
+  const spy = spyOn(sessionsModule, "roleMilestone").mockImplementation(
+    (api, parentId, text, metadata) => {
+      milestones.push(text)
+      return original(api, parentId, text, metadata)
+    },
+  )
+  try {
+    expect(await h.run()).toStartWith("completed:")
+  } finally {
+    spy.mockRestore()
+  }
+  expect(malformed).toBe(true)
+  expect(milestones).toContain("Integration round 1: ACCEPT (0 findings).")
 })
 
 test("failed developer sessions are stopped and retained while retry budgets reset", async () => {
