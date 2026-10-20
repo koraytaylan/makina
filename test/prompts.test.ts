@@ -18,6 +18,9 @@ import {
 import type { Finding, Plan, Task } from "../src/types.ts"
 import { parseVerdict } from "../src/verdict.ts"
 
+/** The generic frozen-record reference, rooted at the review root or the task worktree. */
+const FROZEN_RECORDS_LINE =
+  /- Frozen records: any other records under \/repo(?:\/task)?\/docs\/plans\/0001-add-proof that this task's packet cites \(read when present\)/u
 const VERDICT_EXAMPLE = /```json\n([\s\S]*?)\n```/gu
 const task: Task = {
   file: "0101-add-proof",
@@ -77,7 +80,8 @@ test("task developers and reviewers receive the approved plan and frozen-record 
   for (const packet of [developBriefPacket(input), packets.task]) {
     expect(packet).toContain("/docs/plans/0001-add-proof/PLAN.md")
     expect(packet).toContain("/docs/plans/0001-add-proof/ARCHITECTURE.md")
-    expect(packet).toContain("API-CONTRACTS.json")
+    expect(packet).toMatch(FROZEN_RECORDS_LINE)
+    expect(packet).not.toContain("API-CONTRACTS.json")
     expect(packet).toContain("authoritative contract")
   }
 })
@@ -220,7 +224,7 @@ test("the final integration review names minor findings as its only follow-up ch
   )
   expect(final).toContain("records an all-minor rejection as follow-ups in STATUS.md")
   expect(final).toContain(
-    "report blocking (blocker/major/medium) findings only for defects in the changed code",
+    "report blocking (blocker/major) findings only for defects in the changed code",
   )
   expect(final).not.toContain("recorded follow-ups, not blockers")
 })
@@ -316,6 +320,12 @@ test("developers report actionable failures and architects take over without red
   expect(architect).toContain("Architect exemption")
   expect(architect).toContain("heavy/full suites")
   expect(architect).not.toContain("Raw shell execution is denied")
+  // Both ownership variants continue into one sentence naming the worktree.
+  expect(architect).toContain("developer retries, running in the task worktree: /repo/task")
+  const assigned = architectTakeoverPacket({ ...input, task: { ...task, role: "architect" } })
+  expect(assigned).toContain(
+    "not exhausted developer retries, running in the task worktree: /repo/task",
+  )
   const diagnosis = developerFailurePacket("proof -> exit 1, missing input")
   expect(diagnosis).toContain("proof -> exit 1, missing input")
   expect(diagnosis).toContain("without editing, running commands, or spawning agents")
@@ -357,6 +367,37 @@ describe("collectInstructionFiles", () => {
       expect(await collectInstructionFiles(root, ["src/deep/file.ts"])).toEqual({
         agreements: [join(root, "AGENTS.md"), join(root, "src", "CONTRIBUTING.md")],
         readmes: [join(root, "src", "README.md")],
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test("a directory claim reads its own directory's instructions, with or without a slash", async () => {
+    const root = await mkdtemp(join(tmpdir(), "makina-instructions-"))
+    try {
+      await mkdir(join(root, "src", "ui"), { recursive: true })
+      await writeFile(join(root, "src", "ui", "AGENTS.md"), "ui")
+      await writeFile(join(root, "src", "ui", "README.md"), "ui readme")
+      await writeFile(join(root, "src", "ui", "view.ts"), "export {}")
+      const own = {
+        agreements: [join(root, "src", "ui", "AGENTS.md")],
+        readmes: [join(root, "src", "ui", "README.md")],
+      }
+      const claims = ["src/ui", "src/ui/", "./src/ui//", "src/ui/**", "src/ui/*.ts"]
+      const found = await Promise.all(claims.map((claim) => collectInstructionFiles(root, [claim])))
+      for (const files of found) {
+        expect(files).toEqual(own)
+      }
+      // An existing file claim probes `<file>/AGENTS.md` as absent and still finds its ancestors.
+      expect(await collectInstructionFiles(root, ["src/ui/view.ts"])).toEqual(own)
+      expect(await collectInstructionFiles(root, ["src/x.ts"])).toEqual({
+        agreements: [],
+        readmes: [],
+      })
+      expect(await collectInstructionFiles(root, [".", "**/*.ts"])).toEqual({
+        agreements: [],
+        readmes: [],
       })
     } finally {
       await rm(root, { recursive: true, force: true })

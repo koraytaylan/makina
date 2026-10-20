@@ -1,6 +1,7 @@
 import { dirname, join, relative } from "node:path"
 import { pathPresent } from "./fsPath.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
+import { canonicalTouch, REPOSITORY_ROOT } from "./touchClaims.ts"
 import {
   type Finding,
   type Gate,
@@ -12,6 +13,17 @@ import {
 
 const PLAN_PATH_GUIDANCE =
   "In plan documents and status updates, prefer repository-relative paths; when a home-directory path is needed, abbreviate the home directory as ~ instead of recording the local username; keep actual filesystem/tool paths unchanged."
+
+/** Severity a reviewer may use for a non-blocking, pre-existing observation. */
+const NON_BLOCKING_SEVERITY: Severity = "minor"
+
+/** The blocking severities as reviewer-facing prose, derived from the single source. */
+const BLOCKING_SEVERITY_LABEL = SEVERITIES.filter(
+  (severity) => severity !== NON_BLOCKING_SEVERITY,
+).join("/")
+
+/** A claim segment holding a glob character, matching touchClaims' glob reading. */
+const GLOB_SEGMENT_PATTERN = /[*?[\]{}]/u
 
 /** Severity assumed for a finding whose reviewer omitted one, matching the verdict contract example. */
 const DEFAULT_FINDING_SEVERITY: Severity = "major"
@@ -127,6 +139,18 @@ export interface InstructionFiles {
 }
 
 /**
+ * The literal leading part of a touches claim: canonicalized, then cut before
+ * the first segment holding a glob character, so `src/ui/**` and `src/ui/`
+ * both yield `src/ui` and a claim that begins with a glob yields the root.
+ */
+function literalClaimPrefix(claim: string): string {
+  const segments = canonicalTouch(claim).split("/")
+  const globAt = segments.findIndex((segment) => GLOB_SEGMENT_PATTERN.test(segment))
+  const literal = globAt === -1 ? segments : segments.slice(0, globAt)
+  return literal.length === 0 ? REPOSITORY_ROOT : literal.join("/")
+}
+
+/**
  * Collect the instruction files on the ancestor path of the given repository
  * files, per the factory contract: AGENTS.md / CONTRIBUTING.md are read by the
  * workers; README.md files are named only. Only a provably missing file is
@@ -141,7 +165,13 @@ export async function collectInstructionFiles(
   const readmes = new Set<string>()
   const dirs = new Set<string>([root])
   for (const path of paths) {
-    let dir = join(root, dirname(path))
+    const start = literalClaimPrefix(path)
+    if (start === REPOSITORY_ROOT) {
+      continue
+    }
+    // Start at the claim itself: a directory claim governs by its own
+    // instructions, and a file claim's `<file>/AGENTS.md` probe is simply absent.
+    let dir = join(root, start)
     while (dir !== root) {
       dirs.add(dir)
       const parent = dirname(dir)
@@ -240,7 +270,7 @@ function planContext(plan: Plan, root: string): string {
   return `# Approved plan context (read before editing or judging)
 - Plan: ${join(directory, "PLAN.md")}
 - Architecture: ${join(directory, "ARCHITECTURE.md")}
-- Frozen records this task may depend on: ${join(directory, "API-CONTRACTS.json")}, ${join(directory, "API-IMPORTS.json")}, ${join(directory, "QUALITY-POLICY.json")}, ${join(directory, "EXECUTION-ENVIRONMENT.json")}, ${join(directory, "FACTORY-GATES.json")}, ${join(directory, "TASK-CHECKS.json")}
+- Frozen records: any other records under ${directory} that this task's packet cites (read when present)
 - Owner authorizations: ${join(directory, PLAN_AUTHORIZATION_RECORD)} (read when present; authorized amendments are approved context and supersede the criterion they replace)
 Read the records this task's packet depends on; they are authoritative contract, not advisory. A task-scoped proof does not excuse contradicting a frozen contract, boundary or documented behavior. Do not edit any plan record.`
 }
@@ -306,7 +336,7 @@ ${developerReportContract()}`
 export function architectTakeoverPacket(input: PacketInput): string {
   const ownership =
     input.task.role === "architect"
-      ? `You are the assigned implementation architect for task ${input.task.id}; this task requires architect authority from its first attempt, not exhausted developer retries.`
+      ? `You are the assigned implementation architect for task ${input.task.id}; this task requires architect authority from its first attempt, not exhausted developer retries,`
       : `You are the task architect taking over implementation of task ${input.task.id} after a structural blocker or exhausted developer retries,`
   return `${ownership} running in the task worktree: ${input.worktree} — run every command from there.
 Address this task yourself: inspect the accumulated failure history, diagnose the cause, and implement the repair directly; do not merely advise, return it to a developer, or spawn agents.
@@ -482,8 +512,7 @@ This is the bounded closure review after an incremental delta round, not a fresh
 
 ${integrationCore({
   ...input,
-  scopeNote:
-    "Delta-closure review: report blocking (blocker/major/medium) findings only for defects in the changed code or their joint interactions; unrelated pre-existing observations go in as minor findings only. Prior accepted scopes remain accepted evidence; verify that every open finding is resolved and that the delta does not violate a shared interface, invariant, state lifetime or teardown boundary.",
+  scopeNote: `Delta-closure review: report blocking (${BLOCKING_SEVERITY_LABEL}) findings only for defects in the changed code or their joint interactions; unrelated pre-existing observations go in as minor findings only. Prior accepted scopes remain accepted evidence; verify that every open finding is resolved and that the delta does not violate a shared interface, invariant, state lifetime or teardown boundary.`,
 })}`
 }
 
