@@ -9,8 +9,10 @@ import { planDirectoryPattern, planTitlePattern, trailingPeriodPattern } from ".
 import { normalizeTaskStatus, readFrontmatter } from "./plan.ts"
 import {
   PLANNING_RECORD_EXTENSION,
+  type PlanningRecordBase,
   planningDirectory,
-  planningRecordAtLocation,
+  planningRecordBases,
+  readPlanningRecord,
 } from "./planningBranch.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { planDirPath, plansDirPath } from "./planPaths.ts"
@@ -152,10 +154,6 @@ const UNREADABLE_LEGACY_DRAFTS: UnreadableDirectory = {
   title: "Legacy drafts unreadable",
   status: "Unreadable drafts directory",
   label: "legacy drafts",
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
 }
 
 function taskStatus(value: unknown): TaskStatus | "unknown" {
@@ -377,12 +375,47 @@ function isMissing(error: unknown): boolean {
 /**
  * Read pending planning batches for display only. Unlike the strict planning
  * reader, each record fails in isolation, and approved records are dropped
- * before any Git probe so retained approvals cost nothing per poll.
+ * before any Git probe so retained approvals cost nothing per poll. Every
+ * checkout's planning directory is listed, so batches authored from linked
+ * worktrees or saved under legacy per-checkout keys stay visible.
  */
 async function readPendingPlanningRecords(
   root: string,
 ): Promise<{ batches: PlanningRecord[]; invalid: DashboardPlan[] }> {
-  const base = planningDirectory(root)
+  const listings = await Promise.all(
+    (await displayPlanningRecordBases(root)).map((base) => readPendingPlanningBase(root, base)),
+  )
+  // Bases are distinct, so valid records cannot repeat (each names its own
+  // directory), but same-named invalid files would share one visible slug.
+  const invalid = new Map<string, DashboardPlan>()
+  for (const plan of listings.flatMap((listing) => listing.invalid)) {
+    if (!invalid.has(plan.slug)) {
+      invalid.set(plan.slug, plan)
+    }
+  }
+  return {
+    batches: listings.flatMap((listing) => listing.batches),
+    invalid: [...invalid.values()],
+  }
+}
+
+/**
+ * The planning directories to display. A root Git cannot enumerate (such as a
+ * plain directory) still shows the records under its own checkout key.
+ */
+async function displayPlanningRecordBases(root: string): Promise<PlanningRecordBase[]> {
+  try {
+    return await planningRecordBases(root)
+  } catch {
+    return [{ base: planningDirectory(root), repository: root }]
+  }
+}
+
+/** One planning directory's pending batches; only a missing directory reads as empty. */
+async function readPendingPlanningBase(
+  root: string,
+  { base, repository }: PlanningRecordBase,
+): Promise<{ batches: PlanningRecord[]; invalid: DashboardPlan[] }> {
   let entries: string[]
   try {
     entries = await readdir(base)
@@ -397,11 +430,11 @@ async function readPendingPlanningRecords(
   const results = await Promise.all(
     entries
       .filter((entry) => entry.endsWith(PLANNING_RECORD_EXTENSION))
-      .toSorted()
+      .toSorted(compareCodeUnits)
       .map((file) =>
-        readPendingPlanningRecord(root, base, file).then(
+        readPendingPlanningRecord(root, repository, base, file).then(
           (batch) => ({ batch }),
-          (error: unknown) => ({ invalid: { file, cause: errorMessage(error) } }),
+          (error: unknown) => ({ invalid: { file, cause: planningRecordCause(file, error) } }),
         ),
       ),
   )
@@ -413,29 +446,31 @@ async function readPendingPlanningRecords(
   }
 }
 
+/**
+ * A pending batch from the strict planning reader, or undefined once approved
+ * or when its branch is gone; branches are shared, so `root` answers for every checkout.
+ */
 async function readPendingPlanningRecord(
   root: string,
+  repository: string | undefined,
   base: string,
   file: string,
 ): Promise<PlanningRecord | undefined> {
-  const parsed = record(JSON.parse(await readFile(join(base, file), "utf8")))
-  if (!planningRecordAtLocation(root, base, file, parsed)) {
-    throw new Error("record does not match its location, checkout or branch")
-  }
-  const plans = parsed.plans
-  if (
-    !(
-      Array.isArray(plans) &&
-      plans.every((plan) => planDirectoryPattern.test(String(record(plan).slug)))
-    )
-  ) {
-    throw new Error("record plans are not valid plan slugs")
-  }
-  const batch = parsed as unknown as PlanningRecord
+  const batch = await readPlanningRecord(repository, base, file)
   if (batch.approvedOid) {
     return undefined
   }
   return (await branchExists(root, batch.branch)) ? batch : undefined
+}
+
+/**
+ * The cause shown after the dashboard's own `invalid planning record: <file>:`
+ * prefix, without the strict reader's equivalent prefix repeated inside it.
+ */
+function planningRecordCause(file: string, error: unknown): string {
+  const message = errorMessage(error)
+  const prefix = `invalid planning record ${file}: `
+  return message.startsWith(prefix) ? message.slice(prefix.length) : message
 }
 
 /**

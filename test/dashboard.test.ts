@@ -139,8 +139,54 @@ test("isolates invalid planning records and never probes Git for approved batche
   })
   expect(plans[0]?.checkpointError).toStartWith("invalid planning record: moved.json: ")
   expect(plans[1]?.checkpointError).toStartWith("invalid planning record: broken.json: ")
+  // The strict reader's own prefix is not repeated inside the dashboard's.
+  for (const plan of plans.slice(0, 2))
+    expect(plan.checkpointError?.match(/invalid planning record/gu)).toHaveLength(1)
   expect(plans[2]).toMatchObject({ planningBranch: batch.branch, execution: "not started" })
   expect(probe.mock.calls.map(([, branch]) => branch)).toEqual([batch.branch])
+})
+
+test("shows pending batches from every checkout key, including legacy linked-checkout records", async () => {
+  root = join(tmpdir(), `makina-dashboard-linked-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-state-${crypto.randomUUID()}`)
+  process.env.XDG_STATE_HOME = draftsBase
+  process.env.MAKINA_DRAFTS_DIR = join(draftsBase, "drafts")
+  await mkdir(root, { recursive: true })
+  await writeFile(join(root, "README.md"), "# Fixture")
+  await gitOk(root, ["init", "-q", "-b", "main"])
+  await gitOk(root, ["config", "user.email", "test@example.com"])
+  await gitOk(root, ["config", "user.name", "Test"])
+  await gitOk(root, ["add", "README.md"])
+  await gitOk(root, ["commit", "-qm", "test: seed"])
+  const linked = join(draftsBase, "linked")
+  await gitOk(root, ["worktree", "add", "-q", "-b", "feature", linked])
+  const current = await createPlanningBranch(root, "current", "main", [
+    { slug: "current-plan", objective: "Keyed by repository", dependsOn: [] },
+  ])
+  // A legacy record: keyed by the linked checkout and naming only its root.
+  const legacyBase = planningDirectory(linked)
+  const directory = join(legacyBase, "legacy")
+  await mkdir(legacyBase, { recursive: true })
+  const baseOid = (await gitOk(root, ["rev-parse", "refs/heads/main"])).trim()
+  await gitOk(root, ["worktree", "add", "-q", "-b", "plans/legacy", directory, baseOid])
+  await savePlanningRecord({
+    branch: "plans/legacy",
+    root: linked,
+    directory,
+    baseBranch: "main",
+    baseOid,
+    plans: [{ slug: "0002-legacy-plan", objective: "Keyed by checkout", dependsOn: [] }],
+  })
+
+  for (const checkout of [root, linked]) {
+    const plans = await loadDashboardPlans(checkout)
+    expect(
+      plans.map((plan) => [plan.slug, plan.planningBranch, plan.invalidRecord ?? false]),
+    ).toEqual([
+      ["0002-legacy-plan", "plans/legacy", false],
+      [current.plans[0]?.slug, current.branch, false],
+    ])
+  }
 })
 
 test("unreadable plan, draft and planning directories stay visible beside readable plans", async () => {
