@@ -12,14 +12,11 @@ import {
   draftsBase,
   draftsDir,
   listDrafts,
-  makinaStateHome,
   matchDraftName,
   planDocOrder,
-  repoKey,
 } from "../src/drafts.ts"
 import { PLAN_DOCUMENTS } from "../src/planPaths.ts"
-
-const regexPattern1 = /^b-[0-9a-f]{8}$/u
+import { makinaStateHome, repoKey } from "../src/stateHome.ts"
 
 let base = ""
 
@@ -37,11 +34,10 @@ describe("draft staging layout", () => {
     expect(draftsBase()).toBe(join(tmpdir(), "makina-base-check"))
   })
 
-  test("makinaStateHome honors XDG_STATE_HOME and drafts default beneath it", () => {
+  test("drafts default beneath the Makina state home", () => {
     const previous = process.env.XDG_STATE_HOME
     try {
       process.env.XDG_STATE_HOME = join(tmpdir(), "makina-xdg-check")
-      expect(makinaStateHome()).toBe(join(tmpdir(), "makina-xdg-check", "makina"))
       expect(draftsBase()).toBe(join(makinaStateHome(), "drafts"))
     } finally {
       if (previous === undefined) {
@@ -61,7 +57,7 @@ describe("draft staging layout", () => {
     // Stable per root, distinct across roots.
     expect(draftsDir("/home/me/Workspace/my repo")).toBe(dir)
     expect(draftsDir("/home/me/Workspace/other")).not.toBe(dir)
-    expect(repoKey("/a/b")).toMatch(regexPattern1)
+    expect(dir).toBe(join(draftsBase(), repoKey("/home/me/Workspace/my repo")))
   })
 
   test("listDrafts returns staged NNNN-slug names, sorted", async () => {

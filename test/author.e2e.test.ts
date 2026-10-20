@@ -10,17 +10,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { approvePlan, replacePlanName, startPlanAuthor } from "../src/author.ts"
-import {
-  draftsDir,
-  ensureDraftsDir,
-  existingPlans,
-  listDrafts,
-  nextPlanNumber,
-  parsePlanNumber,
-} from "../src/drafts.ts"
+import { draftsDir, ensureDraftsDir, listDrafts } from "../src/drafts.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { validatePlan } from "../src/plan.ts"
+import { existingPlans, parsePlanNumber } from "../src/planNumbers.ts"
 import {
   createPlanningBranch,
   listPlanningRecords,
@@ -218,27 +212,6 @@ async function stageDraft(root: string, name: string): Promise<string> {
   await writeFile(join(dir, "tasks", "0101-add-math-functions.md"), TASK_0101)
   return dir
 }
-
-describe("plan numbering", () => {
-  test("next number is max+1, zero-padded", () => {
-    expect(nextPlanNumber([])).toBe("0001")
-    expect(nextPlanNumber(["0001-a", "0003-c"])).toBe("0004")
-  })
-
-  test("the four-digit ceiling refuses instead of producing an unmatchable name", () => {
-    expect(nextPlanNumber(["9998-x"])).toBe("9999")
-    expect(() => nextPlanNumber(["0001-a", "9999-x"])).toThrow("plan number 10000 exceeds 9999")
-  })
-
-  test("a missing plans directory has no plans, but an unreadable one fails closed", async () => {
-    const root = await mkdtemp(join(tmpdir(), "makina-author-plans-"))
-    roots.push(root)
-    expect(await existingPlans(root)).toEqual([])
-    await mkdir(join(root, "docs"))
-    await writeFile(join(root, "docs", "plans"), "not a directory")
-    await expect(existingPlans(root)).rejects.toThrow("ENOTDIR")
-  })
-})
 
 describe("plan name rewriting", () => {
   test("only whole plan-name tokens are replaced", () => {

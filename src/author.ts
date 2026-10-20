@@ -1,17 +1,10 @@
 import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
-import {
-  draftsDir,
-  ensureDraftsDir,
-  existingPlans,
-  listDrafts,
-  matchDraftName,
-  nextPlanNumber,
-  parsePlanNumber,
-} from "./drafts.ts"
+import { draftsDir, ensureDraftsDir, listDrafts, matchDraftName } from "./drafts.ts"
 import { gitOk, isGitRepo, revParse, shortOid } from "./git.ts"
 import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
 import { gatedTaskIssue, validatePlan } from "./plan.ts"
+import { existingPlans, nextPlanNumber, parsePlanNumber } from "./planNumbers.ts"
 import {
   listPlanningRecords,
   proveApprovalReadiness,

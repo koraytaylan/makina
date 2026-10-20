@@ -14,13 +14,13 @@ import {
   sameDashboardPlans,
   taskCompletionCounts,
 } from "../src/dashboard.ts"
-import { repoKey } from "../src/drafts.ts"
 import { gitOk } from "../src/git.ts"
 import {
   createPlanningBranch,
   planningDirectory,
   savePlanningRecord,
 } from "../src/planningBranch.ts"
+import { repoKey } from "../src/stateHome.ts"
 
 /** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */
 const SHA1_OID_LENGTH = 40

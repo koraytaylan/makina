@@ -28,6 +28,7 @@ OpenCode server itself; there is no separate build script.
 | Concern | Start with |
 | --- | --- |
 | Main-chat planning, nested authors, concurrency, branch approval | `src/author.ts`, `src/planning.ts`, `src/planningPool.ts`, `src/planningBranch.ts`, `src/planningPrompts.ts`; `src/drafts.ts` retains legacy staging |
+| Per-user state home, repository identity keys and canonical plan numbering | `src/stateHome.ts`, `src/planNumbers.ts` |
 | Plan parsing, authoring validation, DAG and path resolution | `src/plan.ts`, `src/resolvePlanDir.ts`, `src/patterns.ts`, `src/types.ts` |
 | Complete execution contracts, fresh-checkout witnesses and original-blocker replay | `src/executionContract.ts`, `src/lifecycle.ts`, `src/feasibility.ts` |
 | Factory admission, scheduling, retries, conflict handling and landing | `src/factory.ts`, `src/factoryContext.ts`, `src/taskPool.ts`, `src/taskRun.ts`, `src/factoryFinalize.ts`, `src/taskOrchestrator.ts`, `src/sequential.ts` |

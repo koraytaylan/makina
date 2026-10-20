@@ -1,0 +1,48 @@
+/**
+ * Per-user Makina state location and the repository keys that name per-repository
+ * state beneath it; every path stays outside every repository checkout.
+ */
+import { createHash } from "node:crypto"
+import { realpath } from "node:fs/promises"
+import { homedir } from "node:os"
+import { basename, dirname, join, resolve } from "node:path"
+import process from "node:process"
+import { gitCommonDir } from "./git.ts"
+
+const REPOSITORY_HASH_LENGTH = 8
+
+/** Makina's per-user state root, honoring `XDG_STATE_HOME` and outside every repository. */
+export function makinaStateHome(): string {
+  return join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "makina")
+}
+
+/** Per-repository staging key: a readable name plus a hash of the root path. */
+export function repoKey(root: string): string {
+  const hash = createHash("sha1")
+    .update(resolve(root))
+    .digest("hex")
+    .slice(0, REPOSITORY_HASH_LENGTH)
+  const name = basename(resolve(root)).replace(/[^a-zA-Z0-9._-]+/gu, "-") || "repo"
+  return `${name}-${hash}`
+}
+
+/** Basename of a non-bare repository's shared Git directory inside its main worktree. */
+const MAIN_GIT_DIRECTORY = ".git"
+
+/**
+ * One identity for every checkout of a repository, keyed on its shared Git
+ * directory: the main worktree that owns `.git` (spelled exactly as `root`
+ * when `root` is that worktree, so existing per-repository state keeps its
+ * key), or the common Git directory itself for a bare or separately located
+ * repository. A linked worktree therefore shares its main checkout's identity.
+ * A path Git cannot resolve (absent, or outside any repository) keeps the
+ * per-checkout identity `root`.
+ */
+export async function repositoryIdentity(root: string): Promise<string> {
+  const common = await gitCommonDir(root).catch(() => "")
+  if (!common) return root
+  if (basename(common) !== MAIN_GIT_DIRECTORY) return common
+  const main = dirname(common)
+  const [checkout, owner] = await Promise.all([realpath(root), realpath(main)])
+  return checkout === owner ? root : main
+}

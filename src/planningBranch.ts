@@ -3,15 +3,6 @@ import { basename, dirname, join, resolve } from "node:path"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
-import {
-  existingPlans,
-  formatPlanNumber,
-  makinaStateHome,
-  matchesPlanNumber,
-  nextPlanNumber,
-  repoKey,
-  repositoryIdentity,
-} from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
@@ -33,10 +24,17 @@ import { ignoreMessage, noop } from "./noop.ts"
 import { PLAN_NUMBER_WIDTH, planDirectoryPattern } from "./patterns.ts"
 import { gatedTaskIssue, loadPlan, validatePlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
+import {
+  existingPlans,
+  formatPlanNumber,
+  matchesPlanNumber,
+  nextPlanNumber,
+} from "./planNumbers.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir } from "./planPaths.ts"
 import { verifyPlanRecordReadiness } from "./repair.ts"
 import { foldSequentially, forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
+import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 import { readPlanStatusMarker } from "./status.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 

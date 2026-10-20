@@ -11,10 +11,10 @@ import { mkdir, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises
 import { join } from "node:path"
 import process from "node:process"
 import { pidIsLive } from "./checkpoint.ts"
-import { makinaStateHome, repoKey, repositoryIdentity } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { PRIVATE_FILE_MODE, pathPresent } from "./fsPath.ts"
 import { noop } from "./noop.ts"
+import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 
 const APPROVAL_STOP_POLL_INTERVAL_MS = 500
 const LOCK_SUFFIX = ".lock"
