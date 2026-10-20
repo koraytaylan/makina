@@ -45,8 +45,9 @@ import {
   parseIntegrationDecision,
 } from "./integrationReview.ts"
 import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
-import { planAuthorizationPath, protectedRecordBlock } from "./planAmendment.ts"
+import { protectedRecordBlock } from "./planAmendment.ts"
 import { integrationChecks } from "./planChecks.ts"
+import { planAuthorizationPath } from "./planPaths.ts"
 import { formatDuration } from "./progress.ts"
 import {
   collectInstructionFiles,
@@ -968,7 +969,7 @@ function boundedReviewOptions(
 ): Parameters<typeof boundedIntegrationReview>[0] {
   return {
     ...scope,
-    authorizationPath: planAuthorizationPath(scope.worktree, deps.plan),
+    authorizationPath: planAuthorizationPath(scope.worktree, deps.plan.relPath),
     evidenceRoot: join(slugDir(deps.root, deps.plan.slug), "reviews"),
     signal: deps.signal,
     log: deps.log,

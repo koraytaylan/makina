@@ -24,6 +24,12 @@ export function taskPacketName(file: string): string {
 export function taskPacketRelPath(file: string): string {
   return `${TASK_PACKETS_DIRECTORY}/${taskPacketName(file)}`
 }
+/**
+ * File name of the plan owner's amendment authorization record inside a plan's
+ * record directory. The single definition every packet and the host check share,
+ * so roles are always pointed at the exact record the host honors.
+ */
+export const PLAN_AUTHORIZATION_RECORD = "AUTHORIZATION.md"
 /** File name of the cross-plan completion roll-up board inside {@link PLAN_RECORDS_ROOT}. */
 const ROLLUP_FILE = "STATUS.md"
 /** Repository-relative path of the cross-plan completion roll-up board. */
@@ -42,6 +48,11 @@ export function plansDirPath(root: string): string {
 /** Absolute record directory of one plan in a checkout. */
 export function planDirPath(root: string, slug: string): string {
   return join(plansDirPath(root), slug)
+}
+
+/** Absolute path of one plan's owner authorization record, from its repository-relative directory. */
+export function planAuthorizationPath(root: string, relPath: string): string {
+  return join(root, relPath, PLAN_AUTHORIZATION_RECORD)
 }
 
 /** Absolute path of a checkout's cross-plan completion roll-up board. */

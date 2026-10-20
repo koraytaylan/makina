@@ -1,5 +1,6 @@
 import { dirname, join, relative } from "node:path"
 import { pathPresent } from "./fsPath.ts"
+import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
 import {
   type Finding,
   type Gate,
@@ -11,13 +12,6 @@ import {
 
 const PLAN_PATH_GUIDANCE =
   "In plan documents and status updates, prefer repository-relative paths; when a home-directory path is needed, abbreviate the home directory as ~ instead of recording the local username; keep actual filesystem/tool paths unchanged."
-
-/**
- * File name of the plan owner's amendment authorization record. Kept as one
- * definition so every packet points developers and reviewers at the exact
- * record the host checks before honoring an amendment.
- */
-const PLAN_AUTHORIZATION_RECORD = "AUTHORIZATION.md"
 
 /** Severity assumed for a finding whose reviewer omitted one, matching the verdict contract example. */
 const DEFAULT_FINDING_SEVERITY: Severity = "major"

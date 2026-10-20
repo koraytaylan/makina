@@ -17,6 +17,7 @@ import { git, gitOk, revParse, shortOid } from "./git.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
 import { loadPlan } from "./plan.ts"
 import { integrationChecks } from "./planChecks.ts"
+import { PLAN_AUTHORIZATION_RECORD, planAuthorizationPath } from "./planPaths.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import { planAmendmentPacket } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
@@ -35,9 +36,6 @@ const MAX_PLAN_AMENDMENT_ATTEMPTS = 1
 
 /** Trailing separators on a checkout path, so a finding inside it is relativized exactly once. */
 const TRAILING_SEPARATOR_PATTERN = /\/+$/u
-
-/** The plan owner's read-only authorization record, relative to the plan directory. */
-const AUTHORIZATION_RECORD = "AUTHORIZATION.md"
 
 /**
  * Escalate every protected-record finding of one review, together, once to an
@@ -157,12 +155,7 @@ async function blockedPlanAmendment(
 
 /** The plan owner's authorization record, relative to the repository root. */
 function planAuthorizationRelPath(plan: Pick<Plan, "relPath">): string {
-  return `${plan.relPath}/${AUTHORIZATION_RECORD}`
-}
-
-/** The plan owner's authorization record inside one checkout. */
-export function planAuthorizationPath(worktree: string, plan: Pick<Plan, "relPath">): string {
-  return join(worktree, plan.relPath, AUTHORIZATION_RECORD)
+  return `${plan.relPath}/${PLAN_AUTHORIZATION_RECORD}`
 }
 
 /**
@@ -210,7 +203,7 @@ function amendApprovedPlan(options: {
     planRelPath: plan.relPath,
     round,
     findings,
-    authorizationPath: planAuthorizationPath(integrationWorktree, plan),
+    authorizationPath: planAuthorizationPath(integrationWorktree, plan.relPath),
   })
   assertIntegrationPacket(packet)
   // A vanished amendment architect is replaced with the same findings.
