@@ -38,7 +38,7 @@ import { loadPlan, validatePlan, withFrontmatter } from "../src/plan.ts"
 import { pendingTasks, taskChecks } from "../src/planChecks.ts"
 import { initialPlanningIssues } from "../src/planningBranch.ts"
 import { recoverFactoryRun, verifiedExecutionBaseline } from "../src/recover.ts"
-import { RepairDriver } from "../src/repairDriver.ts"
+import { RepairDriver, repairSnapshot } from "../src/repairDriver.ts"
 import type { Gate, Plan } from "../src/types.ts"
 import {
   bindVerification,
@@ -991,6 +991,48 @@ test("checkout snapshots never run configured diff programs and see edits textco
   await gitOk(repository, ["add", "tracked.txt"])
   expect(await checkoutSnapshot(repository)).not.toBe(staged)
   expect(await Bun.file(marker).exists()).toBe(false)
+})
+
+test("repair snapshots never run configured diff programs and see edits textconv would hide", async () => {
+  const repository = await snapshotRepository()
+  const marker = join(repository, "..", "diff-program-ran")
+  const program = `sh -c 'printf ran > "${marker}"; echo constant' --`
+  await mkdir(join(repository, ".git/info"), { recursive: true })
+  await writeFile(join(repository, ".git/info/attributes"), "tracked.txt diff=constant\n")
+  await gitOk(repository, ["config", "diff.constant.textconv", program])
+  await gitOk(repository, ["config", "diff.external", program])
+  await writeFile(join(repository, "tracked.txt"), "first edit\n")
+  const first = await repairSnapshot(repository)
+  expect(await repairSnapshot(repository)).toBe(first)
+  await writeFile(join(repository, "tracked.txt"), "second edit\n")
+  const unstaged = await repairSnapshot(repository)
+  expect(unstaged).not.toBe(first)
+  await gitOk(repository, ["add", "tracked.txt"])
+  expect(await repairSnapshot(repository)).not.toBe(unstaged)
+  expect(await Bun.file(marker).exists()).toBe(false)
+})
+
+test("repair snapshots frame protected records, including ignored and missing ones", async () => {
+  const repository = await snapshotRepository()
+  await writeFile(join(repository, ".gitignore"), ".makina/\n")
+  await mkdir(join(repository, ".makina/factory/0001-plan"), { recursive: true })
+  await writeFile(join(repository, ".makina/factory.toml"), 'base_branch = "main"\n')
+  await writeFile(join(repository, ".makina/factory/0001-plan/state.json"), "{}")
+  const present = await repairSnapshot(repository)
+  await writeFile(join(repository, ".makina/factory/0001-plan/state.json"), '{"phase":"x"}')
+  const edited = await repairSnapshot(repository)
+  expect(edited).not.toBe(present)
+  await rm(join(repository, ".makina/factory/0001-plan/state.json"))
+  const missing = await repairSnapshot(repository)
+  expect(missing).not.toBe(edited)
+  expect(await repairSnapshot(repository)).toBe(missing)
+  // Bytes moved between adjacent untracked files cannot reproduce the digest.
+  await writeFile(join(repository, "a.txt"), "ab")
+  await writeFile(join(repository, "b.txt"), "")
+  const split = await repairSnapshot(repository)
+  await writeFile(join(repository, "a.txt"), "a")
+  await writeFile(join(repository, "b.txt"), "b")
+  expect(await repairSnapshot(repository)).not.toBe(split)
 })
 
 test("checkout snapshots frame untracked records so shifted bytes cannot alias", async () => {

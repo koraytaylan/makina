@@ -1841,6 +1841,25 @@ test("review snapshots frame entries so shifting a deleted file into its neighbo
   expect(await planningSnapshot(root, scope)).not.toBe(before)
 })
 
+test("review snapshots record special files without reading them and deleted tracked files as missing", async () => {
+  const root = await fixture()
+  const scope = "docs/plans"
+  await mkdir(join(root, scope), { recursive: true })
+  await writeFile(join(root, scope, "a.md"), "alpha")
+  await gitOk(root, ["add", "--", scope])
+  await gitOk(root, ["commit", "-qm", "test: tracked review scope"])
+  const tracked = await planningSnapshot(root, scope)
+  await rm(join(root, scope, "a.md"))
+  const deleted = await planningSnapshot(root, scope)
+  expect(deleted).not.toBe(tracked)
+  // A FIFO at a tracked path would block a plain read forever; it is framed by kind and mode.
+  const fifo = Bun.spawnSync(["mkfifo", join(root, scope, "a.md")])
+  expect(fifo.exitCode).toBe(0)
+  const special = await planningSnapshot(root, scope)
+  expect(special).not.toBe(deleted)
+  expect(await planningSnapshot(root, scope)).toBe(special)
+})
+
 test("a released slot is handed to the oldest waiter before a later caller", async () => {
   const pool = new PlanningPool(1)
   const order: string[] = []

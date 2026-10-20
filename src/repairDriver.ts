@@ -1,13 +1,14 @@
-import { createHash } from "node:crypto"
+import { createHash, type Hash } from "node:crypto"
 import { readdir, realpath } from "node:fs/promises"
 import { isAbsolute, join, relative } from "node:path"
 import { isDeepStrictEqual } from "node:util"
+import { frameRecord, SNAPSHOT_DIFF, snapshotEntry } from "./checkoutSnapshot.ts"
 import { factoryDir, loadCheckpoint } from "./checkpoint.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
 import { gitOk } from "./git.ts"
-import { PLAIN_BINARY_DIFF, PLAN_RECORDS_ROOT, readCheckoutEntry } from "./integrationEdits.ts"
+import { PLAN_RECORDS_ROOT } from "./integrationEdits.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { verifyFactoryRunRecovery } from "./recover.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
@@ -528,28 +529,32 @@ async function interruptedPlans(root: string): Promise<string[]> {
  * Hash everything a read-only reviewer could change to influence host verification:
  * every ref, the worktree registry, the root and every owned factory checkout
  * (index, working tree and untracked bytes), plan records, factory settings and
- * every saved run checkpoint.
+ * every saved run checkpoint. Every git stream and entry is length-framed into
+ * one running hash in sorted order, diffs never run configured diff programs,
+ * and a missing protected record is framed as missing rather than refused.
  */
-async function repairSnapshot(root: string): Promise<string> {
+export async function repairSnapshot(root: string): Promise<string> {
+  const hash = createHash("sha256")
   const [head, refs, worktrees] = await Promise.all([
     gitOk(root, ["rev-parse", "HEAD"]),
     gitOk(root, ["for-each-ref", "--format=%(refname) %(objectname)"]),
     gitOk(root, ["worktree", "list", "--porcelain", "-z"]),
   ])
+  for (const stream of [head, refs, worktrees]) frameRecord(hash, stream)
+  await frameCheckout(hash, root)
   const owned = await ownedWorktrees(root, worktrees)
-  const [checkout, checkouts, records] = await Promise.all([
-    checkoutDigest(root),
-    Promise.all(
-      owned.map(async (path) => [
-        path,
-        (await readCheckoutEntry(path)).kind === "missing" ? "missing" : await checkoutDigest(path),
-      ]),
-    ),
-    protectedRecordDigests(root),
-  ])
-  return createHash("sha256")
-    .update(JSON.stringify({ head, refs, worktrees, checkout, checkouts, records }))
-    .digest("hex")
+  frameRecord(hash, String(owned.length))
+  // One running hash: owned checkouts and records are framed strictly in sorted order.
+  await owned.reduce(async (previous, path) => {
+    await previous
+    frameRecord(hash, path)
+    if ((await snapshotEntry(path, "")).kind === "missing") frameRecord(hash, "missing")
+    else await frameCheckout(hash, path)
+  }, Promise.resolve())
+  const records = await protectedRecordPaths(root)
+  frameRecord(hash, String(records.length))
+  await framePaths(hash, root, records)
+  return hash.digest("hex")
 }
 
 /** Registered worktrees inside the factory state directory, whether or not they still exist. */
@@ -568,32 +573,34 @@ async function ownedWorktrees(root: string, listing: string): Promise<string[]> 
     .sort()
 }
 
-/** Index, working-tree and untracked state of one checkout, without user diff tools. */
-async function checkoutDigest(directory: string): Promise<string[]> {
+/** Frame the index, working-tree and untracked state of one checkout, without user diff tools. */
+async function frameCheckout(hash: Hash, directory: string): Promise<void> {
   const streams = await Promise.all(
     [
       ["status", "--porcelain", "--untracked-files=all", "-z"],
-      [...PLAIN_BINARY_DIFF, "HEAD"],
-      [...PLAIN_BINARY_DIFF, "--cached", "HEAD"],
+      [...SNAPSHOT_DIFF, "HEAD"],
+      [...SNAPSHOT_DIFF, "--cached", "HEAD"],
     ].map((args) => gitOk(directory, args)),
   )
+  for (const stream of streams) frameRecord(hash, stream)
   const untracked = (await gitOk(directory, ["ls-files", "--others", "--exclude-standard", "-z"]))
     .split("\0")
     .filter(Boolean)
     .sort()
-  const digests = await untracked.reduce(
-    async (previous, path) => {
-      const collected = await previous
-      collected.push(await recordDigest(directory, path))
-      return collected
-    },
-    Promise.resolve([] as string[]),
-  )
-  return [...streams, ...digests]
+  frameRecord(hash, String(untracked.length))
+  await framePaths(hash, directory, untracked)
 }
 
-/** Plan records, factory settings and every saved checkpoint, including ignored ones. */
-async function protectedRecordDigests(root: string): Promise<string[]> {
+/** Frame each entry in the given order; a vanished record is framed as missing, not refused. */
+async function framePaths(hash: Hash, root: string, paths: string[]): Promise<void> {
+  await paths.reduce(async (previous, path) => {
+    await previous
+    frameRecord(hash, JSON.stringify(await snapshotEntry(root, path)))
+  }, Promise.resolve())
+}
+
+/** Plan records, factory settings and every saved checkpoint, including ignored ones, sorted. */
+async function protectedRecordPaths(root: string): Promise<string[]> {
   const paths = (
     await gitOk(root, [
       "ls-files",
@@ -619,17 +626,9 @@ async function protectedRecordDigests(root: string): Promise<string[]> {
       .filter((slug): slug is string => slug !== undefined && planDirectoryPattern.test(slug)),
     ...stateDirectories.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
   ])
-  const records = [
-    ...paths,
+  return [
+    ...paths.sort(),
     ".makina/factory.toml",
     ...[...slugs].sort().map((slug) => `.makina/factory/${slug}/state.json`),
   ]
-  return Promise.all(records.map((path) => recordDigest(root, path)))
-}
-
-async function recordDigest(root: string, path: string): Promise<string> {
-  const entry = await readCheckoutEntry(join(root, path))
-  if (entry.kind === "missing") return `${path}:deleted`
-  if (entry.kind === "unsupported") return `${path}:${entry.mode}:unsupported`
-  return `${path}:${entry.mode}:${createHash("sha256").update(entry.content).digest("hex")}`
 }

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
-import { lstat, mkdir, readdir, readFile, readlink } from "node:fs/promises"
+import { lstat, mkdir, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
+import { frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { PLAN_DOCUMENTS } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -1011,34 +1012,25 @@ function planningPermissions(
 }
 
 /**
- * Digest a review scope's tracked and untracked files. Each entry is framed as one
- * JSON line of path, mode and content digest, so no mutation can shift bytes between
- * entries and reproduce the same digest.
+ * Digest a review scope's tracked and untracked files. Each entry is one
+ * length-framed record of path, kind, mode, size and content digest, read
+ * sequentially in sorted order with bounded memory, so no mutation can shift
+ * bytes between entries; a tracked file deleted from the checkout is recorded
+ * as missing.
  */
 export async function planningSnapshot(root: string, scope: string): Promise<string> {
   const hash = createHash("sha256")
-  const files = (
+  const listed = (
     await gitOk(root, ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", scope])
   )
     .split("\0")
     .filter(Boolean)
-    .sort()
-  const contents = await Promise.all(
-    [...new Set(files)].map(async (file) => {
-      const path = join(root, file)
-      const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error
-      })
-      if (!info) return { file, mode: "deleted", content: "" }
-      if (info.isDirectory()) return { file, mode: String(info.mode), content: "directory" }
-      const content = info.isSymbolicLink() ? await readlink(path) : await readFile(path)
-      return { file, mode: String(info.mode), content }
-    }),
-  )
-  for (const item of contents) {
-    const content = createHash("sha256").update(item.content).digest("hex")
-    hash.update(`${JSON.stringify([item.file, item.mode, content])}\n`)
-  }
+  const files = [...new Set(listed)].sort()
+  frameRecord(hash, String(files.length))
+  await files.reduce(async (previous, file) => {
+    await previous
+    frameRecord(hash, JSON.stringify(await snapshotEntry(root, file)))
+  }, Promise.resolve())
   return hash.digest("hex")
 }
 

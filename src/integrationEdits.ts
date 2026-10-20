@@ -1,22 +1,11 @@
 import { createHash } from "node:crypto"
 import { lstat, readFile, readlink } from "node:fs/promises"
 import { join } from "node:path"
+import { SNAPSHOT_DIFF } from "./checkoutSnapshot.ts"
 import { gitOk } from "./git.ts"
 
 /** Every approved plan document lives here; roles never write it during execution. */
 export const PLAN_RECORDS_ROOT = "docs/plans"
-
-/**
- * A byte-exact `git diff` that never runs user-configured external diff or
- * textconv tools and never emits color, so host fingerprints stay stable.
- */
-export const PLAIN_BINARY_DIFF = [
-  "diff",
-  "--no-color",
-  "--no-ext-diff",
-  "--no-textconv",
-  "--binary",
-] as const
 
 /** One checkout path's on-disk identity, read without following symlinks. */
 export type CheckoutEntry =
@@ -71,8 +60,8 @@ export async function integrationEditsFingerprint(directory: string): Promise<st
   const streams = await Promise.all(
     [
       ["status", "--porcelain", "--untracked-files=all", "-z"],
-      [...PLAIN_BINARY_DIFF, "HEAD"],
-      [...PLAIN_BINARY_DIFF, "--cached", "HEAD"],
+      [...SNAPSHOT_DIFF, "HEAD"],
+      [...SNAPSHOT_DIFF, "--cached", "HEAD"],
     ].map((args) => gitOk(directory, args)),
   )
   for (const text of streams) {
