@@ -1,4 +1,9 @@
-import { checkoutSnapshot } from "./checkoutSnapshot.ts"
+import {
+  checkoutSnapshot,
+  type SharedGitState,
+  sharedGitState,
+  sharedGitStateChanges,
+} from "./checkoutSnapshot.ts"
 import { runShell } from "./runShell.ts"
 import type { Gate } from "./types.ts"
 import { failureFingerprint, reusableProof, verifiedGate } from "./verification.ts"
@@ -73,10 +78,11 @@ async function preparedGate(
       const key = JSON.stringify(setup)
       if (failure || prepared.has(key)) return failure
       signal?.throwIfAborted()
-      const before = await checkoutSnapshot(worktree)
+      const before = await preparationState(worktree)
       const result = await executeGate(setup, worktree, log, signal)
-      if ((await checkoutSnapshot(worktree)) !== before) {
-        const output = `${result.output}\nPreparation '${setup.name}' changed project files or Git state; only ignored dependency/build output is allowed.`
+      const violation = preparationViolation(before, await preparationState(worktree))
+      if (violation) {
+        const output = `${result.output}\nPreparation '${setup.name}' changed ${violation}; only ignored dependency/build output is allowed.`
         return {
           ...result,
           passed: false,
@@ -100,6 +106,35 @@ async function preparedGate(
   return preparationEvidence.length
     ? { ...result, output: `${preparationEvidence.join("\n")}\n${result.output}` }
     : result
+}
+
+interface PreparationState {
+  checkout: string
+  shared: SharedGitState
+}
+
+/**
+ * Everything setup must leave untouched: the checkout itself and the refs,
+ * config, hooks and info a linked worktree shares with its source repository.
+ */
+async function preparationState(worktree: string): Promise<PreparationState> {
+  const [checkout, shared] = await Promise.all([
+    checkoutSnapshot(worktree),
+    sharedGitState(worktree),
+  ])
+  return { checkout, shared }
+}
+
+/** Name what a setup command changed, or nothing when it stayed within ignored output. */
+function preparationViolation(
+  before: PreparationState,
+  after: PreparationState,
+): string | undefined {
+  const violations = [
+    ...(before.checkout === after.checkout ? [] : ["project files or checkout Git state"]),
+    ...sharedGitStateChanges(before.shared, after.shared).map((change) => `shared Git ${change}`),
+  ]
+  return violations.length ? violations.join("; ") : undefined
 }
 
 /**

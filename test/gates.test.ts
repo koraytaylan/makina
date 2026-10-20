@@ -115,6 +115,41 @@ test("an abort during preparation rejects instead of failing the gate", async ()
   await expect(runGates([gate], root, () => undefined, { signal })).rejects.toBe(reason)
 })
 
+const IDENTITY = "git -c user.name=test -c user.email=test@example.invalid"
+
+test.each([
+  ["a tag", "git tag prepared", "shared Git ref refs/tags/prepared"],
+  ["a branch ref", "git update-ref refs/heads/side HEAD", "shared Git ref refs/heads/side"],
+  [
+    "the stash",
+    `${IDENTITY} add input && ${IDENTITY} stash -q && git stash apply -q && git reset -q`,
+    "shared Git ref refs/stash",
+  ],
+  ["the common config", "git config makina.prepared yes", "shared Git repository config"],
+])(
+  "preparation that changes %s in the shared repository fails its gate",
+  async (_, command, change) => {
+    const root = await checkout()
+    const gate: Gate = { name: "focused", command: "true", setup: [{ name: "install", command }] }
+    const [result] = await runGates([gate], root, () => undefined)
+    expect(result?.passed).toBe(false)
+    expect(result?.output).toContain(`Preparation 'install' changed ${change}`)
+    expect(result?.output).toContain("only ignored dependency/build output is allowed")
+    expect(result?.output).not.toContain("project files")
+  },
+)
+
+test("preparation writing only ignored output passes without a shared-state violation", async () => {
+  const root = await checkout()
+  const gate: Gate = {
+    name: "focused",
+    command: "test -f out/ready",
+    setup: [{ name: "install", command: "mkdir -p out && touch out/ready" }],
+  }
+  const [result] = await runGates([gate], root, () => undefined)
+  expect(result?.passed).toBe(true)
+})
+
 test("an identical reused proof skips preparation, while changed inputs prepare again", async () => {
   const root = await checkout()
   const gate: Gate = {
