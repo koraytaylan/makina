@@ -4073,6 +4073,33 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+test("a dashboard stop written after admission but before the run begins names its source", async () => {
+  const h = await harness("stop-before-start", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  // The fresh run's local settings migration commits on the base after
+  // admission; a post-commit hook writes the dashboard's marker right then.
+  const marker = stopRequestPath(h.root, "0001-add-math-module")
+  const hooks = join(h.root, ".git", "makina-test-hooks")
+  await mkdir(hooks, { recursive: true })
+  await writeFile(
+    join(hooks, "post-commit"),
+    `#!/bin/sh\nif [ "$(git log -1 --format=%s)" = "chore: ignore makina factory settings" ]; then\n  printf '{"source":"dashboard","requestedAt":1}\\n' > '${marker}'\nfi\n`,
+    { mode: 0o755 },
+  )
+  await gitOk(h.root, ["config", "core.hooksPath", hooks])
+  const report = await h.run()
+  expect(await gitOk(h.root, ["log", "-1", "--format=%s"])).toBe(
+    "chore: ignore makina factory settings\n",
+  )
+  expect(report).toStartWith("stopped safely before starting: ")
+  expect(report).toContain("dashboard")
+  expect(report).not.toContain("implementation was interrupted")
+  expect(h.api.created.some((entry) => String(entry.title).startsWith("Developer:"))).toBe(false)
+})
+
 test("an unavailable inherited model refuses before preflight, naming the inheriting role", async () => {
   const h = await harness(
     "inherited-unavailable",

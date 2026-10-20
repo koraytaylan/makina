@@ -363,7 +363,7 @@ async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> 
 /** Run under the caller's lock and persist the failed phase before propagating lifecycle errors. */
 async function runLockedFactory(deps: FactoryDeps): Promise<string> {
   const { root, plan, config, log } = deps
-  if (deps.signal?.aborted) return INTERRUPTED_BEFORE_START
+  if (await runStopRequested(deps)) return stoppedBeforeStart(deps)
   const slug = plan.slug
   const previous = await loadCheckpoint(root, slug)
   if (previous?.phase === "landed") {
@@ -392,6 +392,24 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
     await saveCheckpoint(root, checkpoint)
     throw cause === errorMessage(error) ? error : new Error(cause, { cause: error })
   }
+}
+
+/**
+ * Name the stop observed after admission but before the locked run began
+ * (for example while the local settings migration committed on the base):
+ * a kill-switch marker or dashboard stop names its source, and only the
+ * caller's own interruption keeps the plain {@link INTERRUPTED_BEFORE_START}
+ * report, so its prefix is never repeated. No task or review work ran.
+ */
+function stoppedBeforeStart(deps: FactoryDeps): string {
+  const reason: unknown = deps.signal?.reason
+  if (
+    deps.signal?.aborted &&
+    reason instanceof Error &&
+    reason.message === INTERRUPTED_BEFORE_START
+  )
+    return INTERRUPTED_BEFORE_START
+  return `stopped safely before starting: ${stopCause(deps)}`
 }
 
 /**
