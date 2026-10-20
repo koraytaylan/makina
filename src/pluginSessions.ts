@@ -78,10 +78,7 @@ export async function pluginSessions(context: PluginContext): Promise<{
  * failures, so neither cause is lost.
  * @throws {unknown} Always: the registration failure, or both failures aggregated.
  */
-async function failRegistration(
-  error: unknown,
-  steps: Array<() => Promise<void>>,
-): Promise<never> {
+async function failRegistration(error: unknown, steps: Array<() => Promise<void>>): Promise<never> {
   try {
     await disposeInOrder(steps, ADAPTER_CLEANUP_LABEL)
   } catch (cleanup) {
