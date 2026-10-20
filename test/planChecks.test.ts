@@ -1,10 +1,13 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
+import { runGates } from "../src/gates.ts"
 import {
   architectTaskChecks,
   integrationChecks,
   parsePlanChecks,
-  SHARED_PROOF_INPUTS,
   taskChecks,
   verificationIssue,
 } from "../src/planChecks.ts"
@@ -51,18 +54,84 @@ test("integration runs combined-tree task proofs as well as required group comma
   expect(integrationChecks(approved, parseFactoryConfig(""))).toEqual([
     { name: "true", command: "true" },
     group,
-    { ...focused, name: "proof/focused", inputs: [...task.touches, ...SHARED_PROOF_INPUTS] },
+    { ...focused, name: "proof/focused" },
   ])
 })
 
-test("integration packet proofs declare their owned and shared input closure", () => {
-  const approved = { ...plan, tasks: [{ ...task, checks: [focused] }] }
+test("integration packet proofs are cacheable only through an author-declared input closure", () => {
+  const declared = { ...focused, name: "declared", inputs: ["src/proof.ts", "test/**"] }
+  const approved = { ...plan, tasks: [{ ...task, checks: [focused, declared] }] }
+  const gates = integrationChecks(approved, parseFactoryConfig(""))
+  // Touches are mutation hints, never a dependency closure: an undeclared proof always reruns.
+  expect(gates.find((gate) => gate.name === "proof/focused")?.inputs).toBeUndefined()
+  expect(gates.find((gate) => gate.name === "proof/declared")?.inputs).toEqual(declared.inputs)
+})
+
+const roots: string[] = []
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+})
+
+test("an undeclared integration packet proof reruns after a dependency outside its touches changes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-plan-checks-"))
+  roots.push(root)
+  await mkdir(join(root, "src"))
+  await writeFile(join(root, "src", "proof.ts"), "owned\n")
+  await writeFile(join(root, "src", "dep.ts"), "before\n")
+  const proof = { ...focused, command: "printf x >> runs; cat src/dep.ts" }
+  const approved = { ...plan, tasks: [{ ...task, checks: [proof] }] }
   const gate = integrationChecks(approved, parseFactoryConfig("")).find(
     (candidate) => candidate.name === "proof/focused",
   )
-  expect(gate?.inputs).toContain("src/proof.ts")
-  expect(gate?.inputs).toContain("scripts/**")
-  expect(gate?.inputs).toContain("tests/support/**")
+  if (!gate) {
+    throw new Error("integration proof is missing")
+  }
+  expect((await runGates([gate], root, () => undefined))[0]?.output).toContain("before")
+  await writeFile(join(root, "src", "dep.ts"), "after\n")
+  const [rerun] = await runGates([gate], root, () => undefined)
+  expect(rerun?.output).toContain("after")
+  expect(rerun?.reused).not.toBe(true)
+  expect(await readFile(join(root, "runs"), "utf8")).toBe("xx")
+})
+
+test("conflict messages name the declarations a packet check collides with", () => {
+  const preflight = { ...plan, preflightChecks: [{ ...focused, command: "bun test other" }] }
+  const owned = { ...task, checks: [focused] }
+  const planned = { ...preflight, tasks: [owned] }
+  expect(() => architectTaskChecks(planned, owned, parseFactoryConfig(""))).toThrow(
+    "check 'focused' conflicts with integration or preflight checks",
+  )
+  expect(verificationIssue(planned, parseFactoryConfig(""))).toBe(
+    "check 'focused' conflicts with integration or preflight checks",
+  )
+  const setup = { name: "deps", command: "bun install" }
+  const conflictingSetup = {
+    ...task,
+    setupChecks: [setup],
+    checks: [{ ...focused, setup: [{ ...setup, command: "npm ci" }] }],
+  }
+  expect(() => taskChecks(conflictingSetup, parseFactoryConfig(""))).toThrow(
+    "check 'deps' conflicts with shared setup checks",
+  )
+})
+
+test("a missing proof is refused before a later conflict and each pending task is checked once", () => {
+  const owned = { ...task, checks: [focused] }
+  const missing = { ...task, id: "missing", file: "0102-missing", checks: undefined }
+  const conflicting = {
+    ...plan,
+    preflightChecks: [{ ...focused, command: "bun test other" }],
+    tasks: [missing, owned],
+  }
+  expect(verificationIssue(conflicting, parseFactoryConfig(""))).toContain(
+    "task 'missing' has no approved lightweight proof",
+  )
+  const many = Array.from({ length: 3 }, (_, index) => ({
+    ...owned,
+    id: `t${index}`,
+    file: `010${index}-t`,
+  }))
+  expect(verificationIssue({ ...plan, tasks: many }, parseFactoryConfig(""))).toBeUndefined()
 })
 
 test("architect takeover exposes the current packet check under its advertised local name", () => {
