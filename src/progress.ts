@@ -23,8 +23,9 @@ const MAX_REASONABLE_ETA_HOURS = 6
 const MAX_REASONABLE_ETA_MS =
   MAX_REASONABLE_ETA_HOURS * MINUTES_PER_HOUR * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
 const STALL_FACTOR = 2
-const MAX_STALL_MINUTES = 5
-const MAX_STALL_MS = MAX_STALL_MINUTES * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
+/** Minimum idle grace before an ETA is treated as stalled, however fast units have completed. */
+const MIN_STALL_MINUTES = 5
+const MIN_STALL_MS = MIN_STALL_MINUTES * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
 const STAGES = new Set<FactoryActivity["stage"]>(["preflight", "gates", "review", "fix", "landing"])
 
 /** Repository-local, gitignored activity snapshot for the current run. */
@@ -44,8 +45,10 @@ export async function writeFactoryActivity(
   try {
     await writeFile(temporary, JSON.stringify(activity), { mode: 0o600 })
     await rename(temporary, path)
-  } finally {
+  } catch (error) {
+    // Only a failed write or rename leaves the temporary file behind.
     await rm(temporary, { force: true })
+    throw error
   }
 }
 
@@ -103,13 +106,16 @@ export function estimateRemainingMs(
   if (!Number.isFinite(observed) || observed < 0) return undefined
   const perUnit = observed / activity.completed
   const idle = now - activity.lastProgressAt
-  if (idle > Math.max(perUnit * STALL_FACTOR, MAX_STALL_MS)) return undefined
+  if (idle > Math.max(perUnit * STALL_FACTOR, MIN_STALL_MS)) return undefined
   const remaining = perUnit * (activity.total - activity.completed) - idle
   if (!Number.isFinite(remaining) || remaining < 0) return 0
   return remaining <= MAX_REASONABLE_ETA_MS ? remaining : undefined
 }
 
-/** Compact duration for a progress line; hours are reduced to minutes when needed. */
+/**
+ * Compact duration for a progress line: whole seconds below a minute, then
+ * `Xm Ys` below an hour, then `Xh Ym` at an hour or more.
+ */
 export function formatDuration(durationMs: number): string {
   const seconds = Math.max(0, Math.round(durationMs / MILLISECONDS_PER_SECOND))
   if (seconds < SECONDS_PER_MINUTE) return `${seconds}s`

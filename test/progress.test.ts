@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   clearFactoryActivity,
   estimateRemainingMs,
   type FactoryActivity,
+  factoryActivityPath,
   formatDuration,
   formatRemaining,
   readFactoryActivity,
@@ -20,6 +21,11 @@ const MILLISECONDS_PER_HOUR = 3_600_000
 const TEN_MINUTES_MS = 600_000
 const EXPECTED_REMAINING_MS = 359_000
 const LONG_DURATION_MS = 3_661_000
+const SUB_MINUTE_MS = 42_400
+const MINUTES_DURATION_MS = 125_000
+/** Idle time past twice the per-unit pace but inside the five-minute minimum stall grace. */
+const IDLE_WITHIN_GRACE_MS = 240_000
+const MINIMUM_STALL_GRACE_MS = 300_000
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
@@ -64,6 +70,21 @@ test("a stalled stage becomes unbounded instead of counting down forever", () =>
   expect(formatRemaining(stalled, TEN_MINUTES_MS)).toBe("remaining ∞")
 })
 
+test("fast units keep an estimate through the minimum stall grace, then become unbounded", () => {
+  // Ten units in one minute: twice the per-unit pace is 12 s, far below the five-minute floor.
+  const fast = activity({ completed: 10, total: 1000 })
+  expect(estimateRemainingMs(fast, MILLISECONDS_PER_MINUTE + IDLE_WITHIN_GRACE_MS)).toBeDefined()
+  expect(
+    estimateRemainingMs(fast, MILLISECONDS_PER_MINUTE + MINIMUM_STALL_GRACE_MS + ONE_SECOND),
+  ).toBeUndefined()
+})
+
+test("durations render seconds, then minutes and seconds, then hours and minutes", () => {
+  expect(formatDuration(SUB_MINUTE_MS)).toBe("42s")
+  expect(formatDuration(MINUTES_DURATION_MS)).toBe("2m 5s")
+  expect(formatDuration(LONG_DURATION_MS)).toBe("1h 1m")
+})
+
 test("completed work reports no remaining time", () => {
   expect(estimateRemainingMs(activity({ completed: 70 }))).toBe(0)
   expect(formatDuration(LONG_DURATION_MS)).toBe("1h 1m")
@@ -77,4 +98,21 @@ test("activity snapshots survive a round trip and clear on demand", async () => 
   expect(await readFactoryActivity(root, SLUG)).toEqual(value)
   await clearFactoryActivity(root, SLUG)
   expect(await readFactoryActivity(root, SLUG)).toBeUndefined()
+})
+
+test("a successful write leaves no temporary file behind", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-activity-"))
+  roots.push(root)
+  await writeFactoryActivity(root, SLUG, activity())
+  expect(await readdir(join(root, ".makina", "factory", SLUG))).toEqual(["activity.json"])
+})
+
+test("a failed rename removes its temporary file and rethrows the cause", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-activity-"))
+  roots.push(root)
+  // A non-empty directory at the target path makes the atomic rename fail.
+  await mkdir(factoryActivityPath(root, SLUG), { recursive: true })
+  await writeFile(join(factoryActivityPath(root, SLUG), "keep"), "user data")
+  await expect(writeFactoryActivity(root, SLUG, activity())).rejects.toThrow()
+  expect(await readdir(join(root, ".makina", "factory", SLUG))).toEqual(["activity.json"])
 })
