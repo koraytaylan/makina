@@ -7,6 +7,11 @@ import { forEachSequentially } from "./sequential.ts"
 const MAX_GIT_BUFFER_BYTES = 67_108_864
 /** Repository-relative path of the gitignored, machine-local factory settings file. */
 export const LOCAL_FACTORY_SETTINGS = ".makina/factory.toml"
+/**
+ * Repository-relative directory of host-owned run state (locks, checkpoints,
+ * activity, stop markers), as Git pathspecs and ignore rules spell it.
+ */
+export const FACTORY_STATE_PATH = ".makina/factory"
 /** A full Git object ID in either the SHA-1 (40 hex) or SHA-256 (64 hex) object format. */
 export const OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u
 
@@ -119,40 +124,65 @@ const STATUS_CODE_LENGTH = 2
 /** Width of the `XY ` prefix on a porcelain v1 status record. */
 const STATUS_PREFIX_LENGTH = 3
 
+/** Porcelain v1 status code of an untracked path. */
+const UNTRACKED_CODE = "??"
+
+/** One `git status --porcelain=v1 -z` record: its `XY` code and the paths it carries. */
+interface PorcelainEntry {
+  code: string
+  paths: string[]
+}
+
 /**
- * Parse `git status --porcelain=v1 -z` into the paths each record carries, verbatim:
+ * Parse `git status --porcelain=v1 -z` into each record's code and paths, verbatim:
  * a rename or copy record lists its destination and then its source path.
  */
-function porcelainEntries(output: string): string[][] {
+function porcelainEntries(output: string): PorcelainEntry[] {
   // Every record and source path is NUL-terminated, so the final field is empty.
   const fields = output.split("\0").slice(0, -1)
-  const entries: string[][] = []
+  const entries: PorcelainEntry[] = []
   let index = 0
   while (index < fields.length) {
     const field = fields[index] ?? ""
+    const code = field.slice(0, STATUS_CODE_LENGTH)
     const paths = [field.slice(STATUS_PREFIX_LENGTH)]
     index += 1
-    if (RENAME_OR_COPY_PATTERN.test(field.slice(0, STATUS_CODE_LENGTH))) {
+    if (RENAME_OR_COPY_PATTERN.test(code)) {
       paths.push(fields[index] ?? "")
       index += 1
     }
-    entries.push(paths)
+    entries.push({ code, paths })
   }
   return entries
 }
 
 /**
- * Require no staged, unstaged, or untracked changes; local factory settings never dirty the tree.
- * Only a record whose every path is exactly the root `.makina/factory.toml` is ignored, so
- * look-alike paths and renames into or out of the settings file still count as changes.
- * Untracked files are listed individually, so an unignored settings file is not hidden
- * behind a collapsed `.makina/` directory entry.
+ * Whether a status record is host-local state rather than a change: the exact
+ * root `.makina/factory.toml` settings file, or an untracked file under the
+ * root host run-state directory. The host commits ignore rules for both on its
+ * first run, after which Git hides them in every checkout; exempting them here
+ * keeps a plan's own run lock, taken before admission, from dirtying a
+ * repository that has not run Makina yet. Tracked run-state changes, renames
+ * and look-alike or nested paths still count as changes.
+ */
+function hostLocalState({ code, paths }: PorcelainEntry): boolean {
+  if (paths.every((path) => path === LOCAL_FACTORY_SETTINGS)) return true
+  return (
+    code === UNTRACKED_CODE &&
+    paths.length === 1 &&
+    (paths[0] ?? "").startsWith(`${FACTORY_STATE_PATH}/`)
+  )
+}
+
+/**
+ * Require no staged, unstaged, or untracked changes; host-local settings and
+ * untracked host run state never dirty the tree (see {@link hostLocalState}).
+ * Untracked files are listed individually, so an unignored settings file is not
+ * hidden behind a collapsed `.makina/` directory entry.
  */
 export async function statusClean(cwd: string): Promise<boolean> {
   const out = await gitOk(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])
-  return porcelainEntries(out).every((paths) =>
-    paths.every((path) => path === LOCAL_FACTORY_SETTINGS),
-  )
+  return porcelainEntries(out).every(hostLocalState)
 }
 
 /** Test a local branch reference, not a remote-tracking branch or tag. */

@@ -1,8 +1,14 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import {
+  loadCheckpoint,
+  requestStop,
+  runLockIsLive,
+  saveCheckpoint,
+  slugDir,
+} from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { runFactory } from "../src/factory.ts"
 import {
@@ -22,6 +28,9 @@ const roots: string[] = []
 const SLUG = "0004-target"
 const REFUSAL_PREFIX = /^refused: /u
 const EXECUTION_LINE = /^execution_checks:.*\n/mu
+/** Generous bound for a test whose preflight witness would otherwise sleep far longer. */
+const STOPPED_PREFLIGHT_TIMEOUT_MS = 30_000
+const WITNESS_POLL_MS = 20
 const signal = () => new AbortController().signal
 const models = {
   architect: "test/architect",
@@ -366,6 +375,47 @@ test.each([
   expect(await loadCheckpoint(root, SLUG)).toBeUndefined()
   await driver.dispose()
 })
+
+/** Resolve once a file exists, polling so the caller can act while the writer keeps running. */
+async function fileAppears(path: string): Promise<void> {
+  const present = await access(path).then(
+    () => true,
+    () => false,
+  )
+  if (present) return
+  await Bun.sleep(WITNESS_POLL_MS)
+  return fileAppears(path)
+}
+
+test(
+  "a stop requested during the witness preflight cancels it and refuses admission",
+  async () => {
+    const parent = await mkdtemp(join(tmpdir(), "makina-preflight-stop-"))
+    roots.push(parent)
+    const started = join(parent, "witness-started")
+    const { root, plan } = await fixture(`touch ${started} && sleep 120`)
+    const h = repairSessionHarness(root)
+    h.api.environment = () => Promise.resolve()
+    const config = parseFactoryConfig(await readFile(join(root, ".makina/factory.toml"), "utf8"))
+    const report = runFactory({
+      root,
+      plan,
+      config,
+      api: h.api,
+      invokingSessionID: "coordinator",
+      log: () => undefined,
+    })
+    // The lock is held before preflight, so the kill switch can target the run mid-witness.
+    await fileAppears(started)
+    expect(await runLockIsLive(root, SLUG)).toBe(true)
+    await requestStop(root, SLUG)
+    expect(await report).toBe("stopped safely before admission: stop requested from the dashboard")
+    expect(await runLockIsLive(root, SLUG)).toBe(false)
+    expect(h.create).not.toHaveBeenCalled()
+    expect(await loadCheckpoint(root, SLUG)).toBeUndefined()
+  },
+  STOPPED_PREFLIGHT_TIMEOUT_MS,
+)
 
 test("repair refuses nonexistent targets rather than treating absent run state as readiness", async () => {
   const { root } = await fixture()

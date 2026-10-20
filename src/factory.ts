@@ -1,14 +1,6 @@
 import { join } from "node:path"
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
-import {
-  acquireLock,
-  clearStopRequest,
-  LockHeldError,
-  loadCheckpoint,
-  runLockIsLive,
-  saveCheckpoint,
-  slugDir,
-} from "./checkpoint.ts"
+import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
   type FactoryDeps,
@@ -29,7 +21,7 @@ import { ignoreRejection } from "./noop.ts"
 import { loadPlan } from "./plan.ts"
 import { clearFactoryActivity } from "./progress.ts"
 import { preserveIntegrationEdits } from "./recover.ts"
-import { type StopMonitor, startStopMonitor } from "./runControl.ts"
+import { parentAbortCause, type StopMonitor, startStopMonitor } from "./runControl.ts"
 import {
   parseModelRef,
   roleMilestone,
@@ -73,12 +65,15 @@ function beginPreflight(deps: FactoryDeps): Promise<string | undefined> {
 }
 
 /**
- * Preflight, lock, and begin a run without waiting for task or integration work.
- * A live run lock refuses before the expensive witness preflight; a refusal is
- * returned synchronously so invalid input never starts hidden work. The started
- * outcome releases the lock when it settles and reports activity warnings, and
- * a failure between lock acquisition and admission releases the lock before
- * the error propagates.
+ * Lock, preflight, and begin a run without waiting for task or integration work.
+ * The run lock is taken before the expensive witness preflight, so a live run
+ * refuses immediately, two preflights never race, and the stop monitor already
+ * watches the plan's kill-switch marker: `/makina-stop-plan`, the dashboard and
+ * the TUI kill switch can cancel preflight witnesses, and a stop observed before
+ * admission refuses the run. A refusal is returned synchronously so invalid input
+ * never starts hidden work. The started outcome releases the lock when it
+ * settles and reports activity warnings; a refusal or failure before admission
+ * disposes the monitor and releases the lock before returning or propagating.
  * @throws {LockHeldError} When the plan's run lock is live or contested.
  * @throws {Error} When model resolution or post-lock setup fails.
  */
@@ -89,33 +84,32 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
       message: "stopped safely before starting: implementation was interrupted",
     }
   }
-  // Fast path only: acquireLock below remains the authoritative admission check.
-  if (await runLockIsLive(deps.root, deps.plan.slug)) {
-    throw new LockHeldError(
-      `a makina run appears active for plan '${deps.plan.slug}'; if it crashed, remove ${join(slugDir(deps.root, deps.plan.slug), "run.lock")}`,
-    )
-  }
-  const refusal = await beginPreflight(deps)
-  if (refusal) {
-    return { kind: "refused", message: refusal }
-  }
-  const roleDeps = await resolveRoleDependencies(deps)
-  announceRoleModels(deps, roleDeps)
   const release = await acquireLock(deps.root, deps.plan.slug)
-  let admitted: { monitor: StopMonitor; runDeps: FactoryDeps }
+  // acquireLock already cleared any leftover stop marker before run.lock became
+  // visible, so a marker written from here on targets this run and must survive.
+  const sessions = new Set<string>()
+  const monitor = startStopMonitor({
+    root: deps.root,
+    slug: deps.plan.slug,
+    api: deps.api,
+    sessions,
+    parentSignal: deps.signal,
+    log: deps.log,
+  })
+  let runDeps: FactoryDeps
   try {
-    admitted = await admitLockedRun(deps, roleDeps)
+    const refusal = await admissionRefusal(deps, monitor.controller.signal)
+    if (refusal) {
+      await abandonAdmission(deps, monitor, release)
+      return { kind: "refused", message: refusal }
+    }
+    runDeps = await admitLockedRun(deps, monitor, sessions)
   } catch (error) {
     // Nothing owns the lock until the outcome exists; release it here so a
     // setup failure cannot leave a live-looking lock for this server's pid.
-    await release().catch((releaseError: unknown) =>
-      deps.log(
-        `Factory ${deps.plan.slug}: lock release after failed admission failed: ${errorMessage(releaseError)}`,
-      ),
-    )
+    await abandonAdmission(deps, monitor, release)
     throw error
   }
-  const { monitor, runDeps } = admitted
   const outcome = (async () => {
     try {
       // A fresh run may move the base before its plan branch exists; a resumed
@@ -142,30 +136,52 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   return { kind: "started", outcome }
 }
 
-/** Clear stale run-control state, then start the stop monitor last so no setup step can orphan it. */
+/**
+ * Run the witness preflight under the stop monitor's signal. A stop observed
+ * during or right after preflight refuses admission and names its cause, even
+ * when an interrupted witness would otherwise report an unrelated failure.
+ */
+async function admissionRefusal(
+  deps: FactoryDeps,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  const refusal = await beginPreflight({ ...deps, signal })
+  if (signal.aborted) {
+    return `stopped safely before admission: ${parentAbortCause(signal.reason)}`
+  }
+  return refusal
+}
+
+/** Dispose the monitor and release the lock of a run that was never admitted. */
+async function abandonAdmission(
+  deps: FactoryDeps,
+  monitor: StopMonitor,
+  release: () => Promise<void>,
+): Promise<void> {
+  monitor.dispose()
+  await release().catch((releaseError: unknown) =>
+    deps.log(
+      `Factory ${deps.plan.slug}: lock release after failed admission failed: ${errorMessage(releaseError)}`,
+    ),
+  )
+}
+
+/** Resolve role models and clear stale run activity once preflight has admitted the run. */
 async function admitLockedRun(
   deps: FactoryDeps,
-  roleDeps: FactoryDeps,
-): Promise<{ monitor: StopMonitor; runDeps: FactoryDeps }> {
-  await clearStopRequest(deps.root, deps.plan.slug)
+  monitor: StopMonitor,
+  sessions: Set<string>,
+): Promise<FactoryDeps> {
+  const roleDeps = await resolveRoleDependencies(deps)
+  announceRoleModels(deps, roleDeps)
   await clearFactoryActivity(deps.root, deps.plan.slug)
   clearAutoResumeMarker(deps.root, deps.plan.slug)
-  const sessions = new Set<string>()
-  const monitor = startStopMonitor({
-    root: deps.root,
-    slug: deps.plan.slug,
-    api: deps.api,
-    sessions,
-    parentSignal: deps.signal,
-    log: deps.log,
-  })
-  const runDeps: FactoryDeps = {
+  return {
     ...roleDeps,
     signal: monitor.controller.signal,
     trackSession: (sessionId) => sessions.add(sessionId),
     untrackSession: (sessionId) => sessions.delete(sessionId),
   }
-  return { monitor, runDeps }
 }
 
 /**

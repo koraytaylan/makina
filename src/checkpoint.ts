@@ -11,7 +11,7 @@ import {
 import { join, posix } from "node:path"
 import process from "node:process"
 import { errorMessage } from "./errorMessage.ts"
-import { git, LOCAL_FACTORY_SETTINGS, OBJECT_ID_PATTERN } from "./git.ts"
+import { FACTORY_STATE_PATH, git, LOCAL_FACTORY_SETTINGS, OBJECT_ID_PATTERN } from "./git.ts"
 import { noop } from "./noop.ts"
 import { trailingNewlinesPattern } from "./patterns.ts"
 import type { Checkpoint, Severity, TaskCheckpoint } from "./types.ts"
@@ -20,8 +20,6 @@ const LOCK_STALE_MINUTES = 30
 const MILLISECONDS_PER_MINUTE = 60_000
 const LOCK_STALE_MS = LOCK_STALE_MINUTES * MILLISECONDS_PER_MINUTE
 const TRAILING_SLASH_PATTERN = /\/$/u
-/** Repository-relative factory state directory, as Git pathspecs and ignore rules spell it. */
-const FACTORY_STATE_PATH = ".makina/factory"
 /** A file name under the state directory; `git check-ignore` needs a path, not a directory. */
 const FACTORY_STATE_PROBE = `${FACTORY_STATE_PATH}/state.json`
 /** `git check-ignore` exits 1 when none of the queried paths is ignored. */
@@ -65,7 +63,7 @@ export class LockHeldError extends Error {}
 
 /** Repository-local directory for gitignored run state and worktrees. */
 export function factoryDir(root: string): string {
-  return join(root, ".makina", "factory")
+  return join(root, FACTORY_STATE_PATH)
 }
 
 /** State directory for a validated plan slug. */

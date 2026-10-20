@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { gitOk, serializedWorktree, withDisposableWorktree } from "../src/git.ts"
+import { gitOk, serializedWorktree, statusClean, withDisposableWorktree } from "../src/git.ts"
 
 /** Owner-executable hook permissions. */
 const EXECUTABLE_MODE = 0o755
@@ -99,4 +99,30 @@ test("worktree mutations run strictly in series and a failure does not block the
   await expect(first).rejects.toThrow("first failed")
   expect(await second).toBe("second done")
   expect(order).toEqual(["first", "second"])
+})
+
+test("untracked root host run state is local, while tracked or look-alike state still dirties", async () => {
+  const { root } = await repository()
+  await gitOk(root, ["add", ".git-hooks"])
+  await gitOk(root, ["commit", "-qm", "test: track hooks"])
+  expect(await statusClean(root)).toBe(true)
+  const lock = join(root, ".makina", "factory", "0001-plan", "run.lock")
+  await mkdir(join(root, ".makina", "factory", "0001-plan"), { recursive: true })
+  await writeFile(lock, "{}\n")
+  await writeFile(join(root, ".makina", "factory.toml"), 'base_branch = "main"\n')
+  expect(await statusClean(root)).toBe(true)
+  // A look-alike sibling and a nested copy are ordinary untracked changes.
+  await writeFile(join(root, ".makina", "factory-notes"), "user data\n")
+  expect(await statusClean(root)).toBe(false)
+  await rm(join(root, ".makina", "factory-notes"))
+  await mkdir(join(root, "sub", ".makina", "factory"), { recursive: true })
+  await writeFile(join(root, "sub", ".makina", "factory", "state.json"), "{}\n")
+  expect(await statusClean(root)).toBe(false)
+  await rm(join(root, "sub"), { recursive: true })
+  // Committed run state is tracked content, so editing it is a real change.
+  await gitOk(root, ["add", "-f", "--", lock])
+  await gitOk(root, ["commit", "-qm", "test: track run state"])
+  expect(await statusClean(root)).toBe(true)
+  await writeFile(lock, "changed\n")
+  expect(await statusClean(root)).toBe(false)
 })
