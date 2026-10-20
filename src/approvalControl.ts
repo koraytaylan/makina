@@ -61,7 +61,7 @@ export function approvalStopPath(repository: string, token: string): string {
 }
 
 /**
- * Register an approval started in checkout `root` under its repository identity
+ * Register an approval started in `checkout` under its repository identity
  * and watch for its stop marker. The returned signal aborts when the kill switch
  * requests a stop or the parent signal aborts; callers must dispose the control
  * once the approval settles.
@@ -71,16 +71,16 @@ export async function startApprovalControl(
   parent: AbortSignal,
   pollIntervalMs = APPROVAL_STOP_POLL_INTERVAL_MS,
 ): Promise<ApprovalControl> {
-  const root = await repositoryIdentity(checkout)
+  const repository = await repositoryIdentity(checkout)
   const token = crypto.randomUUID()
-  await writeApprovalLock(root, token)
+  await writeApprovalLock(repository, token)
   const controller = new AbortController()
   const onParentAbort = (): void => controller.abort(parent.reason)
   if (parent.aborted) onParentAbort()
   else parent.addEventListener("abort", onParentAbort, { once: true })
   // Only a provably absent marker means "no stop"; an unreadable one fails toward stopping.
   const poll = setInterval(() => {
-    pathPresent(approvalStopPath(root, token)).then(
+    pathPresent(approvalStopPath(repository, token)).then(
       (present) => {
         if (present) controller.abort(new Error(APPROVAL_STOP_REASON))
       },
@@ -100,16 +100,16 @@ export async function startApprovalControl(
       disposed = true
       clearInterval(poll)
       parent.removeEventListener("abort", onParentAbort)
-      await rm(lockPath(root, token), { force: true })
-      await rm(approvalStopPath(root, token), { force: true })
+      await rm(lockPath(repository, token), { force: true })
+      await rm(approvalStopPath(repository, token), { force: true })
       // Leave no empty per-repository directory behind; another live approval keeps it.
-      await rmdir(approvalControlDir(root)).catch(noop)
+      await rmdir(approvalControlDir(repository)).catch(noop)
     },
   }
 }
 
 /**
- * Create `root`'s (a repository identity's) directory and exclusively write `token`'s lock naming this
+ * Create `repository`'s directory and exclusively write `token`'s lock naming this
  * process. Another approval's cleanup removes the directory whenever it is empty, so
  * an ENOENT lock write recreates it, at most {@link APPROVAL_LOCK_ATTEMPTS} times in
  * all; any other failure, including an existing lock, is rethrown at once.
@@ -117,23 +117,23 @@ export async function startApprovalControl(
  * that race deterministically.
  */
 export async function writeApprovalLock(
-  root: string,
+  repository: string,
   token: string,
   afterDirectory: () => Promise<void> = noopAsync,
   attempt = 1,
 ): Promise<void> {
-  await mkdir(approvalControlDir(root), { recursive: true })
+  await mkdir(approvalControlDir(repository), { recursive: true })
   await afterDirectory()
   try {
     await writeFile(
-      lockPath(root, token),
+      lockPath(repository, token),
       `${JSON.stringify({ pid: process.pid, at: Date.now() })}\n`,
       { flag: "wx", mode: PRIVATE_FILE_MODE },
     )
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT" || attempt >= APPROVAL_LOCK_ATTEMPTS)
       throw error
-    await writeApprovalLock(root, token, afterDirectory, attempt + 1)
+    await writeApprovalLock(repository, token, afterDirectory, attempt + 1)
   }
 }
 
@@ -152,8 +152,8 @@ type ApprovalLockState = "live" | "vanished" | "dead"
  * Approvals started from any checkout of `checkout`'s repository are listed.
  */
 export async function liveApprovals(checkout: string): Promise<ApprovalStopTarget[]> {
-  const root = await repositoryIdentity(checkout)
-  const entries = await readdir(approvalControlDir(root)).catch(
+  const repository = await repositoryIdentity(checkout)
+  const entries = await readdir(approvalControlDir(repository)).catch(
     (error: NodeJS.ErrnoException): string[] => {
       if (error.code === "ENOENT") return []
       throw error
@@ -165,8 +165,8 @@ export async function liveApprovals(checkout: string): Promise<ApprovalStopTarge
   const probed = await Promise.all(
     tokens.map(async (token): Promise<ApprovalStopTarget | undefined> => {
       try {
-        const state = await approvalLockState(root, token)
-        if (state === "dead") await reapDeadApproval(root, token)
+        const state = await approvalLockState(repository, token)
+        if (state === "dead") await reapDeadApproval(repository, token)
         return state === "live" ? { token } : undefined
       } catch (error) {
         return { token, lockError: errorMessage(error) }
@@ -187,9 +187,9 @@ export async function liveApprovals(checkout: string): Promise<ApprovalStopTarge
  * stopped, or with the real cause when the lock's presence cannot be determined.
  */
 export async function requestApprovalStop(checkout: string, token: string): Promise<void> {
-  const root = await repositoryIdentity(checkout)
+  const repository = await repositoryIdentity(checkout)
   const finished = new Error("the plan approval already finished")
-  const marker = approvalStopPath(root, token)
+  const marker = approvalStopPath(repository, token)
   try {
     await writeFile(marker, `${Date.now()}\n`)
   } catch (error) {
@@ -198,10 +198,10 @@ export async function requestApprovalStop(checkout: string, token: string): Prom
     throw error
   }
   // Only a provably absent lock is a finished approval; other stat failures propagate.
-  if (await pathPresent(lockPath(root, token))) return
+  if (await pathPresent(lockPath(repository, token))) return
   await rm(marker, { force: true })
   // Another live approval's lock keeps the directory in place.
-  await rmdir(approvalControlDir(root)).catch(noop)
+  await rmdir(approvalControlDir(repository)).catch(noop)
   throw finished
 }
 
@@ -209,11 +209,11 @@ export async function requestApprovalStop(checkout: string, token: string): Prom
  * Best-effort removal of a dead owner's lock and marker. Only the owner writes its
  * lock, so a lock whose owner is gone can never again belong to a live approval.
  */
-async function reapDeadApproval(root: string, token: string): Promise<void> {
-  await rm(lockPath(root, token), { force: true }).catch(noop)
-  await rm(approvalStopPath(root, token), { force: true }).catch(noop)
+async function reapDeadApproval(repository: string, token: string): Promise<void> {
+  await rm(lockPath(repository, token), { force: true }).catch(noop)
+  await rm(approvalStopPath(repository, token), { force: true }).catch(noop)
   // Another live approval's lock keeps the directory in place.
-  await rmdir(approvalControlDir(root)).catch(noop)
+  await rmdir(approvalControlDir(repository)).catch(noop)
 }
 
 /**
@@ -221,8 +221,8 @@ async function reapDeadApproval(root: string, token: string): Promise<void> {
  * process that no longer exists.
  * @throws {Error} When the lock's owner cannot be parsed or probed.
  */
-async function approvalLockState(root: string, token: string): Promise<ApprovalLockState> {
-  const path = lockPath(root, token)
+async function approvalLockState(repository: string, token: string): Promise<ApprovalLockState> {
+  const path = lockPath(repository, token)
   const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
   })
