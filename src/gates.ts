@@ -9,14 +9,12 @@ import { changedPathListing } from "./git.ts"
 import { runShell } from "./runShell.ts"
 import { findSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
+import { isUtf8Continuation } from "./utf8.ts"
 import { failureFingerprint, reusableProof, verifiedGate } from "./verification.ts"
 
 const MAX_GATE_OUTPUT_LINES = 40
 /** Byte bound on retained gate evidence, so one enormous line cannot flood prompts or checkpoints. */
 const MAX_GATE_OUTPUT_BYTES = 65_536
-/** UTF-8 continuation bytes are exactly 0x80 through 0xBF. */
-const UTF8_CONTINUATION_MIN = 0x80
-const UTF8_CONTINUATION_END = 0xc0
 
 /**
  * Gate evidence: `output` keeps the raw diagnostics, while a failure's `fingerprint`
@@ -306,13 +304,7 @@ function byteBounded(detail: string): string {
   const bytes = Buffer.from(detail.slice(-(MAX_GATE_OUTPUT_BYTES + 1)))
   let cut = Math.max(0, bytes.byteLength - MAX_GATE_OUTPUT_BYTES)
   // Advance past continuation bytes so the retained suffix starts on a scalar boundary.
-  while (
-    cut < bytes.byteLength &&
-    (bytes[cut] ?? 0) >= UTF8_CONTINUATION_MIN &&
-    (bytes[cut] ?? 0) < UTF8_CONTINUATION_END
-  ) {
-    cut += 1
-  }
+  while (cut < bytes.byteLength && isUtf8Continuation(bytes[cut])) cut += 1
   const kept = bytes.subarray(cut)
   return `[${total - kept.byteLength} earlier bytes omitted]\n${kept.toString("utf8")}`
 }

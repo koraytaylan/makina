@@ -4,14 +4,13 @@ import { join } from "node:path"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
 import { forEachSequentially, mapSequentially } from "./sequential.ts"
 import type { Finding, Verdict } from "./types.ts"
+import { isUtf8Continuation } from "./utf8.ts"
 import { parseVerdictRecord } from "./verdict.ts"
 
 /** Transport envelope in UTF-8 bytes, not a claimed token count or a provider context override. */
 export const MAX_INTEGRATION_PACKET_BYTES = 262_144
 const MATERIAL_BYTES = 196_608
 const SUMMARY_BYTES = 2048
-const UTF8_CONTINUATION_START = 0x80
-const UTF8_CONTINUATION_END = 0xc0
 
 /** A batch acceptance must acknowledge its exact host scope and supply bounded cross-cutting evidence. */
 export interface IntegrationDecision extends Verdict {
@@ -121,12 +120,7 @@ export function splitIntegrationMaterial(text: string, limit = MATERIAL_BYTES): 
   let start = 0
   while (start < bytes.length) {
     let end = Math.min(start + limit, bytes.length)
-    while (
-      end < bytes.length &&
-      bytes[end]! >= UTF8_CONTINUATION_START &&
-      bytes[end]! < UTF8_CONTINUATION_END
-    )
-      end--
+    while (end < bytes.length && isUtf8Continuation(bytes[end])) end -= 1
     if (end === start) throw new Error("Integration material bound cannot hold one UTF-8 scalar")
     chunks.push(bytes.subarray(start, end).toString())
     start = end
