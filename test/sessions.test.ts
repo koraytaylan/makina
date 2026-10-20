@@ -698,6 +698,54 @@ test("historical errors and later user-turn failures do not poison a successful 
   )
 })
 
+/** A fake whose admitted turn ends with one assistant reply carrying `finish`, then an idle success. */
+function finishedTurnApi(finish: string | undefined): Fake {
+  const api = new Fake()
+  let admitted = false
+  api.prompt = (input) => {
+    api.prompts.push(input)
+    admitted = true
+    return Promise.resolve({ id: "submitted" })
+  }
+  api.context = () =>
+    Promise.resolve(
+      admitted
+        ? [
+            { type: "user", id: "submitted", text: "review" },
+            {
+              type: "assistant",
+              id: "reply",
+              ...(finish === undefined ? {} : { finish }),
+              content: [{ type: "text", text: '{"verdict":"ACC' }],
+            },
+            { type: "idle", id: "success", outcome: "succeeded" },
+          ]
+        : [],
+    )
+  return api
+}
+
+test.each(["length", "content-filter"])(
+  "a reply that ended with finish=%s surfaces the provider reason without retrying",
+  async (finish) => {
+    const api = finishedTurnApi(finish)
+    const turn = promptAndExtract(api, "reviewer", "review", { retries: 3, backoffMs: 1 })
+    await expect(turn).rejects.toBeInstanceOf(SessionTurnError)
+    await expect(turn).rejects.toThrow(`assistant reply ended with finish=${finish}`)
+    expect(api.prompts).toHaveLength(1)
+  },
+)
+
+test.each(["unknown", undefined])(
+  "a reply with finish=%p is still returned, since providers may not report a reason",
+  async (finish) => {
+    const api = finishedTurnApi(finish)
+    expect(await promptAndExtract(api, "reviewer", "review", { retries: 3, backoffMs: 1 })).toBe(
+      '{"verdict":"ACC',
+    )
+  },
+)
+
 test("a recovered assistant continuation supersedes an earlier failed provider attempt in the same turn", async () => {
   const api = new Fake()
   let admitted = false

@@ -529,18 +529,32 @@ function messageText(message: Message): string {
     .join("\n")
 }
 
+/** An assistant reply selected for one prompt, with the provider's finish reason when reported. */
+export interface AssistantReply {
+  id: string
+  text: string
+  finish?: string
+}
+
+/**
+ * Provider finish reasons that mark an incomplete reply: the output was cut at
+ * the token limit or withheld by a content filter. "unknown" and an absent
+ * reason stay accepted, since some providers never report one.
+ */
+const TRUNCATED_FINISHES: ReadonlySet<string> = new Set(["length", "content-filter"])
+
 /**
  * Return the latest assistant message's text, ignoring non-text content parts.
  * An errored or tool-call-only latest message yields undefined, not an older reply.
  */
-function extractAssistantText(
-  messages: readonly unknown[],
-): { id: string; text: string } | undefined {
+function extractAssistantText(messages: readonly unknown[]): AssistantReply | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i] as Message
     if (message.type === "assistant" && message.id) {
       if (message.error || message.finish === "tool-calls") return undefined
-      return { id: message.id, text: messageText(message) }
+      const reply: AssistantReply = { id: message.id, text: messageText(message) }
+      if (typeof message.finish === "string") reply.finish = message.finish
+      return reply
     }
   }
   return undefined
@@ -561,7 +575,7 @@ export function extractReplyAfter(
   messages: readonly unknown[],
   promptText: string,
   promptId?: string,
-): { id: string; text: string } | undefined {
+): AssistantReply | undefined {
   const following = promptMessages(messages, promptText, promptId)
   return following
     ? extractAssistantText(following)
@@ -966,6 +980,7 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
     )
     assertTurnSucceeded(context, messages)
     const reply = extractReplyAfter(messages, text, state.admitted?.id)
+    assertReplyComplete(reply, state.previousIds)
     if (!reply || state.previousIds.has(reply.id) || reply.text.trim() === "") {
       throw new SessionNoReplyError("session produced no assistant reply")
     }
@@ -985,6 +1000,19 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       { cause: error },
     )
   }
+}
+
+/**
+ * A truncated or filtered fresh reply is a terminal provider outcome: surface
+ * its real reason instead of parsing partial text or retrying as no reply.
+ * @throws {SessionTurnError} When the selected reply ended at the token limit or a content filter.
+ */
+function assertReplyComplete(
+  reply: AssistantReply | undefined,
+  previousIds: ReadonlySet<string | undefined>,
+): void {
+  if (!reply?.finish || previousIds.has(reply.id) || !TRUNCATED_FINISHES.has(reply.finish)) return
+  throw new SessionTurnError(`assistant reply ended with finish=${reply.finish}`)
 }
 
 function assertTurnSucceeded(context: TurnContext, messages: readonly unknown[]): void {
