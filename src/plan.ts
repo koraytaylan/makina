@@ -6,6 +6,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { parseExecutionChecks } from "./executionContract.ts"
 import {
   frontmatterHeaderPattern,
+  legacyPacketFilenamePattern,
   markdownExtensionPattern,
   packetFilenamePattern,
   planDirectoryPattern,
@@ -34,12 +35,6 @@ class PlanError extends Error {}
  */
 export const INTEGRATION_CHECKOUT_NAME = "plan"
 
-/**
- * The lenient structural `WWSS-task-id.md` packet filename contract; group 2 is
- * the named task `id`. Authoring additionally requires `packetFilenamePattern`,
- * while loading and repair keep this grammar so older saved plans stay readable.
- */
-const FILE_PATTERN = /^(\d{4})-(?<id>[a-z0-9-]+)\.md$/u
 const MAX_TASK_STEPS = 6
 const MINIMUM_DONE_WHEN_LENGTH = 8
 const LOCKFILE_PATHS = new Set([
@@ -102,7 +97,7 @@ const REQUIRED_ARCHITECTURE_SECTIONS = ["Invariants", "State", "Untrusted inputs
  * contract the loader validates, or `undefined` for any other name.
  */
 export function packetFilenameId(name: string): string | undefined {
-  return FILE_PATTERN.exec(name)?.groups?.id
+  return legacyPacketFilenamePattern.exec(name)?.groups?.id
 }
 
 /** Normalize the common authoring synonym to the factory's canonical status. */
@@ -347,7 +342,8 @@ export async function validatePlan(
   return { plan: materializePlan({ planDir, planDoc, scope, architecture, tasks }), issues: [] }
 }
 
-function errorCode(error: unknown): string {
+/** A failure's errno code (`EACCES`, `EISDIR`, ...), else its message, for a diagnostic. */
+export function errorCode(error: unknown): string {
   return (error as NodeJS.ErrnoException).code ?? errorMessage(error)
 }
 
@@ -825,7 +821,7 @@ async function parseTask(path: string, name: string, authoring: boolean): Promis
   }
   const { meta, body } = document
   // Every independent issue is collected; only a missing or unparsable header stops early.
-  const fileMatch = FILE_PATTERN.exec(name)
+  const fileMatch = legacyPacketFilenamePattern.exec(name)
   const issues = fileMatch ? [] : [where("task filename must be WWSS-task-id.md")]
   // Authoring holds new packets to the strict id grammar; structural loading keeps older names repairable.
   if (authoring && fileMatch && !packetFilenamePattern.test(name)) {
@@ -904,7 +900,7 @@ function validateTaskMetadata(
   const mergedAs = typeof meta.merged_as === "string" ? meta.merged_as : ""
   const kind = isTaskKind(meta.kind) ? meta.kind : undefined
   const issues = [
-    ...metadataIdentityIssues({ meta, id, filename: fileMatch, where, authoring }),
+    ...metadataIdentityIssues({ meta, id, filenameId: fileMatch?.groups?.id, where, authoring }),
     ...metadataStateIssues({ meta, status, dependsOn, touches, where }),
     ...mergedAsIssues(meta.merged_as, status, where),
   ]
@@ -936,18 +932,19 @@ function validateTaskMetadata(
 function metadataIdentityIssues(options: {
   meta: Record<string, unknown>
   id: string | undefined
-  filename: RegExpExecArray | null
+  /** The id the packet filename carries, `undefined` when the name is not packet-shaped. */
+  filenameId: string | undefined
   where: (message: string) => string
   authoring: boolean
 }): string[] {
-  const { meta, id, filename, where, authoring } = options
+  const { meta, id, filenameId, where, authoring } = options
   const issues: string[] = []
   if (meta.id === undefined || meta.id === null) {
     issues.push(where("frontmatter needs an id"))
   } else if (id === undefined) {
     issues.push(where("frontmatter id must be a non-empty string (quote numeric ids)"))
-  } else if (filename && id !== filename[2]) {
-    issues.push(where(`filename id '${filename[2]}' does not match frontmatter id '${id}'`))
+  } else if (filenameId !== undefined && id !== filenameId) {
+    issues.push(where(`filename id '${filenameId}' does not match frontmatter id '${id}'`))
   }
   if (authoring && id === INTEGRATION_CHECKOUT_NAME) {
     issues.push(
@@ -1059,6 +1056,23 @@ function validateTaskBody(
 }
 
 /**
+ * One top-level frontmatter entry for `key` inside a frontmatter block's text:
+ * the key in any YAML spelling (bare, single- or double-quoted) at column 0,
+ * plus the value's indented continuation lines (a block scalar, nested mapping
+ * or flow continuation), with interior blank lines only before a later indented
+ * line, so a multi-line value is one span and the next column-0 key or comment
+ * is never part of it. The span starts at a line start and ends at a line end.
+ * @param flags RegExp flags; they must include `m` so `^` and `$` anchor lines.
+ */
+export function frontmatterKeyPattern(key: string, flags: string): RegExp {
+  const literal = RegExp.escape(key)
+  return new RegExp(
+    `^(?:"${literal}"|'${literal}'|${literal})[ \\t]*:.*(?:(?:\\r?\\n[ \\t]*)*\\r?\\n[ \\t]+\\S.*)*$`,
+    flags,
+  )
+}
+
+/**
  * Return Markdown with trusted top-level frontmatter keys replaced or appended.
  * Values are already-serialized YAML scalars; every byte outside the updated
  * keys (including `$` sequences in commands) is preserved and no file is written.
@@ -1075,15 +1089,8 @@ export function withFrontmatter(text: string, updates: Record<string, string>): 
   let frontmatter = match.groups?.frontmatter
   for (const [key, value] of Object.entries(updates)) {
     const line = `${key}: ${value}`
-    const literal = RegExp.escape(key)
-    // YAML spells the same key bare, single- or double-quoted; any form is replaced by the canonical bare line.
-    // The match also consumes the value's indented continuation lines (a block scalar, nested
-    // mapping or flow continuation), with interior blank lines only before a later indented line,
-    // so a multi-line value is replaced whole and the next column-0 key or comment is kept.
-    const pattern = new RegExp(
-      `^(?:"${literal}"|'${literal}'|${literal})[ \\t]*:.*(?:(?:\\r?\\n[ \\t]*)*\\r?\\n[ \\t]+\\S.*)*$`,
-      "mu",
-    )
+    // Any YAML spelling of the key, with its whole multi-line value, is replaced by the canonical bare line.
+    const pattern = frontmatterKeyPattern(key, "mu")
     if (frontmatter === undefined) {
       frontmatter = line
     } else {

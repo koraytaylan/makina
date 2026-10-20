@@ -557,3 +557,56 @@ test("a status block added to a frontmatter-less CRLF document keeps CRLF line e
   )
   expect(repaired).toBe("---\r\nstatus: failed\r\n---\r\n# Scope\r\n\r\nApproved.\r\n")
 })
+
+/** Any line feed not preceded by a carriage return. */
+const BARE_LINE_FEED = /(?<!\r)\n/u
+
+test("repairing a CRLF STATUS.md runs section never mixes in bare LF lines", () => {
+  const statusPath = join(PLAN_REL, "STATUS.md")
+  const approved = crlf(
+    "---\nstatus: todo\n---\n# Plan status\n\n## Factory runs\n\n- a\n\n## Notes\n\nKeep.\n",
+  )
+  const current = crlf(
+    "---\nstatus: completed\n---\n# Plan status\n\n## Factory runs\n\n- a\n- b\n\n## Notes\n\nKeep.\n",
+  )
+  const repaired = repairedPlanDocument(statusPath, approved, current, PLAN_REL)
+  expect(repaired).toBe(current)
+  expect(repaired).not.toMatch(BARE_LINE_FEED)
+})
+
+/** Convert LF text to CRLF. */
+function crlf(text: string): string {
+  return text.replaceAll("\n", "\r\n")
+}
+
+describe("plan-record integrity: a multi-line factory-owned value", () => {
+  /** A repository whose approved packet spells its status as a folded block scalar. */
+  async function foldedStatusRepo(): Promise<{ root: string; approvedText: string }> {
+    const root = await makeRepo()
+    const approvedText = TASK("a").replace("status: todo", "status: >-\n  todo")
+    await writeFile(join(root, TASK_FILE), approvedText)
+    await commit(root, "chore: fold status")
+    return { root, approvedText }
+  }
+
+  test("the host's own whole-value rewrite of status and merged_as is accepted", async () => {
+    const { root, approvedText } = await foldedStatusRepo()
+    const written = withFrontmatter(approvedText, { status: "done", merged_as: '"abc"' })
+    expect(written).not.toContain("  todo")
+    expect(await issuesAfter(root, TASK_FILE, written)).toEqual([])
+    const repaired = repairedPlanDocument(TASK_FILE, approvedText, written, PLAN_REL)
+    expect(repaired).toBe(written)
+    expect(await issuesAfter(root, TASK_FILE, repaired)).toEqual([])
+  })
+
+  test("an edit to an indented line under a different key is still flagged", async () => {
+    const { root, approvedText } = await foldedStatusRepo()
+    const written = withFrontmatter(approvedText, { status: "done" }).replace(
+      "  - src/a.ts",
+      "  - src/evil.ts",
+    )
+    expect(await issuesAfter(root, TASK_FILE, written)).toEqual([
+      `${TASK_FILE}: changed beyond the factory's status fields`,
+    ])
+  })
+})

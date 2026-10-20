@@ -1,9 +1,29 @@
 /** Digits in a plan number; every plan directory and plan title shares this width. */
 const PLAN_NUMBER_WIDTH = 4
-// The `NNNN-slug` plan directory name: the plan number then lowercase words joined by single hyphens.
-const planDirectoryPattern = new RegExp(`^\\d{${PLAN_NUMBER_WIDTH}}-[a-z0-9]+(?:-[a-z0-9]+)*$`, "u")
+/**
+ * Digits in a packet filename's `WWSS` prefix: the two-digit workstream then the
+ * two-digit sequence, a different quantity from the plan number.
+ */
+const PACKET_PREFIX_WIDTH = 4
+// The shared slug word grammar: lowercase letters and digits in words joined by single hyphens.
+const SLUG_WORDS = "[a-z0-9]+(?:-[a-z0-9]+)*"
+// The `NNNN-slug` plan directory name: the plan number then the slug word grammar.
+const planDirectoryPattern = new RegExp(`^\\d{${PLAN_NUMBER_WIDTH}}-${SLUG_WORDS}$`, "u")
 // The strict authoring `WWSS-task-id.md` packet filename: the id uses the plan directory's word grammar.
-const packetFilenamePattern = /^(\d{4})-(?<id>[a-z0-9]+(?:-[a-z0-9]+)*)\.md$/u
+const packetFilenamePattern = new RegExp(
+  `^(\\d{${PACKET_PREFIX_WIDTH}})-(?<id>${SLUG_WORDS})\\.md$`,
+  "u",
+)
+/**
+ * The lenient structural `WWSS-task-id.md` packet filename contract, whose named
+ * `id` group is the task id. Authoring additionally requires
+ * `packetFilenamePattern`, while loading and repair keep this looser `[a-z0-9-]+`
+ * grammar so older saved plans stay readable and repairable.
+ */
+const legacyPacketFilenamePattern = new RegExp(
+  `^(\\d{${PACKET_PREFIX_WIDTH}})-(?<id>[a-z0-9-]+)\\.md$`,
+  "u",
+)
 // An all-numeric slug-shaped word such as the date `2026-10-20`; free text never binds it as a plan.
 const numericSlugWordPattern = /^\d{4}(?:-\d+)+$/u
 const decimalArgumentPattern = /^\d+$/u
@@ -68,6 +88,7 @@ export {
   implementCommandPrefixPattern,
   initCommandPrefixPattern,
   leadingZerosPattern,
+  legacyPacketFilenamePattern,
   markdownExtensionPattern,
   modelReferencePattern,
   numericSlugWordPattern,

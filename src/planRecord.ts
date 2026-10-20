@@ -3,6 +3,7 @@ import { gitOk } from "./git.ts"
 import { frontmatterHeaderPattern } from "./patterns.ts"
 import {
   type Frontmatter,
+  frontmatterKeyPattern,
   normalizePlanStatus,
   normalizeTaskStatus,
   readFrontmatter,
@@ -13,9 +14,20 @@ import { forEachSequentially } from "./sequential.ts"
 import { documentLineEnding, factoryRunsSections } from "./status.ts"
 import type { Checkpoint } from "./types.ts"
 
-// A factory-owned key in any YAML spelling (bare, single- or double-quoted), so the mask drops exactly these keys.
-const STATUS_LINE = /^(?:"status"|'status'|status)\s*:/u
-const MERGED_AS_LINE = /^(?:"merged_as"|'merged_as'|merged_as)\s*:/u
+/**
+ * Each factory-owned key, matched in any YAML spelling with its whole multi-line
+ * value exactly as `withFrontmatter` replaces it, so the mask drops exactly the
+ * spans the host may rewrite.
+ */
+const STATUS_ENTRY = frontmatterKeyPattern("status", "gmu")
+const MERGED_AS_ENTRY = frontmatterKeyPattern("merged_as", "gmu")
+const TASK_FACTORY_ENTRIES = [STATUS_ENTRY, MERGED_AS_ENTRY]
+const PLAN_FACTORY_ENTRIES = [STATUS_ENTRY]
+/**
+ * Stand-in for a dropped entry's lines: a NUL never appears in a Markdown
+ * record, and each entry spans whole lines, so the stand-in is a line of its own.
+ */
+const DROPPED_ENTRY = "\u0000"
 const LINE_BREAK = /\r?\n/u
 const BLANK_LINE = /^\s*$/u
 // Text appended after existing content: nothing, or new lines rather than an extended last line.
@@ -124,18 +136,25 @@ function documentKind(path: string, planRelPath: string): DocumentKind {
 }
 
 /**
- * Drop the named frontmatter keys (top-level lines) from a document's opening
- * block while keeping its `---` boundary, so moving a line across it or
- * removing the delimiters is a visible change. A document without a block and
- * one whose block holds only dropped keys share one form: the factory may add
- * a block solely to carry its status field.
+ * Drop the given top-level frontmatter entries — each key line together with
+ * its value's indented continuation lines — from a document's opening block
+ * while keeping its `---` boundary, so moving a line across it or removing the
+ * delimiters is a visible change. A document without a block and one whose
+ * block holds only dropped entries share one form: the factory may add a block
+ * solely to carry its status field.
+ * @param entries Global, multiline patterns from `frontmatterKeyPattern`.
  */
-function withoutFrontmatterKeys(text: string, drop: (line: string) => boolean): string {
+function withoutFrontmatterKeys(text: string, entries: readonly RegExp[]): string {
   const match = frontmatterHeaderPattern.exec(text)
   if (!match) {
     return `${NO_FRONTMATTER}${text}`
   }
-  const kept = (match.groups?.frontmatter ?? "").split(LINE_BREAK).filter((line) => !drop(line))
+  const block = entries.reduce(
+    // A replacer function keeps the stand-in literal; each span covers whole lines.
+    (rest, entry) => rest.replace(entry, () => DROPPED_ENTRY),
+    match.groups?.frontmatter ?? "",
+  )
+  const kept = block.split(LINE_BREAK).filter((line) => line !== DROPPED_ENTRY)
   const body = text.slice(match[0].length)
   // Lines are kept verbatim: blank lines inside a YAML block scalar are content.
   return kept.every((line) => BLANK_LINE.test(line))
@@ -146,13 +165,10 @@ function withoutFrontmatterKeys(text: string, drop: (line: string) => boolean): 
 /** Normalize a plan document to the content the factory itself never changes. */
 function maskPlanDocument(kind: DocumentKind, text: string): string {
   if (kind === "task") {
-    return withoutFrontmatterKeys(
-      text,
-      (line) => STATUS_LINE.test(line) || MERGED_AS_LINE.test(line),
-    ).trimEnd()
+    return withoutFrontmatterKeys(text, TASK_FACTORY_ENTRIES).trimEnd()
   }
   if (kind === "plan" || kind === "status") {
-    return withoutFrontmatterKeys(text, (line) => STATUS_LINE.test(line)).trimEnd()
+    return withoutFrontmatterKeys(text, PLAN_FACTORY_ENTRIES).trimEnd()
   }
   return text
 }
@@ -235,9 +251,10 @@ export function repairedPlanDocument(
   }
   const kind = documentKind(path, planRelPath)
   const updates = progressUpdates(kind, current)
+  // Every host-written break follows the approved record's line ending, so a CRLF record never gains bare LF.
+  const eol = documentLineEnding(approved)
   let text = approved
   if (Object.keys(updates).length > 0) {
-    const eol = documentLineEnding(text)
     text = withFrontmatter(
       // An immediately closed block in the document's own line ending: its first key opens it,
       // as writeStatusMarker writes it.
@@ -254,8 +271,8 @@ export function repairedPlanDocument(
   }
   const base = factoryRunsSections(text)
   const runs = appendsTo(notes.runs, base.runs) ? notes.runs : base.runs
-  const after = base.after === "" ? "" : `\n${base.after}`
-  return `${base.before.trimEnd()}\n\n${base.heading ?? notes.heading}${runs.trimEnd()}\n${after}`
+  const after = base.after === "" ? "" : `${eol}${base.after}`
+  return `${base.before.trimEnd()}${eol}${eol}${base.heading ?? notes.heading}${runs.trimEnd()}${eol}${after}`
 }
 
 /**
