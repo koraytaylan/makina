@@ -37,13 +37,11 @@ async function runStop(context: TuiContext): Promise<void> {
     : { plans: [], markers: [] }
   const relevant = relevantSessionIDs(context, plans)
   const unresolved = [...unresolvedFamilies(plans), ...relevant.unresolved]
-  const markers = root
-    ? [
-        ...plans.map((plan) => runMarker(root, plan, relevant.unresolved)),
-        ...listingMarkers,
-        ...(await approvalMarkers(root)),
-      ]
+  const runMarkers = root
+    ? [...plans.map((plan) => runMarker(root, plan, relevant.unresolved)), ...listingMarkers]
     : []
+  const approvals = root ? await approvalMarkers(root) : []
+  const markers = [...runMarkers, ...approvals]
   const sessions = context.data.session
     .list()
     .filter((session) => relevant.ids.has(session.id))
@@ -58,7 +56,11 @@ async function runStop(context: TuiContext): Promise<void> {
     return
   }
   const confirmed = await context.ui.dialog.confirm({
-    title: stopTitle(sessions.length, markers.length),
+    title: stopTitle({
+      sessions: sessions.length,
+      runs: runMarkers.length,
+      approvals: approvals.length,
+    }),
     message: stopMessage(sessions, markers),
     label: { confirm: "Stop immediately", cancel: "Cancel" },
   })
@@ -187,12 +189,21 @@ function unresolvedFamilies(plans: readonly StopPlan[]): UnresolvedFamily[] {
   )
 }
 
-/** Confirm title naming the scope: relevant running sessions, or only Makina runs. */
-function stopTitle(sessions: number, markers: number): string {
-  if (sessions === 0) {
-    return `Stop ${markers} Makina run(s)?`
-  }
-  return `Stop ${sessions} relevant running session(s)?`
+/**
+ * Confirm title naming every non-empty scope the kill switch will stop: the
+ * relevant running sessions, the Makina runs (including an unlistable run
+ * state) and the plan approvals proving in the background (including an
+ * unreadable approval registry), so no stopped category is hidden behind
+ * another's count.
+ */
+export function stopTitle(counts: { sessions: number; runs: number; approvals: number }): string {
+  const parts = [
+    counts.sessions > 0 ? `${counts.sessions} relevant running session(s)` : undefined,
+    counts.runs > 0 ? `${counts.runs} Makina run(s)` : undefined,
+    counts.approvals > 0 ? `${counts.approvals} plan approval(s)` : undefined,
+  ].filter((part) => part !== undefined)
+  const last = parts.pop()
+  return parts.length === 0 ? `Stop ${last}?` : `Stop ${parts.join(", ")} and ${last}?`
 }
 
 function stopMessage(

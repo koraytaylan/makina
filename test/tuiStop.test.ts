@@ -12,7 +12,7 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { approvalStopPath, liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
 import { stopRequestPath, stopRequestReason } from "../src/checkpoint.ts"
 import { gitOk, repositoryRoot } from "../src/git.ts"
-import { registerStopCommand, stopOutcome } from "../src/tuiStop.ts"
+import { registerStopCommand, stopOutcome, stopTitle } from "../src/tuiStop.ts"
 import type { Checkpoint } from "../src/types.ts"
 
 const dirs: string[] = []
@@ -193,6 +193,7 @@ test("writes a stop marker for a live factory run before interrupting sessions",
   await writeFile(join(slugDir, "run.lock"), `${JSON.stringify({ pid: process.pid })}\n`)
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion)
+  expect(h.dialogs[0]?.title).toBe("Stop 1 relevant running session(s) and 1 Makina run(s)?")
   expect(h.dialogs[0]?.message).toContain("Makina stop markers will be written for: 0001-a")
   expect(await stopRequestReason(h.root, "0001-a")).toBe(
     "stop requested from the /makina-stop kill switch",
@@ -380,10 +381,57 @@ test("a plan approval proving in the background is named and receives its stop m
       if (!approval) throw new Error("approval is not registered")
       h.commands.get("makina.stop")?.run()
       const toast = await within(h.completion)
-      expect(h.dialogs[0]?.title).toBe("Stop 1 Makina run(s)?")
+      expect(h.dialogs[0]?.title).toBe("Stop 1 plan approval(s)?")
       expect(h.dialogs[0]?.message).toContain(`plan approval ${approval.token}`)
       expect(await Bun.file(approvalStopPath(root, approval.token)).exists()).toBe(true)
       expect(toast.message).toContain(`stop requested for plan approval ${approval.token}`)
+      expect(toast.variant).toBe("success")
+    } finally {
+      await control.dispose()
+    }
+  } finally {
+    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
+    else process.env.XDG_STATE_HOME = previousStateHome
+  }
+})
+
+test("the confirmation title names every non-empty stop scope", () => {
+  expect(stopTitle({ sessions: 2, runs: 0, approvals: 0 })).toBe(
+    "Stop 2 relevant running session(s)?",
+  )
+  expect(stopTitle({ sessions: 0, runs: 1, approvals: 0 })).toBe("Stop 1 Makina run(s)?")
+  expect(stopTitle({ sessions: 0, runs: 0, approvals: 1 })).toBe("Stop 1 plan approval(s)?")
+  expect(stopTitle({ sessions: 0, runs: 2, approvals: 1 })).toBe(
+    "Stop 2 Makina run(s) and 1 plan approval(s)?",
+  )
+  expect(stopTitle({ sessions: 3, runs: 0, approvals: 2 })).toBe(
+    "Stop 3 relevant running session(s) and 2 plan approval(s)?",
+  )
+  expect(stopTitle({ sessions: 3, runs: 2, approvals: 1 })).toBe(
+    "Stop 3 relevant running session(s), 2 Makina run(s) and 1 plan approval(s)?",
+  )
+})
+
+test("a live run and a background plan approval are both named in the confirmation title", async () => {
+  const previousStateHome = process.env.XDG_STATE_HOME
+  const stateHome = await mkdtemp(join(tmpdir(), "makina-tui-stop-state-"))
+  dirs.push(stateHome)
+  process.env.XDG_STATE_HOME = stateHome
+  try {
+    const h = await fixture({
+      sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
+      currentSessionID: "ses-b",
+    })
+    const root = await repositoryRoot(h.root)
+    await liveRun(root, "0001-a")
+    const control = await startApprovalControl(root, new AbortController().signal)
+    try {
+      h.commands.get("makina.stop")?.run()
+      const toast = await within(h.completion)
+      expect(h.dialogs[0]?.title).toBe("Stop 1 Makina run(s) and 1 plan approval(s)?")
+      expect(await stopRequestReason(root, "0001-a")).toBe(
+        "stop requested from the /makina-stop kill switch",
+      )
       expect(toast.variant).toBe("success")
     } finally {
       await control.dispose()
