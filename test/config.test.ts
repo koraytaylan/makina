@@ -105,6 +105,14 @@ test("fails closed on invalid values", () => {
       "base_branch must not have leading or trailing whitespace",
     )
   }
+  for (const branch of ["dev\\u0007x", "main\\u007f", "a\\nb"]) {
+    expect(() => parseFactoryConfig(`base_branch = "${branch}"`)).toThrow(
+      "factory.toml: base_branch must not contain control characters",
+    )
+  }
+  expect(() => parseFactoryConfig("base_branch = 7")).toThrow(
+    "factory.toml: base_branch must be a string",
+  )
   expect(() => parseFactoryConfig("[caps]\ngate_iterations = 0")).toThrow(gateIterationsCapRefusal)
   expect(() => parseFactoryConfig("[caps]\nreviewer_iterations = 0")).toThrow(
     reviewerIterationsCapRefusal,

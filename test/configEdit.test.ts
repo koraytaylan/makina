@@ -114,6 +114,18 @@ describe("factory.toml editor input validation", () => {
     }
   })
 
+  test("refuses control characters with the parser's own wording", () => {
+    for (const branch of ["dev\u0007x", "main\u007f", "a\nb"]) {
+      expect(() => validatedConfigValues({ base_branch: branch })).toThrow(
+        "base_branch must not contain control characters",
+      )
+    }
+    expect(() => validatedConfigValues({ base_branch: "" })).toThrow(
+      "base_branch must not be empty",
+    )
+    expect(() => validatedConfigValues({ base_branch: 7 })).toThrow("base_branch must be a string")
+  })
+
   test("refuses unknown keys and non-object settings", () => {
     expect(() => validatedConfigValues({ gates: [] })).toThrow("unknown setting 'gates'")
     for (const values of [null, [], "concurrency = 2", 2]) {

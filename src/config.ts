@@ -148,23 +148,42 @@ function applyBasicSettings(raw: Record<string, unknown>, config: FactoryConfig)
   validateTaskGrain(raw.task_grain)
 }
 
+/** Matches characters no Git ref name, and so no configured base branch, can contain. */
+const CONTROL_CHARACTER = /\p{Cc}/u
+
+/**
+ * Describe why a value cannot be a configured base branch, shared by the
+ * parser and the settings editor so both refuse exactly the same names.
+ * Git ref names cannot carry surrounding whitespace or control characters;
+ * accepting either would make later branch comparisons fail with misleading
+ * checkout errors.
+ * @returns The refusal reason, or `undefined` when the value is acceptable.
+ */
+export function baseBranchProblem(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return "base_branch must be a string"
+  }
+  if (value === "") {
+    return "base_branch must not be empty"
+  }
+  if (CONTROL_CHARACTER.test(value)) {
+    return "base_branch must not contain control characters"
+  }
+  if (value !== value.trim()) {
+    return "base_branch must not have leading or trailing whitespace"
+  }
+  return undefined
+}
+
 function applyBaseBranch(value: unknown, config: FactoryConfig): void {
-  if (value !== undefined && typeof value !== "string") {
-    throw new ConfigError("factory.toml: base_branch must be a string")
+  if (value === undefined) {
+    return
   }
-  if (typeof value === "string") {
-    if (value === "") {
-      throw new ConfigError("factory.toml: base_branch must not be empty")
-    }
-    // Git ref names cannot carry surrounding whitespace; accepting it would make
-    // every later branch comparison fail with a misleading checkout error.
-    if (value !== value.trim()) {
-      throw new ConfigError(
-        "factory.toml: base_branch must not have leading or trailing whitespace",
-      )
-    }
-    config.baseBranch = value
+  const problem = baseBranchProblem(value)
+  if (problem !== undefined) {
+    throw new ConfigError(`factory.toml: ${problem}`)
   }
+  config.baseBranch = value as string
 }
 
 function applyLandStrategy(value: unknown, config: FactoryConfig): void {

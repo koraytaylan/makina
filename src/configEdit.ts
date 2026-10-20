@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import { parse } from "smol-toml"
-import { parseFactoryConfig } from "./config.ts"
+import { baseBranchProblem, parseFactoryConfig } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { tomlTableHeaderPattern } from "./patterns.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -20,7 +20,6 @@ export const CONFIG_EDIT_KEYS = ["base_branch", "land_strategy", "concurrency"] 
 
 type ConfigEditKey = (typeof CONFIG_EDIT_KEYS)[number]
 
-const CONTROL_CHARACTER = /\p{Cc}/u
 /** Splits text into lines, capturing each `\n` or `\r\n` ending between them. */
 const LINE_ENDING = /(\r?\n)/u
 
@@ -31,13 +30,11 @@ const LINE_ENDING = /(\r?\n)/u
  * @throws {ConfigEditError} When the value is empty, has surrounding whitespace, or contains control characters.
  */
 function validatedBaseBranch(value: unknown): string {
-  if (typeof value !== "string" || value === "" || CONTROL_CHARACTER.test(value)) {
-    throw new ConfigEditError("base_branch must be a non-empty string without control characters")
+  const problem = baseBranchProblem(value)
+  if (problem !== undefined) {
+    throw new ConfigEditError(problem)
   }
-  if (value !== value.trim()) {
-    throw new ConfigEditError("base_branch must not have leading or trailing whitespace")
-  }
-  return value
+  return value as string
 }
 
 /**
