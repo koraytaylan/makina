@@ -18,6 +18,7 @@ import {
   type DashboardTask,
   executionMayBeLive,
   loadDashboardPlans,
+  runReason,
   sameDashboardPlans,
 } from "./dashboard.ts"
 import {
@@ -259,11 +260,7 @@ function executionLabel(plan: DashboardPlan): string {
     )
     return `${plan.execution}${phase ? ` · ${phase}` : ""}${task ? ` · ${task[0]} (${task[1].stage})` : ""}`
   }
-  const reason =
-    plan.lockError ??
-    plan.checkpoint?.stopReason ??
-    plan.checkpoint?.failureReason ??
-    plan.checkpointError
+  const reason = runReason(plan.lockError, plan.checkpoint, plan.checkpointError)
   if (reason) return `${plan.execution} · ${truncateReason(reason)}`
   return plan.execution
 }
@@ -1603,15 +1600,24 @@ async function openDashboardTab(
   showDashboardPanel(context, panelName, session.id)
 }
 
+/** Session metadata key that tags the one Makina dashboard session of a directory. */
+const DASHBOARD_SESSION_METADATA_KEY = "makina.dashboard"
+
+/** Whether a session is a Makina dashboard session bound to `directory`. */
+function isDashboardSession(
+  session: { location: { directory: string }; metadata?: Record<string, unknown> } | undefined,
+  directory: string,
+): boolean {
+  return (
+    session?.location.directory === directory &&
+    session.metadata?.[DASHBOARD_SESSION_METADATA_KEY] === true
+  )
+}
+
 function findActiveDashboardSession(context: TuiContext, directory: string) {
   return context.data.session
     .list()
-    .find(
-      (candidate) =>
-        !candidate.parentID &&
-        candidate.location.directory === directory &&
-        candidate.metadata?.["makina.dashboard"] === true,
-    )
+    .find((candidate) => !candidate.parentID && isDashboardSession(candidate, directory))
 }
 
 async function findStoredDashboardSession(
@@ -1623,10 +1629,7 @@ async function findStoredDashboardSession(
     return
   }
   const session = await context.client.session.get({ sessionID: storedId }).catch(() => undefined)
-  return session?.location.directory === directory &&
-    session.metadata?.["makina.dashboard"] === true
-    ? session
-    : undefined
+  return isDashboardSession(session, directory) ? session : undefined
 }
 
 async function createDashboardSession(context: TuiContext, location: { directory: string }) {
@@ -1643,7 +1646,7 @@ async function createDashboardSession(context: TuiContext, location: { directory
     return await context.client.session.create({
       title: "Makina",
       location,
-      metadata: { "makina.dashboard": true },
+      metadata: { [DASHBOARD_SESSION_METADATA_KEY]: true },
       model,
     })
   } catch (cause) {
