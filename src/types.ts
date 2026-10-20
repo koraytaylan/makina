@@ -19,7 +19,11 @@ export interface Task {
   role?: ImplementationRole
   /** Task IDs that must be done before this task can run. */
   dependsOn: string[]
-  /** Excludes this task from automatic execution. */
+  /**
+   * Legacy field: excludes this task from automatic execution. Only older
+   * approved records may set it; `gatedTaskIssue` rejects gated tasks in newly
+   * authored plans.
+   */
   gated: boolean
   /** Repository-relative mutation hints, not an edit permission boundary. */
   touches: string[]
@@ -152,7 +156,7 @@ export interface DeveloperFailure {
 
 /** Latest implementation context, retained across verification and checkpoint resumes. */
 export interface TaskImplementation {
-  role: "developer" | "architect"
+  role: ImplementationRole
   instructions: string
   report: string
 }
