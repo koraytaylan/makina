@@ -119,8 +119,6 @@ export interface Gate {
  * selected model, but still execute in isolated child sessions.
  */
 export interface FactoryModels {
-  /** Legacy compatibility setting; role delegation is always enabled. */
-  spawn?: boolean
   /** Task orchestrator subagents; defaults to the invoking session's model. */
   orchestrator?: string
   /** Developer subagents: develop turns, gate feedback, conflict resolution. */
