@@ -10,6 +10,7 @@ import {
   liveApprovals,
   requestApprovalStop,
   startApprovalControl,
+  writeApprovalLock,
 } from "../src/approvalControl.ts"
 
 /** Fast marker polling so a requested stop is observed well inside the test window. */
@@ -17,6 +18,8 @@ const POLL_INTERVAL_MS = 10
 const WAIT_ATTEMPTS = 200
 /** Largest Linux pid limit plus one: no process can own it, so its lock is dead. */
 const UNUSED_PID = 4_194_305
+/** Mirrors the module's bound on recreating a concurrently removed directory. */
+const LOCK_ATTEMPTS = 3
 const originalStateHome = process.env.XDG_STATE_HOME
 let stateHome = ""
 const root = "/checkout/approval-control"
@@ -98,4 +101,47 @@ test("reaping the last dead lock leaves no empty per-repository directory", asyn
   await writeFile(join(directory, "dead.lock"), `${JSON.stringify({ pid: UNUSED_PID })}\n`)
   expect(await liveApprovals(root)).toEqual([])
   await expect(readdir(directory)).rejects.toThrow("ENOENT")
+})
+
+test("a lock write racing another approval's empty-directory cleanup recreates the directory", async () => {
+  const directory = approvalControlDir(root)
+  let removals = 0
+  await writeApprovalLock(root, "racing", async () => {
+    // A concurrent dispose removes the empty directory once, between creation and the lock write.
+    if (removals === 0) await rm(directory, { recursive: true })
+    removals += 1
+  })
+  expect(removals).toBe(2)
+  expect(await readdir(directory)).toEqual(["racing.lock"])
+  const [live] = await liveApprovals(root)
+  expect(live).toEqual({ token: "racing" })
+})
+
+test("lock registration stops retrying a persistently removed directory and keeps other errors", async () => {
+  const directory = approvalControlDir(root)
+  let removals = 0
+  await expect(
+    writeApprovalLock(root, "vanishing", async () => {
+      removals += 1
+      await rm(directory, { recursive: true, force: true })
+    }),
+  ).rejects.toThrow("ENOENT")
+  expect(removals).toBe(LOCK_ATTEMPTS)
+  await writeApprovalLock(root, "taken")
+  await expect(writeApprovalLock(root, "taken")).rejects.toThrow("EEXIST")
+})
+
+test("a stop for an approval finished beside a live one leaves no orphan marker", async () => {
+  const finished = await startApprovalControl(root, new AbortController().signal, POLL_INTERVAL_MS)
+  const [{ token }] = await liveApprovals(root)
+  const other = await startApprovalControl(root, new AbortController().signal, POLL_INTERVAL_MS)
+  await finished.dispose()
+  await expect(requestApprovalStop(root, token)).rejects.toThrow("already finished")
+  // Only the live approval's lock remains, and it was not stopped.
+  const entries = await readdir(approvalControlDir(root))
+  expect(entries).toHaveLength(1)
+  expect(entries[0]?.endsWith(".lock")).toBe(true)
+  expect(other.signal.aborted).toBe(false)
+  await other.dispose()
+  await expect(readdir(approvalControlDir(root))).rejects.toThrow("ENOENT")
 })

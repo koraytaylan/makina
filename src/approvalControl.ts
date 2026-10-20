@@ -17,6 +17,14 @@ import { ignoreRejection, noop } from "./noop.ts"
 const APPROVAL_STOP_POLL_INTERVAL_MS = 500
 const LOCK_SUFFIX = ".lock"
 const STOP_SUFFIX = ".stop"
+/**
+ * Bound on recreating the per-repository directory when a concurrent approval's
+ * dispose (or the kill switch's reaping) removes it, empty, between its creation
+ * and this approval's exclusive lock write.
+ */
+const APPROVAL_LOCK_ATTEMPTS = 3
+/** Owner-only lock permissions. */
+const LOCK_FILE_MODE = 0o600
 /** Abort reason recorded when the kill switch stops an approval. */
 export const APPROVAL_STOP_REASON = "plan approval stopped by the Makina kill switch"
 
@@ -59,15 +67,7 @@ export async function startApprovalControl(
   pollIntervalMs = APPROVAL_STOP_POLL_INTERVAL_MS,
 ): Promise<ApprovalControl> {
   const token = crypto.randomUUID()
-  await mkdir(approvalControlDir(root), { recursive: true })
-  await writeFile(
-    lockPath(root, token),
-    `${JSON.stringify({ pid: process.pid, at: Date.now() })}\n`,
-    {
-      flag: "wx",
-      mode: 0o600,
-    },
-  )
+  await writeApprovalLock(root, token)
   const controller = new AbortController()
   const onParentAbort = (): void => controller.abort(parent.reason)
   if (parent.aborted) onParentAbort()
@@ -94,6 +94,39 @@ export async function startApprovalControl(
       await rmdir(approvalControlDir(root)).catch(noop)
     },
   }
+}
+
+/**
+ * Create the per-repository directory and exclusively write `token`'s lock naming this
+ * process. Another approval's cleanup removes the directory whenever it is empty, so
+ * an ENOENT lock write recreates it, at most {@link APPROVAL_LOCK_ATTEMPTS} times in
+ * all; any other failure, including an existing lock, is rethrown at once.
+ * `afterDirectory` runs between the two steps and exists only so tests can force
+ * that race deterministically.
+ */
+export async function writeApprovalLock(
+  root: string,
+  token: string,
+  afterDirectory: () => Promise<void> = noopAsync,
+  attempt = 1,
+): Promise<void> {
+  await mkdir(approvalControlDir(root), { recursive: true })
+  await afterDirectory()
+  try {
+    await writeFile(
+      lockPath(root, token),
+      `${JSON.stringify({ pid: process.pid, at: Date.now() })}\n`,
+      { flag: "wx", mode: LOCK_FILE_MODE },
+    )
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || attempt >= APPROVAL_LOCK_ATTEMPTS)
+      throw error
+    await writeApprovalLock(root, token, afterDirectory, attempt + 1)
+  }
+}
+
+function noopAsync(): Promise<void> {
+  return Promise.resolve()
 }
 
 /** Lock owner state: running, absent from disk, or a process that no longer exists. */
@@ -130,16 +163,35 @@ export async function liveApprovals(root: string): Promise<ApprovalStopTarget[]>
 }
 
 /**
- * Write the stop marker for a live approval.
+ * Write the stop marker for a live approval. The marker is written before the lock
+ * is checked: dispose removes the lock before the marker, so a lock still present
+ * after the write guarantees the owner either observes the marker or removes it,
+ * while an absent lock means the approval already finished and this request
+ * removes its own marker. No interleaving leaves an orphan marker behind.
  * @throws {Error} When the approval's lock is gone, so a finished approval is never reported stopped.
  */
 export async function requestApprovalStop(root: string, token: string): Promise<void> {
+  const finished = new Error("the plan approval already finished")
+  const marker = approvalStopPath(root, token)
+  try {
+    await writeFile(marker, `${Date.now()}\n`)
+  } catch (error) {
+    // The last approval's dispose removed the per-repository directory.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw finished
+    throw error
+  }
   const present = await stat(lockPath(root, token)).then(
     () => true,
-    () => false,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return false
+      throw error
+    },
   )
-  if (!present) throw new Error("the plan approval already finished")
-  await writeFile(approvalStopPath(root, token), `${Date.now()}\n`)
+  if (present) return
+  await rm(marker, { force: true })
+  // Another live approval's lock keeps the directory in place.
+  await rmdir(approvalControlDir(root)).catch(noop)
+  throw finished
 }
 
 /**
