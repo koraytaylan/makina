@@ -1,4 +1,6 @@
 const planDirectoryPattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*$/u
+// The strict authoring `WWSS-task-id.md` packet filename: the id uses the plan directory's word grammar.
+const packetFilenamePattern = /^(\d{4})-(?<id>[a-z0-9]+(?:-[a-z0-9]+)*)\.md$/u
 // An all-numeric slug-shaped word such as the date `2026-10-20`; free text never binds it as a plan.
 const numericSlugWordPattern = /^\d{4}(?:-\d+)+$/u
 const decimalArgumentPattern = /^\d+$/u
@@ -30,6 +32,10 @@ const rollupStatusLinkPattern = /\]\((?:\.\/)?(?<slug>[^()\s/]+)\/STATUS\.md\)/u
 const completeStatusPattern = /^(?:✅\s*)?(?:complete|completed|done)$/iu
 const failedStatusPattern = /fail/iu
 const trailingNewlinesPattern = /\n*$/u
+// Every trailing line break, LF or CRLF, so a CRLF document's tail is stripped whole.
+const trailingLineBreaksPattern = /(?:\r?\n)*$/u
+// One GFM table delimiter cell such as `---`, `:--` or `:-:`.
+const tableDelimiterCellPattern = /^:?-+:?$/u
 // The host-owned STATUS.md run log heading, anchored to a whole line rather than any mention of it.
 const factoryRunsHeadingPattern = /^## Factory runs[ \t]*\r?$/mu
 // A level-one or level-two Markdown heading closes the section above it; deeper headings nest inside.
@@ -59,6 +65,7 @@ export {
   markdownExtensionPattern,
   modelReferencePattern,
   numericSlugWordPattern,
+  packetFilenamePattern,
   planCommandPrefixPattern,
   planDirectoryPattern,
   planStatusBulletPattern,
@@ -67,8 +74,10 @@ export {
   rollupStatusLinkPattern,
   sectionHeadingPattern,
   stopPlanCommandPrefixPattern,
+  tableDelimiterCellPattern,
   timestampMillisecondsPattern,
   tomlTableHeaderPattern,
+  trailingLineBreaksPattern,
   trailingNewlinesPattern,
   trailingPeriodPattern,
   workstreamNumberPattern,

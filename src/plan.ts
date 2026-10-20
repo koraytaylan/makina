@@ -8,6 +8,7 @@ import { parseExecutionChecks } from "./executionContract.ts"
 import {
   frontmatterHeaderPattern,
   markdownExtensionPattern,
+  packetFilenamePattern,
   planDirectoryPattern,
   workstreamNumberPattern,
 } from "./patterns.ts"
@@ -32,7 +33,11 @@ class PlanError extends Error {}
  */
 export const INTEGRATION_CHECKOUT_NAME = "plan"
 
-/** The `WWSS-task-id.md` packet filename contract; group 2 is the named task `id`. */
+/**
+ * The lenient structural `WWSS-task-id.md` packet filename contract; group 2 is
+ * the named task `id`. Authoring additionally requires `packetFilenamePattern`,
+ * while loading and repair keep this grammar so older saved plans stay readable.
+ */
 const FILE_PATTERN = /^(\d{4})-(?<id>[a-z0-9-]+)\.md$/u
 const KINDS: TaskKind[] = ["task", "chore"]
 const MAX_TASK_STEPS = 6
@@ -75,7 +80,10 @@ const REGEXP_SPECIAL_PATTERN = /[.*+?^${}()|[\]\\]/gu
 const INVARIANT_ROW_PATTERN = /^\|\s*(INV-\d+)\s*\|/gmu
 const INVARIANT_REFERENCE_PATTERN = /INV-\d+/gu
 const INVARIANT_CITATION_PATTERN = /\[INV-\d+(?:, ?INV-\d+)*\]/gu
-const FENCE_PATTERN = /^[ \t]*(?:```|~~~)/u
+/** A fence opener: its marker character and run length decide which line may close it. */
+const FENCE_OPEN_PATTERN = /^[ \t]*(?<marker>`{3,}|~{3,})/u
+/** A fence closer: a bare marker run with nothing but trailing blanks. */
+const FENCE_CLOSE_PATTERN = /^[ \t]*(?<marker>`{3,}|~{3,})[ \t]*$/u
 const LINE_BREAK_PATTERN = /\r?\n/u
 const H2_HEADING_PATTERN = /^##(?!#)/u
 const STEPS_HEADING_PATTERN = /^(?:[-*][ \t]+)?\*\*Steps:\*\*/mu
@@ -545,15 +553,25 @@ function dependencyCycleIssues(tasks: Task[], byId: Map<string, Task>): string[]
   return issues
 }
 
-/** Markdown lines outside fenced code blocks, so examples cannot satisfy structural checks. */
+/**
+ * Markdown lines outside fenced code blocks, so examples cannot satisfy
+ * structural checks. A fence closes only at a bare run of its own marker
+ * character at least as long as the opener, so a shorter, mixed or
+ * info-string fence inside it stays fenced content. Indentation is tolerated
+ * because fences under numbered steps and nested list items are indented.
+ */
 function proseLines(markdown: string): string[] {
-  let fenced = false
+  let opener: string | undefined
   return markdown.split(LINE_BREAK_PATTERN).filter((line) => {
-    if (FENCE_PATTERN.test(line)) {
-      fenced = !fenced
-      return false
+    if (opener === undefined) {
+      opener = FENCE_OPEN_PATTERN.exec(line)?.groups?.marker
+      return opener === undefined
     }
-    return !fenced
+    const closer = FENCE_CLOSE_PATTERN.exec(line)?.groups?.marker
+    if (closer !== undefined && closer[0] === opener[0] && closer.length >= opener.length) {
+      opener = undefined
+    }
+    return false
   })
 }
 
@@ -638,6 +656,19 @@ function stepsSection(body: string): string | undefined {
   return end === -1 ? rest : rest.slice(0, end)
 }
 
+/**
+ * The `**Steps:**` section of a task body's prose and its numbered step count,
+ * the one count both the ordered-steps contract and the grain limit use;
+ * `section` is `undefined` when the packet has no Steps section.
+ */
+function orderedSteps(prose: string): { section: string | undefined; count: number } {
+  const section = stepsSection(prose)
+  return {
+    section,
+    count: section === undefined ? 0 : [...section.matchAll(NUMBERED_STEP_PATTERN)].length,
+  }
+}
+
 /** Whether a canonical claim covers the whole repository or an unanchored tree. */
 function isWholeRepositoryClaim(touch: string): boolean {
   const canonical = canonicalTouch(touch)
@@ -655,8 +686,7 @@ function validateTaskGrain(tasks: Task[], authoring: boolean): string[] {
 
 function taskGrainIssues(task: Task, authoring: boolean): string[] {
   const issues: string[] = []
-  const steps = stepsSection(proseText(task.body)) ?? ""
-  const numberedSteps = [...steps.matchAll(NUMBERED_STEP_PATTERN)].length
+  const numberedSteps = orderedSteps(proseText(task.body)).count
   if (numberedSteps > MAX_TASK_STEPS) {
     issues.push(
       `task '${task.id}' has ${numberedSteps} numbered steps — more than ${MAX_TASK_STEPS} is too coarse; split it`,
@@ -851,8 +881,16 @@ async function parseTask(path: string, name: string, authoring: boolean): Promis
   // Every independent issue is collected; only a missing or unparsable header stops early.
   const fileMatch = FILE_PATTERN.exec(name)
   const issues = fileMatch ? [] : [where("task filename must be WWSS-task-id.md")]
+  // Authoring holds new packets to the strict id grammar; structural loading keeps older names repairable.
+  if (authoring && fileMatch && !packetFilenamePattern.test(name)) {
+    issues.push(
+      where(
+        "task filename id must be lowercase letters and digits in words joined by single hyphens",
+      ),
+    )
+  }
   const metadata = validateTaskMetadata(meta, fileMatch, where, authoring)
-  const bodyValidation = validateTaskBody(body, where)
+  const bodyValidation = validateTaskBody(body, where, authoring)
   const proofs = parseTaskProofs(meta, where)
   issues.push(...metadata.issues, ...bodyValidation.issues, ...proofs.issues)
   if (authoring) {
@@ -1039,9 +1077,16 @@ function isRepositoryPath(value: unknown): boolean {
   )
 }
 
+/**
+ * Body issues of one task packet. A Steps section is required in every mode;
+ * authoring also requires at least one numbered step in it, while structural
+ * loading accepts an older approved packet whose Steps are bulleted so it
+ * stays loadable and repairable.
+ */
 function validateTaskBody(
   body: string,
   where: (message: string) => string,
+  authoring: boolean,
 ): { doneWhen: string; issues: string[] } {
   const issues: string[] = []
   const prose = proseText(body)
@@ -1059,7 +1104,8 @@ function validateTaskBody(
   if (doneWhen && observable.length < MINIMUM_DONE_WHEN_LENGTH) {
     issues.push(where("the Done when does not name an in-repo observation"))
   }
-  if (stepsSection(prose) === undefined) {
+  const steps = orderedSteps(prose)
+  if (steps.section === undefined || (authoring && steps.count === 0)) {
     issues.push(where("missing ordered '**Steps:**'"))
   }
   return { doneWhen, issues }
@@ -1088,7 +1134,13 @@ export function withFrontmatter(text: string, updates: Record<string, string>): 
     const line = `${key}: ${value}`
     const literal = escapeRegExp(key)
     // YAML spells the same key bare, single- or double-quoted; any form is replaced by the canonical bare line.
-    const pattern = new RegExp(`^(?:"${literal}"|'${literal}'|${literal})[ \\t]*:.*$`, "mu")
+    // The match also consumes the value's indented continuation lines (a block scalar, nested
+    // mapping or flow continuation), with interior blank lines only before a later indented line,
+    // so a multi-line value is replaced whole and the next column-0 key or comment is kept.
+    const pattern = new RegExp(
+      `^(?:"${literal}"|'${literal}'|${literal})[ \\t]*:.*(?:(?:\\r?\\n[ \\t]*)*\\r?\\n[ \\t]+\\S.*)*$`,
+      "mu",
+    )
     if (frontmatter === undefined) {
       frontmatter = line
     } else {

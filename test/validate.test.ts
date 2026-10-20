@@ -391,3 +391,16 @@ test("authoring refuses the task id reserved for the integration checkout", asyn
   expect(structural.issues).toEqual([])
   expect(structural.plan?.tasks.map((task) => task.id)).toEqual(["plan"])
 })
+
+test("a Steps section with only bulleted steps is unordered when authoring, loadable structurally", async () => {
+  const body =
+    "# t\n\n**Steps:**\n- do it\n\n- **Done when:** `cargo test -p a` passes and proves the module. [INV-1]\n"
+  const planDir = await planFixture([{ name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body }])
+  const { plan, issues } = await validatePlan(planDir)
+  expect(plan).toBeUndefined()
+  expect(issues).toContain("0101-a.md: missing ordered '**Steps:**'")
+  // Approved older plans with bulleted Steps stay loadable and repairable.
+  const structural = await validatePlan(planDir, { authoring: false })
+  expect(structural.issues).toEqual([])
+  expect(structural.plan?.tasks).toHaveLength(1)
+})

@@ -765,3 +765,73 @@ test("a packet filename id follows the exact WWSS-task-id.md contract", () => {
   expect(packetFilenameId("0101-build.md.bak")).toBeUndefined()
   expect(packetFilenameId("tasks/0101-build.md")).toBeUndefined()
 })
+
+describe("a fence closes only at a matching marker run", () => {
+  /** Write one task packet with an exact body under the shared valid frontmatter. */
+  async function issuesOf(body: string): Promise<string[]> {
+    const task = TASK("0101-a.md", "a")
+    const planDir = await makePlan([task])
+    await writeFile(join(planDir, "tasks", task.name), `---\n${task.frontmatter}\n---\n${body}`)
+    return (await validatePlan(planDir)).issues
+  }
+
+  const DONE_WHEN = "- **Done when:** `cargo test -p a` passes and proves the module. [INV-1]"
+
+  test("a ``` example inside a ```` block stays fenced", async () => {
+    const example = "````md\n```md\n- **Done when:** example only\n**Steps:**\n1. fake.\n```\n````"
+    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${example}\n\n${DONE_WHEN}\n`)).toEqual(
+      [],
+    )
+    // The fenced Steps example cannot stand in for a missing prose Steps section.
+    expect(await issuesOf(`# t\n\n${example}\n\n${DONE_WHEN}\n`)).toContain(
+      "0101-a.md: missing ordered '**Steps:**'",
+    )
+  })
+
+  test("a ``` line inside a ~~~ block, and an info-string or shorter run, stay fenced", async () => {
+    const example = "~~~md\n```\n- **Done when:** example only\n~~~~\n"
+    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${example}\n${DONE_WHEN}\n`)).toEqual([])
+    const nested = "````md\n```ts\n```\n- **Done when:** example only\n````\n"
+    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${nested}\n${DONE_WHEN}\n`)).toEqual([])
+  })
+
+  test("an indented fence under a numbered step still opens and closes", async () => {
+    const steps = "**Steps:**\n1. step.\n\n    ```sh\n    - **Done when:** example only\n    ```\n"
+    expect(await issuesOf(`# t\n\n${steps}\n${DONE_WHEN}\n`)).toEqual([])
+  })
+})
+
+describe("a multi-line frontmatter value is replaced whole", () => {
+  test.each([
+    ["LF", "\n"],
+    ["CRLF", "\r\n"],
+  ])("a folded status block scalar (%s) becomes one canonical line", (_, eol) => {
+    const text = ["---", "status: >-", "  todo", "", "  ", "id: a", "---", "body", ""].join(eol)
+    const next = withFrontmatter(text, { status: "done" })
+    expect(next).toBe(["---", "status: done", "", "  ", "id: a", "---", "body", ""].join(eol))
+    expect(readFrontmatter(next)?.meta).toEqual({ status: "done", id: "a" })
+  })
+
+  test("interior blank lines are consumed only before a later indented line", () => {
+    const text = "---\nmerged_as: |\n  a\n\n  b\n# note\nstatus: todo\n---\nbody"
+    const next = withFrontmatter(text, { merged_as: '"abc"' })
+    expect(next).toBe('---\nmerged_as: "abc"\n# note\nstatus: todo\n---\nbody')
+    expect(readFrontmatter(next)?.meta).toEqual({ merged_as: "abc", status: "todo" })
+  })
+})
+
+describe("authoring holds packet filenames to the strict id grammar", () => {
+  test("'0101--a-.md' is refused when authoring and loads structurally", async () => {
+    const task = TASK("0101--a-.md", "-a-")
+    const planDir = await makePlan([task])
+    const { plan, issues } = await validatePlan(planDir)
+    expect(plan).toBeUndefined()
+    expect(issues).toContain(
+      "0101--a-.md: task filename id must be lowercase letters and digits in words joined by single hyphens",
+    )
+    const structural = await validatePlan(planDir, { authoring: false })
+    expect(structural.issues).toEqual([])
+    expect(structural.plan?.tasks.map((loaded) => loaded.id)).toEqual(["-a-"])
+    expect(packetFilenameId("0101--a-.md")).toBe("-a-")
+  })
+})
