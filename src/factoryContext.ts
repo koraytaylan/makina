@@ -146,7 +146,10 @@ export interface FactoryDeps {
   root: string
   plan: Plan
   config: FactoryConfig
-  /** Delivery stamped on every factory turn — the command's own delivery. */
+  /**
+   * The admitting command's delivery mode. No factory role turn reads it:
+   * role-session prompts carry no delivery, so it changes nothing at runtime.
+   */
   delivery?: "steer" | "queue"
   invokingSessionID: string
   /** Resolved main-chat model; task coordinators never inherit a role override. */
