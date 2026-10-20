@@ -1,7 +1,7 @@
-import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "./checkpoint.ts"
 import {
+  factoryRunSlugs,
   observeRunState,
   type RunState,
   readPlanTasks,
@@ -33,13 +33,8 @@ export async function loadFactoryProgress(
   root: string,
   sessionId: string,
 ): Promise<FactoryProgress | undefined> {
-  const entries = await readdir(join(root, ".makina", "factory"), {
-    withFileTypes: true,
-  }).catch(() => [])
   const checkpoints = await Promise.all(
-    entries
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => loadCheckpoint(root, entry.name).catch(() => undefined)),
+    (await factoryRunSlugs(root)).map((slug) => loadCheckpoint(root, slug).catch(() => undefined)),
   )
   const checkpoint = checkpoints
     .filter((value): value is Checkpoint => value?.invokingSessionID === sessionId)

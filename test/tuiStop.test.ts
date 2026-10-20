@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type {
@@ -10,9 +10,11 @@ import type {
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { stopRequestPath } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
-import { registerStopCommand } from "../src/tuiStop.ts"
+import { registerStopCommand, stopOutcome } from "../src/tuiStop.ts"
 
 const dirs: string[] = []
+/** Backdates a lock well past the factory's 30-minute stale age so its owner must be parsed. */
+const STALE_LOCK_AGE_SECONDS = 24 * 60 * 60
 
 afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
@@ -30,6 +32,8 @@ async function fixture(options: {
   git?: boolean
   currentSessionID?: string
   families?: Record<string, string[]>
+  /** Session ids whose host interrupt rejects. */
+  rejectInterrupt?: ReadonlySet<string>
 }): Promise<{
   root: string
   commands: Map<string, KeymapCommand>
@@ -64,7 +68,9 @@ async function fixture(options: {
       session: {
         interrupt: (input: { sessionID: string }) => {
           interrupts.push(input.sessionID)
-          return Promise.resolve({})
+          return options.rejectInterrupt?.has(input.sessionID)
+            ? Promise.reject(new Error(`host refused ${input.sessionID}`))
+            : Promise.resolve({})
         },
       },
     },
@@ -138,7 +144,8 @@ test("the kill switch lists running sessions and interrupts them immediately aft
     "ses-a",
     "ses-c",
   ])
-  expect(toast.title).toBe("Sessions stopped")
+  expect(toast.title).toBe("Makina stopped")
+  expect(toast.variant).toBe("success")
   expect(toast.message).toContain("2 session(s) interrupted immediately")
 })
 
@@ -193,4 +200,106 @@ test("names only the Makina runs when no relevant session is running", async () 
   await within(h.completion)
   expect(h.dialogs[0]?.title).toBe("Stop 1 Makina run(s)?")
   expect(h.interrupts).toEqual([])
+})
+
+async function liveRun(root: string, slug: string): Promise<string> {
+  const slugDir = join(root, ".makina", "factory", slug)
+  await mkdir(slugDir, { recursive: true })
+  await writeFile(join(slugDir, "run.lock"), `${JSON.stringify({ pid: process.pid })}\n`)
+  return slugDir
+}
+
+test("names only the runs whose stop marker was written and the cause of each failed marker", async () => {
+  const h = await fixture({
+    sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
+    currentSessionID: "ses-a",
+  })
+  await liveRun(h.root, "0001-a")
+  await liveRun(h.root, "0002-b")
+  // A directory at the marker path makes this one marker write fail while its lock stays live.
+  await mkdir(stopRequestPath(h.root, "0002-b"))
+  h.commands.get("makina.stop")?.run()
+  const toast = await within(h.completion)
+  expect(await Bun.file(stopRequestPath(h.root, "0001-a")).exists()).toBe(true)
+  expect(h.interrupts).toEqual(["ses-a"])
+  expect(toast.message).toContain("stop requested for 0001-a;")
+  expect(toast.message).not.toContain("stop requested for 0001-a, 0002-b")
+  expect(toast.message).toMatch(/stop marker failed for 0002-b: .*EISDIR/u)
+  expect(toast.title).toBe("Makina partially stopped")
+  expect(toast.variant).toBe("error")
+})
+
+test("a corrupt stale run lock never keeps the kill switch from interrupting sessions", async () => {
+  const h = await fixture({
+    sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
+    currentSessionID: "ses-a",
+  })
+  await liveRun(h.root, "0001-a")
+  const corruptDir = join(h.root, ".makina", "factory", "0002-corrupt")
+  await mkdir(corruptDir, { recursive: true })
+  const lock = join(corruptDir, "run.lock")
+  await writeFile(lock, "not json\n")
+  const stale = Date.now() / 1000 - STALE_LOCK_AGE_SECONDS
+  await utimes(lock, stale, stale)
+  h.commands.get("makina.stop")?.run()
+  const toast = await within(h.completion)
+  expect(h.dialogs[0]?.message).toContain("0002-corrupt (lock unverified:")
+  expect(h.interrupts).toEqual(["ses-a"])
+  expect(await Bun.file(stopRequestPath(h.root, "0001-a")).exists()).toBe(true)
+  expect(toast.message).toContain("1 session(s) interrupted immediately")
+  expect(toast.message).toContain("stop requested for 0001-a")
+  expect(toast.message).toContain("stop marker failed for 0002-corrupt:")
+  expect(toast.variant).toBe("error")
+})
+
+test("outside a git repository the relevant sessions are still interrupted", async () => {
+  const h = await fixture({
+    sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
+    currentSessionID: "ses-a",
+    git: false,
+  })
+  h.commands.get("makina.stop")?.run()
+  const toast = await within(h.completion)
+  expect(h.interrupts).toEqual(["ses-a"])
+  expect(h.dialogs[0]?.message).not.toContain("Makina stop markers")
+  expect(toast.title).toBe("Makina stopped")
+  expect(toast.message).toBe("1 session(s) interrupted immediately")
+})
+
+test("a rejected interrupt is named with its cause while the other sessions still stop", async () => {
+  const h = await fixture({
+    sessions: [
+      { id: "ses-a", title: "Factory run", status: "running" },
+      { id: "ses-c", title: "Reviewer", status: "running" },
+    ],
+    currentSessionID: "ses-a",
+    families: { "ses-a": ["ses-a", "ses-c"] },
+    rejectInterrupt: new Set(["ses-c"]),
+  })
+  h.commands.get("makina.stop")?.run()
+  const toast = await within(h.completion)
+  expect(h.interrupts.toSorted((left, right) => left.localeCompare(right))).toEqual([
+    "ses-a",
+    "ses-c",
+  ])
+  expect(toast.message).toContain("1 session(s) interrupted immediately")
+  expect(toast.message).toContain("interrupt failed for Reviewer (ses-c): host refused ses-c")
+  expect(toast.title).toBe("Makina partially stopped")
+  expect(toast.variant).toBe("error")
+})
+
+test("the stop outcome reports total failure and never counts a missing result as success", () => {
+  const outcome = stopOutcome(
+    [
+      { label: "0001-a", result: { status: "rejected", reason: new Error("EACCES") } },
+      { label: "0002-b", result: undefined },
+    ],
+    [{ label: "ses-a", result: { status: "rejected", reason: "gone" } }],
+  )
+  expect(outcome).toEqual({
+    title: "Makina stop failed",
+    message:
+      "0 session(s) interrupted immediately; stop marker failed for 0001-a: EACCES; stop marker failed for 0002-b: no result was reported; interrupt failed for ses-a: gone",
+    variant: "error",
+  })
 })
