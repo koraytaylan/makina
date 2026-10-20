@@ -56,8 +56,26 @@ import {
 } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { promptAndExtract, roleMilestone, SessionNoReplyError } from "./sessions.ts"
-import type { Checkpoint, Finding, Gate, IntegrationProgress, Plan, Verdict } from "./types.ts"
+import type {
+  Checkpoint,
+  Finding,
+  Gate,
+  IntegrationProgress,
+  PermissionRule,
+  Plan,
+  Verdict,
+} from "./types.ts"
 import { architectVerificationRules } from "./verification.ts"
+
+/**
+ * Integration and final reviewers keep the architect's verification authority
+ * but, like task reviewers, may never edit: read-only scope is denied up front
+ * for every path (plan records, review evidence and the base checkout too),
+ * not only detected afterwards in the reviewed checkout.
+ */
+function integrationReviewerRules(): PermissionRule[] {
+  return [...architectVerificationRules(), { action: "edit", resource: "*", effect: "deny" }]
+}
 
 /** Corrective guidance once the host has restored a checkout a gate sweep changed. */
 const DISCARDED_BYPRODUCTS =
@@ -113,17 +131,10 @@ async function runIntegrationGateSweep(options: {
     startedAt: started,
   })
   // Protected plan-record edits keep their dedicated repair route; any other
-  // checkout change a gate made is judged next.
+  // checkout change a gate made is judged next, after the repair too.
+  const gateHead = await revParse(integrationWorktree, "HEAD")
   if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) {
-    return {
-      gates,
-      results: gateResults,
-      outcome: {
-        kind: "fix",
-        changed: false,
-        detail: `round ${round}: repaired an unauthorized plan-record edit`,
-      },
-    }
+    return repairedGateRecord({ integrationWorktree, round, before, gateHead, gates, gateResults })
   }
   const mutation = await gateCheckoutMutation(integrationWorktree, before, gates, gateResults)
   if (mutation && "blocked" in mutation) {
@@ -188,18 +199,44 @@ async function gateCheckoutMutation(
   before: CheckoutState,
   gates: Gate[],
   results: GateResult[],
-): Promise<{ result: GateResult } | { blocked: string } | undefined> {
+): Promise<GateMutation | undefined> {
   const head = await revParse(worktree, "HEAD")
   if (head === before.head && (await checkoutSnapshot(worktree)) === before.snapshot) return
+  const moved =
+    head === before.head ? "" : `; HEAD moved ${shortOid(before.head)} -> ${shortOid(head)}`
+  return restoredGateMutation({
+    worktree,
+    gates,
+    results,
+    moved,
+    restore: async () =>
+      before.clean && (await restoreCheckout(worktree, before, { allowDetached: false })),
+  })
+}
+
+/** A restored sweep mutation as a failed gate result, or the blocker when it could not be undone. */
+type GateMutation = { result: GateResult } | { blocked: string }
+
+/**
+ * Name the paths a sweep changed, then undo them with `restore`. The changed
+ * paths are listed before the restore runs, so the failed result and its
+ * fingerprint describe what the gates actually wrote.
+ */
+async function restoredGateMutation(input: {
+  worktree: string
+  gates: Gate[]
+  results: GateResult[]
+  moved: string
+  restore: () => Promise<boolean>
+}): Promise<GateMutation> {
+  const { worktree, gates, results, moved, restore } = input
   const paths = await changedPathListing(worktree)
   const ran = gates
     .slice(0, results.length)
     .map((gate) => `'${gate.name}'`)
     .join(", ")
-  const moved =
-    head === before.head ? "" : `; HEAD moved ${shortOid(before.head)} -> ${shortOid(head)}`
   const detail = `integration gate(s) ${ran} changed project files or Git state; gates may write only ignored output${moved}\nChanged paths:\n${paths.join("\n") || "(none listed; index or HEAD changed)"}`
-  if (!(before.clean && (await restoreCheckout(worktree, before, { allowDetached: false })))) {
+  if (!(await restore())) {
     return {
       blocked: `${detail}\nThe host could not restore the pre-gate checkout, so gate byproducts cannot be separated from product edits; refusing review and fix passes.`,
     }
@@ -212,6 +249,110 @@ async function gateCheckoutMutation(
         .update(`${moved}\0${paths.join("\0")}`)
         .digest("hex"),
     },
+  }
+}
+
+/**
+ * Finish a sweep whose gates edited the protected plan record. The record kept
+ * its dedicated repair route; every other path the gates changed is still
+ * judged and restored, so byproducts never stay dirty into the next round
+ * where they could be neither restored nor attributed. A restore failure
+ * blocks; otherwise the round is the record repair, carrying the restored
+ * byproducts as a failed gate result so a repeat stays terminal.
+ */
+async function repairedGateRecord(input: {
+  integrationWorktree: string
+  round: number
+  before: CheckoutState
+  /** HEAD after the gates and before the record repair. */
+  gateHead: string
+  gates: Gate[]
+  gateResults: GateResult[]
+}): Promise<IntegrationGateSweep> {
+  const { integrationWorktree, round, before, gateHead, gates, gateResults } = input
+  const repaired = `round ${round}: repaired an unauthorized plan-record edit`
+  const mutation = await gateByproductsAfterRepair(
+    integrationWorktree,
+    { ...before, gateHead },
+    gates,
+    gateResults,
+  )
+  if (!mutation) {
+    return {
+      gates,
+      results: gateResults,
+      outcome: { kind: "fix", changed: false, detail: repaired },
+    }
+  }
+  if ("blocked" in mutation) {
+    return { gates, results: gateResults, outcome: { kind: "blocked", detail: mutation.blocked } }
+  }
+  return {
+    gates,
+    results: withGateMutation(gateResults, mutation.result),
+    outcome: {
+      kind: "fix",
+      changed: false,
+      detail: `${repaired}; the host also restored the gates' other checkout changes:\n${mutation.result.output}`,
+    },
+  }
+}
+
+/**
+ * Judge gate byproducts after a plan-record repair. Gates that moved HEAD are
+ * judged against the exact pre-gate checkout, which also discards the repair
+ * commit stacked on their commit: the record was already intact before the
+ * gates ran. A repair that alone committed on the pre-gate branch leaves a
+ * clean checkout at that host commit as the expected state, since the
+ * pre-gate snapshot names the earlier HEAD; any remaining change is then a
+ * byproduct, restored to that commit and verified clean.
+ */
+async function gateByproductsAfterRepair(
+  worktree: string,
+  before: CheckoutState & { gateHead: string },
+  gates: Gate[],
+  results: GateResult[],
+): Promise<GateMutation | undefined> {
+  const head = await revParse(worktree, "HEAD")
+  if (before.gateHead !== before.head || head === before.head) {
+    return gateCheckoutMutation(worktree, before, gates, results)
+  }
+  const branch = (await gitOk(worktree, ["branch", "--show-current"])).trim()
+  if (branch === before.branch && (await statusClean(worktree))) return
+  return restoredGateMutation({
+    worktree,
+    gates,
+    results,
+    moved: "",
+    restore: async () =>
+      before.clean &&
+      branch === before.branch &&
+      Boolean(branch) &&
+      (await restoreCleanCommit(worktree, branch, head)),
+  })
+}
+
+/**
+ * Return a checkout to a clean `branch` at `head`, keeping ignored output.
+ * @returns True only when a fresh read shows that branch and commit with a clean status.
+ */
+async function restoreCleanCommit(
+  worktree: string,
+  branch: string,
+  head: string,
+): Promise<boolean> {
+  try {
+    await gitOk(worktree, ["checkout", "--force", branch])
+    await gitOk(worktree, ["reset", "--hard", head])
+    // Without -x, ignored dependency and build output survives.
+    await gitOk(worktree, ["clean", "-fd"])
+    return (
+      (await revParse(worktree, "HEAD")) === head &&
+      (await gitOk(worktree, ["branch", "--show-current"])).trim() === branch &&
+      (await statusClean(worktree))
+    )
+  } catch {
+    return false
   }
 }
 
@@ -851,7 +992,7 @@ function integrationVerdict(options: {
       title: `Architect: integration review — round ${round}${options.label ? ` — ${options.label}` : ""}`,
       directory: worktree,
       agent: "build",
-      permissions: architectVerificationRules(),
+      permissions: integrationReviewerRules(),
       model,
       verification: integrationChecks(deps.plan, config),
       unrestrictedVerification: true,

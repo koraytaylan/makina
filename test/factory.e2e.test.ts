@@ -1887,9 +1887,20 @@ test(
     expect(await Bun.file(counter).text()).toBe("x")
     expect(h.logs.filter((line) => line.includes("gate 'heavy': started"))).toHaveLength(1)
     expect(h.logs).toContainEqual(expect.stringContaining("gate 'heavy': reused host proof"))
+    expect(
+      h.api.created.some((role) => String(role.title).startsWith("Architect: integration review")),
+    ).toBe(true)
     for (const role of h.api.created) {
-      const architect = String(role.title).startsWith("Architect:")
-      if (architect) {
+      const title = String(role.title)
+      if (title.startsWith("Architect: integration review")) {
+        // Integration reviewers verify like architects but may never edit.
+        expect(role.permissions).toEqual([
+          { action: "*", resource: "*", effect: "allow" },
+          { action: "edit", resource: "*", effect: "deny" },
+        ])
+        continue
+      }
+      if (title.startsWith("Architect:")) {
         expect(role.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
         continue
       }
@@ -4795,6 +4806,51 @@ if (process.cwd().endsWith("/wt/plan")) {
   expect(await Bun.file(join(h.root, PLAN_RECORD_PATH, "ARCHITECTURE.md")).text()).toBe(
     PLAN_ARCHITECTURE,
   )
+})
+
+test("a gate that edits the plan record and other files gets both repaired and restored", async () => {
+  const marker = "integration-gate-byproduct-count"
+  const h = await harness("record-repair-gate-byproducts", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: async ({ prompt }) => {
+      const checkout = checkoutOf(prompt)
+      // The review sees the restored checkout, never the first sweep's byproducts.
+      expect(await Bun.file(join(checkout, "README.md")).text()).not.toContain("gate byproduct")
+      expect(await pathExists(join(checkout, "gate-byproduct.txt"))).toBe(false)
+      return verdictReply("ACCEPT")
+    },
+  })
+  await writeFile(
+    join(h.root, "checks/record-byproduct-gate.ts"),
+    `import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+if (process.cwd().endsWith("/wt/plan")) {
+  mkdirSync(".makina/factory", { recursive: true })
+  const counter = ".makina/factory/${marker}"
+  let count = 0
+  try { count = Number(readFileSync(counter, "utf8")) } catch {}
+  writeFileSync(counter, String(count + 1))
+  if (count === 0) {
+    writeFileSync("${PLAN_RECORD_PATH}/ARCHITECTURE.md", "gate drift\\n")
+    appendFileSync("README.md", "gate byproduct\\n")
+    writeFileSync("gate-byproduct.txt", "gate byproduct\\n")
+  }
+}
+`,
+  )
+  await gitOk(h.root, ["add", "checks/record-byproduct-gate.ts"])
+  await gitOk(h.root, ["commit", "-qm", "test: integration gate byproduct fixture"])
+  h.config.gates = [
+    WHITESPACE_CHECK,
+    { name: "record", command: "bun run checks/record-byproduct-gate.ts" },
+  ]
+  expect(await h.run()).toContain("integration review closed after 2 round(s)")
+  expect(h.logs.some((line) => line.includes("uncommitted plan-record edits"))).toBe(true)
+  expect(await Bun.file(join(h.root, PLAN_RECORD_PATH, "ARCHITECTURE.md")).text()).toBe(
+    PLAN_ARCHITECTURE,
+  )
+  expect(await Bun.file(join(h.root, "README.md")).text()).not.toContain("gate byproduct")
+  expect(await pathExists(join(h.root, "gate-byproduct.txt"))).toBe(false)
 })
 
 test("recurring plan drift exhausts existing integration rounds and preserves all landed tasks", async () => {
