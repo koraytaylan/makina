@@ -24,6 +24,7 @@ const REVIEW_DENIED = [
   "makina_repair_feedback",
   "makina_task",
   "makina_plan",
+  "makina_config",
 ]
 
 /** The exact rules a repair review architect must be created with: allow-all, then each denial. */
@@ -171,7 +172,7 @@ test("repair and review architects execute shell and integration gates without s
   expect(reviewer).toEqual(reviewRules())
 })
 
-test("repair review architects are denied edits, delegation and lifecycle tools up front", () => {
+test("repair review architects are denied edits, delegation, lifecycle and settings tools up front", () => {
   const decision = (rules: ReturnType<typeof repairPermissions>, action: string) =>
     rules.findLast(
       (rule) => new Bun.Glob(rule.action).match(action) && new Bun.Glob(rule.resource).match("x"),
@@ -1263,22 +1264,52 @@ test("a worker failure keeps its cause when the role cleanup also fails", async 
   expect(result.error).toContain("worker interrupt rejected")
 })
 
-/** The orchestrator loop finishes its coordinator once; the run's own cleanup is the next finish. */
-const LOOP_AND_CLEANUP_FINISH = 2
+/** The orchestrator loop's own coordinator finish; after it fails, run cleanup retries it once. */
+const LOOP_FINISH = 1
+const RETRIED_FINISH = 2
 const ADMISSION_CLEANUP_FINISH = 1
+/** One model catalog lookup per pinned repair role at admission. */
+const CATALOG_LOOKUPS = 2
 
-/** Reject exactly the given (1-based) coordinator interrupt, as a transient host failure would. */
-function failCoordinatorInterrupt(h: Awaited<ReturnType<typeof fixture>>, call: number): void {
+/** Reject exactly the given (1-based) coordinator interrupts, as a transient host failure would. */
+function failCoordinatorInterrupt(
+  h: Awaited<ReturnType<typeof fixture>>,
+  ...failing: number[]
+): void {
   let calls = 0
   h.interrupt.mockImplementation((input) => {
-    if (input.sessionID !== "repair-child" || ++calls !== call) return Promise.resolve()
+    if (input.sessionID !== "repair-child" || !failing.includes(++calls)) return Promise.resolve()
     return Promise.reject(new Error("host interrupt rejected"))
   })
 }
 
+function coordinatorFinishes(h: Awaited<ReturnType<typeof fixture>>): number {
+  return h.interrupt.mock.calls.filter(([input]) => input.sessionID === "repair-child").length
+}
+
+test("a verified repair finishes its coordinator exactly once", async () => {
+  const h = await fixture()
+  await h.invoke()
+  expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+  expect(coordinatorFinishes(h)).toBe(1)
+})
+
+test("a coordinator finish failure after host-verified acceptance keeps the verified result", async () => {
+  const h = await fixture()
+  failCoordinatorInterrupt(h, LOOP_FINISH)
+  await h.invoke()
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(true)
+  expect(result.feedback).toContain("independently verified")
+  expect(result.feedback).toContain("Repair coordinator failed after the host's terminal outcome")
+  expect(result.feedback).toContain("host interrupt rejected")
+  expect(result.feedback).not.toContain("cleanup could not be confirmed")
+  expect(coordinatorFinishes(h)).toBe(RETRIED_FINISH)
+})
+
 test("a coordinator cleanup failure keeps a verified result and never blocks the next repair", async () => {
   const h = await fixture()
-  failCoordinatorInterrupt(h, LOOP_AND_CLEANUP_FINISH)
+  failCoordinatorInterrupt(h, LOOP_FINISH, RETRIED_FINISH)
   await h.invoke()
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(true)
@@ -1290,19 +1321,52 @@ test("a coordinator cleanup failure keeps a verified result and never blocks the
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
 })
 
-test("a cleanup failure is appended to a failed repair outcome rather than replacing it", async () => {
+test("a failed repair finishes its coordinator once and keeps its outcome", async () => {
   const h = await fixture()
   await h.configure(FAST_RETRIES)
-  failCoordinatorInterrupt(h, LOOP_AND_CLEANUP_FINISH)
   h.setWorker(() => Promise.resolve(failedReport("proof fails", ["probe"], ["proof fails"])))
   await h.invoke()
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(false)
   expect(result.error).toContain("Architect could not close the repair")
+  expect(coordinatorFinishes(h)).toBe(1)
+})
+
+test("a cleanup failure is appended to a failed repair outcome rather than replacing it", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  failCoordinatorInterrupt(h, LOOP_FINISH, RETRIED_FINISH)
+  h.setWorker(() => Promise.resolve(failedReport("proof fails", ["probe"], ["proof fails"])))
+  await h.invoke()
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("Architect could not close the repair")
+  expect(result.error).toContain("Repair coordinator failed after the host's terminal outcome")
   expect(result.error).toContain("cleanup also failed")
   expect(result.error).toContain("host interrupt rejected")
   await h.invoke()
   expect(h.prompt.mock.calls.at(-1)?.[0].text).not.toContain("already pending")
+})
+
+test("a superseding repair cancels the previous admission's pending model catalog lookups", async () => {
+  const h = await fixture()
+  const pending = new Set<AbortSignal>()
+  const lookups = Promise.withResolvers<void>()
+  const hang = ((_input: unknown, options: { signal: AbortSignal }) => {
+    pending.add(options.signal)
+    if (pending.size === CATALOG_LOOKUPS) lookups.resolve()
+    return new Promise((_resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true })
+    })
+  }) as unknown as Parameters<typeof h.models.mockImplementationOnce>[0]
+  // One catalog lookup per pinned repair role (orchestrator and architect), both left hanging.
+  h.models.mockImplementationOnce(hang).mockImplementationOnce(hang)
+  const superseded = h.invoke()
+  await lookups.promise
+  await h.invoke()
+  await superseded
+  expect([...pending].every((signal) => signal.aborted)).toBe(true)
+  expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
 })
 
 test("an admission failure is reported with its cleanup failure and the chat stays usable", async () => {

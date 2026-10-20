@@ -56,6 +56,21 @@ export interface RepairDriverOptions {
   requiredTargets?: readonly string[]
 }
 
+/**
+ * A host repair snapshot that could not be taken; the host's own fault, so it is
+ * never reported as a role execution failure.
+ */
+class HostSnapshotError extends Error {}
+
+/** Take a host repair snapshot, attributing any failure to the host rather than a role. */
+async function hostRepairSnapshot(root: string): Promise<string> {
+  try {
+    return await repairSnapshot(root)
+  } catch (error) {
+    throw new HostSnapshotError(errorMessage(error), { cause: error })
+  }
+}
+
 /** Host-enforced architect repair/review loop, with bounded passes and independent acceptance. */
 export class RepairDriver implements TaskDriver {
   readonly initial: TaskProgress = {
@@ -80,6 +95,14 @@ export class RepairDriver implements TaskDriver {
     this.api = taskRoleApi(options.api, options.parentId)
   }
 
+  /**
+   * The terminal outcome once the host reached one, otherwise undefined. An `ok`
+   * outcome is host-verified acceptance that a later coordinator failure cannot retract.
+   */
+  get verifiedOutcome(): TaskProgress["outcome"] {
+    return this.terminal?.outcome
+  }
+
   /** Only the bound orchestrator advances workers; success requires a fresh, unchanged review snapshot. */
   async advance(instructions: string, signal: AbortSignal): Promise<TaskProgress> {
     if (this.terminal) return this.terminal
@@ -99,6 +122,8 @@ export class RepairDriver implements TaskDriver {
       signal.throwIfAborted()
       if (this.children.size)
         return this.fail(`Role cleanup could not be confirmed: ${errorMessage(error)}`)
+      if (error instanceof HostSnapshotError)
+        return this.reject(`Host repair snapshot failed: ${error.message}`)
       return this.reject(`Role execution failed: ${errorMessage(error)}`)
     }
   }
@@ -308,14 +333,15 @@ export class RepairDriver implements TaskDriver {
   ): Promise<string> {
     const issue = reportFormatIssue(role, reply)
     if (!issue) return reply
-    const before = await repairSnapshot(this.options.root)
+    const before = await hostRepairSnapshot(this.options.root)
     const corrected = await promptAndExtract(
       this.api,
       id,
       `Format correction only, not another repair or review: ${issue}\nUse only evidence already collected in this session; do not inspect files, call tools, run proofs, edit, recover, or repeat the audit. Return the same decision and evidence in the required schema; never turn a failed proof into an expected failure. Preserve all existing fields and never add a decision field (status, verdict, blocker) the original lacked. Every attempted entry must be a string; if you embedded a structured proof record there, serialize that object losslessly as a JSON string rather than dropping it. For a missing expectedExitCode field, add it only if that check's own reviewer note already explicitly declares expectedExitCode; command output never declares an expectation. If evidence is missing, report that blocker, never fabricate it.\n\n${roleContract(role)}`,
       { ...this.options.turns, signal, attachments: undefined },
     )
-    if ((await repairSnapshot(this.options.root)) !== before)
+    // A changed repository is the role's fault; only a failed snapshot is the host's.
+    if ((await hostRepairSnapshot(this.options.root)) !== before)
       throw new Error("Report format correction changed the repository")
     if (role === "reviewer" && !sameReviewEvidence(reply, corrected)) return reply
     if (role === "architect" && !sameArchitectEvidence(reply, corrected)) return reply
@@ -345,7 +371,10 @@ export class RepairDriver implements TaskDriver {
   }
 }
 
-/** Side effects a read-only repair review architect must never take: edits, delegation and lifecycle tools. */
+/**
+ * Side effects a read-only repair review architect must never take: edits, delegation,
+ * lifecycle tools and factory settings changes.
+ */
 const REVIEWER_DENIED_ACTIONS: readonly string[] = [
   "edit",
   "subagent",
@@ -354,6 +383,7 @@ const REVIEWER_DENIED_ACTIONS: readonly string[] = [
   "makina_repair_feedback",
   "makina_task",
   "makina_plan",
+  "makina_config",
 ]
 
 /**
@@ -361,8 +391,9 @@ const REVIEWER_DENIED_ACTIONS: readonly string[] = [
  * first, then read-only inspection and the Code Mode transport that carries makina_task are
  * allowed, and the side effects a coordinator must never take are denied again explicitly.
  * Repair architect sessions carry no tool-permission restrictions. Repair review architects keep
- * shell and gate authority to verify, but edits, delegation and lifecycle tools are denied up
- * front, so read-only review is enforced rather than only detected afterwards by the snapshot.
+ * shell and gate authority to verify, but edits, delegation, lifecycle tools and factory
+ * settings changes are denied up front, so read-only review is enforced rather than only
+ * detected afterwards by the snapshot.
  */
 export function repairPermissions(role: RepairRole): PermissionRule[] {
   if (role === "architect") return architectVerificationRules()

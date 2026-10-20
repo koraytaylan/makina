@@ -18,7 +18,11 @@ import {
   selectedSessionModel,
   spawnSession,
 } from "./sessions.ts"
-import { driveTaskOrchestrator, type TaskOrchestrator } from "./taskOrchestrator.ts"
+import {
+  driveTaskOrchestrator,
+  type TaskOrchestrator,
+  type TaskProgress,
+} from "./taskOrchestrator.ts"
 import type { FactoryConfig } from "./types.ts"
 
 interface RepairRun {
@@ -34,12 +38,22 @@ interface RepairRun {
   brief: string
   /** The worker repair protocol, sent once per prompt after the raw request. */
   packet: string
+  /** The host-required repair targets notice, built once at admission for every role. */
+  targetsNotice: string
   config?: FactoryConfig
   models?: Record<RepairModelRole, string>
   /** Plans the host verifies after review regardless of reviewer targets, fixed at admission. */
   targets?: string[]
   spawn?: SpawnOptions
   driver?: RepairDriver
+}
+
+/** A run whose admission settled every input the orchestration loop needs. */
+type AdmittedRun = RepairRun & Required<Pick<RepairRun, "config" | "models" | "spawn" | "targets">>
+
+/** Whether admission settled every orchestration input of `run`. */
+function admitted(run: RepairRun | undefined): run is AdmittedRun {
+  return Boolean(run?.config && run.models && run.spawn && run.targets)
 }
 
 const ROLES = ["orchestrator", "architect"] as const satisfies readonly RepairModelRole[]
@@ -73,6 +87,7 @@ export class RepairAgents {
       prompt: input.prompt,
       brief: "",
       packet: "",
+      targetsNotice: "",
       busy: false,
       cancellation: new AbortController(),
     }
@@ -105,7 +120,7 @@ export class RepairAgents {
     ) as Record<RepairModelRole, string>
     await Promise.all(
       ROLES.map(async (role) => {
-        if (!(await this.modelExists(models[role], run.root)))
+        if (!(await this.modelExists(models[role], run.root, run.cancellation.signal)))
           throw new Error(
             `refused: ${role} model ${models[role]} is unavailable; fix its override or main-chat selection`,
           )
@@ -116,7 +131,8 @@ export class RepairAgents {
     const instructions = commandArgument(run.prompt.text, repairCommandPrefixPattern)
     run.targets = await repairRequiredTargets(run.root, instructions)
     run.packet = repairPacket({ root: run.root, instructions })
-    run.brief = `${run.prompt.text ?? ""}\n\n${run.packet}\n\n${requiredTargetsNotice(run.targets)}`
+    run.targetsNotice = requiredTargetsNotice(run.targets)
+    run.brief = `${run.prompt.text ?? ""}\n\n${run.packet}\n\n${run.targetsNotice}`
     run.spawn = {
       parentID: parentId,
       title: "Repair orchestrator: Makina repair",
@@ -139,10 +155,46 @@ export class RepairAgents {
   /** Drive the scoped orchestration loop; only host-verified reviewer acceptance can return success. */
   async feedback(parentId: string, signal: AbortSignal): Promise<string> {
     const run = this.runs.get(parentId)
-    if (!(run?.child && run.config && run.models && run.spawn && run.targets))
+    const child = run?.child
+    if (!(child && admitted(run)))
       throw new Error("refused: this conversation has no admitted repair subagent")
     if (run.busy) throw new Error("refused: repair feedback is already being awaited")
     run.busy = true
+    const { driver, task } = this.orchestration(parentId, run, child, signal)
+    let result: Awaited<ReturnType<typeof driveTaskOrchestrator>>
+    let late = ""
+    try {
+      result = await driveTaskOrchestrator(task, driver)
+      // Returning confirms the coordinator's finish, so cancelRun must not finish it again.
+      run.child = undefined
+    } catch (error) {
+      const terminal = driver.verifiedOutcome
+      if (!terminal) throw await this.cleanupFailure(parentId, run, error)
+      // A coordinator failure after the host's terminal outcome, such as its session finish
+      // failing, can neither retract nor replace that outcome; it is reported alongside it,
+      // and the coordinator stays set so cancelRun retries its finish.
+      result = { outcome: terminal, summary: "Orchestrator summary unavailable." }
+      late = `\nRepair coordinator failed after the host's terminal outcome: ${errorMessage(error)}`
+    }
+    if (!result.outcome.ok)
+      throw await this.cleanupFailure(parentId, run, new Error(`${result.outcome.detail}${late}`))
+    const verified = `${result.outcome.detail}\n${result.summary}${late}`
+    // Cleanup failure cannot retract a host-verified repair, but it is reported, never swallowed.
+    try {
+      await this.cancelRun(parentId, run)
+    } catch (cleanup) {
+      return `${verified}\nRepair session cleanup could not be confirmed: ${errorMessage(cleanup)}`
+    }
+    return verified
+  }
+
+  /** Bind this run's host repair driver and the coordinator loop that advances it. */
+  private orchestration(
+    parentId: string,
+    run: AdmittedRun,
+    child: string,
+    signal: AbortSignal,
+  ): { driver: RepairDriver; task: TaskOrchestrator } {
     const turns = {
       retries: run.config.agentRetries,
       backoffMs: run.config.agentRetryBackoffMs,
@@ -153,9 +205,21 @@ export class RepairAgents {
         agents: run.prompt.agents,
       },
     }
+    const driver = new RepairDriver({
+      api: this.api,
+      root: run.root,
+      parentId: child,
+      brief: run.brief,
+      config: run.config,
+      models: run.models,
+      turns,
+      modelExists: this.modelExists,
+      requiredTargets: run.targets,
+    })
+    run.driver = driver
     const task: TaskOrchestrator = {
       api: this.api,
-      id: run.child,
+      id: child,
       parentId,
       slug: "Makina repair",
       brief: run.brief,
@@ -166,35 +230,11 @@ export class RepairAgents {
       protocol: repairOrchestration(
         run.prompt.text ?? "",
         run.packet,
-        requiredTargetsNotice(run.targets),
+        run.targetsNotice,
+        driver.initial,
       ),
     }
-    run.driver = new RepairDriver({
-      api: this.api,
-      root: run.root,
-      parentId: run.child,
-      brief: run.brief,
-      config: run.config,
-      models: run.models,
-      turns,
-      modelExists: this.modelExists,
-      requiredTargets: run.targets,
-    })
-    let verified: string
-    try {
-      const result = await driveTaskOrchestrator(task, run.driver)
-      if (!result.outcome.ok) throw new Error(result.outcome.detail)
-      verified = `${result.outcome.detail}\n${result.summary}`
-    } catch (error) {
-      throw await this.cleanupFailure(parentId, run, error)
-    }
-    // Cleanup failure cannot retract a host-verified repair, but it is reported, never swallowed.
-    try {
-      await this.cancelRun(parentId, run)
-    } catch (cleanup) {
-      return `${verified}\nRepair session cleanup could not be confirmed: ${errorMessage(cleanup)}`
-    }
-    return verified
+    return { driver, task }
   }
 
   /**
@@ -271,10 +311,15 @@ function requiredTargetsNotice(targets: readonly string[]): string {
 
 /**
  * The orchestrator protocol: the raw request first (attachment mention offsets index into it),
- * then the coordination contract, the host-required targets notice, and the worker packet for
- * reference; the request appears once.
+ * then the coordination contract, the driver's actual initial stage, the host-required targets
+ * notice, and the worker packet for reference; the request appears once.
  */
-function repairOrchestration(original: string, packet: string, targetsNotice: string): string {
+function repairOrchestration(
+  original: string,
+  packet: string,
+  targetsNotice: string,
+  initial: TaskProgress,
+): string {
   return `${original}\n\nYou are the Makina repair orchestrator, reporting to the main chat; own the targeted repair from diagnosis to independently verified closure.
 Call makina_task(action="advance", instructions="focused direction") to run the next host-authorized stage; stay in this model/tool loop until done=true. Follow the returned stage, never the number of calls: stage="architect" spawns a repair architect, stage="review" spawns a fresh independent read-only review architect; a rejected repair report returns to architect and is NOT an independent review; a repair report or review that is still malformed after its single format correction ends the repair as blocked. Never claim review or resumability from a worker's COMPLETE report.
 Read every worker report, failed proof, and reviewer finding and use them to guide the next architect pass; never blindly retry or delegate to developers. Architect repair/review passes are bounded by integration_review_iterations.
@@ -284,7 +329,7 @@ Only a terminal host result with outcome.ok=true means the targeted plans were r
 After done=true, report the verified outcome, changes/commits, actual proofs, review result, and any blockers, then stop without starting implementation.
 
 # Initial stage
-architect
+${initial.stage}
 
 ${targetsNotice}
 
