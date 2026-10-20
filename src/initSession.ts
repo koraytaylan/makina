@@ -1,6 +1,6 @@
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { errorMessage } from "./errorMessage.ts"
-import type { SessionApi } from "./sessions.ts"
+import { boundedTurn, type SessionApi } from "./sessions.ts"
 
 const MOVE_TIMEOUT_MS = 30_000
 
@@ -17,24 +17,19 @@ export async function moveInitializedSession(
     () => undefined,
     (error: unknown) => new Error(errorMessage(error), { cause: error }),
   )
-  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    await Promise.race([
-      applyMove(api, target, controller.signal, confirmation),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error("timed out awaiting host confirmation of session movement"))
-          controller.abort()
-        }, timeoutMs)
-      }),
-    ])
+    await boundedTurn(
+      (signal) => applyMove(api, target, signal, confirmation),
+      timeoutMs,
+      "timed out awaiting host confirmation of session movement",
+    )
   } catch (error) {
     throw new Error(
       `repository initialized in ${directory}, but session move failed: ${errorMessage(error)}`,
       { cause: error },
     )
   } finally {
-    clearTimeout(timer)
+    // The bounded move cannot cancel or drain the event subscription itself.
     controller.abort()
     await confirmation
   }

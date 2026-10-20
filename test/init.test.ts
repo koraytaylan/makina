@@ -172,6 +172,38 @@ test("scaffold commits on existing develop exclude unrelated staged and unstaged
   expect(await readFile(join(root, "untracked.txt"), "utf8")).toBe("untracked")
 })
 
+test("a rejected scaffold commit leaves nothing behind, so a rerun commits the scaffold", async () => {
+  const root = await fixture()
+  await gitOk(root, ["init", "-q", "-b", "develop"])
+  await gitOk(root, ["commit", "--allow-empty", "-m", "chore: initial commit"])
+  const head = await revParse(root, "HEAD")
+  const hooks = join(root, ".hooks")
+  await mkdir(hooks)
+  await writeFile(join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+  await gitOk(root, ["config", "core.hooksPath", hooks])
+  await writeFile(join(root, "staged.txt"), "staged")
+  await gitOk(root, ["add", "staged.txt"])
+  await expect(initializeMakina(root)).rejects.toThrow()
+  expect(await revParse(root, "HEAD")).toBe(head)
+  await expect(lstat(join(root, "docs/plans/README.md"))).rejects.toThrow()
+  await expect(lstat(join(root, ".makina/.gitignore"))).rejects.toThrow()
+  expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("staged.txt\n")
+  await gitOk(root, ["config", "--unset", "core.hooksPath"])
+  const { report } = await initializeMakina(root)
+  expect(report).toContain(
+    'committed docs/plans/README.md and .makina/.gitignore on develop as "chore(makina): initialize plan scaffold"',
+  )
+  expect(await gitOk(root, ["ls-tree", "-r", "--name-only", "HEAD"])).toBe(
+    ".makina/.gitignore\ndocs/plans/README.md\n",
+  )
+  const scaffold = await revParse(root, "HEAD")
+  const rerun = await initializeMakina(root)
+  expect(rerun.report).toContain("preserved (already exists)")
+  expect(rerun.report).toEndWith("; nothing new to commit.")
+  expect(rerun.report).not.toContain("committed")
+  expect(await revParse(root, "HEAD")).toBe(scaffold)
+})
+
 test("refuses symlinked scaffold directories and files without touching their targets", async () => {
   const root = await fixture()
   const outside = await fixture()

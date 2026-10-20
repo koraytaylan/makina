@@ -1,4 +1,4 @@
-import { lstat, mkdir, realpath, writeFile } from "node:fs/promises"
+import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { currentBranch, git, gitOk, isGitRepo, repositoryRoot } from "./git.ts"
@@ -6,6 +6,7 @@ import { PLAN_GUIDE } from "./planGuide.ts"
 
 const UNSAFE_PATH = /[\p{Cc}\\]/u
 const HOME_PREFIX = "~/"
+const SCAFFOLD_COMMIT_SUBJECT = "chore(makina): initialize plan scaffold"
 
 /** Expand the current user's home prefix without invoking a shell or expanding other shell syntax. */
 export function expandInitializationPath(path: string): string {
@@ -47,20 +48,31 @@ export async function initializeMakina(
     ...(guide === "created" ? ["docs/plans/README.md"] : []),
     ...(ignore === "created" ? [".makina/.gitignore"] : []),
   ]
-  if (paths.length > 0) {
-    await gitOk(root, ["add", "--", ...paths])
-    await gitOk(root, [
-      "commit",
-      "--only",
-      "-m",
-      "chore(makina): initialize plan scaffold",
-      "--",
-      ...paths,
-    ])
-  }
+  await commitScaffold(root, paths)
+  const committed =
+    paths.length > 0
+      ? `committed ${paths.join(" and ")} on develop as "${SCAFFOLD_COMMIT_SUBJECT}"`
+      : "nothing new to commit"
   return {
     directory: root,
-    report: `Makina initialized in ${root}; docs/plans/README.md ${guide}, .makina/.gitignore ${ignore}; newly created scaffold files committed on develop.`,
+    report: `Makina initialized in ${root}; docs/plans/README.md ${guide}, .makina/.gitignore ${ignore}; ${committed}.`,
+  }
+}
+
+/**
+ * Commit exactly the scaffold files this call created. A failed commit (no
+ * identity, rejecting hook) unstages and removes those files before rethrowing,
+ * so a rerun recreates and commits them instead of reporting them as preserved.
+ */
+async function commitScaffold(root: string, paths: string[]): Promise<void> {
+  if (paths.length === 0) return
+  try {
+    await gitOk(root, ["add", "--", ...paths])
+    await gitOk(root, ["commit", "--only", "-m", SCAFFOLD_COMMIT_SUBJECT, "--", ...paths])
+  } catch (error) {
+    await git(root, ["reset", "-q", "--", ...paths])
+    await Promise.all(paths.map((path) => rm(join(root, path), { force: true })))
+    throw error
   }
 }
 
