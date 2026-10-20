@@ -49,8 +49,8 @@ Each numbered plan directory contains:
   committed by the host with the three plan documents, never product implementation.
 
 Start plan status at todo and task status at todo, with no fabricated landing OIDs.
-Every task has ordered **Steps:** (at most six) and exactly one falsifiable
-- **Done when:** criterion citing the INV identifiers it proves.
+Every task has ordered \`**Steps:**\` (at most six) and exactly one falsifiable
+\`- **Done when:**\` criterion citing the INV identifiers it proves.
 Every declared invariant must be proved by a task, and no task may cite undeclared
 invariants; use executable proofs rather than assertions of completion.
 
