@@ -54,7 +54,7 @@ import {
   verdictRetryPacket,
 } from "./prompts.ts"
 import { taskReviewDiff } from "./reviewDiff.ts"
-import { REPEAT, repeatSequentially } from "./sequential.ts"
+import { forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
 import {
   type PromptOptions,
   promptAndExtract,
@@ -226,6 +226,9 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     architectGates: architectTaskChecks(deps.plan, task, deps.config),
     // A run stop cancels the coordinator's own turn, not only the stages it starts.
     turns: roleTurnOptions(deps, deps.signal),
+    // Its read-only architect consultation is a role session the stop monitor must interrupt too.
+    ...(deps.trackSession ? { trackSession: deps.trackSession } : {}),
+    ...(deps.untrackSession ? { untrackSession: deps.untrackSession } : {}),
   }
   context.deps = {
     ...deps,
@@ -463,8 +466,11 @@ async function failTask(context: TaskRunContext, detail: string): Promise<TaskOu
   const { root, plan, log } = deps
   statuses.set(task.id, "failed")
   await restorePlanRecord(worktree, plan.relPath)
-  await writeTaskStatus(worktree, plan, task, { status: "failed" }).catch(noop)
-  await commitAll(worktree, `chore: mark task ${task.id} failed`).catch(noop)
+  // The failure record is best-effort, but a lost one is named for the operator.
+  const recordLost = (error: unknown): void =>
+    log(`task ${task.id}: failure record not committed: ${errorMessage(error)}`)
+  await writeTaskStatus(worktree, plan, task, { status: "failed" }).catch(recordLost)
+  await commitAll(worktree, `chore: mark task ${task.id} failed`).catch(recordLost)
   tstate.stage = "failed"
   tstate.failureReason = detail.split("\n")[0]
   await saveCheckpoint(root, checkpoint)
@@ -1152,6 +1158,8 @@ async function attemptTaskLanding(
     await gitOk(integrationWorktree, ["merge", "--abort"])
   })
   if (oid) {
+    // Cleanup runs outside the landing chain so it never delays another task's landing.
+    await cleanUpLandedTask(deps, options)
     return { kind: "landed", oid }
   }
   const replay = await replayPlanBranch({
@@ -1176,17 +1184,15 @@ async function attemptTaskLanding(
 
 /**
  * Record the task revision and done status on the plan branch and persist the
- * matching checkpoint completion, then remove the task checkout and branch as
- * best-effort cleanup so a cleanup failure can never split the landing record
- * from the checkpoint; leftovers are pruned when the plan lands.
+ * matching checkpoint completion. Only this record runs inside the landing
+ * serializer; checkout cleanup follows outside it.
  */
 async function finishTaskLanding(deps: FactoryDeps, options: TaskLandingOptions): Promise<string> {
   const { root, plan, log } = deps
   const { checkpoint, task } = options
   const integrationWorktree = checkpoint.integrationWorktree
   const tstate = checkpoint.tasks[task.id]
-  const { branch: taskBranch, worktree } = tstate
-  const taskOid = await revParse(worktree, "HEAD")
+  const taskOid = await revParse(tstate.worktree, "HEAD")
   await writeTaskStatus(integrationWorktree, plan, task, {
     status: "done",
     merged_as: `"${taskOid}"`,
@@ -1196,15 +1202,35 @@ async function finishTaskLanding(deps: FactoryDeps, options: TaskLandingOptions)
   tstate.landingOid = taskOid
   await saveCheckpoint(root, checkpoint)
   log(`task ${task.id}: landed on ${checkpoint.planBranch} as ${shortOid(taskOid)}`)
-  try {
-    await serializedWorktree(() => gitOk(root, ["worktree", "remove", "--force", worktree]))
-    await git(root, ["branch", "-D", taskBranch])
-    // The landed checkout is gone, so its gate build output and scratch must not outlive it.
-    await removeBuildDirectory(worktree)
-  } catch (error) {
-    log(`task ${task.id}: landed checkout cleanup failed: ${errorMessage(error)}`)
-  }
   return taskOid
+}
+
+/**
+ * Remove a landed task's checkout, branch and gate build output. Each step is
+ * attempted on its own, in order, and every failure is logged, never thrown:
+ * the landing record and checkpoint are already durable, so a cleanup failure
+ * can only leave named leftovers, which are pruned when the plan lands.
+ */
+async function cleanUpLandedTask(deps: FactoryDeps, options: TaskLandingOptions): Promise<void> {
+  const { root, log } = deps
+  const { checkpoint, task } = options
+  const { branch: taskBranch, worktree } = checkpoint.tasks[task.id]
+  const steps: Array<[string, () => Promise<unknown>]> = [
+    [
+      "checkout removal",
+      () => serializedWorktree(() => gitOk(root, ["worktree", "remove", "--force", worktree])),
+    ],
+    ["branch deletion", () => gitOk(root, ["branch", "-D", taskBranch])],
+    // The landed checkout is gone, so its gate build output and scratch must not outlive it.
+    ["build output cleanup", () => removeBuildDirectory(worktree)],
+  ]
+  await forEachSequentially(steps, async ([label, step]) => {
+    try {
+      await step()
+    } catch (error) {
+      log(`task ${task.id}: landed ${label} failed: ${errorMessage(error)}`)
+    }
+  })
 }
 
 function replayPlanBranch(options: {

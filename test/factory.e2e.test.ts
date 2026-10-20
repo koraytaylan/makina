@@ -925,6 +925,40 @@ test("a task reviewer cannot change source and accept its own unverified edit", 
   expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
 })
 
+test("a failure record that cannot be committed is logged while the task still fails", async () => {
+  const h = await harness("unrecorded-task-failure", "true", {
+    develop: DEVELOP,
+    review: async ({ prompt }) => {
+      await writeFile(join(checkoutOf(prompt), "src/mathmod.ts"), "unverified reviewer edit\n")
+      return verdictReply("ACCEPT")
+    },
+    integration: ACCEPT,
+  })
+  const gitModule = await import("../src/git.ts")
+  const original = gitModule.gitOk
+  let refused = 0
+  const stub = spyOn(gitModule, "gitOk").mockImplementation((cwd, args, options) => {
+    if (options?.input?.startsWith("chore: mark task add-math-functions failed")) {
+      refused++
+      return Promise.reject(new Error("simulated failure-record commit refusal"))
+    }
+    return original(cwd, args, options)
+  })
+  let result: string
+  try {
+    result = await h.run()
+  } finally {
+    stub.mockRestore()
+  }
+  expect(refused).toBe(1)
+  expect(result).toStartWith("failed:")
+  expect(h.logs).toContain(
+    "task add-math-functions: failure record not committed: simulated failure-record commit refusal",
+  )
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  expect(checkpoint?.tasks["add-math-functions"].stage).toBe("failed")
+})
+
 test("reviewer mutation cannot be concealed behind transport failure and architect escalation", async () => {
   const h = await harness("mutating-review-failure", "true", {
     develop: DEVELOP,
@@ -3010,9 +3044,11 @@ test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
         if (String(entry.title).includes(" — batch "))
           expect(h.api.interrupted).toContain(`child-${index + 1}`)
       })
-      if (mode === "final-reject" || mode === "invalid-scope")
-        expect(state.finalReviews).toBeGreaterThan(0)
+      // Invalid scope delivery is retried on the unchanged head, never fixed blindly or
+      // covered by a final review, so it fails closed on the exhausted verdict budget.
+      if (mode === "final-reject") expect(state.finalReviews).toBeGreaterThan(0)
       else expect(state.finalReviews).toBe(0)
+      if (mode === "invalid-scope") expect(result).toContain("no valid independent verdict")
     }
     expect(await danglingReviewWorktrees(h.root)).toEqual([])
     expect(h.logs.some((line) => line.startsWith("Integration review evidence:"))).toBe(true)
@@ -5884,9 +5920,11 @@ test("a failed landed-checkout cleanup cannot split the landing record from the 
   expect(report).toStartWith("completed:")
   expect(
     h.logs.some((line) =>
-      line.includes("landed checkout cleanup failed: simulated worktree removal failure"),
+      line.includes("landed checkout removal failed: simulated worktree removal failure"),
     ),
   ).toBe(true)
+  // The still-registered checkout keeps its branch, and that failure is named too.
+  expect(h.logs.some((line) => line.includes("landed branch deletion failed:"))).toBe(true)
   const tasks = Object.values((await loadCheckpoint(h.root, PLAN_SLUG))?.tasks ?? {})
   expect(tasks.every((task) => task.stage === "done" && task.landingOid !== undefined)).toBe(true)
   const plan = await loadPlan(join(h.root, PLAN_RECORD_PATH))

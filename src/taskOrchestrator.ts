@@ -42,6 +42,14 @@ export interface TaskOrchestrator {
   turns: PromptOptions
   /** Repair coordinators reuse the scoped driver with a workflow-specific contract. */
   protocol?: string
+  /**
+   * Register a role session this coordinator spawns with the run's stop
+   * monitor, so a stop interrupts it through the host at once; absent only in
+   * live bindings created before a plugin reload.
+   */
+  trackSession?: (sessionId: string) => void
+  /** Release a session registered through {@link TaskOrchestrator.trackSession} once it is finished. */
+  untrackSession?: (sessionId: string) => void
 }
 
 /** Host-verified state returned after one task-orchestrator tool call. */
@@ -275,6 +283,7 @@ async function consultArchitect(
     unrestrictedVerification: true,
     permissions: architectVerificationRules(),
   })
+  task.trackSession?.(id)
   let outcome: { reply: string } | { error: unknown }
   try {
     outcome = {
@@ -290,13 +299,26 @@ async function consultArchitect(
   }
   const turnError = "error" in outcome ? outcome.error : undefined
   // Interrupt the architect before judging the checkout so it cannot keep mutating it.
-  const cleanup = await settled(finishRoleSession(api, task.id, id))
+  const cleanup = await settled(finishTrackedConsultation(task, api, id))
   if ("error" in cleanup) {
     await refuseUnconfirmedConsultation(entry, { id, before, cleanup: cleanup.error, turnError })
   }
   await assertReadOnlyConsultation(entry, before, turnError)
   if ("error" in outcome) throw outcome.error
   return outcome.reply.slice(0, TASK_INSTRUCTIONS_LIMIT)
+}
+
+/** Finish the consultation session, releasing its stop-monitor registration however cleanup ends. */
+async function finishTrackedConsultation(
+  task: TaskOrchestrator,
+  api: SessionApi,
+  sessionId: string,
+): Promise<void> {
+  try {
+    await finishRoleSession(api, task.id, sessionId)
+  } finally {
+    task.untrackSession?.(sessionId)
+  }
 }
 
 /** Capture a promise's rejection as data, so a rejected `undefined` still reads as a failure. */

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { gitOk, revParse, statusClean } from "../src/git.ts"
+import { startStopMonitor } from "../src/runControl.ts"
 import { type SessionApi, takeActivityWarnings } from "../src/sessions.ts"
 import {
   driveTaskOrchestrator,
@@ -369,6 +370,48 @@ test("architect consultation is a nested, read-only action requested by the task
   })
   expect(h.created[0]?.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
   expect(h.interrupted).toEqual(["architect", "orchestrator"])
+})
+
+test("a stop during the consultation interrupts the architect through the stop monitor", async () => {
+  const worktree = await repository()
+  const sessions = new Set<string>()
+  const parent = new AbortController()
+  let interruptedAtStop: string[] = []
+  const h = fixture(async (_text, id) => {
+    if (id === "architect") {
+      expect(sessions.has("architect")).toBe(true)
+      parent.abort(new Error("dashboard stop"))
+      // The monitor sends its host interrupts in the stop's own tick, before this turn unwinds.
+      interruptedAtStop = [...h.interrupted]
+      return "Use the existing boundary."
+    }
+    await executeTaskAction(
+      id,
+      { action: "architect", instructions: "Which boundary owns this change?" },
+      new AbortController().signal,
+    )
+    await executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    return "Completed the task."
+  }, worktree)
+  const monitor = startStopMonitor({
+    root: worktree,
+    slug: "absent-plan",
+    api: h.api,
+    sessions,
+    parentSignal: parent.signal,
+    log: () => undefined,
+  })
+  h.task.trackSession = (id) => sessions.add(id)
+  h.task.untrackSession = (id) => sessions.delete(id)
+  try {
+    await driveTaskOrchestrator(h.task, driver())
+  } finally {
+    monitor.dispose()
+  }
+  expect(monitor.controller.signal.aborted).toBe(true)
+  expect(interruptedAtStop).toEqual(["architect"])
+  // Finishing the consultation releases its stop-monitor registration.
+  expect(sessions.has("architect")).toBe(false)
 })
 
 test("a consultation that edits and commits is refused and the clean checkout is restored", async () => {
