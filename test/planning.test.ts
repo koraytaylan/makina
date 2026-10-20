@@ -24,6 +24,7 @@ import {
   listPlanningRecords,
   numberPlanBriefs,
   planningDirectory,
+  planningRecordAtLocation,
   sameDependencies,
   savePlanningRecord,
   selectPlanningRecord,
@@ -2507,3 +2508,18 @@ test(
   },
   TEST_TIMEOUT_MS,
 )
+
+test("a planning record belongs only at the location, checkout and branch its file name implies", () => {
+  const base = join("/state", "planning", "key")
+  const located = { root: "/repo", directory: join(base, "auth"), branch: "plans/auth" }
+  expect(planningRecordAtLocation("/repo", base, "auth.json", located)).toBe(true)
+  expect(planningRecordAtLocation("/other", base, "auth.json", located)).toBe(false)
+  expect(planningRecordAtLocation("/repo", base, "billing.json", located)).toBe(false)
+  expect(
+    planningRecordAtLocation("/repo", base, "auth.json", { ...located, branch: "plans/billing" }),
+  ).toBe(false)
+  expect(
+    planningRecordAtLocation("/repo", base, "auth.json", { ...located, directory: "/elsewhere" }),
+  ).toBe(false)
+  expect(planningRecordAtLocation("/repo", base, "auth.json", {})).toBe(false)
+})

@@ -39,6 +39,8 @@ import type { FactoryConfig, Plan } from "./types.ts"
 const MAX_SLUG_WORDS = 3
 const PUBLISHED_PLANS_PREFIX = `${PLAN_RECORDS_ROOT}/`
 const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u
+/** Extension of a host-owned planning record beside its planning worktree. */
+const PLANNING_RECORD_EXTENSION = ".json"
 
 /** Persistent planning worktrees and records; legacy external drafts are never consumed. */
 export function planningDirectory(root: string): string {
@@ -190,7 +192,7 @@ async function validateBaseTree(root: string, oid: string): Promise<void> {
 
 /** Atomically publish host state outside the branch, never as a model-authored readiness marker. */
 export async function savePlanningRecord(record: PlanningRecord): Promise<void> {
-  const file = `${record.directory}.json`
+  const file = `${record.directory}${PLANNING_RECORD_EXTENSION}`
   const temporary = `${file}.${crypto.randomUUID()}`
   await writeFile(temporary, JSON.stringify(record))
   await rename(temporary, file)
@@ -214,6 +216,25 @@ export async function safePlanningParents(root: string, path: string): Promise<v
   )
 }
 
+/**
+ * Whether a planning record read from `file` in the planning directory `base`
+ * belongs exactly there: it names this checkout `root`, the worktree beside
+ * the record file and the `plans/<name>` branch that file name implies.
+ */
+export function planningRecordAtLocation(
+  root: string,
+  base: string,
+  file: string,
+  record: { root?: unknown; directory?: unknown; branch?: unknown },
+): boolean {
+  const name = file.slice(0, -PLANNING_RECORD_EXTENSION.length)
+  return (
+    record.root === root &&
+    record.directory === join(base, name) &&
+    record.branch === `plans/${name}`
+  )
+}
+
 /** Read only host-owned records at the expected path, cross-checking Git ownership. */
 export async function listPlanningRecords(root: string): Promise<PlanningRecord[]> {
   const base = planningDirectory(root)
@@ -223,15 +244,12 @@ export async function listPlanningRecords(root: string): Promise<PlanningRecord[
   })
   const records = await Promise.all(
     entries
-      .filter((entry) => entry.endsWith(".json"))
+      .filter((entry) => entry.endsWith(PLANNING_RECORD_EXTENSION))
       .map(async (file) => {
         const record = JSON.parse(await readFile(join(base, file), "utf8")) as PlanningRecord
-        if (
-          record.root !== root ||
-          record.directory !== join(base, file.slice(0, -".json".length)) ||
-          record.branch !== `plans/${file.slice(0, -".json".length)}`
-        )
+        if (!planningRecordAtLocation(root, base, file, record)) {
           throw new Error(`invalid planning record: ${file}`)
+        }
         return (await branchExists(root, record.branch)) ? record : undefined
       }),
   )

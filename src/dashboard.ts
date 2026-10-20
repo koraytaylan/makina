@@ -13,7 +13,7 @@ import {
   trailingPeriodPattern,
 } from "./patterns.ts"
 import { normalizeTaskStatus } from "./plan.ts"
-import { planningDirectory } from "./planningBranch.ts"
+import { planningDirectory, planningRecordAtLocation } from "./planningBranch.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { planDirPath, plansDirPath } from "./planPaths.ts"
 import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
@@ -371,13 +371,8 @@ async function readPendingPlanningRecord(
   base: string,
   file: string,
 ): Promise<PlanningRecord | undefined> {
-  const name = file.slice(0, -PLANNING_RECORD_SUFFIX.length)
   const parsed = record(JSON.parse(await readFile(join(base, file), "utf8")))
-  if (
-    parsed.root !== root ||
-    parsed.directory !== join(base, name) ||
-    parsed.branch !== `plans/${name}`
-  ) {
+  if (!planningRecordAtLocation(root, base, file, parsed)) {
     throw new Error("record does not match its location, checkout or branch")
   }
   const plans = parsed.plans
