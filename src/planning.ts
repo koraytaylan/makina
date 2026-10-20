@@ -309,11 +309,10 @@ export function planningFindings(text: string, plans: PlanBrief[]): PlanningFind
   const parsed = structuredReply(text)
   if (!Array.isArray(parsed?.findings)) throw new Error("review must return a findings array")
   return parsed.findings.flatMap((raw: unknown) => {
-    if (!raw || typeof raw !== "object") throw new Error("invalid planning finding")
     if (!validFinding(raw, plans))
       throw new Error("invalid planning finding severity, plan or evidence")
-    const finding = raw as PlanningFinding
-    return finding.severity === ("low" as string) ? [] : [finding]
+    if ((raw as Record<string, unknown>).severity === "low") return []
+    return [raw as PlanningFinding]
   })
 }
 

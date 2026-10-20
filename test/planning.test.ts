@@ -679,7 +679,11 @@ test("only structured medium-or-higher findings block acceptance", () => {
   ).toEqual([])
   expect(() => planningFindings("ACCEPT", briefs)).toThrow()
   expect(() => planningFindings("{}", briefs)).toThrow()
-  expect(() => planningFindings('{"findings":[null]}', briefs)).toThrow()
+  // Non-object entries fail through the single validator with the same message as bad fields.
+  for (const raw of ["null", '"text"', "7"])
+    expect(() => planningFindings(`{"findings":[${raw}]}`, briefs)).toThrow(
+      "invalid planning finding severity, plan or evidence",
+    )
   expect(() =>
     planningFindings('{"findings":[{"severity":"high","plan":"other","message":"bad"}]}', briefs),
   ).toThrow()
