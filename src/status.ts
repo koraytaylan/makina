@@ -508,13 +508,7 @@ export async function assessPlanCompletion(
       detail: `${slug} is unaligned: STATUS.md says '${own}' but the roll-up row says '${rollup}'`,
     }
   }
-  const agreed = own
-  return {
-    own,
-    rollup,
-    completed: agreed === "completed",
-    detail: `${slug} is '${agreed}'`,
-  }
+  return { own, rollup, completed: own === "completed", detail: `${slug} is '${own}'` }
 }
 
 /**
