@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto"
 import { lstat, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { jsonSpans } from "./jsonSpans.ts"
 import type { Finding, Verdict } from "./types.ts"
-import { jsonSpans, parseVerdict } from "./verdict.ts"
+import { parseVerdict } from "./verdict.ts"
 
 /** Transport envelope in UTF-8 bytes, not a claimed token count or a provider context override. */
 export const MAX_INTEGRATION_PACKET_BYTES = 262_144
