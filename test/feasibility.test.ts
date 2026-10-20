@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { SHARED_CONTROL_CHANGE } from "../src/checkoutSnapshot.ts"
 import {
   loadCheckpoint,
   requestStop,
@@ -199,7 +200,17 @@ test.each([
   ["a tag", "git tag witness-tag", "ref refs/tags/witness-tag"],
   ["a moved branch", "git update-ref refs/heads/side HEAD~0", "ref refs/heads/side"],
   ["a stash", "touch stashed.txt && git add stashed.txt && git stash -q", "ref refs/stash"],
-  ["shared config", "git config core.hooksPath /dev/null", "repository config, hooks or info"],
+  ["shared config", "git config core.hooksPath /dev/null", SHARED_CONTROL_CHANGE],
+  [
+    "object alternates",
+    'common="$(git rev-parse --path-format=absolute --git-common-dir)" && printf "%s\\n" "$common/objects" >> "$common/objects/info/alternates"',
+    SHARED_CONTROL_CHANGE,
+  ],
+  [
+    "a shallow boundary",
+    'git rev-parse HEAD >> "$(git rev-parse --path-format=absolute --git-common-dir)/shallow"',
+    SHARED_CONTROL_CHANGE,
+  ],
 ])("preflight refuses %s written to the shared repository", async (_kind, command, change) => {
   const { root, plan } = await fixture(command)
   await expect(runPlanPreflight(plan, root, () => undefined)).rejects.toThrow(

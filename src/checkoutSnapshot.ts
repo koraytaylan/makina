@@ -147,8 +147,24 @@ async function snapshotNested(hash: Hash, directory: string, depth: number): Pro
  * branches, plan integration branches and planning branches.
  */
 const HOST_REF_PREFIXES = ["refs/heads/makina/", "refs/heads/plan/", "refs/heads/plans/"]
-/** Shared repository files, relative to the common Git directory, that change Git behavior. */
-const SHARED_CONTROL_PATHS = ["config", "hooks", "info"]
+/**
+ * Shared repository files, relative to the common Git directory, that change
+ * Git behavior: config, hooks and info, the object alternates that borrow
+ * objects from other repositories, and the shallow boundary. Only the exact
+ * alternates files are listed, not all of `objects/info`, whose commit-graph
+ * and packs files change during routine maintenance.
+ */
+const SHARED_CONTROL_PATHS = [
+  "config",
+  "hooks",
+  "info",
+  "objects/info/alternates",
+  "objects/info/http-alternates",
+  "shallow",
+]
+/** Change label for any difference in {@link SHARED_CONTROL_PATHS}. */
+export const SHARED_CONTROL_CHANGE =
+  "repository config, hooks, info, object alternates or shallow state"
 /** Ref names cannot contain spaces, so `oid name` lines split unambiguously. */
 const REF_FIELD_SEPARATOR = " "
 const REF_FIELDS = ["objectname", "refname"]
@@ -159,7 +175,7 @@ const WORKTREE_BRANCH_PREFIX = "branch "
 /**
  * Repository state that every linked worktree shares with its source
  * repository: refs (tags, stash, notes, remotes and branches) plus the common
- * config, hooks and info files. Checkout snapshots cannot see it, because a
+ * config, hooks, info, object alternates and shallow files. Checkout snapshots cannot see it, because a
  * linked worktree writes it into the common Git directory.
  */
 export interface SharedGitState {
@@ -167,7 +183,7 @@ export interface SharedGitState {
   refs: Map<string, string>
   /** Real path of each registered worktree that had a branch checked out, to that branch's ref. */
   worktrees: Map<string, string>
-  /** Length-framed digest of the common config, hooks and info entries. */
+  /** Length-framed digest of the common config, hooks, info, alternates and shallow entries. */
   control: string
 }
 
@@ -273,6 +289,6 @@ export function sharedGitStateChanges(
         before.refs.get(name) !== after.refs.get(name),
     )
     .map((name) => `ref ${name}`)
-  if (before.control !== after.control) changes.push("repository config, hooks or info")
+  if (before.control !== after.control) changes.push(SHARED_CONTROL_CHANGE)
   return changes
 }
