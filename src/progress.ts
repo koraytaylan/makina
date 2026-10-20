@@ -3,9 +3,12 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { slugDir } from "./checkpoint.ts"
 
+/** Host-owned activity stages, in run order; the single source for the type and its validator. */
+const ACTIVITY_STAGES = ["preflight", "gates", "review", "fix", "landing"] as const
+
 /** Host-owned activity shown in the TUI footer while a run is doing long work. */
 export interface FactoryActivity {
-  stage: "preflight" | "gates" | "review" | "fix" | "landing"
+  stage: (typeof ACTIVITY_STAGES)[number]
   label: string
   completed: number
   /** Zero means the total is not known yet and the ETA is unbounded. */
@@ -27,7 +30,7 @@ const STALL_FACTOR = 2
 /** Minimum idle grace before an ETA is treated as stalled, however fast units have completed. */
 const MIN_STALL_MINUTES = 5
 const MIN_STALL_MS = MIN_STALL_MINUTES * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
-const STAGES = new Set<FactoryActivity["stage"]>(["preflight", "gates", "review", "fix", "landing"])
+const STAGES: ReadonlySet<string> = new Set(ACTIVITY_STAGES)
 
 /** Repository-local, gitignored activity snapshot for the current run. */
 function factoryActivityPath(root: string, slug: string): string {
@@ -75,7 +78,7 @@ function validActivity(value: unknown): value is FactoryActivity {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false
   const record = value as Record<string, unknown>
   return (
-    STAGES.has(String(record.stage) as FactoryActivity["stage"]) &&
+    STAGES.has(String(record.stage)) &&
     typeof record.label === "string" &&
     record.label.trim() !== "" &&
     typeof record.completed === "number" &&
