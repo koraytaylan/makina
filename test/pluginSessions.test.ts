@@ -371,3 +371,25 @@ test("a failed registration cleanup names the registration failure and keeps the
   expect(aggregate.message).toBe("tool registration failed")
   expect(errorMessage(aggregate.errors[1])).toContain("admission release failed")
 })
+
+test("a failed admission-hook cleanup names the registration failure and keeps the cleanup failure", async () => {
+  const registration = new Error("admission hook unavailable")
+  const context = {
+    shell: {
+      hook: () =>
+        Promise.resolve({ dispose: () => Promise.reject(new Error("shell release failed")) }),
+    },
+    session: { hook: () => Promise.reject(registration) },
+  } as unknown as PluginContext
+  const failure = await pluginSessions(context).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  expect(failure).toBeInstanceOf(AggregateError)
+  const aggregate = failure as AggregateError
+  expect(aggregate.message).toBe("admission hook unavailable")
+  expect(aggregate.cause).toBe(registration)
+  expect(aggregate.errors).toHaveLength(2)
+  expect(aggregate.errors[0]).toBe(registration)
+  expect(errorMessage(aggregate.errors[1])).toContain("shell release failed")
+})

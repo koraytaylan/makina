@@ -45,7 +45,12 @@ export async function pluginSessions(context: PluginContext): Promise<{
     const variables = registry.execution.getStore()
     if (variables) Object.assign(event.env, variables)
   })
-  const admissions = await registerAdmissions(context, registry, () => shell.dispose())
+  let admissions: Awaited<ReturnType<typeof registerAdmissions>>
+  try {
+    admissions = await registerAdmissions(context, registry)
+  } catch (error) {
+    return failRegistration(error, [() => shell.dispose()])
+  }
   try {
     const tools = await registerTools(context, registry)
     return {
@@ -62,17 +67,27 @@ export async function pluginSessions(context: PluginContext): Promise<{
         ),
     }
   } catch (error) {
-    try {
-      await disposeInOrder(
-        [() => admissions.dispose(), () => shell.dispose()],
-        ADAPTER_CLEANUP_LABEL,
-      )
-    } catch (cleanup) {
-      // Name the registration failure first; the leaked-hook failures stay reported.
-      throw new AggregateError([error, cleanup], errorMessage(error), { cause: error })
-    }
-    throw error
+    return failRegistration(error, [() => admissions.dispose(), () => shell.dispose()])
   }
+}
+
+/**
+ * Release the hooks registered before a failed registration step, in order,
+ * then rethrow the registration failure. When the release also fails, an
+ * AggregateError names the registration failure first and keeps the leaked-hook
+ * failures, so neither cause is lost.
+ * @throws {unknown} Always: the registration failure, or both failures aggregated.
+ */
+async function failRegistration(
+  error: unknown,
+  steps: Array<() => Promise<void>>,
+): Promise<never> {
+  try {
+    await disposeInOrder(steps, ADAPTER_CLEANUP_LABEL)
+  } catch (cleanup) {
+    throw new AggregateError([error, cleanup], errorMessage(error), { cause: error })
+  }
+  throw error
 }
 
 /** Register the makina verification tool and the role-scoped shell wrapper. */
@@ -130,19 +145,11 @@ function purgeOwnedEnvironments(registry: EnvironmentRegistry, owner: symbol): P
   return Promise.resolve()
 }
 
-function registerAdmissions(
-  context: PluginContext,
-  registry: EnvironmentRegistry,
-  cleanup: () => Promise<void>,
-) {
-  return context.session
-    .hook("prompt", (event) => {
-      registry.prompts.get(event.sessionID)?.observed.add(event.messageID)
-    })
-    .catch(async (error: unknown) => {
-      await cleanup()
-      throw error
-    })
+/** Record each admitted prompt message so delivery can prove host-observed admission. */
+function registerAdmissions(context: PluginContext, registry: EnvironmentRegistry) {
+  return context.session.hook("prompt", (event) => {
+    registry.prompts.get(event.sessionID)?.observed.add(event.messageID)
+  })
 }
 
 function sessionAdapter(
