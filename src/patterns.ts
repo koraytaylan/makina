@@ -1,5 +1,7 @@
 const planDirectoryPattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*$/u
 const decimalArgumentPattern = /^\d+$/u
+// Leading zeros of a decimal numeral, keeping at least one digit.
+const leadingZerosPattern = /^0+(?=\d)/u
 const modelReferencePattern =
   /^[a-z0-9._~:@-]+\/[a-z0-9._~:@-]+(?:\/[a-z0-9._~:@-]+)*(?:#[a-z0-9._~:@-]+)?$/iu
 const tomlTableHeaderPattern = /^\s*\[/u
@@ -36,6 +38,7 @@ export {
   failedStatusPattern,
   frontmatterHeaderPattern,
   gitConflictLinePattern,
+  leadingZerosPattern,
   markdownExtensionPattern,
   modelReferencePattern,
   planDirectoryPattern,

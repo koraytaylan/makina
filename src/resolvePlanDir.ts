@@ -1,13 +1,17 @@
-import { readdir, realpath } from "node:fs/promises"
+import type { Dirent } from "node:fs"
+import { readdir, realpath, stat } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve } from "node:path"
-import { decimalArgumentPattern } from "./patterns.ts"
+import { decimalArgumentPattern, leadingZerosPattern, planDirectoryPattern } from "./patterns.ts"
 
 const PLAN_NUMBER_WIDTH = 4
 
 /**
  * Resolve a path, slug, or decimal number to a canonical plan directory.
+ * A number matches the `NNNN-slug` plan directory under docs/plans with the
+ * same numeric value, so `1`, `0001` and `00001` are equivalent.
  * Refuse the repository root and paths escaping it, including through symlinks.
- * @throws {Error} When no directory matches or the resolved path is outside the checkout.
+ * @throws {Error} When no directory matches, a number names several plans, or
+ *   the resolved path is outside the checkout.
  */
 export async function resolvePlanDir(root: string, arg: string): Promise<string> {
   const direct = resolve(root, arg)
@@ -19,11 +23,15 @@ export async function resolvePlanDir(root: string, arg: string): Promise<string>
   if (planMatch) {
     return containedPlan(root, planMatch)
   }
-  const numbered = await numberedPlan(root, arg)
+  const decimal = decimalArgumentPattern.test(arg)
+  const numbered = decimal ? await numberedPlan(root, arg) : undefined
   if (numbered) {
     return containedPlan(root, numbered)
   }
-  throw new Error(`plan directory not found: '${arg}' (looked for ${direct} and docs/plans/${arg})`)
+  const numberedLookup = decimal ? `, docs/plans/${planNumber(arg)}-*` : ""
+  throw new Error(
+    `plan directory not found: '${arg}' (looked for ${direct}, docs/plans/${arg}${numberedLookup})`,
+  )
 }
 
 async function containedPlan(root: string, path: string): Promise<string> {
@@ -35,27 +43,51 @@ async function containedPlan(root: string, path: string): Promise<string> {
   return canonicalPath
 }
 
+/** The path when it names a directory (following symlinks), without listing its contents. */
 function tryDirectory(path: string): Promise<string | undefined> {
-  return readdir(path).then(
-    () => path,
+  return stat(path).then(
+    (stats) => (stats.isDirectory() ? path : undefined),
     () => undefined,
   )
 }
 
+/** A decimal numeral without leading zeros, padded to the plan-number width. */
+function planNumber(numeral: string): string {
+  return numeral.replace(leadingZerosPattern, "").padStart(PLAN_NUMBER_WIDTH, "0")
+}
+
+/** Whether a docs/plans entry is a plan directory, following a symlink to one. */
+async function planDirectory(plansDir: string, entry: Dirent): Promise<boolean> {
+  if (!planDirectoryPattern.test(entry.name)) {
+    return false
+  }
+  if (entry.isSymbolicLink()) {
+    return (await tryDirectory(join(plansDir, entry.name))) !== undefined
+  }
+  return entry.isDirectory()
+}
+
+/**
+ * The single plan directory whose number equals the decimal `arg`.
+ * @throws {Error} When several plan directories share the number.
+ */
 async function numberedPlan(root: string, arg: string): Promise<string | undefined> {
-  if (!decimalArgumentPattern.test(arg)) {
-    return
-  }
   const plansDir = join(root, "docs", "plans")
-  const entries = await readdir(plansDir).catch(() => [])
-  const match = entries
-    .sort((left, right) => left.localeCompare(right))
-    .find(
-      (entry) =>
-        entry.startsWith(`${arg}-`) || entry.startsWith(`${arg.padStart(PLAN_NUMBER_WIDTH, "0")}-`),
+  const wanted = planNumber(arg)
+  const entries = await readdir(plansDir, { withFileTypes: true }).catch(() => [])
+  const numbered = entries.filter(
+    (entry) => planNumber(entry.name.slice(0, PLAN_NUMBER_WIDTH)) === wanted,
+  )
+  const flags = await Promise.all(numbered.map((entry) => planDirectory(plansDir, entry)))
+  // Default sort compares UTF-16 code units, which is locale-independent.
+  const matches = numbered
+    .filter((_, index) => flags[index])
+    .map((entry) => entry.name)
+    .sort()
+  if (matches.length > 1) {
+    throw new Error(
+      `plan number '${arg}' is ambiguous: ${matches.map((name) => `docs/plans/${name}`).join(", ")}`,
     )
-  if (!match) {
-    return
   }
-  return join(plansDir, match)
+  return matches[0] === undefined ? undefined : join(plansDir, matches[0])
 }
