@@ -155,9 +155,13 @@ async function gateGuardState(worktree: string): Promise<GateGuardState> {
 /**
  * Execute one gate command and fail it when it changed project files, checkout
  * Git state, or the repository config, hooks or info that every linked worktree
- * shares, naming that gate: a gate may write only ignored output, so its
- * byproducts can never be blamed on a later role, committed as work, or change
- * how Git (including the host's own commit hooks) behaves in other checkouts.
+ * shares, naming that gate: a gate may write only ignored output, so a mutating
+ * gate fails its own proof instead of leaving byproducts to be blamed on a later
+ * role or silently changing how Git (including the host's own commit hooks)
+ * behaves in other checkouts. This check does not undo the change: on the task path the
+ * byproducts stay for the retried developer to remove or commit as reviewed
+ * implementation work, and only the integration path restores a checkout that
+ * was clean before its gates ran.
  * Shared refs are deliberately not compared, because concurrent host work and the
  * user's own fetches or stashes legitimately move them while a gate runs.
  */
