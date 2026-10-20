@@ -75,7 +75,6 @@ const PLAN_KEYS = new Set([
   "execution_checks",
 ])
 const STATUS_SEPARATOR_PATTERN = /[\s-]+/gu
-const REGEXP_SPECIAL_PATTERN = /[.*+?^${}()|[\]\\]/gu
 const INVARIANT_ROW_PATTERN = /^\|\s*(INV-\d+)\s*\|/gmu
 const INVARIANT_REFERENCE_PATTERN = /INV-\d+/gu
 const INVARIANT_CITATION_PATTERN = /\[INV-\d+(?:, ?INV-\d+)*\]/gu
@@ -1111,10 +1110,6 @@ function validateTaskBody(
   return { doneWhen, issues }
 }
 
-function escapeRegExp(text: string): string {
-  return text.replace(REGEXP_SPECIAL_PATTERN, "\\$&")
-}
-
 /**
  * Return Markdown with trusted top-level frontmatter keys replaced or appended.
  * Values are already-serialized YAML scalars; every byte outside the updated
@@ -1132,7 +1127,7 @@ export function withFrontmatter(text: string, updates: Record<string, string>): 
   let frontmatter = match.groups?.frontmatter
   for (const [key, value] of Object.entries(updates)) {
     const line = `${key}: ${value}`
-    const literal = escapeRegExp(key)
+    const literal = RegExp.escape(key)
     // YAML spells the same key bare, single- or double-quoted; any form is replaced by the canonical bare line.
     // The match also consumes the value's indented continuation lines (a block scalar, nested
     // mapping or flow continuation), with interior blank lines only before a later indented line,
