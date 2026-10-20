@@ -1611,11 +1611,15 @@ test("a clean cleanup rethrows the setup session loss unchanged", async () => {
 const HEARTBEAT_LONG_INTERVAL_MS = 60_000
 const HEARTBEAT_SLOW_UPDATE_MS = 40
 
-test("starting only reports progress; milestones and renames wait for the first tick", async () => {
+test("starting only reports progress; milestones, renames and title reads wait for the first tick", async () => {
   const calls: string[] = []
   const progress: Record<string, unknown>[] = []
   const api = {
-    get: () => Promise.resolve({ title: "Original" }),
+    get: () => {
+      // A heartbeat that settles before its first rename must not read the title.
+      calls.push("get")
+      return Promise.resolve({ title: "Original" })
+    },
     update: () => {
       calls.push("update")
       return Promise.resolve()
@@ -1666,8 +1670,12 @@ test("the restore lands after a refresh that is still in flight when work settle
   const started = new Promise<void>((resolve) => {
     refreshStarted = resolve
   })
+  let reads = 0
   const api = {
-    get: () => Promise.resolve({ title: "Original" }),
+    get: () => {
+      reads += 1
+      return Promise.resolve({ title: "Original" })
+    },
     update: async (input: { title: string }) => {
       if (input.title !== "Original") {
         refreshStarted()
@@ -1687,6 +1695,8 @@ test("the restore lands after a refresh that is still in flight when work settle
   expect(applied).toHaveLength(2)
   expect(applied[0]).toStartWith("Original ·")
   expect(applied.at(-1)).toBe("Original")
+  // The refresh and its restore share one memoized title read.
+  expect(reads).toBe(1)
 })
 
 test("session locations resolve from the string and struct forms only", () => {

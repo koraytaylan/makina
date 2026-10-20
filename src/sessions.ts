@@ -190,7 +190,12 @@ export async function admitSessionPrompt(
   await boundedHostRequest((signal) => api.prompt(input, { signal }), timeoutMs)
 }
 
-/** A session turn exhausted its retries without producing a usable assistant reply. */
+/**
+ * Base class for session delivery failures: bounded host-request timeouts,
+ * unconfirmed interruption, retries exhausted without a usable reply, and the
+ * failed-turn, lost-session, no-reply and interrupted subclasses that
+ * distinguish terminal from fresh-session-recoverable outcomes.
+ */
 export class TransientError extends Error {}
 
 /** An explicit failed host/model turn: preserve its diagnostic without re-observing or resubmitting it. */
@@ -440,7 +445,8 @@ export function startActivityHeartbeat(
  * Serialize one session's heartbeat title writes on a single bounded chain.
  * At most one refresh is pending at a time, `restore` is ordered after every
  * earlier write and ends further refreshes, and nothing is renamed when the
- * original title is unknown.
+ * original title is unknown. The original title is read once, on the first
+ * enqueued write, so a heartbeat that never renames never reads it.
  */
 function activityTitleWriter(
   api: SessionApi,
@@ -449,20 +455,26 @@ function activityTitleWriter(
   const update = api.update?.bind(api)
   if (!update) return undefined
   let refreshing = false
+  let refreshEnqueued = false
   let renamed = false
   let restored = false
-  const original = boundedHostRequest(
-    (signal) => api.get({ sessionID: sessionId }, { signal }),
-    HOST_REQUEST_TIMEOUT_MS,
-  ).then(
-    (info) => (typeof info.title === "string" ? info.title : undefined),
-    () => undefined,
-  )
+  // Read lazily: a heartbeat that stops before its first rename spends no host request.
+  let original: Promise<string | undefined> | undefined
+  const readOriginal = (): Promise<string | undefined> => {
+    original ??= boundedHostRequest(
+      (signal) => api.get({ sessionID: sessionId }, { signal }),
+      HOST_REQUEST_TIMEOUT_MS,
+    ).then(
+      (info) => (typeof info.title === "string" ? info.title : undefined),
+      () => undefined,
+    )
+    return original
+  }
   let writes: Promise<void> = Promise.resolve()
   const enqueue = (compose: (title: string) => string | undefined): Promise<void> => {
     writes = writes
       .then(async () => {
-        const known = await original
+        const known = await readOriginal()
         const title = known === undefined ? undefined : compose(known)
         if (title === undefined) return
         await boundedHostRequest(
@@ -477,6 +489,7 @@ function activityTitleWriter(
     refresh: () => {
       if (refreshing || restored) return
       refreshing = true
+      refreshEnqueued = true
       enqueue((title) => {
         if (restored) return
         // A timed-out write may still apply on the host, so restore regardless.
@@ -488,6 +501,9 @@ function activityTitleWriter(
     },
     restore: () => {
       restored = true
+      // Without any enqueued refresh nothing was or will be renamed; otherwise
+      // restore after every earlier write, even one still waiting to compose.
+      if (!refreshEnqueued) return
       enqueue((title) => (renamed ? title : undefined))
     },
   }
