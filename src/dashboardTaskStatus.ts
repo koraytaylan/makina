@@ -23,8 +23,8 @@ export function taskStatusLabel(status: WaveStatus): string {
   return STATUS_LABELS[status]
 }
 
-/** Singular-aware task count used by every sidebar, timeline and detail label. */
-export function taskCount(count: number): string {
+/** Singular-aware count helper behind {@link taskCountWithGated}. */
+function taskCount(count: number): string {
   return `${count} ${count === 1 ? "task" : "tasks"}`
 }
 
