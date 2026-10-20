@@ -351,7 +351,12 @@ export type IntegrationRound =
   | { kind: "stop"; started: boolean }
   | { kind: "blocked"; detail: string }
   | { kind: "retry"; detail: string }
-  | { kind: "amend"; detail: string }
+  /**
+   * A committed owner-authorized amendment. `plan` is the amended contract,
+   * reloaded from the integration checkout, that every later round, the
+   * completion records and the landing must judge against.
+   */
+  | { kind: "amend"; detail: string; plan: Plan }
   | {
       kind: "fix"
       changed: boolean
@@ -363,12 +368,13 @@ export type IntegrationRound =
     }
 
 /**
- * An accepted integration names its closing round and the minor findings it
- * accepted as follow-ups, which the host records durably at landing; a
- * refusal names its cause.
+ * An accepted integration names its closing round, the minor findings it
+ * accepted as follow-ups, which the host records durably at landing, and the
+ * plan contract it was accepted against (amended when an owner-authorized
+ * amendment was committed during review); a refusal names its cause.
  */
 export type IntegrationOutcome =
-  | { ok: true; rounds: number; followUps: Finding[] }
+  | { ok: true; rounds: number; followUps: Finding[]; plan: Plan }
   | { ok: false; detail: string }
 
 /** The accepted branch of {@link IntegrationOutcome} that completion records and landing consume. */

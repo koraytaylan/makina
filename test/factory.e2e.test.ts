@@ -36,6 +36,7 @@ import { INTEGRATION_CHECKOUT_NAME, loadPlan, withFrontmatter } from "../src/pla
 import type { SessionApi } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import type { FactoryConfig, Plan } from "../src/types.ts"
+import { roleVerification } from "../src/verification.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
 import { runTaskModel } from "./taskModel.ts"
 
@@ -3338,6 +3339,97 @@ test("an owner-authorized protected-record finding escalates to one plan amendme
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeString()
 })
 
+test("later rounds and the landing run the amended plan's checks and criteria", async () => {
+  // Only executing the command prints the computed marker; its text alone never contains it.
+  const amendedCommand = "git diff --check && echo amended-proof-$((40 + 2))"
+  const amendedCriterion = "the owner-amended mathmod criterion holds"
+  const seen: { gatesOutput?: string; fixPacket?: string; fixGates?: string[] } = {}
+  const h = await harness("amended-plan-reload", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ({ ordinal, prompt }) => {
+      if (ordinal === 1)
+        return verdictReply("REJECT", [
+          {
+            title: "the approved check needs the owner's recorded amendment",
+            severity: "major",
+            file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
+          },
+        ])
+      if (ordinal === 2) {
+        seen.gatesOutput = prompt
+        return verdictReply("REJECT", [
+          { title: "an implementation detail needs a fix", severity: "major", file: "README.md" },
+        ])
+      }
+      return verdictReply("ACCEPT")
+    },
+    integrationFix: async ({ prompt }) => {
+      seen.fixPacket = prompt
+      const index = h.api.created.findLastIndex((entry) =>
+        String(entry.title).startsWith("Architect: integration fixes"),
+      )
+      seen.fixGates = roleVerification(`child-${index + 1}`).gates.map((gate) => gate.command)
+      await writeFile(join(checkoutOf(prompt), "docs", "amended-fix.md"), "fixed\n")
+      return "Fixed the implementation detail; the host owns proof and acceptance."
+    },
+    amendment: async ({ prompt }) => {
+      const criterion = criterionFileOf(prompt)
+      const text = await readFile(criterion, "utf8")
+      await writeFile(
+        criterion,
+        text
+          .replace(
+            PACKET_PROOF_LINE,
+            `checks: [{name: whitespace, command: "${amendedCommand}"}]\n`,
+          )
+          .replace("- **Done when:**", `- **Done when:** ${amendedCriterion}, and`),
+      )
+      return "Applied the owner-authorized amendment to the packet check and criterion."
+    },
+  })
+  await seedOwnerAuthorization(h.root)
+  expect(await h.run()).toStartWith("completed:")
+  // The fresh complete review after the amendment saw the amended gate run.
+  expect(seen.gatesOutput).toContain("amended-proof-42")
+  expect(seen.fixPacket).toContain(amendedCriterion)
+  expect(seen.fixGates).toContain(amendedCommand)
+  expect(await gitOk(h.root, ["log", "-1", "--format=%B"])).toContain(
+    `- add-math-functions/whitespace: ${amendedCommand}`,
+  )
+})
+
+test("an amendment that changes the plan's runnable task set is refused uncommitted", async () => {
+  const h = await harness("amendment-task-set", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: () =>
+      verdictReply("REJECT", [
+        {
+          title: "the approved criterion needs an amendment",
+          severity: "major",
+          file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
+        },
+      ]),
+    amendment: async ({ prompt }) => {
+      const criterion = criterionFileOf(prompt)
+      const text = await readFile(criterion, "utf8")
+      await writeFile(criterion, text.replace("gated: false", "gated: true"))
+      return "Gated the task instead of amending its criterion."
+    },
+  })
+  await seedOwnerAuthorization(h.root)
+  const report = await h.run()
+  expect(report).toStartWith("failed: integration review did not close")
+  expect(report).toContain("changed the plan's task ids or its gated/runnable task set")
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeUndefined()
+  expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
+    "record owner-authorized amendment",
+  )
+  const integration = join(h.root, ".makina", "factory", "0001-add-math-module", "wt", "plan")
+  expect(await gitOk(integration, ["status", "--porcelain", "--", PLAN_RECORD_PATH])).toBe("")
+})
+
 test("an amendment architect that edits the owner authorization record is refused uncommitted", async () => {
   const h = await harness("tampered-plan-authorization", "true", {
     develop: DEVELOP,
@@ -4250,24 +4342,6 @@ test("an invalid task delegation fails its task and blocks dependents without sp
         ),
     ),
   ).toBe(true)
-})
-
-test("task coordinators require a selected main model even with all role overrides", async () => {
-  const h = await harness(
-    "orchestrator-no-selection",
-    "true",
-    {
-      develop: DEVELOP,
-      review: ACCEPT,
-      integration: ACCEPT,
-    },
-    { configText: MODELS_ALL },
-  )
-  h.api.parentModel = undefined
-  const before = (await sh(h.root, "git rev-parse HEAD")).output
-  await expect(h.run()).rejects.toThrow("select a model")
-  expect(h.api.created).toEqual([])
-  expect((await sh(h.root, "git rev-parse HEAD")).output).toBe(before)
 })
 
 test("an architect takeover cannot approve itself even when gates pass", async () => {

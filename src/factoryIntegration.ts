@@ -110,7 +110,7 @@ async function settleIntegrationRound(options: {
     progress.stalled = 0
     progress.lastDetail = result.detail
     await saveCheckpoint(deps.root, checkpoint)
-    return { ok: true, rounds: round, followUps: result.followUps ?? [] }
+    return { ok: true, rounds: round, followUps: result.followUps ?? [], plan: deps.plan }
   }
   if (result.kind === "stop") {
     await saveCheckpoint(deps.root, checkpoint)
@@ -133,13 +133,18 @@ async function settleIntegrationRound(options: {
 /**
  * Keep reviewing and fixing while rounds converge, so a plan reaches ACCEPT
  * without a fresh invocation; fail closed on repeated non-converging rounds.
+ * After a committed owner-authorized amendment every later round runs against
+ * the amended plan, never the caller's superseded copy, and an acceptance
+ * returns the plan it was accepted against for completion and landing.
  */
 export function integrationReview(
-  deps: FactoryDeps,
+  runDeps: FactoryDeps,
   checkpoint: Checkpoint,
   integrationWorktree: string,
 ): Promise<IntegrationOutcome> {
-  const { config } = deps
+  const { config } = runDeps
+  // Rebound (never mutated in place) when an amendment replaces the contract.
+  let deps = runDeps
   const failures: { previous?: string } = {}
   const progress = checkpoint.integration ?? { rounds: 0, stalled: 0 }
   checkpoint.integration = progress
@@ -171,6 +176,7 @@ export function integrationReview(
       return recovered ?? REPEAT
     }
     progress.sessionRecoveries = 0
+    if (result.kind === "amend") deps = { ...deps, plan: result.plan }
     const settled = await settleIntegrationRound({
       deps,
       checkpoint,

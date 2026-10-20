@@ -1,5 +1,7 @@
 import { join } from "node:path"
 import { saveCheckpoint } from "./checkpoint.ts"
+import { compareCodeUnits } from "./compare.ts"
+import { errorMessage } from "./errorMessage.ts"
 import {
   type FactoryDeps,
   finishTrackedSession,
@@ -13,6 +15,7 @@ import {
 import { git, gitOk, revParse, shortOid } from "./git.ts"
 import { findingPath } from "./integrationFix.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
+import { loadPlan } from "./plan.ts"
 import { integrationChecks } from "./planChecks.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import { planAmendmentPacket } from "./prompts.ts"
@@ -82,10 +85,11 @@ export async function protectedRecordBlock(options: {
     finding,
   })
   if (amended.rejected) return blockedPlanAmendment(deps, round, finding, amended.rejected)
-  if (amended.changed) {
+  if (amended.plan) {
     return {
       kind: "amend",
       detail: `round ${round}: architect recorded an owner-authorized plan-record amendment for "${finding.title}"; fresh gates and independent review follow`,
+      plan: amended.plan,
     }
   }
   return blockedPlanAmendment(
@@ -137,9 +141,13 @@ async function approvedAuthorizationExists(
   return record.code === 0 && record.stdout.trim() !== ""
 }
 
-/** An amendment architect's result; `rejected` names a refused edit that was discarded uncommitted. */
+/**
+ * An amendment architect's result: `plan` is the committed amended contract,
+ * absent when nothing changed; `rejected` names a refused edit that was
+ * discarded uncommitted.
+ */
 interface PlanAmendmentResult {
-  changed: boolean
+  plan?: Plan
   report: string
   rejected?: string
 }
@@ -205,9 +213,11 @@ function amendApprovedPlan(options: {
 
 /**
  * Judge an amendment architect's finished turn against the host boundaries:
- * HEAD must not move, edits must stay inside the plan record, and the owner
- * authorization record must be untouched; only then does the host commit the
- * change and move the approved plan revision to it.
+ * HEAD must not move, edits must stay inside the plan record, the owner
+ * authorization record must be untouched, and the amended record must load
+ * with the same task ids and runnable set; only then does the host commit the
+ * change, move the approved plan revision to it and return the amended plan
+ * that later rounds must judge against.
  */
 async function settlePlanAmendment(
   options: {
@@ -228,17 +238,52 @@ async function settlePlanAmendment(
   if (await authorizationRecordChanged(integrationWorktree, plan)) {
     await restorePlanRecord(integrationWorktree, plan.relPath)
     return {
-      changed: false,
       report,
       rejected: `the architect edited the read-only owner authorization record ${planAuthorizationRelPath(plan)}, so the amendment was discarded uncommitted`,
     }
   }
-  const changed = await commitPlanAmendment(integrationWorktree, plan.relPath, round)
-  if (changed) {
-    checkpoint.planApproved = await revParse(integrationWorktree, "HEAD")
-    await saveCheckpoint(deps.root, checkpoint)
+  if (!(await stagePlanAmendment(integrationWorktree, plan.relPath))) return { report }
+  const amended = await loadAmendedPlan(integrationWorktree, plan)
+  if ("rejected" in amended) {
+    await restorePlanRecord(integrationWorktree, plan.relPath)
+    return { report, rejected: amended.rejected }
   }
-  return { changed, report }
+  await commitPlanAmendment(integrationWorktree, plan.relPath, round)
+  checkpoint.planApproved = await revParse(integrationWorktree, "HEAD")
+  await saveCheckpoint(deps.root, checkpoint)
+  return { plan: amended.plan, report }
+}
+
+/**
+ * Load the staged amended record as the run's new contract. An amendment may
+ * change criteria, checks, setup and touches, but never which tasks exist or
+ * which of them run: the checkpoint's task records, landings and completion
+ * roll-up are keyed by that set, so a changed set fails closed.
+ */
+async function loadAmendedPlan(
+  worktree: string,
+  previous: Plan,
+): Promise<{ plan: Plan } | { rejected: string }> {
+  let amended: Plan
+  try {
+    amended = await loadPlan(join(worktree, previous.relPath))
+  } catch (error) {
+    return {
+      rejected: `the amended plan record does not load (${errorMessage(error)}), so the amendment was discarded uncommitted`,
+    }
+  }
+  amended.relPath = previous.relPath
+  if (
+    amended.slug !== previous.slug ||
+    taskIdKey(amended, false) !== taskIdKey(previous, false) ||
+    taskIdKey(amended, true) !== taskIdKey(previous, true)
+  ) {
+    return {
+      rejected:
+        "the amendment changed the plan's task ids or its gated/runnable task set, which only a stopped-run repair may change, so it was discarded uncommitted",
+    }
+  }
+  return { plan: amended }
 }
 
 /** Whether the checkout's owner authorization record differs from HEAD in any way, staged or not. */
@@ -278,15 +323,28 @@ async function assertOnlyPlanRecordChanges(worktree: string, planRelPath: string
   }
 }
 
-/** Commit the architect's plan-record change and report whether the approved revision moved. */
+/** An order-independent key of a plan's task ids, or of its runnable (ungated) ids only. */
+function taskIdKey(plan: Plan, runnableOnly: boolean): string {
+  return plan.tasks
+    .filter((task) => !(runnableOnly && task.gated))
+    .map((task) => task.id)
+    .toSorted(compareCodeUnits)
+    .join("\0")
+}
+
+/** Stage the architect's plan-record change and report whether anything is staged. */
+async function stagePlanAmendment(worktree: string, planRelPath: string): Promise<boolean> {
+  await gitOk(worktree, ["add", "-A", "--", planRelPath])
+  const staged = await gitOk(worktree, ["diff", "--cached", "--name-only", "--", planRelPath])
+  return staged.trim() !== ""
+}
+
+/** Commit the staged, validated plan-record amendment. */
 async function commitPlanAmendment(
   worktree: string,
   planRelPath: string,
   round: number,
-): Promise<boolean> {
-  await gitOk(worktree, ["add", "-A", "--", planRelPath])
-  const staged = await gitOk(worktree, ["diff", "--cached", "--name-only", "--", planRelPath])
-  if (staged.trim() === "") return false
+): Promise<void> {
   await gitOk(worktree, [
     "commit",
     "--only",
@@ -295,7 +353,6 @@ async function commitPlanAmendment(
     "--",
     planRelPath,
   ])
-  return true
 }
 
 /**

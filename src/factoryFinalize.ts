@@ -116,16 +116,23 @@ async function taskPoolResult(
   return `failed: task(s) ${failed.join(", ")} did not complete${blocked.length > 0 ? `; task(s) ${blocked.join(", ")} were blocked by them` : ""} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerunning /makina-implement to retry the failed ones${reasons.length > 0 ? `\n${reasons.join("\n")}` : ""}`
 }
 
-/** Require integration acceptance and plan-record integrity before recording and landing completion. */
-async function integrateAndLand(deps: FactoryDeps, state: FactoryExecutionState): Promise<string> {
-  const { root, plan, config, log } = deps
+/**
+ * Require integration acceptance and plan-record integrity before recording
+ * and landing completion. Completion records and the landing use the plan the
+ * acceptance was judged against, including an owner-authorized amendment.
+ */
+async function integrateAndLand(
+  runDeps: FactoryDeps,
+  state: FactoryExecutionState,
+): Promise<string> {
+  const { root, config, log } = runDeps
   const { checkpoint, planBranch, integrationWorktree } = state
-  const stopBeforeReview = await stopBeforeIntegration(deps, checkpoint, planBranch)
+  const stopBeforeReview = await stopBeforeIntegration(runDeps, checkpoint, planBranch)
   if (stopBeforeReview) {
     return stopBeforeReview
   }
-  const integration = await integrationReview(deps, checkpoint, integrationWorktree)
-  const stopAfterReview = await stopAfterIntegration(deps, checkpoint, planBranch)
+  const integration = await integrationReview(runDeps, checkpoint, integrationWorktree)
+  const stopAfterReview = await stopAfterIntegration(runDeps, checkpoint, planBranch)
   if (stopAfterReview) {
     return stopAfterReview
   }
@@ -136,6 +143,8 @@ async function integrateAndLand(deps: FactoryDeps, state: FactoryExecutionState)
     await saveCheckpoint(root, checkpoint)
     return `failed: integration review did not close (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerunning /makina-implement to retry only this stage`
   }
+  const deps = { ...runDeps, plan: integration.plan }
+  const { plan } = deps
   log(
     `Factory ${plan.slug}: integration review accepted; landing the plan on ${config.baseBranch}.`,
   )
