@@ -210,17 +210,28 @@ export class Planning {
     }
     const binding = this.bindings.get(sessionId)
     if (binding) return await this.boundAction(sessionId, binding, input, signal)
-    if (input.action === "discover")
-      return await this.discover(sessionId, input.objective ?? "", signal)
-    if (input.action === "author") {
-      const run = this.runs.get(sessionId)
-      if (!run) throw new Error("run discovery from the main chat before authoring")
-      if (run.operation) throw new Error("planning operation already active in this conversation")
-      return this.operation(run, signal, () =>
-        this.author(sessionId, run, input.slug ?? "", input.plans ?? []),
-      )
+    try {
+      if (input.action === "discover")
+        return await this.discover(sessionId, input.objective ?? "", signal)
+      if (input.action === "author") {
+        const run = this.runs.get(sessionId)
+        if (!run) throw new Error("run discovery from the main chat before authoring")
+        if (run.operation) throw new Error("planning operation already active in this conversation")
+        return this.operation(run, signal, () =>
+          this.author(sessionId, run, input.slug ?? "", input.plans ?? []),
+        )
+      }
+      throw new Error("planning action is not authorized for this session")
+    } catch (error) {
+      if (!signal.aborted && (input.action === "discover" || input.action === "author"))
+        await roleMilestone(
+          this.api,
+          sessionId,
+          `Planning ${input.action} failed: ${errorMessage(error)}. This host-published cause is authoritative if the tool result was lost.`,
+          { action: `planning-${input.action}-failed` },
+        )
+      throw error
     }
-    throw new Error("planning action is not authorized for this session")
   }
 
   private async discover(
@@ -229,7 +240,11 @@ export class Planning {
     signal: AbortSignal,
   ): Promise<unknown> {
     if (!objective.trim()) throw new Error("objective is required")
-    if (this.runs.has(sessionId))
+    const existing = this.runs.get(sessionId)
+    if (existing?.operation)
+      throw new Error("planning operation already active in this conversation")
+    if (existing?.discovery) return existing.discovery
+    if (existing)
       throw new Error("discovery already completed or active; use its proposed decomposition")
     const info = await boundedTurn(
       (requestSignal) => this.api.get({ sessionID: sessionId }, { signal: requestSignal }),
@@ -320,10 +335,21 @@ export class Planning {
         })
         if (before !== (await discoverySnapshot(root)))
           throw new Error("discovery architect mutated the repository")
-        return {
+        const result = {
           discovery,
           next: "Ask only for material choices; otherwise call action=author with the proposed plans.",
         }
+        run.discovery = result
+        // Code Mode cannot see a tool value the caller does not return, so publish the
+        // host-owned outcome independently of the outer tool result. A dropped return
+        // must not turn a completed discovery into a reported factory failure.
+        await roleMilestone(
+          this.api,
+          sessionId,
+          `Planning discovery completed. Host-published discovery outcome (use this if the tool result was lost or null; do not report a factory failure):\n${discovery}`,
+          { action: "planning-discovery" },
+        )
+        return result
       })
     } catch (error) {
       this.runs.delete(sessionId)
@@ -388,7 +414,7 @@ export class Planning {
         throw new Error("planning branch changed after integration review")
       run.record.readyOid = reviewedHead
       await savePlanningRecord(run.record)
-      return {
+      const result = {
         branch: run.record.branch,
         directory: run.record.directory,
         plans: run.record.plans,
@@ -397,6 +423,15 @@ export class Planning {
         next: `/makina; /makina-plan-approve ${run.record.branch}`,
         implemented: false,
       }
+      // Keep the reviewed branch visible even when an outer Code Mode wrapper drops
+      // the returned value; the host, not the model's tool call, owns the outcome.
+      await roleMilestone(
+        this.api,
+        sessionId,
+        `Planning branch ${run.record.branch} is ready at ${reviewedHead} with ${run.record.plans.length} plan(s); reviewed with no medium-or-higher findings. Approve with /makina-plan-approve ${run.record.branch}. Plans: ${run.record.plans.map((plan) => `${plan.slug} (depends on ${JSON.stringify(plan.dependsOn)})`).join("; ")}.`,
+        { action: "planning-author" },
+      )
+      return result
     } finally {
       activeRepositories.delete(run.repositoryKey)
       if (run.record.branch) {

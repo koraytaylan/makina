@@ -256,7 +256,7 @@ function addPlanningTool(editor: ToolEditor, planning: Planning): void {
   editor.add({
     name: "plan",
     description:
-      "Main-chat planning control: discover high-level decomposition, then author the agreed plans on one committed branch through nested, concurrency-limited packet authors and scoped independent architect reviews; bound plan architects alone may request packet authors or checkpoints; never approves or implements.",
+      "Main-chat planning control: discover high-level decomposition, then author the agreed plans on one committed branch through nested, concurrency-limited packet authors and scoped independent architect reviews; bound plan architects alone may request packet authors or checkpoints; never approves or implements. Call it as `return await tools.makina.plan(...)` in Code Mode; an unreturned call yields null, which is not a planning failure.",
     input: {
       type: "object",
       properties: {

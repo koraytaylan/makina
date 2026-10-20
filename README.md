@@ -136,7 +136,11 @@ when a proof fails.
   Packet files must also have a successful nested-author commit in the live run;
   absent directories and self-authored substitutes fail before review retries.
   Code Mode remains enabled as the plugin-tool transport, with nested calls still
-  subject to their own role permissions.
+  subject to their own role permissions. Discovery is idempotent within one
+  invocation: a repeated `discover` returns the host-cached decomposition without
+  spending another architect, and the host publishes discovery and authoring
+  outcomes as activity milestones so a dropped Code Mode return cannot be mistaken
+  for a failed factory.
 - `models.architect` selects discovery, plan owners and independent architect reviews;
   `models.reviewer` selects task-packet authors; unset roles inherit the main chat's
   selected model and variant, while the main chat keeps its own model.

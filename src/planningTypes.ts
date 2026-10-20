@@ -33,4 +33,6 @@ export interface PlanningRun {
   packetFiles: Set<string>
   controller: AbortController
   operation?: Promise<unknown>
+  /** Completed discovery outcome; retries in this invocation return it without model spend. */
+  discovery?: unknown
 }

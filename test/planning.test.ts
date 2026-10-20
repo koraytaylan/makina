@@ -83,6 +83,7 @@ class PlanningApi implements SessionApi {
   readonly prompts: string[] = []
   readonly files: unknown[] = []
   readonly interrupted: string[] = []
+  readonly milestones: Array<Parameters<NonNullable<SessionApi["synthetic"]>>[0]> = []
   planner!: Pick<Planning, "execute">
   readonly controls = new Set<string>()
   discoveryStarted?: () => void
@@ -133,6 +134,10 @@ class PlanningApi implements SessionApi {
   }
   context(input: { sessionID: string }): Promise<readonly unknown[]> {
     return Promise.resolve(this.sessions.get(input.sessionID)?.messages ?? [])
+  }
+  synthetic(input: Parameters<NonNullable<SessionApi["synthetic"]>>[0]): Promise<unknown> {
+    this.milestones.push(input)
+    return Promise.resolve()
   }
   async prompt(input: Parameters<SessionApi["prompt"]>[0]): Promise<{ id?: string }> {
     const session = this.sessions.get(input.sessionID)
@@ -378,6 +383,11 @@ test(
     const { planner, api } = plannerFor(root)
     const result = (await author(planner)) as { branch: string; reviewedCommit: string }
     expect(result.branch).toBe("plans/math-tools")
+    const authored = api.milestones.find(
+      (message) => message.metadata?.action === "planning-author",
+    )
+    expect(authored?.text).toContain("plans/math-tools")
+    expect(authored?.text).toContain("0001-math-core")
     expect(await revParse(root, "HEAD")).toBe(before)
     expect(await statusClean(root)).toBe(true)
     const [record] = await listPlanningRecords(root)
@@ -797,9 +807,9 @@ test("shared slots bound active work, release idempotently, and cancel queued wo
   next()
 })
 
-test("discovery rejection, duplicate admission and model unavailability create no branches", async () => {
+test("discovery rejection, cached duplicate and model unavailability create no branches", async () => {
   const root = await fixture()
-  const { planner } = plannerFor(root)
+  const { planner, api } = plannerFor(root)
   await expect(planner.execute("main", { action: "author" }, signal())).rejects.toThrow("discovery")
   await expect(planner.execute("main", { action: "packet" }, signal())).rejects.toThrow(
     "not authorized",
@@ -813,10 +823,35 @@ test("discovery rejection, duplicate admission and model unavailability create n
     unavailable.execute("main", { action: "discover", objective: "math" }, signal()),
   ).rejects.toThrow("model unavailable")
   expect(await listPlanningRecords(root)).toEqual([])
-  await planner.execute("main", { action: "discover", objective: "math" }, signal())
+  const first = await planner.execute("main", { action: "discover", objective: "math" }, signal())
   await expect(
     planner.execute("main", { action: "discover", objective: "math" }, signal()),
-  ).rejects.toThrow("already completed")
+  ).resolves.toEqual(first)
+  await expect(
+    planner.execute(
+      "main",
+      { action: "discover", objective: "math with the clarified user choices" },
+      signal(),
+    ),
+  ).resolves.toEqual(first)
+  expect(
+    api.prompts.filter((text) => text.includes("discovery architect for Makina")),
+  ).toHaveLength(1)
+  const failures = api.milestones.filter(
+    (message) => message.metadata?.action === "planning-discover-failed",
+  )
+  expect(failures.at(-1)?.text).toContain("objective is required")
+})
+
+test("discovery outcome is host-published for a dropped Code Mode return", async () => {
+  const root = await fixture()
+  const { planner, api } = plannerFor(root)
+  await planner.execute("main", { action: "discover", objective: "math" }, signal())
+  const milestone = api.milestones.find(
+    (message) => message.metadata?.action === "planning-discovery",
+  )
+  expect(milestone?.text).toContain("Host-published discovery outcome")
+  expect(milestone?.text).toContain("Two plans: math-core")
 })
 
 test(
