@@ -2,10 +2,17 @@ import { afterEach, expect, test } from "bun:test"
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
 import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { executionBaselineIssues } from "../src/executionBaseline.ts"
-import { executionIssue, parseExecutionChecks } from "../src/executionContract.ts"
+import {
+  applicableConstraints,
+  executionIssue,
+  parseExecutionChecks,
+  pendingTasks,
+  planRecordPrefix,
+} from "../src/executionContract.ts"
 import {
   runPlanPreflight,
   verifyPlanningExecution,
@@ -34,6 +41,7 @@ const roots: string[] = []
 const EXPECTED_EXECUTION_ROUTES = 3
 const EXECUTABLE_MODE = 0o755
 const FROZEN_ARTIFACT_BYTES = 600_000
+const REGULAR_FILE_MODE = 0o10_0644
 const SETUP_LINE = /^setup_checks:.*\n/mu
 const INSTALLER = `import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 if (!existsSync('package.json')) throw new Error('missing manifest');
@@ -66,7 +74,7 @@ function packet(id: string, architect: boolean): string {
 
 function executionChecks() {
   const artifact = (target: string, source: string) => ({
-    source: `${REL}/fixtures/${source}`,
+    source: `${REL}/execution/${source}`,
     target,
   })
   const packageFixture = artifact("package.json", "manifest.json")
@@ -114,7 +122,7 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "makina-lifecycle-"))
   roots.push(root)
   await mkdir(join(root, REL, "tasks"), { recursive: true })
-  await mkdir(join(root, REL, "fixtures"))
+  await mkdir(join(root, REL, "execution"))
   await mkdir(join(root, ".makina"))
   await writeFile(join(root, ".makina/factory.toml"), 'base_branch="main"\n')
   await writeFile(join(root, ".gitignore"), ".makina/\nnode_modules/\n")
@@ -126,9 +134,9 @@ async function fixture() {
   await writeFile(join(root, REL, "tasks/0101-bootstrap.md"), packet("bootstrap", true))
   await writeFile(join(root, REL, "tasks/0102-consumer.md"), packet("consumer", false))
   await writeFile(join(root, REL, "install.ts"), INSTALLER)
-  await writeFile(join(root, REL, "fixtures/manifest.json"), '{"name":"fixture"}\n')
-  await writeFile(join(root, REL, "fixtures/lock"), "fixture-lock")
-  await writeFile(join(root, REL, "fixtures/probe.ts"), PROBE)
+  await writeFile(join(root, REL, "execution/manifest.json"), '{"name":"fixture"}\n')
+  await writeFile(join(root, REL, "execution/lock"), "fixture-lock")
+  await writeFile(join(root, REL, "execution/probe.ts"), PROBE)
   await gitOk(root, ["init", "-q", "-b", "main"])
   await gitOk(root, ["config", "user.name", "test"])
   await gitOk(root, ["config", "user.email", "test@example.invalid"])
@@ -168,7 +176,7 @@ test("green baseline and warm dependencies cannot hide missing preparation in a 
 test("execution witnesses do not borrow hidden setup from machine-local checkout hooks", async () => {
   const { root } = await fixture()
   await writeFile(
-    join(root, REL, "fixtures/probe.ts"),
+    join(root, REL, "execution/probe.ts"),
     `${PROBE}\nif (await Bun.file('.makina/automatic-hook').exists()) throw new Error('hidden setup ran');`,
   )
   const plan = await manifest(root)
@@ -228,15 +236,15 @@ test("execution contracts cover every task and integration with matching roles a
 
 test("execution baseline sources must already exist and every gap is reported", async () => {
   const { root, plan } = await fixture()
-  const existing = `${REL}/fixtures/probe.ts`
-  const missing = `${REL}/fixtures/future.ts`
+  const existing = `${REL}/execution/probe.ts`
+  const missing = `${REL}/execution/future.ts`
   const check = {
     ...plan.executionChecks![1]!,
     constraints: [
       {
         task: "consumer",
         name: "consumer-source",
-        sources: [existing, missing, `${REL}/fixtures/second-future.ts`],
+        sources: [existing, missing, `${REL}/execution/second-future.ts`],
         checks: [{ name: "consumer-proof", command: "git diff --check", scope: "task" as const }],
       },
     ],
@@ -252,7 +260,7 @@ test("execution baseline sources must already exist and every gap is reported", 
     fixtures: [
       ...plan.executionChecks![1]!.fixtures!,
       {
-        source: `${REL}/fixtures/missing-fixture.ts`,
+        source: `${REL}/execution/missing-fixture.ts`,
         target: ".makina/lifecycle/probe/missing.ts",
       },
     ],
@@ -272,7 +280,7 @@ test("readiness refuses missing baseline sources before running any execution ga
       {
         task: "bootstrap",
         name: "bootstrap-source",
-        sources: [`${REL}/fixtures/future-bootstrap.ts`],
+        sources: [`${REL}/execution/future-bootstrap.ts`],
         checks: [{ name: "bootstrap-proof", command: "git diff --check", scope: "task" as const }],
       },
     ],
@@ -331,9 +339,9 @@ test("host fixture copying cannot grant exact-copy authority to a developer", as
 test("architect copy actions demonstrate byte-exact large artifact handling without changing the source checkout", async () => {
   const { root } = await fixture()
   const artifact = Buffer.alloc(FROZEN_ARTIFACT_BYTES, "frozen\0artifact\n")
-  await writeFile(join(root, REL, "fixtures/frozen.bin"), artifact)
+  await writeFile(join(root, REL, "execution/frozen.bin"), artifact)
   const packetPath = join(root, REL, "tasks/0102-consumer.md")
-  const command = `cmp -s ${REL}/fixtures/frozen.bin tests/consumer.test.ts`
+  const command = `cmp -s ${REL}/execution/frozen.bin tests/consumer.test.ts`
   await writeFile(
     packetPath,
     withFrontmatter(await readFile(packetPath, "utf8"), {
@@ -350,7 +358,7 @@ test("architect copy actions demonstrate byte-exact large artifact handling with
     actions: [
       {
         name: "copy-frozen",
-        command: `mkdir -p tests && cp ${REL}/fixtures/frozen.bin tests/consumer.test.ts`,
+        command: `mkdir -p tests && cp ${REL}/execution/frozen.bin tests/consumer.test.ts`,
         scope: "task",
       },
     ],
@@ -359,7 +367,7 @@ test("architect copy actions demonstrate byte-exact large artifact handling with
   const plan = await manifest(root, checks)
   expect((await verifyPlanningExecution(root, plan)).join("\n")).toContain("copy-frozen")
   expect(await Bun.file(join(root, "tests/consumer.test.ts")).exists()).toBe(false)
-  expect(await Bun.file(join(root, REL, "fixtures/frozen.bin")).bytes()).toEqual(
+  expect(await Bun.file(join(root, REL, "execution/frozen.bin")).bytes()).toEqual(
     new Uint8Array(artifact),
   )
 })
@@ -437,7 +445,7 @@ test("new-plan feasibility does not require future task or full integration impl
     constraints: check.tasks.map((task) => ({
       task,
       name: "dependency-api-and-runner",
-      sources: [`${REL}/fixtures/probe.ts`],
+      sources: [`${REL}/execution/probe.ts`],
       checks: [{ name: "baseline-sample", command: check.command }],
     })),
   }))
@@ -879,4 +887,190 @@ test("a preserved bootstrap missing dependencies is proved with architect action
   const evidence = await verifyRepairFeasibility(root, SLUG)
   expect(evidence.join("\n")).toContain("actual task gates passed against preserved implementation")
   expect(await Bun.file(join(saved.tasks.bootstrap!.worktree, "bun.lock")).exists()).toBe(false)
+})
+
+async function snapshotRepository(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "makina-snapshot-"))
+  roots.push(root)
+  const repository = join(root, "repository")
+  await mkdir(repository)
+  await gitOk(repository, ["init", "-q", "-b", "main"])
+  await gitOk(repository, ["config", "user.name", "test"])
+  await gitOk(repository, ["config", "user.email", "test@example.invalid"])
+  await writeFile(join(repository, "tracked.txt"), "base\n")
+  await commit(repository)
+  return repository
+}
+
+test("checkout snapshots never run configured diff programs and see edits textconv would hide", async () => {
+  const repository = await snapshotRepository()
+  const marker = join(repository, "..", "diff-program-ran")
+  const program = `sh -c 'printf ran > "${marker}"; echo constant' --`
+  await mkdir(join(repository, ".git/info"), { recursive: true })
+  await writeFile(join(repository, ".git/info/attributes"), "tracked.txt diff=constant\n")
+  await gitOk(repository, ["config", "diff.constant.textconv", program])
+  await gitOk(repository, ["config", "diff.external", program])
+  await writeFile(join(repository, "tracked.txt"), "first edit\n")
+  const first = await checkoutSnapshot(repository)
+  await writeFile(join(repository, "tracked.txt"), "second edit\n")
+  expect(await checkoutSnapshot(repository)).not.toBe(first)
+  await gitOk(repository, ["add", "tracked.txt"])
+  const staged = await checkoutSnapshot(repository)
+  await writeFile(join(repository, "tracked.txt"), "third edit\n")
+  await gitOk(repository, ["add", "tracked.txt"])
+  expect(await checkoutSnapshot(repository)).not.toBe(staged)
+  expect(await Bun.file(marker).exists()).toBe(false)
+})
+
+test("checkout snapshots frame untracked records so shifted bytes cannot alias", async () => {
+  const repository = await snapshotRepository()
+  const mode = 0o644
+  const write = async (path: string, text: string) => {
+    await writeFile(join(repository, path), text)
+    await chmod(join(repository, path), mode)
+  }
+  // Unframed, moving b's record header between the two files' bytes left the stream unchanged.
+  const header = `["b",${REGULAR_FILE_MODE}]`
+  await write("a", "")
+  await write("b", `${header}payload`)
+  const leading = await checkoutSnapshot(repository)
+  await write("a", header)
+  await write("b", "payload")
+  expect(await checkoutSnapshot(repository)).not.toBe(leading)
+})
+
+test("checkout snapshots fold in untracked nested repositories instead of throwing", async () => {
+  const repository = await snapshotRepository()
+  const nested = join(repository, "nested")
+  await mkdir(nested)
+  await gitOk(nested, ["init", "-q", "-b", "main"])
+  await writeFile(join(nested, "inner.txt"), "one\n")
+  const unborn = await checkoutSnapshot(repository)
+  await writeFile(join(nested, "inner.txt"), "two\n")
+  const edited = await checkoutSnapshot(repository)
+  expect(edited).not.toBe(unborn)
+  await gitOk(nested, ["add", "inner.txt"])
+  expect(await checkoutSnapshot(repository)).not.toBe(edited)
+  expect(await checkoutSnapshot(repository)).toBe(await checkoutSnapshot(repository))
+})
+
+test("pending selection and applicable constraints share one definition", async () => {
+  const { plan } = await fixture()
+  const done = plan.tasks.map((task) =>
+    task.id === "bootstrap" ? { ...task, status: "done" as const } : task,
+  )
+  expect(pendingTasks({ tasks: done }).map((task) => task.id)).toEqual(["consumer"])
+  const proof = { name: "proof", command: "git diff --check", scope: "task" as const }
+  const constraint = (task: string) => ({ task, name: task, sources: ["x"], checks: [proof] })
+  const grouped = {
+    ...plan.executionChecks![1]!,
+    tasks: ["bootstrap", "consumer"],
+    constraints: [constraint("bootstrap"), constraint("consumer"), constraint("other")],
+  }
+  expect(
+    applicableConstraints(grouped, new Set(["consumer", "other"])).map((entry) => entry.task),
+  ).toEqual(["consumer"])
+  const integration = {
+    ...plan.executionChecks![2]!,
+    constraints: [constraint("$integration"), constraint("consumer")],
+  }
+  expect(
+    applicableConstraints(integration, new Set(["consumer"])).map((entry) => entry.task),
+  ).toEqual(["$integration"])
+})
+
+test("misspelled execution keys block readiness while the plan still loads", async () => {
+  const { plan } = await fixture()
+  const raw = executionChecks()
+  const misspelled = parseExecutionChecks([
+    raw[0],
+    {
+      ...raw[1],
+      constraint: [{ task: "consumer", name: "typo", sources: ["x"], checks: [] }],
+      fixtures: [{ ...raw[1]!.fixtures[0], mode: "copy" }],
+    },
+    raw[2],
+  ])!
+  const issue = executionIssue({ ...plan, executionChecks: misspelled })
+  expect(issue).toContain("execution_checks[1].constraint")
+  expect(issue).toContain("execution_checks[1].fixtures[0].mode")
+  const singular = parseExecutionChecks([raw[0], { ...raw[1], fixture: raw[1]!.fixtures }, raw[2]])!
+  expect(executionIssue({ ...plan, executionChecks: singular })).toContain(
+    "execution_checks[1].fixture",
+  )
+  expect(() => parseExecutionChecks([raw[0], { ...raw[1], name: "" }])).toThrow(
+    "execution_checks[1] needs a non-empty name",
+  )
+  expect(() => parseExecutionChecks([{ ...raw[0], role: "reviewer" }])).toThrow(
+    "execution_checks[0]: execution check role",
+  )
+  expect(() =>
+    parseExecutionChecks([{ ...raw[0], actions: [{ name: "x", command: "" }] }]),
+  ).toThrow("execution_checks[0].actions[0] needs a non-empty command")
+})
+
+test("integration witnesses cannot claim copy authority or seed gated-only targets", async () => {
+  const { plan } = await fixture()
+  const [bootstrap, consumer, integration] = plan.executionChecks!
+  const route = (check: typeof integration) => ({
+    ...plan,
+    executionChecks: [bootstrap!, consumer!, check!],
+  })
+  expect(executionIssue(route({ ...integration!, operations: ["edit"] }))).toBeUndefined()
+  expect(executionIssue(route({ ...integration!, operations: ["edit", "copy"] }))).toContain(
+    "cannot claim copy/shell operations",
+  )
+  const seeded = {
+    ...integration!,
+    fixtures: [{ source: `${REL}/execution/probe.ts`, target: "legacy/only.ts" }],
+  }
+  const owner = { ...plan.tasks[1]!, id: "legacy", touches: ["legacy/only.ts"] }
+  expect(
+    executionIssue({ ...route(seeded), tasks: [...plan.tasks, { ...owner, gated: true }] }),
+  ).toContain("fixture must use approved")
+  expect(
+    executionIssue({ ...route(seeded), tasks: [...plan.tasks, { ...owner, status: "done" }] }),
+  ).toBeUndefined()
+})
+
+test("fixture sources come from the plan record's execution directory wherever the plan lives", async () => {
+  const { root, plan } = await fixture()
+  expect(await planRecordPrefix(root, plan)).toBe(`${REL}/`)
+  await expect(planRecordPrefix(root, { dir: root })).rejects.toThrow("inside the checkout")
+  await expect(planRecordPrefix(join(root, REL), { dir: root })).rejects.toThrow(
+    "inside the checkout",
+  )
+  const [bootstrap, consumer, integration] = plan.executionChecks!
+  const outside = {
+    ...consumer!,
+    fixtures: [{ source: `${REL}/install.ts`, target: "tests/consumer.test.ts" }],
+  }
+  expect(
+    executionIssue({ ...plan, executionChecks: [bootstrap!, outside, integration!] }),
+  ).toContain(`approved ${REL}/execution/ sources`)
+  const custom = "plans/custom/"
+  const relocated = plan.executionChecks!.map((check) => ({
+    ...check,
+    fixtures: check.fixtures?.map((entry) => ({
+      ...entry,
+      source: entry.source.replace(`${REL}/`, custom),
+    })),
+  }))
+  expect(executionIssue({ ...plan, executionChecks: relocated }, custom)).toBeUndefined()
+  expect(executionIssue({ ...plan, executionChecks: relocated })).toContain("fixture must use")
+})
+
+test("baseline audit reports an uninspectable baseline once and honours cancellation", async () => {
+  const { root, plan } = await fixture()
+  const issues = await executionBaselineIssues(root, plan, {
+    baselineRef: "refs/heads/absent",
+    integrationBaselineRef: "refs/heads/absent",
+  })
+  expect(issues).toEqual([
+    "execution baseline 'refs/heads/absent' cannot be inspected; no cited source or fixture can be verified",
+  ])
+  expect(await executionBaselineIssues(root, plan)).toEqual([])
+  const controller = new AbortController()
+  controller.abort()
+  await expect(executionBaselineIssues(root, plan, { signal: controller.signal })).rejects.toThrow()
 })

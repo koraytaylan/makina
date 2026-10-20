@@ -1,11 +1,18 @@
 import { lstat } from "node:fs/promises"
 import { join } from "node:path"
-import { INTEGRATION_EXECUTION } from "./executionContract.ts"
+import {
+  applicableConstraints,
+  INTEGRATION_EXECUTION,
+  pendingTasks,
+  planRecordPrefix,
+} from "./executionContract.ts"
 import { git } from "./git.ts"
 import type { ExecutionCheck, Plan } from "./types.ts"
 
 const REGULAR_FILE_MODES = new Set(["100644", "100755"])
 const OUTPUT_SEPARATOR = /\s+/u
+/** Bounded Git fan-out: plans may cite dozens of sources on constrained hosts. */
+const INSPECTION_CONCURRENCY = 8
 
 /** Options for the cheap pre-execution source and fixture audit. */
 export interface ExecutionBaselineOptions {
@@ -16,112 +23,123 @@ export interface ExecutionBaselineOptions {
   allowPlanWorkingTree?: boolean
 }
 
-interface BaselineContext {
-  root: string
-  plan: Plan
-  pending: Set<string>
-  baselineRef: string
-  integrationRef: string
-  options: ExecutionBaselineOptions
+/** One cited path and the message prefix naming where the plan cites it. */
+interface BaselineSubject {
+  ref: string
+  path: string
+  label: string
 }
+
+const inspectionKey = (ref: string, path: string) => `${ref}\0${path}`
 
 /**
  * Reject execution witnesses whose constraint or fixture sources are absent
  * from the baseline they claim to prove. Sources are proof inputs, not future
  * task outputs: a prerequisite-owned file created by this plan is listed under
  * `touches` and cannot be cited until a later baseline already contains it.
+ * Each distinct path is inspected once, with bounded concurrency, and an
+ * uninspectable baseline is reported once rather than per path.
  */
 export async function executionBaselineIssues(
   root: string,
   plan: Plan,
   options: ExecutionBaselineOptions = {},
 ): Promise<string[]> {
+  options.signal?.throwIfAborted()
   const baselineRef = options.baselineRef ?? "HEAD"
-  const context: BaselineContext = {
-    root,
-    plan,
-    pending: new Set(
-      plan.tasks.filter((task) => !task.gated && task.status !== "done").map((task) => task.id),
-    ),
-    baselineRef,
-    integrationRef: options.integrationBaselineRef ?? baselineRef,
-    options,
-  }
-  const issues = await Promise.all(
-    (plan.executionChecks ?? []).map((check) => checkBaselineIssues(check, context)),
+  const integrationRef = options.integrationBaselineRef ?? baselineRef
+  const pending = new Set(pendingTasks(plan).map((task) => task.id))
+  const subjects = (plan.executionChecks ?? []).flatMap((check) =>
+    checkSubjects(check, pending, baselineRef, integrationRef),
   )
-  return [...new Set(issues.flat())]
+  const refs = [...new Set(subjects.map((subject) => subject.ref))]
+  const refIssues = await boundedMap(refs, options.signal, async (ref) =>
+    (await git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{tree}`])).code === 0
+      ? undefined
+      : `execution baseline '${ref}' cannot be inspected; no cited source or fixture can be verified`,
+  )
+  const invalid = new Set(refs.filter((_, index) => refIssues[index] !== undefined))
+  const recordPrefix = options.allowPlanWorkingTree ? await planRecordPrefix(root, plan) : undefined
+  const unique = new Map<string, BaselineSubject>()
+  for (const subject of subjects) {
+    if (!invalid.has(subject.ref)) unique.set(inspectionKey(subject.ref, subject.path), subject)
+  }
+  const inspected = [...unique.values()]
+  const outcomes = await boundedMap(inspected, options.signal, (subject) =>
+    baselinePathIssue(root, subject, recordPrefix),
+  )
+  const outcome = new Map(
+    inspected.map((subject, index) => [inspectionKey(subject.ref, subject.path), outcomes[index]]),
+  )
+  const issues = subjects.flatMap((subject) => {
+    const issue = outcome.get(inspectionKey(subject.ref, subject.path))
+    return issue ? [`${subject.label} ${issue}`] : []
+  })
+  return [
+    ...new Set([...refIssues.filter((issue): issue is string => issue !== undefined), ...issues]),
+  ]
 }
 
-async function checkBaselineIssues(
+/** Cited paths of a check that still has pending work, sources before fixtures. */
+function checkSubjects(
   check: ExecutionCheck,
-  context: BaselineContext,
-): Promise<string[]> {
-  context.options.signal?.throwIfAborted()
+  pending: ReadonlySet<string>,
+  baselineRef: string,
+  integrationRef: string,
+): BaselineSubject[] {
   const integration = check.tasks.includes(INTEGRATION_EXECUTION)
-  if (!(integration || check.tasks.some((id) => context.pending.has(id)))) return []
-  const constraints = (check.constraints ?? []).filter(
-    (constraint) => integration || context.pending.has(constraint.task),
+  if (!(integration || check.tasks.some((id) => pending.has(id)))) return []
+  const ref = integration ? integrationRef : baselineRef
+  const sources = applicableConstraints(check, pending).flatMap((constraint) =>
+    constraint.sources.map((path) => ({
+      ref,
+      path,
+      label: `execution check '${check.name}' constraint '${constraint.task}' source '${path}'`,
+    })),
   )
-  const ref = integration ? context.integrationRef : context.baselineRef
-  const [sources, fixtures] = await Promise.all([
-    sourceIssuesFor(check, constraints, ref, context),
-    fixtureIssuesFor(check, ref, context),
-  ])
+  const fixtures = (check.fixtures ?? []).map((fixture) => ({
+    ref,
+    path: fixture.source,
+    label: `execution check '${check.name}' fixture source '${fixture.source}'`,
+  }))
   return [...sources, ...fixtures]
 }
 
-async function sourceIssuesFor(
-  check: ExecutionCheck,
-  constraints: NonNullable<ExecutionCheck["constraints"]>,
-  ref: string,
-  context: BaselineContext,
-): Promise<string[]> {
-  const issues = await Promise.all(
-    constraints.flatMap((constraint) =>
-      constraint.sources.map(async (source) => {
-        const issue = await baselinePathIssue(ref, source, context)
-        return issue
-          ? `execution check '${check.name}' constraint '${constraint.task}' source '${source}' ${issue}`
-          : undefined
-      }),
-    ),
+/** Map in input order with at most {@link INSPECTION_CONCURRENCY} calls in flight. */
+async function boundedMap<T, R>(
+  items: readonly T[],
+  signal: AbortSignal | undefined,
+  work: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  const worker = async (): Promise<void> => {
+    const index = next
+    if (index >= items.length) return
+    next += 1
+    signal?.throwIfAborted()
+    results[index] = await work(items[index] as T)
+    return worker()
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(INSPECTION_CONCURRENCY, items.length) }, () => worker()),
   )
-  return issues.filter((issue): issue is string => issue !== undefined)
-}
-
-async function fixtureIssuesFor(
-  check: ExecutionCheck,
-  ref: string,
-  context: BaselineContext,
-): Promise<string[]> {
-  const issues = await Promise.all(
-    (check.fixtures ?? []).map(async (fixture) => {
-      const issue = await baselinePathIssue(ref, fixture.source, context)
-      return issue
-        ? `execution check '${check.name}' fixture source '${fixture.source}' ${issue}`
-        : undefined
-    }),
-  )
-  return issues.filter((issue): issue is string => issue !== undefined)
+  return results
 }
 
 async function baselinePathIssue(
-  ref: string,
-  path: string,
-  context: BaselineContext,
+  root: string,
+  { ref, path }: BaselineSubject,
+  recordPrefix: string | undefined,
 ): Promise<string | undefined> {
-  const tree = await git(context.root, ["ls-tree", ref, "--", path])
+  const tree = await git(root, ["ls-tree", ref, "--", path])
   if (tree.code !== 0) return `cannot be inspected at baseline '${ref}'`
   const mode = tree.stdout.trim().split(OUTPUT_SEPARATOR)[0]
   if (!mode) {
     // Authoring validation may see plan-owned files before their checkpoint commit;
     // execution readiness in a fresh checkout never relies on an uncommitted tree.
-    if (
-      context.options.allowPlanWorkingTree &&
-      path.startsWith(`docs/plans/${context.plan.slug}/`)
-    ) {
-      const info = await lstat(join(context.root, path)).catch((error: NodeJS.ErrnoException) => {
+    if (recordPrefix !== undefined && path.startsWith(recordPrefix)) {
+      const info = await lstat(join(root, path)).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT") throw error
       })
       if (info?.isFile()) return undefined

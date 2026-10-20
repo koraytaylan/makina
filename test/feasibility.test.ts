@@ -95,6 +95,30 @@ test("feasibility requires a unique source/witness/check row for every runnable 
   ).toContain("unstarted")
 })
 
+test("feasibility rows may omit the trailing pipe and must name tasks of the plan", async () => {
+  const { plan } = await fixture()
+  const row =
+    "| proof | Preserved sidebar 28 and padding 3 | Detail width is terminal minus sidebar minus padding | budget |"
+  expect(plan.architecture).toContain(row)
+  expect(
+    feasibilityIssue({ ...plan, architecture: plan.architecture.replace(row, row.slice(0, -2)) }),
+  ).toBeUndefined()
+  expect(
+    feasibilityIssue({
+      ...plan,
+      architecture: plan.architecture.replace(row, `${row}\n| retired | Old | Old | budget |`),
+    }),
+  ).toContain("unknown task 'retired'")
+  const done = { ...plan.tasks[0]!, id: "landed", status: "done" as const }
+  expect(
+    feasibilityIssue({
+      ...plan,
+      tasks: [...plan.tasks, done],
+      architecture: plan.architecture.replace(row, `${row}\n| landed | Old | Old | budget |`),
+    }),
+  ).toBeUndefined()
+})
+
 test("a source-backed impossible width budget fails execution, not just document review", async () => {
   const { root, plan } = await fixture("test 24 -ge 31")
   await expect(runPlanPreflight(plan, root, () => undefined)).rejects.toThrow(

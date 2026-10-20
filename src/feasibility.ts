@@ -1,7 +1,7 @@
-import { join, relative } from "node:path"
+import { join } from "node:path"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
-import { executionIssue } from "./executionContract.ts"
+import { executionIssue, pendingTasks, planRecordPrefix } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
 import { currentBranch, isGitRepo, revParse, statusClean } from "./git.ts"
 import { isolatedCheckout, replayPlanBlockers, runExecutionChecks } from "./lifecycle.ts"
@@ -16,6 +16,7 @@ const FEASIBILITY_SECTION = /^## Feasibility\s*\n([\s\S]*?)(?=^## |$(?![\s\S]))/
 const TABLE_COLUMNS = 4
 const TABLE_HEADER_ROWS = 2
 const TABLE_DELIMITER = /(?<!\\)\|/u
+const TABLE_EDGE_PIPES = /^\||(?<!\\)\|$/gu
 
 /** Optional host catalog lookup; it never selects a replacement model. */
 export type ReadinessModelLookup = (model: string, root: string) => Promise<boolean>
@@ -48,20 +49,9 @@ export function feasibilityIssue(plan: Plan): string | undefined {
     return `plan ${plan.slug} must declare baseline-only preflight_checks before it can be called implementation-ready`
   }
   const section = FEASIBILITY_SECTION.exec(plan.architecture)?.[1] ?? ""
-  const rows = section
-    .split("\n")
-    .filter((line) => line.trim().startsWith("|"))
-    .map((line) =>
-      line
-        .trim()
-        .slice(1, -1)
-        .split(TABLE_DELIMITER)
-        .map((cell) => cell.trim().replaceAll("`", "")),
-    )
-  for (const task of plan.tasks.filter(
-    (candidate) => !candidate.gated && candidate.status !== "done",
-  )) {
-    const matches = rows.slice(TABLE_HEADER_ROWS).filter((candidate) => candidate[0] === task.id)
+  const rows = feasibilityRows(section)
+  for (const task of pendingTasks(plan)) {
+    const matches = rows.filter((candidate) => candidate[0] === task.id)
     const row = matches[0]
     if (matches.length !== 1 || !row || row.length !== TABLE_COLUMNS || row.some((cell) => !cell)) {
       return `ARCHITECTURE.md ## Feasibility must cover task '${task.id}' exactly once: task | constraints and sources | compatibility witness | preflight check`
@@ -70,7 +60,30 @@ export function feasibilityIssue(plan: Plan): string | undefined {
       return `task '${task.id}' feasibility witness names an unavailable preflight check '${row[3]}'`
     }
   }
-  return undefined
+  return staleRowIssue(plan, rows)
+}
+
+/** Rows for done or gated tasks are legitimate; a row naming no task of the plan is stale. */
+function staleRowIssue(plan: Plan, rows: string[][]): string | undefined {
+  const known = new Set(plan.tasks.map((task) => task.id))
+  const stale = rows.find((row) => !known.has(row[0] ?? ""))
+  if (!stale) return undefined
+  return `ARCHITECTURE.md ## Feasibility row names unknown task '${stale[0] ?? ""}'; every row must name a task of this plan`
+}
+
+/** Data rows of the feasibility table; GFM allows a row to omit its trailing pipe. */
+function feasibilityRows(section: string): string[][] {
+  return section
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("|"))
+    .slice(TABLE_HEADER_ROWS)
+    .map((line) =>
+      line
+        .replace(TABLE_EDGE_PIPES, "")
+        .split(TABLE_DELIMITER)
+        .map((cell) => cell.trim().replaceAll("`", "")),
+    )
 }
 
 /**
@@ -140,7 +153,7 @@ export async function implementationReadiness(
   }
   const issue = verificationIssue(baseline.plan, config)
   if (issue) return `refused: ${issue}`
-  const executionError = executionIssue(baseline.plan)
+  const executionError = executionIssue(baseline.plan, await planRecordPrefix(root, baseline.plan))
   if (executionError) return `refused: ${executionError}`
   await runPlanPreflight(baseline.plan, root, options.log, options.signal)
   await runExecutionChecks(root, baseline.plan, options.log, {
@@ -183,7 +196,7 @@ export async function verifyPlanningExecution(
 ): Promise<string[]> {
   const evidence: string[] = []
   await isolatedCheckout(root, "HEAD", async (directory) => {
-    const relPath = relative(root, plan.dir)
+    const relPath = (await planRecordPrefix(root, plan)).slice(0, -1)
     const isolated = { ...plan, dir: join(directory, relPath), relPath }
     await runPlanPreflight(isolated, directory, (line) => evidence.push(line), signal)
     evidence.push(...(await runExecutionChecks(directory, isolated, () => undefined, { signal })))

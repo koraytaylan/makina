@@ -1,8 +1,74 @@
+import { realpath } from "node:fs/promises"
+import { isAbsolute, relative, sep } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { parsePlanChecks } from "./planChecks.ts"
-import type { ExecutionCheck, ExecutionConstraint, Plan, Task } from "./types.ts"
+import type { ExecutionCheck, ExecutionConstraint, Gate, Plan, Task } from "./types.ts"
 
 export const INTEGRATION_EXECUTION = "$integration"
+
+/** Fixture sources are approved plan artifacts under this plan-record subdirectory. */
+export const EXECUTION_FIXTURE_DIRECTORY = "execution/"
+
+const GATE_FIELDS = ["name", "command", "timeout_ms", "scope", "inputs"]
+const CHECK_FIELDS = new Set([
+  ...GATE_FIELDS,
+  "role",
+  "tasks",
+  "actions",
+  "fixtures",
+  "operations",
+  "constraints",
+])
+const CONSTRAINT_FIELDS = new Set(["task", "name", "sources", "checks"])
+const FIXTURE_FIELDS = new Set(["source", "target"])
+const PROOF_FIELDS = new Set(GATE_FIELDS)
+const LEADING_CHECKS = /^checks(?=\[|\s)/u
+const LOCATED = /^execution_checks/u
+/** Undeclared authored keys survive object spreads but never serialization. */
+const UNDECLARED_FIELDS = Symbol("undeclared execution fields")
+
+type ParsedExecutionCheck = ExecutionCheck & { [UNDECLARED_FIELDS]?: string[] }
+
+/** Runnable work not yet accepted: the scope of every execution-readiness witness. */
+export function pendingTasks(plan: Pick<Plan, "tasks">): Task[] {
+  return plan.tasks.filter((task) => !task.gated && task.status !== "done")
+}
+
+/**
+ * Constraints a check must prove now: only `$integration` constraints on the
+ * integration witness, otherwise only constraints of pending tasks the check
+ * itself represents.
+ */
+export function applicableConstraints(
+  check: ExecutionCheck,
+  pendingIds: ReadonlySet<string>,
+): ExecutionConstraint[] {
+  const constraints = check.constraints ?? []
+  if (check.tasks.includes(INTEGRATION_EXECUTION))
+    return constraints.filter((constraint) => constraint.task === INTEGRATION_EXECUTION)
+  return constraints.filter(
+    (constraint) => check.tasks.includes(constraint.task) && pendingIds.has(constraint.task),
+  )
+}
+
+/** Authoring location of a plan record before it is resolved against a checkout. */
+export function defaultPlanRecordPrefix(plan: Pick<Plan, "slug">): string {
+  return `docs/plans/${plan.slug}/`
+}
+
+/**
+ * Checkout-relative, slash-terminated plan-record prefix derived from the
+ * canonical checkout and plan directory, so plans resolved outside
+ * `docs/plans` are judged where they actually live.
+ * @throws {Error} When the plan directory is not strictly inside the checkout.
+ */
+export async function planRecordPrefix(root: string, plan: Pick<Plan, "dir">): Promise<string> {
+  const [canonicalRoot, canonicalPlan] = await Promise.all([realpath(root), realpath(plan.dir)])
+  const rel = relative(canonicalRoot, canonicalPlan)
+  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+    throw new Error(`plan record must be inside the checkout: ${plan.dir}`)
+  return `${rel.split(sep).join("/")}/`
+}
 
 /** Require literal checkout-relative file paths; fixture seeding never writes Git or factory state. */
 export function executionPath(value: unknown): value is string {
@@ -18,44 +84,106 @@ export function executionPath(value: unknown): value is string {
   )
 }
 
+/** Name the execution entry in a parse failure without changing the error's class. */
+function located<T>(where: string, parse: () => T): T {
+  try {
+    return parse()
+  } catch (error) {
+    if (error instanceof Error && !LOCATED.test(error.message)) {
+      error.message = LEADING_CHECKS.test(error.message)
+        ? error.message.replace(LEADING_CHECKS, where)
+        : `${where}: ${error.message}`
+    }
+    throw error
+  }
+}
+
+function undeclaredFields(value: unknown, allowed: ReadonlySet<string>, where: string): string[] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return []
+  return Object.keys(value)
+    .filter((key) => !allowed.has(key))
+    .map((key) => `${where}.${key}`)
+}
+
+function listEntries(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+/** Collect every unsupported authored key; reported at readiness so older plans stay loadable. */
+function checkUndeclaredFields(raw: Record<string, unknown>, where: string): string[] {
+  return [
+    ...undeclaredFields(raw, CHECK_FIELDS, where),
+    ...listEntries(raw.actions).flatMap((action, index) =>
+      undeclaredFields(action, PROOF_FIELDS, `${where}.actions[${index}]`),
+    ),
+    ...listEntries(raw.fixtures).flatMap((fixture, index) =>
+      undeclaredFields(fixture, FIXTURE_FIELDS, `${where}.fixtures[${index}]`),
+    ),
+    ...listEntries(raw.constraints).flatMap((constraint, index) => {
+      const at = `${where}.constraints[${index}]`
+      return [
+        ...undeclaredFields(constraint, CONSTRAINT_FIELDS, at),
+        ...listEntries((constraint as Record<string, unknown> | null)?.checks).flatMap(
+          (proof, proofIndex) =>
+            undeclaredFields(proof, PROOF_FIELDS, `${at}.checks[${proofIndex}]`),
+        ),
+      ]
+    }),
+  ]
+}
+
 /** Parse approved execution witnesses without allowing developer witnesses to acquire raw shell steps. */
 export function parseExecutionChecks(value: unknown): ExecutionCheck[] | undefined {
   if (value === undefined) return undefined
-  const gates = parsePlanChecks(value, "integration")!
+  const gates = located("execution_checks", () => parsePlanChecks(value, "integration")!)
   return gates.map((gate, index) => {
+    const where = `execution_checks[${index}]`
     const raw = (value as Record<string, unknown>[])[index]!
-    if (raw.role !== "developer" && raw.role !== "architect")
-      throw new Error("execution check role must be developer or architect")
-    const tasks = executionTasks(raw.tasks)
-    const actions = parsePlanChecks(raw.actions, "task")
-    if (actions && raw.role !== "architect")
-      throw new Error("execution shell actions require an architect-owned task")
-    if (gate.inputs || actions?.some((action) => action.inputs))
-      throw new Error("execution witnesses and actions must run uncached")
-    const fixtures = parseFixtures(raw.fixtures)
-    const operations = parseOperations(raw.operations)
-    const constraints = parseConstraints(raw.constraints)
-    return {
-      ...gate,
-      tasks,
-      role: raw.role,
-      ...(actions ? { actions } : {}),
-      ...(fixtures ? { fixtures } : {}),
-      ...(operations ? { operations } : {}),
-      constraints,
-    }
+    return located(where, () => parseExecutionCheck(gate, raw, where))
   })
 }
 
-function parseConstraints(value: unknown): ExecutionConstraint[] | undefined {
+function parseExecutionCheck(
+  gate: Gate,
+  raw: Record<string, unknown>,
+  where: string,
+): ExecutionCheck {
+  if (raw.role !== "developer" && raw.role !== "architect")
+    throw new Error("execution check role must be developer or architect")
+  const tasks = executionTasks(raw.tasks)
+  const actions = located(`${where}.actions`, () => parsePlanChecks(raw.actions, "task"))
+  if (actions && raw.role !== "architect")
+    throw new Error("execution shell actions require an architect-owned task")
+  if (gate.inputs || actions?.some((action) => action.inputs))
+    throw new Error("execution witnesses and actions must run uncached")
+  const fixtures = parseFixtures(raw.fixtures)
+  const operations = parseOperations(raw.operations)
+  const constraints = parseConstraints(raw.constraints, where)
+  const undeclared = checkUndeclaredFields(raw, where)
+  const check: ParsedExecutionCheck = {
+    ...gate,
+    tasks,
+    role: raw.role,
+    ...(actions ? { actions } : {}),
+    ...(fixtures ? { fixtures } : {}),
+    ...(operations ? { operations } : {}),
+    constraints,
+  }
+  if (undeclared.length) check[UNDECLARED_FIELDS] = undeclared
+  return check
+}
+
+function parseConstraints(value: unknown, where: string): ExecutionConstraint[] | undefined {
   if (value === undefined) return undefined
   if (!(Array.isArray(value) && value.length))
     throw new Error("execution constraints must be a nonempty list")
-  return value.map((entry: unknown) => {
+  return value.map((entry: unknown, index) => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry))
       throw new Error("execution constraint must be an object")
     const raw = entry as Record<string, unknown>
-    const checks = parsePlanChecks(raw.checks, "task")
+    const checks = located(`${where}.constraints[${index}].checks`, () =>
+      parsePlanChecks(raw.checks, "task"),
+    )
     if (
       typeof raw.task !== "string" ||
       !raw.task ||
@@ -120,13 +248,20 @@ function parseFixture(value: unknown): { source: string; target: string } {
   return { source, target }
 }
 
-/** Validate the entire pending-task execution route, not merely a baseline compatibility table. */
-export function executionIssue(plan: Plan): string | undefined {
-  const pending = plan.tasks.filter((task) => !task.gated && task.status !== "done")
+/**
+ * Validate the entire pending-task execution route, not merely a baseline
+ * compatibility table. `recordPrefix` is the checkout-relative plan-record
+ * prefix from {@link planRecordPrefix}; it defaults to the authoring location.
+ */
+export function executionIssue(
+  plan: Plan,
+  recordPrefix = defaultPlanRecordPrefix(plan),
+): string | undefined {
+  const pending = pendingTasks(plan)
   if (!plan.executionChecks?.length)
     return `plan ${plan.slug} must declare execution_checks covering every pending task's role, preparation and proof route`
   for (const check of plan.executionChecks) {
-    const issue = executionCheckIssue(plan, check)
+    const issue = executionCheckIssue(plan, check, recordPrefix)
     if (issue) return issue
   }
   for (const task of pending) {
@@ -140,24 +275,32 @@ export function executionIssue(plan: Plan): string | undefined {
   return undefined
 }
 
-function executionCheckIssue(plan: Plan, check: ExecutionCheck): string | undefined {
+function executionCheckIssue(
+  plan: Plan,
+  check: ExecutionCheck,
+  recordPrefix: string,
+): string | undefined {
+  const undeclared = (check as ParsedExecutionCheck)[UNDECLARED_FIELDS]
+  if (undeclared?.length)
+    return `execution check '${check.name}' declares unsupported field(s) ${undeclared.join(", ")}; a misspelled key would silently drop its obligation`
   if (check.actions?.length && check.role !== "architect")
     return `execution check '${check.name}' requires architect authority for shell actions`
   if (check.tasks.includes(INTEGRATION_EXECUTION)) {
-    return integrationIssue(plan, check)
+    return integrationIssue(plan, check, recordPrefix)
   }
   const represented = check.tasks.map((id) =>
     plan.tasks.find((task) => task.id === id && !task.gated),
   )
   if (represented.some((task) => !task))
     return `execution check '${check.name}' names an unknown or gated task`
-  const tasks = (represented as Task[]).filter((task) => task.status !== "done")
-  if (!tasks.length) return undefined
-  if (tasks.some((task) => (task!.role === "architect" ? "architect" : "developer") !== check.role))
-    return `execution check '${check.name}' does not match its tasks' implementation role`
-  if (
-    tasks.some((task) => !isDeepStrictEqual(task!.setupChecks ?? [], tasks[0]!.setupChecks ?? []))
+  const tasks = represented.filter(
+    (task): task is Task => task !== undefined && task.status !== "done",
   )
+  const [first] = tasks
+  if (!first) return undefined
+  if (tasks.some((task) => (task.role === "architect" ? "architect" : "developer") !== check.role))
+    return `execution check '${check.name}' does not match its tasks' implementation role`
+  if (tasks.some((task) => !isDeepStrictEqual(task.setupChecks ?? [], first.setupChecks ?? [])))
     return `execution check '${check.name}' groups tasks with different preparation routes`
   const authorityIssue = operationIssue(check)
   if (authorityIssue) return authorityIssue
@@ -169,17 +312,26 @@ function executionCheckIssue(plan: Plan, check: ExecutionCheck): string | undefi
   if (
     !check.constraints &&
     tasks.some(
-      (task) =>
-        task!.checks?.length && !task!.checks.some((gate) => gate.command === check.command),
+      (task) => task.checks?.length && !task.checks.some((gate) => gate.command === check.command),
     )
   )
     return `execution check '${check.name}' must execute an actual approved packet check for each represented task, not a generic environment probe`
-  return fixtureOwnershipIssue(plan, check, tasks as Task[])
+  return fixtureOwnershipIssue(
+    check,
+    tasks.map((task) => prerequisitePaths(plan, task)),
+    recordPrefix,
+  )
 }
 
-function integrationIssue(plan: Plan, check: ExecutionCheck): string | undefined {
+function integrationIssue(
+  plan: Plan,
+  check: ExecutionCheck,
+  recordPrefix: string,
+): string | undefined {
   if (check.tasks.length !== 1 || check.role !== "architect" || check.actions?.length)
     return "integration execution witness must name only $integration, use the architect role and rely on approved setup rather than shell actions"
+  if (check.operations?.some((operation) => operation !== "edit"))
+    return `execution check '${check.name}' cannot claim copy/shell operations: the integration witness has no shell actions to demonstrate them`
   const constraintError = constraintIssue(check, [INTEGRATION_EXECUTION])
   if (constraintError) return constraintError
   if (
@@ -188,19 +340,21 @@ function integrationIssue(plan: Plan, check: ExecutionCheck): string | undefined
     !plan.checks.some((gate) => gate.command === check.command)
   )
     return `execution check '${check.name}' must execute an actual approved integration check, not a generic environment probe`
-  return fixtureOwnershipIssue(plan, check, plan.tasks)
+  const runnable = plan.tasks.filter((task) => !task.gated).flatMap((task) => task.touches)
+  return fixtureOwnershipIssue(check, [runnable], recordPrefix)
 }
 
 function constraintIssue(check: ExecutionCheck, pending: string[]): string | undefined {
-  if (!check.constraints) return undefined // Legacy exact-gate witnesses remain explicit opt-in proofs.
-  if (check.constraints.some((constraint) => !check.tasks.includes(constraint.task)))
+  const constraints = check.constraints
+  if (!constraints) return undefined // Legacy exact-gate witnesses remain explicit opt-in proofs.
+  if (constraints.some((constraint) => !check.tasks.includes(constraint.task)))
     return `execution check '${check.name}' has a constraint for an unrepresented task`
   if (
-    new Set(check.constraints.map((constraint) => `${constraint.task}/${constraint.name}`)).size !==
-    check.constraints.length
+    new Set(constraints.map((constraint) => `${constraint.task}/${constraint.name}`)).size !==
+    constraints.length
   )
     return `execution check '${check.name}' has duplicate constraint identities`
-  if (pending.some((id) => !check.constraints!.some((constraint) => constraint.task === id)))
+  if (pending.some((id) => !constraints.some((constraint) => constraint.task === id)))
     return `execution check '${check.name}' must supply source-specific constraints for every pending task`
   return undefined
 }
@@ -217,24 +371,27 @@ function operationIssue(check: ExecutionCheck): string | undefined {
   return undefined
 }
 
+/**
+ * Fixtures copy approved `execution/` plan artifacts onto targets owned by
+ * every represented closure (or lifecycle scratch), never onto plan records.
+ */
 function fixtureOwnershipIssue(
-  plan: Plan,
   check: ExecutionCheck,
-  tasks: Task[],
+  closures: string[][],
+  recordPrefix: string,
 ): string | undefined {
-  const closures = check.tasks.includes(INTEGRATION_EXECUTION)
-    ? [plan.tasks.flatMap((task) => task.touches)]
-    : tasks.map((task) => prerequisitePaths(plan, task))
+  const sources = `${recordPrefix}${EXECUTION_FIXTURE_DIRECTORY}`
   for (const fixture of check.fixtures ?? []) {
     if (
-      !fixture.source.startsWith(`docs/plans/${plan.slug}/`) ||
+      !fixture.source.startsWith(sources) ||
       fixture.target.startsWith("docs/plans/") ||
+      fixture.target.startsWith(recordPrefix) ||
       !(
         fixture.target.startsWith(".makina/lifecycle/") ||
         closures.every((paths) => paths.some((path) => new Bun.Glob(path).match(fixture.target)))
       )
     ) {
-      return `execution check '${check.name}' fixture must use approved plan sources and task/prerequisite-owned targets`
+      return `execution check '${check.name}' fixture must use approved ${sources} sources and task/prerequisite-owned targets`
     }
   }
   return undefined

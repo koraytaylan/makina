@@ -1,9 +1,15 @@
 import { copyFile, lstat, mkdir, rm } from "node:fs/promises"
-import { dirname, join, relative } from "node:path"
+import { dirname, join } from "node:path"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { buildDirectory, executionEnvironment } from "./execution.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
-import { executionIssue, INTEGRATION_EXECUTION } from "./executionContract.ts"
+import {
+  applicableConstraints,
+  executionIssue,
+  INTEGRATION_EXECUTION,
+  pendingTasks,
+  planRecordPrefix,
+} from "./executionContract.ts"
 import { runGates } from "./gates.ts"
 import { gitOk, revParse } from "./git.ts"
 import { noop } from "./noop.ts"
@@ -19,7 +25,8 @@ export async function runExecutionChecks(
 ): Promise<string[]> {
   const { signal, baselineRef = "HEAD" } = options
   signal?.throwIfAborted()
-  const issue = executionIssue(plan)
+  const recordPrefix = await planRecordPrefix(root, plan)
+  const issue = executionIssue(plan, recordPrefix)
   if (issue) throw new Error(issue)
   const baselineIssues = await executionBaselineIssues(root, plan, options)
   if (baselineIssues.length > 0) throw new Error(baselineIssues.join("\n"))
@@ -27,9 +34,7 @@ export async function runExecutionChecks(
   await (plan.executionChecks ?? []).reduce(async (previous, check) => {
     await previous
     signal?.throwIfAborted()
-    const tasks = plan.tasks.filter(
-      (task) => check.tasks.includes(task.id) && !task.gated && task.status !== "done",
-    )
+    const tasks = pendingTasks(plan).filter((task) => check.tasks.includes(task.id))
     const integration = check.tasks.includes(INTEGRATION_EXECUTION)
     if (!(tasks.length || integration)) return
     const commandEvidence: string[] = []
@@ -40,11 +45,7 @@ export async function runExecutionChecks(
       await seedFixtures(check, directory)
       commandEvidence.push(...(await prove(check.actions ?? [], directory, log, signal)))
       const setup = integration ? integrationPreparation(plan) : tasks[0]!.setupChecks
-      const constraints = (check.constraints ?? []).filter((constraint) =>
-        integration
-          ? constraint.task === INTEGRATION_EXECUTION
-          : tasks.some((task) => task.id === constraint.task),
-      )
+      const constraints = applicableConstraints(check, new Set(tasks.map((task) => task.id)))
       await constraints.reduce(async (priorConstraint, constraint) => {
         await priorConstraint
         await constraint.sources.reduce(async (prior, source) => {
@@ -64,7 +65,7 @@ export async function runExecutionChecks(
       commandEvidence.push(
         ...(await prove([{ ...check, setup }, ...gates], directory, log, signal)),
       )
-      await assertWitnessRecord(directory, relative(root, plan.dir))
+      await assertWitnessRecord(directory, recordPrefix)
     })
     const evidence = `Execution '${check.name}': ${check.role}; ${integration ? "integration" : `${tasks.length} pending task(s)`}; approved setup + execution witness passed in a fresh checkout\n${commandEvidence.join("\n")}`
     log(evidence)
@@ -83,6 +84,7 @@ export async function replayPlanBlockers(
   const checkpoint = await loadCheckpoint(root, plan.slug)
   const proof: string[] = []
   if (!checkpoint || checkpoint.phase === "landed") return proof
+  const recordPrefix = await planRecordPrefix(root, plan)
   await Object.entries(checkpoint.tasks).reduce(async (previous, [id, progress]) => {
     await previous
     signal?.throwIfAborted()
@@ -100,7 +102,7 @@ export async function replayPlanBlockers(
       commandEvidence.push(
         ...(await prove(taskChecks(task, config), directory, () => undefined, signal)),
       )
-      await assertWitnessRecord(directory, relative(root, plan.dir))
+      await assertWitnessRecord(directory, recordPrefix)
     })
     proof.push(
       `Original plan blocker '${id}': approved actions/setup and actual task gates passed against preserved implementation in a fresh checkout\n${commandEvidence.join("\n")}`,
@@ -165,8 +167,8 @@ async function safeTarget(directory: string, target: string): Promise<void> {
   }, Promise.resolve(directory))
 }
 
-async function assertWitnessRecord(directory: string, relPath: string): Promise<void> {
-  if ((await gitOk(directory, ["status", "--porcelain", "--", relPath])) !== "")
+async function assertWitnessRecord(directory: string, recordPrefix: string): Promise<void> {
+  if ((await gitOk(directory, ["status", "--porcelain", "--", recordPrefix])) !== "")
     throw new Error("Execution witness changed the approved plan record")
 }
 
