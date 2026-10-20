@@ -16,9 +16,9 @@ interface BackgroundRun {
   /** Plan slug this run executes; locates its resume marker. */
   readonly slug: string
   /**
-   * Plugin instance that admitted the run. The registry is process-wide so two
-   * instances never start the same plan twice, but only the owning instance's
-   * unload may abort the run or drain its registry entry.
+   * Plugin instance that admitted the run. The registry is process-wide and
+   * survives module reloads, so two instances never start the same plan twice,
+   * but only the owning instance's unload may abort the run or drain its entry.
    */
   owner: object
   controller: AbortController
@@ -40,9 +40,32 @@ export interface AutoResumeMarker {
   reason: string
 }
 
-const active = new Map<string, BackgroundRun>()
-/** Each plan's last started run, kept after settlement until its owner drains. */
-const outcomes = new Map<string, BackgroundRun>()
+/** Process-wide run registry shared by every plugin instance, reloaded modules included. */
+interface BackgroundRunRegistry {
+  /** Runs still executing, by {@link backgroundRunKey}. */
+  readonly active: Map<string, BackgroundRun>
+  /** Each plan's last started run, kept after settlement until its owner drains. */
+  readonly outcomes: Map<string, BackgroundRun>
+}
+
+const REGISTRY_KEY = Symbol.for("opencode-makina.background-runs")
+
+/**
+ * Keep the run registry across module reloads, as the auto-resume guard does,
+ * so a reloaded instance sees a predecessor's draining run instead of relying
+ * on the run lock alone; owner checks still scope every abort and drain.
+ */
+function backgroundRunRegistry(): BackgroundRunRegistry {
+  const host = globalThis as typeof globalThis & Record<symbol, BackgroundRunRegistry | undefined>
+  const registry = host[REGISTRY_KEY] ?? {
+    active: new Map<string, BackgroundRun>(),
+    outcomes: new Map<string, BackgroundRun>(),
+  }
+  host[REGISTRY_KEY] = registry
+  return registry
+}
+
+const { active, outcomes } = backgroundRunRegistry()
 
 /** Stable key for one repository plan, independent of the invoking session. */
 export function backgroundRunKey(root: string, slug: string): string {

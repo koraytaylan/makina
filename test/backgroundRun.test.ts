@@ -217,3 +217,27 @@ test("a marker is renamed into place and a failed write leaves no temporary file
   expect(await readdir(slugDir(root, SLUG))).toEqual(["auto-resume.json"])
   expect(readAutoResumeMarker(root, SLUG)).toBeUndefined()
 })
+
+test("a freshly evaluated module copy shares the registry and sees a predecessor's run", async () => {
+  const root = await fixture()
+  const key = backgroundRunKey(root, SLUG)
+  // A query suffix makes Bun evaluate a second, independent copy of the module, as a reload may.
+  const reloaded = (await import(
+    `../src/backgroundRun.ts?reload=${Date.now()}`
+  )) as typeof import("../src/backgroundRun.ts")
+  let settle: (value: string) => void = () => undefined
+  const outcome = new Promise<string>((resolve) => {
+    settle = resolve
+  })
+  trackBackgroundRun({ root, slug: SLUG }, new AbortController(), outcome, { owner: OWNER })
+  expect(reloaded.backgroundRunActive).not.toBe(backgroundRunActive)
+  expect(reloaded.backgroundRunActive(key)).toBe(true)
+  expect(reloaded.backgroundRunOutcome(key)).toBe(outcome)
+  // Another owner's unload through the reloaded copy leaves the run untouched.
+  reloaded.abortBackgroundRuns(OTHER_OWNER)
+  expect(backgroundRunActive(key)).toBe(true)
+  settle("landed")
+  await reloaded.drainBackgroundRuns(OWNER)
+  expect(backgroundRunActive(key)).toBe(false)
+  expect(backgroundRunOutcome(key)).toBeUndefined()
+})
