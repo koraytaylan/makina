@@ -5,6 +5,7 @@ import { checkoutRoot, RUN_STATE_LABELS, type RunState } from "./dashboard.ts"
 import { truncateReason } from "./dashboardWaves.ts"
 import type { FactoryProgress as FactoryProgressInfo } from "./factoryProgress.ts"
 import { loadFactoryProgress, renderProgress } from "./factoryProgress.ts"
+import { ignoreRejection } from "./noop.ts"
 import { formatRemaining } from "./progress.ts"
 
 const REFRESH_INTERVAL_MS = 1000
@@ -50,7 +51,7 @@ function progressColor(phase: RunState, accent: Color, palette?: ProgressPalette
 
 /** Poll local session-owned state without letting overlapping or obsolete reads replace the display. */
 function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
-  const [progress, setProgress] = createSignal<Awaited<ReturnType<typeof loadFactoryProgress>>>()
+  const [progress, setProgress] = createSignal<FactoryProgressInfo>()
   let generation = 0
 
   createEffect(() => {
@@ -84,8 +85,8 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
         loading = false
       }
     }
-    refresh().catch(() => undefined)
-    const timer = setInterval(() => refresh().catch(() => undefined), REFRESH_INTERVAL_MS)
+    ignoreRejection(refresh())
+    const timer = setInterval(() => ignoreRejection(refresh()), REFRESH_INTERVAL_MS)
     onCleanup(() => {
       disposed = true
       clearInterval(timer)
@@ -127,9 +128,7 @@ function TaskProgressBar(props: {
   )
 }
 
-function progressLabel(
-  progress: NonNullable<Awaited<ReturnType<typeof loadFactoryProgress>>>,
-): string {
+function progressLabel(progress: FactoryProgressInfo): string {
   // Once every task is accepted, the same bar tracks the integration work that remains.
   const activity =
     progress.activity && progress.completed >= progress.total ? progress.activity : undefined
