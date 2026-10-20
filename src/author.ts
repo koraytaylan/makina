@@ -309,13 +309,13 @@ async function copyDraft(
 function selectDraft(drafts: string[], arg: string, staging: string): string | { message: string } {
   if (drafts.length === 0) {
     return {
-      message: `nothing to approve: no staged plan drafts for this repository (${staging}) — author one with /makina-plan <objective>`,
+      message: `nothing to approve: no legacy plan drafts are staged for this repository (${staging}) — approve a planning batch with /makina-plan-approve <branch | N>`,
     }
   }
   if (arg === "") {
     if (drafts.length > 1) {
       return {
-        message: `several drafts are staged — approve one by number or name:\n${drafts.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-plan-approve <N | name>`,
+        message: `several drafts are staged — approve one by number or name:\n${drafts.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-plan-approve legacy/<N | name>`,
       }
     }
     return drafts[0]
