@@ -1,6 +1,11 @@
 import { readdir, readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
-import { loadCheckpoint, runLockIsLive, stopRequested } from "./checkpoint.ts"
+import {
+  loadCheckpoint,
+  PLANNING_BRANCH_PREFIX,
+  runLockIsLive,
+  stopRequested,
+} from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { collectDraftFiles, draftsDir } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -138,7 +143,7 @@ interface UnreadableDirectory {
 }
 
 const UNREADABLE_PLANNING_DIRECTORY: UnreadableDirectory = {
-  slug: "plans/planning-records",
+  slug: `${PLANNING_BRANCH_PREFIX}planning-records`,
   title: "Planning records unreadable",
   status: "Unreadable planning records",
   label: "planning records",
@@ -502,7 +507,7 @@ function invalidRecordPlan(entry: {
 
 function invalidPlanningRecordPlan({ file, cause }: InvalidPlanningRecord): DashboardPlan {
   return invalidRecordPlan({
-    slug: `plans/${basename(file, PLANNING_RECORD_EXTENSION)}`,
+    slug: `${PLANNING_BRANCH_PREFIX}${basename(file, PLANNING_RECORD_EXTENSION)}`,
     title: `Invalid planning record ${file}`,
     status: "Invalid planning record",
     reason: `invalid planning record: ${file}: ${cause}`,
