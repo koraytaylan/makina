@@ -10,6 +10,19 @@ const OUTPUT_LIMIT_EXIT_CODE = 124
 const OUTPUT_LIMIT_BYTES = 67_108_864
 const EXPECTED_FAILURE_CODE = 7
 const INTERRUPTED_EXIT_CODE = 130
+const SIGTERM_EXIT_CODE = 143
+const SPLIT_DELAY_SECONDS = 0.05
+const BACKGROUND_BOUND_MS = 5000
+const EMOJI = "\u{1F600}"
+const REPLACEMENT_CHARACTER = "\uFFFD"
+
+/** Whether `pid` no longer runs (absent or an unreaped zombie). */
+function processGone(pid: number): boolean {
+  const status = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
+    encoding: "utf8",
+  }).stdout.trim()
+  return status === "" || status.startsWith("Z")
+}
 
 test("gate output and failing exit codes are preserved", async () => {
   const result = await runShell(process.cwd(), "echo stdout; echo stderr >&2; exit 7")
@@ -21,7 +34,53 @@ test("gate output and failing exit codes are preserved", async () => {
 test("gate output overflow stays bounded", async () => {
   const result = await runShell(process.cwd(), `head -c ${OUTPUT_LIMIT_BYTES + 1} /dev/zero`)
   expect(result.code).toBe(OUTPUT_LIMIT_EXIT_CODE)
-  expect(result.output.length).toBe(OUTPUT_LIMIT_BYTES)
+  const diagnostic = `\ngate output exceeded ${OUTPUT_LIMIT_BYTES} bytes; process group terminated`
+  expect(result.output.endsWith(diagnostic)).toBe(true)
+  expect(result.output.length).toBe(OUTPUT_LIMIT_BYTES + diagnostic.length)
+})
+
+test("output truncated inside a multibyte scalar drops the partial scalar", async () => {
+  const command = `head -c ${OUTPUT_LIMIT_BYTES - 1} /dev/zero | tr '\\0' a; printf '\\360\\237\\230\\200'`
+  const result = await runShell(process.cwd(), command)
+  expect(result.code).toBe(OUTPUT_LIMIT_EXIT_CODE)
+  expect(result.output).not.toContain(REPLACEMENT_CHARACTER)
+  expect(result.output.startsWith("a".repeat(OUTPUT_LIMIT_BYTES - 1))).toBe(true)
+})
+
+test("a UTF-8 scalar split across pipe reads decodes intact", async () => {
+  const result = await runShell(
+    process.cwd(),
+    `printf '\\360\\237'; sleep ${SPLIT_DELAY_SECONDS}; printf '\\230\\200\\n'`,
+  )
+  expect(result).toEqual({ code: 0, output: EMOJI })
+})
+
+test("an interleaved stderr write never corrupts a split stdout scalar", async () => {
+  const result = await runShell(
+    process.cwd(),
+    `printf '\\360\\237'; sleep ${SPLIT_DELAY_SECONDS}; echo err >&2; sleep ${SPLIT_DELAY_SECONDS}; printf '\\230\\200'`,
+  )
+  expect(result).toEqual({ code: 0, output: `err\n${EMOJI}` })
+})
+
+test("a background job holding the output pipes neither stalls nor outlives the gate", async () => {
+  const started = Date.now()
+  const result = await runShell(process.cwd(), "sleep 60 & echo $!")
+  expect(Date.now() - started).toBeLessThan(BACKGROUND_BOUND_MS)
+  expect(result.code).toBe(0)
+  expect(processGone(Number(result.output))).toBe(true)
+})
+
+test("a redirected background job is reaped when the gate exits", async () => {
+  const result = await runShell(process.cwd(), "sleep 60 >/dev/null 2>&1 & echo $!")
+  expect(result.code).toBe(0)
+  expect(processGone(Number(result.output))).toBe(true)
+})
+
+test("an external signal kill reports its signal rather than command-not-found", async () => {
+  const result = await runShell(process.cwd(), "echo before; kill -TERM $$")
+  expect(result.code).toBe(SIGTERM_EXIT_CODE)
+  expect(result.output).toBe("before\ngate process killed by SIGTERM")
 })
 
 test("a gate deadline kills descendants and reports its millisecond bound", async () => {
