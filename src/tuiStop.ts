@@ -1,6 +1,6 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { liveApprovals, requestApprovalStop } from "./approvalControl.ts"
-import { factoryRunSlugs, loadCheckpoint, requestStop, runLockIsLive } from "./checkpoint.ts"
+import { factoryStateSlugs, loadCheckpoint, requestStop, runLockIsLive } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { tryRepositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
@@ -32,14 +32,21 @@ export function registerStopCommand(context: TuiContext): void {
 
 async function runStop(context: TuiContext): Promise<void> {
   const root = await stopRoot(context)
-  const plans = root ? await liveFactoryPlans(root) : []
+  const { plans, markers: listingMarkers } = root
+    ? await liveFactoryPlans(root)
+    : { plans: [], markers: [] }
   const relevant = relevantSessionIDs(context, plans)
+  const unresolved = [...unresolvedFamilies(plans), ...relevant.unresolved]
   const markers = root
-    ? [...plans.map((plan) => runMarker(root, plan)), ...(await approvalMarkers(root))]
+    ? [
+        ...plans.map((plan) => runMarker(root, plan, relevant.unresolved)),
+        ...listingMarkers,
+        ...(await approvalMarkers(root)),
+      ]
     : []
   const sessions = context.data.session
     .list()
-    .filter((session) => relevant.has(session.id))
+    .filter((session) => relevant.ids.has(session.id))
     .filter((session) => context.data.session.status(session.id) === "running")
   if (sessions.length === 0 && markers.length === 0) {
     ignoreRejection(
@@ -75,7 +82,7 @@ async function runStop(context: TuiContext): Promise<void> {
       label: sessionLabel(session),
       result: interruptResults[index],
     })),
-    unresolvedFamilies(plans),
+    unresolved,
   )
   ignoreRejection(context.ui.toast.show(outcome))
 }
@@ -148,22 +155,30 @@ function sessionLabel(session: { id: string; title?: string }): string {
 
 /**
  * Current session family plus the families that own this repository's live
- * Makina runs, as resolved from each run's checkpoint when it was probed.
+ * Makina runs, as resolved from each run's checkpoint when it was probed. A
+ * family the host cannot expand still contributes its root session, and is
+ * recorded as unresolved (labelled by the run slug, or "current session") so
+ * the confirmation and outcome name the sessions that could not be identified.
  */
-function relevantSessionIDs(context: TuiContext, plans: readonly StopPlan[]): Set<string> {
+function relevantSessionIDs(
+  context: TuiContext,
+  plans: readonly StopPlan[],
+): { ids: Set<string>; unresolved: UnresolvedFamily[] } {
   const ids = new Set<string>()
-  const addFamily = (sessionId: string | undefined): void => {
+  const unresolved: UnresolvedFamily[] = []
+  const addFamily = (sessionId: string | undefined, label: string): void => {
     if (!sessionId) return
     try {
       for (const id of context.data.session.family(sessionId)) ids.add(id)
-    } catch {
+    } catch (error) {
       ids.add(sessionId)
+      unresolved.push({ label, cause: errorMessage(error) })
     }
   }
   const route = context.ui.router.current()
-  addFamily(route.type === "session" ? route.sessionID : undefined)
-  for (const plan of plans) addFamily(plan.invokingSessionID)
-  return ids
+  addFamily(route.type === "session" ? route.sessionID : undefined, "current session")
+  for (const plan of plans) addFamily(plan.invokingSessionID, plan.slug)
+  return { ids, unresolved }
 }
 
 function unresolvedFamilies(plans: readonly StopPlan[]): UnresolvedFamily[] {
@@ -188,10 +203,9 @@ function stopMessage(
   if (sessions.length === 0) {
     return markerLine
   }
-  const listed = sessions.slice(0, MAX_LISTED_SESSIONS).map((session) => {
-    const title = session.title?.trim() ? session.title.trim() : "untitled session"
-    return `- ${title} (${session.id})`
-  })
+  const listed = sessions
+    .slice(0, MAX_LISTED_SESSIONS)
+    .map((session) => `- ${sessionLabel(session)}`)
   const remaining = sessions.length - listed.length
   const lines = [
     `These ${sessions.length} relevant running session(s) will be stopped immediately:`,
@@ -209,10 +223,22 @@ interface StopMarker {
   request: () => Promise<void>
 }
 
-function runMarker(root: string, plan: StopPlan): StopMarker {
+/**
+ * The stop marker for one live run; its detail names an unverified lock and an
+ * unreadable checkpoint or unexpandable session family, if any.
+ */
+function runMarker(
+  root: string,
+  plan: StopPlan,
+  unexpanded: readonly UnresolvedFamily[],
+): StopMarker {
+  const familyCauses = [
+    ...(plan.familyError === undefined ? [] : [plan.familyError]),
+    ...unexpanded.filter((family) => family.label === plan.slug).map((family) => family.cause),
+  ]
   return {
     label: plan.slug,
-    detail: familyDetail(lockDetail(plan.slug, plan.lockError), plan.familyError),
+    detail: familyCauses.reduce(familyDetail, lockDetail(plan.slug, plan.lockError)),
     request: () => requestStop(root, plan.slug, "kill-switch"),
   }
 }
@@ -248,10 +274,8 @@ function lockDetail(label: string, lockError: string | undefined): string {
   return lockError === undefined ? label : `${label} (lock unverified: ${lockError})`
 }
 
-function familyDetail(detail: string, familyError: string | undefined): string {
-  return familyError === undefined
-    ? detail
-    : `${detail} (session family unresolved: ${familyError})`
+function familyDetail(detail: string, familyError: string): string {
+  return `${detail} (session family unresolved: ${familyError})`
 }
 
 /** The repository whose Makina runs are stoppable; undefined still lets sessions be stopped. */
@@ -277,11 +301,32 @@ interface StopPlan {
  * Runs whose lock is live or cannot be judged. Each lock is probed on its own,
  * and a probe failure (corrupt, ownerless or unreadable lock) fails toward
  * stopping, so one bad lock can never keep the kill switch from interrupting
- * the remaining sessions and runs.
+ * the remaining sessions and runs. A missing state directory means no runs; a
+ * state directory that cannot be listed becomes one marker whose write fails
+ * with that cause, so possibly live runs are named in the outcome instead of
+ * the kill switch reporting that nothing is running.
  */
-async function liveFactoryPlans(root: string): Promise<StopPlan[]> {
+async function liveFactoryPlans(
+  root: string,
+): Promise<{ plans: StopPlan[]; markers: StopMarker[] }> {
+  let slugs: string[]
+  try {
+    slugs = await factoryStateSlugs(root)
+  } catch (error) {
+    const cause = errorMessage(error)
+    return {
+      plans: [],
+      markers: [
+        {
+          label: "Makina runs",
+          detail: `Makina runs (state unreadable: ${cause})`,
+          request: () => Promise.reject(new Error(`Makina run state unreadable: ${cause}`)),
+        },
+      ],
+    }
+  }
   const probed = await Promise.all(
-    (await factoryRunSlugs(root)).map(async (slug): Promise<StopPlan | undefined> => {
+    slugs.map(async (slug): Promise<StopPlan | undefined> => {
       try {
         return (await runLockIsLive(root, slug)) ? { slug } : undefined
       } catch (error) {
@@ -290,7 +335,7 @@ async function liveFactoryPlans(root: string): Promise<StopPlan[]> {
     }),
   )
   const live = probed.filter((plan): plan is StopPlan => plan !== undefined)
-  return Promise.all(live.map((plan) => withRunFamily(root, plan)))
+  return { plans: await Promise.all(live.map((plan) => withRunFamily(root, plan))), markers: [] }
 }
 
 /**

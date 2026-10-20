@@ -19,6 +19,8 @@ const dirs: string[] = []
 /** One day: backdates a lock well past the factory's 30-minute stale age so its owner must be parsed. */
 const STALE_LOCK_AGE_MS = 86_400_000
 const FAILED_MARKER_PATTERN = /stop marker failed for 0002-b: .*EISDIR/u
+const UNREADABLE_STATE_DETAIL = /Makina runs \(state unreadable: .*ENOTDIR/u
+const UNREADABLE_STATE_OUTCOME = /stop marker failed for Makina runs: .*ENOTDIR/u
 
 afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
@@ -272,9 +274,48 @@ test("a run family the host cannot expand still interrupts the run's invoking se
   await liveRun(h.root, "0001-a")
   await runCheckpoint(h.root, "0001-a", "ses-run")
   h.commands.get("makina.stop")?.run()
-  await within(h.completion)
+  const toast = await within(h.completion)
   expect(h.dialogs[0]?.message).toContain("Run driver (ses-run)")
+  expect(h.dialogs[0]?.message).toContain(
+    "0001-a (session family unresolved: unknown session ses-run)",
+  )
   expect(h.interrupts).toEqual(["ses-run"])
+  // The run's role sessions could not be identified, so the stop is only partial.
+  expect(toast.variant).toBe("error")
+  expect(toast.title).toBe("Makina partially stopped")
+  expect(toast.message).toContain("session family unresolved for 0001-a: unknown session ses-run")
+})
+
+test("an unexpandable current session family is named as a partial stop", async () => {
+  const h = await fixture({
+    sessions: [{ id: "ses-a", title: "Current chat", status: "running" }],
+    currentSessionID: "ses-a",
+    familyThrows: new Set(["ses-a"]),
+  })
+  h.commands.get("makina.stop")?.run()
+  const toast = await within(h.completion)
+  expect(h.interrupts).toEqual(["ses-a"])
+  expect(toast.title).toBe("Makina partially stopped")
+  expect(toast.message).toContain(
+    "session family unresolved for current session: unknown session ses-a",
+  )
+})
+
+test("an unlistable run state directory is named as a failed stop instead of nothing running", async () => {
+  const h = await fixture({
+    sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
+    currentSessionID: "ses-b",
+  })
+  // A file where the state directory belongs makes the listing fail with ENOTDIR.
+  await mkdir(join(h.root, ".makina"), { recursive: true })
+  await writeFile(join(h.root, ".makina", "factory"), "not a directory\n")
+  h.commands.get("makina.stop")?.run()
+  const toast = await within(h.completion)
+  expect(h.dialogs[0]?.message).toMatch(UNREADABLE_STATE_DETAIL)
+  expect(h.interrupts).toEqual([])
+  expect(toast.variant).toBe("error")
+  expect(toast.title).toBe("Makina stop failed")
+  expect(toast.message).toMatch(UNREADABLE_STATE_OUTCOME)
 })
 
 test("an unreadable checkpoint of a live run is named in the confirmation and outcome", async () => {
