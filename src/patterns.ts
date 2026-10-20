@@ -6,7 +6,9 @@ const modelReferencePattern =
   /^[a-z0-9._~:@-]+\/[a-z0-9._~:@-]+(?:\/[a-z0-9._~:@-]+)*(?:#[a-z0-9._~:@-]+)?$/iu
 const tomlTableHeaderPattern = /^\s*\[/u
 // The one shared frontmatter delimiter contract: the block closes only at a line that is exactly `---`.
-const frontmatterHeaderPattern = /^---\r?\n(?<frontmatter>[\s\S]*?)\r?\n---(?:\r?\n|$)/u
+// An immediately closed block (`---` then `---`) is its own alternative, leaving the group unset, so a
+// later Markdown horizontal rule can never be mistaken for the closing delimiter of an empty block.
+const frontmatterHeaderPattern = /^---\r?\n(?:---|(?<frontmatter>[\s\S]*?)\r?\n---)(?:\r?\n|$)/u
 const markdownExtensionPattern = /\.md$/u
 const planTitlePattern = /^# Plan \d{4} — (?<title>.*?)(?: — [^\n]*)?$/mu
 const trailingPeriodPattern = /\.$/u
@@ -18,7 +20,8 @@ const approveCommandPrefixPattern = /^\/?makina-plan-approve(?:\s+|$)/iu
 const repairCommandPrefixPattern = /^\/?makina-repair(?:\s+|$)/iu
 const stopPlanCommandPrefixPattern = /^\/?makina-stop-plan(?:\s+|$)/iu
 const initCommandPrefixPattern = /^\/?makina-init(?:\s+|$)/iu
-const taskStatusBulletPattern = /^- \*\*Status:\*\*\s*(?<status>.+)$/mu
+// The legacy plan-level STATUS.md `- **Status:** <value>` bullet.
+const planStatusBulletPattern = /^- \*\*Status:\*\*\s*(?<status>.+)$/mu
 const timestampMillisecondsPattern = /\.\d+Z$/u
 // A roll-up row's status-doc link, `[status](<slug>/STATUS.md)`, naming the plan the row belongs to.
 const rollupStatusLinkPattern = /\]\((?:\.\/)?(?<slug>[^()\s/]+)\/STATUS\.md\)/u
@@ -44,12 +47,12 @@ export {
   markdownExtensionPattern,
   modelReferencePattern,
   planDirectoryPattern,
+  planStatusBulletPattern,
   planTitlePattern,
   repairCommandPrefixPattern,
   rollupStatusLinkPattern,
   sectionHeadingPattern,
   stopPlanCommandPrefixPattern,
-  taskStatusBulletPattern,
   timestampMillisecondsPattern,
   tomlTableHeaderPattern,
   trailingNewlinesPattern,

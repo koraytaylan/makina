@@ -6,6 +6,7 @@ import {
   approveCommandPrefixPattern,
   authorCommandPrefixPattern,
   commandPrefixPattern,
+  frontmatterHeaderPattern,
 } from "../src/patterns.ts"
 import { loadPlan, readFrontmatter, validatePlan, withFrontmatter } from "../src/plan.ts"
 
@@ -298,6 +299,27 @@ describe("frontmatter updates", () => {
     const next = withFrontmatter(text, { gated: "false" })
     expect(next).toContain("gated: false")
     expect(next).toMatch(regexPattern4)
+  })
+})
+
+describe("empty frontmatter blocks", () => {
+  test("an immediately closed block is empty frontmatter, never closed by a later rule", () => {
+    // Recognized as a block (not missing), it is held to the same mapping rule as a blank block.
+    for (const text of ["---\n---\nbody", "---\r\n---\r\nbody", "---\n---", "---\n\n---\n"]) {
+      expect(() => readFrontmatter(text)).toThrow("mapping")
+    }
+    // A Markdown horizontal rule after an empty block stays body content.
+    const ruled = "---\n---\nbody\n---\nmore"
+    expect(frontmatterHeaderPattern.exec(ruled)?.[0]).toBe("---\n---\n")
+    expect(frontmatterHeaderPattern.exec(ruled)?.groups?.frontmatter).toBeUndefined()
+    expect(frontmatterHeaderPattern.exec("---\na: 1\n---\nx")?.groups?.frontmatter).toBe("a: 1")
+    expect(withFrontmatter(ruled, { status: "done" })).toBe(
+      "---\nstatus: done\n---\nbody\n---\nmore",
+    )
+    expect(withFrontmatter("---\n---\nbody", { id: "a", status: "done" })).toBe(
+      "---\nid: a\nstatus: done\n---\nbody",
+    )
+    expect(withFrontmatter(ruled, {})).toBe(ruled)
   })
 })
 

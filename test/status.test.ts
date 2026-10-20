@@ -10,9 +10,9 @@ import {
   planStatusError,
   ROLLUP_COMPLETE,
   readPlanStatusMarker,
-  readRollupStatus,
   recordPlanRun,
   recordRollupRow,
+  writeStatusMarker,
 } from "../src/status.ts"
 
 /** The runs section after a second entry joins the approved first one. */
@@ -178,6 +178,23 @@ test("reads the plan's own STATUS.md marker from frontmatter and from a bullet",
   expect(await readPlanStatusMarker(dir)).toBe("completed")
   await writeFile(join(dir, "STATUS.md"), "# Plan 0001\n- **Status:** In progress.\n")
   expect(await readPlanStatusMarker(dir)).toBe("in_progress")
+  // Trailing whitespace is trimmed before the period, and case folds in normalization.
+  await writeFile(join(dir, "STATUS.md"), "# Plan 0001\r\n- **Status:** COMPLETED. \r\n")
+  expect(await readPlanStatusMarker(dir)).toBe("completed")
+  // An empty frontmatter block is still a block, so the legacy bullet is not consulted.
+  await writeFile(join(dir, "STATUS.md"), "---\n---\n- **Status:** Completed.\n")
+  expect(await readPlanStatusMarker(dir)).toBeUndefined()
+})
+
+test("writeStatusMarker fills an empty frontmatter block instead of stacking another", async () => {
+  const root = await scratch()
+  const path = join(root, "task.md")
+  await writeFile(path, "---\n---\nbody\n---\nmore\n")
+  await writeStatusMarker(path, "done")
+  expect(await readFile(path, "utf8")).toBe("---\nstatus: done\n---\nbody\n---\nmore\n")
+  await writeStatusMarker(path, "failed")
+  expect(await readFile(path, "utf8")).toBe("---\nstatus: failed\n---\nbody\n---\nmore\n")
+  await writeStatusMarker(join(root, "missing.md"), "done")
 })
 
 test("a plan is complete only when STATUS.md and the roll-up row agree", async () => {
@@ -199,14 +216,14 @@ test("an in-progress roll-up row reads as in progress but never as completed", a
   const root = await scratch()
   await publishPlan(root, "0001-a", "---\nstatus: in_progress\n---\n")
   await board(root, "| 0001 | A | In progress | 0/1 | pending | status |")
-  expect(await readRollupStatus(root, "0001-a")).toBe("in_progress")
+  expect((await assessPlanCompletion(root, "0001-a")).rollup).toBe("in_progress")
   const assessment = await assessPlanCompletion(root, "0001-a")
   expect(assessment).toMatchObject({ completed: false, detail: "0001-a is 'in_progress'" })
   const unknown = await Promise.all(
     ["🚧 Building", "complete-ish", "Done soon"].map(async (cell) => {
       const other = await scratch()
       await board(other, `| 0001 | A | ${cell} | 0/1 | pending | status |`)
-      return readRollupStatus(other, "0001-a")
+      return (await assessPlanCompletion(other, "0001-a")).rollup
     }),
   )
   expect(unknown).toEqual(["todo", "todo", "todo"])
@@ -303,7 +320,7 @@ test("each plan reads, writes and releases on its own row, never its sibling's",
   await publishPlan(root, "0001-b", "---\nstatus: in_progress\n---\n")
   await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
   // 0001-b has no row of its own: it must not inherit 0001-a's completion.
-  expect(await readRollupStatus(root, "0001-b")).toBeUndefined()
+  expect((await assessPlanCompletion(root, "0001-b")).rollup).toBeUndefined()
   expect((await assessPlanCompletion(root, "0001-b")).completed).toBe(false)
   expect(await planStatusError(root, "0002-c", ["0001-b"])).toContain("cannot start yet")
 
@@ -312,8 +329,8 @@ test("each plan reads, writes and releases on its own row, never its sibling's",
   const text = await readFile(join(root, "docs/plans/STATUS.md"), "utf8")
   expect(text).toContain("| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
   expect(text).toContain("| 0001 | 0001-b | In progress | 0/1 | — | [status](0001-b/STATUS.md) |")
-  expect(await readRollupStatus(root, "0001-a")).toBe("completed")
-  expect(await readRollupStatus(root, "0001-b")).toBe("in_progress")
+  expect((await assessPlanCompletion(root, "0001-a")).rollup).toBe("completed")
+  expect((await assessPlanCompletion(root, "0001-b")).rollup).toBe("in_progress")
   expect(await planStatusError(root, "0002-c", ["0001-a"])).toBeUndefined()
 
   // Updating 0001-b's row changes only that row.
@@ -328,21 +345,21 @@ test("each plan reads, writes and releases on its own row, never its sibling's",
 test("a Title cell naming the plan directory identifies the row without a link", async () => {
   const root = await scratch()
   await board(root, "| 0001 | 0001-a | ✅ Complete | 1/1 | ok | status |")
-  expect(await readRollupStatus(root, "0001-a")).toBe("completed")
-  expect(await readRollupStatus(root, "0001-b")).toBeUndefined()
+  expect((await assessPlanCompletion(root, "0001-a")).rollup).toBe("completed")
+  expect((await assessPlanCompletion(root, "0001-b")).rollup).toBeUndefined()
 })
 
 test("a sole unnamed row with the number is used, a shared number fails closed", async () => {
   const root = await scratch()
   await publishPlan(root, "0001-b", "---\nstatus: completed\n---\n")
   await board(root, "| 0001 | Legacy | ✅ Complete | 1/1 | ok | status |")
-  expect(await readRollupStatus(root, "0001-b")).toBe("completed")
+  expect((await assessPlanCompletion(root, "0001-b")).rollup).toBe("completed")
 
   await board(
     root,
     "| 0001 | Legacy | ✅ Complete | 1/1 | ok | status |\n| 0001 | A | 📋 Planned | 0/1 | x | [status](0001-a/STATUS.md) |",
   )
-  expect(await readRollupStatus(root, "0001-b")).toBeUndefined()
+  expect((await assessPlanCompletion(root, "0001-b")).rollup).toBeUndefined()
   const assessment = await assessPlanCompletion(root, "0001-b")
   expect(assessment.completed).toBe(false)
   expect(assessment.rollup).toBeUndefined()
@@ -351,7 +368,7 @@ test("a sole unnamed row with the number is used, a shared number fails closed",
   await expect(recordRollupRow(root, "0001-b", ROLLUP_COMPLETE, "1/1")).rejects.toThrow("2 rows")
   expect(await readFile(join(root, "docs/plans/STATUS.md"), "utf8")).toBe(before)
   // The named sibling still resolves to its own row.
-  expect(await readRollupStatus(root, "0001-a")).toBe("todo")
+  expect((await assessPlanCompletion(root, "0001-a")).rollup).toBe("todo")
 })
 
 test("two rows naming the same plan are refused for reading and writing", async () => {
@@ -360,7 +377,7 @@ test("two rows naming the same plan are refused for reading and writing", async 
   const rows = `${BOARD_HEADER}| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |\n| 0001 | A again | 📋 Planned | 0/1 | x | [status](./0001-a/STATUS.md) |\n`
   await mkdir(join(root, "docs/plans"), { recursive: true })
   await writeFile(join(root, "docs/plans/STATUS.md"), `# Plans\n\n${rows}`)
-  expect(await readRollupStatus(root, "0001-a")).toBeUndefined()
+  expect((await assessPlanCompletion(root, "0001-a")).rollup).toBeUndefined()
   expect((await assessPlanCompletion(root, "0001-a")).completed).toBe(false)
   await expect(recordRollupRow(root, "0001-a", ROLLUP_COMPLETE, "1/1")).rejects.toThrow("refused")
 })

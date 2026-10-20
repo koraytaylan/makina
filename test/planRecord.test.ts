@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { git, revParse } from "../src/git.ts"
 import {
-  planRecordFiles,
+  planRecordEntries,
   planRecordIntegrityIssues,
   repairedPlanDocument,
   restorePlanRecord,
@@ -143,7 +143,7 @@ test("preserves literal control, quoted, Unicode and trailing-space filenames", 
   const names = ["NULL-CONFIG-ORIGIN\tWITH\nCONTROLS.gitconfig", 'quote"\\name', "évidence "]
   await Promise.all(names.map((name) => writeFile(join(root, PLAN_REL, name), "fixture\n")))
   const approved = await commit(root, "test: literal filenames")
-  const paths = await planRecordFiles(root, approved, PLAN_REL)
+  const paths = [...(await planRecordEntries(root, approved, PLAN_REL)).keys()]
   for (const name of names) {
     expect(paths).toContain(`${PLAN_REL}/${name}`)
   }

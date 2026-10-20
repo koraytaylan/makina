@@ -7,9 +7,9 @@ import {
   failedStatusPattern,
   frontmatterHeaderPattern,
   planDirectoryPattern,
+  planStatusBulletPattern,
   rollupStatusLinkPattern,
   sectionHeadingPattern,
-  taskStatusBulletPattern,
   timestampMillisecondsPattern,
   trailingNewlinesPattern,
   trailingPeriodPattern,
@@ -132,14 +132,14 @@ export async function readPlanStatusMarker(planDir: string): Promise<PlanStatus 
     return undefined
   }
   const meta = frontmatter(text)
-  const fromYaml = normalizePlanStatus(meta?.status)
   if (meta !== undefined) {
-    return fromYaml
+    return normalizePlanStatus(meta.status)
   }
-  const bullet = taskStatusBulletPattern.exec(text)
-  return bullet
-    ? normalizePlanStatus(bullet[1].trim().replace(trailingPeriodPattern, "").toLowerCase())
-    : undefined
+  const status = planStatusBulletPattern.exec(text)?.groups?.status
+  // normalizePlanStatus lowercases; trimming first lets a trailing period strip before trailing spaces.
+  return status === undefined
+    ? undefined
+    : normalizePlanStatus(status.trim().replace(trailingPeriodPattern, ""))
 }
 
 /** The cells of one roll-up table line, including the empty cell before the leading pipe. */
@@ -213,18 +213,6 @@ function locateRollupRow(lines: string[], slug: string): RollupRowLocation {
 async function readRollupRow(root: string, slug: string): Promise<RollupRowLocation> {
   const text = await readFile(rollupPath(root), "utf8").catch(() => undefined)
   return text === undefined ? { kind: "missing" } : locateRollupRow(text.split("\n"), slug)
-}
-
-/**
- * The roll-up board's status cell for a plan, if the board has exactly one row
- * for it; an ambiguous board reads as `undefined` so no dependent is released.
- */
-export async function readRollupStatus(
-  root: string,
-  slug: string,
-): Promise<PlanStatus | undefined> {
-  const location = await readRollupRow(root, slug)
-  return location.kind === "row" ? rollupCellStatus(location.cells[ROLLUP_STATUS_CELL]) : undefined
 }
 
 /**

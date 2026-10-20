@@ -565,10 +565,7 @@ function validateInvariantClosure(tasks: Task[], declared: Set<string>): string[
     }
   }
   for (const task of tasks) {
-    const references = new Set([
-      ...invariantReferences(task.body),
-      ...invariantReferences(task.doneWhen),
-    ])
+    const references = new Set(invariantReferences(task.body))
     for (const reference of references) {
       if (!declared.has(reference)) {
         issues.push(`task '${task.id}' cites '${reference}' which ARCHITECTURE.md does not declare`)
@@ -1017,14 +1014,22 @@ export function withFrontmatter(text: string, updates: Record<string, string>): 
   if (!match) {
     throw new PlanError("missing frontmatter")
   }
-  let frontmatter = match.groups?.frontmatter ?? ""
+  // An immediately closed block (`---` then `---`) leaves the group unset: its first key opens it.
+  let frontmatter = match.groups?.frontmatter
   for (const [key, value] of Object.entries(updates)) {
     const line = `${key}: ${value}`
     const pattern = new RegExp(`^${escapeRegExp(key)}[ \\t]*:.*$`, "mu")
-    // A replacer function keeps `$` in the serialized value literal.
-    frontmatter = pattern.test(frontmatter)
-      ? frontmatter.replace(pattern, () => line)
-      : `${frontmatter}\n${line}`
+    if (frontmatter === undefined) {
+      frontmatter = line
+    } else {
+      // A replacer function keeps `$` in the serialized value literal.
+      frontmatter = pattern.test(frontmatter)
+        ? frontmatter.replace(pattern, () => line)
+        : `${frontmatter}\n${line}`
+    }
+  }
+  if (frontmatter === undefined) {
+    return text
   }
   // Splice by position: String.replace would expand `$&`, `$'` or `$$` inside the block.
   return `---\n${frontmatter}\n---\n${text.slice(match[0].length)}`

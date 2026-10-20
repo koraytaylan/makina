@@ -81,15 +81,6 @@ export async function planRecordEntries(
   )
 }
 
-/** Every file under `planRelPath` at `ref`, repository-relative and sorted, without trimming names. */
-export async function planRecordFiles(
-  repo: string,
-  ref: string,
-  planRelPath: string,
-): Promise<string[]> {
-  return [...(await planRecordEntries(repo, ref, planRelPath)).keys()].sort()
-}
-
 /** Only host-owned Markdown progress documents are decoded or have fields masked. */
 export function progressDocument(path: string, planRelPath: string): boolean {
   return documentKind(path, planRelPath) !== "other"
