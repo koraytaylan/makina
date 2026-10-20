@@ -4289,6 +4289,232 @@ test.each(["report", "markers"])(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+const PLAN_SLUG = "0001-add-math-module"
+const INTEGRATION_WORKTREE_PATH = `.makina/factory/${PLAN_SLUG}/wt/plan`
+/** Mirrors the factory's persisted per-task landing budget. */
+const MAX_MERGE_ATTEMPTS = 9
+/** Plan-side landings spent before the simulated interruption. */
+const MERGES_BEFORE_INTERRUPTION = 3
+const INTERRUPT_WAIT_MS = 10_000
+
+/** Poll a host-observed condition without a busy loop, giving up at the deadline. */
+async function pollUntil(condition: () => boolean, deadline: number): Promise<void> {
+  if (condition() || Date.now() >= deadline) return
+  await sleep(CANCELLATION_POLL_INTERVAL_MS)
+  return pollUntil(condition, deadline)
+}
+
+type MergeBranch = typeof import("../src/git.ts")["mergeBranch"]
+
+/**
+ * Make every plan-side landing of a task branch report a conflict, so each
+ * landing attempt spends merge budget; `onPlanMerge` observes each attempt and
+ * `replay` answers the replay into the task checkout (clean by default).
+ */
+async function simulateLandingConflicts(
+  root: string,
+  hooks: {
+    onPlanMerge?: (count: number) => Promise<void>
+    replay?: (real: MergeBranch, ...args: Parameters<MergeBranch>) => ReturnType<MergeBranch>
+  } = {},
+): Promise<{ merges: () => number; restore: () => void }> {
+  const gitModule = await import("../src/git.ts")
+  const integration = join(root, INTEGRATION_WORKTREE_PATH)
+  const originalMerge = gitModule.mergeBranch
+  const originalGitOk = gitModule.gitOk
+  let merges = 0
+  const merge = spyOn(gitModule, "mergeBranch").mockImplementation(async (cwd, branch, message) => {
+    if (cwd === integration && branch.startsWith("makina/")) {
+      merges++
+      await hooks.onPlanMerge?.(merges)
+      return { code: 1, stdout: "", stderr: "CONFLICT (simulated)", conflicts: ["README.md"] }
+    }
+    if (branch.startsWith("plan/")) {
+      return hooks.replay
+        ? hooks.replay(originalMerge, cwd, branch, message)
+        : { code: 0, stdout: "", stderr: "", conflicts: [] }
+    }
+    return originalMerge(cwd, branch, message)
+  })
+  // The simulated conflict leaves no merge in progress, so its abort is a no-op.
+  const abort = spyOn(gitModule, "gitOk").mockImplementation((cwd, args, options) =>
+    cwd === integration && args[0] === "merge" && args[1] === "--abort"
+      ? Promise.resolve("")
+      : originalGitOk(cwd, args, options),
+  )
+  return {
+    merges: () => merges,
+    restore: () => {
+      merge.mockRestore()
+      abort.mockRestore()
+    },
+  }
+}
+
+test("repeated landing conflicts exhaust the persisted merge budget and fail closed", async () => {
+  const h = await harness("merge-budget", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const landing = await simulateLandingConflicts(h.root)
+  try {
+    expect(await h.run()).toContain("landing exhausted its merge budget")
+  } finally {
+    landing.restore()
+  }
+  expect(landing.merges()).toBe(MAX_MERGE_ATTEMPTS)
+  const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
+  expect(task?.stage).toBe("failed")
+  expect(task?.mergeAttempts).toBe(MAX_MERGE_ATTEMPTS)
+  expect(task?.failureReason).toBe("landing exhausted its merge budget")
+  expect(h.logs.some((line) => line.includes("refilled"))).toBe(false)
+})
+
+test(
+  "a resumed landing spends only the merge budget left before its interruption",
+  async () => {
+    const h = await harness("merge-budget-resume", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const landing = await simulateLandingConflicts(h.root, {
+      onPlanMerge: async (count) => {
+        if (count !== MERGES_BEFORE_INTERRUPTION) return
+        const interrupted = h.api.interrupted.length
+        await requestStop(h.root, PLAN_SLUG)
+        await pollUntil(
+          () => h.api.interrupted.length > interrupted,
+          Date.now() + INTERRUPT_WAIT_MS,
+        )
+        throw new Error("simulated interruption during landing")
+      },
+    })
+    try {
+      expect(await h.run()).toStartWith("stopped safely:")
+      const stopped = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
+      expect(stopped?.stage).toBe("land")
+      expect(stopped?.mergeAttempts).toBe(MERGES_BEFORE_INTERRUPTION)
+      expect(await h.run()).toContain("landing exhausted its merge budget")
+    } finally {
+      landing.restore()
+    }
+    expect(landing.merges()).toBe(MAX_MERGE_ATTEMPTS)
+    const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
+    expect(task?.mergeAttempts).toBe(MAX_MERGE_ATTEMPTS)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test("a replay merge Git refuses without conflicts fails closed instead of spawning a resolver", async () => {
+  const h = await harness("replay-refused", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
+  const landing = await simulateLandingConflicts(h.root, {
+    // A plan-side file the task checkout holds untracked makes the real replay refuse to start.
+    replay: async (real, cwd, branch, message) => {
+      await writeFile(join(integration, "blocker.txt"), "plan\n")
+      await sh(integration, "git add blocker.txt && git commit -qm 'chore: plan-side blocker'")
+      await writeFile(join(cwd, "blocker.txt"), "task\n")
+      return real(cwd, branch, message)
+    },
+  })
+  let report: string
+  try {
+    report = await h.run()
+  } finally {
+    landing.restore()
+  }
+  expect(landing.merges()).toBe(1)
+  expect(report).toContain("task replay failed")
+  expect(report).toContain("untracked working tree files would be overwritten")
+  expect(h.api.prompts.some((prompt) => prompt.includes("Resolve the conflict markers"))).toBe(
+    false,
+  )
+  const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
+  expect(task?.stage).toBe("failed")
+  expect(task?.failureReason).toStartWith("task replay failed")
+})
+
+test("a failed landed-checkout cleanup cannot split the landing record from the checkpoint", async () => {
+  const h = await harness("landing-cleanup-failure", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const gitModule = await import("../src/git.ts")
+  const original = gitModule.gitOk
+  const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
+  const taskCheckouts = join(h.root, `.makina/factory/${PLAN_SLUG}/wt/`)
+  let refused = 0
+  const stub = spyOn(gitModule, "gitOk").mockImplementation((cwd, args, options) => {
+    const [command, action, force, path] = args
+    if (
+      cwd === h.root &&
+      `${command} ${action} ${force}` === "worktree remove --force" &&
+      path?.startsWith(taskCheckouts) &&
+      path !== integration &&
+      refused === 0
+    ) {
+      refused++
+      return Promise.reject(new Error("simulated worktree removal failure"))
+    }
+    return original(cwd, args, options)
+  })
+  let report: string
+  try {
+    report = await h.run()
+  } finally {
+    stub.mockRestore()
+  }
+  expect(refused).toBe(1)
+  expect(report).toStartWith("completed:")
+  expect(
+    h.logs.some((line) =>
+      line.includes("landed checkout cleanup failed: simulated worktree removal failure"),
+    ),
+  ).toBe(true)
+  const tasks = Object.values((await loadCheckpoint(h.root, PLAN_SLUG))?.tasks ?? {})
+  expect(tasks.every((task) => task.stage === "done" && task.landingOid !== undefined)).toBe(true)
+  const plan = await loadPlan(join(h.root, PLAN_RECORD_PATH))
+  expect(plan.tasks.every((task) => task.status === "done" && task.mergedAs !== "")).toBe(true)
+})
+
+test("a task verdict recovered by the verdict retry is still reported in the main chat", async () => {
+  let malformed = false
+  const h = await harness("verdict-retry-milestone", "true", {
+    develop: DEVELOP,
+    review: () => {
+      if (malformed) return verdictReply("ACCEPT")
+      malformed = true
+      return "Looks fine to me."
+    },
+    integration: ACCEPT,
+  })
+  // Task-scoped milestones address the coordinator, whose inbox the role API keeps quiet.
+  const sessionsModule = await import("../src/sessions.ts")
+  const original = sessionsModule.roleMilestone
+  const milestones: string[] = []
+  const spy = spyOn(sessionsModule, "roleMilestone").mockImplementation(
+    (api, parentId, text, metadata) => {
+      milestones.push(text)
+      return original(api, parentId, text, metadata)
+    },
+  )
+  try {
+    expect(await h.run()).toStartWith("completed:")
+  } finally {
+    spy.mockRestore()
+  }
+  expect(malformed).toBe(true)
+  expect(milestones).toContain("Task add-math-functions: ACCEPT (0 findings).")
+  expect(milestones).toContain("Task add-negate-function: ACCEPT (0 findings).")
+})
+
 test("failed developer sessions are stopped and retained while retry budgets reset", async () => {
   const state = { broken: true }
   const isBroken = (): boolean => state.broken

@@ -112,9 +112,12 @@ import type {
 import { parseVerdict } from "./verdict.ts"
 import { architectVerificationRules } from "./verification.ts"
 
-const MERGE_CAP = 3
-const MERGE_REFILLS = 3
-const MERGE_TOTAL_CAP = MERGE_CAP * MERGE_REFILLS
+/**
+ * Plan-branch landing attempts one task may spend, persisted as `mergeAttempts`
+ * so the budget survives checkpoint resumes; only an explicit retry of a
+ * failed task re-arms it.
+ */
+const MAX_MERGE_ATTEMPTS = 9
 /** Productive integration rounds beyond the configured no-progress cap remain bounded by this factor. */
 const INTEGRATION_ROUND_CEILING_FACTOR = 4
 const CONFLICT_MARKER_PATTERN = /^(?:<<<<<<< |=======\r?$|>>>>>>> )/mu
@@ -287,10 +290,32 @@ interface TaskPoolState {
   wakeups: Array<() => void>
 }
 
+/** Serialize host-owned plan-branch mutations behind one per-run landing chain. */
+type LandingSerializer = <T>(fn: () => Promise<T>) => Promise<T>
+
+/** Shared worker-pool state each task worker claims from. */
+interface TaskPoolContext {
+  pool: TaskPoolState
+  checkpoint: Checkpoint
+  serialized: LandingSerializer
+}
+
+/** The checkpoint, task and landing chain one task landing or conflict replay mutates. */
+interface TaskLandingOptions {
+  checkpoint: Checkpoint
+  task: Task
+  serialized: LandingSerializer
+}
+
+/** Inputs of one scheduled task run before its worktree context is prepared. */
+interface TaskRunOptions extends TaskLandingOptions {
+  statuses: Map<string, string>
+}
+
 /** Completed worker-pool state and serialization hooks carried into integration and landing. */
 interface FactoryExecutionState extends TaskPoolState {
   checkpoint: Checkpoint
-  serialized: <T>(fn: () => Promise<T>) => Promise<T>
+  serialized: LandingSerializer
   planBranch: string
   integrationWorktree: string
 }
@@ -301,7 +326,7 @@ interface TaskRunContext {
   checkpoint: Checkpoint
   task: Task
   statuses: Map<string, string>
-  serialized: <T>(fn: () => Promise<T>) => Promise<T>
+  serialized: LandingSerializer
   tstate: ReturnType<typeof taskState>
   worktree: string
   taskBranch: string
@@ -1070,15 +1095,7 @@ async function commitSquashedPlan(
 }
 
 /** One task through develop → gates → review → land, honoring the caps. */
-async function runTask(
-  deps: FactoryDeps,
-  options: {
-    checkpoint: Checkpoint
-    task: Task
-    statuses: Map<string, string>
-    serialized: <T>(fn: () => Promise<T>) => Promise<T>
-  },
-): Promise<TaskOutcome> {
+async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promise<TaskOutcome> {
   const context = await prepareTask(deps, options)
   let outcome: TaskOutcome = {
     task: context.task,
@@ -1222,15 +1239,7 @@ function taskTurnOptions(deps: FactoryDeps) {
 }
 
 /** Refuse checkpoint paths outside task ownership, then attach and claim the task's checkout. */
-async function prepareTask(
-  deps: FactoryDeps,
-  options: {
-    checkpoint: Checkpoint
-    task: Task
-    statuses: Map<string, string>
-    serialized: <T>(fn: () => Promise<T>) => Promise<T>
-  },
-): Promise<TaskRunContext> {
+async function prepareTask(deps: FactoryDeps, options: TaskRunOptions): Promise<TaskRunContext> {
   const { checkpoint, task, statuses, serialized } = options
   const tstate = taskState(checkpoint, task.id)
   const { root, plan } = deps
@@ -1965,25 +1974,35 @@ async function taskReviewVerdict(
   sessionId: string,
   packet: string,
 ): Promise<Verdict | null> {
-  const { deps, task } = context
+  const { deps } = context
   const text = await promptAndExtract(deps.api, sessionId, packet, taskTurnOptions(deps))
   const verdict = parseVerdict(text)
-  if (verdict) {
-    await roleMilestone(
-      deps.api,
-      deps.invokingSessionID,
-      `Task ${task.id}: ${verdict.verdict} (${verdict.findings.length} findings).`,
-      { childSessionID: sessionId, task: task.id, role: "reviewer", verdict: verdict.verdict },
-    )
-    return verdict
-  }
+  if (verdict) return announceTaskVerdict(context, sessionId, verdict)
   const retryText = await promptAndExtract(
     deps.api,
     sessionId,
     verdictRetryPacket(),
     taskTurnOptions(deps),
   )
-  return parseVerdict(retryText)
+  const retried = parseVerdict(retryText)
+  if (!retried) return null
+  return announceTaskVerdict(context, sessionId, retried)
+}
+
+/** Report a parsed task verdict in the main chat, whether the first reply or its retry produced it. */
+async function announceTaskVerdict(
+  context: TaskRunContext,
+  sessionId: string,
+  verdict: Verdict,
+): Promise<Verdict> {
+  const { deps, task } = context
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Task ${task.id}: ${verdict.verdict} (${verdict.findings.length} findings).`,
+    { childSessionID: sessionId, task: task.id, role: "reviewer", verdict: verdict.verdict },
+  )
+  return verdict
 }
 
 function taskReviewPacket(context: TaskRunContext, diff: string, instructions: string): string {
@@ -2070,7 +2089,7 @@ function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolState {
 }
 
 /** Serialize only host-owned plan-branch mutations; role children have independent turns. */
-function createLandingScheduler(): <T>(fn: () => Promise<T>) => Promise<T> {
+function createLandingScheduler(): LandingSerializer {
   let landChain: Promise<unknown> = Promise.resolve()
   const serialized = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = landChain.then(fn, fn)
@@ -2081,14 +2100,7 @@ function createLandingScheduler(): <T>(fn: () => Promise<T>) => Promise<T> {
 }
 
 /** Bound worker count and await every worker's settlement before reporting aggregate failures. */
-async function runTaskWorkers(
-  deps: FactoryDeps,
-  context: {
-    pool: TaskPoolState
-    checkpoint: Checkpoint
-    serialized: <T>(fn: () => Promise<T>) => Promise<T>
-  },
-): Promise<void> {
+async function runTaskWorkers(deps: FactoryDeps, context: TaskPoolContext): Promise<void> {
   const { config } = deps
   const workers = Array.from(
     { length: Math.min(config.concurrency, context.pool.queue.length) },
@@ -2107,14 +2119,7 @@ async function runTaskWorkers(
 }
 
 /** Claim dependency-ready tasks until stop or exhaustion; already claimed work finishes safely. */
-async function runTaskWorker(
-  deps: FactoryDeps,
-  context: {
-    pool: TaskPoolState
-    checkpoint: Checkpoint
-    serialized: <T>(fn: () => Promise<T>) => Promise<T>
-  },
-): Promise<void> {
+async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promise<void> {
   const { pool, checkpoint, serialized } = context
   // A worker must recheck the stop flag before claiming each task.
   await repeatSequentially(async () => {
@@ -2139,7 +2144,7 @@ function waitForTaskCompletion(pool: TaskPoolState): Promise<void> {
 /** Always decrement active work and wake blocked workers, including after task execution throws. */
 async function executePoolTask(
   deps: FactoryDeps,
-  context: Parameters<typeof executeQueuedTask>[1],
+  context: TaskPoolContext & { task: Task },
 ): Promise<void> {
   try {
     await executeQueuedTask(deps, context)
@@ -2166,12 +2171,7 @@ function taskOutcomeLabel(outcome: TaskOutcome): string {
 
 async function executeQueuedTask(
   deps: FactoryDeps,
-  context: {
-    pool: TaskPoolState
-    checkpoint: Checkpoint
-    serialized: <T>(fn: () => Promise<T>) => Promise<T>
-    task: Task
-  },
+  context: TaskPoolContext & { task: Task },
 ): Promise<void> {
   const { log, plan } = deps
   const { pool, checkpoint, serialized, task } = context
@@ -2194,49 +2194,47 @@ async function executeQueuedTask(
   )
 }
 
-/** Merge the task branch into the plan branch; replay conflicts into the task worktree. */
-function landTask(
-  deps: FactoryDeps,
-  options: {
-    checkpoint: Checkpoint
-    task: Task
-    serialized: <T>(fn: () => Promise<T>) => Promise<T>
-  },
-): Promise<string | undefined> {
+/**
+ * Merge the task branch into the plan branch, replaying conflicts into the task
+ * worktree, within the persisted {@link MAX_MERGE_ATTEMPTS} budget. An exhausted
+ * budget, including one spent before a resume, fails closed before any further
+ * stage update, merge or conflict-resolution spend.
+ * @returns The landed task revision's short OID, or undefined once the budget is spent.
+ */
+function landTask(deps: FactoryDeps, options: TaskLandingOptions): Promise<string | undefined> {
   const { checkpoint, task } = options
   const { root } = deps
-  return repeatSequentially(async (index) => {
-    const attempt = index + 1
-    checkpoint.tasks[task.id].stage = "land"
-    checkpoint.tasks[task.id].mergeAttempts = attempt
+  const tstate = checkpoint.tasks[task.id]
+  return repeatSequentially(async () => {
+    const attempt = tstate.mergeAttempts + 1
+    if (attempt > MAX_MERGE_ATTEMPTS) return
+    tstate.stage = "land"
+    tstate.mergeAttempts = attempt
     // Persist each attempt before performing its merge.
     await saveCheckpoint(root, checkpoint)
     await taskStage(deps, "land")
-    if (attempt > MERGE_TOTAL_CAP) return
-    const outcome = await attemptTaskLanding(deps, { ...options, attempt })
-    if (outcome.kind === "landed") return outcome.oid.slice(0, 10)
-    return REPEAT
+    const outcome = await attemptTaskLanding(deps, options)
+    if (outcome.kind === "retry") return REPEAT
+    // Announce outside the landing chain so chat delivery never delays other landings.
+    await roleMilestone(
+      deps.api,
+      deps.invokingSessionID,
+      `Task ${task.id} landed as ${outcome.oid.slice(0, 10)}.`,
+      { task: task.id, stage: "done", landingOid: outcome.oid },
+    )
+    return outcome.oid.slice(0, 10)
   })
 }
 
 /** Serialize plan-branch merges, then replay conflicts outside that queue into the task checkout. */
 async function attemptTaskLanding(
   deps: FactoryDeps,
-  options: {
-    checkpoint: Checkpoint
-    task: Task
-    serialized: <T>(fn: () => Promise<T>) => Promise<T>
-    attempt: number
-  },
+  options: TaskLandingOptions,
 ): Promise<{ kind: "retry" } | { kind: "landed"; oid: string }> {
-  const { log } = deps
-  const { checkpoint, task, serialized, attempt } = options
+  const { checkpoint, task, serialized } = options
   const integrationWorktree = checkpoint.integrationWorktree
   const taskBranch = checkpoint.tasks[task.id].branch
   const worktree = checkpoint.tasks[task.id].worktree
-  if (attempt > MERGE_CAP && (attempt - 1) % MERGE_CAP === 0) {
-    log(`task ${task.id}: merge retry budget refilled (attempt ${attempt})`)
-  }
   const oid = await serialized(async () => {
     const result = await mergeBranch(integrationWorktree, taskBranch, `chore: land task ${task.id}`)
     if (result.code === 0) {
@@ -2256,45 +2254,48 @@ async function attemptTaskLanding(
     planBranch: checkpoint.planBranch,
     worktree,
   })
-  if (replay.code === 0 && replay.conflicts.length === 0) {
+  if (replay.conflicts.length > 0) {
+    await resolveTaskConflict(deps, options, replay.conflicts)
     return { kind: "retry" }
   }
-  await resolveTaskConflict(deps, options, replay.conflicts)
+  if (replay.code !== 0) {
+    // A merge refused before it started (dirty or untracked paths, a bad ref, a
+    // failing hook) is not a conflict a worker can resolve: fail closed on Git's
+    // own cause, abandoning any merge state it left so the checkout stays clean.
+    await git(worktree, ["merge", "--abort"]).catch(noop)
+    throw new Error(`task replay failed: ${replay.stderr || replay.stdout}`)
+  }
   return { kind: "retry" }
 }
 
-/** Record the task revision and done status before removing its checkout and saving completion. */
-async function finishTaskLanding(
-  deps: FactoryDeps,
-  options: {
-    checkpoint: Checkpoint
-    task: Task
-    serialized: <T>(fn: () => Promise<T>) => Promise<T>
-  },
-): Promise<string> {
+/**
+ * Record the task revision and done status on the plan branch and persist the
+ * matching checkpoint completion, then remove the task checkout and branch as
+ * best-effort cleanup so a cleanup failure can never split the landing record
+ * from the checkpoint; leftovers are pruned when the plan lands.
+ */
+async function finishTaskLanding(deps: FactoryDeps, options: TaskLandingOptions): Promise<string> {
   const { root, plan, log } = deps
   const { checkpoint, task } = options
   const integrationWorktree = checkpoint.integrationWorktree
-  const taskBranch = checkpoint.tasks[task.id].branch
-  const worktree = checkpoint.tasks[task.id].worktree
+  const tstate = checkpoint.tasks[task.id]
+  const { branch: taskBranch, worktree } = tstate
   const taskOid = await revParse(worktree, "HEAD")
   await writeTaskStatus(integrationWorktree, plan, task, {
     status: "done",
     merged_as: `"${taskOid}"`,
   })
   await commitAll(integrationWorktree, `chore: record landing of ${task.id}`)
-  await gitOk(root, ["worktree", "remove", "--force", worktree])
-  await git(root, ["branch", "-D", taskBranch]).catch(noop)
-  checkpoint.tasks[task.id].stage = "done"
-  checkpoint.tasks[task.id].landingOid = taskOid
+  tstate.stage = "done"
+  tstate.landingOid = taskOid
   await saveCheckpoint(root, checkpoint)
   log(`task ${task.id}: landed on ${checkpoint.planBranch} as ${taskOid.slice(0, 10)}`)
-  await roleMilestone(
-    deps.api,
-    deps.invokingSessionID,
-    `Task ${task.id} landed as ${taskOid.slice(0, 10)}.`,
-    { task: task.id, stage: "done", landingOid: taskOid },
-  )
+  try {
+    await gitOk(root, ["worktree", "remove", "--force", worktree])
+    await git(root, ["branch", "-D", taskBranch])
+  } catch (error) {
+    log(`task ${task.id}: landed checkout cleanup failed: ${errorMessage(error)}`)
+  }
   return taskOid
 }
 
@@ -2312,11 +2313,7 @@ function replayPlanBranch(options: {
 /** Conflict workers share failure-aware retries and architect ownership with ordinary implementation. */
 async function resolveTaskConflict(
   deps: FactoryDeps,
-  options: {
-    checkpoint: Checkpoint
-    task: Task
-    serialized: <T>(fn: () => Promise<T>) => Promise<T>
-  },
+  options: TaskLandingOptions,
   conflicts: string[],
 ): Promise<void> {
   const { plan } = deps
@@ -2396,7 +2393,7 @@ async function retryConflictImplementation(
 
 async function replayTaskContext(
   deps: FactoryDeps,
-  options: Parameters<typeof resolveTaskConflict>[1],
+  options: TaskLandingOptions,
 ): Promise<TaskRunContext> {
   const { checkpoint, task, serialized } = options
   const tstate = checkpoint.tasks[task.id]
@@ -2415,10 +2412,7 @@ async function replayTaskContext(
 }
 
 /** Conflict edits invalidate prior proof and acceptance; a fresh reviewer must judge the merged tree. */
-async function verifyConflictReplay(
-  deps: FactoryDeps,
-  options: Parameters<typeof resolveTaskConflict>[1],
-): Promise<void> {
+async function verifyConflictReplay(deps: FactoryDeps, options: TaskLandingOptions): Promise<void> {
   const context = await replayTaskContext(deps, options)
   try {
     await verifyReplayRounds({ context, stage: "gate", accepted: false })
@@ -2462,9 +2456,22 @@ type IntegrationRound =
 
 type IntegrationOutcome = { ok: boolean; detail: string }
 
+/** Persisted integration-loop progress; {@link integrationReview} always initializes it. */
+type IntegrationProgress = NonNullable<Checkpoint["integration"]>
+
+/** One integration round's inputs, carrying the loop's initialized progress record. */
+interface IntegrationRoundOptions {
+  deps: FactoryDeps
+  checkpoint: Checkpoint
+  integrationWorktree: string
+  round: number
+  failures: { previous?: string }
+  progress: IntegrationProgress
+}
+
 /** Reject before another expensive round when the ceiling or convergence budget is spent. */
 function integrationBudgetFailure(
-  progress: NonNullable<Checkpoint["integration"]>,
+  progress: IntegrationProgress,
   noProgressCap: number,
   ceiling: number,
 ): IntegrationOutcome | undefined {
@@ -2485,7 +2492,7 @@ function integrationBudgetFailure(
 
 /** A round is progress only when its fix commits and a complete review finds strictly fewer issues. */
 function applyRoundProgress(
-  progress: NonNullable<Checkpoint["integration"]>,
+  progress: IntegrationProgress,
   result: Extract<IntegrationRound, { kind: "fix" }>,
 ): boolean {
   if (result.complete === false) return false
@@ -2502,7 +2509,7 @@ function applyRoundProgress(
 async function settleIntegrationRound(options: {
   deps: FactoryDeps
   checkpoint: Checkpoint
-  progress: NonNullable<Checkpoint["integration"]>
+  progress: IntegrationProgress
   result: IntegrationRound
   round: number
 }): Promise<IntegrationOutcome | undefined> {
@@ -2584,6 +2591,7 @@ function integrationReview(
         integrationWorktree,
         round,
         failures,
+        progress,
       })
     } catch (error) {
       const recovered = await recoverLostIntegrationSession({
@@ -2616,7 +2624,7 @@ function integrationReview(
 async function recoverLostIntegrationSession(options: {
   deps: FactoryDeps
   checkpoint: Checkpoint
-  progress: NonNullable<Checkpoint["integration"]>
+  progress: IntegrationProgress
   round: number
   error: unknown
 }): Promise<IntegrationOutcome | undefined> {
@@ -2808,14 +2816,8 @@ function integrationGateReporter(
   }
 }
 
-async function integrationReviewRound(options: {
-  deps: FactoryDeps
-  checkpoint: Checkpoint
-  integrationWorktree: string
-  round: number
-  failures: { previous?: string }
-}): Promise<IntegrationRound> {
-  const { deps, checkpoint, integrationWorktree, round, failures } = options
+async function integrationReviewRound(options: IntegrationRoundOptions): Promise<IntegrationRound> {
+  const { deps, checkpoint, integrationWorktree, round, failures, progress } = options
   if (await runStopRequested(deps)) {
     return { kind: "stop" }
   }
@@ -2856,6 +2858,7 @@ async function integrationReviewRound(options: {
     integrationWorktree,
     round,
     blocking,
+    progress,
   })
   if (protectedRecord) return protectedRecord
   deps.log(
@@ -2898,14 +2901,13 @@ async function protectedRecordBlock(options: {
   integrationWorktree: string
   round: number
   blocking: Finding[]
+  progress: IntegrationProgress
 }): Promise<IntegrationRound | undefined> {
-  const { deps, checkpoint, integrationWorktree, round, blocking } = options
+  const { deps, checkpoint, integrationWorktree, round, blocking, progress } = options
   const finding = blocking.find((candidate) =>
     findingTouchesPlanRecord(candidate, deps.plan.relPath),
   )
   if (!finding) return undefined
-  const progress = checkpoint.integration ?? { rounds: 0, stalled: 0 }
-  checkpoint.integration = progress
   if ((progress.amendmentAttempts ?? 0) >= MAX_PLAN_AMENDMENT_ATTEMPTS) {
     return blockedPlanAmendment(
       deps,
@@ -3119,12 +3121,10 @@ async function integrationGateRound(options: {
 }
 
 async function checkedIntegrationVerdict(
-  options: Parameters<typeof integrationReviewRound>[0],
+  options: IntegrationRoundOptions,
   gatesOutput: string,
 ): Promise<CheckedVerdict> {
-  const { deps, checkpoint, integrationWorktree } = options
-  const progress = checkpoint.integration ?? { rounds: 0, stalled: 0 }
-  checkpoint.integration = progress
+  const { deps, checkpoint, integrationWorktree, progress } = options
   const reviewedHead = await revParse(integrationWorktree, "HEAD")
   const snapshot = await checkoutSnapshot(integrationWorktree)
   const reviewBase = progress.reviewedHead ?? checkpoint.base
@@ -3169,7 +3169,7 @@ async function checkedIntegrationVerdict(
 
 /** Review only the delta since the last complete review; the initial round remains exhaustive. */
 async function runDeltaReview(
-  options: Parameters<typeof integrationReviewRound>[0],
+  options: IntegrationRoundOptions,
   input: {
     reviewBase: string
     reviewedHead: string
@@ -3237,7 +3237,7 @@ async function runDeltaReview(
 
 /** Confirm no reviewer mutated the pinned integration checkout before recording its verdict. */
 async function verifyReadOnlyReview(
-  options: Parameters<typeof integrationReviewRound>[0],
+  options: IntegrationRoundOptions,
   reviewedHead: string,
   snapshot: string,
 ): Promise<CheckedVerdict | undefined> {
@@ -3267,12 +3267,12 @@ async function verifyReadOnlyReview(
 
 /** Close an incremental round with a fresh final whole-plan review. */
 async function completeIncrementalReview(input: {
-  options: Parameters<typeof integrationReviewRound>[0]
+  options: IntegrationRoundOptions
   reviewedHead: string
   snapshot: string
   gatesOutput: string
   instructions?: InstructionFiles
-  progress: NonNullable<Checkpoint["integration"]>
+  progress: IntegrationProgress
 }): Promise<CheckedVerdict> {
   const { options, reviewedHead, snapshot, gatesOutput, instructions, progress } = input
   const { deps, checkpoint, integrationWorktree, round } = options
@@ -3318,7 +3318,7 @@ class IntegrationReviewChangedError extends Error {}
 class IntegrationReviewStoppedError extends Error {}
 
 async function judgeIntegrationScope(
-  options: Parameters<typeof integrationReviewRound>[0],
+  options: IntegrationRoundOptions,
   head: string,
   snapshot: string,
   request: IntegrationReviewRequest,
@@ -3419,14 +3419,14 @@ async function collectReviewInstructions(
  * so unchanged files are not re-read through a redundant batch partition.
  */
 async function finalIntegrationVerdict(input: {
-  options: Parameters<typeof integrationReviewRound>[0]
+  options: IntegrationRoundOptions
   reviewedHead: string
   snapshot: string
   gatesOutput: string
   instructions: InstructionFiles
 }): Promise<IntegrationDecision | null> {
   const { options, reviewedHead, snapshot, gatesOutput, instructions } = input
-  const { deps, checkpoint, integrationWorktree, round } = options
+  const { deps, checkpoint, integrationWorktree, round, progress } = options
   const packet = integrationFinalReviewPacket({
     plan: deps.plan,
     root: integrationWorktree,
@@ -3435,7 +3435,7 @@ async function finalIntegrationVerdict(input: {
     head: reviewedHead,
     instructions,
     gatesOutput,
-    previousFindings: checkpoint.integration?.openFindings,
+    previousFindings: progress.openFindings,
   })
   const id = createHash("sha256").update(packet).digest("hex")
   const started = Date.now()
@@ -3481,7 +3481,7 @@ async function finalIntegrationVerdict(input: {
 
 /** Use one direct final review unless its complete-plan packet needs bounded partitioning. */
 function runFinalReviewDecision(input: {
-  options: Parameters<typeof integrationReviewRound>[0]
+  options: IntegrationRoundOptions
   packet: string
   id: string
   reviewedHead: string
