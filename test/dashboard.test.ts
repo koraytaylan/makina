@@ -1,5 +1,5 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test"
-import { mkdir, rm, utimes, writeFile } from "node:fs/promises"
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
+import { chmod, mkdir, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
@@ -504,6 +504,94 @@ test("treats task packets case-insensitively so no packet is invisible", async (
   ])
 })
 
+/** No permission bits: reading fails with EACCES for any non-root owner. */
+const NO_ACCESS_MODE = 0o000
+/** Restores a directory's owner access so fixture cleanup can remove it. */
+const DIRECTORY_MODE = 0o755
+/** Restores a file's owner read access. */
+const FILE_MODE = 0o644
+/** Root bypasses permission bits, so EACCES fixtures cannot fail as root. */
+const RUNS_AS_ROOT = process.getuid?.() === 0
+
+/** Seed a published plan with readable and soon-unreadable documents, a nested directory and a packet. */
+async function seedPermissionPlan(): Promise<string> {
+  root = join(tmpdir(), `makina-dashboard-eacces-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-state-${crypto.randomUUID()}`)
+  process.env.XDG_STATE_HOME = draftsBase
+  process.env.MAKINA_DRAFTS_DIR = join(draftsBase, "drafts")
+  const partial = join(root, "docs", "plans", "0001-partial")
+  await mkdir(join(partial, "tasks"), { recursive: true })
+  await mkdir(join(partial, "notes"))
+  await writeFile(join(partial, "PLAN.md"), "# Scope")
+  await writeFile(join(partial, "STATUS.md"), "# Partial\n")
+  await writeFile(join(partial, "notes", "x.md"), "hidden")
+  await writeFile(join(partial, "tasks", "0101-a.md"), "---\nid: a\n---\n")
+  return partial
+}
+
+/** Run `body` with every path unreadable, restoring access afterwards so cleanup can remove it. */
+async function withoutAccess(paths: string[], body: () => Promise<void>): Promise<void> {
+  await Promise.all(paths.map((path) => chmod(path, NO_ACCESS_MODE)))
+  try {
+    await body()
+  } finally {
+    await Promise.all(
+      paths.map((path) =>
+        chmod(path, path.endsWith(".md") ? FILE_MODE : DIRECTORY_MODE).catch(() => undefined),
+      ),
+    )
+  }
+}
+
+// Root bypasses permission bits, so the EACCES fixtures only run as a regular user.
+describe.skipIf(RUNS_AS_ROOT)("permission-denied plan files", () => {
+  test("unreadable plan directories and documents are named, never shown as empty", async () => {
+    const partial = await seedPermissionPlan()
+    const sealed = join(root, "docs", "plans", "0002-sealed")
+    await mkdir(sealed)
+    await writeFile(join(sealed, "PLAN.md"), "# Sealed")
+    const locked = ["STATUS.md", "tasks/0101-a.md", "notes"].map((path) => join(partial, path))
+    await withoutAccess([...locked, sealed], async () => {
+      const plans = new Map((await loadDashboardPlans(root)).map((plan) => [plan.slug, plan]))
+      const first = plans.get("0001-partial")
+      expect(first?.files.map((file) => [file.path, file.unreadable !== undefined])).toEqual([
+        ["PLAN.md", false],
+        ["STATUS.md", true],
+        ["tasks/0101-a.md", true],
+      ])
+      expect(first?.files.find((file) => file.path === "STATUS.md")?.unreadable).toContain("EACCES")
+      expect(first?.readError).toStartWith("plan files unreadable: ")
+      for (const path of ["notes: ", "STATUS.md: ", "tasks/0101-a.md: "]) {
+        expect(first?.readError).toContain(path)
+      }
+      expect(first?.tasks.map((task) => [task.id, task.status])).toEqual([["0101-a", "unknown"]])
+      // A read failure never masquerades as a checkpoint failure or a run state.
+      expect(first?.checkpointError).toBeUndefined()
+      expect(first?.execution).toBe("not started")
+      const second = plans.get("0002-sealed")
+      expect(second?.files).toEqual([])
+      expect(second?.readError).toStartWith("plan files unreadable: .: ")
+      expect(second?.readError).toContain("EACCES")
+      expect(second?.execution).toBe("not started")
+    })
+  })
+
+  test("footer packet reads name unreadable packets and directories; absence stays silent", async () => {
+    const partial = await seedPermissionPlan()
+    await withoutAccess([join(partial, "tasks", "0101-a.md")], async () => {
+      const packets = await readPlanTasks(partial)
+      expect(packets.tasks.map((task) => task.filePath)).toEqual(["tasks/0101-a.md"])
+      expect(packets.readError).toStartWith("plan files unreadable: tasks/0101-a.md: ")
+    })
+    await withoutAccess([join(partial, "tasks")], async () => {
+      const packets = await readPlanTasks(partial)
+      expect(packets.tasks).toEqual([])
+      expect(packets.readError).toStartWith("plan files unreadable: tasks: ")
+    })
+    expect(await readPlanTasks(join(root, "missing"))).toEqual({ tasks: [] })
+  })
+})
+
 test("reads packets only from the exact tasks directory, like the footer", async () => {
   await useDashboardFixtures("directory-case")
   const planDir = join(root, "docs", "plans", "0001-add-widget")
@@ -515,7 +603,7 @@ test("reads packets only from the exact tasks directory, like the footer", async
   const plan = (await loadDashboardPlans(root))[1]
   expect(plan?.tasks.map((task) => task.id)).toEqual(["widget"])
   expect(plan?.files.map((file) => file.path)).toContain("Tasks/0301-mixed.md")
-  expect((await readPlanTasks(planDir)).map((task) => task.id)).toEqual(["widget"])
+  expect((await readPlanTasks(planDir)).tasks.map((task) => task.id)).toEqual(["widget"])
 })
 
 test("compares polled snapshots structurally", async () => {
@@ -755,7 +843,7 @@ test("orders task packets by code units, independently of the host locale", asyn
   await writeFile(join(tasks, "task-a.md"), "---\nid: lower\n---\n")
   await writeFile(join(tasks, "Task-B.md"), "---\nid: upper\n---\n")
   // Locale collation would put `task-a.md` first; code units put uppercase `T` first.
-  expect((await readPlanTasks(root)).map((task) => task.filePath)).toEqual([
+  expect((await readPlanTasks(root)).tasks.map((task) => task.filePath)).toEqual([
     "tasks/Task-B.md",
     "tasks/task-a.md",
   ])

@@ -46,7 +46,7 @@ export async function loadFactoryProgress(
         compareCodeUnits(right.slug, left.slug),
     )[0]
   if (!checkpoint) return undefined
-  const [tasks, observed] = await Promise.all([
+  const [{ tasks, readError }, observed] = await Promise.all([
     readPlanTasks(join(root, checkpoint.planDir)),
     observeRunState(root, checkpoint.slug, checkpoint),
   ])
@@ -54,7 +54,8 @@ export async function loadFactoryProgress(
   const activity = ACTIVE_PHASES.has(phase)
     ? await readFactoryActivity(root, checkpoint.slug)
     : undefined
-  const reason = runReason(observed.lockError, checkpoint)
+  // An unreadable packet is never silent: it is the cause when no run cause outranks it.
+  const reason = runReason(observed.lockError, checkpoint, readError)
   return {
     ...taskCompletionCounts(tasks, checkpoint.tasks),
     slug: checkpoint.slug,

@@ -107,8 +107,11 @@ function timelineItemKey(item: TimelineItem): string {
   return JSON.stringify([item.groupKey, item.row?.task.filePath ?? item.row?.task.id ?? null])
 }
 
-/** Markdown for one plan document or task packet. */
+/** Markdown for one plan document or task packet; a failed read is never shown as empty. */
 function fileMarkdown(file: DashboardPlan["files"][number]): string {
+  if (file.unreadable !== undefined) {
+    return `# ${file.path}\n\n_This file could not be read: ${file.unreadable}_`
+  }
   return `# ${file.path}\n\n${file.content || "_This file is empty._"}`
 }
 
@@ -261,7 +264,7 @@ function executionLabel(plan: DashboardPlan): string {
     )
     return `${plan.execution}${phase ? ` · ${phase}` : ""}${task ? ` · ${task[0]} (${task[1].stage})` : ""}`
   }
-  const reason = runReason(plan.lockError, plan.checkpoint, plan.checkpointError)
+  const reason = runReason(plan.lockError, plan.checkpoint, plan.checkpointError ?? plan.readError)
   if (reason) return `${plan.execution} · ${truncateReason(reason)}`
   return plan.execution
 }
@@ -685,6 +688,7 @@ function dashboardDetail(options: {
     `**Execution:** ${executionLabel(plan)}`,
     `**Progress:** ${plan.progress}`,
     plan.outcome === "—" ? "" : `**Outcome:** ${plan.outcome}`,
+    plan.readError ? `**Unreadable:** ${plan.readError}` : "",
   ]
     .filter(Boolean)
     .join("\n")

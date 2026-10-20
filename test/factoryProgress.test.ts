@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
@@ -18,6 +18,12 @@ const DEAD_PID = 2_147_483_647
 const NEWER_RUN_TIME = 100
 const ACTIVITY_START_AGO_MS = 60_000
 const ACTIVITY_LAST_AGO_MS = 1000
+/** No permission bits: reading fails with EACCES for any non-root owner. */
+const NO_ACCESS_MODE = 0o000
+/** Restores a file's owner read access before cleanup. */
+const FILE_MODE = 0o644
+/** Root bypasses permission bits, so EACCES fixtures cannot fail as root. */
+const RUNS_AS_ROOT = process.getuid?.() === 0
 
 async function writeCheckpoint(
   root: string,
@@ -82,6 +88,27 @@ describe("factory task progress", () => {
 })
 
 function registerTolerantTaskTest(): void {
+  // Root bypasses permission bits, so the EACCES fixture only runs as a regular user.
+  describe.skipIf(RUNS_AS_ROOT)("permission-denied packets", () => {
+    test("names an unreadable packet as the cause instead of hiding it", async () => {
+      const root = await mkdtemp(join(tmpdir(), "makina-progress-unreadable-"))
+      const packet = join(root, "docs", "plans", "0001-progress", "tasks", "0101-first.md")
+      try {
+        const slug = "0001-progress"
+        await writeProgressFixture(root, slug)
+        await writeCheckpoint(root, slug, { phase: "stopped" })
+        await chmod(packet, NO_ACCESS_MODE)
+        const progress = await loadFactoryProgress(root, "session-1")
+        expect(progress).toMatchObject({ slug, phase: "stopped", completed: 0, total: 2 })
+        expect(progress?.reason).toStartWith("plan files unreadable: tasks/0101-first.md: ")
+        expect(progress?.reason).toContain("EACCES")
+      } finally {
+        await chmod(packet, FILE_MODE).catch(() => undefined)
+        await rm(root, { recursive: true, force: true })
+      }
+    })
+  })
+
   test("keeps reporting progress when the plan no longer passes authoring validation", async () => {
     const root = await mkdtemp(join(tmpdir(), "makina-progress-tolerant-"))
     try {

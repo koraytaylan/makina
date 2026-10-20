@@ -471,6 +471,28 @@ test("dashboard markdown renders using the active OpenTUI runtime", async () => 
   expect(emptyFile).not.toContain("Execution:")
 })
 
+test("unreadable plan documents are named in the detail and never shown as empty", async () => {
+  await fixture()
+  const cause = "EACCES: permission denied"
+  await servePlans((plans) =>
+    plans.map((plan) => ({
+      ...plan,
+      readError: `plan files unreadable: PLAN.md: ${cause}`,
+      files: plan.files.map((document) =>
+        document.path === "PLAN.md" ? { ...document, content: "", unreadable: cause } : document,
+      ),
+    })),
+  )
+  const harness = await renderDashboard()
+  const detail = await waitFrame("Unreadable: plan files unreadable: PLAN.md")
+  expect(detail).toContain("Execution: not started · plan files unreadable")
+  selectTimeline(harness)
+  harness.run("plan.next")
+  harness.run("plan.next")
+  const file = await waitFrame(`This file could not be read: ${cause}`)
+  expect(file).not.toContain("This file is empty.")
+})
+
 test("Timeline first child renders six glyphs and waves without overview content", async () => {
   await fixture([
     packet("a", "Alpha", "todo"),

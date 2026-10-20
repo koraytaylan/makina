@@ -1,3 +1,4 @@
+import type { Dirent } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import {
@@ -7,7 +8,7 @@ import {
   stopRequested,
 } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
-import { collectDraftFiles, draftsDir } from "./drafts.ts"
+import { draftsDir, planDocOrder } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { branchExists, tryRepositoryRoot } from "./git.ts"
 import { planDirectoryPattern, planTitlePattern, trailingPeriodPattern } from "./patterns.ts"
@@ -42,7 +43,10 @@ export interface DashboardTask {
 /** Markdown document body paired with its plan-relative path for dashboard selection. */
 export interface DashboardFile {
   path: string
+  /** File text; empty both for an empty file and for one whose read failed (see `unreadable`). */
   content: string
+  /** Why the file exists but could not be read, so it is never shown as merely empty. */
+  unreadable?: string
 }
 
 /**
@@ -75,15 +79,15 @@ export const RUN_STATE_LABELS = {
 
 /**
  * The one cause every TUI surface shows for a run: an unverifiable lock first,
- * then the checkpoint's stop and failure reasons, and finally why the
- * checkpoint could not be read (absent when it loaded).
+ * then the checkpoint's stop and failure reasons, and finally why host records
+ * (the checkpoint, or plan documents and packets) could not be read.
  */
 export function runReason(
   lockError: string | undefined,
   checkpoint: Pick<Checkpoint, "stopReason" | "failureReason"> | undefined,
-  checkpointError?: string,
+  readError?: string,
 ): string | undefined {
-  return lockError ?? checkpoint?.stopReason ?? checkpoint?.failureReason ?? checkpointError
+  return lockError ?? checkpoint?.stopReason ?? checkpoint?.failureReason ?? readError
 }
 
 /** Display label of a run state, or "not started" when no run has been observed. */
@@ -114,6 +118,11 @@ export interface DashboardPlan {
   checkpointError?: string
   /** Why the run lock's owner could not be verified, when execution is "lock unverified". */
   lockError?: string
+  /**
+   * Why some plan documents or directories could not be read, kept apart from
+   * `checkpointError` so an unreadable document never relabels the run state.
+   */
+  readError?: string
   /** Runtime label inferred from locks and checkpoints, independent of document status text. */
   execution: RunStateLabel
 }
@@ -220,22 +229,47 @@ function packetTasks(
     .map(({ file, content }) => displayTask(file, content, checkpoint))
 }
 
+/** Display tasks plus why some packets could not be read, so a partial read is never silent. */
+export interface PlanTaskRead {
+  tasks: DashboardTask[]
+  /** Present when the packets directory or a packet failed for a reason other than absence. */
+  readError?: string
+}
+
 /**
  * Read a plan's task packets tolerantly for display: only frontmatter is parsed,
- * and malformed packets stay visible instead of failing the whole plan.
+ * and malformed packets stay visible instead of failing the whole plan. Only
+ * absence (a plan or packet removed mid-read) is silent; any other failure is
+ * reported in `readError`, and an unreadable packet stays listed with unknown status.
  */
-export async function readPlanTasks(planDir: string): Promise<DashboardTask[]> {
+export async function readPlanTasks(planDir: string): Promise<PlanTaskRead> {
   const tasksDir = join(planDir, TASK_PACKETS_DIRECTORY)
-  const entries = await readdir(tasksDir, { withFileTypes: true }).catch(() => [])
+  const failures: string[] = []
+  let entries: Dirent[]
+  try {
+    entries = await readdir(tasksDir, { withFileTypes: true })
+  } catch (error) {
+    if (!isMissing(error)) {
+      failures.push(`${TASK_PACKETS_DIRECTORY}: ${errorMessage(error)}`)
+    }
+    entries = []
+  }
   const packets = await Promise.all(
     entries
       .filter((entry) => entry.isFile() && MARKDOWN_FILE_PATTERN.test(entry.name))
-      .map(async (entry) => ({
-        file: entry.name,
-        content: await readFile(join(tasksDir, entry.name), "utf8").catch(() => ""),
-      })),
+      .map(async (entry) => {
+        const read = await readDocument(join(tasksDir, entry.name))
+        if (read === undefined) {
+          return []
+        }
+        if (read.unreadable !== undefined) {
+          failures.push(`${TASK_PACKETS_DIRECTORY}/${entry.name}: ${read.unreadable}`)
+        }
+        return [{ file: entry.name, content: read.content }]
+      }),
   )
-  return packetTasks(packets)
+  const readError = planReadError(failures)
+  return { tasks: packetTasks(packets.flat()), ...(readError ? { readError } : {}) }
 }
 
 /** Count runnable tasks complete, including landed work from an earlier run. */
@@ -303,7 +337,7 @@ async function readPlan(
     ? planDirPath(source.directory, slug)
     : join(staged ? draftsDir(root) : plansDirPath(root), slug)
   let checkpointError: string | undefined
-  const [checkpoint, files] = await Promise.all([
+  const [checkpoint, { files, readError }] = await Promise.all([
     staged
       ? undefined
       : loadCheckpoint(root, slug).catch((error: unknown): undefined => {
@@ -335,6 +369,7 @@ async function readPlan(
     checkpoint,
     ...(checkpointError ? { checkpointError } : {}),
     ...(observed?.lockError ? { lockError: observed.lockError } : {}),
+    ...(readError ? { readError } : {}),
     execution: planExecution(observed?.state, checkpoint, checkpointError),
   }
 }
@@ -362,16 +397,71 @@ function statusField(statusText: string, name: string): string {
   return match?.[1]?.trim().replace(trailingPeriodPattern, "") ?? "—"
 }
 
-async function readPlanFiles(dir: string): Promise<DashboardFile[]> {
-  const paths = (await collectDraftFiles(dir).catch(() => [])).filter((file) =>
-    MARKDOWN_FILE_PATTERN.test(file),
+/** One document's text, or why it exists but could not be read; undefined once it is gone. */
+async function readDocument(
+  path: string,
+): Promise<{ content: string; unreadable?: string } | undefined> {
+  try {
+    return { content: await readFile(path, "utf8") }
+  } catch (error) {
+    return isMissing(error) ? undefined : { content: "", unreadable: errorMessage(error) }
+  }
+}
+
+/** The plan-level summary of individual read failures, or undefined when everything was read. */
+function planReadError(failures: readonly string[]): string | undefined {
+  return failures.length === 0
+    ? undefined
+    : `plan files unreadable: ${failures.toSorted(compareCodeUnits).join("; ")}`
+}
+
+/**
+ * Every markdown document under a plan directory, in review order. Each
+ * directory and file fails in isolation: absence (a plan removed between
+ * listing and reading) is silent, while any other failure keeps the readable
+ * documents, marks an unreadable file instead of showing it as empty, and is
+ * named in `readError`.
+ */
+async function readPlanFiles(dir: string): Promise<{ files: DashboardFile[]; readError?: string }> {
+  const failures: string[] = []
+  const paths: string[] = []
+  const walk = async (absolute: string, prefix: string): Promise<void> => {
+    let entries: Dirent[]
+    try {
+      entries = await readdir(absolute, { withFileTypes: true })
+    } catch (error) {
+      if (!isMissing(error)) {
+        failures.push(`${prefix || "."}: ${errorMessage(error)}`)
+      }
+      return
+    }
+    await Promise.all(
+      entries.map(async (entry) => {
+        const path = prefix ? `${prefix}/${entry.name}` : entry.name
+        if (entry.isDirectory()) {
+          await walk(join(absolute, entry.name), path)
+        } else if (entry.isFile() && MARKDOWN_FILE_PATTERN.test(entry.name)) {
+          paths.push(path)
+        }
+      }),
+    )
+  }
+  await walk(dir, "")
+  const files = await Promise.all(
+    planDocOrder(paths).map(async (path): Promise<DashboardFile[]> => {
+      const read = await readDocument(join(dir, path))
+      if (read === undefined) {
+        return []
+      }
+      if (read.unreadable === undefined) {
+        return [{ path, content: read.content }]
+      }
+      failures.push(`${path}: ${read.unreadable}`)
+      return [{ path, content: "", unreadable: read.unreadable }]
+    }),
   )
-  return Promise.all(
-    paths.map(async (path) => ({
-      path,
-      content: await readFile(join(dir, path), "utf8").catch(() => ""),
-    })),
-  )
+  const readError = planReadError(failures)
+  return { files: files.flat(), ...(readError ? { readError } : {}) }
 }
 
 /** One unreadable planning record, kept visible instead of blanking the dashboard. */
