@@ -169,9 +169,11 @@ test("config tool set with no values writes nothing and creates no settings dire
   const config = await fixture()
   const absent = JSON.parse((await config({ action: "set", root, values: {} })).content) as {
     ok: boolean
+    unchanged?: boolean
     config: { concurrency: number }
   }
   expect(absent.ok).toBe(true)
+  expect(absent.unchanged).toBe(true)
   expect(absent.config.concurrency).toBeGreaterThan(0)
   await expect(readFile(join(root, ".makina/factory.toml"), "utf8")).rejects.toThrow()
   const omitted = JSON.parse((await config({ action: "set", root })).content) as { ok: boolean }
@@ -185,7 +187,7 @@ test("config tool set with no values writes nothing and creates no settings dire
     ok: boolean
     config: { concurrency: number }
   }
-  expect(unchanged).toMatchObject({ ok: true, config: { concurrency: 2 } })
+  expect(unchanged).toMatchObject({ ok: true, unchanged: true, config: { concurrency: 2 } })
   expect(await readFile(join(root, ".makina/factory.toml"), "utf8")).toBe(original)
 })
 
@@ -208,8 +210,9 @@ test("config tool refuses untyped values that would inject TOML tables", async (
   await expect(readFile(join(root, ".makina/factory.toml"), "utf8")).rejects.toThrow()
   const accepted = JSON.parse(
     (await config({ action: "set", root, values: { concurrency: 2 } })).content,
-  ) as { ok: boolean; config: { concurrency: number; gates: unknown[] } }
+  ) as { ok: boolean; unchanged?: boolean; config: { concurrency: number; gates: unknown[] } }
   expect(accepted.ok).toBe(true)
+  expect(accepted.unchanged).toBeUndefined()
   expect(accepted.config.gates).toEqual([{ name: "true", command: "true" }])
 })
 

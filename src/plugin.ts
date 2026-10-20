@@ -303,10 +303,12 @@ type LockWaitResult =
 
 /**
  * Start the resumed run once the unloaded predecessor releases its run lock.
- * The wait polls with bounded backoff before admission so the expensive
- * preflight does not rerun per attempt, and a lock claimed between that poll
- * and acquisition (startFactory's acquireLock throws LockHeldError before
- * preflight runs) shares the same budget. It abandons without starting when
+ * The wait polls the run lock with runLockIsLive and bounded backoff before
+ * calling admission, so a held lock does not repeat admission or plan and
+ * config loading per attempt and the marker is kept. If the lock is contested
+ * between that liveness probe and startFactory's acquireLock, the resulting
+ * LockHeldError is thrown before any preflight runs and spends the same retry
+ * budget. It abandons without starting when
  * the plugin unloads, the plan becomes active here, or another run claimed the
  * marker; lock retries never spend the host-reload attempt budget.
  */
@@ -1028,7 +1030,8 @@ async function writeConfigTool(options: {
   try {
     const edited = editedConfig(text, values)
     // An edit that changes nothing never creates .makina/ or rewrites the file.
-    if (edited.text === text) return toolResult({ ok: true, config: edited.config })
+    if (edited.text === text)
+      return toolResult({ ok: true, unchanged: true, config: edited.config })
     await writeFactoryConfigText(root, edited.text)
     log(`config updated in ${path}`)
     return toolResult({ ok: true, config: edited.config })
