@@ -55,6 +55,14 @@ function applyRoundProgress(
   return true
 }
 
+/** A stop observed before a round ran anything. */
+function roundBoundaryStop(deps: FactoryDeps): IntegrationOutcome {
+  return {
+    ok: false,
+    detail: `stop requested at an integration round boundary (${stopCause(deps)})`,
+  }
+}
+
 /** Persist a round outcome; undefined means the loop may run the next round. */
 async function settleIntegrationRound(options: {
   deps: FactoryDeps
@@ -78,6 +86,11 @@ async function settleIntegrationRound(options: {
     }
     return undefined
   }
+  if (result.kind === "stop" && !result.started) {
+    // Nothing ran in this round, so it consumes neither the round ceiling nor the recovery count.
+    await saveCheckpoint(deps.root, checkpoint)
+    return roundBoundaryStop(deps)
+  }
   progress.reviewRecoveries = 0
   progress.rounds = round
   if (result.kind === "amend") {
@@ -99,7 +112,7 @@ async function settleIntegrationRound(options: {
     await saveCheckpoint(deps.root, checkpoint)
     return {
       ok: false,
-      detail: `stop requested at an integration round boundary (${stopCause(deps)})`,
+      detail: `stop requested during integration round ${round} (${stopCause(deps)})`,
     }
   }
   if (result.kind === "blocked") {

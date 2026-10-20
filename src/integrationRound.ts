@@ -247,7 +247,7 @@ export async function integrationReviewRound(
 ): Promise<IntegrationRound> {
   const { deps, checkpoint, integrationWorktree, round, failures, progress } = options
   if (await runStopRequested(deps)) {
-    return { kind: "stop" }
+    return { kind: "stop", started: false }
   }
   await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
   const sweep = await runIntegrationGateSweep({
@@ -260,7 +260,8 @@ export async function integrationReviewRound(
   if (sweep.outcome) return sweep.outcome
   const gatesOutput = sweep.results.map((result) => result.output).join("\n")
   const reviewed = await checkedIntegrationVerdict(options, gatesOutput)
-  if (reviewed.kind === "stop") return { kind: "stop" }
+  // Gates and the review already ran, so this round counts toward the budget.
+  if (reviewed.kind === "stop") return { kind: "stop", started: true }
   if (reviewed.kind === "changed") return changedReviewCheckout(round)
   if (reviewed.kind === "blocked") return reviewed
   const verdict = reviewed.verdict

@@ -723,6 +723,7 @@ function verdictReply(
     title: string
     severity?: string
     file?: string
+    note?: string
     fix?: string
   }> = [],
 ): string {
@@ -4600,6 +4601,36 @@ test(
     expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.stopReason).toBe(
       "stop requested from /makina-stop-plan",
     )
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a stop at an integration round boundary does not consume a round",
+  async () => {
+    let fixes = 0
+    const h = await harness("stop-round-boundary", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ({ ordinal }) =>
+        ordinal === 1
+          ? verdictReply("REJECT", [{ title: "real blocker", severity: "blocker" }])
+          : verdictReply("ACCEPT"),
+      integrationFix: async ({ prompt }) => {
+        fixes++
+        await writeFile(join(checkoutOf(prompt), "docs", "boundary-fix.md"), "fixed\n")
+        // The fix pass completes; the next round observes the stop before any gate runs.
+        await requestStop(h.root, "0001-add-math-module", "dashboard")
+        return "Fixed."
+      },
+    })
+    const stopped = await h.run()
+    expect(stopped).toStartWith("stopped safely after integration review (1 round(s) attempted;")
+    expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.integration?.rounds).toBe(1)
+    const resumed = await h.run()
+    expect(resumed).toStartWith("completed:")
+    expect(resumed).toContain("integration review closed after 2 round(s)")
+    expect(fixes).toBe(1)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

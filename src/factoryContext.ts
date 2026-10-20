@@ -335,7 +335,11 @@ export async function repairFactoryPlanRecord(
 /** One settled integration round, which the checkpointed review loop turns into progress or an outcome. */
 export type IntegrationRound =
   | { kind: "accept"; detail?: string; followUps?: Finding[] }
-  | { kind: "stop" }
+  /**
+   * A requested stop. `started` is false only when the round stopped before
+   * running any gate or review, so it must not consume the round budget.
+   */
+  | { kind: "stop"; started: boolean }
   | { kind: "blocked"; detail: string }
   | { kind: "retry"; detail: string }
   | { kind: "amend"; detail: string }
