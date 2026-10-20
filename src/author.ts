@@ -209,7 +209,7 @@ async function publishDraft(publication: DraftPublication): Promise<string> {
     const copiedIssue = await copiedDraftIssue(dest, publishAs)
     if (copiedIssue) throw new Error(copiedIssue)
     await gitOk(root, ["add", "--", rel])
-    await gitOk(root, ["commit", "-m", `chore: author plan ${publishAs}`, "--", rel])
+    await gitOk(root, ["commit", "-m", `docs(plans): publish legacy ${publishAs}`, "--", rel])
     committed = true
     return await revParse(root, "HEAD")
   } finally {

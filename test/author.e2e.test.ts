@@ -437,7 +437,7 @@ test(
     const status = await sh(root, "git status --porcelain")
     expect(status.output.trim()).toBe("")
     const log = await sh(root, "git log --format='%s'")
-    expect(log.output).toContain("chore: author plan 0004-add-math-functions")
+    expect(log.output).toContain("docs(plans): publish legacy 0004-add-math-functions")
     // The commit holds exactly the plan directory.
     const files = await sh(root, "git show --stat --format='' HEAD")
     expect(files.output).toContain("docs/plans/0004-add-math-functions/PLAN.md")
@@ -603,7 +603,7 @@ test(
     expect(statusText).toContain("0005-add-math-functions")
     expect(statusText).not.toContain("0004-add-math-functions")
     const log = await sh(root, "git log --format='%s'")
-    expect(log.output).toContain("chore: author plan 0005-add-math-functions")
+    expect(log.output).toContain("docs(plans): publish legacy 0005-add-math-functions")
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )
