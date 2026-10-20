@@ -17,6 +17,7 @@ import {
   withApprovalCheckout,
 } from "./planningBranch.ts"
 import { planningAttachments, planningCoordinator } from "./planningPrompts.ts"
+import type { PlanningAttachments } from "./planningTypes.ts"
 import { planRecordDir } from "./planPaths.ts"
 import { admitSessionPrompt, type SessionApi } from "./sessions.ts"
 
@@ -34,7 +35,7 @@ export interface AuthorDeps {
   objective: string
   /** Delivery for the authoring handoff prompt — the command's own delivery. */
   delivery?: "steer" | "queue"
-  attachments?: Pick<Parameters<SessionApi["prompt"]>[0], "files" | "skills" | "agents">
+  attachments?: PlanningAttachments
   log: (message: string) => void
 }
 
@@ -268,11 +269,10 @@ async function verifyDraftPublication(
   })
 }
 
-/** Remove a copied draft that fails validation so it cannot be committed as approved. */
+/** A refusal when the copied draft at `dest` fails validation; the caller discards it. */
 async function copiedDraftIssue(dest: string, name: string): Promise<string | undefined> {
   const { plan, issues } = await validatePlan(dest)
   if (plan) return undefined
-  await rm(dest, { recursive: true, force: true })
   return `refused: copied draft ${name} failed validation — nothing was committed: ${issues.join("; ")}`
 }
 

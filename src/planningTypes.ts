@@ -21,9 +21,15 @@ export interface PlanningRecord {
   approvedOid?: string
 }
 
+/** Prompt attachments carried from the invoking chat into planning role prompts. */
+export type PlanningAttachments = Pick<
+  Parameters<SessionApi["prompt"]>[0],
+  "files" | "skills" | "agents"
+>
+
 /** Live workflow state, kept separate from the durable review/approval record. */
 export interface PlanningRun {
-  attachments?: Pick<Parameters<SessionApi["prompt"]>[0], "files" | "skills" | "agents">
+  attachments?: PlanningAttachments
   repositoryKey: string
   record: PlanningRecord
   config: FactoryConfig

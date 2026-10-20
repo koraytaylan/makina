@@ -30,7 +30,7 @@ import {
   planningAttachments,
   planningReviewPrompt,
 } from "./planningPrompts.ts"
-import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
+import type { PlanBrief, PlanningAttachments, PlanningRun } from "./planningTypes.ts"
 import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir } from "./planPaths.ts"
 import { foldSequentially, forEachSequentially } from "./sequential.ts"
 import {
@@ -324,7 +324,7 @@ export class Planning {
   /** Per-repository commit chains: one index and ref set, so commits serialize per repository. */
   private readonly commits = new Map<string, Promise<unknown>>()
   private readonly lifetime = new AbortController()
-  private readonly requests = new Map<string, ReturnType<typeof planningAttachments>>()
+  private readonly requests = new Map<string, PlanningAttachments>()
 
   constructor(
     private readonly api: SessionApi,
@@ -336,7 +336,7 @@ export class Planning {
   ) {}
 
   /** A new explicit command replaces only an idle decomposition, never active work or its branch. */
-  begin(sessionId: string, attachments?: ReturnType<typeof planningAttachments>): void {
+  begin(sessionId: string, attachments?: PlanningAttachments): void {
     this.lifetime.signal.throwIfAborted()
     const owner = planningRegistry().owners.get(sessionId)
     if (owner && owner !== this) {
@@ -452,18 +452,21 @@ export class Planning {
     const config = parseFactoryConfig(await readFactoryConfigText(root))
     const model = await selectedSessionModel(this.api, sessionId)
     await Promise.all(
-      [config.models.architect ?? model, config.models.reviewer ?? model].map(async (selected) => {
-        parseModelRef(selected)
-        if (
-          !(await boundedTurn(
-            (requestSignal) => this.modelExists(selected, root, requestSignal),
-            HOST_REQUEST_TIMEOUT_MS,
-            "planning model lookup timed out",
-            signal,
-          ))
-        )
-          throw new Error(`planning model unavailable: ${selected}`)
-      }),
+      // Identical role models are looked up once; every distinct model is still checked.
+      [...new Set([config.models.architect ?? model, config.models.reviewer ?? model])].map(
+        async (selected) => {
+          parseModelRef(selected)
+          if (
+            !(await boundedTurn(
+              (requestSignal) => this.modelExists(selected, root, requestSignal),
+              HOST_REQUEST_TIMEOUT_MS,
+              "planning model lookup timed out",
+              signal,
+            ))
+          )
+            throw new Error(`planning model unavailable: ${selected}`)
+        },
+      ),
     )
     const run: PlanningRun = {
       attachments: this.requests.get(sessionId),
@@ -666,14 +669,14 @@ export class Planning {
       throw new Error(`plan review budget exhausted for ${plan.slug}: ${pass.feedback}`)
     const files = planDocumentPaths(plan.slug)
     // The same prefix fixture validation enforces, so the allowance cannot drift from it.
-    const record = await planRecordPrefix(run.record.directory, {
+    const recordPrefix = await planRecordPrefix(run.record.directory, {
       dir: planDirPath(run.record.directory, plan.slug),
     })
     const reply = await this.role(parent, run, {
       title: `Architect: ${plan.slug}`,
       prompt: planAuthorPrompt(run.record, plan, pass.feedback),
       plan,
-      files: [...files, `${record}${EXECUTION_FIXTURE_DIRECTORY}**`],
+      files: [...files, `${recordPrefix}${EXECUTION_FIXTURE_DIRECTORY}**`],
       forwardAttachments: true,
     })
     run.controller.signal.throwIfAborted()
@@ -786,6 +789,8 @@ export class Planning {
     context: { plan?: PlanBrief; feedback?: string; evidence?: string } = {},
   ): Promise<PlanningFinding[]> {
     const { plan, feedback = "", evidence = "" } = context
+    // Validation and correction share one scope so they cannot drift apart.
+    const plans = plan ? [plan] : run.record.plans
     const scope = plan ? planRecordDir(plan.slug) : PLAN_RECORDS_ROOT
     const before = await planningSnapshot(run.record.directory, scope)
     const assertUnchanged = async (): Promise<void> => {
@@ -795,7 +800,7 @@ export class Planning {
     const reply = await this.role(parent, run, {
       title: plan ? `Architect review: ${plan.slug}` : "Architect review: plan integration",
       prompt: planningReviewPrompt(run.record, plan, feedback, evidence),
-      review: { plans: plan ? [plan] : run.record.plans, assertUnchanged },
+      review: { plans, assertUnchanged },
     })
     // Fail the whole run, not just this pass: a scope mutation observed after the role
     // settled (for example during its interruption) must never become authoring feedback.
@@ -805,7 +810,7 @@ export class Planning {
       run.controller.abort(error)
       throw error
     }
-    return planningFindings(reply, plan ? [plan] : run.record.plans)
+    return planningFindings(reply, plans)
   }
 
   private async correctReview(

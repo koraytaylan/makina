@@ -758,3 +758,33 @@ test(
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )
+
+test(
+  "a renumbered copy that fails validation is refused and its publication is discarded",
+  async () => {
+    stagingFor()
+    const root = await buildRepo("approve-copied-invalid")
+    await mkdir(join(root, "docs", "plans", "0004-taken"), { recursive: true })
+    await sh(root, "git add -A && git commit -qm 'chore: land 0004-taken'")
+    const draft = await stageDraft(root, "0004-add-math-functions")
+    // Valid as staged, but renumbering to 0005 turns this dependency into a self-dependency.
+    await writeFile(
+      join(draft, "PLAN.md"),
+      '---\nobjective: Add math functions\ndepends_on: ["0005-add-math-functions"]\nstatus: todo\n---\n# Add math functions\n',
+    )
+    expect((await validatePlan(draft)).issues).toEqual([])
+    const head = await gitOk(root, ["rev-parse", "HEAD"])
+
+    const report = await approvePlan({ root, arg: "0004", log: noop })
+    expect(report).toStartWith(
+      "refused: copied draft 0005-add-math-functions failed validation — nothing was committed",
+    )
+    expect(report).toContain("a plan cannot depend on itself")
+    // The single cleanup owner unstaged and removed the partial publication.
+    expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
+    expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+    expect(await existingPlans(root)).not.toContain("0005-add-math-functions")
+    expect(await listDrafts(root)).toEqual(["0004-add-math-functions"])
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)

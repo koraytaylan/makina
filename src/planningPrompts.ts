@@ -1,10 +1,7 @@
-import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
-import type { SessionApi } from "./sessions.ts"
+import type { PlanBrief, PlanningAttachments, PlanningRecord } from "./planningTypes.ts"
 
 /** Keep attachment identities, dropping mention offsets invalidated by role-prompt rewriting. */
-export function planningAttachments(
-  input: Pick<Parameters<SessionApi["prompt"]>[0], "files" | "skills" | "agents"> = {},
-): typeof input {
+export function planningAttachments(input: PlanningAttachments = {}): PlanningAttachments {
   return {
     files: input.files?.map((file) => ({ ...file, mention: undefined })),
     skills: input.skills?.map((skill) => ({ ...skill, mention: undefined })),

@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
+import { writeFileSync } from "node:fs"
 import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -2392,3 +2393,97 @@ test("plan numbering fails closed when the base tree cannot be listed", async ()
   await expect(createPlanningBranch(root, "broken", "main", [briefs[0]])).rejects.toThrow()
   expect(await gitOk(root, ["branch", "--list", "plans/broken"])).toBe("")
 })
+
+test("discovery looks up each distinct role model once before any branch exists", async () => {
+  const root = await fixture()
+  const lookups = async (configured: Planning): Promise<void> => {
+    await configured.execute(
+      crypto.randomUUID(),
+      { action: "discover", objective: "math" },
+      signal(),
+    )
+  }
+  const distinct: string[] = []
+  const separate = new Planning(new PlanningApi(root), (model) => {
+    distinct.push(model)
+    return Promise.resolve(true)
+  })
+  planners.push(separate)
+  await lookups(separate)
+  expect(distinct).toHaveLength(2)
+  expect(new Set(distinct)).toEqual(new Set(["test/architect#high", "test/reviewer#medium"]))
+  // Without role overrides both roles use the invoking chat's model: one lookup, not two.
+  const plain = await fixture()
+  await writeFile(join(plain, ".makina", "factory.toml"), 'base_branch = "main"\nconcurrency = 1\n')
+  await gitOk(plain, ["commit", "-qam", "chore: drop role overrides"])
+  const shared: string[] = []
+  const inherited = new Planning(new PlanningApi(plain), (model) => {
+    shared.push(model)
+    return Promise.resolve(true)
+  })
+  planners.push(inherited)
+  await lookups(inherited)
+  expect(shared).toHaveLength(1)
+  expect(shared[0]).toStartWith("test/main")
+})
+
+test(
+  "approval refuses a recorded landing that the base branch no longer reaches",
+  async () => {
+    const root = await fixture()
+    await author(plannerFor(root).planner, [briefs[0]])
+    await approvePlanningBranch(root, "math-tools")
+    const [record] = await listPlanningRecords(root)
+    await gitOk(root, ["reset", "-q", "--hard", `${record.approvedOid}~1`])
+    const before = await revParse(root, "refs/heads/main")
+    await expect(approvePlanningBranch(root, "math-tools")).rejects.toThrow(
+      "previous approval is no longer reachable from the configured base branch",
+    )
+    expect(await revParse(root, "refs/heads/main")).toBe(before)
+    expect((await listPlanningRecords(root))[0].approvedOid).toBe(record.approvedOid)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "approval refuses a squash that stages nothing because the base already holds the plans",
+  async () => {
+    const root = await fixture()
+    await author(plannerFor(root).planner, [briefs[0]])
+    const [record] = await listPlanningRecords(root)
+    // The exact reviewed plan tree, committed under a subject that is not an approval landing.
+    await gitOk(root, ["checkout", String(record.readyOid), "--", "docs/plans"])
+    await gitOk(root, ["commit", "-qm", "docs: copy the reviewed plans by hand"])
+    const before = await revParse(root, "refs/heads/main")
+    await expect(approvePlanningBranch(root, "math-tools")).rejects.toThrow(
+      "approval squash stages no plan changes on main; nothing landed",
+    )
+    expect(await revParse(root, "refs/heads/main")).toBe(before)
+    expect(await statusClean(root)).toBe(true)
+    expect((await listPlanningRecords(root))[0].approvedOid).toBeUndefined()
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "approval lands nothing when the base checkout changes while its proofs run",
+  async () => {
+    const root = await fixture()
+    await author(plannerFor(root).planner, [briefs[0]])
+    const before = await revParse(root, "refs/heads/main")
+    await expect(
+      approvePlanningBranch(root, "math-tools", {
+        log: (message) => {
+          // The user dirties the invoking checkout once the isolated proofs start.
+          if (message.startsWith("approval proof 1/1"))
+            writeFileSync(join(root, "concurrent.txt"), "user edit during approval")
+        },
+      }),
+    ).rejects.toThrow("base checkout changed during approval; nothing landed")
+    expect(await revParse(root, "refs/heads/main")).toBe(before)
+    expect(await readFile(join(root, "concurrent.txt"), "utf8")).toBe("user edit during approval")
+    expect((await listPlanningRecords(root))[0].approvedOid).toBeUndefined()
+    expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain("approval")
+  },
+  TEST_TIMEOUT_MS,
+)
