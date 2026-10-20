@@ -2,7 +2,16 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { commitAll, diffOmittingLockfiles, git, gitOk, revParse } from "../src/git.ts"
+import process from "node:process"
+import {
+  commitAll,
+  diffOmittingLockfiles,
+  git,
+  gitOk,
+  LOCAL_FACTORY_SETTINGS,
+  revParse,
+  statusClean,
+} from "../src/git.ts"
 import { taskReviewDiff } from "../src/reviewDiff.ts"
 
 const PLAN_PATH = "docs/plans/0001-review"
@@ -130,4 +139,81 @@ test("single-base histories retain the normal diff and unsafe record exclusions 
   await expect(
     taskReviewDiff(root, { planBranch: "plan", planPath: "docs/plans/../.." }),
   ).rejects.toThrow("safe published plan")
+})
+
+async function repository(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "makina-git-"))
+  roots.push(root)
+  await gitOk(root, ["init", "-q", "-b", "main"])
+  await gitOk(root, ["config", "user.name", "test"])
+  await gitOk(root, ["config", "user.email", "test@example.invalid"])
+  await write(root, "a.ts", "source\n")
+  await commitAll(root, "test: initial baseline")
+  return root
+}
+
+test("a review diff keeps a trailing blank context line of its final hunk", async () => {
+  const root = await repository()
+  await write(root, "blank.txt", "a\nb\nc\n \n")
+  const base = await commitAll(root, "test: trailing blank context")
+  await write(root, "blank.txt", "A\nb\nc\n \n")
+  const head = await commitAll(root, "test: edit the first line")
+  const diff = await diffOmittingLockfiles(root, base, head)
+  expect(diff.endsWith("\n  ")).toBe(true)
+  expect(diff.endsWith("\n")).toBe(false)
+  await gitOk(root, ["checkout", "-q", base])
+  await write(root, "review.patch", `${diff}\n`)
+  await gitOk(root, ["apply", "--check", "review.patch"])
+})
+
+test("only the exact root local settings file is ignored by the cleanliness check", async () => {
+  const root = await repository()
+  await mkdir(join(root, ".makina"), { recursive: true })
+  await write(root, LOCAL_FACTORY_SETTINGS, "[models]\n")
+  expect(await statusClean(root)).toBe(true)
+  await write(root, ".makina/other.toml", "x\n")
+  expect(await statusClean(root)).toBe(false)
+  await rm(join(root, ".makina/other.toml"))
+  await mkdir(join(root, "docs", ".makina"), { recursive: true })
+  await write(root, "docs/.makina/factory.toml", "x\n")
+  expect(await statusClean(root)).toBe(false)
+  await rm(join(root, "docs"), { recursive: true })
+  await mkdir(join(root, "x.makina"), { recursive: true })
+  await write(root, "x.makina/factory.toml.bak", "x\n")
+  expect(await statusClean(root)).toBe(false)
+  await rm(join(root, "x.makina"), { recursive: true })
+  expect(await statusClean(root)).toBe(true)
+  await gitOk(root, ["mv", "a.ts", "renamed.ts"])
+  expect(await statusClean(root)).toBe(false)
+  await gitOk(root, ["mv", "renamed.ts", "a.ts"])
+  await rm(join(root, LOCAL_FACTORY_SETTINGS))
+  await gitOk(root, ["mv", "a.ts", LOCAL_FACTORY_SETTINGS])
+  expect(await statusClean(root)).toBe(false)
+})
+
+test("inherited repository-locating variables cannot redirect host Git operations", async () => {
+  const root = await repository()
+  const other = await repository()
+  const saved = { dir: process.env.GIT_DIR, index: process.env.GIT_INDEX_FILE }
+  process.env.GIT_DIR = join(other, ".git")
+  process.env.GIT_INDEX_FILE = join(other, ".git", "index")
+  try {
+    expect((await gitOk(root, ["rev-parse", "--absolute-git-dir"])).trim()).toBe(join(root, ".git"))
+    await write(root, "b.ts", "new\n")
+    await gitOk(root, ["add", "b.ts"])
+    expect(await statusClean(other)).toBe(true)
+  } finally {
+    if (saved.dir === undefined) delete process.env.GIT_DIR
+    else process.env.GIT_DIR = saved.dir
+    if (saved.index === undefined) delete process.env.GIT_INDEX_FILE
+    else process.env.GIT_INDEX_FILE = saved.index
+  }
+  expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("b.ts\n")
+})
+
+test("a Git invocation failure names its arguments and directory", async () => {
+  const missing = join(tmpdir(), "makina-git-missing-directory")
+  const failure = git(missing, ["status", "--porcelain"])
+  await expect(failure).rejects.toThrow(`git status --porcelain failed in ${missing}`)
+  await expect(failure).rejects.toHaveProperty("cause")
 })

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import process from "node:process"
 
 const MAX_GIT_BUFFER_BYTES = 67_108_864
 /** Repository-relative path of the gitignored, machine-local factory settings file. */
@@ -16,20 +17,51 @@ export interface RunResult {
   stderr: string
 }
 
-/** Run `git <args>` in `cwd`; non-zero exits are results, not exceptions. */
+/**
+ * Inherited variables that relocate the repository, index or object store; a host
+ * started from a Git hook or wrapper must not redirect operations away from `cwd`.
+ */
+const REPOSITORY_LOCATING_VARIABLES = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_NAMESPACE",
+] as const
+
+/** The process environment minus repository-locating variables, read per call. */
+function gitEnvironment(): NodeJS.ProcessEnv {
+  const environment = { ...process.env }
+  for (const name of REPOSITORY_LOCATING_VARIABLES) delete environment[name]
+  return environment
+}
+
+/**
+ * Run `git <args>` in `cwd`; non-zero exits are results, not exceptions.
+ * @throws {Error} Naming the arguments and `cwd` when Git cannot run or its output
+ * exceeds the buffer; the original error is kept as `cause`.
+ */
 export function git(cwd: string, args: string[]): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    execFile("git", args, { cwd, maxBuffer: MAX_GIT_BUFFER_BYTES }, (error, stdout, stderr) => {
-      if (error && typeof (error as { code?: number }).code !== "number") {
-        reject(error)
-      } else {
-        resolve({
-          code: (error as { code?: number } | null)?.code ?? 0,
-          stdout: String(stdout),
-          stderr: String(stderr),
-        })
-      }
-    })
+    execFile(
+      "git",
+      args,
+      { cwd, env: gitEnvironment(), maxBuffer: MAX_GIT_BUFFER_BYTES },
+      (error, stdout, stderr) => {
+        const code: unknown = error?.code
+        if (!error) {
+          resolve({ code: 0, stdout: String(stdout), stderr: String(stderr) })
+        } else if (typeof code === "number") {
+          resolve({ code, stdout: String(stdout), stderr: String(stderr) })
+        } else {
+          reject(
+            new Error(`git ${args.join(" ")} failed in ${cwd}: ${error.message}`, { cause: error }),
+          )
+        }
+      },
+    )
   })
 }
 
@@ -64,14 +96,46 @@ export async function repositoryRoot(cwd: string): Promise<string> {
   return (await gitOk(cwd, ["rev-parse", "--show-toplevel"])).trim()
 }
 
-/** Require no staged, unstaged, or untracked changes; local factory settings never dirty the tree. */
+/** Porcelain v1 status codes whose `-z` record carries a second (source) path. */
+const RENAME_OR_COPY_PATTERN = /[RC]/u
+/** Width of the `XY` status code on a porcelain v1 status record. */
+const STATUS_CODE_LENGTH = 2
+/** Width of the `XY ` prefix on a porcelain v1 status record. */
+const STATUS_PREFIX_LENGTH = 3
+
+/**
+ * Parse `git status --porcelain=v1 -z` into the paths each record carries, verbatim:
+ * a rename or copy record lists its destination and then its source path.
+ */
+function porcelainEntries(output: string): string[][] {
+  // Every record and source path is NUL-terminated, so the final field is empty.
+  const fields = output.split("\0").slice(0, -1)
+  const entries: string[][] = []
+  let index = 0
+  while (index < fields.length) {
+    const field = fields[index] ?? ""
+    const paths = [field.slice(STATUS_PREFIX_LENGTH)]
+    index += 1
+    if (RENAME_OR_COPY_PATTERN.test(field.slice(0, STATUS_CODE_LENGTH))) {
+      paths.push(fields[index] ?? "")
+      index += 1
+    }
+    entries.push(paths)
+  }
+  return entries
+}
+
+/**
+ * Require no staged, unstaged, or untracked changes; local factory settings never dirty the tree.
+ * Only a record whose every path is exactly the root `.makina/factory.toml` is ignored, so
+ * look-alike paths and renames into or out of the settings file still count as changes.
+ * Untracked files are listed individually, so an unignored settings file is not hidden
+ * behind a collapsed `.makina/` directory entry.
+ */
 export async function statusClean(cwd: string): Promise<boolean> {
-  const out = await gitOk(cwd, ["status", "--porcelain"])
-  return (
-    out
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line !== "" && !line.includes(LOCAL_FACTORY_SETTINGS)).length === 0
+  const out = await gitOk(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+  return porcelainEntries(out).every((paths) =>
+    paths.every((path) => path === LOCAL_FACTORY_SETTINGS),
   )
 }
 
@@ -80,10 +144,6 @@ export async function branchExists(cwd: string, branch: string): Promise<boolean
   const result = await git(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])
   return result.code === 0
 }
-
-/** Resolve the common ancestor of two revisions, throwing when Git cannot find one. */
-export const mergeBase = (cwd: string, a: string, b: string) =>
-  gitOk(cwd, ["merge-base", a, b]).then((out) => out.trim())
 
 /** Tool-generated lockfile names omitted from model diffs, not from host verification. */
 export const LOCKFILES: readonly string[] = [
@@ -114,7 +174,8 @@ export async function diffOmittingLockfiles(
     ...exclusions,
     ...omittedPaths.map((path) => `:(exclude,literal)${path}`),
   ])
-  return out.trim()
+  // Drop only Git's final newline: trailing blank context lines belong to the last hunk.
+  return out.endsWith("\n") ? out.slice(0, -1) : out
 }
 
 /** Merge exit diagnostics plus unresolved paths for host-managed conflict resolution. */
