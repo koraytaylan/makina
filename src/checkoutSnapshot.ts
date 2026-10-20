@@ -1,5 +1,5 @@
 import { createHash, type Hash } from "node:crypto"
-import { constants } from "node:fs"
+import { constants, type Stats } from "node:fs"
 import { lstat, open, readdir, readlink, realpath } from "node:fs/promises"
 import { join, sep } from "node:path"
 import { git, gitOk, revParse, statusClean } from "./git.ts"
@@ -72,21 +72,73 @@ export async function snapshotEntry(root: string, path: string): Promise<Snapsho
 }
 
 async function regularFileEntry(file: string, path: string): Promise<SnapshotEntry> {
-  const handle = await open(file, SAFE_READ_FLAGS).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT" && error.code !== "ELOOP") throw error
-  })
-  if (!handle) return { path, kind: "missing" }
+  try {
+    const { info, bytes, digest } = await hashRegularFile(file)
+    return { path, kind: "file", mode: info.mode, bytes, digest: digest.toString("hex") }
+  } catch (error) {
+    if (error instanceof RegularFileMismatchError) {
+      return { path, kind: "special", mode: error.info.mode }
+    }
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === "ENOENT" || code === "ELOOP") return { path, kind: "missing" }
+    throw error
+  }
+}
+
+/** The opened path no longer names a regular file, or not the expected one. */
+export class RegularFileMismatchError extends Error {
+  /** Status of the handle that was actually opened. */
+  readonly info: Stats
+
+  constructor(path: string, info: Stats) {
+    super(`'${path}' is not the expected regular file`)
+    this.info = info
+  }
+}
+
+/** Status, length and SHA-256 digest of one regular file read through a single handle. */
+export interface RegularFileHash {
+  info: Stats
+  bytes: number
+  digest: Buffer
+}
+
+/**
+ * Stream a regular file through SHA-256 with bounded memory, without following
+ * a final link or blocking on a FIFO: the opened handle itself must be a
+ * regular file and, when `expected` is given, the same device and inode, so a
+ * path swapped after an earlier `lstat` fails closed. `signal` is checked
+ * between chunks.
+ * @throws {RegularFileMismatchError} When the handle is not a regular file or
+ *   not the expected one.
+ * @throws The open error (for example `ENOENT`, or `ELOOP` for a link), or the
+ *   abort reason when `signal` aborts.
+ */
+export async function hashRegularFile(
+  path: string,
+  options: { expected?: Stats; signal?: AbortSignal } = {},
+): Promise<RegularFileHash> {
+  const { expected, signal } = options
+  signal?.throwIfAborted()
+  const handle = await open(path, SAFE_READ_FLAGS)
   try {
     const info = await handle.stat()
-    if (!info.isFile()) return { path, kind: "special", mode: info.mode }
+    if (
+      !info.isFile() ||
+      (expected !== undefined && (info.dev !== expected.dev || info.ino !== expected.ino))
+    ) {
+      throw new RegularFileMismatchError(path, info)
+    }
     const hash = createHash("sha256")
     let bytes = 0
     const stream = handle.createReadStream({ autoClose: false, highWaterMark: READ_CHUNK_BYTES })
     for await (const chunk of stream as AsyncIterable<Buffer>) {
+      signal?.throwIfAborted()
       hash.update(chunk)
       bytes += chunk.byteLength
     }
-    return { path, kind: "file", mode: info.mode, bytes, digest: hash.digest("hex") }
+    signal?.throwIfAborted()
+    return { info, bytes, digest: hash.digest() }
   } finally {
     await handle.close()
   }

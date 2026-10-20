@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto"
-import { constants, type Stats } from "node:fs"
-import { lstat, open, readdir, realpath } from "node:fs/promises"
+import type { Stats } from "node:fs"
+import { lstat, readdir, realpath } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
 import process from "node:process"
+import { hashRegularFile, RegularFileMismatchError } from "./checkoutSnapshot.ts"
 import { compareCodeUnits } from "./compare.ts"
 import type { GateResult } from "./gates.ts"
 import { forEachSequentially } from "./sequential.ts"
@@ -22,10 +23,6 @@ interface VerificationRegistry {
 
 const REGISTRY_KEY = Symbol.for("opencode-makina.verification")
 const MAX_CACHED_PROOFS = 256
-const READ_CHUNK_BYTES = 65_536
-// Distinct single-bit flags, so their sum is their union; O_NONBLOCK keeps an input
-// swapped for a FIFO after validation from stalling the key computation.
-const SAFE_READ_FLAGS = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
 
 /**
  * Proof cache options. `checked` marks a proof sweep that rejects any change to
@@ -446,20 +443,12 @@ async function inputPaths(
  * or when `signal` aborts.
  */
 async function fileHash(path: string, checked: Stats, signal?: AbortSignal): Promise<Buffer> {
-  const handle = await open(path, SAFE_READ_FLAGS)
   try {
-    const info = await handle.stat()
-    if (!info.isFile() || info.dev !== checked.dev || info.ino !== checked.ino) {
-      throw new Error(`verification input '${path}' changed while its proof key was computed`)
-    }
-    const hash = createHash("sha256")
-    const stream = handle.createReadStream({ autoClose: false, highWaterMark: READ_CHUNK_BYTES })
-    for await (const chunk of stream as AsyncIterable<Buffer>) {
-      signal?.throwIfAborted()
-      hash.update(chunk)
-    }
-    return hash.digest()
-  } finally {
-    await handle.close()
+    return (await hashRegularFile(path, { expected: checked, signal })).digest
+  } catch (error) {
+    if (!(error instanceof RegularFileMismatchError)) throw error
+    throw new Error(`verification input '${path}' changed while its proof key was computed`, {
+      cause: error,
+    })
   }
 }

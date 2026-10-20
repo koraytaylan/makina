@@ -1,8 +1,16 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import { lstat, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { checkoutState, restoreCheckout, sameCheckout } from "../src/checkoutSnapshot.ts"
+import {
+  checkoutState,
+  hashRegularFile,
+  RegularFileMismatchError,
+  restoreCheckout,
+  sameCheckout,
+  snapshotEntry,
+} from "../src/checkoutSnapshot.ts"
 import { gitOk, revParse } from "../src/git.ts"
 
 const roots: string[] = []
@@ -66,4 +74,47 @@ test("a restore that cannot reach the recorded branch reports failure", async ()
   const root = await repository()
   const before = { ...(await checkoutState(root)), branch: "missing-branch" }
   expect(await restoreCheckout(root, before, { allowDetached: true })).toBe(false)
+})
+
+test("hashRegularFile streams one regular file's length and SHA-256 digest", async () => {
+  const root = await repository()
+  const path = join(root, "input")
+  const result = await hashRegularFile(path, { expected: await lstat(path) })
+  expect(result.bytes).toBe("original\n".length)
+  expect(result.digest.toString("hex")).toBe(
+    createHash("sha256").update("original\n").digest("hex"),
+  )
+  expect(result.info.isFile()).toBe(true)
+})
+
+test("hashRegularFile refuses links, FIFOs, swapped files and aborts", async () => {
+  const root = await repository()
+  const path = join(root, "input")
+  const original = await lstat(path)
+  await symlink(path, join(root, "link"))
+  await expect(hashRegularFile(join(root, "link"))).rejects.toMatchObject({ code: "ELOOP" })
+  const fifo = join(root, "fifo")
+  Bun.spawnSync(["mkfifo", fifo])
+  await expect(hashRegularFile(fifo)).rejects.toBeInstanceOf(RegularFileMismatchError)
+  // The replacement exists before the original is replaced, so its inode differs.
+  await writeFile(join(root, "replacement"), "original\n")
+  await rename(join(root, "replacement"), path)
+  await expect(hashRegularFile(path, { expected: original })).rejects.toBeInstanceOf(
+    RegularFileMismatchError,
+  )
+  const controller = new AbortController()
+  controller.abort(new Error("stopped"))
+  await expect(hashRegularFile(path, { signal: controller.signal })).rejects.toThrow("stopped")
+})
+
+test("snapshotEntry maps a vanished file, link and FIFO to their entries", async () => {
+  const root = await repository()
+  await symlink("input", join(root, "link"))
+  Bun.spawnSync(["mkfifo", join(root, "fifo")])
+  expect(await snapshotEntry(root, "gone")).toEqual({ path: "gone", kind: "missing" })
+  expect((await snapshotEntry(root, "link")).kind).toBe("symlink")
+  expect((await snapshotEntry(root, "fifo")).kind).toBe("special")
+  const file = await snapshotEntry(root, "input")
+  expect(file).toMatchObject({ kind: "file", bytes: "original\n".length })
+  expect(file.digest).toBe(createHash("sha256").update("original\n").digest("hex"))
 })
