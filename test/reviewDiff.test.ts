@@ -217,3 +217,14 @@ test("a Git invocation failure names its arguments and directory", async () => {
   await expect(failure).rejects.toThrow(`git status --porcelain failed in ${missing}`)
   await expect(failure).rejects.toHaveProperty("cause")
 })
+
+test("a host commit reads its exact message from standard input", async () => {
+  const root = await repository()
+  await write(root, "b.ts", "new\n")
+  const message = "fix(scope): subject — ünïcode\n\nBody line with # hash\n  indented"
+  const head = await commitAll(root, message)
+  expect(await gitOk(root, ["log", "-1", "--format=%B", head])).toBe(`${message}\n\n`)
+  expect(await gitOk(root, ["hash-object", "--stdin"], { input: "new\n" })).toBe(
+    await gitOk(root, ["hash-object", "b.ts"]),
+  )
+})

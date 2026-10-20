@@ -1,7 +1,4 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import process from "node:process"
 
 const MAX_GIT_BUFFER_BYTES = 67_108_864
@@ -38,14 +35,21 @@ function gitEnvironment(): NodeJS.ProcessEnv {
   return environment
 }
 
+/** Optional per-invocation Git process inputs. */
+export interface GitOptions {
+  /** Text written to Git's standard input, which is then closed. */
+  input?: string
+}
+
 /**
  * Run `git <args>` in `cwd`; non-zero exits are results, not exceptions.
+ * `options.input` is streamed to standard input, so no scratch file is needed.
  * @throws {Error} Naming the arguments and `cwd` when Git cannot run or its output
  * exceeds the buffer; the original error is kept as `cause`.
  */
-export function git(cwd: string, args: string[]): Promise<RunResult> {
+export function git(cwd: string, args: string[], options: GitOptions = {}): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       "git",
       args,
       { cwd, env: gitEnvironment(), maxBuffer: MAX_GIT_BUFFER_BYTES },
@@ -62,12 +66,21 @@ export function git(cwd: string, args: string[]): Promise<RunResult> {
         }
       },
     )
+    if (options.input !== undefined) {
+      // Git may exit before draining stdin (EPIPE); its exit status is the authoritative result.
+      child.stdin?.on("error", () => undefined)
+      child.stdin?.end(options.input)
+    }
   })
 }
 
 /** Run Git and return stdout, throwing with captured diagnostics on a non-zero exit. */
-export async function gitOk(cwd: string, args: string[]): Promise<string> {
-  const result = await git(cwd, args)
+export async function gitOk(
+  cwd: string,
+  args: string[],
+  options: GitOptions = {},
+): Promise<string> {
+  const result = await git(cwd, args, options)
   if (result.code !== 0) {
     throw new Error(
       `git ${args.join(" ")} failed in ${cwd}: ${result.stderr.trim() || result.stdout.trim()}`,
@@ -201,18 +214,16 @@ export async function mergeBranch(
   return { ...result, conflicts }
 }
 
-/** Stage all changes and commit using a temporary message file; return the new HEAD OID. */
+/**
+ * Stage all changes and commit with the message read from standard input, so no
+ * scratch file can be left behind; return the new HEAD OID.
+ */
 export async function commitAll(cwd: string, message: string): Promise<string> {
   await gitOk(cwd, ["add", "-A"])
-  const dir = await mkdtemp(join(tmpdir(), "makina-commit-"))
-  const file = join(dir, "message.txt")
-  try {
-    await writeFile(file, message.endsWith("\n") ? message : `${message}\n`)
-    await gitOk(cwd, ["commit", "-F", file])
-    return await revParse(cwd, "HEAD")
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
+  await gitOk(cwd, ["commit", "-F", "-"], {
+    input: message.endsWith("\n") ? message : `${message}\n`,
+  })
+  return revParse(cwd, "HEAD")
 }
 
 /** Read unmerged paths using NUL delimiters so unusual filenames remain intact. */
