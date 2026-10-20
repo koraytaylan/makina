@@ -1,0 +1,196 @@
+import { saveCheckpoint } from "./checkpoint.ts"
+import { errorMessage } from "./errorMessage.ts"
+import {
+  type FactoryDeps,
+  type IntegrationOutcome,
+  type IntegrationProgress,
+  type IntegrationRound,
+  MAX_ROLE_SESSION_RECOVERIES,
+  stopCause,
+} from "./factoryContext.ts"
+import { integrationReviewRound } from "./integrationRound.ts"
+import { REPEAT, repeatSequentially } from "./sequential.ts"
+import { isSessionLostError } from "./sessions.ts"
+import type { Checkpoint } from "./types.ts"
+
+/** Productive integration rounds beyond the configured no-progress cap remain bounded by this factor. */
+const INTEGRATION_ROUND_CEILING_FACTOR = 4
+
+/** A review round without a valid verdict retries itself here before failing closed. */
+const MAX_REVIEW_RECOVERIES = 2
+
+/** Reject before another expensive round when the ceiling or convergence budget is spent. */
+function integrationBudgetFailure(
+  progress: IntegrationProgress,
+  noProgressCap: number,
+  ceiling: number,
+): IntegrationOutcome | undefined {
+  if (progress.rounds >= ceiling) {
+    return {
+      ok: false,
+      detail: `reached the ${ceiling}-round integration ceiling at ${progress.rounds} round(s) without ACCEPT; a fresh invocation does not reset this bound`,
+    }
+  }
+  if (progress.stalled >= noProgressCap) {
+    return {
+      ok: false,
+      detail: `no integration review progress in ${progress.stalled} consecutive round(s) after ${progress.rounds} total round(s)${progress.lastFindings === undefined ? "" : `; best review finding count was ${progress.lastFindings}`}; failing closed instead of retrying`,
+    }
+  }
+  return undefined
+}
+
+/** A round is progress only when its fix commits and a complete review finds strictly fewer issues. */
+function applyRoundProgress(
+  progress: IntegrationProgress,
+  result: Extract<IntegrationRound, { kind: "fix" }>,
+): boolean {
+  if (result.complete === false) return false
+  // Gate/record repair commits are not review convergence: only a complete
+  // review with strictly fewer findings may reset the no-progress budget.
+  if (result.findings === undefined) return false
+  if (!result.changed) return false
+  if (progress.lastFindings !== undefined && result.findings >= progress.lastFindings) return false
+  progress.lastFindings = result.findings
+  return true
+}
+
+/** Persist a round outcome; undefined means the loop may run the next round. */
+async function settleIntegrationRound(options: {
+  deps: FactoryDeps
+  checkpoint: Checkpoint
+  progress: IntegrationProgress
+  result: IntegrationRound
+  round: number
+}): Promise<IntegrationOutcome | undefined> {
+  const { deps, checkpoint, progress, result, round } = options
+  if (result.kind === "retry") {
+    // A review without a valid verdict is a delivery failure, not a code
+    // finding. Retry the same round without advancing the round budget.
+    progress.reviewRecoveries = (progress.reviewRecoveries ?? 0) + 1
+    progress.lastDetail = result.detail
+    await saveCheckpoint(deps.root, checkpoint)
+    if (progress.reviewRecoveries > MAX_REVIEW_RECOVERIES) {
+      return {
+        ok: false,
+        detail: `${result.detail}; no valid independent verdict after ${progress.reviewRecoveries} attempts, so no code fix can be justified`,
+      }
+    }
+    return undefined
+  }
+  progress.reviewRecoveries = 0
+  progress.rounds = round
+  if (result.kind === "amend") {
+    // An authorized contract change is neither a fix nor a failed review. It
+    // consumes a round but not the no-progress review budget; the amended
+    // contract must receive a complete fresh review, not a delta against it.
+    progress.lastDetail = result.detail
+    progress.reviewedHead = undefined
+    await saveCheckpoint(deps.root, checkpoint)
+    return undefined
+  }
+  if (result.kind === "accept") {
+    progress.stalled = 0
+    progress.lastDetail = result.detail
+    await saveCheckpoint(deps.root, checkpoint)
+    return { ok: true, rounds: round, followUps: result.followUps ?? [] }
+  }
+  if (result.kind === "stop") {
+    await saveCheckpoint(deps.root, checkpoint)
+    return {
+      ok: false,
+      detail: `stop requested at an integration round boundary (${stopCause(deps)})`,
+    }
+  }
+  if (result.kind === "blocked") {
+    progress.lastDetail = result.detail
+    await saveCheckpoint(deps.root, checkpoint)
+    return { ok: false, detail: result.detail }
+  }
+  progress.stalled = applyRoundProgress(progress, result) ? 0 : progress.stalled + 1
+  progress.lastDetail = result.detail
+  await saveCheckpoint(deps.root, checkpoint)
+  return undefined
+}
+
+/**
+ * Keep reviewing and fixing while rounds converge, so a plan reaches ACCEPT
+ * without a fresh invocation; fail closed on repeated non-converging rounds.
+ */
+export function integrationReview(
+  deps: FactoryDeps,
+  checkpoint: Checkpoint,
+  integrationWorktree: string,
+): Promise<IntegrationOutcome> {
+  const { config } = deps
+  const failures: { previous?: string } = {}
+  const progress = checkpoint.integration ?? { rounds: 0, stalled: 0 }
+  checkpoint.integration = progress
+  const noProgressCap = Math.max(1, config.integrationReviewIterations)
+  const ceiling = noProgressCap * INTEGRATION_ROUND_CEILING_FACTOR
+  // Each review/fix round changes the tree judged by the next, so rounds run strictly in order.
+  return repeatSequentially(async () => {
+    const budget = integrationBudgetFailure(progress, noProgressCap, ceiling)
+    if (budget) return budget
+    const round = progress.rounds + 1
+    let result: IntegrationRound
+    try {
+      result = await integrationReviewRound({
+        deps,
+        checkpoint,
+        integrationWorktree,
+        round,
+        failures,
+        progress,
+      })
+    } catch (error) {
+      const recovered = await recoverLostIntegrationSession({
+        deps,
+        checkpoint,
+        progress,
+        round,
+        error,
+      })
+      return recovered ?? REPEAT
+    }
+    progress.sessionRecoveries = 0
+    const settled = await settleIntegrationRound({
+      deps,
+      checkpoint,
+      progress,
+      result,
+      round,
+    })
+    return settled ?? REPEAT
+  })
+}
+
+/**
+ * A vanished role session is a host-state failure, not a rejected round. Keep
+ * the round and finding budget intact, discard only the dead conversation, and
+ * let the next iteration spawn fresh review/fix sessions. The restart count is
+ * persisted and bounded so a recurring host deletion still fails closed.
+ */
+async function recoverLostIntegrationSession(options: {
+  deps: FactoryDeps
+  checkpoint: Checkpoint
+  progress: IntegrationProgress
+  round: number
+  error: unknown
+}): Promise<IntegrationOutcome | undefined> {
+  const { deps, checkpoint, progress, round, error } = options
+  if (deps.signal?.aborted) throw error
+  if (!isSessionLostError(error)) throw error
+  const recoveries = (progress.sessionRecoveries ?? 0) + 1
+  progress.sessionRecoveries = recoveries
+  progress.lastDetail = `round ${round}: a role session disappeared; restarting the round in fresh sessions`
+  deps.log(
+    `integration round ${round}: ${progress.lastDetail} (${recoveries}/${MAX_ROLE_SESSION_RECOVERIES}): ${errorMessage(error)}`,
+  )
+  await saveCheckpoint(deps.root, checkpoint)
+  if (recoveries <= MAX_ROLE_SESSION_RECOVERIES) return undefined
+  return {
+    ok: false,
+    detail: `role sessions disappeared ${recoveries} consecutive times at round ${round} after all tasks were accepted; the host keeps deleting the run's session family, so a fresh invocation or a durable host session is required`,
+  }
+}
