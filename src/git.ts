@@ -17,7 +17,7 @@ export const FACTORY_STATE_PATH = `${MAKINA_DIR}/factory`
 /** A full Git object ID in either the SHA-1 (40 hex) or SHA-256 (64 hex) object format. */
 export const OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u
 /** Abbreviated object id length used when naming commits in logs, reports and refusals. */
-export const SHORT_OID_LENGTH = 10
+const SHORT_OID_LENGTH = 10
 
 /** Abbreviate an object id to {@link SHORT_OID_LENGTH} characters for human-readable evidence. */
 export const shortOid = (oid: string): string => oid.slice(0, SHORT_OID_LENGTH)
@@ -30,10 +30,12 @@ export interface RunResult {
 }
 
 /**
- * Inherited variables that relocate the repository, index or object store; a host
- * started from a Git hook or wrapper must not redirect operations away from `cwd`.
+ * Inherited variables that relocate the repository, index or object store, or that
+ * change how pathspecs are read: a host started from a Git hook, editor or wrapper
+ * must neither redirect operations away from `cwd` nor disable the `:(exclude)`
+ * pathspec magic that keeps protected plan records and lockfiles out of review diffs.
  */
-const REPOSITORY_LOCATING_VARIABLES = [
+const INHERITED_GIT_OVERRIDES = [
   "GIT_DIR",
   "GIT_WORK_TREE",
   "GIT_INDEX_FILE",
@@ -41,12 +43,16 @@ const REPOSITORY_LOCATING_VARIABLES = [
   "GIT_ALTERNATE_OBJECT_DIRECTORIES",
   "GIT_COMMON_DIR",
   "GIT_NAMESPACE",
+  "GIT_LITERAL_PATHSPECS",
+  "GIT_GLOB_PATHSPECS",
+  "GIT_NOGLOB_PATHSPECS",
+  "GIT_ICASE_PATHSPECS",
 ] as const
 
-/** The process environment minus repository-locating variables, read per call. */
+/** The process environment minus {@link INHERITED_GIT_OVERRIDES}, read per call. */
 function gitEnvironment(): NodeJS.ProcessEnv {
   const environment = { ...process.env }
-  for (const name of REPOSITORY_LOCATING_VARIABLES) delete environment[name]
+  for (const name of INHERITED_GIT_OVERRIDES) delete environment[name]
   return environment
 }
 
@@ -132,6 +138,15 @@ function invocationFailure(
   return new Error(`${command} failed in ${cwd}: ${error.message}`, { cause: error })
 }
 
+/**
+ * Describe a completed Git invocation's failing exit by its arguments and directory,
+ * with Git's stderr, else its stdout, else the exit code, so the reason is never blank.
+ */
+function exitFailure(args: string[], cwd: string, result: RunResult): Error {
+  const reason = result.stderr.trim() || result.stdout.trim() || `exit ${result.code}`
+  return new Error(`git ${args.join(" ")} failed in ${cwd}: ${reason}`)
+}
+
 /** Run Git and return stdout, throwing with captured diagnostics on a non-zero exit. */
 export async function gitOk(
   cwd: string,
@@ -139,11 +154,7 @@ export async function gitOk(
   options: GitOptions = {},
 ): Promise<string> {
   const result = await git(cwd, args, options)
-  if (result.code !== 0) {
-    throw new Error(
-      `git ${args.join(" ")} failed in ${cwd}: ${result.stderr.trim() || result.stdout.trim()}`,
-    )
-  }
+  if (result.code !== 0) throw exitFailure(args, cwd, result)
   return result.stdout
 }
 
@@ -200,9 +211,7 @@ export async function isAncestor(
   const result = await git(cwd, args)
   if (result.code === 0) return true
   if (result.code === NOT_ANCESTOR_EXIT_CODE) return false
-  throw new Error(
-    `git ${args.join(" ")} failed in ${cwd}: ${result.stderr.trim() || result.stdout.trim() || `exit ${result.code}`}`,
-  )
+  throw exitFailure(args, cwd, result)
 }
 
 /** Default bound for a stdin-fed Git object or tree write. */
@@ -210,8 +219,8 @@ const INPUT_REQUEST_TIMEOUT_MS = 10_000
 
 /**
  * Run Git with `input` on stdin and return trimmed stdout, bounded by `timeoutMs`
- * so object and tree writes stay finite; input handling and repository-locating
- * variable stripping are exactly those of {@link git}.
+ * so object and tree writes stay finite; input handling and inherited Git override
+ * stripping are exactly those of {@link git}.
  * @throws {Error} On a non-zero exit, timeout, unread input, oversized output or spawn failure.
  */
 export async function gitOkWithInput(

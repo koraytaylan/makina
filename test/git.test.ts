@@ -2,11 +2,13 @@ import { afterEach, expect, test } from "bun:test"
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import process from "node:process"
 import {
   commitAll,
   git,
   gitOk,
   isAncestor,
+  LOCAL_FACTORY_SETTINGS,
   repositoryRoot,
   serializedWorktree,
   statusClean,
@@ -179,9 +181,77 @@ test("ancestry is decided by exit status and an undecidable query throws Git's d
 test("commitAll commits the exact message streamed on standard input", async () => {
   const { root } = await repository()
   await writeFile(join(root, "tracked.txt"), "changed\n")
-  const message = "test: stream the message\n\nBody line with 'quotes' and $dollars"
+  const message =
+    "fix(scope): subject — ünïcode\n\nBody line with # hash, 'quotes' and $dollars\n  indented"
   const head = await commitAll(root, message)
   expect(await gitOk(root, ["log", "-1", "--format=%B", head])).toBe(`${message}\n\n`)
+  expect(await gitOk(root, ["hash-object", "--stdin"], { input: "changed\n" })).toBe(
+    await gitOk(root, ["hash-object", "tracked.txt"]),
+  )
+})
+
+test("only the exact root local settings file is ignored by the cleanliness check", async () => {
+  const { root } = await repository()
+  await gitOk(root, ["add", ".git-hooks"])
+  await gitOk(root, ["commit", "-qm", "test: track hooks"])
+  await mkdir(join(root, ".makina"), { recursive: true })
+  await writeFile(join(root, LOCAL_FACTORY_SETTINGS), "[models]\n")
+  expect(await statusClean(root)).toBe(true)
+  await writeFile(join(root, ".makina/other.toml"), "x\n")
+  expect(await statusClean(root)).toBe(false)
+  await rm(join(root, ".makina/other.toml"))
+  await mkdir(join(root, "docs", ".makina"), { recursive: true })
+  await writeFile(join(root, "docs/.makina/factory.toml"), "x\n")
+  expect(await statusClean(root)).toBe(false)
+  await rm(join(root, "docs"), { recursive: true })
+  await mkdir(join(root, "x.makina"), { recursive: true })
+  await writeFile(join(root, "x.makina/factory.toml.bak"), "x\n")
+  expect(await statusClean(root)).toBe(false)
+  await rm(join(root, "x.makina"), { recursive: true })
+  expect(await statusClean(root)).toBe(true)
+  await gitOk(root, ["mv", "tracked.txt", "renamed.txt"])
+  expect(await statusClean(root)).toBe(false)
+  await gitOk(root, ["mv", "renamed.txt", "tracked.txt"])
+  // A tracked file moved onto the settings path is a real change, not local settings.
+  await rm(join(root, LOCAL_FACTORY_SETTINGS))
+  await gitOk(root, ["mv", "tracked.txt", LOCAL_FACTORY_SETTINGS])
+  expect(await statusClean(root)).toBe(false)
+})
+
+test("inherited repository-locating variables cannot redirect host Git operations", async () => {
+  const { root } = await repository()
+  const { root: other } = await repository()
+  const saved = { dir: process.env.GIT_DIR, index: process.env.GIT_INDEX_FILE }
+  process.env.GIT_DIR = join(other, ".git")
+  process.env.GIT_INDEX_FILE = join(other, ".git", "index")
+  try {
+    expect((await gitOk(root, ["rev-parse", "--absolute-git-dir"])).trim()).toBe(join(root, ".git"))
+    await writeFile(join(root, "b.txt"), "new\n")
+    await gitOk(root, ["add", "b.txt"])
+    expect(await gitOk(other, ["diff", "--cached", "--name-only"])).toBe("")
+  } finally {
+    if (saved.dir === undefined) delete process.env.GIT_DIR
+    else process.env.GIT_DIR = saved.dir
+    if (saved.index === undefined) delete process.env.GIT_INDEX_FILE
+    else process.env.GIT_INDEX_FILE = saved.index
+  }
+  expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("b.txt\n")
+})
+
+test("a Git invocation failure names its arguments and directory", async () => {
+  const missing = join(tmpdir(), "makina-git-missing-directory")
+  const failure = git(missing, ["status", "--porcelain"])
+  await expect(failure).rejects.toThrow(`git status --porcelain failed in ${missing}`)
+  await expect(failure).rejects.toHaveProperty("cause")
+})
+
+test("a failing Git exit with no diagnostics still names its exit code", async () => {
+  const { root } = await repository()
+  await expect(gitOk(root, ["diff", "--quiet", "HEAD", "--", "tracked.txt"])).resolves.toBe("")
+  await writeFile(join(root, "tracked.txt"), "changed\n")
+  await expect(gitOk(root, ["diff", "--quiet", "HEAD", "--", "tracked.txt"])).rejects.toThrow(
+    `git diff --quiet HEAD -- tracked.txt failed in ${root}: exit 1`,
+  )
 })
 
 test("git input that Git exits without reading is not an error; its exit status decides", async () => {

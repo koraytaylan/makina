@@ -3,15 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import {
-  commitAll,
-  diffOmittingLockfiles,
-  git,
-  gitOk,
-  LOCAL_FACTORY_SETTINGS,
-  revParse,
-  statusClean,
-} from "../src/git.ts"
+import { commitAll, diffOmittingLockfiles, git, gitOk, revParse } from "../src/git.ts"
 import { taskReviewDiff } from "../src/reviewDiff.ts"
 
 const PLAN_PATH = "docs/plans/0001-review"
@@ -166,65 +158,33 @@ test("a review diff keeps a trailing blank context line of its final hunk", asyn
   await gitOk(root, ["apply", "--check", "review.patch"])
 })
 
-test("only the exact root local settings file is ignored by the cleanliness check", async () => {
-  const root = await repository()
-  await mkdir(join(root, ".makina"), { recursive: true })
-  await write(root, LOCAL_FACTORY_SETTINGS, "[models]\n")
-  expect(await statusClean(root)).toBe(true)
-  await write(root, ".makina/other.toml", "x\n")
-  expect(await statusClean(root)).toBe(false)
-  await rm(join(root, ".makina/other.toml"))
-  await mkdir(join(root, "docs", ".makina"), { recursive: true })
-  await write(root, "docs/.makina/factory.toml", "x\n")
-  expect(await statusClean(root)).toBe(false)
-  await rm(join(root, "docs"), { recursive: true })
-  await mkdir(join(root, "x.makina"), { recursive: true })
-  await write(root, "x.makina/factory.toml.bak", "x\n")
-  expect(await statusClean(root)).toBe(false)
-  await rm(join(root, "x.makina"), { recursive: true })
-  expect(await statusClean(root)).toBe(true)
-  await gitOk(root, ["mv", "a.ts", "renamed.ts"])
-  expect(await statusClean(root)).toBe(false)
-  await gitOk(root, ["mv", "renamed.ts", "a.ts"])
-  await rm(join(root, LOCAL_FACTORY_SETTINGS))
-  await gitOk(root, ["mv", "a.ts", LOCAL_FACTORY_SETTINGS])
-  expect(await statusClean(root)).toBe(false)
-})
+/** Inherited variables that change how Git reads the review diff's exclusion pathspecs. */
+const PATHSPEC_OVERRIDES = { GIT_LITERAL_PATHSPECS: "1", GIT_NOGLOB_PATHSPECS: "1" } as const
 
-test("inherited repository-locating variables cannot redirect host Git operations", async () => {
+test("inherited pathspec overrides cannot leak the plan record or lockfiles into a review diff", async () => {
   const root = await repository()
-  const other = await repository()
-  const saved = { dir: process.env.GIT_DIR, index: process.env.GIT_INDEX_FILE }
-  process.env.GIT_DIR = join(other, ".git")
-  process.env.GIT_INDEX_FILE = join(other, ".git", "index")
+  const base = await revParse(root, "HEAD")
+  await mkdir(join(root, PLAN_PATH), { recursive: true })
+  await mkdir(join(root, "dir"), { recursive: true })
+  await write(root, `${PLAN_PATH}/STATUS.md`, "protected record\n")
+  await write(root, "bun.lock", "root lock\n")
+  await write(root, "dir/bun.lock", "nested lock\n")
+  await write(root, "a.ts", "reviewed source\n")
+  await commitAll(root, "test: record, lockfiles and source")
+  const saved = Object.keys(PATHSPEC_OVERRIDES).map((name) => [name, process.env[name]] as const)
+  Object.assign(process.env, PATHSPEC_OVERRIDES)
   try {
-    expect((await gitOk(root, ["rev-parse", "--absolute-git-dir"])).trim()).toBe(join(root, ".git"))
-    await write(root, "b.ts", "new\n")
-    await gitOk(root, ["add", "b.ts"])
-    expect(await statusClean(other)).toBe(true)
+    const { diff } = await taskReviewDiff(root, { planBranch: base, planPath: PLAN_PATH })
+    const direct = await diffOmittingLockfiles(root, base, "HEAD", [PLAN_PATH])
+    for (const text of [diff, direct]) {
+      expect(text).toContain("+reviewed source")
+      expect(text).not.toContain(PLAN_PATH)
+      expect(text).not.toContain("bun.lock")
+    }
   } finally {
-    if (saved.dir === undefined) delete process.env.GIT_DIR
-    else process.env.GIT_DIR = saved.dir
-    if (saved.index === undefined) delete process.env.GIT_INDEX_FILE
-    else process.env.GIT_INDEX_FILE = saved.index
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
   }
-  expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("b.ts\n")
-})
-
-test("a Git invocation failure names its arguments and directory", async () => {
-  const missing = join(tmpdir(), "makina-git-missing-directory")
-  const failure = git(missing, ["status", "--porcelain"])
-  await expect(failure).rejects.toThrow(`git status --porcelain failed in ${missing}`)
-  await expect(failure).rejects.toHaveProperty("cause")
-})
-
-test("a host commit reads its exact message from standard input", async () => {
-  const root = await repository()
-  await write(root, "b.ts", "new\n")
-  const message = "fix(scope): subject — ünïcode\n\nBody line with # hash\n  indented"
-  const head = await commitAll(root, message)
-  expect(await gitOk(root, ["log", "-1", "--format=%B", head])).toBe(`${message}\n\n`)
-  expect(await gitOk(root, ["hash-object", "--stdin"], { input: "new\n" })).toBe(
-    await gitOk(root, ["hash-object", "b.ts"]),
-  )
 })
