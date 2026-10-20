@@ -430,7 +430,6 @@ ${verdictContract()}`
 /** The integration reviewer packet for a host-spawned subagent on the configured architect model. */
 export function integrationBriefPacket(input: {
   plan: Plan
-  root: string
   worktree: string
   base: string
   head: string
@@ -448,7 +447,6 @@ ${integrationCore(input)}`
 /** Fresh final acceptance review of the complete final tree after incremental delta rounds. */
 export function integrationFinalReviewPacket(input: {
   plan: Plan
-  root: string
   worktree: string
   base: string
   head: string

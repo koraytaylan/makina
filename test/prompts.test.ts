@@ -49,7 +49,6 @@ const packets = {
   task: reviewBriefPacket({ plan, task, diff: "", instructions, root: "/repo" }),
   integration: integrationBriefPacket({
     plan,
-    root: "/repo",
     worktree: "/repo",
     base: "base",
     head: "head",
@@ -121,7 +120,6 @@ test("integration fix passes and re-reviews render every finding field losslessl
   expect(integrationFixPacket([finding], 1, "/repo")).toContain(bullet)
   const review = integrationBriefPacket({
     plan,
-    root: "/repo",
     worktree: "/repo",
     base: "base",
     head: "head",
@@ -136,7 +134,6 @@ test("integration fix passes and re-reviews render every finding field losslessl
 test("integration reviews show a supplied diff and never an empty diff fence", () => {
   const withDiff = integrationBriefPacket({
     plan,
-    root: "/repo",
     worktree: "/repo",
     base: "base",
     head: "head",
@@ -148,7 +145,6 @@ test("integration reviews show a supplied diff and never an empty diff fence", (
   expect(withDiff).toContain("Inspect the files and supplied diff")
   const final = integrationFinalReviewPacket({
     plan,
-    root: "/repo",
     worktree: "/repo",
     base: "base",
     head: "head",

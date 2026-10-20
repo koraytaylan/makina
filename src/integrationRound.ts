@@ -672,7 +672,6 @@ async function integrationReviewPacket(options: {
   )
   const packet = integrationBriefPacket({
     plan,
-    root: worktree,
     worktree,
     base,
     head,
@@ -717,7 +716,6 @@ async function finalIntegrationVerdict(input: {
   const { deps, checkpoint, integrationWorktree, round, progress } = options
   const packet = integrationFinalReviewPacket({
     plan: deps.plan,
-    root: integrationWorktree,
     worktree: integrationWorktree,
     base: checkpoint.base,
     head: reviewedHead,
