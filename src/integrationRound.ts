@@ -19,8 +19,8 @@ import {
 } from "./factoryContext.ts"
 import { integrationGateReporter, integrationReviewReporter } from "./factoryReporters.ts"
 import { type GateResult, gateBlocker, runGates } from "./gates.ts"
-import { diffOmittingLockfiles, gitOk, revParse, statusClean } from "./git.ts"
-import { compareCodeUnits, integrationFix } from "./integrationFix.ts"
+import { changedPathListing, diffOmittingLockfiles, gitOk, revParse, statusClean } from "./git.ts"
+import { integrationFix } from "./integrationFix.ts"
 import {
   assertIntegrationPacket,
   boundedIntegrationReview,
@@ -197,13 +197,7 @@ async function gateCheckoutMutation(
 ): Promise<{ result: GateResult } | { blocked: string } | undefined> {
   const head = await revParse(worktree, "HEAD")
   if (head === before.head && (await checkoutSnapshot(worktree)) === before.snapshot) return
-  const status = await gitOk(worktree, [
-    "status",
-    "--porcelain=v1",
-    "--untracked-files=all",
-    "--no-renames",
-  ])
-  const paths = status.split("\n").filter(Boolean).toSorted(compareCodeUnits)
+  const paths = await changedPathListing(worktree)
   const ran = gates
     .slice(0, results.length)
     .map((gate) => `'${gate.name}'`)

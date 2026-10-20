@@ -49,7 +49,7 @@ function fixBatches(findings: Finding[]): Finding[][] {
   }
   const batches: Finding[][] = []
   let current: Finding[] = []
-  for (const path of [...groups.keys()].toSorted(compareCodeUnits)) {
+  for (const path of [...groups.keys()].toSorted()) {
     const group = groups.get(path) ?? []
     if (current.length + group.length <= MAX_FINDINGS_PER_FIX_PASS) {
       current = [...current, ...group]
@@ -87,12 +87,6 @@ export function findingPath(finding: Finding): string {
     .replaceAll("\\", "/")
     .replace(REPEATED_SEPARATOR_PATTERN, "/")
     .replace(LEADING_CURRENT_DIRECTORY_PATTERN, "")
-}
-
-/** Locale-independent ordering by UTF-16 code unit. */
-export function compareCodeUnits(left: string, right: string): number {
-  if (left < right) return -1
-  return left > right ? 1 : 0
 }
 
 /** Run one focused architect session per bounded finding batch. */
