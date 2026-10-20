@@ -9,6 +9,7 @@ import {
   type DashboardPlan,
   type DashboardTask,
   loadDashboardPlans,
+  readPlanTasks,
   sameDashboardPlans,
   taskCompletionCounts,
 } from "../src/dashboard.ts"
@@ -627,6 +628,19 @@ test("an empty frontmatter block falls back to the packet filename", async () =>
       status: "unknown",
       dependsOn: [],
     },
+  ])
+})
+
+test("orders task packets by code units, independently of the host locale", async () => {
+  root = join(tmpdir(), `makina-dashboard-order-${crypto.randomUUID()}`)
+  const tasks = join(root, "tasks")
+  await mkdir(tasks, { recursive: true })
+  await writeFile(join(tasks, "task-a.md"), "---\nid: lower\n---\n")
+  await writeFile(join(tasks, "Task-B.md"), "---\nid: upper\n---\n")
+  // Locale collation would put `task-a.md` first; code units put uppercase `T` first.
+  expect((await readPlanTasks(root)).map((task) => task.filePath)).toEqual([
+    "tasks/Task-B.md",
+    "tasks/task-a.md",
   ])
 })
 

@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { parse as parseYaml } from "yaml"
 import { loadCheckpoint, runLockIsLive, stopRequested } from "./checkpoint.ts"
+import { compareCodeUnits } from "./compare.ts"
 import { collectDraftFiles, draftsDir } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { branchExists, tryRepositoryRoot } from "./git.ts"
@@ -163,7 +164,7 @@ function packetTasks(
   checkpoint?: Checkpoint,
 ): DashboardTask[] {
   return packets
-    .toSorted((left, right) => left.file.localeCompare(right.file))
+    .toSorted((left, right) => compareCodeUnits(left.file, right.file))
     .map(({ file, content }) => parseTask(file, content, checkpoint))
 }
 
@@ -437,7 +438,7 @@ export async function loadDashboardPlans(root: string): Promise<DashboardPlan[]>
   ])
   return [...plans, ...planning.invalid.map(invalidPlanningRecordPlan)].sort(
     (left, right) =>
-      right.slug.localeCompare(left.slug) || Number(left.staged) - Number(right.staged),
+      compareCodeUnits(right.slug, left.slug) || Number(left.staged) - Number(right.staged),
   )
 }
 

@@ -1,5 +1,6 @@
 import { join } from "node:path"
 import { factoryRunSlugs, loadCheckpoint } from "./checkpoint.ts"
+import { compareCodeUnits } from "./compare.ts"
 import {
   observeRunState,
   type RunState,
@@ -41,7 +42,7 @@ export async function loadFactoryProgress(
       (left, right) =>
         right.startedAt - left.startedAt ||
         right.updatedAt - left.updatedAt ||
-        right.slug.localeCompare(left.slug),
+        compareCodeUnits(right.slug, left.slug),
     )[0]
   if (!checkpoint) return undefined
   const [tasks, observed] = await Promise.all([

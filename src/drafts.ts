@@ -3,6 +3,7 @@ import { mkdir, readdir, realpath } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import process from "node:process"
+import { compareCodeUnits } from "./compare.ts"
 import { isGitRepo } from "./git.ts"
 import { decimalArgumentPattern, planDirectoryPattern } from "./patterns.ts"
 import { plansDirPath } from "./planPaths.ts"
@@ -161,7 +162,7 @@ export function planDocOrder(paths: string[]): string[] {
       ? TASK_PACKET_SORT_ORDER
       : OTHER_FILE_SORT_ORDER
   }
-  return [...paths].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+  return [...paths].sort((a, b) => rank(a) - rank(b) || compareCodeUnits(a, b))
 }
 
 /** Every file of a draft directory, as review-ordered relative POSIX paths. */
