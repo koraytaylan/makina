@@ -12,8 +12,9 @@ import { forEachSequentially } from "./sequential.ts"
 import { factoryRunsSections } from "./status.ts"
 import type { Checkpoint } from "./types.ts"
 
-const STATUS_LINE = /^status\s*:/u
-const MERGED_AS_LINE = /^merged_as\s*:/u
+// A factory-owned key in any YAML spelling (bare, single- or double-quoted), so the mask drops exactly these keys.
+const STATUS_LINE = /^(?:"status"|'status'|status)\s*:/u
+const MERGED_AS_LINE = /^(?:"merged_as"|'merged_as'|merged_as)\s*:/u
 const LINE_BREAK = /\r?\n/u
 const BLANK_LINE = /^\s*$/u
 // Text appended after existing content: nothing, or new lines rather than an extended last line.

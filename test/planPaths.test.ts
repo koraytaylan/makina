@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { canonicalCheckoutChild } from "../src/planPaths.ts"
+import { canonicalCheckoutChild, PLAN_DOCUMENTS } from "../src/planPaths.ts"
 
 const dirs: string[] = []
 
@@ -52,4 +52,8 @@ test("a symlink is judged by its target, not by where the link sits", async () =
 test("a missing path cannot be canonicalized", async () => {
   const { repo } = await scratch()
   await expect(canonicalCheckoutChild(repo, join(repo, "missing"))).rejects.toThrow("ENOENT")
+})
+
+test("every plan record requires its three documents in canonical review order", () => {
+  expect(PLAN_DOCUMENTS).toEqual(["PLAN.md", "ARCHITECTURE.md", "STATUS.md"])
 })

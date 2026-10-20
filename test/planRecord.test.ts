@@ -5,6 +5,7 @@ import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { git, revParse } from "../src/git.ts"
+import { withFrontmatter } from "../src/plan.ts"
 import {
   planRecordEntries,
   planRecordIntegrityIssues,
@@ -136,6 +137,26 @@ describe("plan-record integrity: host-owned fields", () => {
     expect(issues).toHaveLength(1)
     expect(issues[0]).toContain("0101-a.md")
   })
+})
+
+test("a quoted status or merged_as key rewritten to the canonical form is tolerated", async () => {
+  const root = await makeRepo()
+  const task = join(root, TASK_FILE)
+  const quoted = (await readFile(task, "utf8"))
+    .replace("status: todo", '"status": todo')
+    .replace('merged_as: ""', "'merged_as': \"\"")
+  await writeFile(task, quoted)
+  await commit(root, "chore: quoted keys")
+  expect(
+    await issuesAfter(
+      root,
+      TASK_FILE,
+      withFrontmatter(quoted, { status: "done", merged_as: '"abc"' }),
+    ),
+  ).toEqual([])
+  // Only those two keys are masked: a quoted spelling of another key stays protected.
+  const issues = await issuesAfter(root, TASK_FILE, quoted.replace("gated: false", '"gated": true'))
+  expect(issues).toHaveLength(1)
 })
 
 test("preserves literal control, quoted, Unicode and trailing-space filenames", async () => {

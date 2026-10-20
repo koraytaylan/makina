@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -92,6 +92,27 @@ test("loads a valid plan and validates the DAG", async () => {
   expect(plan.tasks[0].id).toBe("a")
   expect(plan.tasks[0].doneWhen).toContain("cargo test")
   expect(plan.tasks[1].dependsOn).toEqual(["a"])
+})
+
+test("orders task packets by code units, independently of locale collation", async () => {
+  const names = ["0101-z.md", "0101-aa.md", "0101-d.md", "0101-ch.md"]
+  const planDir = await makePlan(
+    names.map((name) => TASK(name, name.slice("0101-".length, -".md".length))),
+  )
+  // A collation that reverses every comparison must not influence the order.
+  const collate = spyOn(String.prototype, "localeCompare").mockImplementation(function (
+    this: string,
+    other: string,
+  ) {
+    return Number(this < other) - Number(this > other)
+  })
+  try {
+    const plan = await loadPlan(planDir)
+    expect(plan.tasks.map((task) => task.id)).toEqual(["aa", "ch", "d", "z"])
+    expect(plan.tasks.map((task) => `0101-${task.id}.md`)).toEqual([...names].sort())
+  } finally {
+    collate.mockRestore()
+  }
 })
 
 test("treats planned as the canonical todo status", async () => {
@@ -319,6 +340,18 @@ describe("frontmatter updates", () => {
   })
 })
 
+test("a quoted key is replaced by one canonical bare line, never duplicated", () => {
+  for (const quoted of ['"status"', "'status'"]) {
+    const next = withFrontmatter(`---\nid: a\n${quoted} : todo\n---\nb`, { status: "done" })
+    expect(next).toBe("---\nid: a\nstatus: done\n---\nb")
+    expect(readFrontmatter(next)?.meta).toEqual({ id: "a", status: "done" })
+  }
+  // A quoted spelling of a different key is untouched.
+  expect(withFrontmatter('---\n"statuses": x\n---\nb', { status: "done" })).toBe(
+    '---\n"statuses": x\nstatus: done\n---\nb',
+  )
+})
+
 describe("empty frontmatter blocks", () => {
   test("an immediately closed block is empty frontmatter, never closed by a later rule", () => {
     // Recognized as a block (not missing), it is held to the same mapping rule as a blank block.
@@ -498,7 +531,9 @@ describe("independent task metadata issues", () => {
       "0101-a.md: frontmatter id must be a non-empty string (quote numeric ids)",
     ])
   })
+})
 
+describe("malformed frontmatter and proof fields", () => {
   test("a comment-only frontmatter block is not a mapping, not invalid YAML", async () => {
     const planDir = await makePlan([{ ...TASK("0101-a.md", "a"), frontmatter: "# comment" }], {
       plan: "---\n# comment\n---\n# scope\n",

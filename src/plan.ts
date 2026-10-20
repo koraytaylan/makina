@@ -2,6 +2,7 @@ import type { Stats } from "node:fs"
 import { lstat, readdir, readFile } from "node:fs/promises"
 import { basename, isAbsolute, join, posix } from "node:path"
 import { parse as parseYaml } from "yaml"
+import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { parseExecutionChecks } from "./executionContract.ts"
 import {
@@ -11,6 +12,7 @@ import {
   workstreamNumberPattern,
 } from "./patterns.ts"
 import { parsePlanChecks } from "./planChecks.ts"
+import { PLAN_DOCUMENTS } from "./planPaths.ts"
 import {
   PLAN_STATUSES,
   type Plan,
@@ -431,9 +433,9 @@ async function entryLayoutIssues(path: string, info: Stats): Promise<string[]> {
 }
 
 function requiredDocumentIssues(entries: string[]): string[] {
-  return ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
-    .filter((document) => !entries.includes(document))
-    .map((document) => `plan is missing ${document}`)
+  return PLAN_DOCUMENTS.filter((document) => !entries.includes(document)).map(
+    (document) => `plan is missing ${document}`,
+  )
 }
 
 async function loadPlanTasks(
@@ -451,7 +453,8 @@ async function loadPlanTasks(
   }
   const files = entries
     .filter((name) => name.endsWith(".md"))
-    .sort((left, right) => left.localeCompare(right))
+    // Code-unit order, never locale collation: plan.tasks drives scheduling and listings on every host.
+    .sort(compareCodeUnits)
   const results = await Promise.all(
     files.map((name) => parseTask(join(taskDir, name), name, authoring)),
   )
@@ -1074,7 +1077,9 @@ export function withFrontmatter(text: string, updates: Record<string, string>): 
   let frontmatter = match.groups?.frontmatter
   for (const [key, value] of Object.entries(updates)) {
     const line = `${key}: ${value}`
-    const pattern = new RegExp(`^${escapeRegExp(key)}[ \\t]*:.*$`, "mu")
+    const literal = escapeRegExp(key)
+    // YAML spells the same key bare, single- or double-quoted; any form is replaced by the canonical bare line.
+    const pattern = new RegExp(`^(?:"${literal}"|'${literal}'|${literal})[ \\t]*:.*$`, "mu")
     if (frontmatter === undefined) {
       frontmatter = line
     } else {

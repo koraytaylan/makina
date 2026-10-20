@@ -8,6 +8,11 @@ import { isAbsolute, join, relative, sep } from "node:path"
 
 /** Repository-relative directory of every approved plan record; roles never write it during execution. */
 export const PLAN_RECORDS_ROOT = "docs/plans"
+/**
+ * Documents every plan record directory must hold, in the canonical review
+ * order; task packets under `tasks/` follow them.
+ */
+export const PLAN_DOCUMENTS: readonly string[] = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
 /** File name of the cross-plan completion roll-up board inside {@link PLAN_RECORDS_ROOT}. */
 const ROLLUP_FILE = "STATUS.md"
 /** Repository-relative path of the cross-plan completion roll-up board. */
