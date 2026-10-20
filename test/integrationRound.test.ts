@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import { execFile, execFileSync } from "node:child_process"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -12,6 +12,7 @@ import { integrationReviewRound } from "../src/integrationRound.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Checkpoint } from "../src/types.ts"
+import { removeFixtures } from "./execution.ts"
 
 const run = promisify(execFile)
 const PLAN_REL = join("docs", "plans", "0001-only-task")
@@ -47,7 +48,7 @@ const FOREIGN_FILE = "foreign-edit.txt"
 const roots: string[] = []
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await removeFixtures(roots.splice(0))
 })
 
 /** A session API that fails every role request: no reviewer may start in these rounds. */

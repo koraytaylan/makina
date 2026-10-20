@@ -57,6 +57,7 @@ import {
   verificationShellRestricted,
 } from "../src/verification.ts"
 import { completeReport } from "./developerReport.ts"
+import { removeFixtures } from "./execution.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
 const SLUG = "0001-lifecycle"
@@ -93,7 +94,7 @@ const FROZEN: Gate = {
 }
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await removeFixtures(roots.splice(0))
 })
 
 async function commit(root: string): Promise<void> {

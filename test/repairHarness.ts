@@ -1,5 +1,5 @@
 import { mock } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { CommandDefinition, CommandInvocation } from "@opencode/plugin/promise/command"
@@ -9,6 +9,7 @@ import { setupMakina } from "../src/plugin.ts"
 import type { RepairRole } from "../src/repairDriver.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { completeReport } from "./developerReport.ts"
+import { removeFixtures } from "./execution.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
 
@@ -239,7 +240,7 @@ export async function repairHarness(options: { git?: boolean; nested?: boolean }
     dispose,
     close: async () => {
       await dispose()
-      await rm(root, { recursive: true, force: true })
+      await removeFixtures([root])
     },
     configure: async (text: string) => {
       await mkdir(join(root, ".makina"), { recursive: true })

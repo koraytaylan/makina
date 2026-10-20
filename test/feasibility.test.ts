@@ -27,6 +27,7 @@ import { gitOk } from "../src/git.ts"
 import { loadPlan } from "../src/plan.ts"
 import { verifyFactoryRunRecovery } from "../src/recover.ts"
 import { RepairDriver } from "../src/repairDriver.ts"
+import { removeFixtures } from "./execution.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
 const roots: string[] = []
@@ -44,7 +45,7 @@ const models = {
 }
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await removeFixtures(roots.splice(0))
 })
 
 async function fixture(command = "git diff --check") {

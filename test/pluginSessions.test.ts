@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
-import { access, mkdir, mkdtemp, rm } from "node:fs/promises"
+import { access, mkdir, mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
@@ -10,6 +10,7 @@ import { buildDirectory } from "../src/execution.ts"
 import { pluginSessions } from "../src/pluginSessions.ts"
 import { finishRoleSession, promptAndExtract, spawnSession } from "../src/sessions.ts"
 import type { Gate } from "../src/types.ts"
+import { removeFixtures } from "./execution.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
@@ -37,7 +38,7 @@ async function fixture() {
   cleanups.push(async () => {
     await Promise.all(children.map((id) => finishRoleSession(isolated.api, "parent", id)))
     await isolated.dispose()
-    await rm(root, { recursive: true, force: true })
+    await removeFixtures([root])
   })
   return {
     root,

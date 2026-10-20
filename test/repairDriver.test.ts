@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
 import { RepairDriver } from "../src/repairDriver.ts"
 import { completeReport } from "./developerReport.ts"
+import { removeFixtures } from "./execution.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
 /** No permissions: reading the protected factory settings fails, so the host snapshot fails. */
@@ -15,7 +16,7 @@ const FORMAT_CORRECTION = "Format correction only"
 const roots: string[] = []
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await removeFixtures(roots.splice(0))
 })
 
 async function repository() {

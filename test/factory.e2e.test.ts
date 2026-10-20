@@ -41,6 +41,7 @@ import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
 import { roleVerification } from "../src/verification.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
+import { removeFixtures } from "./execution.ts"
 import { runTaskModel } from "./taskModel.ts"
 
 const regexPattern1 = /# Task (010\d-\S+)/u
@@ -86,11 +87,10 @@ const TASK_FAILED_MILESTONE = /(?:^|\n)Task \S+ failed: /u
 /** The host's task failure log line. */
 const TASK_FAILED_LOG = /^task \S+: failed — /u
 
-let roots: string[] = []
+const roots: string[] = []
 
 afterEach(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })))
-  roots = []
+  await removeFixtures(roots.splice(0))
 })
 
 const pathExists = (path: string): Promise<boolean> =>

@@ -30,6 +30,7 @@ import { repairRunPlanRecord } from "../src/repair.ts"
 import { RepairDriver } from "../src/repairDriver.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { completeReport } from "./developerReport.ts"
+import { removeFixtures } from "./execution.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
@@ -49,7 +50,7 @@ interface RepairTool {
   execute: (input: unknown, execution: { sessionID: string }) => Promise<{ content: string }>
 }
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await removeFixtures(roots.splice(0))
 })
 
 const packet = (id: string) => `---

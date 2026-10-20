@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
@@ -12,6 +12,7 @@ import {
   verificationIssue,
 } from "../src/planChecks.ts"
 import type { Plan, Task } from "../src/types.ts"
+import { removeFixtures } from "./execution.ts"
 
 const task: Task = {
   file: "0101-proof",
@@ -69,7 +70,7 @@ test("integration packet proofs are cacheable only through an author-declared in
 
 const roots: string[] = []
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await removeFixtures(roots.splice(0))
 })
 
 test("an undeclared integration packet proof reruns after a dependency outside its touches changes", async () => {
