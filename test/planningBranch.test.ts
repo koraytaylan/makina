@@ -23,6 +23,7 @@ import {
   selectPlanningRecord,
 } from "../src/planningBranch.ts"
 import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
+import { removeFixtures } from "./execution.ts"
 
 const TEST_TIMEOUT_MS = 60_000
 const EXECUTABLE_HOOK_MODE = 0o755
@@ -43,7 +44,7 @@ beforeEach(async () => {
 afterEach(async () => {
   if (originalStateHome === undefined) delete process.env.XDG_STATE_HOME
   else process.env.XDG_STATE_HOME = originalStateHome
-  await Promise.all(cleanup.splice(0).map((path) => rm(path, { recursive: true, force: true })))
+  await removeFixtures(cleanup.splice(0))
 })
 
 /** A committed repository on `main` whose execution witness needs the seeded fixture. */

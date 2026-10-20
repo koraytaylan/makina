@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -16,6 +16,7 @@ import {
   type TaskProgress,
 } from "../src/taskOrchestrator.ts"
 import { roleVerification, verificationShellRestricted } from "../src/verification.ts"
+import { removeFixtures } from "./execution.ts"
 
 const OVERSIZED_INSTRUCTIONS = 4001
 /** An unconfirmed interrupt over an unrestorable mutation names both causes, in order. */
@@ -33,7 +34,7 @@ const COMPLETE = {
 const repositories: string[] = []
 
 afterAll(async () => {
-  await Promise.all(repositories.map((root) => rm(root, { recursive: true, force: true })))
+  await removeFixtures(repositories.splice(0))
 })
 
 /** A real committed checkout, so read-only consultation snapshots observe actual Git state. */

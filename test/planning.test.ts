@@ -35,6 +35,7 @@ import { PlanningPool } from "../src/planningPool.ts"
 import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
 import { setupMakina } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
+import { removeFixtures } from "./execution.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 
 const TEST_TIMEOUT_MS = 30_000
@@ -67,9 +68,9 @@ afterEach(async () => {
   await Promise.all(planners.splice(0).map((planner) => planner.dispose()))
   await Promise.all(
     roots.splice(0).map(async (root) => {
-      await rm(planningDirectory(root), { recursive: true, force: true })
+      await removeFixtures([planningDirectory(root)])
       await rm(approvalControlDir(root), { recursive: true, force: true })
-      await rm(root, { recursive: true, force: true })
+      await removeFixtures([root])
     }),
   )
 })

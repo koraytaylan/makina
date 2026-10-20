@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import { execFile } from "node:child_process"
-import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { appendFile, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
@@ -21,16 +21,16 @@ import {
   planningDirectory,
 } from "../src/planningBranch.ts"
 import type { SessionApi } from "../src/sessions.ts"
+import { removeFixtures } from "./execution.ts"
 
 const AUTHORING_TEST_TIMEOUT_MS = 60_000
 const EXECUTABLE_HOOK_MODE = 0o755
 
-let roots: string[] = []
+const roots: string[] = []
 let stagingBases: string[] = []
 
 afterEach(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })))
-  roots = []
+  await removeFixtures(roots.splice(0))
   await Promise.all(stagingBases.map((base) => rm(base, { recursive: true, force: true })))
   stagingBases = []
   delete process.env.MAKINA_DRAFTS_DIR

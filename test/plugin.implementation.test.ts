@@ -21,6 +21,7 @@ import { setupMakina } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
 import { bindVerification, clearVerification } from "../src/verification.ts"
+import { removeFixtures } from "./execution.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
 
@@ -50,7 +51,7 @@ afterEach(async () => {
   // Each instance's unload aborts and drains only the runs it owns.
   await Promise.all([...disposers].map((dispose) => dispose()))
   disposers.clear()
-  if (root) await rm(root, { recursive: true, force: true })
+  if (root) await removeFixtures([root])
 })
 
 /** Real Git fixture with one approved packet and a host-run proof. */
