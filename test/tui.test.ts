@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
@@ -9,6 +9,7 @@ import { noop } from "../src/noop.ts"
 import plugin from "../src/tui.ts"
 
 const EXPECTED_CONCURRENCY = 3
+const EDITED_CONCURRENCY = 5
 let root = ""
 let cleanup: (() => void | Promise<void>) | undefined
 afterEach(async () => {
@@ -17,7 +18,7 @@ afterEach(async () => {
   if (root) await rm(root, { recursive: true, force: true })
 })
 
-async function fixture(answers: string[] = [], nested = false) {
+async function fixture(answers: string[] = [], nested = false, onSelect?: () => Promise<void>) {
   root = await mkdtemp(join(tmpdir(), "makina-tui-"))
   await gitOk(root, ["init", "-q", "-b", "main"])
   const directory = nested ? join(root, "src") : root
@@ -66,7 +67,10 @@ async function fixture(answers: string[] = [], nested = false) {
       },
       dialog: {
         prompt: () => Promise.resolve(answers.shift()),
-        select: () => Promise.resolve("squash"),
+        select: async () => {
+          await onSelect?.()
+          return "squash"
+        },
         alert: (input: unknown) => {
           alerts.push(input)
           return Promise.resolve()
@@ -86,6 +90,38 @@ test("config picker rejects fractional and partially numeric concurrency", async
   expect(parseFactoryConfig(await readFactoryConfigText(root)).concurrency).toBe(
     EXPECTED_CONCURRENCY,
   )
+})
+
+test("config picker writes nothing after every concurrency attempt is invalid", async () => {
+  const h = await fixture(["develop", "0", "x", "-1", "4"])
+  h.commands.get("makina.config")?.run()
+  expect(await h.completion).toMatchObject({ message: "Cancelled — nothing written" })
+  expect(h.alerts).toHaveLength(EXPECTED_CONCURRENCY)
+  expect(h.alerts.at(-1)).toMatchObject({
+    message: expect.stringContaining("nothing will be written"),
+  })
+  expect(await readFactoryConfigText(root)).toBe("")
+})
+
+test("config picker preserves edits made to factory.toml while its dialogs were open", async () => {
+  const h = await fixture(["develop", String(EDITED_CONCURRENCY)], false, async () => {
+    await mkdir(join(root, ".makina"), { recursive: true })
+    await writeFile(
+      join(root, ".makina", "factory.toml"),
+      'land_strategy = "merge"\n\n[models]\nreviewer = "provider/model"\n',
+    )
+  })
+  h.commands.get("makina.config")?.run()
+  expect(await h.completion).toMatchObject({ title: "Factory settings written" })
+  const config = parseFactoryConfig(await readFactoryConfigText(root))
+  expect(config.models.reviewer).toBe("provider/model")
+  expect(config.baseBranch).toBe("develop")
+  expect(config.concurrency).toBe(EDITED_CONCURRENCY)
+  // The user kept the land strategy they saw, so the concurrent change is not reverted.
+  expect(config.landStrategy).toBe("merge")
+  const text = await readFile(join(root, ".makina", "factory.toml"), "utf8")
+  expect(text.endsWith("\n")).toBe(true)
+  expect((await readdir(join(root, ".makina"))).filter((name) => name.endsWith(".tmp"))).toEqual([])
 })
 
 test("dashboard creation refuses to silently use the catalog default model", async () => {

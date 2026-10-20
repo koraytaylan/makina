@@ -1,26 +1,26 @@
 /**
- * The TUI side of the makina plugin: /makina-config becomes a short guided
- * editor — base branch, land strategy, concurrency prompts — applied through
- * the same fail-closed config validation the factory uses. Zero model spend.
+ * The TUI side of the makina plugin. It registers the plan/factory dashboard,
+ * the per-role model pickers and model reset, the interactive stop command,
+ * the composer's factory progress footer, and /makina-config: a short guided
+ * editor (base branch, land strategy, concurrency) applied through the same
+ * fail-closed config validation the factory uses. None of these spend model
+ * calls.
  */
 
-import { mkdir, writeFile } from "node:fs/promises"
-import { join } from "node:path"
 import { Plugin } from "@opencode/plugin/tui"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
-import { editedConfig } from "./configEdit.ts"
+import { type ConfigValues, editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { isGitRepo, repositoryRoot } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
 import { registerMakinaDashboard } from "./tuiDashboard.tsx"
-import { registerRoleModelPickers } from "./tuiModel.ts"
+import { registerRoleModelPickers, writeFactoryConfigText } from "./tuiModel.ts"
+import { registerFactoryProgress } from "./tuiProgress.ts"
 import { registerStopCommand } from "./tuiStop.ts"
 import type { FactoryConfig } from "./types.ts"
 
 const MAX_CONCURRENCY_PROMPTS = 3
-
-import { registerFactoryProgress } from "./tuiProgress.ts"
 
 /** TUI entrypoint for guided settings and the plan/factory dashboard. */
 export default Plugin.define({
@@ -84,11 +84,15 @@ async function runConfig(context: TuiContext): Promise<void> {
     showUnchangedToast(context)
     return
   }
-  const edited = await persistSettings(context, root, loaded.text, values)
-  if (!edited) {
+  const persisted = await persistSettings(context, root, values)
+  if (persisted === undefined) {
     return
   }
-  showWrittenToast(context, loaded.config, edited, values)
+  if (persisted === UNCHANGED) {
+    showUnchangedToast(context)
+    return
+  }
+  showWrittenToast(context, persisted.before, persisted.after, values)
 }
 
 function showRefusedToast(context: TuiContext, root: string): void {
@@ -117,17 +121,18 @@ function showUnchangedToast(context: TuiContext): void {
   )
 }
 
+/** Parse the current settings for prompt defaults, refusing an invalid file before any dialog opens. */
 async function loadSettings(
   context: TuiContext,
   root: string,
-): Promise<{ text: string; config: FactoryConfig } | undefined> {
+): Promise<{ config: FactoryConfig } | undefined> {
   const text = await readFactoryConfigText(root)
   try {
-    return { text, config: parseFactoryConfig(text) }
+    return { config: parseFactoryConfig(text) }
   } catch (error) {
     await context.ui.dialog.alert({
       title: "factory.toml is invalid",
-      message: `${(error as Error).message}\n\nFix the file and run /makina-config again.`,
+      message: `${errorMessage(error)}\n\nFix the file and run /makina-config again.`,
     })
     return undefined
   }
@@ -136,7 +141,7 @@ async function loadSettings(
 async function promptSettings(
   context: TuiContext,
   config: FactoryConfig,
-): Promise<Record<string, unknown> | undefined> {
+): Promise<ConfigValues | undefined> {
   const baseBranch = await context.ui.dialog.prompt({
     title: "Base branch",
     placeholder: config.baseBranch,
@@ -161,7 +166,7 @@ async function promptSettings(
       },
     ],
   })
-  if (land === undefined) {
+  if (land !== "squash" && land !== "merge") {
     return undefined
   }
   const concurrency = await promptConcurrency(context, config.concurrency)
@@ -171,44 +176,50 @@ async function promptSettings(
   return changedSettings(config, baseBranch, land, concurrency)
 }
 
+/**
+ * Ask for a concurrency, re-prompting after each invalid entry. Resolves to the
+ * parsed value, `null` to keep the current value (empty input), or `undefined`
+ * when the user cancels or exhausts every attempt, so an entry the user tried
+ * to change is never silently discarded while other settings are written.
+ */
 async function promptConcurrency(
   context: TuiContext,
   current: number,
+  attemptsLeft = MAX_CONCURRENCY_PROMPTS,
 ): Promise<number | null | undefined> {
-  let concurrency: number | undefined
-  // biome-ignore lint/performance/noAwaitInLoops: Each prompt consumes the prior answer before retrying.
-  for (let attempt = 0; attempt < MAX_CONCURRENCY_PROMPTS; attempt++) {
-    // biome-ignore lint/performance/noAwaitInLoops: The next prompt depends on whether this answer was valid.
-    const raw = await context.ui.dialog.prompt({
-      title: "Concurrency",
-      placeholder: String(current),
-    })
-    if (raw === undefined) {
-      return undefined
-    }
-    if (raw.trim() === "") {
-      break
-    }
-    const parsed = Number(raw.trim())
-    if (Number.isSafeInteger(parsed) && parsed >= 1) {
-      concurrency = parsed
-      break
-    }
-    await context.ui.dialog.alert({
-      title: "Invalid concurrency",
-      message: "Enter an integer >= 1, or leave empty to keep the current value.",
-    })
+  const raw = await context.ui.dialog.prompt({
+    title: "Concurrency",
+    placeholder: String(current),
+  })
+  if (raw === undefined) {
+    return undefined
   }
-  return concurrency ?? null
+  const trimmed = raw.trim()
+  if (trimmed === "") {
+    return null
+  }
+  const parsed = Number(trimmed)
+  if (Number.isSafeInteger(parsed) && parsed >= 1) {
+    return parsed
+  }
+  const remaining = attemptsLeft - 1
+  await context.ui.dialog.alert({
+    title: "Invalid concurrency",
+    message:
+      remaining > 0
+        ? "Enter an integer >= 1, or leave empty to keep the current value."
+        : `No valid concurrency after ${MAX_CONCURRENCY_PROMPTS} attempts — nothing will be written.`,
+  })
+  return remaining > 0 ? promptConcurrency(context, current, remaining) : undefined
 }
 
 function changedSettings(
   config: FactoryConfig,
   baseBranch: string,
-  land: string,
+  land: "squash" | "merge",
   concurrency: number | null,
-): Record<string, unknown> {
-  const values: Record<string, unknown> = {}
+): ConfigValues {
+  const values: ConfigValues = {}
   if (baseBranch.trim() !== "" && baseBranch.trim() !== config.baseBranch) {
     values.base_branch = baseBranch.trim()
   }
@@ -221,22 +232,32 @@ function changedSettings(
   return values
 }
 
+/** Marker for a confirmed edit that the current file already satisfies. */
+const UNCHANGED = Symbol("unchanged")
+
+/**
+ * Apply only the confirmed keys to the file as it is now, not the snapshot read
+ * before the dialogs, so edits made meanwhile (role models, the makina_config
+ * tool, manual changes) survive; the full fresh result is still validated.
+ */
 async function persistSettings(
   context: TuiContext,
   root: string,
-  text: string,
-  values: Record<string, unknown>,
-): Promise<FactoryConfig | undefined> {
+  values: ConfigValues,
+): Promise<{ before: FactoryConfig; after: FactoryConfig } | typeof UNCHANGED | undefined> {
   try {
-    const edited = editedConfig(text, values as never)
-    await mkdir(join(root, ".makina"), { recursive: true })
-    const output = edited.text.endsWith("\n") ? edited.text : `${edited.text}\n`
-    await writeFile(join(root, ".makina", "factory.toml"), output)
-    return edited.config
+    const text = await readFactoryConfigText(root)
+    const before = parseFactoryConfig(text)
+    const edited = editedConfig(text, values)
+    if (edited.text === text) {
+      return UNCHANGED
+    }
+    await writeFactoryConfigText(root, edited.text)
+    return { before, after: edited.config }
   } catch (error) {
     await context.ui.dialog.alert({
       title: "Refused",
-      message: (error as Error).message,
+      message: errorMessage(error),
     })
     return undefined
   }
@@ -246,11 +267,11 @@ function showWrittenToast(
   context: TuiContext,
   before: FactoryConfig,
   after: FactoryConfig,
-  values: Record<string, unknown>,
+  values: ConfigValues,
 ): void {
   const summary = [
-    `base: ${editedSummary(before.baseBranch, values.base_branch as string | undefined)}`,
-    `land: ${editedSummary(before.landStrategy, values.land_strategy as string | undefined)}`,
+    `base: ${editedSummary(before.baseBranch, values.base_branch)}`,
+    `land: ${editedSummary(before.landStrategy, values.land_strategy)}`,
     `concurrency: ${editedSummary(String(before.concurrency), values.concurrency === undefined ? undefined : String(after.concurrency))}`,
   ].join(" · ")
   ignoreRejection(

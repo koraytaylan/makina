@@ -1,4 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { mkdir, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { DialogSelectOption, KeymapCommand } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
@@ -101,8 +102,7 @@ async function resetRoleModels(context: TuiContext): Promise<void> {
     )
     return
   }
-  await mkdir(join(root, ".makina"), { recursive: true })
-  await writeFile(join(root, ".makina", "factory.toml"), next.endsWith("\n") ? next : `${next}\n`)
+  await writeFactoryConfigText(root, next)
   ignoreRejection(
     context.ui.toast.show({
       title: "Makina models reset",
@@ -110,6 +110,25 @@ async function resetRoleModels(context: TuiContext): Promise<void> {
       variant: "success",
     }),
   )
+}
+
+/**
+ * Replace `.makina/factory.toml` atomically with `text`, newline-terminated:
+ * the content is written to a unique sibling inside the Git-ignored `.makina`
+ * directory and renamed over the target, so concurrent readers observe either
+ * the previous or the complete new file, never a truncated one.
+ */
+async function writeFactoryConfigText(root: string, text: string): Promise<void> {
+  const directory = join(root, ".makina")
+  await mkdir(directory, { recursive: true })
+  const temporary = join(directory, `factory.toml.${process.pid}.${randomUUID()}.tmp`)
+  try {
+    await writeFile(temporary, text.endsWith("\n") ? text : `${text}\n`)
+    await rename(temporary, join(directory, "factory.toml"))
+  } catch (error) {
+    await rm(temporary, { force: true })
+    throw error
+  }
 }
 
 async function roleConfigRoot(context: TuiContext): Promise<string> {
@@ -145,8 +164,7 @@ async function runRoleModelPicker(context: TuiContext, role: ModelRole): Promise
     )
     return
   }
-  await mkdir(join(root, ".makina"), { recursive: true })
-  await writeFile(join(root, ".makina", "factory.toml"), next.endsWith("\n") ? next : `${next}\n`)
+  await writeFactoryConfigText(root, next)
   ignoreRejection(
     context.ui.toast.show({
       title: `${ROLE_LABELS[role]} model saved`,
@@ -250,4 +268,4 @@ async function pickVariant(
   return variant === "" ? reference : `${reference}#${variant}`
 }
 
-export { registerRoleModelPickers }
+export { registerRoleModelPickers, writeFactoryConfigText }
