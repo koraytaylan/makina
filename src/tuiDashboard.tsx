@@ -1668,30 +1668,27 @@ async function findStoredDashboardSession(
   return isDashboardSession(session, directory) ? session : undefined
 }
 
-async function createDashboardSession(context: TuiContext, location: { directory: string }) {
-  try {
-    const model = selectedModelRef(context)
-    if (!model) {
-      context.ui.toast.show({
-        title: "Select a model first",
-        message: "Makina refuses to create a dashboard session without a selected model.",
-        variant: "error",
-      })
-      return
-    }
-    return await context.client.session.create({
-      title: "Makina",
-      location,
-      metadata: { [DASHBOARD_SESSION_METADATA_KEY]: true },
-      model,
-    })
-  } catch (cause) {
+/**
+ * Create the tagged dashboard session pinned to the selected model, or refuse
+ * without one. A creation failure propagates to the command's own failure
+ * toast ("Could not open Makina") rather than being reported twice.
+ */
+function createDashboardSession(context: TuiContext, location: { directory: string }) {
+  const model = selectedModelRef(context)
+  if (!model) {
     context.ui.toast.show({
-      title: "Could not open Makina",
-      message: errorMessage(cause),
+      title: "Select a model first",
+      message: "Makina refuses to create a dashboard session without a selected model.",
       variant: "error",
     })
+    return Promise.resolve(undefined)
   }
+  return context.client.session.create({
+    title: "Makina",
+    location,
+    metadata: { [DASHBOARD_SESSION_METADATA_KEY]: true },
+    model,
+  })
 }
 
 function showDashboardPanel(context: TuiContext, panelName: string, sessionId: string): void {
