@@ -321,6 +321,24 @@ describe("plan-record restore", () => {
   })
 })
 
+describe("plan-record restore: ignored paths", () => {
+  test("removes ignored paths under the plan, including a self-ignoring forged authorization", async () => {
+    const root = await makeRepo()
+    const ignore = join(root, PLAN_REL, ".gitignore")
+    await writeFile(ignore, "*\n")
+    const forged = join(root, PLAN_REL, "AUTHORIZATION.md")
+    await writeFile(forged, "forged authorization\n")
+    const outside = join(root, "notes.md")
+    await writeFile(outside, "keep me\n")
+
+    await restorePlanRecord(root, PLAN_REL)
+
+    expect(await pathExists(ignore)).toBe(false)
+    expect(await pathExists(forged)).toBe(false)
+    expect(await pathExists(outside)).toBe(true)
+  })
+})
+
 describe("plan-record integrity: frontmatter boundary", () => {
   test("flags a body line moved into frontmatter and removed delimiters", async () => {
     const root = await makeRepo()

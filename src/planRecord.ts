@@ -35,11 +35,13 @@ export function approvedPlanRef(checkpoint: Pick<Checkpoint, "base" | "planAppro
 /**
  * Restore a plan directory in `cwd` to exactly its state at `ref` (default
  * HEAD): every plan document `ref` records is restored in the worktree and
- * index, and tracked, staged or untracked paths under it that `ref` lacks are
- * removed. The factory owns the plan record, so an agent turn — which may edit
- * files through the editor or through the shell, where permission rules cannot
- * reach — may never leave it changed. Called before every host commit that
- * follows an agent turn, and before landing.
+ * index, and tracked, staged, untracked or ignored paths under it that `ref`
+ * lacks are removed — ignored ones too, so a self-ignoring nested `.gitignore`
+ * cannot shelter a forged record such as AUTHORIZATION.md from the restore or
+ * from dirty checks. The factory owns the plan record, so an agent turn — which
+ * may edit files through the editor or through the shell, where permission
+ * rules cannot reach — may never leave it changed. Called before every host
+ * commit that follows an agent turn, and before landing.
  */
 export async function restorePlanRecord(
   cwd: string,
@@ -48,7 +50,8 @@ export async function restorePlanRecord(
 ): Promise<void> {
   // Overlay checkout would keep index entries absent from `ref`; no-overlay mode removes them.
   await gitOk(cwd, ["checkout", "--no-overlay", ref, "--", planRelPath])
-  await gitOk(cwd, ["clean", "-fdq", "--", planRelPath])
+  // `-x`: plan records never hold legitimate ignored output, so ignored paths are removed as well.
+  await gitOk(cwd, ["clean", "-fdxq", "--", planRelPath])
 }
 
 /** Git tree identity, including mode: ancillary plan artifacts need not be UTF-8 text. */
