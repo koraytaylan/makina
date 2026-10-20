@@ -9,7 +9,7 @@ import {
   PLAN_NUMBER_WIDTH,
   parsePlanNumber,
 } from "./drafts.ts"
-import { gitOk, isGitRepo, revParse } from "./git.ts"
+import { gitOk, isGitRepo, revParse, shortOid } from "./git.ts"
 import { gatedTaskIssue, validatePlan } from "./plan.ts"
 import { proveApprovalReadiness, withApprovalCheckout } from "./planningBranch.ts"
 import { planningAttachments, planningCoordinator } from "./planningPrompts.ts"
@@ -141,10 +141,10 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   if (typeof published !== "string") return published.refusal
   const oid = published
   await rm(draftPath, { recursive: true, force: true })
-  log(`approved: ${name} published as ${rel} (${oid.slice(0, 10)})`)
+  log(`approved: ${name} published as ${rel} (${shortOid(oid)})`)
 
   return [
-    `approved: plan ${publishAs} published at ${rel} and committed as ${oid.slice(0, 10)}`,
+    `approved: plan ${publishAs} published at ${rel} and committed as ${shortOid(oid)}`,
     ...(publishAs === name
       ? []
       : [`(renumbered from draft ${name} — the number was taken by a published plan)`]),

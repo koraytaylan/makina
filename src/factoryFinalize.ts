@@ -19,13 +19,13 @@ import {
   LOCAL_FACTORY_SETTINGS,
   revParse,
   serializedWorktree,
+  shortOid,
   statusClean,
 } from "./git.ts"
 import { integrationChecks } from "./planChecks.ts"
 import { approvedPlanRef, planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
 import { roleMilestone } from "./sessions.ts"
 import { ROLLUP_COMPLETE, recordPlanRun, recordRollupRow, writeStatusMarker } from "./status.ts"
-import { shortOid } from "./taskOrchestrator.ts"
 import type { Checkpoint, FactoryConfig, Finding, Plan, Task } from "./types.ts"
 
 const WHITESPACE_RUN_PATTERN = /\s+/gu

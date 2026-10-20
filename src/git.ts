@@ -14,6 +14,11 @@ export const LOCAL_FACTORY_SETTINGS = ".makina/factory.toml"
 export const FACTORY_STATE_PATH = ".makina/factory"
 /** A full Git object ID in either the SHA-1 (40 hex) or SHA-256 (64 hex) object format. */
 export const OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u
+/** Abbreviated object id length used when naming commits in logs, reports and refusals. */
+export const SHORT_OID_LENGTH = 10
+
+/** Abbreviate an object id to {@link SHORT_OID_LENGTH} characters for human-readable evidence. */
+export const shortOid = (oid: string): string => oid.slice(0, SHORT_OID_LENGTH)
 
 /** Captured process exit and output; invocation failures are rejected separately. */
 export interface RunResult {

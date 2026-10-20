@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto"
 import { join } from "node:path"
-import { checkoutSnapshot } from "./checkoutSnapshot.ts"
+import {
+  type CheckoutState,
+  checkoutSnapshot,
+  checkoutState,
+  restoreCheckout,
+} from "./checkoutSnapshot.ts"
 import { saveCheckpoint, slugDir } from "./checkpoint.ts"
 import {
   blockingFindings,
@@ -19,7 +24,14 @@ import {
 } from "./factoryContext.ts"
 import { integrationGateReporter, integrationReviewReporter } from "./factoryReporters.ts"
 import { type GateResult, gateBlocker, runGates } from "./gates.ts"
-import { changedPathListing, diffOmittingLockfiles, gitOk, revParse, statusClean } from "./git.ts"
+import {
+  changedPathListing,
+  diffOmittingLockfiles,
+  gitOk,
+  revParse,
+  shortOid,
+  statusClean,
+} from "./git.ts"
 import { integrationFix } from "./integrationFix.ts"
 import {
   assertIntegrationPacket,
@@ -44,7 +56,6 @@ import {
 } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { promptAndExtract, roleMilestone, SessionNoReplyError } from "./sessions.ts"
-import { shortOid } from "./taskOrchestrator.ts"
 import type { Checkpoint, Finding, Gate, IntegrationProgress, Plan, Verdict } from "./types.ts"
 import { architectVerificationRules } from "./verification.ts"
 
@@ -92,7 +103,7 @@ async function runIntegrationGateSweep(options: {
   const gates = integrationChecks(deps.plan, deps.config)
   const started = Date.now()
   await beginIntegrationGates(deps, round, gates, started)
-  const before = await gateCheckoutState(integrationWorktree)
+  const before = await checkoutState(integrationWorktree)
   const gateResults = await sweepGates(deps, integrationWorktree, gates, { round, started })
   await publishActivity(deps, {
     stage: "gates",
@@ -164,23 +175,6 @@ function sweepGates(
   })
 }
 
-/** The integration checkout's identity before a gate sweep, so gate side effects are attributable. */
-interface GateCheckoutState {
-  head: string
-  branch: string
-  clean: boolean
-  snapshot: string
-}
-
-// Sequential Git reads, so concurrent status refreshes never contend for the index lock.
-async function gateCheckoutState(worktree: string): Promise<GateCheckoutState> {
-  const head = await revParse(worktree, "HEAD")
-  const branch = (await gitOk(worktree, ["branch", "--show-current"])).trim()
-  const clean = await statusClean(worktree)
-  const snapshot = await checkoutSnapshot(worktree)
-  return { head, branch, clean, snapshot }
-}
-
 /**
  * Gates may write only ignored output. When a sweep changed project files or
  * Git state, a formerly clean checkout is restored exactly, so the byproducts
@@ -191,7 +185,7 @@ async function gateCheckoutState(worktree: string): Promise<GateCheckoutState> {
  */
 async function gateCheckoutMutation(
   worktree: string,
-  before: GateCheckoutState,
+  before: CheckoutState,
   gates: Gate[],
   results: GateResult[],
 ): Promise<{ result: GateResult } | { blocked: string } | undefined> {
@@ -205,7 +199,7 @@ async function gateCheckoutMutation(
   const moved =
     head === before.head ? "" : `; HEAD moved ${shortOid(before.head)} -> ${shortOid(head)}`
   const detail = `integration gate(s) ${ran} changed project files or Git state; gates may write only ignored output${moved}\nChanged paths:\n${paths.join("\n") || "(none listed; index or HEAD changed)"}`
-  if (!(before.clean && (await restoreGateCheckout(worktree, before)))) {
+  if (!(before.clean && (await restoreCheckout(worktree, before, { allowDetached: false })))) {
     return {
       blocked: `${detail}\nThe host could not restore the pre-gate checkout, so gate byproducts cannot be separated from product edits; refusing review and fix passes.`,
     }
@@ -235,21 +229,6 @@ function withGateMutation(results: GateResult[], mutation: GateResult): GateResu
     ...results.slice(0, -1),
     { ...failed, output: `${failed.output}\n${DISCARDED_BYPRODUCTS}` },
   ]
-}
-
-/** Return a formerly clean integration checkout to its recorded branch and commit; true only when verified identical. */
-async function restoreGateCheckout(worktree: string, before: GateCheckoutState): Promise<boolean> {
-  if (!before.branch) return false
-  try {
-    await gitOk(worktree, ["checkout", "--force", before.branch])
-    await gitOk(worktree, ["reset", "--hard", before.head])
-    // Without -x, ignored dependency and build output survives.
-    await gitOk(worktree, ["clean", "-fd"])
-    const after = await gateCheckoutState(worktree)
-    return after.head === before.head && after.snapshot === before.snapshot
-  } catch {
-    return false
-  }
 }
 
 /**

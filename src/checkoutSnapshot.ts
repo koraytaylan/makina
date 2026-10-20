@@ -2,7 +2,7 @@ import { createHash, type Hash } from "node:crypto"
 import { constants } from "node:fs"
 import { lstat, open, readdir, readlink, realpath } from "node:fs/promises"
 import { join, sep } from "node:path"
-import { git, gitOk } from "./git.ts"
+import { git, gitOk, revParse, statusClean } from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
 
 /**
@@ -291,4 +291,62 @@ export function sharedGitStateChanges(
     .map((name) => `ref ${name}`)
   if (before.control !== after.control) changes.push(SHARED_CONTROL_CHANGE)
   return changes
+}
+
+/** Host-observed checkout identity that a read-only role or a gate sweep must leave untouched. */
+export interface CheckoutState {
+  head: string
+  /** The checked-out branch, or empty when HEAD is detached. */
+  branch: string
+  clean: boolean
+  snapshot: string
+}
+
+/**
+ * Read a checkout's HEAD, branch, cleanliness and content snapshot. The Git
+ * reads run in sequence so concurrent status refreshes never contend for the
+ * index lock.
+ */
+export async function checkoutState(worktree: string): Promise<CheckoutState> {
+  const head = await revParse(worktree, "HEAD")
+  const branch = (await gitOk(worktree, ["branch", "--show-current"])).trim()
+  const clean = await statusClean(worktree)
+  const snapshot = await checkoutSnapshot(worktree)
+  return { head, branch, clean, snapshot }
+}
+
+/** Whether two reads name the same HEAD, branch and checkout content. */
+export function sameCheckout(left: CheckoutState, right: CheckoutState): boolean {
+  return (
+    left.head === right.head && left.branch === right.branch && left.snapshot === right.snapshot
+  )
+}
+
+/**
+ * Return a formerly clean checkout to its recorded branch (or, only when
+ * `allowDetached`, its detached commit), discarding tracked and non-ignored
+ * untracked changes while ignored dependency and build output survives.
+ * @returns True only when a fresh read is verified identical to `before`;
+ *   false for a detached checkout that may not be restored or on any failure.
+ */
+export async function restoreCheckout(
+  worktree: string,
+  before: CheckoutState,
+  options: { allowDetached: boolean },
+): Promise<boolean> {
+  if (!(before.branch || options.allowDetached)) return false
+  try {
+    await gitOk(
+      worktree,
+      before.branch
+        ? ["checkout", "--force", before.branch]
+        : ["checkout", "--force", "--detach", before.head],
+    )
+    await gitOk(worktree, ["reset", "--hard", before.head])
+    // Without -x, ignored dependency and build output survives.
+    await gitOk(worktree, ["clean", "-fd"])
+    return sameCheckout(before, await checkoutState(worktree))
+  } catch {
+    return false
+  }
 }

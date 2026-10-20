@@ -10,7 +10,7 @@ import {
   resolvedRoleModel,
   spawnTrackedSession,
 } from "./factoryContext.ts"
-import { git, gitOk, revParse } from "./git.ts"
+import { git, gitOk, revParse, shortOid } from "./git.ts"
 import { findingPath } from "./integrationFix.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
 import { integrationChecks } from "./planChecks.ts"
@@ -18,7 +18,6 @@ import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import { planAmendmentPacket } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { promptAndExtract, roleMilestone, SessionNoReplyError } from "./sessions.ts"
-import { shortOid } from "./taskOrchestrator.ts"
 import type { Checkpoint, Finding, IntegrationProgress, Plan } from "./types.ts"
 import { architectVerificationRules } from "./verification.ts"
 

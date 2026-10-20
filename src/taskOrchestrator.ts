@@ -1,6 +1,11 @@
-import { checkoutSnapshot } from "./checkoutSnapshot.ts"
+import {
+  type CheckoutState,
+  checkoutState,
+  restoreCheckout,
+  sameCheckout,
+} from "./checkoutSnapshot.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { gitOk, revParse, statusClean } from "./git.ts"
+import { shortOid } from "./git.ts"
 import {
   finishRoleSession,
   forwardActivityWarnings,
@@ -18,12 +23,7 @@ import { architectVerificationRules } from "./verification.ts"
 
 /** Bound supplemental coordinator instructions and role summaries independently of task duration. */
 export const TASK_INSTRUCTIONS_LIMIT = 4000
-/** Abbreviated object id length used when naming commits in logs, reports and refusals. */
-export const SHORT_OID_LENGTH = 10
 const REGISTRY_KEY = Symbol.for("opencode-makina.active-task-orchestrators")
-
-/** Abbreviate an object id to {@link SHORT_OID_LENGTH} characters for human-readable evidence. */
-export const shortOid = (oid: string): string => oid.slice(0, SHORT_OID_LENGTH)
 
 /** An active task conversation that drives its own scoped tools and owns its role children. */
 export interface TaskOrchestrator {
@@ -341,29 +341,6 @@ async function refuseUnconfirmedConsultation(
   })
 }
 
-/** Host-observed checkout identity a read-only role must leave untouched. */
-interface CheckoutState {
-  head: string
-  branch: string
-  clean: boolean
-  snapshot: string
-}
-
-// Git commands run in sequence so concurrent status refreshes never contend for the index lock.
-async function checkoutState(worktree: string): Promise<CheckoutState> {
-  const head = await revParse(worktree, "HEAD")
-  const branch = (await gitOk(worktree, ["branch", "--show-current"])).trim()
-  const clean = await statusClean(worktree)
-  const snapshot = await checkoutSnapshot(worktree)
-  return { head, branch, clean, snapshot }
-}
-
-function sameCheckout(left: CheckoutState, right: CheckoutState): boolean {
-  return (
-    left.head === right.head && left.branch === right.branch && left.snapshot === right.snapshot
-  )
-}
-
 /**
  * Fail closed when a consultation changed the checkout. A previously clean
  * checkout is restored exactly (branch, HEAD, tracked and non-ignored
@@ -379,7 +356,7 @@ async function assertReadOnlyConsultation(
   const after = await checkoutState(worktree)
   if (sameCheckout(before, after)) return
   const detail = `the read-only architect consultation changed the task checkout ${worktree} (HEAD ${shortOid(before.head)} -> ${shortOid(after.head)}${before.branch === after.branch ? "" : `, branch ${before.branch || "detached"} -> ${after.branch || "detached"}`})`
-  if (before.clean && (await restoreCheckout(worktree, before))) {
+  if (before.clean && (await restoreCheckout(worktree, before, { allowDetached: true }))) {
     throw new Error(
       `refused: ${detail}; the host restored the pre-consultation checkout and its advice is not evidence`,
       { cause },
@@ -387,24 +364,6 @@ async function assertReadOnlyConsultation(
   }
   entry.poisoned = `${detail} and the host could not restore it; the task stops for authorized recovery`
   throw new Error(`refused: ${entry.poisoned}`, { cause })
-}
-
-/** Return a formerly clean checkout to its recorded branch and commit; true only when verified identical. */
-async function restoreCheckout(worktree: string, before: CheckoutState): Promise<boolean> {
-  try {
-    await gitOk(
-      worktree,
-      before.branch
-        ? ["checkout", "--force", before.branch]
-        : ["checkout", "--force", "--detach", before.head],
-    )
-    await gitOk(worktree, ["reset", "--hard", before.head])
-    // Without -x, ignored dependency and build output survives.
-    await gitOk(worktree, ["clean", "-fd"])
-    return sameCheckout(before, await checkoutState(worktree))
-  } catch {
-    return false
-  }
 }
 
 /** Terminal stage label: a stopped task is resumable, never reported as failed. */

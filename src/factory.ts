@@ -25,6 +25,7 @@ import {
   isGitRepo,
   revParse,
   serializedWorktree,
+  shortOid,
 } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
 import { loadPlan } from "./plan.ts"
@@ -38,7 +39,6 @@ import {
   selectedSessionModel,
   takeActivityWarnings,
 } from "./sessions.ts"
-import { shortOid } from "./taskOrchestrator.ts"
 import { createLandingScheduler, createTaskPool, runTaskWorkers } from "./taskPool.ts"
 import type { Checkpoint, Plan } from "./types.ts"
 

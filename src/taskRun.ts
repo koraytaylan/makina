@@ -35,6 +35,7 @@ import {
   mergeBranch,
   revParse,
   serializedWorktree,
+  shortOid,
   statusClean,
 } from "./git.ts"
 import { noop } from "./noop.ts"
@@ -64,7 +65,6 @@ import {
   driveTaskOrchestrator,
   finishTaskOrchestrator,
   orchestratorStage,
-  shortOid,
   type TaskDriver,
   type TaskOrchestrator,
   type TaskProgress,

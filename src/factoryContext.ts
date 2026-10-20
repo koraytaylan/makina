@@ -7,6 +7,7 @@ import {
   type taskState,
 } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { shortOid } from "./git.ts"
 import { withFrontmatter } from "./plan.ts"
 import { type FactoryActivity, writeFactoryActivity } from "./progress.ts"
 import type { InstructionFiles } from "./prompts.ts"
@@ -19,7 +20,7 @@ import {
   type SpawnOptions,
   spawnSession,
 } from "./sessions.ts"
-import { shortOid, TASK_INSTRUCTIONS_LIMIT, type TaskOrchestrator } from "./taskOrchestrator.ts"
+import { TASK_INSTRUCTIONS_LIMIT, type TaskOrchestrator } from "./taskOrchestrator.ts"
 import type {
   Checkpoint,
   FactoryConfig,
