@@ -463,7 +463,6 @@ async function startResumedRun(
       plan: target.plan,
       config: target.config,
       invokingSessionID: checkpoint.invokingSessionID,
-      delivery: "steer",
       log,
     },
   })
@@ -1387,9 +1386,9 @@ async function implementCommand(api: SessionApi, input: CommandInvocation): Prom
 }
 
 /**
- * Bind validated plan/config inputs to the invoking repository. Every factory
- * turn is delivered as a steer; the admission adds the run signal and the
- * fail-closed model lookup.
+ * Bind validated plan/config inputs to the invoking repository; the admission
+ * adds the run signal and the fail-closed model lookup. Role turns carry no
+ * delivery mode: each prompts its own fresh role session.
  */
 async function prepareFactoryRun(options: {
   api: SessionApi
@@ -1416,7 +1415,6 @@ async function prepareFactoryRun(options: {
       plan,
       config,
       invokingSessionID: sessionId,
-      delivery: "steer",
       log,
     },
   }
