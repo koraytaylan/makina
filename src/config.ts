@@ -63,8 +63,6 @@ export async function writeFactoryConfigText(root: string, text: string): Promis
 }
 
 type CapSetting =
-  | "gateIterations"
-  | "reviewerIterations"
   | "developerRetries"
   | "agentRetries"
   | "agentRetryBackoffMs"
@@ -73,14 +71,19 @@ type CapSetting =
 
 /** Each `[caps]` TOML key paired with the positive-integer config setting it overrides. */
 const CAP_KEYS: ReadonlyArray<readonly [tomlKey: string, setting: CapSetting]> = [
-  ["gate_iterations", "gateIterations"],
-  ["reviewer_iterations", "reviewerIterations"],
   ["developer_retries", "developerRetries"],
   ["agent_retries", "agentRetries"],
   ["agent_retry_backoff_ms", "agentRetryBackoffMs"],
   ["plan_critic_iterations", "planCriticIterations"],
   ["integration_review_iterations", "integrationReviewIterations"],
 ]
+
+/**
+ * Legacy `[caps]` keys that existing config files may still carry. They are
+ * validated like every other cap so a malformed value still fails closed, but
+ * task retries now share `developer_retries`, so their values are not retained.
+ */
+const LEGACY_CAP_KEYS: readonly string[] = ["gate_iterations", "reviewer_iterations"]
 
 /**
  * Roles that may carry a configured subagent model in `[models]`, in the
@@ -111,9 +114,6 @@ function initialConfig(): FactoryConfig {
     baseBranch: "develop",
     landStrategy: "squash",
     concurrency: 1,
-    taskGrain: "intern",
-    gateIterations: 5,
-    reviewerIterations: 3,
     developerRetries: 3,
     agentRetries: 3,
     agentRetryBackoffMs: 500,
@@ -138,7 +138,7 @@ function applyBasicSettings(raw: Record<string, unknown>, config: FactoryConfig)
   applyBaseBranch(raw.base_branch, config)
   applyLandStrategy(raw.land_strategy, config)
   applyConcurrency(raw.concurrency, config)
-  applyTaskGrain(raw.task_grain, config)
+  validateTaskGrain(raw.task_grain)
 }
 
 function applyBaseBranch(value: unknown, config: FactoryConfig): void {
@@ -174,12 +174,13 @@ function applyConcurrency(value: unknown, config: FactoryConfig): void {
   config.concurrency = value
 }
 
-function applyTaskGrain(value: unknown, config: FactoryConfig): void {
+/**
+ * `task_grain` is an authoring concern this plugin does not enforce; it is
+ * accepted for compatibility and still validated so a typo fails closed.
+ */
+function validateTaskGrain(value: unknown): void {
   if (value !== undefined && value !== "intern" && value !== "standard" && value !== "coarse") {
     throw new ConfigError("factory.toml: task_grain must be 'intern', 'standard', or 'coarse'")
-  }
-  if (value === "intern" || value === "standard" || value === "coarse") {
-    config.taskGrain = value
   }
 }
 
@@ -191,16 +192,27 @@ function applyCaps(value: unknown, config: FactoryConfig): void {
     throw new ConfigError("factory.toml: caps must be a table")
   }
   const caps = value as Record<string, unknown>
-  for (const [tomlKey, setting] of CAP_KEYS) {
-    const cap = caps[tomlKey]
-    if (cap === undefined) {
-      continue
-    }
-    if (typeof cap !== "number" || !Number.isSafeInteger(cap) || cap < 1) {
-      throw new ConfigError(`factory.toml: caps.${tomlKey} must be an integer >= 1`)
-    }
-    config[setting] = cap
+  for (const tomlKey of LEGACY_CAP_KEYS) {
+    capValue(caps, tomlKey)
   }
+  for (const [tomlKey, setting] of CAP_KEYS) {
+    const cap = capValue(caps, tomlKey)
+    if (cap !== undefined) {
+      config[setting] = cap
+    }
+  }
+}
+
+/** Read one optional `[caps]` entry, failing closed unless it is a positive safe integer. */
+function capValue(caps: Record<string, unknown>, tomlKey: string): number | undefined {
+  const cap = caps[tomlKey]
+  if (cap === undefined) {
+    return undefined
+  }
+  if (typeof cap !== "number" || !Number.isSafeInteger(cap) || cap < 1) {
+    throw new ConfigError(`factory.toml: caps.${tomlKey} must be an integer >= 1`)
+  }
+  return cap
 }
 
 /** Validate a shell gate before binding it to host-owned execution. */

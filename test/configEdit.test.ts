@@ -9,7 +9,6 @@ import {
 } from "../src/configEdit.ts"
 
 const EXPECTED_EDITED_CONCURRENCY = 8
-const EXPECTED_EDITED_GATE_ITERATIONS = 4
 const EXPECTED_VALIDATED_CONCURRENCY = 4
 
 const WITH_EVERYTHING = `# Factory run config for this repository.
@@ -49,7 +48,8 @@ describe("factory.toml editing", () => {
     const next = applyConfigValues(text, { base_branch: "main" })
     const config = parseFactoryConfig(next)
     expect(config.baseBranch).toBe("main")
-    expect(config.gateIterations).toBe(EXPECTED_EDITED_GATE_ITERATIONS)
+    expect(config.developerRetries).toBe(parseFactoryConfig("").developerRetries)
+    expect(next).toContain("gate_iterations = 4")
     expect(next.indexOf('base_branch = "main"')).toBeLessThan(next.indexOf("[caps]"))
   })
 

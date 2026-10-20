@@ -137,10 +137,6 @@ export interface FactoryConfig {
   landStrategy: "squash" | "merge"
   /** Maximum concurrent task orchestrators; plan-branch landings remain serialized. */
   concurrency: number
-  taskGrain: "intern" | "standard" | "coarse"
-  /** Legacy caps retained for configuration compatibility; task failures share developerRetries. */
-  gateIterations: number
-  reviewerIterations: number
   /** Fresh implementation retries; developers transfer to takeover when exhausted, assigned architects retain ownership. */
   developerRetries: number
   agentRetries: number

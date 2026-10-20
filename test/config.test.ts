@@ -23,8 +23,6 @@ const regexPattern11 = /not valid TOML/u
 const regexPattern13 = /reviewer_iterations/u
 const regexPattern14 = /task_grain/u
 
-const EXPECTED_DEFAULT_GATE_ITERATIONS = 5
-const EXPECTED_DEFAULT_REVIEWER_ITERATIONS = 3
 const EXPECTED_DEFAULT_AGENT_RETRIES = 3
 const EXPECTED_DEFAULT_DEVELOPER_RETRIES = 3
 const EXPECTED_DEFAULT_BACKOFF_MS = 500
@@ -39,9 +37,6 @@ test("absent file is the documented defaults", () => {
   expect(config.baseBranch).toBe("develop")
   expect(config.landStrategy).toBe("squash")
   expect(config.concurrency).toBe(1)
-  expect(config.taskGrain).toBe("intern")
-  expect(config.gateIterations).toBe(EXPECTED_DEFAULT_GATE_ITERATIONS)
-  expect(config.reviewerIterations).toBe(EXPECTED_DEFAULT_REVIEWER_ITERATIONS)
   expect(config.agentRetries).toBe(EXPECTED_DEFAULT_AGENT_RETRIES)
   expect(config.developerRetries).toBe(EXPECTED_DEFAULT_DEVELOPER_RETRIES)
   expect(config.agentRetryBackoffMs).toBe(EXPECTED_DEFAULT_BACKOFF_MS)
@@ -74,9 +69,6 @@ command = "cargo clippy"
   expect(config.baseBranch).toBe("main")
   expect(config.landStrategy).toBe("merge")
   expect(config.concurrency).toBe(EXPECTED_PARSED_CONCURRENCY)
-  expect(config.taskGrain).toBe("coarse")
-  expect(config.gateIterations).toBe(2)
-  expect(config.reviewerIterations).toBe(1)
   expect(config.developerRetries).toBe(2)
   expect(config.gates).toHaveLength(2)
   expect(config.gates[0]).toEqual({
@@ -89,8 +81,17 @@ test("ignores unknown keys — obsolete keys survive schema changes", () => {
   const config = parseFactoryConfig("obsolete_key = 1\nconcurrency = 3")
   expect(config.concurrency).toBe(EXPECTED_ALTERNATE_CONCURRENCY)
   const caps = parseFactoryConfig("[caps]\nnope = 1\ngate_iterations = 2")
-  expect(caps.gateIterations).toBe(2)
-  expect(caps.reviewerIterations).toBe(EXPECTED_DEFAULT_REVIEWER_ITERATIONS)
+  expect(caps.developerRetries).toBe(EXPECTED_DEFAULT_DEVELOPER_RETRIES)
+})
+
+test("legacy task_grain and iteration caps parse without being retained", () => {
+  const legacy = parseFactoryConfig(
+    'task_grain = "standard"\n[caps]\ngate_iterations = 7\nreviewer_iterations = 2\n',
+  )
+  expect(legacy).toEqual(parseFactoryConfig(""))
+  expect(Object.keys(legacy)).not.toContain("taskGrain")
+  expect(Object.keys(legacy)).not.toContain("gateIterations")
+  expect(Object.keys(legacy)).not.toContain("reviewerIterations")
 })
 
 test("fails closed on invalid values", () => {

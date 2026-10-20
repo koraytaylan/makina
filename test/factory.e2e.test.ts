@@ -751,6 +751,8 @@ function defaultFinalReview({ prompt }: Scripted): string {
 }
 
 const DEVELOP: ScriptHandler = async ({ prompt }) => devWork(prompt)
+/** The retired `caps.reviewer_iterations` default; review retries now share `developer_retries`. */
+const LEGACY_REVIEWER_ITERATIONS = 3
 const ACCEPT: ScriptHandler = () => verdictReply("ACCEPT")
 
 test("architect-owned tasks start on the architect model and retain ownership through correction", async () => {
@@ -3858,7 +3860,7 @@ test("an architect takeover cannot approve itself even when gates pass", async (
   expect(h.logs.some((entry) => entry.includes("Architect takeover failed at review"))).toBe(true)
   expect(
     h.api.created.filter((entry) => String(entry.title).startsWith("Reviewer:")).length,
-  ).toBeGreaterThan(h.config.reviewerIterations)
+  ).toBeGreaterThan(LEGACY_REVIEWER_ITERATIONS)
   expect(h.api.promptsOf("fake-parent")).toEqual([])
   expect((await sh(h.root, "git branch --list 'plan/*'")).output).toContain(
     "plan/0001-add-math-module",
