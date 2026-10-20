@@ -311,11 +311,19 @@ export async function assessPlanCompletion(
   const rollup =
     location.kind === "row" ? rollupCellStatus(location.cells[ROLLUP_STATUS_CELL]) : undefined
   if (own === undefined || rollup === undefined) {
+    // Name every absent record, so fixing one never meets a second refusal for the other.
+    const absent: string[] = []
+    if (own === undefined) {
+      absent.push(`${slug}/STATUS.md`)
+    }
+    if (rollup === undefined) {
+      absent.push(PLAN_ROLLUP_RECORD)
+    }
     return {
       own,
       rollup,
       completed: false,
-      detail: `missing completion record in ${own === undefined ? `${slug}/STATUS.md` : PLAN_ROLLUP_RECORD}`,
+      detail: `missing completion record in ${absent.join(" and ")}`,
     }
   }
   if (own !== rollup) {

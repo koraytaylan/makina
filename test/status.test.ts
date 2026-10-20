@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { ensureGitignore } from "../src/checkpoint.ts"
 import { gitOk, statusClean } from "../src/git.ts"
+import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import {
   assessPlanCompletion,
   factoryRunsSections,
@@ -255,6 +256,23 @@ test("neither a single completed record nor an 'incomplete' row releases a depen
   await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | status |")
   await rm(join(root, "docs/plans/0001-a/STATUS.md"))
   expect((await assessPlanCompletion(root, "0001-a")).completed).toBe(false)
+})
+
+test("a refusal names every missing completion record at once", async () => {
+  const root = await scratch()
+  await publishPlan(root, "0001-a", "# Status\n")
+  expect(await assessPlanCompletion(root, "0001-a")).toMatchObject({
+    completed: false,
+    detail: `missing completion record in 0001-a/STATUS.md and ${PLAN_ROLLUP_RECORD}`,
+  })
+  await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | status |")
+  expect((await assessPlanCompletion(root, "0001-a")).detail).toBe(
+    "missing completion record in 0001-a/STATUS.md",
+  )
+  await publishPlan(root, "0002-b", "---\nstatus: completed\n---\n")
+  expect((await assessPlanCompletion(root, "0002-b")).detail).toBe(
+    `missing completion record in ${PLAN_ROLLUP_RECORD}`,
+  )
 })
 
 test("invalid status frontmatter cannot fall back to a completed bullet", async () => {
