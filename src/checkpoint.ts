@@ -46,6 +46,26 @@ function memberOf(set: ReadonlySet<string>, value: unknown): boolean {
   return typeof value === "string" && set.has(value)
 }
 
+/** A required persisted counter: a safe non-negative integer. */
+function validCount(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+}
+
+/** An optional persisted counter: absent, or a safe non-negative integer. */
+function optionalCount(value: unknown): boolean {
+  return value === undefined || validCount(value)
+}
+
+/** An optional persisted Git object ID: absent, or a full SHA-1 or SHA-256 hex ID. */
+function optionalOid(value: unknown): boolean {
+  return value === undefined || (typeof value === "string" && OBJECT_ID_PATTERN.test(value))
+}
+
+/** An optional persisted session ID: absent, or a non-empty string. */
+function optionalSessionId(value: unknown): boolean {
+  return value === undefined || (typeof value === "string" && value !== "")
+}
+
 /** Signals an active lock owner or competing lock acquisition; callers must not start a run. */
 export class LockHeldError extends Error {}
 
@@ -329,6 +349,8 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     !Array.isArray(record.tasks) &&
     (record.stopReason === undefined || typeof record.stopReason === "string") &&
     (record.failureReason === undefined || typeof record.failureReason === "string") &&
+    optionalOid(record.planApproved) &&
+    optionalSessionId(record.invokingSessionID) &&
     validIntegrationProgress(record.integration) &&
     Object.values(record.tasks).every(validTaskCheckpoint)
   )
@@ -339,24 +361,11 @@ function validIntegrationProgress(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false
   const record = value as Record<string, unknown>
   return (
-    ["rounds", "stalled"].every(
-      (key) =>
-        typeof record[key] === "number" && Number.isSafeInteger(record[key]) && record[key] >= 0,
+    ["rounds", "stalled"].every((key) => validCount(record[key])) &&
+    ["lastFindings", "sessionRecoveries", "reviewRecoveries", "amendmentAttempts"].every((key) =>
+      optionalCount(record[key]),
     ) &&
-    (record.lastFindings === undefined ||
-      (typeof record.lastFindings === "number" &&
-        Number.isSafeInteger(record.lastFindings) &&
-        record.lastFindings >= 0)) &&
-    (record.sessionRecoveries === undefined ||
-      (typeof record.sessionRecoveries === "number" &&
-        Number.isSafeInteger(record.sessionRecoveries) &&
-        record.sessionRecoveries >= 0)) &&
-    (record.reviewRecoveries === undefined ||
-      (typeof record.reviewRecoveries === "number" &&
-        Number.isSafeInteger(record.reviewRecoveries) &&
-        record.reviewRecoveries >= 0)) &&
-    (record.reviewedHead === undefined ||
-      (typeof record.reviewedHead === "string" && OBJECT_ID_PATTERN.test(record.reviewedHead))) &&
+    optionalOid(record.reviewedHead) &&
     (record.openFindings === undefined ||
       (Array.isArray(record.openFindings) && record.openFindings.every(validFinding))) &&
     (record.lastDetail === undefined || typeof record.lastDetail === "string")
@@ -388,20 +397,15 @@ function validTaskCheckpoint(value: unknown): boolean {
     (record.gateFailureFingerprint === undefined ||
       typeof record.gateFailureFingerprint === "string") &&
     (record.failureReason === undefined || typeof record.failureReason === "string") &&
-    counters.every(
-      (key) =>
-        typeof record[key] === "number" && Number.isSafeInteger(record[key]) && record[key] >= 0,
-    )
+    optionalOid(record.landingOid) &&
+    optionalSessionId(record.reviewerSessionID) &&
+    optionalSessionId(record.orchestratorSessionID) &&
+    counters.every((key) => validCount(record[key]))
   )
 }
 
 function validDeveloperState(record: Record<string, unknown>): boolean {
-  const count = record.developerFailureCount
-  if (
-    count !== undefined &&
-    (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0)
-  )
-    return false
+  if (!optionalCount(record.developerFailureCount)) return false
   if (record.architectTakenOver !== undefined && typeof record.architectTakenOver !== "boolean")
     return false
   if (record.implementation !== undefined && !validImplementation(record.implementation))

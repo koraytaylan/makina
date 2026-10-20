@@ -194,6 +194,14 @@ test.each([
   { integration: { rounds: 1, stalled: 0, sessionRecoveries: -1 } },
   { integration: { rounds: 1, stalled: 0, sessionRecoveries: "2" } },
   { integration: { rounds: 1, stalled: 0, reviewRecoveries: -1 } },
+  { integration: { rounds: 1, stalled: 0, amendmentAttempts: -1 } },
+  { integration: { rounds: 1, stalled: 0, amendmentAttempts: "0" } },
+  { integration: { rounds: 1, stalled: 0, amendmentAttempts: 0.5 } },
+  { planApproved: "abc" },
+  { planApproved: "A".repeat(COMMIT_OID_LENGTH) },
+  { planApproved: 1 },
+  { invokingSessionID: "" },
+  { invokingSessionID: 1 },
   { integration: { rounds: 1, stalled: 0, reviewedHead: "short" } },
   { integration: { rounds: 1, stalled: 0, reviewedHead: "a".repeat(COMMIT_OID_LENGTH + 1) } },
   { integration: { rounds: 1, stalled: 0, reviewedHead: "A".repeat(SHA256_OID_LENGTH) } },
@@ -232,6 +240,11 @@ test.each([
   { implementation: [] },
   { gateFailureFingerprint: 1 },
   { failureReason: [] },
+  { landingOid: "missing-landing" },
+  { landingOid: "a".repeat(COMMIT_OID_LENGTH - 1) },
+  { reviewerSessionID: 1 },
+  { reviewerSessionID: "" },
+  { orchestratorSessionID: {} },
 ])("malformed failure-aware checkpoint state is refused: %j", async (invalid) => {
   await fixture()
   const checkpoint: Checkpoint = {
@@ -274,6 +287,29 @@ test("a SHA-256 integration review head survives a snapshot round trip", async (
   expect((await loadCheckpoint(root, "0001-a"))?.integration?.reviewedHead).toBe(
     "b".repeat(SHA256_OID_LENGTH),
   )
+})
+
+test("valid amendment budget, landing OIDs and session IDs survive a snapshot round trip", async () => {
+  await fixture()
+  const checkpoint = baseCheckpoint()
+  checkpoint.planApproved = "c".repeat(COMMIT_OID_LENGTH)
+  checkpoint.invokingSessionID = "invoking"
+  checkpoint.integration = { rounds: 1, stalled: 0, amendmentAttempts: 1 }
+  Object.assign(taskState(checkpoint, "a"), {
+    landingOid: "d".repeat(SHA256_OID_LENGTH),
+    reviewerSessionID: "reviewer",
+    orchestratorSessionID: "orchestrator",
+  })
+  await saveCheckpoint(root, checkpoint)
+  const loaded = await loadCheckpoint(root, "0001-a")
+  expect(loaded?.planApproved).toBe(checkpoint.planApproved)
+  expect(loaded?.invokingSessionID).toBe("invoking")
+  expect(loaded?.integration?.amendmentAttempts).toBe(1)
+  expect(loaded?.tasks.a).toMatchObject({
+    landingOid: "d".repeat(SHA256_OID_LENGTH),
+    reviewerSessionID: "reviewer",
+    orchestratorSessionID: "orchestrator",
+  })
 })
 
 test("every declared phase and task stage loads back from a saved checkpoint", async () => {
