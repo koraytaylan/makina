@@ -12,21 +12,20 @@ import {
 } from "../src/patterns.ts"
 import { loadPlan, readFrontmatter, validatePlan, withFrontmatter } from "../src/plan.ts"
 
-const regexPattern1 = /## State/u
-const regexPattern2 = /PLAN.md/u
-const regexPattern3 = /STATUS.md/u
-const regexPattern4 = /^---\n.*\n---\nbody$/su
-const regexPattern5 = /cycle/u
-const regexPattern6 = /depends_on must be a list of plan slugs/u
-const regexPattern7 = /does not match frontmatter id/u
-const regexPattern8 = /duplicate task id/u
-const regexPattern9 = /every task is gated/u
-const regexPattern10 = /merged_as/u
-const regexPattern11 = /monolithic/u
-const regexPattern12 = /more than one/u
-const regexPattern13 = /status must be one of/u
-const regexPattern14 = /status must be/u
-const regexPattern15 = /unknown task 'nope'/u
+const STATE_SECTION = /## State/u
+const MISSING_PLAN_FILE = /PLAN\.md/u
+const MISSING_STATUS_FILE = /STATUS\.md/u
+const FRONTMATTER_WRAPPED_BODY = /^---\n.*\n---\nbody$/su
+const CYCLE_ISSUE = /cycle/u
+const DEPENDS_ON_LIST_ISSUE = /depends_on must be a list of plan slugs/u
+const ID_MISMATCH_ISSUE = /does not match frontmatter id/u
+const DUPLICATE_TASK_ID_ISSUE = /duplicate task id/u
+const ALL_GATED_ISSUE = /every task is gated/u
+const MERGED_AS_ISSUE = /merged_as/u
+const MONOLITHIC_PLAN_ISSUE = /monolithic/u
+const MULTIPLE_DONE_WHEN_ISSUE = /more than one/u
+const STATUS_ENUM_ISSUE = /status must be one of/u
+const UNKNOWN_DEPENDENCY_ISSUE = /unknown task 'nope'/u
 
 const dirs: string[] = []
 
@@ -177,32 +176,32 @@ describe("shared mutation paths", () => {
       sharedTask("a", { depends_on: "[b]" }),
       sharedTask("b", { depends_on: "[a]" }),
     ])
-    await expect(loadPlan(cycle)).rejects.toThrow(regexPattern5)
+    await expect(loadPlan(cycle)).rejects.toThrow(CYCLE_ISSUE)
     const unknown = await makePlan([
       sharedTask("a", { depends_on: "[nope]" }),
       sharedTask("b", { depends_on: "[a]" }),
     ])
-    await expect(loadPlan(unknown)).rejects.toThrow(regexPattern15)
+    await expect(loadPlan(unknown)).rejects.toThrow(UNKNOWN_DEPENDENCY_ISSUE)
   })
 })
 
 test("refuses missing layout documents", async () => {
   const planDir = await makePlan([TASK("0101-a.md", "a")])
   await rm(join(planDir, "PLAN.md"))
-  await expect(loadPlan(planDir)).rejects.toThrow(regexPattern2)
+  await expect(loadPlan(planDir)).rejects.toThrow(MISSING_PLAN_FILE)
   await writeFile(join(planDir, "PLAN.md"), "# scope\n")
   await rm(join(planDir, "STATUS.md"))
-  await expect(loadPlan(planDir)).rejects.toThrow(regexPattern3)
+  await expect(loadPlan(planDir)).rejects.toThrow(MISSING_STATUS_FILE)
   await writeFile(join(planDir, "STATUS.md"), "# status\n")
   await rm(join(planDir, "tasks"), { recursive: true })
-  await expect(loadPlan(planDir)).rejects.toThrow(regexPattern11)
+  await expect(loadPlan(planDir)).rejects.toThrow(MONOLITHIC_PLAN_ISSUE)
 })
 
 test("refuses missing architecture declarations", async () => {
   const planDir = await makePlan([TASK("0101-a.md", "a")], {
     architecture: "# architecture\n\n## Invariants\n\nNone — none.\n",
   })
-  await expect(loadPlan(planDir)).rejects.toThrow(regexPattern1)
+  await expect(loadPlan(planDir)).rejects.toThrow(STATE_SECTION)
 })
 
 test("refuses cycles", async () => {
@@ -210,14 +209,14 @@ test("refuses cycles", async () => {
     TASK("0101-a.md", "a", { depends_on: "[b]" }),
     TASK("0102-b.md", "b", { depends_on: "[a]" }),
   ])
-  await expect(loadPlan(planDir)).rejects.toThrow(regexPattern5)
+  await expect(loadPlan(planDir)).rejects.toThrow(CYCLE_ISSUE)
 })
 
 test("refuses unknown dependencies and duplicate ids", async () => {
   const planDir = await makePlan([TASK("0101-a.md", "a", { depends_on: "[nope]" })])
-  await expect(loadPlan(planDir)).rejects.toThrow(regexPattern15)
+  await expect(loadPlan(planDir)).rejects.toThrow(UNKNOWN_DEPENDENCY_ISSUE)
   const planDir2 = await makePlan([TASK("0101-a.md", "a"), TASK("0102-a.md", "a")])
-  await expect(loadPlan(planDir2)).rejects.toThrow(regexPattern8)
+  await expect(loadPlan(planDir2)).rejects.toThrow(DUPLICATE_TASK_ID_ISSUE)
 })
 
 test("refuses all-gated plans but skips mixed gated tasks", async () => {
@@ -225,7 +224,7 @@ test("refuses all-gated plans but skips mixed gated tasks", async () => {
     TASK("0101-a.md", "a", { gated: "true" }),
     TASK("0102-b.md", "b", { gated: "true" }),
   ])
-  await expect(loadPlan(planDir)).rejects.toThrow(regexPattern9)
+  await expect(loadPlan(planDir)).rejects.toThrow(ALL_GATED_ISSUE)
   const planDir2 = await makePlan([
     TASK("0101-a.md", "a", { gated: "true" }),
     TASK("0102-b.md", "b"),
@@ -236,14 +235,14 @@ test("refuses all-gated plans but skips mixed gated tasks", async () => {
 
 test("refuses filename/frontmatter id mismatch and bad status", async () => {
   const planDir = await makePlan([TASK("0101-a.md", "zzz")])
-  await expect(loadPlan(planDir)).rejects.toThrow(regexPattern7)
+  await expect(loadPlan(planDir)).rejects.toThrow(ID_MISMATCH_ISSUE)
   const planDir2 = await makePlan([TASK("0101-a.md", "a", { status: "weird" })])
-  await expect(loadPlan(planDir2)).rejects.toThrow(regexPattern14)
+  await expect(loadPlan(planDir2)).rejects.toThrow(STATUS_ENUM_ISSUE)
 })
 
 test("done tasks must carry merged_as; missing or doubled Done when refused", async () => {
   const planDir = await makePlan([TASK("0101-a.md", "a", { status: "done", merged_as: '""' })])
-  await expect(loadPlan(planDir)).rejects.toThrow(regexPattern10)
+  await expect(loadPlan(planDir)).rejects.toThrow(MERGED_AS_ISSUE)
   const planDir2 = await makePlan([
     TASK("0101-a.md", "a", { status: "done", merged_as: '"abc123"' }),
   ])
@@ -256,7 +255,7 @@ test("done tasks must carry merged_as; missing or doubled Done when refused", as
       body: "`cargo test -p a` passes\n- **Done when:** also this",
     },
   ])
-  await expect(loadPlan(planDir3)).rejects.toThrow(regexPattern12)
+  await expect(loadPlan(planDir3)).rejects.toThrow(MULTIPLE_DONE_WHEN_ISSUE)
 })
 
 describe("frontmatter updates", () => {
@@ -300,7 +299,23 @@ describe("frontmatter updates", () => {
     const text = "---\nid: a\n---\nbody"
     const next = withFrontmatter(text, { gated: "false" })
     expect(next).toContain("gated: false")
-    expect(next).toMatch(regexPattern4)
+    expect(next).toMatch(FRONTMATTER_WRAPPED_BODY)
+  })
+
+  test("a CRLF record keeps CRLF line endings when a key is replaced or appended", () => {
+    const text = "---\r\nid: x\r\nstatus: todo\r\n---\r\nbody\r\n"
+    expect(withFrontmatter(text, { status: "done" })).toBe(
+      "---\r\nid: x\r\nstatus: done\r\n---\r\nbody\r\n",
+    )
+    expect(withFrontmatter(text, { merged_as: '"abc"' })).toBe(
+      '---\r\nid: x\r\nstatus: todo\r\nmerged_as: "abc"\r\n---\r\nbody\r\n',
+    )
+  })
+
+  test("an immediately closed CRLF block opens with CRLF line endings", () => {
+    expect(withFrontmatter("---\r\n---\r\nbody\r\n", { id: "a", status: "done" })).toBe(
+      "---\r\nid: a\r\nstatus: done\r\n---\r\nbody\r\n",
+    )
   })
 })
 
@@ -348,11 +363,11 @@ describe("plan-level frontmatter (PLAN.md)", () => {
     const badStatus = await makePlan([TASK("0101-a.md", "a")], {
       plan: PlanDoc("status: whenever"),
     })
-    await expect(loadPlan(badStatus)).rejects.toThrow(regexPattern13)
+    await expect(loadPlan(badStatus)).rejects.toThrow(STATUS_ENUM_ISSUE)
     const badDeps = await makePlan([TASK("0101-a.md", "a")], {
       plan: PlanDoc("depends_on: 3"),
     })
-    await expect(loadPlan(badDeps)).rejects.toThrow(regexPattern6)
+    await expect(loadPlan(badDeps)).rejects.toThrow(DEPENDS_ON_LIST_ISSUE)
   })
 })
 

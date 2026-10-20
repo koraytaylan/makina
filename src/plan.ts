@@ -1036,6 +1036,8 @@ export function withFrontmatter(text: string, updates: Record<string, string>): 
   if (!match) {
     throw new PlanError("missing frontmatter")
   }
+  // The opening delimiter decides the line ending, so a CRLF record never gains bare LF lines.
+  const eol = match[0].startsWith("---\r\n") ? "\r\n" : "\n"
   // An immediately closed block (`---` then `---`) leaves the group unset: its first key opens it.
   let frontmatter = match.groups?.frontmatter
   for (const [key, value] of Object.entries(updates)) {
@@ -1047,12 +1049,12 @@ export function withFrontmatter(text: string, updates: Record<string, string>): 
       // A replacer function keeps `$` in the serialized value literal.
       frontmatter = pattern.test(frontmatter)
         ? frontmatter.replace(pattern, () => line)
-        : `${frontmatter}\n${line}`
+        : `${frontmatter}${eol}${line}`
     }
   }
   if (frontmatter === undefined) {
     return text
   }
   // Splice by position: String.replace would expand `$&`, `$'` or `$$` inside the block.
-  return `---\n${frontmatter}\n---\n${text.slice(match[0].length)}`
+  return `---${eol}${frontmatter}${eol}---${eol}${text.slice(match[0].length)}`
 }
