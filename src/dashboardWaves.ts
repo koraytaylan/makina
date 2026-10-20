@@ -432,12 +432,10 @@ export function timelineView<T extends WaveTask>(
     }
     group.rows.push(row)
   }
-  const groups = [...named.keys()]
-    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
-    .flatMap((raw) => {
-      const group = named.get(raw)
-      return group ? [group] : []
-    })
+  const groups = [...named.keys()].toSorted().flatMap((raw) => {
+    const group = named.get(raw)
+    return group ? [group] : []
+  })
   if (fallback.rows.length > 0) {
     groups.push(fallback)
   }
