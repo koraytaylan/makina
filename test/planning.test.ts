@@ -37,6 +37,8 @@ import type { SessionApi } from "../src/sessions.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 
 const TEST_TIMEOUT_MS = 30_000
+/** A well-formed object id that no fixture repository contains. */
+const MISSING_OBJECT_ID = "ffffffffffffffffffffffffffffffffffffffff"
 /** Long enough for an unserialized worktree add to have started running the approval work. */
 const SERIALIZATION_OBSERVATION_MS = 200
 const WAIT_ATTEMPTS = 400
@@ -2441,6 +2443,24 @@ test(
     )
     expect(await revParse(root, "refs/heads/main")).toBe(before)
     expect((await listPlanningRecords(root))[0].approvedOid).toBe(record.approvedOid)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "approval reports an unreadable recorded landing with Git's diagnostics, not as an unreachable one",
+  async () => {
+    const root = await fixture()
+    await author(plannerFor(root).planner, [briefs[0]])
+    await approvePlanningBranch(root, "math-tools")
+    const [record] = await listPlanningRecords(root)
+    // An object the repository never had makes Git exit 128 rather than report "not an ancestor".
+    await savePlanningRecord({ ...record, approvedOid: MISSING_OBJECT_ID })
+    const before = await revParse(root, "refs/heads/main")
+    const failure = approvePlanningBranch(root, "math-tools")
+    await expect(failure).rejects.toThrow("merge-base --is-ancestor")
+    await expect(failure).rejects.not.toThrow("no longer reachable")
+    expect(await revParse(root, "refs/heads/main")).toBe(before)
   },
   TEST_TIMEOUT_MS,
 )

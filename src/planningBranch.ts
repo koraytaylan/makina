@@ -19,6 +19,7 @@ import {
   currentBranch,
   git,
   gitOk,
+  isAncestor,
   revParse,
   serializedWorktree,
   statusClean,
@@ -361,13 +362,7 @@ export async function approvePlanningBranch(
     throw new Error("planning branch is not independently reviewed at its current commit")
   const readyOid = record.readyOid
   if (record.approvedOid) {
-    const reachable = await git(root, [
-      "merge-base",
-      "--is-ancestor",
-      record.approvedOid,
-      `refs/heads/${record.baseBranch}`,
-    ])
-    if (reachable.code !== 0)
+    if (!(await isAncestor(root, record.approvedOid, `refs/heads/${record.baseBranch}`)))
       throw new Error("previous approval is no longer reachable from the configured base branch")
     return alreadyApproved(record, record.approvedOid)
   }
@@ -384,7 +379,7 @@ export async function approvePlanningBranch(
   const base = await revParse(root, "HEAD")
   // The squash diffs against merge-base(base, readyOid); on a base rewritten below the
   // reviewed baseline that would re-apply dropped non-plan commits, so refuse it here.
-  if ((await git(root, ["merge-base", "--is-ancestor", record.baseOid, base])).code !== 0)
+  if (!(await isAncestor(root, record.baseOid, base)))
     throw new Error(
       "configured base branch no longer contains the planning baseline; re-review the batch against the current base",
     )
@@ -484,16 +479,16 @@ async function unrecordedLanding(
   record: PlanningRecord,
   readyOid: string,
 ): Promise<string | undefined> {
-  const log = await git(root, [
+  // A failed history read throws with Git's diagnostics; it never reads as "not landed".
+  const history = await gitOk(root, [
     "log",
     "--first-parent",
     "--format=%H %P%x00%s",
     `refs/heads/${record.baseBranch}`,
     `^${record.baseOid}`,
   ])
-  if (log.code !== 0) return undefined
   const subject = approvalSubject(record)
-  const candidates = log.stdout
+  const candidates = history
     .split("\n")
     .map((line) => line.split("\0"))
     .filter(([, title]) => title === subject)
