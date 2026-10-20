@@ -23,6 +23,7 @@ import { parseFactoryConfig } from "../src/config.ts"
 import { executionBaselineIssues } from "../src/executionBaseline.ts"
 import {
   applicableConstraints,
+  EXECUTION_SCRATCH_DIRECTORY,
   executionIssue,
   parseExecutionChecks,
   planRecordPrefix,
@@ -276,6 +277,23 @@ test("execution contracts cover every task and integration with matching roles a
     parseExecutionChecks([{ ...base, fixtures: [fixtureTo(".makina/lifecycle/probe.ts")] }])?.[0]
       ?.fixtures,
   ).toEqual([fixtureTo(".makina/lifecycle/probe.ts")])
+})
+
+test("only targets inside the lifecycle scratch directory escape the factory-state ban", () => {
+  const unsafe = "execution fixtures require safe source/target paths outside Git and factory state"
+  const check = {
+    name: "scratch",
+    command: "git diff --check",
+    tasks: ["bootstrap"],
+    role: "architect",
+  }
+  const seed = (target: string) => [
+    { ...check, fixtures: [{ source: `${REL}/execution/probe.ts`, target }] },
+  ]
+  expect(EXECUTION_SCRATCH_DIRECTORY).toBe(".makina/lifecycle/")
+  expect(parseExecutionChecks(seed(`${EXECUTION_SCRATCH_DIRECTORY}probe.ts`))).toHaveLength(1)
+  expect(() => parseExecutionChecks(seed(".makina/lifecycle"))).toThrow(unsafe)
+  expect(() => parseExecutionChecks(seed(".makina/lifecycle-probe.ts"))).toThrow(unsafe)
 })
 
 test("execution baseline sources must already exist and every gap is reported", async () => {

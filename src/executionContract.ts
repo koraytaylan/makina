@@ -8,6 +8,12 @@ export const INTEGRATION_EXECUTION = "$integration"
 /** Fixture sources are approved plan artifacts under this plan-record subdirectory. */
 export const EXECUTION_FIXTURE_DIRECTORY = "execution/"
 
+/**
+ * Private harness scratch prefix: the only factory-state location a fixture may
+ * target, and one exempt from task/prerequisite ownership.
+ */
+export const EXECUTION_SCRATCH_DIRECTORY = ".makina/lifecycle/"
+
 const GATE_FIELDS = ["name", "command", "timeout_ms", "scope", "inputs"]
 const CHECK_FIELDS = new Set([
   ...GATE_FIELDS,
@@ -234,7 +240,7 @@ function parseFixture(value: unknown): { source: string; target: string } {
   const { source, target } = value as { source?: unknown; target?: unknown }
   if (
     !(executionPath(source) && executionPath(target)) ||
-    (target.startsWith(".makina/") && !target.startsWith(".makina/lifecycle/"))
+    (target.startsWith(".makina/") && !target.startsWith(EXECUTION_SCRATCH_DIRECTORY))
   ) {
     throw new Error(
       "execution fixtures require safe source/target paths outside Git and factory state",
@@ -383,7 +389,7 @@ function fixtureOwnershipIssue(
       fixture.target.startsWith(`${PLAN_RECORDS_ROOT}/`) ||
       fixture.target.startsWith(recordPrefix) ||
       !(
-        fixture.target.startsWith(".makina/lifecycle/") ||
+        fixture.target.startsWith(EXECUTION_SCRATCH_DIRECTORY) ||
         closures.every((paths) => paths.some((path) => new Bun.Glob(path).match(fixture.target)))
       )
     ) {
