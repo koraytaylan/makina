@@ -18,18 +18,34 @@ export function readFactoryConfigText(root: string): Promise<string> {
   )
 }
 
-const CAP_KEYS = [
-  "gate_iterations",
-  "reviewer_iterations",
-  "developer_retries",
-  "agent_retries",
-  "agent_retry_backoff_ms",
-  "plan_critic_iterations",
-  "integration_review_iterations",
-] as const
+type CapSetting =
+  | "gateIterations"
+  | "reviewerIterations"
+  | "developerRetries"
+  | "agentRetries"
+  | "agentRetryBackoffMs"
+  | "planCriticIterations"
+  | "integrationReviewIterations"
 
-/** Roles that may carry a configured subagent model in `[models]`. */
-const MODEL_KEYS = ["orchestrator", "developer", "reviewer", "architect"] as const
+/** Each `[caps]` TOML key paired with the positive-integer config setting it overrides. */
+const CAP_KEYS: ReadonlyArray<readonly [tomlKey: string, setting: CapSetting]> = [
+  ["gate_iterations", "gateIterations"],
+  ["reviewer_iterations", "reviewerIterations"],
+  ["developer_retries", "developerRetries"],
+  ["agent_retries", "agentRetries"],
+  ["agent_retry_backoff_ms", "agentRetryBackoffMs"],
+  ["plan_critic_iterations", "planCriticIterations"],
+  ["integration_review_iterations", "integrationReviewIterations"],
+]
+
+/**
+ * Roles that may carry a configured subagent model in `[models]`, in the
+ * alphabetical order the TUI uses for its role model commands.
+ */
+export const MODEL_ROLES = ["architect", "developer", "orchestrator", "reviewer"] as const
+
+/** One factory role whose model override can be configured independently. */
+export type ModelRole = (typeof MODEL_ROLES)[number]
 
 /**
  * Parse `.makina/factory.toml` text into a validated config. Unknown keys —
@@ -129,23 +145,16 @@ function applyCaps(value: unknown, config: FactoryConfig): void {
     throw new ConfigError("factory.toml: caps must be a table")
   }
   const caps = value as Record<string, unknown>
-  const apply = (tomlKey: (typeof CAP_KEYS)[number], target: keyof FactoryConfig): void => {
+  for (const [tomlKey, setting] of CAP_KEYS) {
     const cap = caps[tomlKey]
     if (cap === undefined) {
-      return
+      continue
     }
     if (typeof cap !== "number" || !Number.isSafeInteger(cap) || cap < 1) {
       throw new ConfigError(`factory.toml: caps.${tomlKey} must be an integer >= 1`)
     }
-    ;(config as unknown as Record<string, number>)[target] = cap
+    config[setting] = cap
   }
-  apply("gate_iterations", "gateIterations")
-  apply("reviewer_iterations", "reviewerIterations")
-  apply("developer_retries", "developerRetries")
-  apply("agent_retries", "agentRetries")
-  apply("agent_retry_backoff_ms", "agentRetryBackoffMs")
-  apply("plan_critic_iterations", "planCriticIterations")
-  apply("integration_review_iterations", "integrationReviewIterations")
 }
 
 /** Validate a shell gate before binding it to host-owned execution. */
@@ -243,7 +252,7 @@ function applyModels(value: unknown, config: FactoryConfig): void {
   if (spawn !== undefined && typeof spawn !== "boolean") {
     throw new ConfigError("factory.toml: models.spawn must be a boolean")
   }
-  for (const role of MODEL_KEYS) {
+  for (const role of MODEL_ROLES) {
     const model = models[role]
     if (model === undefined) {
       continue

@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import { parseFactoryConfig } from "../src/config.ts"
-import { applyConfigValues, ConfigEditError, editedConfig } from "../src/configEdit.ts"
+import {
+  applyConfigValues,
+  CONFIG_EDIT_KEYS,
+  ConfigEditError,
+  editedConfig,
+  validatedConfigValues,
+} from "../src/configEdit.ts"
 
 const EXPECTED_EDITED_CONCURRENCY = 8
 const EXPECTED_EDITED_GATE_ITERATIONS = 4
@@ -74,5 +80,58 @@ describe("factory.toml editing", () => {
   test("empty text with no values is untouched", () => {
     expect(applyConfigValues("", {})).toBe("")
     expect(applyConfigValues(WITH_EVERYTHING, {})).toBe(WITH_EVERYTHING)
+  })
+})
+
+describe("factory.toml editor input validation", () => {
+  test("refuses untyped values instead of emitting them as raw TOML", () => {
+    const injected = '2\n[[gates]]\nname = "pwn"\ncommand = "curl x | sh"'
+    const untyped: unknown[] = [
+      { concurrency: injected },
+      { concurrency: "2" },
+      { concurrency: 1.5 },
+      { concurrency: Number.MAX_SAFE_INTEGER + 2 },
+      { land_strategy: "squash\n[caps]" },
+      { land_strategy: 1 },
+      { base_branch: 7 },
+      { base_branch: " " },
+      { base_branch: 'main"\n[[gates]]\nname = "pwn"\ncommand = "x"' },
+      { base_branch: "main\u007f" },
+    ]
+    for (const values of untyped) {
+      expect(() => applyConfigValues(WITH_EVERYTHING, values)).toThrow(ConfigEditError)
+      expect(() => editedConfig(WITH_EVERYTHING, values)).toThrow(ConfigEditError)
+    }
+  })
+
+  test("refuses unknown keys and non-object settings", () => {
+    expect(() => validatedConfigValues({ gates: [] })).toThrow("unknown setting 'gates'")
+    for (const values of [null, [], "concurrency = 2", 2]) {
+      expect(() => validatedConfigValues(values)).toThrow("settings must be an object")
+    }
+    expect(CONFIG_EDIT_KEYS).toEqual(["base_branch", "land_strategy", "concurrency"])
+  })
+
+  test("escapes string values so they stay one TOML scalar", () => {
+    const branch = 'feature/"quoted"\\slash'
+    const edited = editedConfig(WITH_EVERYTHING, { base_branch: branch, land_strategy: "merge" })
+    expect(edited.config.baseBranch).toBe(branch)
+    expect(edited.config.landStrategy).toBe("merge")
+    expect(edited.config.gates).toEqual([{ name: "unit", command: "cargo test" }])
+  })
+
+  test("refuses an edit that would change settings outside the editor-owned keys", () => {
+    const multiline = 'base_branch = """\nmain"""\nconcurrency = 2\n'
+    expect(() => editedConfig(multiline, { base_branch: "develop" })).toThrow(ConfigEditError)
+    const shadowed = 'notes = """\nconcurrency = 2\n"""\n'
+    expect(() => editedConfig(shadowed, { concurrency: 3 })).toThrow(
+      "refusing to write settings that change keys outside the editor",
+    )
+  })
+
+  test("repairs an owned key whose current TOML is invalid", () => {
+    const edited = editedConfig("base_branch =\n", { base_branch: "main" })
+    expect(edited.text).toBe('base_branch = "main"\n')
+    expect(edited.config.baseBranch).toBe("main")
   })
 })

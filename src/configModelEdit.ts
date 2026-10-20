@@ -1,12 +1,9 @@
 import { parse } from "smol-toml"
-import { parseFactoryConfig } from "./config.ts"
+import { MODEL_ROLES, type ModelRole, parseFactoryConfig } from "./config.ts"
 import { ConfigEditError } from "./configEdit.ts"
 import { tomlTableHeaderPattern } from "./patterns.ts"
 
 const modelsHeaderPattern = /^\s*\[\s*(?:models|"models"|'models')\s*\]\s*(?:#.*)?$/u
-/** Factory roles whose model overrides can be edited independently. */
-const MODEL_ROLES = ["architect", "developer", "orchestrator", "reviewer"] as const
-type ModelRole = (typeof MODEL_ROLES)[number]
 
 /**
  * Edit only the requested role override in a conventional [models] table, preserving
