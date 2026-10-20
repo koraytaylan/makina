@@ -496,7 +496,7 @@ function deliverRunReport(
     outcome
       .then(
         (text) => report(`Makina factory report for ${planPath}:\n\n${text}`),
-        (error) => report(`Makina factory failed: ${errorMessage(error)}`),
+        (error) => report(`Makina factory failed for ${planPath}: ${errorMessage(error)}`),
       )
       .catch((error) => log(`${failureLabel}: ${errorMessage(error)}`)),
   )
@@ -1443,11 +1443,14 @@ async function planCommand(
     )
     return
   }
+  // Whether begin replaced this conversation's request; only then may a failure release it.
+  let begun = false
   try {
     // Every refusable pre-admission step (host lookup, non-Git location) runs
     // before begin, which replaces this conversation's retained discovery run.
     const root = await sessionDirectory(api, input.sessionID)
     planning.begin(input.sessionID, input.prompt)
+    begun = true
     await startPlanAuthor({
       api,
       root,
@@ -1458,11 +1461,13 @@ async function planCommand(
     })
   } catch (error) {
     // A start refused before begin (a failed host lookup or a location outside
-    // Git) leaves any retained discovery run untouched. Once begin has replaced
-    // the run, a failed admission only drops the request's attachments and owner
-    // registration: the old run is not restored, because a partly admitted
-    // prompt must not author from a decomposition for a different objective.
-    planning.abandon(input.sessionID)
+    // Git) leaves any retained discovery run, and an earlier admitted request's
+    // attachments and owner registration, untouched. Once begin has replaced
+    // the run, a failed admission only drops this request's attachments and
+    // owner registration: the old run is not restored, because a partly
+    // admitted prompt must not author from a decomposition for a different
+    // objective.
+    if (begun) planning.abandon(input.sessionID)
     log(`plan command failed: ${errorMessage(error)}`)
     await notifier(api, input.sessionID).notice(
       `Makina plan authoring failed: ${errorMessage(error)}`,

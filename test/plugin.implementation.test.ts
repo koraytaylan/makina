@@ -109,6 +109,8 @@ class CommandSessions implements SessionApi {
   readonly interrupted: string[] = []
   readonly parentInputs: Record<string, unknown>[] = []
   readonly parentReplies: string[] = []
+  /** Every role-session prompt input, including forwarded request attachments. */
+  readonly childInputs: Record<string, unknown>[] = []
   readonly reports: string[] = []
   private readonly queuedNotices: string[] = []
   private readonly reportWaiters: Array<(text: string) => void> = []
@@ -192,6 +194,7 @@ class CommandSessions implements SessionApi {
     }
     const messages = this.turns.get(sessionId)
     if (!messages) throw new Error("unknown child")
+    this.childInputs.push(input)
     const creation = this.children.find((_entry, index) => `child-${index + 1}` === sessionId)
     if (!creation) throw new Error("missing child creation")
     const directory = this.directories.get(sessionId)
@@ -1300,7 +1303,15 @@ test("bare command names report usage instead of admitting their name as an argu
   }
 })
 
-test("a refused plan command releases its request attachments and owner registration", async () => {
+/** Whether a plugin instance holds the planning owner registration for `sessionId`. */
+function planningOwnerRegistered(sessionId: string): boolean {
+  const registry = (globalThis as Record<symbol, { owners: Map<string, unknown> } | undefined>)[
+    PLANNING_REGISTRY_KEY
+  ]
+  return registry?.owners.has(sessionId) ?? false
+}
+
+test("a plan command refused outside Git registers no request", async () => {
   await repository()
   const outside = await mkdtemp(join(tmpdir(), "makina-outside-"))
   const api = new CommandSessions()
@@ -1312,15 +1323,74 @@ test("a refused plan command releases its request attachments and owner registra
       files: [{ uri: "file:///source/goal.md" }],
     })
     expect(api.lastNotice()).toContain("Makina plan authoring failed:")
-    const registry = (globalThis as Record<symbol, { owners: Map<string, unknown> } | undefined>)[
-      PLANNING_REGISTRY_KEY
-    ]
-    expect(registry?.owners.has("parent") ?? false).toBe(false)
+    expect(planningOwnerRegistered("parent")).toBe(false)
     expect(api.parentPrompts).toEqual([])
   } finally {
     await dispose()
     await rm(outside, { recursive: true, force: true })
   }
+})
+
+test("a plan command whose admission fails after begin releases its attachments and owner registration", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { commands, dispose } = await command(api)
+  try {
+    api.failAdmission = true
+    await runCommand(commands, "makina-plan", {
+      text: "/makina-plan add math",
+      files: [{ uri: "file:///source/goal.md" }],
+    })
+    expect(api.lastNotice()).toContain("Makina plan authoring failed: prompt admission unavailable")
+    expect(planningOwnerRegistered("parent")).toBe(false)
+  } finally {
+    await dispose()
+  }
+})
+
+test("a later plan command refused before begin keeps an admitted request's attachments and owner", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { commands, tools, dispose } = await command(api)
+  const plan = tools.get("plan")
+  if (!plan) throw new Error("planning tool missing")
+  const goal = { uri: "file:///source/goal.md" }
+  try {
+    await runCommand(commands, "makina-plan", { text: "/makina-plan add math", files: [goal] })
+    expect(api.parentPrompts).toHaveLength(1)
+    api.failParentLookup = true
+    await runCommand(commands, "makina-plan", { text: "/makina-plan add more math" })
+    expect(api.lastNotice()).toBe("Makina plan authoring failed: host session lookup unavailable")
+    api.failParentLookup = false
+    expect(planningOwnerRegistered("parent")).toBe(true)
+    const output = await plan.execute({ action: "discover", objective: "add math" }, {
+      sessionID: "parent",
+      signal: new AbortController().signal,
+      progress: () => Promise.resolve(),
+    } as unknown as ToolContext)
+    expect(JSON.parse(String(output.content)).ok).toBe(true)
+    // The admitted request's attachments still reach its discovery architect.
+    expect(api.childInputs.map((input) => input.files)).toContainEqual([goal])
+  } finally {
+    await dispose()
+  }
+})
+
+test("a rejected background run delivers a failure report that names its plan", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { tool } = await command(api)
+  const checkpoint = join(root, ".makina/factory", RESULT_SLUG, "state.json")
+  // A directory in the checkpoint's place makes the next checkpoint write, and so the run, reject.
+  api.onDevelop = async () => {
+    api.onDevelop = undefined
+    await rm(checkpoint, { force: true })
+    await mkdir(checkpoint)
+  }
+  expect(await executeFactory(tool)).toStartWith("Makina factory failed: ")
+  expect(await api.waitForReport()).toContain(
+    `Makina factory failed for docs/plans/${RESULT_SLUG}: `,
+  )
 })
 
 test("a cancelled implement or repair tool abandons a hung session lookup at once", async () => {
