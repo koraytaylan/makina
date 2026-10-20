@@ -15,6 +15,7 @@ import {
 } from "../src/backgroundRun.ts"
 import { acquireLock, requestStop, stopRequestPath, stopRequestReason } from "../src/checkpoint.ts"
 import { errorMessage } from "../src/errorMessage.ts"
+import { pathPresent } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
@@ -1337,6 +1338,37 @@ test("a legacy approval with no staged drafts reports failure, never a finished 
     } else {
       process.env.MAKINA_DRAFTS_DIR = previousDraftsDir
     }
+    await rm(stateHome, { recursive: true, force: true })
+  }
+})
+
+test("a legacy approval selection refusal is reported before anything starts or is staged", async () => {
+  await repository()
+  const previousStateHome = process.env.XDG_STATE_HOME
+  const previousDraftsDir = process.env.MAKINA_DRAFTS_DIR
+  const stateHome = await mkdtemp(join(tmpdir(), "makina-command-state-"))
+  const drafts = join(stateHome, "drafts")
+  process.env.XDG_STATE_HOME = stateHome
+  process.env.MAKINA_DRAFTS_DIR = drafts
+  const api = new CommandSessions()
+  const { commands, dispose } = await command(api)
+  try {
+    await runCommand(commands, "makina-plan-approve", { text: "/makina-plan-approve legacy/" })
+    // The refusal is already posted when the command returns: nothing was admitted.
+    expect(api.lastNotice()).toStartWith("Makina plan approval failed: nothing to approve")
+    expect(
+      api.notices.some((notice) => String(notice.description).includes("approval started")),
+    ).toBe(false)
+    // Read-only pre-selection names the staging area but never creates it.
+    expect(await pathPresent(drafts)).toBe(false)
+    expect(api.parentPrompts).toEqual([])
+    expect(api.children).toEqual([])
+  } finally {
+    await dispose()
+    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
+    else process.env.XDG_STATE_HOME = previousStateHome
+    if (previousDraftsDir === undefined) delete process.env.MAKINA_DRAFTS_DIR
+    else process.env.MAKINA_DRAFTS_DIR = previousDraftsDir
     await rm(stateHome, { recursive: true, force: true })
   }
 })

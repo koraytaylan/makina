@@ -4,7 +4,7 @@ import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
 import { startApprovalControl } from "./approvalControl.ts"
-import { approvePlan, startPlanAuthor } from "./author.ts"
+import { approvePlan, preselectLegacyDraft, startPlanAuthor } from "./author.ts"
 import {
   abortBackgroundRun,
   abortBackgroundRuns,
@@ -1477,12 +1477,12 @@ function addApprovalCommand(editor: CommandEditor, dependencies: ApprovalDepende
 
 /**
  * Admit an explicitly selected approval as host-owned background work: the
- * command returns once the checkout is resolved and a planning selection is
- * found, the proof run continues under the plugin lifetime and the kill
- * switch, and the verified report is delivered to the invoking conversation
- * when it settles. A selection refusal is reported directly, without a
- * "started" notice, and the started notice always precedes the outcome. Legacy
- * publication requires an explicit prefix.
+ * command returns once the checkout is resolved and a planning branch or,
+ * behind the explicit legacy prefix, a staged draft is selected read-only; the
+ * proof run continues under the plugin lifetime and the kill switch, and the
+ * verified report is delivered to the invoking conversation when it settles. A
+ * selection refusal is reported directly, without a "started" notice, and the
+ * started notice always precedes the outcome.
  */
 async function approvalCommand(
   dependencies: ApprovalDependencies,
@@ -1496,7 +1496,9 @@ async function approvalCommand(
     lifetime.signal.throwIfAborted()
     root = await sessionDirectory(api, input.sessionID)
     // Read-only pre-selection; the approval re-selects under its own control.
-    if (!arg.startsWith(LEGACY_APPROVAL_PREFIX)) {
+    if (arg.startsWith(LEGACY_APPROVAL_PREFIX)) {
+      await preselectLegacyDraft(root, arg.slice(LEGACY_APPROVAL_PREFIX.length))
+    } else {
       selectPlanningRecord(await listPlanningRecords(root), arg)
     }
   } catch (error) {

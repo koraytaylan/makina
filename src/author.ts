@@ -1,6 +1,7 @@
 import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
 import {
+  draftsDir,
   ensureDraftsDir,
   existingPlans,
   listDrafts,
@@ -101,6 +102,20 @@ async function rewritePlanName(dir: string, from: string, to: string): Promise<v
 }
 
 /**
+ * Read-only selection of the staged legacy draft `arg` names (empty selects the
+ * only staged draft), so a command can refuse a bad selection before admitting
+ * any background work. It never writes: staging is named, not created.
+ * @returns The selected draft's directory name inside the staging area.
+ * @throws {Error} With the refusal text when nothing is staged, several drafts
+ * are staged and `arg` is empty, or no staged draft matches `arg`.
+ */
+export async function preselectLegacyDraft(root: string, arg: string): Promise<string> {
+  const selection = selectDraft(await listDrafts(root), arg, draftsDir(root))
+  if (typeof selection !== "string") throw new Error(selection.message)
+  return selection
+}
+
+/**
  * Legacy draft publication for `/makina-plan-approve legacy/<N>`: validate a
  * staged external draft fail-closed, copy it into docs/plans/ (renumbering when
  * its number was taken since drafting), and commit only the plan directory.
@@ -119,12 +134,7 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
     )
   }
   const staging = await ensureDraftsDir(root)
-  const drafts = await listDrafts(root)
-  const selection = selectDraft(drafts, arg, staging)
-  if (typeof selection !== "string") {
-    throw new Error(selection.message)
-  }
-  const name = selection
+  const name = await preselectLegacyDraft(root, arg)
 
   const draftPath = join(staging, name)
   const { plan, issues } = await validatePlan(draftPath)
