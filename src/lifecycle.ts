@@ -384,16 +384,15 @@ export interface IsolatedCheckoutOptions {
  * is appended to its error instead of replacing it. The checkout is
  * force-removed and pruned on every exit, and each failed cleanup step reaches
  * `onCleanupFailure` (see {@link logCheckoutCleanup}) instead of replacing the
- * work's result or error. A bare `options` function is the cleanup reporter.
+ * work's result or error.
  */
 export async function isolatedCheckout<T>(
   root: string,
   ref: string,
   work: (directory: string) => Promise<T>,
-  options: IsolatedCheckoutOptions | CleanupFailure = {},
+  options: IsolatedCheckoutOptions = {},
 ): Promise<T> {
-  const { onCleanupFailure, scope = DEFAULT_CHECKOUT_SCOPE } =
-    typeof options === "function" ? { onCleanupFailure: options } : options
+  const { onCleanupFailure, scope = DEFAULT_CHECKOUT_SCOPE } = options
   const base = await revParse(root, ref)
   const label = scope.charAt(0).toUpperCase() + scope.slice(1)
   // Hidden checkout hooks must not provision dependencies and conceal a missing approved setup route.

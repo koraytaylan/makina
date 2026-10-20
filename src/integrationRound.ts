@@ -957,12 +957,10 @@ function boundedReviewOptions(
     log: deps.log,
     concurrency: deps.config.concurrency,
     isolate: (work) =>
-      isolatedCheckout(
-        deps.root,
-        scope.head,
-        work,
-        logCheckoutCleanup("integration review", deps.log),
-      ),
+      isolatedCheckout(deps.root, scope.head, work, {
+        onCleanupFailure: logCheckoutCleanup("integration review", deps.log),
+        scope: "integration review",
+      }),
   }
 }
 

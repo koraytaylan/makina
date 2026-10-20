@@ -1645,7 +1645,7 @@ test("failed witness scratch cleanup never replaces the witness's result or erro
         await lockScratch(checkout)
         return await work()
       },
-      onCleanupFailure,
+      { onCleanupFailure },
     )
   try {
     expect(await lockedRun(() => Promise.resolve("witness result"))).toBe("witness result")

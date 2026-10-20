@@ -563,20 +563,25 @@ export class Planning {
         )
         // Discover against the base commit the plans target, in a disposable checkout:
         // the user's live edits are neither read nor mistaken for a discovery mutation.
-        const discovery = await isolatedCheckout(root, run.record.baseOid, async (directory) => {
-          const reply = await this.role(sessionId, run, {
-            title: "Architect: planning discovery",
-            prompt,
-            directory,
-            forwardAttachments: true,
-          })
-          if (
-            (await revParse(directory, "HEAD")) !== run.record.baseOid ||
-            (await gitOk(directory, ["status", "--porcelain"])).trim() !== ""
-          )
-            throw new Error("discovery architect mutated its read-only checkout")
-          return reply
-        })
+        const discovery = await isolatedCheckout(
+          root,
+          run.record.baseOid,
+          async (directory) => {
+            const reply = await this.role(sessionId, run, {
+              title: "Architect: planning discovery",
+              prompt,
+              directory,
+              forwardAttachments: true,
+            })
+            if (
+              (await revParse(directory, "HEAD")) !== run.record.baseOid ||
+              (await gitOk(directory, ["status", "--porcelain"])).trim() !== ""
+            )
+              throw new Error("discovery architect mutated its read-only checkout")
+            return reply
+          },
+          { scope: "planning discovery" },
+        )
         const result = {
           discovery,
           next: "Ask only for material choices; otherwise call action=author with the proposed plans.",

@@ -2018,6 +2018,33 @@ test(
   TEST_TIMEOUT_MS,
 )
 
+test("a discovery checkout violation is reported under the planning discovery scope", async () => {
+  const root = await fixture()
+  const { planner, api } = plannerFor(root)
+  api.holdDiscovery = async () => {
+    const directory = api.discoveryDirectory ?? root
+    await gitOk(directory, [
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-q",
+      "--no-verify",
+      "--allow-empty",
+      "-m",
+      "test: discovery history",
+    ])
+  }
+  await expect(
+    planner.execute("main", { action: "discover", objective: "math" }, signal()),
+  ).rejects.toThrow(
+    "discovery architect mutated its read-only checkout\nPlanning discovery changed Git history",
+  )
+  const worktrees = await gitOk(root, ["worktree", "list", "--porcelain"])
+  expect(worktrees.match(worktreeEntryPattern)).toHaveLength(1)
+})
+
 test("a discovery role that mutates its checkout fails closed and releases it", async () => {
   const root = await fixture()
   const { planner, api } = plannerFor(root)

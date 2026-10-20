@@ -219,8 +219,11 @@ function loadIntegratedPlan(
   committed: { integration: string; dirty: boolean },
 ): Promise<Plan> {
   if (!committed.dirty) return loadPlan(join(checkout, planDir))
-  return isolatedCheckout(root, committed.integration, (directory) =>
-    loadPlan(join(directory, planDir)),
+  return isolatedCheckout(
+    root,
+    committed.integration,
+    (directory) => loadPlan(join(directory, planDir)),
+    { scope: "integrated plan load" },
   )
 }
 
