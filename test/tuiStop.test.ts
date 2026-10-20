@@ -437,8 +437,11 @@ test("a live run and a background plan approval are both named in the confirmati
       await control.dispose()
     }
   } finally {
-    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
-    else process.env.XDG_STATE_HOME = previousStateHome
+    if (previousStateHome === undefined) {
+      delete process.env.XDG_STATE_HOME
+    } else {
+      process.env.XDG_STATE_HOME = previousStateHome
+    }
   }
 })
 
