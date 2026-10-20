@@ -1,8 +1,12 @@
-import type { Dirent } from "node:fs"
+import type { Dirent, Stats } from "node:fs"
 import { readdir, stat } from "node:fs/promises"
 import { join, resolve } from "node:path"
-import { PLAN_NUMBER_WIDTH } from "./drafts.ts"
-import { decimalArgumentPattern, leadingZerosPattern, planDirectoryPattern } from "./patterns.ts"
+import {
+  decimalArgumentPattern,
+  leadingZerosPattern,
+  PLAN_NUMBER_WIDTH,
+  planDirectoryPattern,
+} from "./patterns.ts"
 import {
   canonicalCheckoutChild,
   PLAN_RECORDS_ROOT,
@@ -10,6 +14,28 @@ import {
   planRecordDir,
   plansDirPath,
 } from "./planPaths.ts"
+
+/** Error codes that prove a path is absent: it, or a parent position, does not exist as a directory. */
+const ABSENT_PATH_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"])
+
+/**
+ * Error codes that prove a path built from the raw argument names no directory.
+ * Beyond absence, free text may be too long for a path or contain a NUL byte;
+ * those are properties of the argument, not of the filesystem, so they still
+ * reach the clear "not found" refusal. Anything else, such as EACCES, EIO or
+ * ELOOP, fails closed instead of being reported as a missing plan.
+ */
+const NO_DIRECTORY_CODES: ReadonlySet<string> = new Set([
+  ...ABSENT_PATH_CODES,
+  "ENAMETOOLONG",
+  "ERR_INVALID_ARG_VALUE",
+])
+
+/** Whether a filesystem error's code is one of `codes`. */
+function hasCode(error: unknown, codes: ReadonlySet<string>): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+  return code !== undefined && codes.has(code)
+}
 
 /**
  * Resolve a path, slug, or decimal number to a canonical plan directory.
@@ -48,12 +74,22 @@ async function containedPlan(root: string, path: string): Promise<string> {
   return child.canonicalPath
 }
 
-/** The path when it names a directory (following symlinks), without listing its contents. */
-function tryDirectory(path: string): Promise<string | undefined> {
-  return stat(path).then(
-    (stats) => (stats.isDirectory() ? path : undefined),
-    () => undefined,
-  )
+/**
+ * The path when it names a directory (following symlinks), without listing its contents.
+ * @throws {Error} A stat failure that does not prove the path names no
+ *   directory, such as EACCES or EIO, so an unreadable plan is never "not found".
+ */
+async function tryDirectory(path: string): Promise<string | undefined> {
+  let stats: Stats
+  try {
+    stats = await stat(path)
+  } catch (error) {
+    if (hasCode(error, NO_DIRECTORY_CODES)) {
+      return
+    }
+    throw error
+  }
+  return stats.isDirectory() ? path : undefined
 }
 
 /** A decimal numeral without leading zeros, padded to the plan-number width. */
@@ -73,13 +109,20 @@ async function planDirectory(plansDir: string, entry: Dirent): Promise<boolean> 
 }
 
 /**
- * The single plan directory whose number equals the decimal `arg`.
- * @throws {Error} When several plan directories share the number.
+ * The single plan directory whose number equals the decimal `arg`; a missing
+ * docs/plans directory holds no plans.
+ * @throws {Error} When several plan directories share the number, or when
+ *   docs/plans exists but cannot be listed (EACCES, EIO, ...).
  */
 async function numberedPlan(root: string, arg: string): Promise<string | undefined> {
   const directory = plansDirPath(root)
   const wanted = planNumber(arg)
-  const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
+  const entries = await readdir(directory, { withFileTypes: true }).catch((error: unknown) => {
+    if (hasCode(error, ABSENT_PATH_CODES)) {
+      return []
+    }
+    throw error
+  })
   const numbered = entries.filter(
     (entry) => planNumber(entry.name.slice(0, PLAN_NUMBER_WIDTH)) === wanted,
   )

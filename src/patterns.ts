@@ -1,4 +1,7 @@
-const planDirectoryPattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*$/u
+/** Digits in a plan number; every plan directory and plan title shares this width. */
+const PLAN_NUMBER_WIDTH = 4
+// The `NNNN-slug` plan directory name: the plan number then lowercase words joined by single hyphens.
+const planDirectoryPattern = new RegExp(`^\\d{${PLAN_NUMBER_WIDTH}}-[a-z0-9]+(?:-[a-z0-9]+)*$`, "u")
 // The strict authoring `WWSS-task-id.md` packet filename: the id uses the plan directory's word grammar.
 const packetFilenamePattern = /^(\d{4})-(?<id>[a-z0-9]+(?:-[a-z0-9]+)*)\.md$/u
 // An all-numeric slug-shaped word such as the date `2026-10-20`; free text never binds it as a plan.
@@ -14,7 +17,10 @@ const tomlTableHeaderPattern = /^\s*\[/u
 // later Markdown horizontal rule can never be mistaken for the closing delimiter of an empty block.
 const frontmatterHeaderPattern = /^---\r?\n(?:---|(?<frontmatter>[\s\S]*?)\r?\n---)(?:\r?\n|$)/u
 const markdownExtensionPattern = /\.md$/u
-const planTitlePattern = /^# Plan \d{4} — (?<title>.*?)(?: — [^\n]*)?$/mu
+const planTitlePattern = new RegExp(
+  `^# Plan \\d{${PLAN_NUMBER_WIDTH}} — (?<title>.*?)(?: — [^\\n]*)?$`,
+  "mu",
+)
 const trailingPeriodPattern = /\.$/u
 const workstreamNumberPattern = /^\d{4}$/u
 // Every command prefix ends at whitespace or end of input, so a bare command yields an empty argument.
@@ -65,6 +71,7 @@ export {
   markdownExtensionPattern,
   modelReferencePattern,
   numericSlugWordPattern,
+  PLAN_NUMBER_WIDTH,
   packetFilenamePattern,
   planCommandPrefixPattern,
   planDirectoryPattern,

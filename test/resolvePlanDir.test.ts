@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import process from "node:process"
 import { resolvePlanDir } from "../src/resolvePlanDir.ts"
 
 let base = ""
@@ -55,4 +56,46 @@ test("a plan number shared by several plans is refused rather than guessed", asy
     "plan number '4' is ambiguous: docs/plans/0004-a, docs/plans/0004-b",
   )
   expect(await resolvePlanDir(root, "0004-a")).toBe(join(plans, "0004-a"))
+})
+
+/** Directory mode that grants nobody any access, making a directory unreadable. */
+const NO_ACCESS_MODE = 0o000
+/** Directory mode restored before cleanup so the scratch tree can be removed. */
+const OWNER_ACCESS_MODE = 0o700
+/** A free-text argument longer than any path component a filesystem accepts. */
+const OVERLONG_ARGUMENT_LENGTH = 5000
+
+test("free text too long for a path or holding a NUL byte is still a clear not-found refusal", async () => {
+  base = await mkdtemp(join(tmpdir(), "makina-resolution-"))
+  const root = join(base, "repo")
+  await mkdir(join(root, "docs/plans"), { recursive: true })
+  await expect(resolvePlanDir(root, "x".repeat(OVERLONG_ARGUMENT_LENGTH))).rejects.toThrow(
+    "plan directory not found",
+  )
+  await expect(resolvePlanDir(root, "a\0b")).rejects.toThrow("plan directory not found")
+  // Positive control: a missing docs/plans holds no plans rather than failing.
+  await rm(join(root, "docs"), { recursive: true })
+  await expect(resolvePlanDir(root, "1")).rejects.toThrow("plan directory not found")
+})
+
+test("an unreadable docs/plans fails closed with its error instead of 'not found'", async () => {
+  base = await mkdtemp(join(tmpdir(), "makina-resolution-"))
+  const root = join(base, "repo")
+  const plans = join(root, "docs/plans")
+  await mkdir(join(plans, "0001-a"), { recursive: true })
+  await chmod(plans, NO_ACCESS_MODE)
+  try {
+    // Root bypasses permission bits, so the unreadable case is only observable for other users.
+    if (process.getuid?.() !== 0) {
+      await Promise.all(
+        ["1", "0001-a"].map((arg) =>
+          expect(resolvePlanDir(root, arg)).rejects.toMatchObject({ code: "EACCES" }),
+        ),
+      )
+    }
+  } finally {
+    await chmod(plans, OWNER_ACCESS_MODE)
+  }
+  // Positive control: the same lookup succeeds once docs/plans is readable again.
+  expect(await resolvePlanDir(root, "1")).toBe(join(plans, "0001-a"))
 })
