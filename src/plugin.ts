@@ -613,10 +613,7 @@ function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning
     options: { namespace: "makina", permission: "makina_plan" },
     execute: async (input, execution) => {
       const action = (input as { action?: unknown }).action
-      const text =
-        action === "author"
-          ? "Planning authoring is still active; the host is authoring and reviewing the plan batch."
-          : "Planning discovery is still active; the host is investigating the repository."
+      const text = planningActivity(action)
       try {
         return toolResult({
           ok: true,
@@ -633,6 +630,27 @@ function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning
       }
     },
   })
+}
+
+/** Heartbeat text for each `makina_plan` action shown while the host works on it. */
+const PLANNING_ACTIVITY: Readonly<Record<PlanningAction, string>> = {
+  discover: "Planning discovery is still active; the host is investigating the repository.",
+  author: "Planning authoring is still active; the host is authoring and reviewing the plan batch.",
+  packet: "A nested packet author is still writing its task packet.",
+  checkpoint: "The host is committing the plan checkpoint.",
+}
+
+/** The `makina_plan` actions the tool schema accepts. */
+type PlanningAction = "discover" | "author" | "packet" | "checkpoint"
+
+/**
+ * Heartbeat text for a planning tool call; an unknown action (which the
+ * planning host then rejects) falls back to the discovery text.
+ */
+function planningActivity(action: unknown): string {
+  return typeof action === "string" && Object.hasOwn(PLANNING_ACTIVITY, action)
+    ? PLANNING_ACTIVITY[action as PlanningAction]
+    : PLANNING_ACTIVITY.discover
 }
 
 function addRepairFeedbackTool(editor: ToolEditor, api: SessionApi, repairs: RepairAgents): void {
@@ -1222,7 +1240,9 @@ async function implementCommand(api: SessionApi, input: CommandInvocation): Prom
     // Cheap fail-closed checks before any model spend; the tool re-resolves authoritatively.
     await resolvePlanDir(await sessionDirectory(api, input.sessionID), raw)
   } catch (error) {
-    await notify.notice(`Makina implementation refused: ${errorMessage(error)}`)
+    await notify.notice(
+      `Makina implementation refused: ${errorMessage(error).replace(refusalPrefixPattern, "")}`,
+    )
     return
   }
   await admitSessionPrompt(api, {

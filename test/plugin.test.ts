@@ -20,6 +20,14 @@ afterEach(async () => {
 
 type ConfigTool = (input: unknown, sessionID?: string) => Promise<{ content: string }>
 
+/** A registered server tool as the fixture's editor captured it. */
+interface RegisteredTool {
+  execute: (input: unknown, execution: unknown) => Promise<{ content: string }>
+}
+
+/** Every server tool the latest {@link fixture} registered, keyed by name. */
+let registeredTools = new Map<string, RegisteredTool>()
+
 /**
  * Git fixture whose sessions are bound to the checkout root, except
  * `nested-session` (a subdirectory) and `outside-session` (a non-Git folder).
@@ -31,10 +39,8 @@ async function fixture(): Promise<ConfigTool> {
     "nested-session": join(root, "src"),
     "outside-session": join(root, "..", `${basename(root)}-outside`),
   }
-  const tools = new Map<
-    string,
-    { execute: (input: unknown, execution: unknown) => Promise<{ content: string }> }
-  >()
+  const tools = new Map<string, RegisteredTool>()
+  registeredTools = tools
   const context = {
     session: {
       get: (input: { sessionID: string }) =>
@@ -44,10 +50,7 @@ async function fixture(): Promise<ConfigTool> {
       transform: async (callback: (editor: unknown) => void) =>
         callback({
           namespace: () => undefined,
-          add: (tool: {
-            name: string
-            execute: (input: unknown, execution: unknown) => Promise<{ content: string }>
-          }) => tools.set(tool.name, tool),
+          add: (tool: RegisteredTool & { name: string }) => tools.set(tool.name, tool),
         }),
     },
     command: {
@@ -125,6 +128,33 @@ test("commands invoked from a subdirectory resolve the repository root", async (
     else process.env.MAKINA_DRAFTS_DIR = original
     await rm(staging, { recursive: true, force: true })
   }
+})
+
+test("the planning tool heartbeat names each action instead of calling every call discovery", async () => {
+  await fixture()
+  const plan = registeredTools.get("plan")!
+  const details = async (action: unknown): Promise<unknown[]> => {
+    const updates: Record<string, unknown>[] = []
+    await plan.execute(
+      { action },
+      {
+        sessionID: "plan-session",
+        signal: new AbortController().signal,
+        progress: (update: Record<string, unknown>) => {
+          updates.push(update)
+          return Promise.resolve()
+        },
+      },
+    )
+    return updates.map((update) => update.detail)
+  }
+  expect(await details("packet")).toEqual([
+    "A nested packet author is still writing its task packet.",
+  ])
+  expect(await details("checkpoint")).toEqual(["The host is committing the plan checkpoint."])
+  expect(await details("toString")).toEqual([
+    "Planning discovery is still active; the host is investigating the repository.",
+  ])
 })
 
 test("config tool rejects malformed values and relative roots without writing", async () => {

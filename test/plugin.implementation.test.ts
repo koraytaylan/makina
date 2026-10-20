@@ -1022,8 +1022,9 @@ test("the implementation command refuses a session outside Git before admitting 
     } as never)
     // The not-a-git-repository refusal is a non-resuming notice: no prompt reaches the model.
     expect(api.parentPrompts).toEqual([])
-    expect(api.lastNotice()).toContain("Makina implementation refused:")
-    expect(api.lastNotice()).toContain("not a git repository")
+    expect(api.lastNotice()).toBe(
+      `Makina implementation refused: ${outside} is not a git repository`,
+    )
     expect(api.notices.at(-1)).toMatchObject({ resume: false, delivery: "steer" })
     expect(api.children).toEqual([])
   } finally {
