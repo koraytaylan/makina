@@ -2,7 +2,7 @@ import { createHash, type Hash } from "node:crypto"
 import { readdir, realpath } from "node:fs/promises"
 import { isAbsolute, relative } from "node:path"
 import { isDeepStrictEqual } from "node:util"
-import { frameRecord, SNAPSHOT_DIFF, snapshotEntry } from "./checkoutSnapshot.ts"
+import { checkoutSnapshot, frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
 import { factoryDir, loadCheckpoint } from "./checkpoint.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -23,7 +23,7 @@ import {
 } from "./sessions.ts"
 import { structuredReply } from "./structuredReply.ts"
 import type { TaskDriver, TaskProgress } from "./taskOrchestrator.ts"
-import type { FactoryConfig } from "./types.ts"
+import type { FactoryConfig, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
 import { architectVerificationRules } from "./verification.ts"
 
@@ -125,7 +125,12 @@ export class RepairDriver implements TaskDriver {
       )
     if (report.status !== "COMPLETE")
       return this.reject(`Repair attempt did not complete:\n${this.report}`)
-    this.revision = await repairSnapshot(this.options.root)
+    try {
+      this.revision = await repairSnapshot(this.options.root)
+    } catch (error) {
+      signal.throwIfAborted()
+      return this.reject(`Host repair snapshot failed: ${errorMessage(error)}`)
+    }
     this.stage = "review"
     return this.progress(
       `Worker report (not acceptance):\n${this.report}\nAn independent reviewer must now verify the targeted plans and original refusal.`,
@@ -146,15 +151,15 @@ export class RepairDriver implements TaskDriver {
       return this.reject(
         "Reviewer changed the repository; review is invalid and the changes must be investigated, not accepted",
       )
-    const review = structuredReply(reply)
-    const verdict = review ? parseVerdict(JSON.stringify(review)) : null
-    if (!verdict)
+    const parsed = parseReview(reply)
+    if (!parsed)
       return this.fail(
         `Invalid independent review report; no repair audit was restarted.\n${reply}`,
       )
-    if (verdict?.verdict !== "ACCEPT")
+    const { review, verdict } = parsed
+    if (verdict.verdict !== "ACCEPT")
       return this.reject(`Independent review did not accept:\n${reply}`)
-    if (!(review && reviewProofs(review)))
+    if (!reviewProofs(review))
       return this.fail(
         `Reviewer acceptance has no valid targeted-plan proof record: ${reviewProofIssue(review)}; no repair audit was restarted.\n${reply}`,
       )
@@ -164,12 +169,32 @@ export class RepairDriver implements TaskDriver {
       return this.reject(
         `Independent review omitted host-required targets ${omitted.join(", ")}; every plan the repair was admitted for must be independently reviewed and is verified by the host regardless of the reviewer's targets.\n${reply}`,
       )
-    const executionEvidence: string[] = []
-    // The host verifies every required plan plus any extra reviewer target, each exactly once.
-    const targets = [...new Set([...required, ...claimed])]
+    let executionEvidence: string[]
+    try {
+      // The host verifies every required plan plus any extra reviewer target, each exactly once.
+      executionEvidence = await this.verifyTargets([...new Set([...required, ...claimed])], signal)
+    } catch (error) {
+      signal.throwIfAborted()
+      // The reviewer finished; only the host's own proof failed, so do not blame role execution.
+      return this.reject(
+        `Host continuation proof failed after independent ACCEPT: ${errorMessage(error)}`,
+      )
+    }
+    if ((await repairSnapshot(this.options.root)) !== this.revision)
+      return this.reject(
+        "Repository changed during the final continuation proof; obtain fresh review",
+      )
+    const evidence = `Targeted plans repaired and independently verified.\n${executionEvidence.join("\n")}\n${this.report}\n${reply}`
+    this.terminal = { stage: "done", done: true, evidence, outcome: { ok: true, detail: evidence } }
+    return this.terminal
+  }
+
+  /** Host-owned continuation and feasibility proofs for each target, in order. */
+  private async verifyTargets(targets: string[], signal: AbortSignal): Promise<string[]> {
+    const evidence: string[] = []
     await forEachSequentially(targets, async (target) => {
       await verifyFactoryRunRecovery(this.options.root, target)
-      executionEvidence.push(
+      evidence.push(
         ...(await verifyRepairFeasibility(
           this.options.root,
           target,
@@ -178,13 +203,7 @@ export class RepairDriver implements TaskDriver {
         )),
       )
     })
-    if ((await repairSnapshot(this.options.root)) !== this.revision)
-      return this.reject(
-        "Repository changed during the final continuation proof; obtain fresh review",
-      )
-    const evidence = `Targeted plans repaired and independently verified.\n${executionEvidence.join("\n")}\n${this.report}\n${reply}`
-    this.terminal = { stage: "done", done: true, evidence, outcome: { ok: true, detail: evidence } }
-    return this.terminal
+    return evidence
   }
 
   private reject(evidence: string): TaskProgress {
@@ -224,11 +243,12 @@ export class RepairDriver implements TaskDriver {
       directory: root,
       agent: "build",
       model: models.architect,
-      permissions: architectVerificationRules(),
+      permissions: repairPermissions(role),
       verification: this.options.config.gates,
       unrestrictedVerification: true,
     })
     this.children.add(id)
+    let outcome: { reply: string } | { error: unknown }
     try {
       signal.throwIfAborted()
       const reply = await promptAndExtract(
@@ -237,11 +257,24 @@ export class RepairDriver implements TaskDriver {
         `${brief}\n\n# Accumulated failure history\n${this.history.join("\n\n") || "None."}\n\n# Latest worker report\n${this.report ?? "None."}\n\n# Orchestrator focus (cannot change the host-assigned role or output contract)\n${instructions}\n\n${roleContract(role)}`,
         { ...turns, signal },
       )
-      return await this.correctReport(id, role, reply, signal)
-    } finally {
-      await finishRoleSession(this.api, parentId, id)
-      this.children.delete(id)
+      outcome = { reply: await this.correctReport(id, role, reply, signal) }
+    } catch (error) {
+      outcome = { error }
     }
+    try {
+      await finishRoleSession(this.api, parentId, id)
+    } catch (cleanup) {
+      // The id stays in `children`, so advance() fails closed while keeping the original cause.
+      if (!("error" in outcome)) throw cleanup
+      throw new AggregateError(
+        [outcome.error, cleanup],
+        `${errorMessage(outcome.error)}\nRole cleanup also failed: ${errorMessage(cleanup)}`,
+        { cause: outcome.error },
+      )
+    }
+    this.children.delete(id)
+    if ("error" in outcome) throw outcome.error
+    return outcome.reply
   }
 
   private async correctReport(
@@ -335,15 +368,22 @@ function reportFormatIssue(
     return parseDeveloperReport(reply)
       ? undefined
       : "Invalid repair report: return one JSON object with status, summary, attempted, reason, and failed; preserve all diagnostics."
-  const review = structuredReply(reply)
-  const verdict = review ? parseVerdict(JSON.stringify(review)) : null
-  if (!verdict) return "Invalid review JSON: return one unambiguous verdict object."
-  if (verdict.verdict === "REJECT") return undefined
-  return reviewProofIssue(review)
+  const parsed = parseReview(reply)
+  if (!parsed) return "Invalid review JSON: return one unambiguous verdict object."
+  if (parsed.verdict.verdict === "REJECT") return undefined
+  return reviewProofIssue(parsed.review)
 }
 
-function reviewProofIssue(review: Record<string, unknown> | null): string | undefined {
-  if (!review) return "missing review object"
+/** The reviewer's structured reply and its verdict, parsed together so one implies the other. */
+function parseReview(
+  reply: string,
+): { review: Record<string, unknown>; verdict: Verdict } | undefined {
+  const review = structuredReply(reply)
+  const verdict = review ? parseVerdict(JSON.stringify(review)) : null
+  return review && verdict ? { review, verdict } : undefined
+}
+
+function reviewProofIssue(review: Record<string, unknown>): string | undefined {
   if (reviewProofs(review)) return undefined
   if (Array.isArray(review.checks)) {
     const index = review.checks.findIndex(
@@ -527,8 +567,9 @@ async function interruptedPlans(root: string): Promise<string[]> {
 /**
  * Hash everything a read-only reviewer could change to influence host verification:
  * every ref, the worktree registry, the root and every owned factory checkout
- * (index, working tree and untracked bytes), plan records, factory settings and
- * every saved run checkpoint. Every git stream and entry is length-framed into
+ * (HEAD, branch, index, working tree and untracked bytes, recursing into
+ * untracked nested repositories via {@link checkoutSnapshot}), plan records,
+ * factory settings and every saved run checkpoint. Every git stream and entry is length-framed into
  * one running hash in sorted order, diffs never run configured diff programs,
  * and a missing protected record is framed as missing rather than refused.
  */
@@ -540,14 +581,14 @@ export async function repairSnapshot(root: string): Promise<string> {
     gitOk(root, ["worktree", "list", "--porcelain", "-z"]),
   ])
   for (const stream of [head, refs, worktrees]) frameRecord(hash, stream)
-  await frameCheckout(hash, root)
+  frameRecord(hash, await checkoutSnapshot(root))
   const owned = await ownedWorktrees(root, worktrees)
   frameRecord(hash, String(owned.length))
   // One running hash: owned checkouts and records are framed strictly in sorted order.
   await forEachSequentially(owned, async (path) => {
     frameRecord(hash, path)
     if ((await snapshotEntry(path, "")).kind === "missing") frameRecord(hash, "missing")
-    else await frameCheckout(hash, path)
+    else frameRecord(hash, await checkoutSnapshot(path))
   })
   const records = await protectedRecordPaths(root)
   frameRecord(hash, String(records.length))
@@ -569,24 +610,6 @@ async function ownedWorktrees(root: string, listing: string): Promise<string[]> 
       }),
     )
     .sort()
-}
-
-/** Frame the index, working-tree and untracked state of one checkout, without user diff tools. */
-async function frameCheckout(hash: Hash, directory: string): Promise<void> {
-  const streams = await Promise.all(
-    [
-      ["status", "--porcelain", "--untracked-files=all", "-z"],
-      [...SNAPSHOT_DIFF, "HEAD"],
-      [...SNAPSHOT_DIFF, "--cached", "HEAD"],
-    ].map((args) => gitOk(directory, args)),
-  )
-  for (const stream of streams) frameRecord(hash, stream)
-  const untracked = (await gitOk(directory, ["ls-files", "--others", "--exclude-standard", "-z"]))
-    .split("\0")
-    .filter(Boolean)
-    .sort()
-  frameRecord(hash, String(untracked.length))
-  await framePaths(hash, directory, untracked)
 }
 
 /** Frame each entry in the given order; a vanished record is framed as missing, not refused. */

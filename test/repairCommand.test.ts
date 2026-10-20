@@ -604,6 +604,9 @@ test("a partial documentation fix and ACCEPT cannot hide an unresolved continuat
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(false)
   expect(result.error).toContain("Implementation cannot resume safely")
+  // The reviewer finished; the host's own continuation proof is what failed.
+  expect(result.error).toContain("Host continuation proof failed after independent ACCEPT")
+  expect(result.error).not.toContain("Role execution failed")
   expect(
     h.create.mock.calls.some(([input]) => String(input?.title).startsWith("Architect review")),
   ).toBe(true)
@@ -1080,6 +1083,52 @@ test.each(["branch ref", "owned worktree commit", "owned worktree untracked byte
     expect(result.error).toContain("Reviewer changed the repository")
   },
 )
+
+test.each(["nested commit", "nested tracked edit"])(
+  "a reviewer %s inside an untracked nested repository invalidates the review",
+  async (kind) => {
+    const h = await fixture()
+    await h.configure(FAST_RETRIES)
+    const nested = join(h.root, "vendor/nested")
+    await mkdir(nested, { recursive: true })
+    await gitOk(nested, ["init", "-q", "-b", "main"])
+    await gitOk(nested, ["config", "user.email", "test@example.invalid"])
+    await gitOk(nested, ["config", "user.name", "Test"])
+    await writeFile(join(nested, "lib.txt"), "before\n")
+    await gitOk(nested, ["add", "lib.txt"])
+    await gitOk(nested, ["commit", "-qm", "chore: nested baseline"])
+    expect(await gitOk(h.root, ["status", "--porcelain"])).toContain("vendor/")
+    h.setWorker(async (role) => {
+      if (role !== "reviewer") return completeReport("Claimed repair complete")
+      if (kind === "nested commit")
+        await gitOk(nested, ["commit", "--allow-empty", "-qm", "fix: reviewer self-repair"])
+      else await writeFile(join(nested, "lib.txt"), "after\n")
+      return ACCEPT_REPAIR
+    })
+    await h.invoke()
+    const result = JSON.parse((await h.feedback()).content)
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain("Reviewer changed the repository")
+  },
+)
+
+test("a worker failure keeps its cause when the role cleanup also fails", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  h.setWorker(() => Promise.reject(new Error("provider rejected the repair turn")))
+  h.interrupt.mockImplementation((input) =>
+    input.sessionID === "repair-child"
+      ? Promise.resolve()
+      : Promise.reject(new Error("worker interrupt rejected")),
+  )
+  await h.invoke()
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("Role cleanup could not be confirmed")
+  expect(result.error).toContain("provider rejected the repair turn")
+  expect(result.error).toContain("Role cleanup also failed")
+  expect(result.error).toContain("worker interrupt rejected")
+})
 
 /** The orchestrator loop finishes its coordinator once; the run's own cleanup is the next finish. */
 const LOOP_AND_CLEANUP_FINISH = 2
