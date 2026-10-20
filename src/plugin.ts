@@ -48,11 +48,17 @@ import {
   implementCommandPrefixPattern,
   initCommandPrefixPattern,
   planCommandPrefixPattern,
+  planDirectoryPattern,
   stopPlanCommandPrefixPattern,
 } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { Planning } from "./planning.ts"
-import { approvePlanningBranch } from "./planningBranch.ts"
+import {
+  approvePlanningBranch,
+  listPlanningRecords,
+  selectPlanningRecord,
+} from "./planningBranch.ts"
+import { PLAN_RECORDS_ROOT, planDirPath } from "./planPaths.ts"
 import { pluginSessions } from "./pluginSessions.ts"
 import { recoverFactoryRun } from "./recover.ts"
 import { RepairAgents } from "./repairAgent.ts"
@@ -84,6 +90,8 @@ const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5000
 const AUTO_RESUME_REGISTRY_KEY = Symbol.for("opencode-makina.auto-resumes")
 /** Abort reason for a host unload; saved checkpoints with it are auto-resumable. */
 const UNLOAD_REASON = "plugin unloaded"
+/** Implementation tool answer when this plugin instance is unloading and admits no run. */
+const UNLOADING_REFUSAL = "Makina factory refused to start: plugin is unloading"
 
 /**
  * One plugin instance's lifetime. Ending it aborts every pending admission and
@@ -157,19 +165,21 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
     abortBackgroundRuns(lifetime, UNLOAD_REASON)
     // A run admitted during unload registers itself already aborted before this settles.
     await lifetime.settled()
+    // Session hooks outlive the drain: an aborted run's roles keep the raw-shell
+    // restriction and their environments until every one of them has stopped.
     await disposeInOrder([
       () => planning.dispose(),
       () => repairs.dispose(),
-      () => sessions.dispose(),
       () => drainBackgroundRuns(lifetime),
+      () => sessions.dispose(),
     ])
   }
 }
 
 /**
  * Run unload steps one after another in their given order. A failing step never
- * skips a later one, so session hooks are still released and background runs
- * still drained when, for example, repair cleanup cannot finish a session.
+ * skips a later one, so background runs are still drained and session hooks
+ * still released when, for example, repair cleanup cannot finish a session.
  * @throws {AggregateError} After every step has run, when any of them failed.
  */
 export async function disposeInOrder(steps: readonly (() => Promise<unknown>)[]): Promise<void> {
@@ -231,34 +241,21 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
 
 type ResumeInput = AutoResumeScope & { root: string; slug: string }
 
+/**
+ * Resume one marked run. The checkpoint is judged only after the predecessor's
+ * run lock is released: an unloaded predecessor saves its stopped checkpoint
+ * (with the unload reason) while unwinding under that lock, so reading it any
+ * earlier would see a still-running checkpoint and wrongly drop the marker.
+ */
 async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
-  const { api, log, root, slug } = input
-  const marker = readAutoResumeMarker(root, slug)
-  if (!marker) return
-  const key = backgroundRunKey(root, slug)
-  if (backgroundRunActive(key)) return
-  let checkpoint: ResumableCheckpoint | undefined
+  const { log, root, slug } = input
+  if (!readAutoResumeMarker(root, slug)) return
+  if (backgroundRunActive(backgroundRunKey(root, slug))) return
+  const loaded: LoadedResume = {}
   try {
-    checkpoint = await resumableCheckpoint(root, slug)
-    if (!checkpoint) {
-      clearAutoResumeMarker(root, slug)
-      return
-    }
-    if (marker.attempts >= MAX_AUTO_RESUME_ATTEMPTS) {
-      clearAutoResumeMarker(root, slug)
-      await noticeResumeNotStarted(
-        { api, log, checkpoint, slug },
-        `skipped after ${marker.attempts} host reload attempts`,
-      )
-      return
-    }
-    const result = await startWhenLockReleases(input, checkpoint, marker.attempts)
+    const result = await startWhenLockReleases(input, loaded)
     if (result.kind === "held") {
-      // The marker stays for the next setup or a manual run; tell the user, since log is silent.
-      await noticeResumeNotStarted(
-        { api, log, checkpoint, slug },
-        `deferred because the run lock is still held (${result.message}); the next host reload retries it`,
-      )
+      await noticeResumeHeld(input, result.message)
       return
     }
     if (result.kind === "started") log(`makina auto-resumed ${slug} after a host plugin reload`)
@@ -271,28 +268,51 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
     // Every failure other than a held lock, including an unreadable checkpoint, is not retryable.
     clearAutoResumeMarker(root, slug)
     log(`makina auto-resume failed for ${slug}: ${errorMessage(error)}`)
+    const { checkpoint } = loaded
     if (checkpoint) {
-      await noticeResumeNotStarted({ api, log, checkpoint, slug }, `failed: ${errorMessage(error)}`)
+      await noticeResumeNotStarted({ ...input, checkpoint }, `failed: ${errorMessage(error)}`)
     }
   }
 }
 
+/** The resumable checkpoint most recently loaded for one resume, kept for its failure notice. */
+interface LoadedResume {
+  checkpoint?: ResumableCheckpoint
+}
+
+/**
+ * Keep a marker whose run lock never released and tell the invoking
+ * conversation, since the log is silent. The checkpoint may still be the
+ * predecessor's running one, so it names the conversation only when it records
+ * one; an unreadable or ownerless checkpoint is logged instead.
+ */
+async function noticeResumeHeld(input: ResumeInput, message: string): Promise<void> {
+  const { log, root, slug } = input
+  const cause = `deferred because the run lock is still held (${message}); the next host reload retries it`
+  const checkpoint = await loadCheckpoint(root, slug).catch(() => undefined)
+  if (!checkpoint?.invokingSessionID) {
+    log(`makina auto-resume for ${slug} ${cause}`)
+    return
+  }
+  await noticeResumeNotStarted({ ...input, checkpoint: checkpoint as ResumableCheckpoint }, cause)
+}
+
 type LockWaitResult =
-  | { kind: "started" | "refused" | "abandoned" }
+  | { kind: "started" | "refused" | "abandoned" | "not-resumable" | "skipped" }
   | { kind: "held"; message: string }
 
 /**
  * Start the resumed run once the unloaded predecessor releases its run lock.
  * The wait polls with bounded backoff before admission so the expensive
- * preflight does not rerun per attempt, and a lock contested after preflight
- * shares the same budget. It abandons without starting when the plugin unloads,
- * the plan becomes active here, or another run claimed the marker; lock
- * retries never spend the host-reload attempt budget.
+ * preflight does not rerun per attempt, and a lock claimed between that poll
+ * and acquisition (startFactory's acquireLock throws LockHeldError before
+ * preflight runs) shares the same budget. It abandons without starting when
+ * the plugin unloads, the plan becomes active here, or another run claimed the
+ * marker; lock retries never spend the host-reload attempt budget.
  */
 async function startWhenLockReleases(
   input: ResumeInput,
-  checkpoint: ResumableCheckpoint,
-  priorAttempts: number,
+  loaded: LoadedResume,
   attempt = 0,
 ): Promise<LockWaitResult> {
   const { root, slug } = input
@@ -309,14 +329,44 @@ async function startWhenLockReleases(
   try {
     // An indeterminate lock owner is held, not a failure: retry and keep the marker.
     if (!(await runLockIsLive(root, slug))) {
-      return { kind: await startResumedRun(input, checkpoint, priorAttempts) }
+      return { kind: await resumeReleasedRun(input, loaded) }
     }
   } catch (error) {
     if (!(error instanceof LockHeldError)) throw error
     message = errorMessage(error)
   }
   if (attempt >= AUTO_RESUME_LOCK_RETRIES) return { kind: "held", message }
-  return startWhenLockReleases(input, checkpoint, priorAttempts, attempt + 1)
+  return startWhenLockReleases(input, loaded, attempt + 1)
+}
+
+/**
+ * Judge and start a marked run once no live lock guards its checkpoint: a
+ * checkpoint that a host unload did not stop clears the marker, an exhausted
+ * reload budget clears it and tells the conversation, and otherwise the run is
+ * admitted with the attempts its freshly read marker records.
+ */
+async function resumeReleasedRun(
+  input: ResumeInput,
+  loaded: LoadedResume,
+): Promise<"started" | "refused" | "abandoned" | "not-resumable" | "skipped"> {
+  const { root, slug } = input
+  const checkpoint = await resumableCheckpoint(root, slug)
+  loaded.checkpoint = checkpoint
+  if (!checkpoint) {
+    clearAutoResumeMarker(root, slug)
+    return "not-resumable"
+  }
+  const marker = readAutoResumeMarker(root, slug)
+  if (!marker) return "abandoned"
+  if (marker.attempts >= MAX_AUTO_RESUME_ATTEMPTS) {
+    clearAutoResumeMarker(root, slug)
+    await noticeResumeNotStarted(
+      { ...input, checkpoint },
+      `skipped after ${marker.attempts} host reload attempts`,
+    )
+    return "skipped"
+  }
+  return startResumedRun(input, checkpoint, marker.attempts)
 }
 
 /** Exponential backoff for one lock retry, capped so the whole wait stays bounded. */
@@ -504,6 +554,8 @@ async function resumableCheckpoint(
  * The config is parsed before the plan so a run with both invalid reports the
  * config error first, and the plan's path is checkout-relative rather than the
  * raw argument, so a resumed run matches its saved checkpoint exactly.
+ * @throws {Error} A `refused:` error when the directory is not a published plan
+ *   under {@link PLAN_RECORDS_ROOT}, before any lock, branch or model spend.
  */
 async function loadRunTarget(
   root: string,
@@ -512,8 +564,27 @@ async function loadRunTarget(
   const directory = await resolvePlanDir(root, planArg)
   const config = parseFactoryConfig(await readFactoryConfigText(root))
   const plan = await loadPlan(directory)
+  if (!(await isPublishedPlan(root, plan))) {
+    throw new Error(
+      `refused: implementation requires the published plan under ${PLAN_RECORDS_ROOT}`,
+    )
+  }
   plan.relPath = (await planRecordPrefix(root, plan)).slice(0, -1)
   return { plan, config }
+}
+
+/**
+ * Whether a loaded plan is the published record its slug names: the slug must
+ * be a valid `NNNN-slug` plan name, because it becomes branch, checkpoint and
+ * roll-up identity, and the plan must be the canonical `docs/plans/<slug>`
+ * entry. `plan.dir` is already canonical, so the entry is compared after
+ * resolving its own symlinks; a symlinked published entry is accepted, while
+ * any other in-repo directory, or a missing entry, is not.
+ */
+async function isPublishedPlan(root: string, plan: Pick<Plan, "dir" | "slug">): Promise<boolean> {
+  if (!planDirectoryPattern.test(plan.slug)) return false
+  const published = await realpath(planDirPath(root, plan.slug)).catch(() => undefined)
+  return published === plan.dir
 }
 
 /**
@@ -583,6 +654,9 @@ function withActivity<T>(options: {
   return work().finally(stop)
 }
 
+/** The `makina_plan` actions, in schema order; the planning host parses its own input. */
+const PLANNING_ACTIONS = ["discover", "author", "packet", "checkpoint"] as const
+
 function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning): void {
   editor.add({
     name: "plan",
@@ -591,7 +665,7 @@ function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning
     input: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["discover", "author", "packet", "checkpoint"] },
+        action: { type: "string", enum: [...PLANNING_ACTIONS] },
         objective: { type: "string" },
         slug: { type: "string" },
         plans: {
@@ -644,7 +718,7 @@ const PLANNING_ACTIVITY: Readonly<Record<PlanningAction, string>> = {
 }
 
 /** The `makina_plan` actions the tool schema accepts. */
-type PlanningAction = "discover" | "author" | "packet" | "checkpoint"
+type PlanningAction = (typeof PLANNING_ACTIONS)[number]
 
 /**
  * Heartbeat text for a planning tool call; an unknown action (which the
@@ -948,6 +1022,8 @@ async function writeConfigTool(options: {
   const { log, root, path, text, values } = options
   try {
     const edited = editedConfig(text, values)
+    // An edit that changes nothing never creates .makina/ or rewrites the file.
+    if (edited.text === text) return toolResult({ ok: true, config: edited.config })
     await writeFactoryConfigText(root, edited.text)
     log(`config updated in ${path}`)
     return toolResult({ ok: true, config: edited.config })
@@ -1039,10 +1115,10 @@ async function implementTool(
   if (typeof input.plan !== "string" || input.plan.trim() === "") {
     return { content: "Makina factory refused to start: plan is required" }
   }
-  const interrupted = { content: `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}` }
-  if (execution.signal?.aborted) return interrupted
-  if (lifetime.signal.aborted)
-    return { content: "Makina factory refused to start: plugin is unloading" }
+  // The plan path is not resolved yet, so this early interruption cannot name it.
+  if (execution.signal?.aborted)
+    return { content: `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}` }
+  if (lifetime.signal.aborted) return { content: UNLOADING_REFUSAL }
   try {
     const run = await prepareFactoryRun({
       api,
@@ -1050,16 +1126,16 @@ async function implementTool(
       sessionId: execution.sessionID,
       raw: input.plan.trim(),
     })
-    if (execution.signal?.aborted) return interrupted
+    const framed = (text: string) => ({
+      content: `Makina factory report for ${run.planPath}:\n\n${text}`,
+    })
+    if (execution.signal?.aborted) return framed(INTERRUPTED_BEFORE_START)
     await execution.progress({ status: "running", plan: run.planPath })
     const admission = await admitBackgroundRun({
       lifetime,
       lookup: modelLookup(context),
       dependencies: run.dependencies,
       caller: execution.signal,
-    })
-    const framed = (text: string) => ({
-      content: `Makina factory report for ${run.planPath}:\n\n${text}`,
     })
     switch (admission.kind) {
       case "failed":
@@ -1094,7 +1170,7 @@ async function cancelledStart(
   framed: (text: string) => { content: string },
 ): Promise<{ content: string }> {
   if (admission.cause === "unload") {
-    return { content: "Makina factory refused to start: plugin is unloading" }
+    return { content: UNLOADING_REFUSAL }
   }
   if (!admission.outcome) return framed(INTERRUPTED_BEFORE_START)
   try {
@@ -1356,10 +1432,12 @@ function addApprovalCommand(editor: CommandEditor, dependencies: ApprovalDepende
 
 /**
  * Admit an explicitly selected approval as host-owned background work: the
- * command returns once the checkout is resolved, the proof run continues
- * under the plugin lifetime and the kill switch, and the verified report is
- * delivered to the invoking conversation when it settles. Legacy publication
- * requires an explicit prefix.
+ * command returns once the checkout is resolved and a planning selection is
+ * found, the proof run continues under the plugin lifetime and the kill
+ * switch, and the verified report is delivered to the invoking conversation
+ * when it settles. A selection refusal is reported directly, without a
+ * "started" notice, and the started notice always precedes the outcome. Legacy
+ * publication requires an explicit prefix.
  */
 async function approvalCommand(
   dependencies: ApprovalDependencies,
@@ -1372,27 +1450,39 @@ async function approvalCommand(
   try {
     lifetime.signal.throwIfAborted()
     root = await sessionDirectory(api, input.sessionID)
+    // Read-only pre-selection; the approval re-selects under its own control.
+    if (!arg.startsWith(LEGACY_APPROVAL_PREFIX)) {
+      selectPlanningRecord(await listPlanningRecords(root), arg)
+    }
   } catch (error) {
     await reportApprovalFailure(dependencies, input.sessionID, error)
     return
   }
+  const started = notify
+    .notice(
+      `Makina plan approval started in the background${arg ? ` for ${arg}` : ""}; /makina-stop cancels its proofs before anything lands, and the report will arrive in this conversation when it settles.`,
+    )
+    .catch((error: unknown) => log(`plan approval notice failed: ${errorMessage(error)}`))
   ignoreRejection(
     lifetime.hold(
-      settleApproval(dependencies, { root, arg, sessionID: input.sessionID }).catch(
+      settleApproval(dependencies, { root, arg, sessionID: input.sessionID, started }).catch(
         (error: unknown) => log(`plan approval report delivery failed: ${errorMessage(error)}`),
       ),
     ),
   )
-  await notify.notice(
-    `Makina plan approval started in the background${arg ? ` for ${arg}` : ""}; /makina-stop cancels its proofs before anything lands, and the report will arrive in this conversation when it settles.`,
-  )
+  await started
 }
+
+/** Explicit selection prefix for publishing a legacy external draft instead of a planning branch. */
+const LEGACY_APPROVAL_PREFIX = "legacy/"
 
 /** One admitted approval: its checkout, selection and report destination. */
 interface ApprovalRequest {
   root: string
   arg: string
   sessionID: string
+  /** The "started" notice; the outcome is delivered only after it settles, so it never precedes it. */
+  started: Promise<void>
 }
 
 /** Run one approval under its kill-switch control and display its outcome as a notice. */
@@ -1401,22 +1491,29 @@ async function settleApproval(
   request: ApprovalRequest,
 ): Promise<void> {
   const { api, log, lifetime } = dependencies
-  const { root, arg, sessionID } = request
+  const { root, arg, sessionID, started } = request
   let report: string
   try {
     const control = await startApprovalControl(root, lifetime.signal)
     try {
-      report = arg.startsWith("legacy/")
-        ? await approvePlan({ root, arg: arg.slice("legacy/".length), log, signal: control.signal })
+      report = arg.startsWith(LEGACY_APPROVAL_PREFIX)
+        ? await approvePlan({
+            root,
+            arg: arg.slice(LEGACY_APPROVAL_PREFIX.length),
+            log,
+            signal: control.signal,
+          })
         : await approvePlanningBranch(root, arg, { log, signal: control.signal })
     } finally {
       await control.dispose()
     }
   } catch (error) {
+    await started
     await reportApprovalFailure(dependencies, sessionID, error)
     return
   }
   log(`plan approval finished: ${report.split("\n")[0]}`)
+  await started
   await notifier(api, sessionID).notice(report)
 }
 

