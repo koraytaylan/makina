@@ -472,6 +472,21 @@ export async function branchExists(cwd: string, branch: string): Promise<boolean
   return result.code === 0
 }
 
+/**
+ * Resolve a local branch to its commit by its full `refs/heads/` name, never by
+ * short name: Git resolves an ambiguous short name to a same-named tag first, so
+ * a tag could otherwise silently stand in for the branch.
+ * @throws {Error} Naming the branch when it is missing or does not name a commit.
+ */
+export async function branchHead(cwd: string, branch: string): Promise<string> {
+  const ref = `refs/heads/${branch}`
+  const result = await git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])
+  const oid = result.stdout.trim()
+  if (result.code === 0 && OBJECT_ID_PATTERN.test(oid)) return oid
+  const refusal = [`refused: no local branch ${ref} in ${cwd}`, result.stderr.trim()]
+  throw new Error(refusal.filter(Boolean).join(": "))
+}
+
 /** Tool-generated lockfile names omitted from model diffs, not from host verification. */
 export const LOCKFILES: readonly string[] = [
   "Cargo.lock",

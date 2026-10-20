@@ -1,6 +1,7 @@
 import { basename } from "node:path"
 import { executionPath } from "./executionContract.ts"
 import {
+  branchHead,
   diffOmittingLockfiles,
   exitFailure,
   git,
@@ -21,7 +22,10 @@ export interface TaskReviewDiff {
   diff: string
 }
 
-/** Combine ALL best ancestors, never guess a smaller diff or filter changes to the worker's touches hints. */
+/**
+ * Combine ALL best ancestors, never guess a smaller diff or filter changes to the worker's touches hints.
+ * The integration side is the local branch `planBranch` by its full ref, so a same-named tag never replaces it.
+ */
 export async function taskReviewDiff(
   worktree: string,
   input: { planBranch: string; planPath: string; head?: string },
@@ -30,7 +34,7 @@ export async function taskReviewDiff(
   if (!(executionPath(planPath) && planPath.startsWith(`${PLAN_RECORDS_ROOT}/`)))
     throw new Error("Review requires a safe published plan record path")
   const head = await revParse(worktree, input.head ?? "HEAD")
-  const integration = await revParse(worktree, planBranch)
+  const integration = await branchHead(worktree, planBranch)
   const bases = await mergeBases(worktree, integration, head)
   const base = await foldSequentially(bases.slice(1), bases[0]!, (left, right) =>
     mergeReviewBases(worktree, left, right, planPath),

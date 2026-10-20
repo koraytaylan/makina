@@ -121,7 +121,7 @@ test("single-base histories retain the normal diff and unsafe record exclusions 
   const { root, accepted } = await fixture()
   await gitOk(root, ["config", "color.ui", "always"])
   const result = await taskReviewDiff(root, {
-    planBranch: accepted,
+    planBranch: "accepted",
     planPath: PLAN_PATH,
     head: "HEAD",
   })
@@ -131,6 +131,24 @@ test("single-base histories retain the normal diff and unsafe record exclusions 
   await expect(
     taskReviewDiff(root, { planBranch: "plan", planPath: "docs/plans/../.." }),
   ).rejects.toThrow("safe published plan")
+})
+
+test("a tag sharing the plan branch's short name never replaces the integration side", async () => {
+  const { root, accepted } = await fixture()
+  const expected = await taskReviewDiff(root, { planBranch: "plan", planPath: PLAN_PATH })
+  // An unqualified `plan` now resolves to this tag, whose single base would hide the recovery.
+  await gitOk(root, ["tag", "plan", accepted])
+  expect(await revParse(root, "plan")).toBe(accepted)
+  expect(await taskReviewDiff(root, { planBranch: "plan", planPath: PLAN_PATH })).toEqual(expected)
+  expect(expected.bases).toHaveLength(2)
+})
+
+test("a missing plan branch fails closed even when a same-named tag exists", async () => {
+  const { root, accepted } = await fixture()
+  await gitOk(root, ["tag", "only-a-tag", accepted])
+  await expect(
+    taskReviewDiff(root, { planBranch: "only-a-tag", planPath: PLAN_PATH }),
+  ).rejects.toThrow("refused: no local branch refs/heads/only-a-tag")
 })
 
 async function repository(): Promise<string> {
@@ -171,10 +189,11 @@ test("inherited pathspec overrides cannot leak the plan record or lockfiles into
   await write(root, "dir/bun.lock", "nested lock\n")
   await write(root, "a.ts", "reviewed source\n")
   await commitAll(root, "test: record, lockfiles and source")
+  await gitOk(root, ["branch", "reviewed", base])
   const saved = Object.keys(PATHSPEC_OVERRIDES).map((name) => [name, process.env[name]] as const)
   Object.assign(process.env, PATHSPEC_OVERRIDES)
   try {
-    const { diff } = await taskReviewDiff(root, { planBranch: base, planPath: PLAN_PATH })
+    const { diff } = await taskReviewDiff(root, { planBranch: "reviewed", planPath: PLAN_PATH })
     const direct = await diffOmittingLockfiles(root, base, "HEAD", [PLAN_PATH])
     for (const text of [diff, direct]) {
       expect(text).toContain("+reviewed source")
