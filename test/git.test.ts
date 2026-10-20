@@ -3,6 +3,7 @@ import { chmod, lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/p
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import process from "node:process"
+import { buildDirectory } from "../src/execution.ts"
 import {
   commitAll,
   git,
@@ -16,6 +17,7 @@ import {
   withDisposableScratchCheckout,
   withDisposableWorktree,
 } from "../src/git.ts"
+import { removeFixtures } from "./execution.ts"
 
 /** Larger than a pipe buffer, so Git exiting without reading stdin raises EPIPE. */
 const LARGE_INPUT_BYTES = 1_048_576
@@ -35,7 +37,7 @@ const OWNER_ALL = 0o700
 const roots: string[] = []
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await removeFixtures(roots.splice(0))
 })
 
 /** A committed repository whose post-checkout hook drops a marker into every new checkout. */
@@ -144,6 +146,16 @@ test("a scratch checkout lives in fresh scratch and deletes it on every exit", a
     ),
   )
   expect(scratchLeft).toEqual([false, false])
+  // Neither checkout's unique build output outlives it.
+  const buildLeft = await Promise.all(
+    checkouts.map((directory) =>
+      lstat(buildDirectory(directory)).then(
+        () => true,
+        () => false,
+      ),
+    ),
+  )
+  expect(buildLeft).toEqual([false, false])
   expect(await registeredWorktrees(root)).toBe(1)
 })
 

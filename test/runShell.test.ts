@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { access, mkdtemp, realpath, rm } from "node:fs/promises"
+import { access, mkdtemp, realpath } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { buildDirectory } from "../src/execution.ts"
 import { runShell } from "../src/runShell.ts"
+import { removeFixtures } from "./execution.ts"
 
 const TIMEOUT_MS = 100
 const OUTPUT_LIMIT_EXIT_CODE = 124
@@ -176,7 +177,7 @@ test("inherited Git repository and index overrides never redirect Git inside a g
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
     }
-    await rm(root, { recursive: true, force: true })
+    await removeFixtures([root])
   }
 })
 

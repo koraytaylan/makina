@@ -19,6 +19,7 @@ import {
   verificationShellRestricted,
   verifiedGate,
 } from "../src/verification.ts"
+import { removeFixtures } from "./execution.ts"
 
 const roots: string[] = []
 const EXECUTABLE_MODE = 0o755
@@ -26,7 +27,7 @@ const SHORT_PROOF_TIMEOUT_MS = 30
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/u
 const SHA256_HEX_LENGTH = 64
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await removeFixtures(roots.splice(0))
 })
 
 test("architect verification authority allows all gates and imposes no tool restrictions", () => {

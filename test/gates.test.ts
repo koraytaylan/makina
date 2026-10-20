@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
@@ -8,6 +8,7 @@ import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import type { Gate } from "../src/types.ts"
 import { failureFingerprint } from "../src/verification.ts"
+import { removeFixtures } from "./execution.ts"
 
 const SHORT_GATE_TIMEOUT_MS = 30
 const ABORT_AFTER_MS = 100
@@ -16,7 +17,7 @@ const RESET = "\u001b[0m"
 const roots: string[] = []
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await removeFixtures(roots.splice(0))
 })
 
 /** A Git checkout whose `out/` directory is ignored preparation output. */
