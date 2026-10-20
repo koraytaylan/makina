@@ -1355,17 +1355,22 @@ async function prepareTask(deps: FactoryDeps, options: TaskRunOptions): Promise<
   tstate.worktree = context.worktree
   tstate.branch = context.taskBranch
   await saveCheckpoint(root, checkpoint)
-  // Git scans the shared worktree registry during add/remove; partial sibling registrations are unsafe.
-  await serialized(() => attachTaskWorktree(context))
+  await attachTaskWorktree(context)
   await claimTask(context)
   context.instructions = await collectInstructionFiles(context.worktree, task.touches)
   return context
 }
 
-/** Preserve an existing task checkout or reattach its branch before creating a new task branch. */
+/**
+ * Preserve an existing task checkout or reattach its branch before creating a
+ * new task branch. Worktree registration runs only under the process-wide
+ * worktree serializer; the landing lock is held just long enough to read a
+ * settled plan-branch tip, so a new branch never forks between a landing's
+ * merge and its record commit.
+ */
 async function attachTaskWorktree(context: TaskRunContext): Promise<void> {
   const { root, log } = context.deps
-  const { task, worktree, taskBranch, checkpoint } = context
+  const { task, worktree, taskBranch, checkpoint, serialized } = context
   if (await pathPresent(worktree)) {
     log(`task ${task.id}: resuming in existing worktree`)
     return
@@ -1375,8 +1380,9 @@ async function attachTaskWorktree(context: TaskRunContext): Promise<void> {
     log(`task ${task.id}: reattached worktree on ${taskBranch}`)
     return
   }
+  const forkPoint = await serialized(() => revParse(root, checkpoint.planBranch))
   await serializedWorktree(() =>
-    gitOk(root, ["worktree", "add", "-b", taskBranch, worktree, checkpoint.planBranch]),
+    gitOk(root, ["worktree", "add", "-b", taskBranch, worktree, forkPoint]),
   )
   log(`task ${task.id}: worktree on ${taskBranch}`)
 }
