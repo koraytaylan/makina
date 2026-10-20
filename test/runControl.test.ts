@@ -42,7 +42,7 @@ function within<T>(promise: Promise<T>, timeoutMs = 5000): Promise<T> {
   ])
 }
 
-test("a dashboard stop marker interrupts every tracked session immediately", async () => {
+test("a chat stop marker interrupts every tracked session immediately and names its route", async () => {
   const root = await fixture()
   const interrupts: string[] = []
   const sessions = new Set(["child-a", "child-b"])
@@ -55,14 +55,38 @@ test("a dashboard stop marker interrupts every tracked session immediately", asy
   })
   try {
     const stopped = aborted(monitor.controller.signal)
-    await writeFile(stopRequestPath(root, "0001-a"), "now\n")
+    await writeFile(
+      stopRequestPath(root, "0001-a"),
+      `${JSON.stringify({ source: "chat", requestedAt: Date.now() })}\n`,
+    )
     await within(stopped)
     expect(interrupts.toSorted((left, right) => left.localeCompare(right))).toEqual([
       "child-a",
       "child-b",
     ])
     expect((monitor.controller.signal.reason as Error).message).toBe(
-      "stop requested from the dashboard",
+      "stop requested from /makina-stop-plan",
+    )
+  } finally {
+    monitor.dispose()
+  }
+})
+
+test("a legacy timestamp-only marker still stops the run without crediting the dashboard", async () => {
+  const root = await fixture()
+  const monitor = startStopMonitor({
+    root,
+    slug: "0001-a",
+    api: fakeApi([]),
+    sessions: new Set(),
+    log: () => undefined,
+  })
+  try {
+    const stopped = aborted(monitor.controller.signal)
+    await writeFile(stopRequestPath(root, "0001-a"), "now\n")
+    await within(stopped)
+    expect((monitor.controller.signal.reason as Error).message).toBe(
+      "stop requested from an unattributed stop marker",
     )
   } finally {
     monitor.dispose()

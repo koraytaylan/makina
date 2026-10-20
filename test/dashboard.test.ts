@@ -613,11 +613,11 @@ test("keeps malformed, historical, and duplicate-id packets in filename order", 
 
 test("requests a safe stop only when a run lock exists", async () => {
   root = join(tmpdir(), `makina-dashboard-stop-${crypto.randomUUID()}`)
-  await expect(requestStop(root, "0001-plan")).rejects.toThrow("no active Makina run")
+  await expect(requestStop(root, "0001-plan", "dashboard")).rejects.toThrow("no active Makina run")
   const runDir = join(root, ".makina", "factory", "0001-plan")
   await mkdir(runDir, { recursive: true })
   await writeFile(join(runDir, "run.lock"), "active\n")
-  await requestStop(root, "0001-plan")
+  await requestStop(root, "0001-plan", "dashboard")
   expect(await Bun.file(join(runDir, "stop.requested")).exists()).toBe(true)
 })
 

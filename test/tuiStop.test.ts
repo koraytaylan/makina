@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import process from "node:process"
 import type {
   DialogConfirmOptions,
   KeymapCommand,
@@ -9,7 +10,7 @@ import type {
 } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { approvalStopPath, liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
-import { stopRequestPath } from "../src/checkpoint.ts"
+import { stopRequestPath, stopRequestReason } from "../src/checkpoint.ts"
 import { gitOk, repositoryRoot } from "../src/git.ts"
 import { registerStopCommand, stopOutcome } from "../src/tuiStop.ts"
 
@@ -106,7 +107,7 @@ async function fixture(options: {
   return { root, commands, interrupts, dialogs, completion: completion.promise }
 }
 
-function within<T>(promise: Promise<T>, timeoutMs = 5_000): Promise<T> {
+function within<T>(promise: Promise<T>, timeoutMs = 5000): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(
       () => reject(new Error("timed out waiting for the stop command")),
@@ -185,7 +186,9 @@ test("writes a stop marker for a live factory run before interrupting sessions",
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion)
   expect(h.dialogs[0]?.message).toContain("Makina stop markers will be written for: 0001-a")
-  expect(await Bun.file(stopRequestPath(h.root, "0001-a")).exists()).toBe(true)
+  expect(await stopRequestReason(h.root, "0001-a")).toBe(
+    "stop requested from the /makina-stop kill switch",
+  )
   expect(h.interrupts).toEqual(["ses-a"])
   expect(toast.message).toContain("stop requested for 0001-a")
 })

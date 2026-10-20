@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, Info as ToolInfo } from "@opencode/plugin/promise/tool"
@@ -13,7 +14,7 @@ import {
   readAutoResumeMarker,
   writeAutoResumeMarker,
 } from "../src/backgroundRun.ts"
-import { acquireLock, requestStop, stopRequestPath } from "../src/checkpoint.ts"
+import { acquireLock, requestStop, stopRequestPath, stopRequestReason } from "../src/checkpoint.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
@@ -109,8 +110,8 @@ class CommandSessions implements SessionApi {
   private readonly actorSignals = new Map<string, AbortController>()
 
   /** Place a session in another folder, such as one outside Git. */
-  locate(sessionID: string, directory: string): void {
-    this.directories.set(sessionID, directory)
+  locate(sessionId: string, directory: string): void {
+    this.directories.set(sessionId, directory)
   }
 
   private admissionUnavailable(): boolean {
@@ -389,7 +390,7 @@ test("makina-stop-plan writes the kill-switch marker for the requested run", asy
       prompt: { text: "/makina-stop-plan 1" },
       delivery: "steer",
     } as never)
-    expect(await Bun.file(stopRequestPath(root, RESULT_SLUG)).exists()).toBe(true)
+    expect(await stopRequestReason(root, RESULT_SLUG)).toBe("stop requested from /makina-stop-plan")
     expect(await api.waitForNoticeContaining("Stop requested for 0001-result")).toMatchObject({
       resume: false,
     })
@@ -585,7 +586,7 @@ test("a dashboard stop request stops the background run at a boundary and resume
   await repository()
   const api = new CommandSessions()
   const { tool } = await command(api)
-  api.onDevelop = () => requestStop(root, RESULT_SLUG)
+  api.onDevelop = () => requestStop(root, RESULT_SLUG, "dashboard")
   expect(await executeFactory(tool)).toContain("stopped safely:")
   const state = await Bun.file(join(root, ".makina/factory/0001-result/state.json")).json()
   expect(state.phase).toBe("stopped")

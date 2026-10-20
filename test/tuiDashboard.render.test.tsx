@@ -8,6 +8,7 @@ import { MarkdownRenderable, RGBA, ScrollBoxRenderable, TextRenderable } from "@
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
+import { acquireLock, stopRequestReason } from "../src/checkpoint.ts"
 import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
@@ -1201,6 +1202,24 @@ test("a live run is refused without creating a session or sending a command", as
   expect(services.toasts).toEqual([
     expect.objectContaining({ message: `${SLUG} is already running.` }),
   ])
+})
+
+test("a dashboard stop writes a marker attributed to the dashboard", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) => plans.map((plan) => ({ ...plan, execution: "running" })))
+  const harness = await renderDashboard()
+  await waitFrame("Execution: running")
+  const services = recordingRunServices(harness)
+  Object.assign(harness.context.ui, { dialog: { confirm: () => Promise.resolve(true) } })
+  const release = await acquireLock(root, SLUG)
+  try {
+    harness.run("stop")
+    await settle()
+    expect(await stopRequestReason(root, SLUG)).toBe("stop requested from the dashboard")
+    expect(services.toasts).toEqual([expect.objectContaining({ title: "Stop requested" })])
+  } finally {
+    await release()
+  }
 })
 
 test("a run without a selected model is refused rather than using a catalog default", async () => {

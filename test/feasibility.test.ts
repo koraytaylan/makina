@@ -408,7 +408,7 @@ test(
     // The lock is held before preflight, so the kill switch can target the run mid-witness.
     await fileAppears(started)
     expect(await runLockIsLive(root, SLUG)).toBe(true)
-    await requestStop(root, SLUG)
+    await requestStop(root, SLUG, "dashboard")
     expect(await report).toBe("stopped safely before admission: stop requested from the dashboard")
     expect(await runLockIsLive(root, SLUG)).toBe(false)
     expect(h.create).not.toHaveBeenCalled()

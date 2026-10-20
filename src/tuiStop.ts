@@ -202,7 +202,7 @@ function runMarker(root: string, plan: StopPlan): StopMarker {
   return {
     label: plan.slug,
     detail: lockDetail(plan.slug, plan.lockError),
-    request: () => requestStop(root, plan.slug),
+    request: () => requestStop(root, plan.slug, "kill-switch"),
   }
 }
 

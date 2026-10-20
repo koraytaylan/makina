@@ -1,12 +1,16 @@
 import { readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { stopRequested, taskState } from "./checkpoint.ts"
+import {
+  isStopRequestReason,
+  stopRequested,
+  stopRequestReasonSync,
+  type taskState,
+} from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { withFrontmatter } from "./plan.ts"
 import { type FactoryActivity, writeFactoryActivity } from "./progress.ts"
 import type { InstructionFiles } from "./prompts.ts"
 import { repairRunPlanRecord } from "./repair.ts"
-import { DASHBOARD_STOP_REASON } from "./runControl.ts"
 import {
   finishRoleSession,
   type SessionApi,
@@ -264,7 +268,7 @@ export function compactFindings(findings: Finding[]): Finding[] {
   )
 }
 
-/** A run stops once its signal aborts or the plan's dashboard stop marker is persisted. */
+/** A run stops once its signal aborts or the plan's kill-switch marker is persisted. */
 export function runStopRequested(deps: FactoryDeps): Promise<boolean> {
   if (deps.signal?.aborted) return Promise.resolve(true)
   return stopRequested(deps.root, deps.plan.slug)
@@ -274,14 +278,18 @@ export function runStopRequested(deps: FactoryDeps): Promise<boolean> {
 export function stopCause(deps: FactoryDeps): string {
   if (deps.signal?.aborted) {
     const reason = deps.signal.reason
-    if (reason instanceof Error && reason.message === DASHBOARD_STOP_REASON) {
+    if (reason instanceof Error && isStopRequestReason(reason.message)) {
       return reason.message
     }
     if (reason instanceof Error && reason.message) return `interrupted: ${reason.message}`
     if (typeof reason === "string" && reason.trim() !== "") return `interrupted: ${reason}`
     return "interrupted by the host or tool"
   }
-  return DASHBOARD_STOP_REASON
+  // The marker was seen before the stop monitor's next poll aborted the signal.
+  return (
+    stopRequestReasonSync(deps.root, deps.plan.slug) ??
+    "stop requested by a kill-switch marker that was removed before its source was read"
+  )
 }
 
 /**

@@ -1098,7 +1098,7 @@ test(
       {
         name: "slow",
         scope: "task",
-        command: `if [ ! -e '${once}' ]; then : > '${once}' && printf now > '${marker}' && sleep ${gateDelaySeconds}; fi`,
+        command: `if [ ! -e '${once}' ]; then : > '${once}' && printf '%s' '{"source":"dashboard"}' > '${marker}' && sleep ${gateDelaySeconds}; fi`,
       },
     ]
     // Even a host that cannot interrupt the coordinator's tool call must not defer the stop.
@@ -1147,7 +1147,7 @@ test(
           // The stop lands while the reviewer is mid-turn; the verdict it sends
           // only after the host interrupts it must not count.
           const interrupted = h.api.interrupted.length
-          await requestStop(h.root, "0001-add-math-module")
+          await requestStop(h.root, "0001-add-math-module", "dashboard")
           await pollUntil(
             () => h.api.interrupted.length > interrupted,
             Date.now() + INTERRUPT_WAIT_MS,
@@ -2901,7 +2901,7 @@ test(
       if (prompt.includes("; final cross-cutting review;")) finals++
       if (!stopped) {
         stopped = true
-        await requestStop(h.root, "0001-add-math-module")
+        await requestStop(h.root, "0001-add-math-module", "dashboard")
       }
       return boundedReceipt(prompt)
     })
@@ -4408,6 +4408,7 @@ test(
       integration: () => verdictReply("REJECT", [{ title: "keep finding", severity: "major" }]),
       integrationFix: async ({ prompt }) => {
         fixes += 1
+        // A legacy timestamp-only marker still stops the run, but is not credited to the dashboard.
         await writeFile(stopRequestPath(h.root, "0001-add-math-module"), "now\n")
         await writeFile(join(checkoutOf(prompt), "docs", `stop-fix-${fixes}.md`), "fixed\n")
         return "Fix committed; the host must review again."
@@ -4416,12 +4417,12 @@ test(
     h.config.integrationReviewIterations = 2
     const report = await h.run()
     expect(report).toContain("stopped safely after integration review")
-    expect(report).toContain("reason: stop requested from the dashboard")
+    expect(report).toContain("reason: stop requested from an unattributed stop marker")
     expect(report).toContain("last action: round 1: review rejected 1 blocking finding(s)")
     expect(report).toContain("the plan is not landed")
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
     expect(checkpoint?.phase).toBe("stopped")
-    expect(checkpoint?.stopReason).toBe("stop requested from the dashboard")
+    expect(checkpoint?.stopReason).toBe("stop requested from an unattributed stop marker")
     expect(checkpoint?.integration?.lastDetail).toContain("review rejected 1 blocking finding(s)")
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -4432,7 +4433,8 @@ test(
   async () => {
     const h = await harness("stop-reason-task", "true", {
       develop: async ({ prompt }) => {
-        await requestStop(h.root, "0001-add-math-module")
+        // A chat stop is recorded as such, never credited to the dashboard.
+        await requestStop(h.root, "0001-add-math-module", "chat")
         return devWork(prompt)
       },
       review: ACCEPT,
@@ -4440,11 +4442,12 @@ test(
     })
     const report = await h.run()
     expect(report).toContain("stopped safely:")
-    expect(report).toContain("reason: stop requested from the dashboard")
+    expect(report).toContain("reason: stop requested from /makina-stop-plan")
+    expect(report).not.toContain("dashboard")
     expect(report).toContain("in-flight role work was interrupted")
     expect(report).not.toContain("finished before stopping")
     expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.stopReason).toBe(
-      "stop requested from the dashboard",
+      "stop requested from /makina-stop-plan",
     )
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -5000,7 +5003,7 @@ test(
       onPlanMerge: async (count) => {
         if (count !== MERGES_BEFORE_INTERRUPTION) return
         const interrupted = h.api.interrupted.length
-        await requestStop(h.root, PLAN_SLUG)
+        await requestStop(h.root, PLAN_SLUG, "dashboard")
         await pollUntil(
           () => h.api.interrupted.length > interrupted,
           Date.now() + INTERRUPT_WAIT_MS,
@@ -5179,7 +5182,7 @@ test("safe stops preserve landed tasks and resume the remaining work", async () 
     develop: async ({ prompt }) => {
       if (shouldStop()) {
         control.stop = false
-        await requestStop(control.root, "0001-add-math-module")
+        await requestStop(control.root, "0001-add-math-module", "dashboard")
       }
       return devWork(prompt)
     },
@@ -5420,7 +5423,7 @@ test("a real failure coinciding with a dashboard stop keeps the stop label and n
       integrationFix: async ({ prompt }) => {
         fixes += 1
         if (fixes > 1) {
-          await requestStop(h.root, "0001-add-math-module")
+          await requestStop(h.root, "0001-add-math-module", "dashboard")
           throw new Error("fixer unavailable")
         }
         await writeFile(join(checkoutOf(prompt), "docs", "first-fix.md"), "fixed\n")

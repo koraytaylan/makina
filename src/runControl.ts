@@ -1,4 +1,4 @@
-import { stopRequested } from "./checkpoint.ts"
+import { stopRequestReason } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { ignoreRejection } from "./noop.ts"
 import { boundedTurn, type SessionApi } from "./sessions.ts"
@@ -8,11 +8,6 @@ const STOP_POLL_INTERVAL_MS = 500
 const STOP_INTERRUPT_TIMEOUT_MS = 30_000
 /** Stop cause recorded when the caller's signal aborts without a usable reason. */
 const PARENT_ABORT_FALLBACK = "parent signal aborted"
-/**
- * Stop cause the monitor records when the dashboard stop marker appears; the
- * factory matches it to name a marker-driven stop.
- */
-export const DASHBOARD_STOP_REASON = "stop requested from the dashboard"
 
 export interface StopMonitor {
   /** Run cancellation signal observed by prompts, reviews, and gates. */
@@ -34,7 +29,7 @@ export function parentAbortCause(reason: unknown): string {
 }
 
 /**
- * Watch the dashboard stop marker and the caller's signal independently of any
+ * Watch the plan's kill-switch marker and the caller's signal independently of any
  * scheduler boundary. A stop snapshots the tracked role sessions, aborts the
  * run signal in the same tick so prompts and gates unwind immediately, and
  * sends every snapshotted session a bounded host interrupt; a hung or failed
@@ -85,9 +80,10 @@ export function startStopMonitor(options: {
 
   const timer = setInterval(() => {
     ignoreRejection(
-      stopRequested(options.root, options.slug)
-        .then((requested) => {
-          if (requested) ignoreRejection(stop(DASHBOARD_STOP_REASON))
+      stopRequestReason(options.root, options.slug)
+        .then((reason) => {
+          // The reason names the route that wrote the marker (dashboard, chat or kill switch).
+          if (reason) ignoreRejection(stop(reason))
         })
         .catch((error) => options.log(`stop monitor failed: ${errorMessage(error)}`)),
     )

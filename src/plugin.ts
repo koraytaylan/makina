@@ -1147,7 +1147,7 @@ async function stopCommand(api: SessionApi, input: CommandInvocation): Promise<v
     const raw = (input.prompt.text ?? "").trim().replace(stopPlanCommandPrefixPattern, "").trim()
     if (raw === "") throw new Error("pass a plan: /makina-stop-plan <plan>")
     const slug = basename(await resolvePlanDir(root, raw))
-    await requestStop(root, slug)
+    await requestStop(root, slug, "chat")
     await notify.notice(
       `Stop requested for ${slug}: the host interrupts active role turns and gates; landed work is preserved.`,
     )

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import {
   type FileHandle,
   mkdir,
@@ -72,12 +73,33 @@ export function stopRequestPath(root: string, slug: string): string {
   return join(slugDir(root, slug), "stop.requested")
 }
 
+/** Every route that can write a run's kill-switch marker. */
+export const STOP_SOURCES = ["dashboard", "chat", "kill-switch"] as const
+
+/** The route that requested a run stop; it is recorded so the run names its actual cause. */
+export type StopSource = (typeof STOP_SOURCES)[number]
+
+const STOP_SOURCE_SET: ReadonlySet<string> = new Set(STOP_SOURCES)
+
+/** Human description of each stop route, as it appears after {@link STOP_REASON_PREFIX}. */
+const STOP_SOURCE_DESCRIPTIONS: Readonly<Record<StopSource, string>> = {
+  dashboard: "the dashboard",
+  chat: "/makina-stop-plan",
+  "kill-switch": "the /makina-stop kill switch",
+}
+
+/** Description for a legacy timestamp-only or unreadable marker; it still stops the run. */
+const UNATTRIBUTED_STOP_SOURCE = "an unattributed stop marker"
+
+/** Prefix shared by every marker-driven stop reason, so the factory recognizes them all. */
+export const STOP_REASON_PREFIX = "stop requested from "
+
 /**
  * Write the kill-switch marker for a live run so its stop monitor interrupts
- * every session at once.
+ * every session at once; the marker records which route requested the stop.
  * @throws {Error} When no live run owns the lock, including a crashed run's stale lock.
  */
-export async function requestStop(root: string, slug: string): Promise<void> {
+export async function requestStop(root: string, slug: string, source: StopSource): Promise<void> {
   if (!(await runLockIsLive(root, slug))) {
     const stale = await stat(runLockPath(root, slug)).then(
       () => ` (stale lock at ${runLockPath(root, slug)})`,
@@ -85,7 +107,10 @@ export async function requestStop(root: string, slug: string): Promise<void> {
     )
     throw new Error(`no active Makina run for ${slug}${stale}`)
   }
-  await writeFile(stopRequestPath(root, slug), `${Date.now()}\n`)
+  await writeFile(
+    stopRequestPath(root, slug),
+    `${JSON.stringify({ source, requestedAt: Date.now() })}\n`,
+  )
 }
 
 /** Check for the kill-switch marker; an unavailable marker is treated as absent. */
@@ -94,6 +119,60 @@ export function stopRequested(root: string, slug: string): Promise<boolean> {
     () => true,
     () => false,
   )
+}
+
+/**
+ * The stop reason a present kill-switch marker names, or undefined when no
+ * marker exists. A legacy or unreadable marker still counts as a stop and is
+ * reported as unattributed rather than credited to a route that did not send it.
+ */
+export async function stopRequestReason(root: string, slug: string): Promise<string | undefined> {
+  let text: string
+  try {
+    text = await readFile(stopRequestPath(root, slug), "utf8")
+  } catch (error) {
+    return unreadableMarkerReason(error)
+  }
+  return stopReasonFor(markerSource(text))
+}
+
+/**
+ * Synchronous {@link stopRequestReason} for a cause that must be named without
+ * awaiting; it reads one small marker file only when a run is already stopping.
+ */
+export function stopRequestReasonSync(root: string, slug: string): string | undefined {
+  let text: string
+  try {
+    text = readFileSync(stopRequestPath(root, slug), "utf8")
+  } catch (error) {
+    return unreadableMarkerReason(error)
+  }
+  return stopReasonFor(markerSource(text))
+}
+
+/** Whether an abort reason was produced from a kill-switch marker. */
+export function isStopRequestReason(reason: string): boolean {
+  return reason.startsWith(STOP_REASON_PREFIX)
+}
+
+/** A missing marker is no stop; any other read failure is still a stop, just unattributed. */
+function unreadableMarkerReason(error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : stopReasonFor(undefined)
+}
+
+function stopReasonFor(source: StopSource | undefined): string {
+  return `${STOP_REASON_PREFIX}${source ? STOP_SOURCE_DESCRIPTIONS[source] : UNATTRIBUTED_STOP_SOURCE}`
+}
+
+function markerSource(text: string): StopSource | undefined {
+  try {
+    const { source } = JSON.parse(text) as { source?: unknown }
+    return typeof source === "string" && STOP_SOURCE_SET.has(source)
+      ? (source as StopSource)
+      : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** Remove a previous stop marker before resuming; a missing marker is harmless. */

@@ -6,16 +6,24 @@ import process from "node:process"
 import {
   acquireLock,
   ensureGitignore,
+  isStopRequestReason,
   loadCheckpoint,
   requestStop,
+  STOP_SOURCES,
+  type StopSource,
   saveCheckpoint,
   slugDir,
   stopRequestPath,
+  stopRequestReason,
+  stopRequestReasonSync,
   taskState,
 } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { CHECKPOINT_PHASES, type Checkpoint, TASK_STAGES } from "../src/types.ts"
+
+/** Reason a legacy timestamp-only or unparsable stop marker yields. */
+const UNATTRIBUTED_STOP_REASON = "stop requested from an unattributed stop marker"
 
 const OLD_LOCK_TIME = new Date(0)
 const NONEXISTENT_PID = 2_147_483_647
@@ -307,20 +315,22 @@ test("an unparsable snapshot reports the parser message without a class prefix a
 
 test("a stop request needs a live run and refuses a crashed run's stale lock", async () => {
   await fixture()
-  await expect(requestStop(root, "0001-a")).rejects.toThrow("no active Makina run for 0001-a")
+  await expect(requestStop(root, "0001-a", "dashboard")).rejects.toThrow(
+    "no active Makina run for 0001-a",
+  )
   const dir = slugDir(root, "0001-a")
   await mkdir(dir, { recursive: true })
   const lock = join(dir, "run.lock")
   await writeFile(lock, JSON.stringify({ pid: NONEXISTENT_PID }))
   await utimes(lock, OLD_LOCK_TIME, OLD_LOCK_TIME)
-  await expect(requestStop(root, "0001-a")).rejects.toThrow(
+  await expect(requestStop(root, "0001-a", "dashboard")).rejects.toThrow(
     `no active Makina run for 0001-a (stale lock at ${lock})`,
   )
   expect(await Bun.file(stopRequestPath(root, "0001-a")).exists()).toBe(false)
   await rm(lock)
   const release = await acquireLock(root, "0001-a")
   try {
-    await requestStop(root, "0001-a")
+    await requestStop(root, "0001-a", "dashboard")
     expect(await Bun.file(stopRequestPath(root, "0001-a")).exists()).toBe(true)
   } finally {
     await release()
@@ -334,11 +344,42 @@ test("acquiring the lock clears a leftover marker but a stop sent once the lock 
   const release = await acquireLock(root, "0001-a")
   try {
     expect(await Bun.file(stopRequestPath(root, "0001-a")).exists()).toBe(false)
-    await requestStop(root, "0001-a")
+    await requestStop(root, "0001-a", "dashboard")
   } finally {
     await release()
   }
   expect(await Bun.file(stopRequestPath(root, "0001-a")).exists()).toBe(true)
+})
+
+test("a stop marker names the route that wrote it, and a legacy marker stays a stop", async () => {
+  await fixture()
+  expect(await stopRequestReason(root, "0001-a")).toBeUndefined()
+  expect(stopRequestReasonSync(root, "0001-a")).toBeUndefined()
+  const release = await acquireLock(root, "0001-a")
+  try {
+    const expected: Record<StopSource, string> = {
+      dashboard: "stop requested from the dashboard",
+      chat: "stop requested from /makina-stop-plan",
+      "kill-switch": "stop requested from the /makina-stop kill switch",
+    }
+    await forEachSequentially(STOP_SOURCES, async (source) => {
+      await requestStop(root, "0001-a", source)
+      expect(await stopRequestReason(root, "0001-a")).toBe(expected[source])
+      expect(stopRequestReasonSync(root, "0001-a")).toBe(expected[source])
+      expect(isStopRequestReason(expected[source])).toBe(true)
+    })
+  } finally {
+    await release()
+  }
+  await forEachSequentially(
+    ["1700000000000\n", "", '{"source":"elsewhere"}', "null"],
+    async (legacy) => {
+      await writeFile(stopRequestPath(root, "0001-a"), legacy)
+      expect(await stopRequestReason(root, "0001-a")).toBe(UNATTRIBUTED_STOP_REASON)
+      expect(stopRequestReasonSync(root, "0001-a")).toBe(UNATTRIBUTED_STOP_REASON)
+    },
+  )
+  expect(isStopRequestReason("interrupted: plugin unloaded")).toBe(false)
 })
 
 const SCAFFOLD_IGNORE = "/*\n!/.gitignore\n"

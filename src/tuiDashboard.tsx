@@ -1362,7 +1362,7 @@ async function requestDashboardStop(options: {
     return
   }
   try {
-    await requestStop(props.root, plan.slug)
+    await requestStop(props.root, plan.slug, "dashboard")
     await reload()
     await props.context.ui.toast.show({
       title: "Stop requested",
