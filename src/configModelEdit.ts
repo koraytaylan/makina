@@ -30,8 +30,12 @@ function editedRoleModel(text: string, role: ModelRole, model: string | null): s
     if (parse(text).models !== undefined) {
       throw new ConfigEditError(`Use a [models] table before editing the ${role} model.`)
     }
-    spliceTomlLines(split, split.lines.length, 0, [
-      "",
+    // Append before trailing blank lines so a final newline stays final and an
+    // empty file gains no leading blank line; one blank line separates the table.
+    let insertAt = split.lines.length
+    while (insertAt > 0 && split.lines[insertAt - 1].trim() === "") insertAt -= 1
+    spliceTomlLines(split, insertAt, 0, [
+      ...(insertAt > 0 ? [""] : []),
       "[models]",
       `${role} = ${JSON.stringify(model)}`,
     ])

@@ -186,8 +186,27 @@ test("a CRLF file gains a models table with CRLF endings", () => {
   expect(next.split(CRLF)).toEqual([
     'base_branch = "main"',
     "",
-    "",
     "[models]",
     'architect = "example/new"',
+    "",
   ])
+})
+
+test("an empty file gains a models table without leading blank lines", () => {
+  expect(editedArchitectModel("", "example/new")).toBe(
+    linesText(["[models]", 'architect = "example/new"'], "\n"),
+  )
+})
+
+test("a newline-terminated file gains a models table after exactly one blank line", () => {
+  for (const ending of ["\n", CRLF]) {
+    const setting = "concurrency = 2"
+    expect(editedArchitectModel(linesText([setting], ending), "example/new")).toBe(
+      linesText([setting, "", "[models]", 'architect = "example/new"'], ending),
+    )
+    // Existing trailing blank lines stay after the appended table.
+    expect(editedArchitectModel(linesText([setting, ""], ending), "example/new")).toBe(
+      linesText([setting, "", "[models]", 'architect = "example/new"', ""], ending),
+    )
+  }
 })
