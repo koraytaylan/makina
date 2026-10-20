@@ -5,6 +5,7 @@ import { basename, join } from "node:path"
 import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import { parseFactoryConfig } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
 import { sessionLocation } from "../src/sessions.ts"
@@ -419,6 +420,23 @@ test("config tool edits the session's checkout root when root is omitted", async
   expect(read.config.concurrency).toBe(EDITED_CONCURRENCY)
 })
 
+test("config tool reports an existing empty factory.toml as present with default settings", async () => {
+  const config = await fixture()
+  await mkdir(join(root, ".makina"), { recursive: true })
+  await writeFile(join(root, ".makina/factory.toml"), "")
+  const read = JSON.parse((await config({ action: "get", root })).content) as {
+    ok: boolean
+    exists: boolean
+    config: unknown
+  }
+  expect(read).toEqual({ ok: true, exists: true, config: parseFactoryConfig("") })
+  await rm(join(root, ".makina/factory.toml"))
+  const missing = JSON.parse((await config({ action: "get", root })).content) as {
+    exists: boolean
+  }
+  expect(missing.exists).toBe(false)
+})
+
 test("config tool refuses a subdirectory root instead of writing a config nothing reads", async () => {
   const config = await fixture()
   const nested = join(root, "src")
@@ -457,7 +475,8 @@ test("config tool refuses another repository's root and a non-Git session", asyn
       error: string
     }
     expect(unbound.ok).toBe(false)
-    expect(unbound.error).toContain("is not a git repository")
+    // The single documented refusal every command shares, without a tool-specific variant.
+    expect(unbound.error).toBe(`refused: ${outside} is not a git repository`)
   } finally {
     await rm(other, { recursive: true, force: true })
     await rm(outside, { recursive: true, force: true })

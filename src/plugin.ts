@@ -25,6 +25,7 @@ import {
 import {
   factoryConfigPath,
   parseFactoryConfig,
+  readFactoryConfig,
   readFactoryConfigText,
   writeFactoryConfigText,
 } from "./config.ts"
@@ -827,6 +828,7 @@ function addValidatePlanTool(editor: ToolEditor, api: SessionApi): void {
       properties: {
         path: {
           type: "string",
+          minLength: 1,
           description: "Plan directory, absolute or relative to root",
         },
         root: {
@@ -850,7 +852,7 @@ async function validatePlanTool(
   execution: Pick<ToolContext, "sessionID" | "signal">,
 ): Promise<{ content: string }> {
   const input = (rawInput ?? {}) as { path?: unknown; root?: unknown }
-  if (typeof input.path !== "string") {
+  if (typeof input.path !== "string" || input.path.trim() === "") {
     return toolResult({ ok: false, issues: ["path is required"] })
   }
   if (input.root !== undefined && (typeof input.root !== "string" || !isAbsolute(input.root))) {
@@ -966,16 +968,22 @@ async function configTool(
     return toolResult({ ok: false, error: errorMessage(error) })
   }
   const path = factoryConfigPath(root)
-  let text: string
+  let settings: { text: string; exists: boolean }
   try {
-    text = await readFactoryConfigText(root)
+    settings = await readFactoryConfig(root)
   } catch (error) {
     return toolResult({ ok: false, error: `refused: cannot read ${path}: ${errorMessage(error)}` })
   }
   if (input.action === "get") {
-    return readConfigTool(text)
+    return readConfigTool(settings.text, settings.exists)
   }
-  return writeConfigTool({ log: dependencies.log, root, path, text, values: input.values ?? {} })
+  return writeConfigTool({
+    log: dependencies.log,
+    root,
+    path,
+    text: settings.text,
+    values: input.values ?? {},
+  })
 }
 
 /**
@@ -989,12 +997,7 @@ async function configRoot(
   execution: Pick<ToolContext, "sessionID" | "signal">,
 ): Promise<string> {
   const location = await sessionLocation(api, execution.sessionID, execution.signal)
-  const root = await tryRepositoryRoot(location)
-  if (root === undefined) {
-    throw new Error(
-      `refused: ${location} is not a git repository — the makina factory works inside git repositories only`,
-    )
-  }
+  const root = await repositoryRoot(location)
   if (supplied === undefined) return root
   const [actual, expected] = await Promise.all([
     realpath(supplied).catch(() => resolve(supplied)),
@@ -1027,11 +1030,12 @@ function validateConfigInput(input: {
   }
 }
 
-function readConfigTool(text: string): { content: string } {
+/** Parse the settings for `get`; `exists` reports the file itself, so an empty file is present. */
+function readConfigTool(text: string, exists: boolean): { content: string } {
   try {
-    return toolResult({ ok: true, exists: text !== "", config: parseFactoryConfig(text) })
+    return toolResult({ ok: true, exists, config: parseFactoryConfig(text) })
   } catch (error) {
-    return toolResult({ ok: false, exists: text !== "", error: errorMessage(error) })
+    return toolResult({ ok: false, exists, error: errorMessage(error) })
   }
 }
 

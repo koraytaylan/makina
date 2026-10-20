@@ -19,15 +19,19 @@ interface Tool {
 
 /** Session locations by id; an unknown session has no location metadata. */
 let sessionLocations: Record<string, string> = {}
+/** Host session lookups issued since the fixture was created. */
+let locationLookups = 0
 
 async function fixture(): Promise<Tool> {
   root = await mkdtemp(join(tmpdir(), "makina-plugin-validate-"))
   await gitOk(root, ["init", "-q", "-b", "main"])
   const tools = new Map<string, Tool>()
   sessionLocations = {}
+  locationLookups = 0
   const context = {
     session: {
       get: (input: { sessionID: string }) => {
+        locationLookups += 1
         const directory = sessionLocations[input.sessionID]
         return Promise.resolve(directory ? { location: { directory } } : {})
       },
@@ -232,4 +236,20 @@ test("validate_plan refuses a relative root and an unlocatable session instead o
   expect(unlocated.issues.join("\n")).toContain(
     "cannot determine the session's repository directory",
   )
+})
+
+test("validate_plan refuses a blank path before resolving the session checkout", async () => {
+  const tool = await fixture()
+  sessionLocations["plan-author"] = root
+  const results = await Promise.all(
+    ["", "   "].map(
+      async (path) =>
+        JSON.parse((await tool.execute({ path }, execution("plan-author"))).content) as unknown,
+    ),
+  )
+  expect(results).toEqual([
+    { ok: false, issues: ["path is required"] },
+    { ok: false, issues: ["path is required"] },
+  ])
+  expect(locationLookups).toBe(0)
 })

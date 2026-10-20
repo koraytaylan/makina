@@ -17,12 +17,25 @@ class ConfigError extends Error {}
  */
 const PERMISSION_MODULUS = 0o1_0000
 
+/**
+ * Read the local factory settings and whether the file exists, so a present
+ * empty file is never mistaken for a missing one. Only a missing config reads
+ * as empty text with `exists: false`.
+ * @throws {Error} Any read failure other than a missing file; an unreadable
+ *   file is never treated as empty.
+ */
+export async function readFactoryConfig(root: string): Promise<{ text: string; exists: boolean }> {
+  try {
+    return { text: await readFile(factoryConfigPath(root), "utf8"), exists: true }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    return { text: "", exists: false }
+  }
+}
+
 /** Only a missing config uses defaults; unreadable files must never be treated as empty. */
-export function readFactoryConfigText(root: string): Promise<string> {
-  return readFile(factoryConfigPath(root), "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-    return ""
-  })
+export async function readFactoryConfigText(root: string): Promise<string> {
+  return (await readFactoryConfig(root)).text
 }
 
 /** The local factory settings file every reader and editor uses. */
