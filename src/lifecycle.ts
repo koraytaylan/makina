@@ -8,13 +8,12 @@ import {
   applicableConstraints,
   executionIssue,
   INTEGRATION_EXECUTION,
-  pendingTasks,
   planRecordPrefix,
 } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
 import { git, gitOk, revParse } from "./git.ts"
 import { noop } from "./noop.ts"
-import { taskChecks } from "./planChecks.ts"
+import { pendingTasks, taskChecks } from "./planChecks.ts"
 import type { ExecutionCheck, FactoryConfig, Gate, Plan } from "./types.ts"
 
 /** Exercise pending task routes on accepted prerequisites and integration feasibility on its approved baseline, not product acceptance. */

@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises"
 import { isAbsolute, relative, sep } from "node:path"
 import { isDeepStrictEqual } from "node:util"
-import { parsePlanChecks } from "./planChecks.ts"
+import { parsePlanChecks, pendingTasks } from "./planChecks.ts"
 import type { ExecutionCheck, ExecutionConstraint, Gate, Plan, Task } from "./types.ts"
 
 export const INTEGRATION_EXECUTION = "$integration"
@@ -28,11 +28,6 @@ const LOCATED = /^execution_checks/u
 const UNDECLARED_FIELDS = Symbol("undeclared execution fields")
 
 type ParsedExecutionCheck = ExecutionCheck & { [UNDECLARED_FIELDS]?: string[] }
-
-/** Runnable work not yet accepted: the scope of every execution-readiness witness. */
-export function pendingTasks(plan: Pick<Plan, "tasks">): Task[] {
-  return plan.tasks.filter((task) => !task.gated && task.status !== "done")
-}
 
 /**
  * Constraints a check must prove now: only `$integration` constraints on the

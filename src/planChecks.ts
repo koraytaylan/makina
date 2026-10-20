@@ -113,14 +113,17 @@ function mergeChecks(base: Gate[], approved: Gate[], baseSource: string): Gate[]
   return [...gates.values()]
 }
 
+/** Runnable work not yet accepted: the scope of every execution-readiness witness. */
+export function pendingTasks(plan: Pick<Plan, "tasks">): Task[] {
+  return plan.tasks.filter((task) => !task.gated && task.status !== "done")
+}
+
 /** Reject missing executable authority before spending workers or mutating repository state. */
 export function verificationIssue(plan: Plan, config: FactoryConfig): string | undefined {
   try {
     // Built once, after the first missing-proof check, so that refusal keeps precedence over conflicts.
     let base: Gate[] | undefined
-    for (const task of plan.tasks.filter(
-      (candidate) => !candidate.gated && candidate.status !== "done",
-    )) {
+    for (const task of pendingTasks(plan)) {
       if (!taskChecks(task, config).some((gate) => !NO_OP_COMMAND.test(gate.command.trim()))) {
         return `task '${task.id}' has no approved lightweight proof; add checks to its packet or configure a task-scoped gate before implementation`
       }

@@ -3,10 +3,10 @@ import { join } from "node:path"
 import {
   applicableConstraints,
   INTEGRATION_EXECUTION,
-  pendingTasks,
   planRecordPrefix,
 } from "./executionContract.ts"
 import { git } from "./git.ts"
+import { pendingTasks } from "./planChecks.ts"
 import type { ExecutionCheck, Plan } from "./types.ts"
 
 const REGULAR_FILE_MODES = new Set(["100644", "100755"])

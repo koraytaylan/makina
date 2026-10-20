@@ -24,7 +24,6 @@ import {
   applicableConstraints,
   executionIssue,
   parseExecutionChecks,
-  pendingTasks,
   planRecordPrefix,
 } from "../src/executionContract.ts"
 import {
@@ -36,7 +35,7 @@ import { runGates } from "../src/gates.ts"
 import { gitOk, revParse } from "../src/git.ts"
 import { isolatedCheckout, replayPlanBlockers, runExecutionChecks } from "../src/lifecycle.ts"
 import { loadPlan, validatePlan, withFrontmatter } from "../src/plan.ts"
-import { taskChecks } from "../src/planChecks.ts"
+import { pendingTasks, taskChecks } from "../src/planChecks.ts"
 import { recoverFactoryRun, verifiedExecutionBaseline } from "../src/recover.ts"
 import { RepairDriver } from "../src/repairDriver.ts"
 import type { Gate, Plan } from "../src/types.ts"
