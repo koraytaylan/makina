@@ -1,6 +1,7 @@
 import { join } from "node:path"
 import { ensureGitignore, saveCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { removeBuildDirectory } from "./execution.ts"
 import {
   type FactoryDeps,
   type FactoryExecutionState,
@@ -287,6 +288,14 @@ async function landCompletedPlan(
   await serializedWorktree(() => git(root, ["worktree", "prune"]))
   checkpoint.phase = "landed"
   await saveCheckpoint(root, checkpoint)
+  try {
+    // The integration checkout is gone; failing to drop its build output never fails a landing.
+    await removeBuildDirectory(integrationWorktree)
+  } catch (error) {
+    deps.log(
+      `Factory ${plan.slug}: integration build output cleanup failed: ${errorMessage(error)}`,
+    )
+  }
   await publishActivity(deps, {
     stage: "landing",
     label: "landing plan",

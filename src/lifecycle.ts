@@ -1,4 +1,4 @@
-import { copyFile, lstat, mkdir, rm } from "node:fs/promises"
+import { copyFile, lstat, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
   realOrListedPath,
@@ -10,7 +10,7 @@ import {
 } from "./checkoutSnapshot.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { buildDirectory, executionEnvironment } from "./execution.ts"
+import { executionEnvironment, removeBuildDirectory } from "./execution.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import {
   applicableConstraints,
@@ -348,7 +348,7 @@ export async function isolatedCheckout<T>(
       await environment.dispose()
     } finally {
       // Unlike real task checkouts, witness checkouts never resume or reuse build output.
-      await rm(buildDirectory(directory), { recursive: true, force: true })
+      await removeBuildDirectory(directory)
     }
   }
 }

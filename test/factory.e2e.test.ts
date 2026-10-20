@@ -21,14 +21,18 @@ import {
   loadCheckpoint,
   requestStop,
   saveCheckpoint,
+  slugDir,
   stopRequestPath,
 } from "../src/checkpoint.ts"
+import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
+import { buildDirectory } from "../src/execution.ts"
 import { type FactoryDeps, runFactory } from "../src/factory.ts"
+import { pathPresent } from "../src/fsPath.ts"
 import { gitOk, revParse } from "../src/git.ts"
 import { MAX_INTEGRATION_PACKET_BYTES } from "../src/integrationReview.ts"
 import { noop } from "../src/noop.ts"
-import { loadPlan, withFrontmatter } from "../src/plan.ts"
+import { INTEGRATION_CHECKOUT_NAME, loadPlan, withFrontmatter } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import type { FactoryConfig, Plan } from "../src/types.ts"
@@ -854,6 +858,48 @@ test(
     expect(await readFile(join(h.root, binary))).toEqual(bytes)
     expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("landed")
     expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "landing removes every landed task and integration checkout's build output",
+  async () => {
+    const h = await harness("landed-build-output", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const slug = "0001-add-math-module"
+    const checkouts = ["add-math-functions", "add-negate-function", INTEGRATION_CHECKOUT_NAME].map(
+      (name) => join(slugDir(h.root, slug), "wt", name),
+    )
+    // Seed output the gates would leave, so the cleanup is observed rather than assumed.
+    await Promise.all(
+      checkouts.map(async (checkout) => {
+        await mkdir(join(buildDirectory(checkout), "target"), { recursive: true })
+        await writeFile(join(buildDirectory(checkout), "target", "artifact"), "build output\n")
+      }),
+    )
+    try {
+      expect(await h.run()).toStartWith("completed:")
+      const checkpoint = await loadCheckpoint(h.root, slug)
+      expect(checkpoint?.phase).toBe("landed")
+      expect(
+        [
+          ...Object.values(checkpoint?.tasks ?? {}).map((task) => task.worktree),
+          checkpoint?.integrationWorktree,
+        ].toSorted(compareCodeUnits),
+      ).toEqual(checkouts.toSorted(compareCodeUnits))
+      const present = await Promise.all(
+        checkouts.map((checkout) => pathPresent(buildDirectory(checkout))),
+      )
+      expect(present).toEqual(checkouts.map(() => false))
+    } finally {
+      await Promise.all(
+        checkouts.map((checkout) => rm(buildDirectory(checkout), { recursive: true, force: true })),
+      )
+    }
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

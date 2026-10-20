@@ -5,6 +5,7 @@ import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { saveCheckpoint, slugDir, taskState } from "./checkpoint.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { removeBuildDirectory } from "./execution.ts"
 import {
   developerRules,
   type FactoryDeps,
@@ -1199,6 +1200,8 @@ async function finishTaskLanding(deps: FactoryDeps, options: TaskLandingOptions)
   try {
     await serializedWorktree(() => gitOk(root, ["worktree", "remove", "--force", worktree]))
     await git(root, ["branch", "-D", taskBranch])
+    // The landed checkout is gone, so its gate build output and scratch must not outlive it.
+    await removeBuildDirectory(worktree)
   } catch (error) {
     log(`task ${task.id}: landed checkout cleanup failed: ${errorMessage(error)}`)
   }

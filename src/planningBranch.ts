@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readdir, readFile, realpath, rename, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import {
@@ -10,7 +10,7 @@ import {
   repoKey,
 } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { buildDirectory, executionEnvironment } from "./execution.ts"
+import { executionEnvironment, removeBuildDirectory } from "./execution.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
@@ -563,10 +563,7 @@ export async function withApprovalCheckout<T>(
     await cleanupSteps(onCleanupFailure, [
       ["delete scratch", () => environment.dispose()],
       // The path is unique, so its build output can never be reused.
-      [
-        "delete build output",
-        () => rm(buildDirectory(directory), { recursive: true, force: true }),
-      ],
+      ["delete build output", () => removeBuildDirectory(directory)],
     ])
   }
 }
