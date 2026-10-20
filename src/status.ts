@@ -3,8 +3,10 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import {
   completeStatusPattern,
+  factoryRunsHeadingPattern,
   failedStatusPattern,
   frontmatterHeaderPattern,
+  sectionHeadingPattern,
   taskStatusBulletPattern,
   timestampMillisecondsPattern,
   trailingNewlinesPattern,
@@ -15,18 +17,10 @@ import type { PlanStatus } from "./types.ts"
 
 const MINIMUM_PLAN_STATUS_COLUMNS = 6
 
-/** Error category for failures involving the shared plan roll-up board. */
-export class RollupError extends Error {}
-
 function stamp(): string {
   return new Date().toISOString().replace("T", " ").replace(timestampMillisecondsPattern, "Z")
 }
 
-/** The plan's own status markers, in one place: PLAN.md and STATUS.md. */
-export const PLAN_STATUSES: PlanStatus[] = ["todo", "in_progress", "completed", "failed"]
-
-/** The completion marker the factory writes into STATUS.md frontmatter at landing. */
-export const COMPLETED: PlanStatus = "completed"
 /** The roll-up board cell for a completed plan. */
 export const ROLLUP_COMPLETE = "✅ Complete"
 
@@ -43,7 +37,41 @@ function frontmatter(text: string): Record<string, unknown> | undefined {
 }
 
 /**
- * Append a run line to STATUS.md, abbreviating home-directory paths for portable records.
+ * A STATUS.md document split around its `## Factory runs` section, so that
+ * `before + heading + runs + after` reproduces the text exactly. The section
+ * runs from the heading line to the next level-one or level-two heading.
+ */
+export interface FactoryRunsSections {
+  /** Text before the heading line, or the whole document when it has no section. */
+  before: string
+  /** The heading line itself, absent when the document has no runs section. */
+  heading?: string
+  /** The section content after the heading line, up to the next section heading. */
+  runs: string
+  /** Every later section, verbatim. */
+  after: string
+}
+
+/** Locate the first anchored `## Factory runs` heading and the extent of its section. */
+export function factoryRunsSections(text: string): FactoryRunsSections {
+  const match = factoryRunsHeadingPattern.exec(text)
+  if (!match) {
+    return { before: text, runs: "", after: "" }
+  }
+  const rest = text.slice(match.index + match[0].length)
+  const next = rest.search(sectionHeadingPattern)
+  return {
+    before: text.slice(0, match.index),
+    heading: match[0],
+    runs: next === -1 ? rest : rest.slice(0, next),
+    after: next === -1 ? "" : rest.slice(next),
+  }
+}
+
+/**
+ * Append a run line to the end of STATUS.md's Factory runs section, creating
+ * the section at the end of the document when absent, and abbreviating
+ * home-directory paths for portable records. Later sections stay untouched.
  */
 export async function recordPlanRun(planDir: string, line: string): Promise<void> {
   const path = join(planDir, "STATUS.md")
@@ -51,15 +79,18 @@ export async function recordPlanRun(planDir: string, line: string): Promise<void
   try {
     text = await readFile(path, "utf8")
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error
+    }
     text = "# Plan status\n"
   }
-  const heading = "## Factory runs"
   const entry = `- ${stamp()} — ${line.replaceAll(`${homedir()}/`, "~/")}`
-  if (text.includes(heading)) {
-    text = `${text.replace(trailingNewlinesPattern, "\n")}${entry}\n`
+  const sections = factoryRunsSections(text)
+  if (sections.heading === undefined) {
+    text = `${text.replace(trailingNewlinesPattern, "\n")}\n## Factory runs\n\n${entry}\n`
   } else {
-    text = `${text.replace(trailingNewlinesPattern, "\n")}\n${heading}\n\n${entry}\n`
+    const runs = `${sections.runs.replace(trailingNewlinesPattern, "\n")}${entry}\n`
+    text = `${sections.before}${sections.heading}${runs}${sections.after === "" ? "" : `\n${sections.after}`}`
   }
   await writeFile(path, text)
 }
@@ -67,7 +98,9 @@ export async function recordPlanRun(planDir: string, line: string): Promise<void
 /** Set Markdown frontmatter status, adding the block when absent; missing files are left untouched. */
 export async function writeStatusMarker(path: string, status: string): Promise<void> {
   const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
+    if (error.code !== "ENOENT") {
+      throw error
+    }
   })
   if (text === undefined) {
     return
@@ -110,14 +143,24 @@ export async function readRollupStatus(
   for (const line of text.split("\n")) {
     const cells = line.split("|").map((cell) => cell.trim())
     if (cells.length >= MINIMUM_PLAN_STATUS_COLUMNS && cells[1] === number) {
-      return completeStatusPattern.test(cells[3])
-        ? "completed"
-        : failedStatusPattern.test(cells[3])
-          ? "failed"
-          : "todo"
+      return rollupCellStatus(cells[3])
     }
   }
   return undefined
+}
+
+/**
+ * Classify a roll-up status cell. Only the explicit completion pattern reads as
+ * `completed`, so an unrecognized cell can never release a dependent plan.
+ */
+function rollupCellStatus(cell: string): PlanStatus {
+  if (completeStatusPattern.test(cell)) {
+    return "completed"
+  }
+  if (failedStatusPattern.test(cell)) {
+    return "failed"
+  }
+  return normalizePlanStatus(cell) === "in_progress" ? "in_progress" : "todo"
 }
 
 /**
@@ -136,7 +179,9 @@ export async function recordRollupRow(
   // Read once per invocation: appending must see the row a prior plan added.
   await mkdir(join(root, "docs", "plans"), { recursive: true })
   const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
+    if (error.code !== "ENOENT") {
+      throw error
+    }
     return "# Plans\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n"
   })
   const lines = text.split("\n")
@@ -194,7 +239,7 @@ export async function assessPlanCompletion(
       detail: `missing completion record in ${own === undefined ? `${slug}/STATUS.md` : "docs/plans/STATUS.md"}`,
     }
   }
-  if (own !== undefined && rollup !== undefined && own !== rollup) {
+  if (own !== rollup) {
     return {
       own,
       rollup,

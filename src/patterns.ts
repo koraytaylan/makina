@@ -21,6 +21,10 @@ const timestampMillisecondsPattern = /\.\d+Z$/u
 const completeStatusPattern = /^(?:✅\s*)?(?:complete|completed|done)$/iu
 const failedStatusPattern = /fail/iu
 const trailingNewlinesPattern = /\n*$/u
+// The host-owned STATUS.md run log heading, anchored to a whole line rather than any mention of it.
+const factoryRunsHeadingPattern = /^## Factory runs[ \t]*\r?$/mu
+// A level-one or level-two Markdown heading closes the section above it; deeper headings nest inside.
+const sectionHeadingPattern = /^#{1,2}[ \t]/mu
 
 export {
   approveCommandPrefixPattern,
@@ -28,6 +32,7 @@ export {
   commandPrefixPattern,
   completeStatusPattern,
   decimalArgumentPattern,
+  factoryRunsHeadingPattern,
   failedStatusPattern,
   frontmatterHeaderPattern,
   gitConflictLinePattern,
@@ -36,6 +41,7 @@ export {
   planDirectoryPattern,
   planTitlePattern,
   repairCommandPrefixPattern,
+  sectionHeadingPattern,
   stopPlanCommandPrefixPattern,
   taskStatusBulletPattern,
   timestampMillisecondsPattern,

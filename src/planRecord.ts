@@ -8,12 +8,23 @@ import {
   readFrontmatter,
   withFrontmatter,
 } from "./plan.ts"
+import { factoryRunsSections } from "./status.ts"
 import type { Checkpoint } from "./types.ts"
 
 const STATUS_LINE = /^status\s*:/u
 const MERGED_AS_LINE = /^merged_as\s*:/u
-const FACTORY_RUNS_HEADING = /^## Factory runs\s*$/mu
 const LINE_BREAK = /\r?\n/u
+const BLANK_LINE = /^\s*$/u
+// Text appended after existing content: nothing, or new lines rather than an extended last line.
+const APPENDED_LINES = /^(?:$|\r?\n)/u
+// The fallback classification for callers without a plan path: a packet sits directly in `tasks/`.
+const TASK_PACKET_LOCATION = /(?:^|\/)tasks\/[^/]+\.md$/u
+const LAST_SEGMENT = /[^/]+$/u
+/**
+ * Masked form of a document with no frontmatter left: a NUL never appears in a
+ * Markdown record, so this cannot collide with a document's own delimiters.
+ */
+const NO_FRONTMATTER = "\u0000no-frontmatter\n"
 
 /** The latest owner-authorized plan revision; runs without an amendment use the saved base. */
 export function approvedPlanRef(checkpoint: Pick<Checkpoint, "base" | "planApproved">): string {
@@ -21,19 +32,21 @@ export function approvedPlanRef(checkpoint: Pick<Checkpoint, "base" | "planAppro
 }
 
 /**
- * Restore a plan directory in `cwd` to its committed state: every tracked plan
- * document goes back to HEAD and untracked additions under it are removed. The
- * factory owns the plan record, so an agent turn — which may edit files through
- * the editor or through the shell, where permission rules cannot reach — may
- * never leave it changed. Called before every host commit that follows an agent
- * turn, and before landing.
+ * Restore a plan directory in `cwd` to exactly its state at `ref` (default
+ * HEAD): every plan document `ref` records is restored in the worktree and
+ * index, and tracked, staged or untracked paths under it that `ref` lacks are
+ * removed. The factory owns the plan record, so an agent turn — which may edit
+ * files through the editor or through the shell, where permission rules cannot
+ * reach — may never leave it changed. Called before every host commit that
+ * follows an agent turn, and before landing.
  */
 export async function restorePlanRecord(
   cwd: string,
   planRelPath: string,
   ref = "HEAD",
 ): Promise<void> {
-  await gitOk(cwd, ["checkout", ref, "--", planRelPath])
+  // Overlay checkout would keep index entries absent from `ref`; no-overlay mode removes them.
+  await gitOk(cwd, ["checkout", "--no-overlay", ref, "--", planRelPath])
   await gitOk(cwd, ["clean", "-fdq", "--", planRelPath])
 }
 
@@ -76,48 +89,106 @@ export async function planRecordFiles(
 
 /** Only host-owned Markdown progress documents are decoded or have fields masked. */
 export function progressDocument(path: string, planRelPath: string): boolean {
-  return (
-    path === `${planRelPath}/PLAN.md` ||
-    path === `${planRelPath}/STATUS.md` ||
-    (path.startsWith(`${planRelPath}/tasks/`) && path.endsWith(".md"))
-  )
+  return documentKind(path, planRelPath) !== "other"
 }
 
-/** Drop the named frontmatter keys (top-level lines) from a document's opening block. */
+/** The role a plan-record path plays, decided by its location relative to the plan directory. */
+type DocumentKind = "plan" | "status" | "task" | "other"
+
+/** Plan-level progress documents, by their name inside the plan directory. */
+const NAMED_KINDS = new Map<string, DocumentKind>([
+  ["PLAN.md", "plan"],
+  ["STATUS.md", "status"],
+])
+
+/**
+ * Classify a repository-relative plan-record path. With `planRelPath` the
+ * decision is exact; without it a packet is a Markdown file directly inside a
+ * `tasks/` directory, so a plan whose own path contains `tasks/` is never
+ * mistaken for a packet.
+ */
+function documentKind(path: string, planRelPath?: string): DocumentKind {
+  if (planRelPath === undefined) {
+    if (TASK_PACKET_LOCATION.test(path)) {
+      return "task"
+    }
+    return NAMED_KINDS.get(LAST_SEGMENT.exec(path)?.[0] ?? "") ?? "other"
+  }
+  if (path.startsWith(`${planRelPath}/tasks/`) && path.endsWith(".md")) {
+    return "task"
+  }
+  const kind = NAMED_KINDS.get(path.slice(planRelPath.length + 1))
+  return kind !== undefined && path.startsWith(`${planRelPath}/`) ? kind : "other"
+}
+
+/**
+ * Drop the named frontmatter keys (top-level lines) from a document's opening
+ * block while keeping its `---` boundary, so moving a line across it or
+ * removing the delimiters is a visible change. A document without a block and
+ * one whose block holds only dropped keys share one form: the factory may add
+ * a block solely to carry its status field.
+ */
 function withoutFrontmatterKeys(text: string, drop: (line: string) => boolean): string {
   const match = frontmatterHeaderPattern.exec(text)
   if (!match) {
-    return text
+    return `${NO_FRONTMATTER}${text}`
   }
-  const frontmatter = (match.groups?.frontmatter ?? "")
-    .split(LINE_BREAK)
-    .filter((line) => !drop(line))
-    .join("\n")
-    .trim()
+  const kept = (match.groups?.frontmatter ?? "").split(LINE_BREAK).filter((line) => !drop(line))
   const body = text.slice(match[0].length)
-  return frontmatter === "" ? body : `${frontmatter}\n${body}`
+  // Lines are kept verbatim: blank lines inside a YAML block scalar are content.
+  return kept.every((line) => BLANK_LINE.test(line))
+    ? `${NO_FRONTMATTER}${body}`
+    : `---\n${kept.join("\n")}\n---\n${body}`
 }
 
 /** Normalize a plan document to the content the factory itself never changes. */
-function maskPlanDocument(path: string, text: string): string {
-  if (path.includes("/tasks/")) {
+function maskPlanDocument(kind: DocumentKind, text: string): string {
+  if (kind === "task") {
     return withoutFrontmatterKeys(
       text,
       (line) => STATUS_LINE.test(line) || MERGED_AS_LINE.test(line),
     ).trimEnd()
   }
-  if (path.endsWith("/STATUS.md")) {
-    const masked = withoutFrontmatterKeys(text, (line) => STATUS_LINE.test(line))
-    const heading = masked.search(FACTORY_RUNS_HEADING)
-    return (heading === -1 ? masked : masked.slice(0, heading)).trimEnd()
-  }
-  if (path.endsWith("/PLAN.md")) {
+  if (kind === "plan" || kind === "status") {
     return withoutFrontmatterKeys(text, (line) => STATUS_LINE.test(line)).trimEnd()
   }
   return text
 }
 
-function progressUpdates(path: string, text: string): Record<string, string> {
+/**
+ * Whether a STATUS.md revision differs from the approved one only by the
+ * factory's status field and appended run notes: all approved text, including
+ * any approved run notes and later sections, is preserved verbatim, and new
+ * text appears only at the end of the Factory runs section (which may be added
+ * as the document's last section).
+ */
+function statusRecordPreserved(approvedText: string, currentText: string): boolean {
+  const approved = factoryRunsSections(maskPlanDocument("status", approvedText))
+  const current = factoryRunsSections(maskPlanDocument("status", currentText))
+  if (current.heading === undefined) {
+    return approved.heading === undefined && approved.before === current.before
+  }
+  if (
+    approved.before.trimEnd() !== current.before.trimEnd() ||
+    approved.after.trimEnd() !== current.after.trimEnd()
+  ) {
+    return false
+  }
+  return appendsTo(current.runs, approved.runs)
+}
+
+/**
+ * Whether `current` run notes keep every `approved` note verbatim and only add
+ * whole lines after them; trailing whitespace is not content.
+ */
+function appendsTo(current: string, approved: string): boolean {
+  const kept = approved.trimEnd()
+  const extended = current.trimEnd()
+  // Additions must start on a new line, so no approved run note can be extended in place.
+  return extended.startsWith(kept) && APPENDED_LINES.test(extended.slice(kept.length))
+}
+
+function progressUpdates(kind: DocumentKind, text: string): Record<string, string> {
   let parsed: Frontmatter | undefined
   try {
     parsed = readFrontmatter(text)
@@ -125,21 +196,40 @@ function progressUpdates(path: string, text: string): Record<string, string> {
     // Unreadable progress carries nothing forward; the approved text is used as-is.
     return {}
   }
-  if (!parsed) return {}
+  if (!parsed || kind === "other") {
+    return {}
+  }
   const { meta } = parsed
   const updates: Record<string, string> = {}
-  const task = path.includes("/tasks/")
-  const document = task || path.endsWith("/PLAN.md") || path.endsWith("/STATUS.md")
-  const status = task ? normalizeTaskStatus(meta.status) : normalizePlanStatus(meta.status)
-  if (document && status) updates.status = status
-  if (task && typeof meta.merged_as === "string") updates.merged_as = JSON.stringify(meta.merged_as)
+  const status =
+    kind === "task" ? normalizeTaskStatus(meta.status) : normalizePlanStatus(meta.status)
+  if (status) {
+    updates.status = status
+  }
+  if (kind === "task" && typeof meta.merged_as === "string") {
+    updates.merged_as = JSON.stringify(meta.merged_as)
+  }
   return updates
 }
 
-/** Rebuild approved requirements while retaining committed host-owned progress and run notes. */
-export function repairedPlanDocument(path: string, approved: string, current?: string): string {
-  if (current === undefined) return approved
-  const updates = progressUpdates(path, current)
+/**
+ * Rebuild approved requirements while retaining committed host-owned progress
+ * and run notes. A STATUS.md keeps its approved text and later sections; the
+ * current run notes replace the approved ones only when they extend them.
+ * @param planRelPath The plan directory, which makes the document's role exact;
+ *   without it the role is inferred from the path's own shape.
+ */
+export function repairedPlanDocument(
+  path: string,
+  approved: string,
+  current?: string,
+  planRelPath?: string,
+): string {
+  if (current === undefined) {
+    return approved
+  }
+  const kind = documentKind(path, planRelPath)
+  const updates = progressUpdates(kind, current)
   let text = approved
   if (Object.keys(updates).length > 0) {
     text = withFrontmatter(
@@ -147,23 +237,28 @@ export function repairedPlanDocument(path: string, approved: string, current?: s
       updates,
     )
   }
-  if (path.endsWith("/STATUS.md")) {
-    const heading = current.search(FACTORY_RUNS_HEADING)
-    if (heading !== -1) {
-      const approvedHeading = text.search(FACTORY_RUNS_HEADING)
-      text = `${(approvedHeading === -1 ? text : text.slice(0, approvedHeading)).trimEnd()}\n\n${current.slice(heading)}`
-    }
+  if (kind !== "status") {
+    return text
   }
-  return text
+  const notes = factoryRunsSections(current)
+  if (notes.heading === undefined) {
+    return text
+  }
+  const base = factoryRunsSections(text)
+  const runs = appendsTo(notes.runs, base.runs) ? notes.runs : base.runs
+  const after = base.after === "" ? "" : `\n${base.after}`
+  return `${base.before.trimEnd()}\n\n${base.heading ?? notes.heading}${runs.trimEnd()}\n${after}`
 }
 
 /**
  * Compare a plan directory's record between the approved revision and the run's
  * current revision, returning one issue per change the factory did not make
  * itself. The only host-owned edits are the `status` frontmatter field (PLAN.md,
- * STATUS.md, and each task packet) and a task packet's `merged_as`; every other
- * difference — an altered Step, a rewritten Done when, a deleted or added
- * packet — requires repair and fresh verification before landing.
+ * STATUS.md, and each task packet), a task packet's `merged_as`, and run notes
+ * appended to the end of STATUS.md's Factory runs section; every other
+ * difference — an altered Step, a rewritten Done when, a line moved across the
+ * frontmatter boundary, a deleted or added packet — requires repair and fresh
+ * verification before landing.
  */
 export async function planRecordIntegrityIssues(
   repo: string,
@@ -191,19 +286,28 @@ export async function planRecordIntegrityIssues(
   await [...approved].reduce(async (previous, [path, before]) => {
     await previous
     const after = current.get(path)
-    if (!after) return
+    if (!after) {
+      return
+    }
     if (before.mode !== after.mode) {
       issues.push(`${path}: changed plan record file mode`)
       return
     }
-    if (before.oid === after.oid) return
+    if (before.oid === after.oid) {
+      return
+    }
     if (!progressDocument(path, planRelPath)) {
       issues.push(`${path}: changed beyond the factory's status fields`)
       return
     }
     const approvedText = await gitOk(repo, ["show", `${approvedRef}:${path}`])
     const currentText = await gitOk(repo, ["show", `${currentRef}:${path}`])
-    if (maskPlanDocument(path, approvedText) !== maskPlanDocument(path, currentText)) {
+    const kind = documentKind(path, planRelPath)
+    const preserved =
+      kind === "status"
+        ? statusRecordPreserved(approvedText, currentText)
+        : maskPlanDocument(kind, approvedText) === maskPlanDocument(kind, currentText)
+    if (!preserved) {
       issues.push(`${path}: changed beyond the factory's status fields`)
     }
   }, Promise.resolve())

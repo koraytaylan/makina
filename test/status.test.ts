@@ -6,11 +6,18 @@ import { ensureGitignore } from "../src/checkpoint.ts"
 import { gitOk, statusClean } from "../src/git.ts"
 import {
   assessPlanCompletion,
+  factoryRunsSections,
   planStatusError,
   readPlanStatusMarker,
+  readRollupStatus,
   recordPlanRun,
   recordRollupRow,
 } from "../src/status.ts"
+
+/** The runs section after a second entry joins the approved first one. */
+const RUNS_AFTER_SECOND = /^\n\n- 2026-01-01 00:00:00Z — first\n- \S+ \S+ — second\n\n$/u
+/** A runs section created at the end of a document with one stamped entry. */
+const NEW_RUNS_SECTION = /^\n## Factory runs\n\n- \S+ \S+ — completed\n$/u
 
 let bases: string[] = []
 
@@ -51,6 +58,33 @@ describe("plan STATUS.md run records", () => {
     const text2 = await readFile(join(planDir, "STATUS.md"), "utf8")
     expect(text2).toContain("rerun completed")
     expect(text2.match(/## Factory runs/gu)).toHaveLength(1)
+  })
+})
+
+describe("Factory runs section placement", () => {
+  test("appends each entry to the end of the runs section, before later sections", async () => {
+    const planDir = await scratch()
+    const original =
+      "# Status\n\n## Factory runs\n\n- 2026-01-01 00:00:00Z — first\n\n## Notes\n\nApproved prose.\n"
+    await writeFile(join(planDir, "STATUS.md"), original)
+    await recordPlanRun(planDir, "second")
+    const text = await readFile(join(planDir, "STATUS.md"), "utf8")
+    const sections = factoryRunsSections(text)
+    expect(sections.runs).toMatch(RUNS_AFTER_SECOND)
+    expect(sections.after).toBe("## Notes\n\nApproved prose.\n")
+    expect(`${sections.before}${sections.heading}${sections.runs}${sections.after}`).toBe(text)
+  })
+
+  test("only a whole-line level-two heading opens the section", async () => {
+    const planDir = await scratch()
+    const original =
+      "# Status\n\nThe factory writes a ## Factory runs log.\n\n### Factory runs\n\nAuthor note.\n"
+    await writeFile(join(planDir, "STATUS.md"), original)
+    await recordPlanRun(planDir, "completed")
+    const text = await readFile(join(planDir, "STATUS.md"), "utf8")
+    expect(text.startsWith(original)).toBe(true)
+    expect(text.slice(original.length)).toMatch(NEW_RUNS_SECTION)
+    expect(factoryRunsSections(original)).toEqual({ before: original, runs: "", after: "" })
   })
 })
 
@@ -126,6 +160,23 @@ test("a plan is complete only when STATUS.md and the roll-up row agree", async (
   const unaligned = await assessPlanCompletion(root, "0001-a")
   expect(unaligned.completed).toBe(false)
   expect(unaligned.detail).toContain("unaligned")
+})
+
+test("an in-progress roll-up row reads as in progress but never as completed", async () => {
+  const root = await scratch()
+  await publishPlan(root, "0001-a", "---\nstatus: in_progress\n---\n")
+  await board(root, "| 0001 | A | In progress | 0/1 | pending | status |")
+  expect(await readRollupStatus(root, "0001-a")).toBe("in_progress")
+  const assessment = await assessPlanCompletion(root, "0001-a")
+  expect(assessment).toMatchObject({ completed: false, detail: "0001-a is 'in_progress'" })
+  const unknown = await Promise.all(
+    ["🚧 Building", "complete-ish", "Done soon"].map(async (cell) => {
+      const other = await scratch()
+      await board(other, `| 0001 | A | ${cell} | 0/1 | pending | status |`)
+      return readRollupStatus(other, "0001-a")
+    }),
+  )
+  expect(unknown).toEqual(["todo", "todo", "todo"])
 })
 
 test("planStatusError refuses on a missing dependency and on an incomplete one", async () => {

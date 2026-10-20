@@ -11,12 +11,15 @@ import {
   repairedPlanDocument,
   restorePlanRecord,
 } from "../src/planRecord.ts"
+import { recordPlanRun } from "../src/status.ts"
 
 const PLAN_REL = join("docs", "plans", "0001-test")
 const TASK_FILE = join(PLAN_REL, "tasks", "0101-a.md")
 const EXECUTABLE_MODE = 0o755
 const SCALE_TEST_TIMEOUT_MS = 30_000
 const TASK_NUMBER_WIDTH = 4
+/** A Factory runs section up to the next section heading. */
+const RUNS_SECTION = /## Factory runs[\s\S]*?(?=## Notes)/u
 
 const TASK = (id: string) => `---
 id: ${id}
@@ -49,6 +52,13 @@ function sh(cwd: string, command: string): Promise<{ code: number; output: strin
   })
 }
 
+/** Integrity issues after committing `text` at `rel` on top of the current HEAD. */
+async function issuesAfter(root: string, rel: string, text: string, plan = PLAN_REL) {
+  const approved = await revParse(root, "HEAD")
+  await writeFile(join(root, rel), text)
+  return planRecordIntegrityIssues(root, plan, approved, await commit(root, "test: edit record"))
+}
+
 /** Stage and commit everything, returning the new HEAD. */
 async function commit(root: string, message: string): Promise<string> {
   await sh(root, `git add -A && git commit -qm '${message}'`)
@@ -69,10 +79,10 @@ afterEach(async () => {
 })
 
 /** A git repository carrying the approved plan record, committed on main. */
-async function makeRepo(): Promise<string> {
+async function makeRepo(planRel = PLAN_REL): Promise<string> {
   const root = join(tmpdir(), `makina-plan-record-${randomUUID()}`)
   roots.push(root)
-  const planDir = join(root, PLAN_REL)
+  const planDir = join(root, planRel)
   await mkdir(join(planDir, "tasks"), { recursive: true })
   await writeFile(join(planDir, "PLAN.md"), "---\nobjective: test\nstatus: todo\n---\n# Scope\n")
   await writeFile(join(planDir, "ARCHITECTURE.md"), "# Architecture\n")
@@ -134,7 +144,9 @@ test("preserves literal control, quoted, Unicode and trailing-space filenames", 
   await Promise.all(names.map((name) => writeFile(join(root, PLAN_REL, name), "fixture\n")))
   const approved = await commit(root, "test: literal filenames")
   const paths = await planRecordFiles(root, approved, PLAN_REL)
-  for (const name of names) expect(paths).toContain(`${PLAN_REL}/${name}`)
+  for (const name of names) {
+    expect(paths).toContain(`${PLAN_REL}/${name}`)
+  }
   await writeFile(join(root, PLAN_REL, names[0]), "changed\n")
   const current = await commit(root, "test: changed literal fixture")
   expect(await planRecordIntegrityIssues(root, PLAN_REL, approved, current)).toEqual([
@@ -192,7 +204,9 @@ test(
     let maximum = 0
     let reads = 0
     const spy = spyOn(gitModule, "gitOk").mockImplementation(async (repo, args) => {
-      if (args[0] !== "show") return original(repo, args)
+      if (args[0] !== "show") {
+        return original(repo, args)
+      }
       reads += 1
       active += 1
       maximum = Math.max(maximum, active)
@@ -254,6 +268,159 @@ describe("plan-record restore", () => {
     expect(await pathExists(outside)).toBe(true)
     const status = await git(root, ["status", "--porcelain", "--", PLAN_REL])
     expect(status.stdout.trim()).toBe("")
+  })
+
+  test("restoring to an older ref removes tracked files that ref lacks", async () => {
+    const root = await makeRepo()
+    const approved = await revParse(root, "HEAD")
+    const extra = join(PLAN_REL, "tasks", "0103-c.md")
+    await writeFile(join(root, extra), TASK("c"))
+    await commit(root, "test: add packet on the task branch")
+
+    await restorePlanRecord(root, PLAN_REL, approved)
+
+    expect(await pathExists(join(root, extra))).toBe(false)
+    expect((await git(root, ["ls-files", "--", extra])).stdout.trim()).toBe("")
+    const diff = await git(root, ["diff", "--cached", "--name-status", approved, "--", PLAN_REL])
+    expect(diff.stdout.trim()).toBe("")
+  })
+
+  test("restoring to HEAD removes a staged addition under the plan", async () => {
+    const root = await makeRepo()
+    const staged = join(PLAN_REL, "tasks", "0109-staged.md")
+    await writeFile(join(root, staged), "staged\n")
+    await git(root, ["add", "--", staged])
+
+    await restorePlanRecord(root, PLAN_REL)
+
+    expect(await pathExists(join(root, staged))).toBe(false)
+    expect((await git(root, ["ls-files", "--", staged])).stdout.trim()).toBe("")
+    expect((await git(root, ["status", "--porcelain", "--", PLAN_REL])).stdout.trim()).toBe("")
+  })
+})
+
+describe("plan-record integrity: frontmatter boundary", () => {
+  test("flags a body line moved into frontmatter and removed delimiters", async () => {
+    const root = await makeRepo()
+    const approved = "---\nid: a\nstatus: todo\n---\ngated: true\nbody\n"
+    await writeFile(join(root, TASK_FILE), approved)
+    await commit(root, "test: boundary fixture")
+    expect(
+      await issuesAfter(root, TASK_FILE, "---\nid: a\nstatus: todo\ngated: true\n---\nbody\n"),
+    ).toEqual([`${TASK_FILE}: changed beyond the factory's status fields`])
+    await writeFile(join(root, TASK_FILE), approved)
+    await commit(root, "test: restore boundary fixture")
+    expect(await issuesAfter(root, TASK_FILE, "id: a\nstatus: todo\ngated: true\nbody\n")).toEqual([
+      `${TASK_FILE}: changed beyond the factory's status fields`,
+    ])
+  })
+
+  test("a status block the factory adds to a frontmatter-less document is tolerated", async () => {
+    const root = await makeRepo()
+    const plan = join(PLAN_REL, "PLAN.md")
+    const approved = "# Scope\n\nApproved.\n"
+    await writeFile(join(root, plan), approved)
+    await commit(root, "test: plain plan")
+    const repaired = repairedPlanDocument(plan, approved, "---\nstatus: failed\n---\n# Other\n")
+    expect(repaired).toBe("---\n\nstatus: failed\n---\n# Scope\n\nApproved.\n")
+    expect(await issuesAfter(root, plan, repaired)).toEqual([])
+    expect(
+      await issuesAfter(root, plan, "---\nstatus: failed\nowner: x\n---\n# Scope\n\nApproved.\n"),
+    ).toEqual([`${plan}: changed beyond the factory's status fields`])
+  })
+})
+
+describe("plan-record integrity: STATUS.md run notes", () => {
+  const statusPath = join(PLAN_REL, "STATUS.md")
+  const approvedStatus =
+    "---\nstatus: todo\n---\n# Status\n\n## Factory runs\n\n- 2026-01-01 00:00:00Z — approved run\n\n## Notes\n\nApproved prose.\n"
+
+  async function statusRepo(): Promise<string> {
+    const root = await makeRepo()
+    await writeFile(join(root, statusPath), approvedStatus)
+    await commit(root, "test: status with runs")
+    return root
+  }
+
+  test("tolerates entries the factory appends to the runs section", async () => {
+    const root = await statusRepo()
+    const approved = await revParse(root, "HEAD")
+    await recordPlanRun(join(root, PLAN_REL), "completed 2/2")
+    await recordPlanRun(join(root, PLAN_REL), "rerun")
+    const current = await commit(root, "chore: record runs")
+    expect(await planRecordIntegrityIssues(root, PLAN_REL, approved, current)).toEqual([])
+  })
+
+  test.each([
+    [
+      "approved prose after the runs section",
+      approvedStatus.replace("Approved prose.", "Rewritten."),
+    ],
+    ["an approved run note", approvedStatus.replace("approved run", "forged run")],
+    [
+      "an approved run note extended in place",
+      approvedStatus.replace("approved run", "approved run, waived"),
+    ],
+    ["a new section after the runs section", `${approvedStatus}\n## Extra\n\nNew requirement.\n`],
+    ["the runs section", approvedStatus.replace(RUNS_SECTION, "")],
+  ])("flags a change to %s", async (_label, text) => {
+    const root = await statusRepo()
+    expect(await issuesAfter(root, statusPath, text)).toEqual([
+      `${statusPath}: changed beyond the factory's status fields`,
+    ])
+  })
+
+  test("repair keeps approved sections and only run notes that extend the approved ones", () => {
+    const extended = approvedStatus
+      .replace("approved run\n", "approved run\n- 2026-01-02 00:00:00Z — later run\n")
+      .replace("Approved prose.", "Tampered prose.")
+    const repaired = repairedPlanDocument(statusPath, approvedStatus, extended, PLAN_REL)
+    expect(repaired).toContain("approved run\n- 2026-01-02 00:00:00Z — later run\n\n## Notes")
+    expect(repaired).toContain("Approved prose.")
+    expect(repaired).not.toContain("Tampered")
+    const rewritten = approvedStatus.replace("approved run", "forged run")
+    expect(repairedPlanDocument(statusPath, approvedStatus, rewritten, PLAN_REL)).toBe(
+      approvedStatus,
+    )
+  })
+})
+
+describe("plan-record integrity: plan paths containing a tasks segment", () => {
+  const nestedPlan = join("work", "tasks", "0001-x")
+
+  test("plan documents are not classified as task packets", async () => {
+    const root = await makeRepo(nestedPlan)
+    const plan = join(nestedPlan, "PLAN.md")
+    const original = await readFile(join(root, plan), "utf8")
+    expect(
+      await issuesAfter(
+        root,
+        plan,
+        original.replace("status: todo", 'status: todo\nmerged_as: "x"'),
+        nestedPlan,
+      ),
+    ).toEqual([`${plan}: changed beyond the factory's status fields`])
+    const approved = await revParse(root, "HEAD")
+    await recordPlanRun(join(root, nestedPlan), "completed")
+    const current = await commit(root, "chore: record run")
+    expect(await planRecordIntegrityIssues(root, nestedPlan, approved, current)).toEqual([])
+  })
+
+  test("repair copies merged_as only into task packets", () => {
+    const plan = join(nestedPlan, "PLAN.md")
+    const approved = "---\nstatus: todo\n---\n# Scope\n"
+    const current = '---\nstatus: completed\nmerged_as: "abc"\n---\n# Scope\n'
+    const expected = "---\nstatus: completed\n---\n# Scope\n"
+    expect(repairedPlanDocument(plan, approved, current, nestedPlan)).toBe(expected)
+    expect(repairedPlanDocument(plan, approved, current)).toBe(expected)
+    const task = join(nestedPlan, "tasks", "0101-a.md")
+    const repaired = repairedPlanDocument(
+      task,
+      TASK("a"),
+      TASK("a").replace('merged_as: ""', 'merged_as: "abc"'),
+      nestedPlan,
+    )
+    expect(repaired).toContain('merged_as: "abc"')
   })
 })
 
