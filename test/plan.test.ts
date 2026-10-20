@@ -2,7 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { loadPlan, validatePlan, withFrontmatter } from "../src/plan.ts"
+import {
+  approveCommandPrefixPattern,
+  authorCommandPrefixPattern,
+  commandPrefixPattern,
+} from "../src/patterns.ts"
+import { loadPlan, readFrontmatter, validatePlan, withFrontmatter } from "../src/plan.ts"
 
 const regexPattern1 = /## State/u
 const regexPattern2 = /PLAN.md/u
@@ -260,6 +265,34 @@ describe("frontmatter updates", () => {
     expect(next).not.toContain("status: todo")
   })
 
+  test("preserves replacement-pattern sequences byte for byte", () => {
+    const check = "printf $'a\\n' && echo $$ $& $` done"
+    const body = "# body with $' and $$\n"
+    const text = `---\nid: a\nstatus: todo\nchecks: [{name: unit, command: "${check}"}]\n---\n${body}`
+    const next = withFrontmatter(text, { status: "done", merged_as: '"$&$$"' })
+    expect(next).toBe(
+      `---\nid: a\nstatus: done\nchecks: [{name: unit, command: "${check}"}]\nmerged_as: "$&$$"\n---\n${body}`,
+    )
+  })
+
+  test("a key is matched literally, not as a pattern", () => {
+    const next = withFrontmatter("---\nmergedXas: keep\n---\n", { "merged.as": "new" })
+    expect(next).toBe("---\nmergedXas: keep\nmerged.as: new\n---\n")
+  })
+
+  test("only an exact `---` line closes the block", () => {
+    const text = "---\nid: a\n---x: 1\nstatus: pending\n---\nbody"
+    expect(readFrontmatter(text)).toEqual({
+      meta: { id: "a", "---x": 1, status: "pending" },
+      body: "body",
+    })
+    expect(withFrontmatter(text, { status: "done" })).toBe(
+      "---\nid: a\n---x: 1\nstatus: done\n---\nbody",
+    )
+    expect(readFrontmatter("no block")).toBeUndefined()
+    expect(() => readFrontmatter("---\n- a\n---\n")).toThrow("mapping")
+  })
+
   test("appends unknown fields at the end of the block", () => {
     const text = "---\nid: a\n---\nbody"
     const next = withFrontmatter(text, { gated: "false" })
@@ -296,5 +329,177 @@ describe("plan-level frontmatter (PLAN.md)", () => {
       plan: PlanDoc("depends_on: 3"),
     })
     await expect(loadPlan(badDeps)).rejects.toThrow(regexPattern6)
+  })
+})
+
+describe("command prefixes", () => {
+  test.each([
+    [commandPrefixPattern, "/makina-implement", ""],
+    [commandPrefixPattern, "makina-implement 12", "12"],
+    [authorCommandPrefixPattern, "/makina-plan", ""],
+    [authorCommandPrefixPattern, "/makina-plan add retries", "add retries"],
+    [approveCommandPrefixPattern, "/makina-plan-approve", ""],
+    [approveCommandPrefixPattern, "/makina-plan-approve plans/x", "plans/x"],
+    [approveCommandPrefixPattern, "/makina-plan-approvefoo", "/makina-plan-approvefoo"],
+    [authorCommandPrefixPattern, "/makina-plan-approve plans/x", "/makina-plan-approve plans/x"],
+    [commandPrefixPattern, "/makina-implementx", "/makina-implementx"],
+  ])("%p strips %p to %p", (pattern, text, argument) => {
+    expect(text.trim().replace(pattern, "").trim()).toBe(argument)
+  })
+})
+
+describe("unreadable plan inputs are issues, not exceptions", () => {
+  test("a plan path that is a regular file", async () => {
+    const planDir = await makePlan([TASK("0101-a.md", "a")])
+    const file = join(planDir, "PLAN.md")
+    expect((await validatePlan(file)).issues).toEqual([`plan path is not a directory: ${file}`])
+  })
+
+  test("a PLAN.md that is a directory", async () => {
+    const planDir = await makePlan([TASK("0101-a.md", "a")])
+    await rm(join(planDir, "PLAN.md"))
+    await mkdir(join(planDir, "PLAN.md"))
+    const { plan, issues } = await validatePlan(planDir)
+    expect(plan).toBeUndefined()
+    expect(issues).toEqual(["PLAN.md is unreadable: EISDIR"])
+  })
+
+  test("a task document that is a directory", async () => {
+    const planDir = await makePlan([TASK("0101-a.md", "a")])
+    await mkdir(join(planDir, "tasks", "0102-b.md"))
+    const { plan, issues } = await validatePlan(planDir)
+    expect(plan).toBeUndefined()
+    expect(issues).toEqual(["0102-b.md: unreadable task document (EISDIR)"])
+  })
+
+  test("a tasks entry that is a file", async () => {
+    const planDir = await makePlan([])
+    await rm(join(planDir, "tasks"), { recursive: true })
+    await writeFile(join(planDir, "tasks"), "")
+    expect((await validatePlan(planDir)).issues).toContain("tasks/ is unreadable: ENOTDIR")
+  })
+
+  test("scope is the same PLAN.md text that supplied the metadata", async () => {
+    const text = "---\nstatus: in_progress\n---\n# scope\n"
+    const planDir = await makePlan([TASK("0101-a.md", "a")], { plan: text })
+    const plan = await loadPlan(planDir)
+    expect(plan.scope).toBe(text)
+    expect(plan.status).toBe("in_progress")
+  })
+})
+
+test("a cycle reports only its members, once", async () => {
+  const planDir = await makePlan([
+    TASK("0101-c.md", "c", { depends_on: "[a]" }),
+    TASK("0102-a.md", "a", { depends_on: "[b]" }),
+    TASK("0103-b.md", "b", { depends_on: "[a]" }),
+  ])
+  const cycles = (await validatePlan(planDir)).issues.filter((issue) => issue.includes("cycle"))
+  expect(cycles).toEqual(["dependency cycle: a -> b -> a"])
+})
+
+describe("independent task metadata issues", () => {
+  test("a bad filename does not hide metadata, body or proof issues", async () => {
+    const task = TASK("bad.md", "a", { status: "weird", role: "boss" })
+    const planDir = await makePlan([{ ...task, body: "x" }])
+    const { issues } = await validatePlan(planDir)
+    expect(issues).toEqual(
+      expect.arrayContaining([
+        "bad.md: task filename must be WWSS-task-id.md",
+        expect.stringContaining("bad.md: status must be one of"),
+        "bad.md: the Done when does not name an in-repo observation",
+        "bad.md: role must be developer or architect",
+      ]),
+    )
+  })
+
+  test("a missing id still reports every other field", async () => {
+    const task = TASK("0101-a.md", "a", { kind: "big", gated: "maybe" })
+    const planDir = await makePlan([
+      { ...task, frontmatter: task.frontmatter.replace("id: a\n", "") },
+    ])
+    const { issues } = await validatePlan(planDir)
+    expect(issues.filter((issue) => issue.startsWith("0101-a.md:"))).toEqual([
+      "0101-a.md: frontmatter needs an id",
+      "0101-a.md: kind must be 'task' or 'chore'",
+      "0101-a.md: gated must be a boolean",
+    ])
+  })
+
+  test("invalid checks, setup_checks and role are reported separately", async () => {
+    const planDir = await makePlan([
+      TASK("0101-a.md", "a", { checks: "[]", setup_checks: "3", role: "boss" }),
+    ])
+    const { issues } = await validatePlan(planDir)
+    expect(issues.filter((issue) => issue.startsWith("0101-a.md:"))).toEqual([
+      "0101-a.md: checks must be a non-empty list of named executable proofs",
+      "0101-a.md: setup_checks: checks must be a non-empty list of named executable proofs",
+      "0101-a.md: role must be developer or architect",
+    ])
+  })
+})
+
+describe("unknown frontmatter keys", () => {
+  test.each(["depend_on", "touch", "check"])(
+    "a misspelled task key '%s' is an authoring issue",
+    async (key) => {
+      const planDir = await makePlan([TASK("0101-a.md", "a", { [key]: "[x]" })])
+      const { plan, issues } = await validatePlan(planDir)
+      expect(plan).toBeUndefined()
+      expect(issues).toEqual([
+        expect.stringMatching(new RegExp(`^0101-a\\.md: unknown frontmatter key '${key}'`, "u")),
+        "invariant 'INV-1' is declared but no task's Done when proves it",
+      ])
+    },
+  )
+
+  test("a misspelled PLAN.md key is an authoring issue", async () => {
+    const planDir = await makePlan([TASK("0101-a.md", "a")], {
+      plan: '---\nobjective: Prove a\npreflight_check: [{name: p, command: "cargo test"}]\n---\n',
+    })
+    const { issues } = await validatePlan(planDir)
+    expect(issues).toHaveLength(1)
+    expect(issues[0]).toStartWith("PLAN.md: unknown frontmatter key 'preflight_check'")
+  })
+
+  test("structural loading still accepts an approved plan with an extra key", async () => {
+    const planDir = await makePlan([TASK("0101-a.md", "a", { owner: "team" })], {
+      plan: "---\nobjective: Prove a\nnotes: legacy\n---\n",
+    })
+    expect((await loadPlan(planDir)).tasks[0].id).toBe("a")
+    expect((await validatePlan(planDir, { authoring: false })).issues).toEqual([])
+  })
+})
+
+describe("document structure is read from prose, not substrings", () => {
+  const ARCHITECTURE = (invariants: string) =>
+    `# architecture\n\n${invariants}\n\n## State\n\nNone — nothing.\n\n## Untrusted inputs\n\nNone — nothing.\n`
+  const ROW = "| id | invariant |\n|---|---|\n| INV-1 | it works |"
+
+  test.each([
+    ["an H3 heading", `### Invariants\n\n${ROW}`],
+    ["a fenced heading", `\`\`\`md\n## Invariants\n\`\`\`\n\n${ROW}`],
+    ["a longer word", `## Invariantsish\n\n${ROW}`],
+  ])("%s does not declare Invariants", async (_label, invariants) => {
+    const planDir = await makePlan([TASK("0101-a.md", "a")], {
+      architecture: ARCHITECTURE(invariants),
+    })
+    expect((await validatePlan(planDir)).issues).toContain(
+      "ARCHITECTURE.md is missing the '## Invariants' declaration",
+    )
+  })
+
+  test("invariant rows outside the Invariants section are not declarations", async () => {
+    const planDir = await makePlan([TASK("0101-a.md", "a", {})], {
+      architecture: `${ARCHITECTURE(`## Invariants\n\n${ROW}`)}\n## Notes\n\n| INV-2 | elsewhere |\n`,
+    })
+    expect((await validatePlan(planDir)).issues).toEqual([])
+  })
+
+  test("a qualified section heading still declares it", async () => {
+    const planDir = await makePlan([TASK("0101-a.md", "a")], {
+      architecture: ARCHITECTURE(`## Invariants (host-enforced)\n\n${ROW}`),
+    })
+    expect((await validatePlan(planDir)).issues).toEqual([])
   })
 })

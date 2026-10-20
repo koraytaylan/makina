@@ -269,6 +269,29 @@ test("rebuilding a document retains progress and run notes, but not requirement 
   expect(repairedPlanDocument(TASK_FILE, TASK("a"))).toBe(TASK("a"))
 })
 
+test("rebuilding a task keeps approved proof commands byte for byte", () => {
+  // Replacer functions keep `$` sequences literal in the fixtures themselves.
+  const approved = TASK("a").replace(
+    "status: todo",
+    () => "status: todo\nchecks: [{name: unit, command: \"printf $'a' && echo $$ $& $`\"}]",
+  )
+  const current = TASK("a")
+    .replace("status: todo", "status: done")
+    .replace('merged_as: ""', () => 'merged_as: "$&"')
+  const repaired = repairedPlanDocument(TASK_FILE, approved, current)
+  expect(repaired).toBe(
+    approved
+      .replace("status: todo", "status: done")
+      .replace('merged_as: ""', () => 'merged_as: "$&"'),
+  )
+})
+
+test("a malformed current header carries no progress into the rebuilt document", () => {
+  const approved = TASK("a")
+  expect(repairedPlanDocument(TASK_FILE, approved, "---\n- done\n---\n")).toBe(approved)
+  expect(repairedPlanDocument(TASK_FILE, approved, "---\nstatus: [\n---\n")).toBe(approved)
+})
+
 test("progress recovery replaces whitespace-formatted YAML keys without duplicating them", () => {
   const approved = TASK("a").replace("status: todo", "status : todo")
   const current = TASK("a").replace("status: todo", "status: done")

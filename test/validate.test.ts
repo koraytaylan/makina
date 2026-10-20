@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { validatePlan } from "../src/plan.ts"
+import { loadPlan, validatePlan } from "../src/plan.ts"
 
 let dir = ""
 
@@ -270,4 +270,107 @@ test("symlinks anywhere in a draft are refused before publication", async () => 
   ])
   await symlink(join(planDir, "PLAN.md"), join(planDir, "extra.md"))
   expect((await validatePlan(planDir)).issues.join(" ")).toContain("symlink")
+})
+
+describe("touch claims are compared canonically at authoring time", () => {
+  const unordered = (left: string, right: string) =>
+    planFixture([
+      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER({}, [left]), body: BODY },
+      {
+        name: "0102-b.md",
+        frontmatter: BASE_FRONTMATTER({ id: "b" }, [right]),
+        body: BODY.replace("cargo test -p a", "cargo test -p b"),
+      },
+    ])
+
+  test.each([
+    ["src/a.rs", "./src/a.rs", "both claim"],
+    ["src/a.rs", "src//a.rs", "both claim"],
+    ["src/a.rs", "src/./a.rs", "both claim"],
+    ["src/a.rs/", "src/a.rs", "both claim"],
+    ["src/", "src/a.rs", "overlapping paths 'src/' and 'src/a.rs'"],
+    ["src/*.rs", "src/a.rs", "overlapping paths"],
+    ["src/a.rs", "src/*", "overlapping paths"],
+    ["src/*", "src/nested/a.rs", "overlapping paths"],
+    ["src/**/*.rs", "src/x/*.rs", "overlapping paths"],
+  ])("'%s' and '%s' conflict", async (left, right, message) => {
+    const { issues } = await validatePlan(await unordered(left, right))
+    expect(issues.some((issue) => issue.includes("'a' and 'b'") && issue.includes(message))).toBe(
+      true,
+    )
+  })
+
+  test.each([
+    ["src/a.rs", "src/ab.rs"],
+    ["src/a", "src/ab/c.rs"],
+    ["src/*.rs", "src/*.ts"],
+    ["Cargo.lock", "./Cargo.lock"],
+  ])("'%s' and '%s' do not conflict", async (left, right) => {
+    expect((await validatePlan(await unordered(left, right))).issues).toEqual([])
+  })
+
+  test("structural loading keeps the historical exact comparison", async () => {
+    const plan = await loadPlan(await unordered("src/", "src/a.rs"))
+    expect(plan.tasks).toHaveLength(2)
+  })
+})
+
+test.each(["**", "*", "./", "**/a.rs"])(
+  "construction tasks may not claim the whole repository: %s",
+  async (touch) => {
+    const planDir = await planFixture([
+      // Quoted: a bare `*` would start a YAML alias.
+      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER({}, [JSON.stringify(touch)]), body: BODY },
+    ])
+    expect((await validatePlan(planDir)).issues.join(" ")).toContain(
+      "has not been cut finely enough",
+    )
+  },
+)
+
+describe("grain reads the Steps section", () => {
+  const notes = Array.from({ length: 8 }, (_, i) => `${i + 1}. note.`).join("\n")
+
+  test("numbered notes outside Steps are not steps", async () => {
+    const body = `# t\n\n${notes}\n\n**Steps:**\n1. step.\n\n- **Done when:** \`cargo test -p a\` passes. [INV-1]\n\n## Notes\n\n${notes}\n`
+    const planDir = await planFixture([
+      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body },
+    ])
+    expect((await validatePlan(planDir)).issues).toEqual([])
+  })
+
+  test("the step limit is named from its constant", async () => {
+    const body = `# t\n\n**Steps:**\n${notes}\n\n- **Done when:** \`cargo test -p a\` passes. [INV-1]\n`
+    const planDir = await planFixture([
+      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body },
+    ])
+    expect((await validatePlan(planDir)).issues).toEqual([
+      "task 'a' has 8 numbered steps — more than 6 is too coarse; split it",
+    ])
+  })
+
+  test("prose mentioning **Steps:** is not a Steps section", async () => {
+    const body =
+      "# t\n\nWrite the **Steps:** later.\n\n- **Done when:** `cargo test -p a` passes. [INV-1]\n"
+    const planDir = await planFixture([
+      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body },
+    ])
+    expect((await validatePlan(planDir)).issues).toContain(
+      "0101-a.md: missing ordered '**Steps:**'",
+    )
+  })
+})
+
+test.each([
+  "`bun test test/a.test.ts` and `bun test test/b.test.ts` pass",
+  "`go test ./a` and `go test ./b` pass",
+  "`pnpm --filter a test` and `pnpm --filter b test` pass",
+  "`pytest tests/a.py` and `pytest tests/b.py` pass",
+])("compound package proofs are toolchain-neutral: %s", async (doneWhen) => {
+  const body = `# t\n\n**Steps:**\n1. s\n\n- **Done when:** ${doneWhen}. [INV-1]\n`
+  const planDir = await planFixture([{ name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body }])
+  expect((await validatePlan(planDir)).issues.join(" ")).toContain(
+    "two independently runnable package proofs",
+  )
+  expect((await loadPlan(planDir)).tasks).toHaveLength(1)
 })

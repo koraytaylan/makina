@@ -1,7 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { parse as parseYaml } from "yaml"
 import {
   completeStatusPattern,
   failedStatusPattern,
@@ -11,7 +10,7 @@ import {
   trailingNewlinesPattern,
   trailingPeriodPattern,
 } from "./patterns.ts"
-import { normalizePlanStatus, withFrontmatter } from "./plan.ts"
+import { normalizePlanStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
 import type { PlanStatus } from "./types.ts"
 
 const MINIMUM_PLAN_STATUS_COLUMNS = 6
@@ -31,14 +30,13 @@ export const COMPLETED: PlanStatus = "completed"
 /** The roll-up board cell for a completed plan. */
 export const ROLLUP_COMPLETE = "✅ Complete"
 
+/**
+ * Lenient STATUS.md frontmatter: a present but broken block reads as `{}` so a
+ * legacy or damaged record cannot break the roll-up; `undefined` means no block.
+ */
 function frontmatter(text: string): Record<string, unknown> | undefined {
-  const match = frontmatterHeaderPattern.exec(text)
-  if (!match) {
-    return undefined
-  }
   try {
-    const parsed = parseYaml(match[1])
-    return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {}
+    return readFrontmatter(text)?.meta
   } catch {
     return {}
   }

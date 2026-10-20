@@ -1,10 +1,15 @@
 /** Host-owned plan-record guard: restore and verify the plan documents a run must not rewrite. */
-import { parse as parseYaml } from "yaml"
 import { gitOk } from "./git.ts"
-import { normalizePlanStatus, normalizeTaskStatus, withFrontmatter } from "./plan.ts"
+import { frontmatterHeaderPattern } from "./patterns.ts"
+import {
+  type Frontmatter,
+  normalizePlanStatus,
+  normalizeTaskStatus,
+  readFrontmatter,
+  withFrontmatter,
+} from "./plan.ts"
 import type { Checkpoint } from "./types.ts"
 
-const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u
 const STATUS_LINE = /^status\s*:/u
 const MERGED_AS_LINE = /^merged_as\s*:/u
 const FACTORY_RUNS_HEADING = /^## Factory runs\s*$/mu
@@ -80,11 +85,11 @@ export function progressDocument(path: string, planRelPath: string): boolean {
 
 /** Drop the named frontmatter keys (top-level lines) from a document's opening block. */
 function withoutFrontmatterKeys(text: string, drop: (line: string) => boolean): string {
-  const match = FRONTMATTER.exec(text)
+  const match = frontmatterHeaderPattern.exec(text)
   if (!match) {
     return text
   }
-  const frontmatter = match[1]
+  const frontmatter = (match.groups?.frontmatter ?? "")
     .split(LINE_BREAK)
     .filter((line) => !drop(line))
     .join("\n")
@@ -113,16 +118,15 @@ function maskPlanDocument(path: string, text: string): string {
 }
 
 function progressUpdates(path: string, text: string): Record<string, string> {
-  const match = FRONTMATTER.exec(text)
-  if (!match) return {}
-  let parsed: unknown
+  let parsed: Frontmatter | undefined
   try {
-    parsed = parseYaml(match[1])
+    parsed = readFrontmatter(text)
   } catch {
+    // Unreadable progress carries nothing forward; the approved text is used as-is.
     return {}
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {}
-  const meta = parsed as Record<string, unknown>
+  if (!parsed) return {}
+  const { meta } = parsed
   const updates: Record<string, string> = {}
   const task = path.includes("/tasks/")
   const document = task || path.endsWith("/PLAN.md") || path.endsWith("/STATUS.md")
@@ -138,7 +142,10 @@ export function repairedPlanDocument(path: string, approved: string, current?: s
   const updates = progressUpdates(path, current)
   let text = approved
   if (Object.keys(updates).length > 0) {
-    text = withFrontmatter(FRONTMATTER.test(text) ? text : `---\n\n---\n${text}`, updates)
+    text = withFrontmatter(
+      frontmatterHeaderPattern.test(text) ? text : `---\n\n---\n${text}`,
+      updates,
+    )
   }
   if (path.endsWith("/STATUS.md")) {
     const heading = current.search(FACTORY_RUNS_HEADING)
