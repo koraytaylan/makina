@@ -29,6 +29,7 @@ import {
   writeFactoryConfigText,
 } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
+import { disposeInOrder } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { planRecordPrefix } from "./executionContract.ts"
@@ -91,6 +92,8 @@ const AUTO_RESUME_REGISTRY_KEY = Symbol.for("opencode-makina.auto-resumes")
 const UNLOAD_REASON = "plugin unloaded"
 /** Implementation tool answer when this plugin instance is unloading and admits no run. */
 const UNLOADING_REFUSAL = "Makina factory refused to start: plugin is unloading"
+/** Owner named in the aggregated failure of plugin unload cleanup. */
+const PLUGIN_CLEANUP_LABEL = "makina plugin"
 
 /**
  * One plugin instance's lifetime. Ending it aborts every pending admission and
@@ -175,36 +178,14 @@ export async function setupMakina(
     await lifetime.settled()
     // Session hooks outlive the drain: an aborted run's roles keep the raw-shell
     // restriction and their environments until every one of them has stopped.
-    await disposeInOrder([
-      () => planning.dispose(),
-      () => repairs.dispose(),
-      () => drainBackgroundRuns(lifetime),
-      () => sessions.dispose(),
-    ])
-  }
-}
-
-/**
- * Run unload steps one after another in their given order. A failing step never
- * skips a later one, so background runs are still drained and session hooks
- * still released when, for example, repair cleanup cannot finish a session.
- * @throws {AggregateError} After every step has run, when any of them failed.
- */
-export async function disposeInOrder(steps: readonly (() => Promise<unknown>)[]): Promise<void> {
-  const failures: unknown[] = []
-  // Each step starts only after the previous one settles; teardown order is part of the contract.
-  await steps.reduce<Promise<void>>(async (previous, step) => {
-    await previous
-    try {
-      await step()
-    } catch (error) {
-      failures.push(error)
-    }
-  }, Promise.resolve())
-  if (failures.length > 0) {
-    throw new AggregateError(
-      failures,
-      `makina plugin cleanup failed: ${failures.map(errorMessage).join("; ")}`,
+    await disposeInOrder(
+      [
+        () => planning.dispose(),
+        () => repairs.dispose(),
+        () => drainBackgroundRuns(lifetime),
+        () => sessions.dispose(),
+      ],
+      PLUGIN_CLEANUP_LABEL,
     )
   }
 }

@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import { disposeInOrder } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { runGates } from "./gates.ts"
 import { ignoreMessage } from "./noop.ts"
@@ -18,6 +19,8 @@ interface EnvironmentRegistry {
 }
 
 const REGISTRY_KEY = Symbol.for("opencode-makina.role-shell-environments")
+/** Owner named in the aggregated failure of session adapter teardown. */
+const ADAPTER_CLEANUP_LABEL = "makina session adapter"
 
 function environmentRegistry(): EnvironmentRegistry {
   const host = globalThis as typeof globalThis & Record<symbol, EnvironmentRegistry | undefined>
@@ -48,16 +51,22 @@ export async function pluginSessions(context: PluginContext): Promise<{
     return {
       api: sessionAdapter(context, registry, owner),
       dispose: () =>
-        disposeInOrder([
-          () => tools.dispose(),
-          () => admissions.dispose(),
-          () => shell.dispose(),
-          () => purgeOwnedEnvironments(registry, owner),
-        ]),
+        disposeInOrder(
+          [
+            () => tools.dispose(),
+            () => admissions.dispose(),
+            () => shell.dispose(),
+            () => purgeOwnedEnvironments(registry, owner),
+          ],
+          ADAPTER_CLEANUP_LABEL,
+        ),
     }
   } catch (error) {
     try {
-      await disposeInOrder([() => admissions.dispose(), () => shell.dispose()])
+      await disposeInOrder(
+        [() => admissions.dispose(), () => shell.dispose()],
+        ADAPTER_CLEANUP_LABEL,
+      )
     } catch (cleanup) {
       // Name the registration failure first; the leaked-hook failures stay reported.
       throw new AggregateError([error, cleanup], errorMessage(error), { cause: error })
@@ -104,30 +113,6 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
       }
     })
   })
-}
-
-/**
- * Run teardown steps one after another in their given order. A failing step
- * never skips a later one, so a rejected tool disposal still releases the
- * admission and shell hooks and purges this adapter's environments.
- * @throws {AggregateError} After every step has run, when any of them failed.
- */
-async function disposeInOrder(steps: readonly (() => Promise<unknown>)[]): Promise<void> {
-  const failures: unknown[] = []
-  // Each step starts only after the previous one settles; teardown order is part of the contract.
-  await steps.reduce<Promise<void>>(async (previous, step) => {
-    await previous
-    try {
-      await step()
-    } catch (error) {
-      failures.push(error)
-    }
-  }, Promise.resolve())
-  if (failures.length > 0)
-    throw new AggregateError(
-      failures,
-      `makina session adapter cleanup failed: ${failures.map(errorMessage).join("; ")}`,
-    )
 }
 
 /**

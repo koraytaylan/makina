@@ -1,0 +1,54 @@
+import { expect, test } from "bun:test"
+import { disposeInOrder } from "../src/dispose.ts"
+
+test("ordered cleanup runs every later step after a failing one and still rejects", async () => {
+  const order: string[] = []
+  const step = (name: string, failure?: Error) => async (): Promise<void> => {
+    await Promise.resolve()
+    order.push(name)
+    if (failure) throw failure
+  }
+  const repairFailure = new Error("repair session finish failed")
+  const drainFailure = new Error("drain failed")
+  const outcome = disposeInOrder(
+    [
+      step("planning"),
+      step("repairs", repairFailure),
+      step("sessions"),
+      step("drain", drainFailure),
+    ],
+    "makina plugin",
+  )
+  const error = await outcome.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  )
+  expect(order).toEqual(["planning", "repairs", "sessions", "drain"])
+  expect(error).toBeInstanceOf(AggregateError)
+  expect((error as AggregateError).errors).toEqual([repairFailure, drainFailure])
+  expect((error as AggregateError).message).toBe(
+    "makina plugin cleanup failed: repair session finish failed; drain failed",
+  )
+})
+
+test("ordered cleanup keeps its step order strictly sequential and resolves when all succeed", async () => {
+  const events: string[] = []
+  const slow = async (): Promise<void> => {
+    events.push("first:start")
+    await new Promise((resolveStep) => setTimeout(resolveStep, 1))
+    events.push("first:end")
+  }
+  const fast = (): Promise<void> => {
+    events.push("second")
+    return Promise.resolve()
+  }
+  await disposeInOrder([slow, fast], "makina plugin")
+  expect(events).toEqual(["first:start", "first:end", "second"])
+})
+
+test("ordered cleanup names its owner in the aggregated failure", async () => {
+  const failure = new Error("hook release failed")
+  await expect(
+    disposeInOrder([() => Promise.reject(failure)], "makina session adapter"),
+  ).rejects.toThrow("makina session adapter cleanup failed: hook release failed")
+})
