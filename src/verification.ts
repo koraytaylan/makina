@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto"
-import { createReadStream } from "node:fs"
-import type { Stats } from "node:fs"
+import { createReadStream, type Stats } from "node:fs"
 import { lstat, readdir, realpath } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
 import process from "node:process"
@@ -243,10 +242,12 @@ async function inputKey(gate: Gate, directory: string, signal?: AbortSignal): Pr
     left.localeCompare(right),
   )
   const hash = createHash("sha256").update(JSON.stringify({ directory, gate, environment }))
-  await [...closure.keys()].sort().reduce(async (previous, path) => {
+  const ordered = [...closure].sort(
+    ([left], [right]) => Number(left > right) - Number(left < right),
+  )
+  await ordered.reduce(async (previous, [path, info]) => {
     await previous
     signal?.throwIfAborted()
-    const info = closure.get(path)!
     hash.update(JSON.stringify([path, info.mode]))
     if (info.isFile()) hash.update(await fileHash(resolve(directory, path), signal))
   }, Promise.resolve())
