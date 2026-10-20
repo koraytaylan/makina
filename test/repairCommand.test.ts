@@ -759,7 +759,7 @@ test("legacy refusal evidence and overlapping user edits are preserved at comman
   const h = await fixture()
   await legacyPlan(h.root)
   const refusal = await planStatusError(h.root, DEPENDENT, [DEPENDENCY])
-  expect(refusal).toContain("missing completion record")
+  expect(refusal).toContain("is not a recognized plan status")
   await writeFile(join(h.root, PLAN_PATH, "STATUS.md"), "---\nstatus: [broken\n---\nuser edit\n")
   await writeFile(join(h.root, "staged.txt"), "user staged work\n")
   await gitOk(h.root, ["add", "--", "staged.txt"])
