@@ -1277,23 +1277,27 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
-test("an integration review session that never replies is retried in a fresh session", async () => {
-  let reviews = 0
-  const h = await harness("silent-integration-review", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-    integration: () => {
-      reviews++
-      return reviews === 1 ? "" : verdictReply("ACCEPT")
-    },
-  })
-  const report = await h.run()
-  expect(report).toStartWith("completed:")
-  expect(reviews).toBe(2)
-  expect(h.logs.some((line) => line.includes("retrying the scope in a fresh review session"))).toBe(
-    true,
-  )
-})
+test(
+  "an integration review session that never replies is retried in a fresh session",
+  async () => {
+    let reviews = 0
+    const h = await harness("silent-integration-review", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: () => {
+        reviews++
+        return reviews === 1 ? "" : verdictReply("ACCEPT")
+      },
+    })
+    const report = await h.run()
+    expect(report).toStartWith("completed:")
+    expect(reviews).toBe(2)
+    expect(
+      h.logs.some((line) => line.includes("retrying the scope in a fresh review session")),
+    ).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 test("a vanished integration fixer restarts with the same findings and still converges", async () => {
   let fixers = 0
