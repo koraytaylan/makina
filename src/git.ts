@@ -47,39 +47,82 @@ function gitEnvironment(): NodeJS.ProcessEnv {
 export interface GitOptions {
   /** Text written to Git's standard input, which is then closed. */
   input?: string
+  /** Kill Git after this many milliseconds; absent leaves the invocation unbounded. */
+  timeoutMs?: number
 }
 
 /**
  * Run `git <args>` in `cwd`; non-zero exits are results, not exceptions.
- * `options.input` is streamed to standard input, so no scratch file is needed.
- * @throws {Error} Naming the arguments and `cwd` when Git cannot run or its output
- * exceeds the buffer; the original error is kept as `cause`.
+ * `options.input` is streamed to standard input, so no scratch file is needed;
+ * Git exiting before reading all of it (EPIPE) is not an error, because its exit
+ * status decides, but any other input write failure behind a successful exit is,
+ * since Git may then have acted on truncated input.
+ * @throws {Error} Naming the arguments and `cwd` when Git cannot run, its output
+ * exceeds the buffer, it exceeds `options.timeoutMs`, or a successful exit could not
+ * read its input; the original error is kept as `cause` where one exists.
  */
 export function git(cwd: string, args: string[], options: GitOptions = {}): Promise<RunResult> {
+  const { input, timeoutMs } = options
+  const command = `git ${args.join(" ")}`
   return new Promise((resolve, reject) => {
+    let inputError: NodeJS.ErrnoException | undefined
     const child = execFile(
       "git",
       args,
-      { cwd, env: gitEnvironment(), maxBuffer: MAX_GIT_BUFFER_BYTES },
+      {
+        cwd,
+        env: gitEnvironment(),
+        maxBuffer: MAX_GIT_BUFFER_BYTES,
+        ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
+      },
       (error, stdout, stderr) => {
-        const code: unknown = error?.code
-        if (!error) {
-          resolve({ code: 0, stdout: String(stdout), stderr: String(stderr) })
-        } else if (typeof code === "number") {
-          resolve({ code, stdout: String(stdout), stderr: String(stderr) })
-        } else {
-          reject(
-            new Error(`git ${args.join(" ")} failed in ${cwd}: ${error.message}`, { cause: error }),
-          )
+        const failure = invocationFailure(command, cwd, { error, inputError, timeoutMs })
+        if (failure) {
+          reject(failure)
+          return
         }
+        const code: unknown = error?.code
+        resolve({
+          code: typeof code === "number" ? code : 0,
+          stdout: String(stdout),
+          stderr: String(stderr),
+        })
       },
     )
-    if (options.input !== undefined) {
-      // Git may exit before draining stdin (EPIPE); its exit status is the authoritative result.
-      child.stdin?.on("error", () => undefined)
-      child.stdin?.end(options.input)
+    if (input !== undefined) {
+      child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
+        inputError = error
+      })
+      child.stdin?.end(input)
     }
   })
+}
+
+/**
+ * Classify a Git invocation; undefined means its exit status is the result.
+ * Numeric codes are exits; string codes are spawn or output-limit failures, and a
+ * kill without either is the timeout.
+ */
+function invocationFailure(
+  command: string,
+  cwd: string,
+  outcome: { error: Error | null; inputError?: NodeJS.ErrnoException; timeoutMs?: number },
+): Error | undefined {
+  const { error, inputError, timeoutMs } = outcome
+  if (!error) {
+    if (inputError && inputError.code !== "EPIPE") {
+      return new Error(`${command} could not read its input in ${cwd}: ${inputError.message}`, {
+        cause: inputError,
+      })
+    }
+    return undefined
+  }
+  const { code, killed } = error as { killed?: boolean; code?: unknown }
+  if (typeof code === "number") return undefined
+  if (typeof code !== "string" && killed && timeoutMs !== undefined) {
+    return new Error(`${command} timed out after ${timeoutMs}ms in ${cwd}`, { cause: error })
+  }
+  return new Error(`${command} failed in ${cwd}: ${error.message}`, { cause: error })
 }
 
 /** Run Git and return stdout, throwing with captured diagnostics on a non-zero exit. */
@@ -159,62 +202,18 @@ export async function isAncestor(
 const INPUT_REQUEST_TIMEOUT_MS = 10_000
 
 /**
- * Run Git with `input` on stdin and return trimmed stdout. Git exiting before
- * reading all input (EPIPE) never crashes the host; its exit status and
- * diagnostics decide the result, and a bounded timeout keeps object writes finite.
- * Repository-locating variables are stripped exactly as for {@link git}.
- * @throws {Error} On a non-zero exit, timeout, oversized output or spawn failure.
+ * Run Git with `input` on stdin and return trimmed stdout, bounded by `timeoutMs`
+ * so object and tree writes stay finite; input handling and repository-locating
+ * variable stripping are exactly those of {@link git}.
+ * @throws {Error} On a non-zero exit, timeout, unread input, oversized output or spawn failure.
  */
-export function gitOkWithInput(
+export async function gitOkWithInput(
   cwd: string,
   args: string[],
   input: string,
   timeoutMs = INPUT_REQUEST_TIMEOUT_MS,
 ): Promise<string> {
-  const command = `git ${args.join(" ")}`
-  return new Promise<string>((resolve, reject) => {
-    let inputError: NodeJS.ErrnoException | undefined
-    const child = execFile(
-      "git",
-      args,
-      { cwd, env: gitEnvironment(), timeout: timeoutMs, maxBuffer: MAX_GIT_BUFFER_BYTES },
-      (error, stdout, stderr) => {
-        const failure = inputCommandFailure(command, cwd, timeoutMs, {
-          error,
-          inputError,
-          output: String(stderr).trim() || String(stdout).trim(),
-        })
-        if (failure) reject(failure)
-        else resolve(String(stdout).trim())
-      },
-    )
-    child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
-      inputError = error
-    })
-    child.stdin?.end(input)
-  })
-}
-
-/** Classify a stdin-fed Git command's outcome; undefined means success. */
-function inputCommandFailure(
-  command: string,
-  cwd: string,
-  timeoutMs: number,
-  outcome: { error: Error | null; inputError?: NodeJS.ErrnoException; output: string },
-): Error | undefined {
-  const { error, inputError } = outcome
-  if (!error) {
-    // EPIPE only means Git finished without reading everything; its exit status decides.
-    if (inputError && inputError.code !== "EPIPE")
-      return new Error(`${command} could not read its input in ${cwd}: ${inputError.message}`)
-    return
-  }
-  // Numeric codes are exits; string codes are spawn or output-limit failures.
-  const { code, killed } = error as { killed?: boolean; code?: unknown }
-  if (typeof code === "number") return new Error(`${command} failed in ${cwd}: ${outcome.output}`)
-  if (typeof code !== "string" && killed)
-    return new Error(`${command} timed out after ${timeoutMs}ms in ${cwd}`)
-  return error
+  return (await gitOk(cwd, args, { input, timeoutMs })).trim()
 }
 
 /** Porcelain v1 status codes whose `-z` record carries a second (source) path. */

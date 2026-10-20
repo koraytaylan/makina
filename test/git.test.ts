@@ -3,6 +3,8 @@ import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
+  commitAll,
+  git,
   gitOk,
   isAncestor,
   repositoryRoot,
@@ -12,6 +14,11 @@ import {
   withDisposableWorktree,
 } from "../src/git.ts"
 
+/** Larger than a pipe buffer, so Git exiting without reading stdin raises EPIPE. */
+const LARGE_INPUT_BYTES = 1_048_576
+const SHORT_GIT_TIMEOUT_MS = 100
+const SHA1_HEX_LENGTH = 40
+const MISSING_OBJECT = "0".repeat(SHA1_HEX_LENGTH)
 /** Owner-executable hook permissions. */
 const EXECUTABLE_MODE = 0o755
 const roots: string[] = []
@@ -167,4 +174,30 @@ test("ancestry is decided by exit status and an undecidable query throws Git's d
   await expect(isAncestor(root, missing, head)).rejects.toThrow(
     `git merge-base --is-ancestor ${missing} ${head} failed in ${root}:`,
   )
+})
+
+test("commitAll commits the exact message streamed on standard input", async () => {
+  const { root } = await repository()
+  await writeFile(join(root, "tracked.txt"), "changed\n")
+  const message = "test: stream the message\n\nBody line with 'quotes' and $dollars"
+  const head = await commitAll(root, message)
+  expect(await gitOk(root, ["log", "-1", "--format=%B", head])).toBe(`${message}\n\n`)
+})
+
+test("git input that Git exits without reading is not an error; its exit status decides", async () => {
+  const { root } = await repository()
+  const input = "x".repeat(LARGE_INPUT_BYTES)
+  const result = await git(root, ["rev-parse", "HEAD"], { input })
+  expect(result.code).toBe(0)
+  expect(result.stdout.trim()).toBe(
+    await gitOk(root, ["rev-parse", "HEAD"]).then((out) => out.trim()),
+  )
+  expect((await git(root, ["cat-file", "-e", MISSING_OBJECT], { input })).code).not.toBe(0)
+})
+
+test("a bounded git invocation rejects with a timeout instead of waiting for its input", async () => {
+  const { root } = await repository()
+  await expect(
+    git(root, ["cat-file", "--batch"], { timeoutMs: SHORT_GIT_TIMEOUT_MS }),
+  ).rejects.toThrow(`git cat-file --batch timed out after ${SHORT_GIT_TIMEOUT_MS}ms in ${root}`)
 })
