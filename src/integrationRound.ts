@@ -632,6 +632,7 @@ async function judgeIntegrationScope(
       packet: request.packet,
       label: request.label,
       id: request.id,
+      signal: scopeSignal(deps.signal, request.signal),
     })
     if (!(await statusClean(worktree)))
       throw new IntegrationReviewChangedError(
@@ -824,7 +825,19 @@ function runFinalReviewDecision(input: {
   })
 }
 
-/** Obtain an independent integration decision with one format retry and configured-session cleanup. */
+/**
+ * The signal that cancels one review scope's sessions: the run's own signal, the
+ * scope's (aborted when a sibling scope of the same level fails), or both linked.
+ */
+function scopeSignal(run?: AbortSignal, scope?: AbortSignal): AbortSignal | undefined {
+  return run && scope ? AbortSignal.any([run, scope]) : (run ?? scope)
+}
+
+/**
+ * Obtain an independent integration decision with one format retry and configured-session cleanup.
+ * An abort of `signal` interrupts the active review session through the host
+ * cancellation API and starts no replacement session.
+ */
 function integrationVerdict(options: {
   deps: FactoryDeps
   worktree: string
@@ -832,6 +845,7 @@ function integrationVerdict(options: {
   packet: string
   label?: string
   id?: string
+  signal?: AbortSignal
 }): Promise<IntegrationDecision | null> {
   const { deps, worktree, round, packet } = options
   const { config, invokingSessionID } = deps
@@ -839,6 +853,7 @@ function integrationVerdict(options: {
   assertIntegrationPacket(packet)
   // Each replacement review session continues the same scope.
   return repeatSequentially(async (attempt) => {
+    options.signal?.throwIfAborted()
     const sessionId = await spawnTrackedSession(deps, {
       parentID: invokingSessionID,
       title: `Architect: integration review — round ${round}${options.label ? ` — ${options.label}` : ""}`,
@@ -868,14 +883,14 @@ function integrationVerdict(options: {
 async function integrationVerdictAttempt(
   deps: FactoryDeps,
   sessionId: string,
-  options: { round: number; packet: string; label?: string; id?: string },
+  options: { round: number; packet: string; label?: string; id?: string; signal?: AbortSignal },
 ): Promise<IntegrationDecision | null> {
   const { api, config, invokingSessionID } = deps
-  const { round, packet } = options
+  const { round, packet, signal } = options
   const first = await promptAndExtract(api, sessionId, packet, {
     retries: config.agentRetries,
     backoffMs: config.agentRetryBackoffMs,
-    signal: deps.signal,
+    signal,
   })
   const firstVerdict = parseIntegrationDecision(first, options.id)
   if (firstVerdict !== null) {
@@ -894,7 +909,7 @@ async function integrationVerdictAttempt(
     {
       retries: config.agentRetries,
       backoffMs: config.agentRetryBackoffMs,
-      signal: deps.signal,
+      signal,
     },
   )
   return parseIntegrationDecision(retry, options.id)

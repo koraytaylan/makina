@@ -44,6 +44,8 @@ const REVIEW_CHECKOUT = /review checkout pinned to the reviewed plan branch: (\S
 const ORCHESTRATOR_WORKTREE = /^Task worktree: (.+)$/mu
 
 const FACTORY_TEST_TIMEOUT_MS = 180_000
+/** How long a sibling review may stay in flight after a batch failure before the test gives up. */
+const SIBLING_ABORT_DEADLINE_MS = 10_000
 const EXPECTED_SESSION_OPERATIONS = 7
 const REQUIRED_DELEGATE = /# Required delegate\n(developer|reviewer)/u
 const CANCELLATION_POLL_INTERVAL_MS = 150
@@ -2966,6 +2968,96 @@ test(
       expect(await danglingReviewWorktrees(h.root)).toEqual([])
     } finally {
       stub.mockRestore()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+/** Make every turn of the sessions `failing` selects end in a permanent provider rejection. */
+function injectPermanentFailure(api: FakeApi, failing: (sessionId: string) => boolean) {
+  const context = api.context.bind(api)
+  return spyOn(api, "context").mockImplementation(async (input) => {
+    const messages = await context(input)
+    return failing(input.sessionID)
+      ? [
+          ...messages,
+          {
+            type: "idle",
+            id: "permanent-batch-failure",
+            outcome: "failed",
+            error: { type: "provider.invalid-request", status: 413, message: "rejected" },
+          },
+        ]
+      : messages
+  })
+}
+
+/**
+ * Two concurrent batch reviews: the first answers only once the second is in
+ * flight, and the second stays in flight until the host interrupts its session.
+ */
+function siblingBatchScript() {
+  const state = {
+    failing: undefined as string | undefined,
+    sibling: undefined as string | undefined,
+    running: false,
+    interruptedWhileRunning: false,
+  }
+  const started = Promise.withResolvers<void>()
+  const released = Promise.withResolvers<void>()
+  const handler: ScriptHandler = async ({ prompt }) => {
+    if (!prompt.startsWith(BOUNDED_REVIEW_PREFIX))
+      return verdictReply("REJECT", [{ title: "missing collateral", severity: "major" }])
+    if (state.failing === undefined) {
+      state.failing = prompt
+      await started.promise
+      return boundedReceipt(prompt)
+    }
+    state.sibling = prompt
+    state.running = true
+    started.resolve()
+    await released.promise
+    state.running = false
+    return boundedReceipt(prompt)
+  }
+  const interrupted = () => {
+    state.interruptedWhileRunning ||= state.running
+    released.resolve()
+  }
+  return { state, handler, interrupted, release: () => released.resolve() }
+}
+
+test(
+  "a failed batch interrupts its in-flight sibling review session through the host",
+  async () => {
+    const script = siblingBatchScript()
+    const h = await largeIntegrationHarness("bounded-sibling-abort", script.handler)
+    h.config.concurrency = 2
+    // Without cancellation the sibling would wait forever; release it late so the test fails instead.
+    const fallback = setTimeout(script.release, SIBLING_ABORT_DEADLINE_MS)
+    const promptedWith = (sessionId: string, prompt: string | undefined) =>
+      prompt !== undefined && h.api.promptsOf(sessionId).includes(prompt)
+    const contextStub = injectPermanentFailure(h.api, (sessionId) =>
+      promptedWith(sessionId, script.state.failing),
+    )
+    const interrupt = h.api.interrupt.bind(h.api)
+    const interruptStub = spyOn(h.api, "interrupt").mockImplementation((input) => {
+      if (promptedWith(input.sessionID, script.state.sibling)) script.interrupted()
+      return interrupt(input)
+    })
+    try {
+      await expect(h.run()).rejects.toThrow("provider.invalid-request (HTTP 413)")
+      expect(script.state.sibling).toBeDefined()
+      expect(script.state.interruptedWhileRunning).toBe(true)
+      expect(
+        h.api.created.some((entry) => String(entry.title).includes("final cross-cutting")),
+      ).toBe(false)
+      expect(await danglingReviewWorktrees(h.root)).toEqual([])
+    } finally {
+      clearTimeout(fallback)
+      script.release()
+      contextStub.mockRestore()
+      interruptStub.mockRestore()
     }
   },
   FACTORY_TEST_TIMEOUT_MS,
