@@ -327,6 +327,20 @@ test("an approved packet without a task id fails with a named record error", asy
   )
 })
 
+test("an approved packet with malformed frontmatter fails with a named record error", async () => {
+  const { root, checkpoint } = await fixture()
+  const packet = `${PLAN.relPath}/tasks/0102-malformed.md`
+  await writeFile(join(root, packet), "---\nid: [unclosed\nstatus: planned\n---\n# Requirements\n")
+  checkpoint.base = await commit(root)
+  await writeFile(join(root, packet), "---\nid: malformed\nstatus: done\n---\n# Requirements\n")
+  const head = await commit(root)
+  const refusal = repairRunPlanRecord(root, PLAN, checkpoint)
+  await expect(refusal).rejects.toThrow(`cannot repair task record ${packet}: `)
+  // The parse failure itself is named, not mistaken for a well-formed packet without an id.
+  await expect(refusal).rejects.not.toThrow("approved packet has no task id")
+  expect(await revParse(root, "HEAD")).toBe(head)
+})
+
 test("a plan directory under a tasks/ segment repairs PLAN.md and STATUS.md as plan documents", async () => {
   const plan = { slug: "0001-nested", relPath: "work/tasks/0001-nested" }
   const packet = `${plan.relPath}/tasks/0101-a.md`

@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import {
+  chmod,
   cp,
   mkdir,
   mkdtemp,
@@ -38,6 +39,8 @@ const TWO_REPAIR_REVIEW_ROUNDS = 4
 /** Larger than any pipe buffer, so Git exits before consuming it. */
 const LARGE_INPUT_BYTES = 8_388_608
 const SHA1_HEX_LENGTH = 40
+/** Owner read/write/execute plus group and world read/execute: a runnable Git hook. */
+const EXECUTABLE_MODE = 0o755
 /** A recovery merge conflict is refused by name, listing the conflicted path. */
 const CONFLICT_REFUSAL = /refused: .*conflicts.*implementation\.ts/u
 const roots: string[] = []
@@ -613,6 +616,105 @@ test.each(["base", "plan", "task", "conflict", "completion", "ownership", "activ
     expect(await revParse(h.taskPath, "HEAD")).toBe(taskHead)
   },
 )
+
+/** Recovery refusals that guard foreign or hijacked checkouts, each with its exact message. */
+const OWNERSHIP_REFUSALS: Array<
+  [string, (h: Awaited<ReturnType<typeof fixture>>) => Promise<string> | string]
+> = [
+  [
+    "a root checkout on a non-base branch",
+    async (h) => {
+      await gitOk(h.root, ["switch", "-q", "-c", "elsewhere"])
+      return "refused: recovery must run on the saved, configured base branch"
+    },
+  ],
+  [
+    "a saved base branch that differs from the configured base",
+    (h) => {
+      h.checkpoint.baseBranch = "main"
+      return "refused: recovery must run on the saved, configured base branch"
+    },
+  ],
+  [
+    "a published completion landed off the base",
+    async (h) => {
+      const record = join(h.root, REL, "tasks/0101-a.md")
+      await writeFile(
+        record,
+        withFrontmatter(await readFile(record, "utf8"), { merged_as: JSON.stringify(h.oldHead) }),
+      )
+      await commit(h.root)
+      return `refused: landing ${h.oldHead} of completed task a is not on the base`
+    },
+  ],
+  [
+    "a pending task branch checked out outside its factory checkout",
+    async (h) => {
+      await gitOk(h.root, ["worktree", "remove", "--force", h.taskPath])
+      await gitOk(h.root, ["worktree", "prune"])
+      const foreign = join(slugDir(h.root, SLUG), "foreign")
+      await gitOk(h.root, ["worktree", "add", foreign, h.checkpoint.tasks.b!.branch])
+      return `refused: owned branch ${h.checkpoint.tasks.b!.branch} is checked out outside its factory checkout`
+    },
+  ],
+  [
+    "a saved task checkout outside factory ownership",
+    (h) => {
+      h.checkpoint.tasks.b!.worktree = h.root
+      return "refused: saved task b is outside factory ownership"
+    },
+  ],
+  [
+    "a saved task branch outside factory ownership",
+    (h) => {
+      h.checkpoint.tasks.b!.branch = "develop"
+      return "refused: saved task b is outside factory ownership"
+    },
+  ],
+]
+
+test.each(OWNERSHIP_REFUSALS)(
+  "refuses recovery over %s without changing any checkout or checkpoint",
+  async (_kind, arrange) => {
+    const h = await fixture()
+    const refusal = await arrange(h)
+    await saveCheckpoint(h.root, h.checkpoint)
+    const before = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
+    const rootHead = await revParse(h.root, "HEAD")
+    const head = await revParse(h.path, "HEAD")
+    const taskBranch = `refs/heads/makina/${SLUG}/b`
+    const taskHead = await revParse(h.root, taskBranch)
+    await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(refusal)
+    expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(before)
+    expect(await revParse(h.root, "HEAD")).toBe(rootHead)
+    expect(await revParse(h.path, "HEAD")).toBe(head)
+    expect(await revParse(h.root, taskBranch)).toBe(taskHead)
+    expect(
+      (await readdir(slugDir(h.root, SLUG))).filter((name) => name.startsWith("recovery-")),
+    ).toEqual([])
+  },
+)
+
+test("a checkout changed between admission and its rewrite stops recovery before it is moved", async () => {
+  const h = await fixture()
+  // A real repository hook is the seam: advancing the integration checkout runs post-merge,
+  // which edits the pending task checkout after recovery admitted it clean.
+  const hooks = join(slugDir(h.root, SLUG), "hooks")
+  await mkdir(hooks, { recursive: true })
+  const hook = join(hooks, "post-merge")
+  const target = JSON.stringify(join(h.taskPath, "user.txt"))
+  await writeFile(hook, `#!/bin/sh\nprintf 'edited during recovery\\n' > ${target}\n`)
+  await chmod(hook, EXECUTABLE_MODE)
+  await gitOk(h.root, ["config", "core.hooksPath", hooks])
+  const before = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
+  const taskHead = await revParse(h.taskPath, "HEAD")
+  await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(
+    `refused: checkout changed during recovery: ${h.taskPath}`,
+  )
+  expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(before)
+  expect(await revParse(h.taskPath, "HEAD")).toBe(taskHead)
+  expect(await readFile(join(h.taskPath, "user.txt"), "utf8")).toBe("edited during recovery\n")
+})
 
 test("a live run lock prevents recovery", async () => {
   const h = await fixture()
