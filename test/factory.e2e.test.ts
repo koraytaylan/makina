@@ -4223,6 +4223,84 @@ test("a resumed run never moves its base to migrate local settings", async () =>
   expect(await revParse(h.root, "main")).toBe(base)
 })
 
+test("a base that moves after the run pins it refuses plan-branch creation before any spend", async () => {
+  const h = await harness("moved-base-race", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const gitModule = await import("../src/git.ts")
+  const original = gitModule.revParse
+  const checkpointFile = join(h.root, ".makina", "factory", "0001-add-math-module", "state.json")
+  let advanced = false
+  // Once the fresh checkpoint has pinned the base, a concurrent commit moves the branch.
+  const stub = spyOn(gitModule, "revParse").mockImplementation(async (cwd, ref) => {
+    if (!advanced && cwd === h.root && ref === "main" && (await pathExists(checkpointFile))) {
+      advanced = true
+      await writeFile(join(h.root, "docs", "base-advance.md"), "unrelated base work\n")
+      await gitOk(h.root, ["add", "docs/base-advance.md"])
+      await gitOk(h.root, ["commit", "-qm", "docs: advance the base"])
+    }
+    return original(cwd, ref)
+  })
+  try {
+    const rejection = await h.run().then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    )
+    expect(advanced).toBe(true)
+    expect(rejection).toBeInstanceOf(Error)
+    expect((rejection as Error).message).toContain(
+      "the saved base moved, so stopped-run recovery is required",
+    )
+  } finally {
+    stub.mockRestore()
+  }
+  expect(h.api.prompts).toEqual([])
+  expect(await gitOk(h.root, ["branch", "--list", "plan/0001-add-math-module"])).toBe("")
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("failed")
+})
+
+test("a plan branch forks from the pinned base even if the base branch moves as it is created", async () => {
+  const h = await harness("pinned-plan-fork", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const gitModule = await import("../src/git.ts")
+  const original = gitModule.gitOk
+  let advance = ""
+  const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
+    if (
+      !advance &&
+      cwd === h.root &&
+      args.includes("plan/0001-add-math-module") &&
+      args[0] === "worktree"
+    ) {
+      await writeFile(join(h.root, "docs", "base-advance.md"), "unrelated base work\n")
+      await original(h.root, ["add", "docs/base-advance.md"])
+      await original(h.root, ["commit", "-qm", "docs: advance the base"])
+      advance = await revParse(h.root, "main")
+    }
+    return original(cwd, args, options)
+  })
+  try {
+    // Landing still refuses the moved base; the plan branch must not have absorbed it.
+    await h.run().catch(() => undefined)
+  } finally {
+    stub.mockRestore()
+  }
+  const saved = (await loadCheckpoint(h.root, "0001-add-math-module"))?.base
+  expect(advance).not.toBe("")
+  expect(advance).not.toBe(saved)
+  expect(
+    (await sh(h.root, `git merge-base --is-ancestor ${advance} plan/0001-add-math-module`)).code,
+  ).not.toBe(0)
+  expect(
+    (await sh(h.root, `git merge-base --is-ancestor ${saved} plan/0001-add-math-module`)).code,
+  ).toBe(0)
+})
+
 test("local factory settings are untracked and ignored instead of failing the run", async () => {
   const h = await harness("local-settings", "true", {
     develop: DEVELOP,

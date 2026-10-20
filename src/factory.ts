@@ -32,6 +32,9 @@ import {
 import { createLandingScheduler, createTaskPool, runTaskWorkers } from "./taskPool.ts"
 import type { Checkpoint } from "./types.ts"
 
+/** Abbreviated object id length used when naming commits in logs and refusals. */
+const SHORT_OID_LENGTH = 10
+
 /** Either a refusal returned before admission or a started run whose promise settles with its report. */
 export type FactoryStart =
   | { kind: "refused"; message: string }
@@ -378,7 +381,15 @@ async function runActiveFactory(
   })
 }
 
-/** Reuse the plan checkout or branch on resume; create them from the base branch only if absent. */
+/**
+ * Reuse the plan checkout or branch on resume; create them only if absent,
+ * always forking from the checkpoint's pinned base OID, never the moving base
+ * branch, so review diffs against that base contain only the run's own work.
+ * @throws {Error} Before any task or review spend, when the plan branch must be
+ * created but the base branch no longer points at the pinned base: landing
+ * requires that base, so the run needs stopped-run recovery instead of paying
+ * for work that could only fail at landing.
+ */
 async function registerIntegrationWorktree(
   deps: FactoryDeps,
   planBranch: string,
@@ -388,17 +399,27 @@ async function registerIntegrationWorktree(
   const { root, config, log } = deps
   if (await pathPresent(integrationWorktree)) {
     log(`resumed: integration worktree for ${planBranch} already attached`)
-  } else if (await branchExists(root, planBranch)) {
+    return
+  }
+  if (await branchExists(root, planBranch)) {
     await serializedWorktree(() =>
       gitOk(root, ["worktree", "add", integrationWorktree, planBranch]),
     )
     log(`resumed: attached integration worktree to existing ${planBranch}`)
-  } else {
-    await serializedWorktree(() =>
-      gitOk(root, ["worktree", "add", "-b", planBranch, integrationWorktree, config.baseBranch]),
-    )
-    log(`registered: ${planBranch} off ${config.baseBranch} at ${base.slice(0, 10)}`)
+    return
   }
+  const current = await revParse(root, config.baseBranch)
+  if (current !== base) {
+    throw new Error(
+      `refused: ${config.baseBranch} moved from the run's saved base ${base.slice(0, SHORT_OID_LENGTH)} to ${current.slice(0, SHORT_OID_LENGTH)} before its plan branch ${planBranch} was created; the saved base moved, so stopped-run recovery is required before the run can continue`,
+    )
+  }
+  await serializedWorktree(() =>
+    gitOk(root, ["worktree", "add", "-b", planBranch, integrationWorktree, base]),
+  )
+  log(
+    `registered: ${planBranch} off the pinned ${config.baseBranch} base ${base.slice(0, SHORT_OID_LENGTH)}`,
+  )
 }
 
 export type { FactoryDeps } from "./factoryContext.ts"
