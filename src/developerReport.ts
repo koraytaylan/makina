@@ -35,11 +35,35 @@ function reportEntry([key, value]: [string, unknown]): boolean {
   return key === "failed" && !(typeof value === "number" && Number.isFinite(value))
 }
 
+/**
+ * The fences structuredReply counts, with content indices. It mirrors that
+ * module's pattern so a fence emptied here is exactly one it would see.
+ */
+const JSON_FENCE = /^```(?:json)?[^\S\n]*\r?\n([\s\S]*?)^```[^\S\n]*$/dgmu
+const WHITESPACE_ONLY = /^\s*$/u
+
+/**
+ * The bounds to remove for a diagnostic span: the whole enclosing fence when
+ * that fence holds nothing but the span and whitespace, else the span itself.
+ * A fence with any other content stays, so competing decisions still fail closed.
+ */
+function diagnosticBounds(text: string, start: number, end: number): [number, number] {
+  for (const fence of text.matchAll(JSON_FENCE)) {
+    const content = fence.indices?.[1]
+    if (!content || start < content[0] || end > content[1]) continue
+    const emptied =
+      WHITESPACE_ONLY.test(text.slice(content[0], start)) &&
+      WHITESPACE_ONLY.test(text.slice(end, content[1]))
+    return emptied ? [fence.index, fence.index + fence[0].length] : [start, end]
+  }
+  return [start, end]
+}
+
 /** Ignore balanced diagnostic data, never competing reports or incomplete decision objects. */
 function reportReply(text: string): Record<string, unknown> | null {
   let cleaned = text
-  for (const [start, end] of jsonSpans(text).reverse()) {
-    const candidate = text.slice(start, end)
+  for (const [spanStart, spanEnd] of jsonSpans(text).reverse()) {
+    const candidate = text.slice(spanStart, spanEnd)
     let raw: unknown
     try {
       raw = JSON.parse(candidate)
@@ -49,6 +73,7 @@ function reportReply(text: string): Record<string, unknown> | null {
       continue
     }
     if (competesAsReport(raw)) continue
+    const [start, end] = diagnosticBounds(text, spanStart, spanEnd)
     cleaned = cleaned.slice(0, start) + cleaned.slice(end)
   }
   return structuredReply(cleaned)
@@ -83,12 +108,29 @@ export function parseDeveloperReport(text: string): DeveloperReport | null {
     !stringList(report.attempted) ||
     report.attempted.length === 0 ||
     typeof report.reason !== "string" ||
-    (report.blocker !== undefined && (report.blocker !== "plan" || report.status !== "FAILED")) ||
+    !absentOrPlanBlocker(report) ||
     !stringList(report.failed)
   )
     return null
   if (report.status === "FAILED") {
-    return report.reason.trim() !== "" && report.failed.length > 0 ? report : null
+    return report.reason.trim() !== "" && report.failed.length > 0
+      ? withoutNullBlocker(report)
+      : null
   }
-  return report.reason.trim() === "" && report.failed.length === 0 ? report : null
+  return report.reason.trim() === "" && report.failed.length === 0
+    ? withoutNullBlocker(report)
+    : null
+}
+
+/** JSON null spells an absent optional blocker; only a FAILED report may claim a plan blocker. */
+function absentOrPlanBlocker(report: DeveloperReport): boolean {
+  const blocker: unknown = report.blocker
+  if (blocker === undefined || blocker === null) return true
+  return blocker === "plan" && report.status === "FAILED"
+}
+
+/** Drop an explicit null blocker so the returned report carries only `"plan"` or no key. */
+function withoutNullBlocker(report: DeveloperReport): DeveloperReport {
+  const { blocker, ...fields } = report
+  return blocker === "plan" ? { ...fields, blocker } : fields
 }

@@ -157,3 +157,48 @@ test.each([
 ])("incomplete or contradictory reports fail closed: %s", (text) => {
   expect(parseDeveloperReport(text)).toBeNull()
 })
+
+test("a fenced numeric diagnostic does not leave an empty fence that hides the report", () => {
+  const report = completeReport("Proof passed")
+  const counts = JSON.stringify({ passed: 3, failed: 0 })
+  const diagnostic = `\`\`\`json\n${counts}\n\`\`\``
+  expect(
+    parseDeveloperReport(`Test output:\n${diagnostic}\nReport:\n\`\`\`json\n${report}\n\`\`\``),
+  ).toEqual(JSON.parse(report))
+  expect(parseDeveloperReport(`Test output:\n${diagnostic}\nReport: ${report}`)).toEqual(
+    JSON.parse(report),
+  )
+  expect(parseDeveloperReport(`\`\`\`\n  {"passed":3,"failed":0}  \n\`\`\`\n${report}`)).toEqual(
+    JSON.parse(report),
+  )
+})
+
+test("a fence that still holds content or a competing decision stays and fails closed", () => {
+  const report = completeReport("Proof passed")
+  const fencedReport = `\`\`\`json\n${report}\n\`\`\``
+  const failed = failedReport("Blocked", ["Checked baseline"], ["Baseline differs"])
+  expect(parseDeveloperReport(`\`\`\`json\n${failed}\n\`\`\`\n${fencedReport}`)).toBeNull()
+  expect(
+    parseDeveloperReport(`\`\`\`json\n{"status":"FAILED","failed":0}\n\`\`\`\n${fencedReport}`),
+  ).toBeNull()
+  expect(
+    parseDeveloperReport(`\`\`\`\nran: {"passed":3,"failed":0}\n\`\`\`\n${fencedReport}`),
+  ).toBeNull()
+})
+
+test.each([
+  JSON.parse(completeReport("Done")),
+  JSON.parse(failedReport("Blocked", ["Checked baseline"], ["Baseline differs"])),
+])("an explicit null blocker is an absent blocker", (base) => {
+  const parsed = parseDeveloperReport(JSON.stringify({ ...base, blocker: null }))
+  expect(parsed).toEqual(base)
+  expect(parsed && "blocker" in parsed).toBe(false)
+})
+
+test("a null-blocker allowance never admits a plan blocker on completion or an unknown blocker", () => {
+  const complete = JSON.parse(completeReport("Done"))
+  const failed = JSON.parse(failedReport("Blocked", ["Checked baseline"], ["Baseline differs"]))
+  expect(parseDeveloperReport(JSON.stringify({ ...complete, blocker: "plan" }))).toBeNull()
+  expect(parseDeveloperReport(JSON.stringify({ ...failed, blocker: "other" }))).toBeNull()
+  expect(parseDeveloperReport(JSON.stringify({ ...complete, blocker: "other" }))).toBeNull()
+})
