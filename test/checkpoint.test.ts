@@ -14,6 +14,7 @@ import {
   type StopSource,
   saveCheckpoint,
   slugDir,
+  stopRequested,
   stopRequestPath,
   stopRequestReason,
   stopRequestReasonSync,
@@ -29,6 +30,7 @@ const UNATTRIBUTED_STOP_REASON = "stop requested from an unattributed stop marke
 const OLD_LOCK_TIME = new Date(0)
 const NONEXISTENT_PID = 2_147_483_647
 const CHECKPOINT_WRITES = 20
+const STOP_MARKER_WRITES = 50
 const COMMIT_OID_LENGTH = 40
 const SHA256_OID_LENGTH = 64
 let root = ""
@@ -439,6 +441,70 @@ test("a stop marker names the route that wrote it, and a legacy marker stays a s
     },
   )
   expect(isStopRequestReason("interrupted: plugin unloaded")).toBe(false)
+})
+
+test("stopRequested and stopRequestReason agree on missing, present and unreadable markers", async () => {
+  await fixture()
+  expect(await stopRequested(root, "0001-a")).toBe(false)
+  expect(await stopRequestReason(root, "0001-a")).toBeUndefined()
+  const release = await acquireLock(root, "0001-a")
+  try {
+    await requestStop(root, "0001-a", "chat")
+    expect(await stopRequested(root, "0001-a")).toBe(true)
+    expect(await stopRequestReason(root, "0001-a")).toBe("stop requested from /makina-stop-plan")
+  } finally {
+    await release()
+  }
+  // A run directory that is a regular file makes the marker unreadable with ENOTDIR,
+  // which both checks must count as an unattributed stop rather than as no stop.
+  await mkdir(join(root, ".makina", "factory"), { recursive: true })
+  await writeFile(slugDir(root, "0002-b"), "not a directory\n")
+  expect(await stopRequested(root, "0002-b")).toBe(true)
+  expect(await stopRequestReason(root, "0002-b")).toBe(UNATTRIBUTED_STOP_REASON)
+  expect(stopRequestReasonSync(root, "0002-b")).toBe(UNATTRIBUTED_STOP_REASON)
+})
+
+test("concurrent polls only ever see no marker or a fully attributed marker", async () => {
+  await fixture()
+  const release = await acquireLock(root, "0001-a")
+  try {
+    const observed = new Set<string | undefined>()
+    let writing = true
+    const writes = (async () => {
+      await forEachSequentially(Array.from({ length: STOP_MARKER_WRITES }), () =>
+        requestStop(root, "0001-a", "dashboard"),
+      )
+      writing = false
+    })()
+    const poll = async (): Promise<void> => {
+      observed.add(await stopRequestReason(root, "0001-a"))
+      observed.add(stopRequestReasonSync(root, "0001-a"))
+      if (writing) await poll()
+    }
+    await Promise.all([writes, poll()])
+    expect([...observed].every((reason) => reason !== UNATTRIBUTED_STOP_REASON)).toBe(true)
+    expect(observed.has("stop requested from the dashboard")).toBe(true)
+    expect(
+      (await readdir(slugDir(root, "0001-a"))).filter((name) => name.endsWith(".tmp")),
+    ).toEqual([])
+  } finally {
+    await release()
+  }
+})
+
+test("a failed stop marker replacement removes its temporary file and rethrows", async () => {
+  await fixture()
+  const release = await acquireLock(root, "0001-a")
+  try {
+    // A non-empty directory at the marker path makes the final rename fail.
+    await mkdir(join(stopRequestPath(root, "0001-a"), "occupied"), { recursive: true })
+    await expect(requestStop(root, "0001-a", "dashboard")).rejects.toThrow()
+    expect(
+      (await readdir(slugDir(root, "0001-a"))).filter((name) => name.endsWith(".tmp")),
+    ).toEqual([])
+  } finally {
+    await release()
+  }
 })
 
 const SCAFFOLD_IGNORE = "/*\n!/.gitignore\n"

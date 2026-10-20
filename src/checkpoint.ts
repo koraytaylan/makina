@@ -123,11 +123,14 @@ const STOP_SOURCE_DESCRIPTIONS: Readonly<Record<StopSource, string>> = {
 const UNATTRIBUTED_STOP_SOURCE = "an unattributed stop marker"
 
 /** Prefix shared by every marker-driven stop reason, so the factory recognizes them all. */
-export const STOP_REASON_PREFIX = "stop requested from "
+const STOP_REASON_PREFIX = "stop requested from "
 
 /**
  * Write the kill-switch marker for a live run so its stop monitor interrupts
  * every session at once; the marker records which route requested the stop.
+ * It is replaced atomically through a sibling temporary file, so a concurrent
+ * poll sees either no marker or a complete one and never credits a stop to an
+ * unattributed, half-written marker.
  * A lock whose liveness cannot be decided (corrupt or ownerless) fails toward
  * stopping: the marker is still written, which is safe because a fresh run
  * clears any leftover marker when it acquires the lock.
@@ -143,17 +146,27 @@ export async function requestStop(root: string, slug: string, source: StopSource
     )
     throw new Error(`no active Makina run for ${slug}${stale}`)
   }
-  await writeFile(
-    stopRequestPath(root, slug),
-    `${JSON.stringify({ source, requestedAt: Date.now() })}\n`,
-  )
+  const path = stopRequestPath(root, slug)
+  const temporary = `${path}.${crypto.randomUUID()}.tmp`
+  try {
+    await writeFile(temporary, `${JSON.stringify({ source, requestedAt: Date.now() })}\n`)
+    await rename(temporary, path)
+  } catch (error) {
+    // Only a failed write or rename leaves the temporary file behind.
+    await rm(temporary, { force: true })
+    throw error
+  }
 }
 
-/** Check for the kill-switch marker; an unavailable marker is treated as absent. */
+/**
+ * Check for the kill-switch marker with one cheap stat: a missing marker is no
+ * stop, while any other failure fails toward stopping, matching
+ * {@link stopRequestReason}, so boundary checks and the stop monitor agree.
+ */
 export function stopRequested(root: string, slug: string): Promise<boolean> {
   return stat(stopRequestPath(root, slug)).then(
     () => true,
-    () => false,
+    (error: unknown) => (error as NodeJS.ErrnoException).code !== "ENOENT",
   )
 }
 
@@ -212,7 +225,7 @@ function markerSource(text: string): StopSource | undefined {
 }
 
 /** Remove a previous stop marker before resuming; a missing marker is harmless. */
-export async function clearStopRequest(root: string, slug: string): Promise<void> {
+async function clearStopRequest(root: string, slug: string): Promise<void> {
   await rm(stopRequestPath(root, slug), { force: true })
 }
 
