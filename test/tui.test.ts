@@ -18,9 +18,16 @@ afterEach(async () => {
   if (root) await rm(root, { recursive: true, force: true })
 })
 
-async function fixture(answers: string[] = [], nested = false, onSelect?: () => Promise<void>) {
+async function fixture(
+  answers: string[] = [],
+  nested = false,
+  onSelect?: () => Promise<void>,
+  git = true,
+) {
   root = await mkdtemp(join(tmpdir(), "makina-tui-"))
-  await gitOk(root, ["init", "-q", "-b", "main"])
+  if (git) {
+    await gitOk(root, ["init", "-q", "-b", "main"])
+  }
   const directory = nested ? join(root, "src") : root
   if (nested) await mkdir(directory)
   const commands = new Map<string, { run: () => void }>()
@@ -148,4 +155,43 @@ test("plan browsing uses the dashboard without a standalone review command or ro
   expect(h.commands.has("makina.dashboard.open")).toBe(true)
   expect(h.commands.has("makina.plan.review")).toBe(false)
   expect(h.routes).toEqual([])
+})
+
+test("config picker writes only the confirmed changes and summarizes each setting", async () => {
+  const defaults = parseFactoryConfig("")
+  const h = await fixture(["release", String(EDITED_CONCURRENCY)])
+  h.commands.get("makina.config")?.run()
+  expect(await h.completion).toEqual({
+    title: "Factory settings written",
+    message: `base: ${defaults.baseBranch} → release · land: ${defaults.landStrategy} · concurrency: ${defaults.concurrency} → ${EDITED_CONCURRENCY}`,
+    variant: "success",
+    duration: 6000,
+  })
+  const text = await readFile(join(root, ".makina", "factory.toml"), "utf8")
+  const config = parseFactoryConfig(text)
+  expect(config.baseBranch).toBe("release")
+  expect(config.concurrency).toBe(EDITED_CONCURRENCY)
+  expect(config.landStrategy).toBe(defaults.landStrategy)
+  expect(text).not.toContain("land_strategy")
+  expect(h.alerts).toEqual([])
+})
+
+test("config picker reports unchanged settings without writing a file", async () => {
+  const defaults = parseFactoryConfig("")
+  const h = await fixture(["", String(defaults.concurrency)])
+  h.commands.get("makina.config")?.run()
+  expect(await h.completion).toMatchObject({ message: "Nothing to change — settings untouched" })
+  expect(await readFactoryConfigText(root)).toBe("")
+})
+
+test("config picker refuses a directory outside a git repository before any dialog", async () => {
+  const h = await fixture(["develop", "4"], false, undefined, false)
+  h.commands.get("makina.config")?.run()
+  expect(await h.completion).toMatchObject({
+    title: "Makina config refused",
+    message: expect.stringContaining("is not a git repository"),
+    variant: "error",
+  })
+  expect(h.alerts).toEqual([])
+  expect(await readFactoryConfigText(root)).toBe("")
 })

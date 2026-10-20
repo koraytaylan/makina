@@ -16,7 +16,7 @@ import {
 } from "../src/dashboardLayout.ts"
 import { truncateLabel } from "../src/dashboardWaves.ts"
 import { noop } from "../src/noop.ts"
-import { MakinaDashboard } from "../src/tuiDashboard.tsx"
+import { MakinaDashboard, registerMakinaDashboard } from "../src/tuiDashboard.tsx"
 import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"
 
 const MAX_FRAMES = 2000
@@ -1102,5 +1102,275 @@ for (const width of SIDEBAR_GEOMETRY_WIDTHS) {
     for (const child of markdown) {
       expect(child.width).toBeGreaterThanOrEqual(detailContentWidth(width))
     }
+  })
+}
+
+/** A checkpoint owned by the session that issued an earlier run of the fixture plan. */
+function ownedCheckpoint(invokingSessionId: string): Checkpoint {
+  return {
+    slug: SLUG,
+    phase: "stopped",
+    invokingSessionID: invokingSessionId,
+    planDir: join(root, "docs/plans", SLUG),
+    baseBranch: "develop",
+    base: "base-oid",
+    planBranch: "plan/widget",
+    integrationWorktree: root,
+    startedAt: 0,
+    updatedAt: 0,
+    tasks: {},
+  }
+}
+
+test("a fresh run creates a child session pinned to the selected model and steers the command", async () => {
+  await fixture([packet("a", "Ash")])
+  const harness = await renderDashboard()
+  const services = recordingRunServices(harness)
+  Object.assign(harness.context.ui, {
+    model: {
+      current: () => ({ providerID: "provider", modelID: "model", variant: "high" }),
+    },
+  })
+  harness.run("run")
+  await settle()
+  expect(services.created).toHaveBeenCalledTimes(1)
+  expect(services.created.mock.calls[0] as unknown[]).toEqual([
+    {
+      parentID: "dashboard",
+      title: `[makina] run ${SLUG}`,
+      location: { directory: root },
+      model: { providerID: "provider", id: "model", variant: "high" },
+    },
+  ])
+  expect(services.sent).toEqual([
+    { sessionID: "run-session", name: "makina-implement", text: SLUG, delivery: "steer" },
+  ])
+})
+
+test("a resumed run reuses the checkpoint's session and queues behind its running turn", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) =>
+    plans.map((plan) => ({
+      ...plan,
+      execution: "stopped",
+      checkpoint: ownedCheckpoint("running-session"),
+    })),
+  )
+  const harness = await renderDashboard(WIDE_WIDTH, () => WIDE_WIDTH, true)
+  await waitFrame("Execution: stopped")
+  const services = recordingRunServices(harness)
+  Object.assign(harness.context.data.session, {
+    get: (id: string) => (id === "running-session" ? { id } : undefined),
+  })
+  harness.run("run")
+  await settle()
+  expect(services.created).not.toHaveBeenCalled()
+  expect(services.sent).toEqual([
+    { sessionID: "running-session", name: "makina-implement", text: SLUG, delivery: "queue" },
+  ])
+})
+
+test("a checkpoint whose session is gone gets a new model-pinned session instead", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) =>
+    plans.map((plan) => ({
+      ...plan,
+      execution: "stopped",
+      checkpoint: ownedCheckpoint("deleted-session"),
+    })),
+  )
+  const harness = await renderDashboard()
+  await waitFrame("Execution: stopped")
+  const services = recordingRunServices(harness)
+  harness.run("run")
+  await settle()
+  expect(services.created).toHaveBeenCalledTimes(1)
+  expect(services.sent).toEqual([expect.objectContaining({ sessionID: "run-session" })])
+})
+
+test("a live run is refused without creating a session or sending a command", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) => plans.map((plan) => ({ ...plan, execution: "running" })))
+  const harness = await renderDashboard()
+  await waitFrame("Execution: running")
+  const services = recordingRunServices(harness)
+  harness.run("run")
+  await settle()
+  expect(services.created).not.toHaveBeenCalled()
+  expect(services.sent).toEqual([])
+  expect(services.toasts).toEqual([
+    expect.objectContaining({ message: `${SLUG} is already running.` }),
+  ])
+})
+
+test("a run without a selected model is refused rather than using a catalog default", async () => {
+  await fixture([packet("a", "Ash")])
+  const harness = await renderDashboard()
+  const services = recordingRunServices(harness)
+  Object.assign(harness.context.ui, { model: { current: () => undefined } })
+  harness.run("run")
+  await settle()
+  expect(services.created).not.toHaveBeenCalled()
+  expect(services.sent).toEqual([])
+  expect(services.toasts).toEqual([expect.objectContaining({ title: "Select a model first" })])
+})
+
+interface StoredSession {
+  id: string
+  parentID?: string
+  location: { directory: string }
+  metadata?: Record<string, unknown>
+}
+
+/** A host store tuple whose save applies each mutation to the shared state. */
+function persistedStore<T>(state: T): [T, (mutation: (draft: T) => void) => Promise<void>] {
+  return [
+    state,
+    (mutation) => {
+      mutation(state)
+      return Promise.resolve()
+    },
+  ]
+}
+
+/** Host session lookup that rejects unknown ids like a deleted session. */
+function fetchSession(fetched: Record<string, StoredSession>) {
+  return ({ sessionID }: { sessionID: string }): Promise<StoredSession> => {
+    const session = fetched[sessionID]
+    if (!session) {
+      return Promise.reject(new Error(`unknown session ${sessionID}`))
+    }
+    return Promise.resolve(session)
+  }
+}
+
+/** Host services for the dashboard open command, with persisted per-root session identity. */
+function openHarness(options: {
+  listed?: StoredSession[]
+  stored?: Record<string, string>
+  fetched?: Record<string, StoredSession>
+}) {
+  const state = { byRoot: { ...options.stored } }
+  const commands = new Map<string, () => void>()
+  const opened = Promise.withResolvers<void>()
+  const created = mock((input: Record<string, unknown>) =>
+    Promise.resolve({ id: "created-dashboard", ...input }),
+  )
+  const focused: string[] = []
+  const context = {
+    location: { directory: root },
+    data: {
+      location: { default: () => ({ directory: root }) },
+      session: { list: () => options.listed ?? [] },
+    },
+    storage: { store: () => persistedStore(state) },
+    client: { session: { get: fetchSession(options.fetched ?? {}), create: created } },
+    keymap: {
+      layer: (factory: () => { commands: { id?: string; run?: () => void }[] }) => {
+        for (const command of factory().commands) {
+          if (command.id && command.run) {
+            commands.set(command.id, command.run)
+          }
+        }
+        return noop
+      },
+    },
+    ui: {
+      slot: () => noop,
+      model: { current: () => ({ providerID: "provider", modelID: "model" }) },
+      toast: { show: () => Promise.resolve() },
+      tabs: {
+        enabled: () => true,
+        open: noop,
+        focus: (id: string) => focused.push(id),
+      },
+      panel: {
+        current: () => undefined,
+        open: () => {
+          opened.resolve()
+          return true
+        },
+      },
+    },
+  } as unknown as TuiContext
+  registerMakinaDashboard(context)
+  return {
+    async open() {
+      commands.get("makina.dashboard.open")?.()
+      await opened.promise
+    },
+    state,
+    created,
+    focused,
+  }
+}
+
+const DASHBOARD_TAG = { "makina.dashboard": true }
+
+test("the dashboard tab reuses the stored tagged session for this checkout", async () => {
+  await fixture()
+  const h = openHarness({
+    stored: { [root]: "stored-dashboard" },
+    fetched: {
+      "stored-dashboard": {
+        id: "stored-dashboard",
+        location: { directory: root },
+        metadata: DASHBOARD_TAG,
+      },
+    },
+  })
+  await h.open()
+  expect(h.created).not.toHaveBeenCalled()
+  expect(h.focused).toEqual(["stored-dashboard"])
+  expect(h.state.byRoot[root]).toBe("stored-dashboard")
+})
+
+test("the dashboard tab prefers a listed root dashboard session over the stored one", async () => {
+  await fixture()
+  const h = openHarness({
+    listed: [
+      { id: "child", parentID: "x", location: { directory: root }, metadata: DASHBOARD_TAG },
+      { id: "listed-dashboard", location: { directory: root }, metadata: DASHBOARD_TAG },
+    ],
+    stored: { [root]: "stored-dashboard" },
+  })
+  await h.open()
+  expect(h.created).not.toHaveBeenCalled()
+  expect(h.focused).toEqual(["listed-dashboard"])
+  expect(h.state.byRoot[root]).toBe("listed-dashboard")
+})
+
+const UNREUSABLE_STORED_SESSIONS: { label: string; session: (root: string) => StoredSession }[] = [
+  {
+    label: "from another checkout",
+    session: (checkout) => ({
+      id: "stored",
+      location: { directory: join(checkout, "other") },
+      metadata: DASHBOARD_TAG,
+    }),
+  },
+  {
+    label: "without the dashboard tag",
+    session: (checkout) => ({ id: "stored", location: { directory: checkout } }),
+  },
+]
+
+for (const candidate of UNREUSABLE_STORED_SESSIONS) {
+  test(`a stored session ${candidate.label} is replaced by a new model-pinned dashboard session`, async () => {
+    await fixture()
+    const h = openHarness({
+      stored: { [root]: "stored" },
+      fetched: { stored: candidate.session(root) },
+    })
+    await h.open()
+    expect(h.created).toHaveBeenCalledTimes(1)
+    expect(h.created.mock.calls[0]?.[0]).toEqual({
+      title: "Makina",
+      location: { directory: root },
+      metadata: DASHBOARD_TAG,
+      model: { providerID: "provider", id: "model" },
+    })
+    expect(h.focused).toEqual(["created-dashboard"])
+    expect(h.state.byRoot[root]).toBe("created-dashboard")
   })
 }
