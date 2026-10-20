@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test"
+import { afterEach, expect, mock, setSystemTime, spyOn, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -17,7 +17,11 @@ import {
 } from "../src/dashboardLayout.ts"
 import { truncateLabel } from "../src/dashboardWaves.ts"
 import { noop } from "../src/noop.ts"
-import { MakinaDashboard, registerMakinaDashboard } from "../src/tuiDashboard.tsx"
+import {
+  MakinaDashboard,
+  RUN_ADMISSION_GRACE_MS,
+  registerMakinaDashboard,
+} from "../src/tuiDashboard.tsx"
 import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"
 
 const MAX_FRAMES = 2000
@@ -240,7 +244,12 @@ function packet(
   return `---\nid: ${id}\ntitle: ${title}\nstatus: ${status}\ndepends_on: ${JSON.stringify(options.dependencies ?? [])}\n${group}---\nPacket body ${title}.\n`
 }
 
-async function renderDashboard(width = WIDE_WIDTH, panelWidth = () => width, running = false) {
+async function renderDashboard(
+  width = WIDE_WIDTH,
+  panelWidth = () => width,
+  running = false,
+  ready: string = width <= NARROW_WIDTH ? SLUG : "Widget",
+) {
   const harness = dashboardHarness(running)
   setup = await testRender(
     () => (
@@ -254,7 +263,7 @@ async function renderDashboard(width = WIDE_WIDTH, panelWidth = () => width, run
     ),
     { width, height: FRAME_HEIGHT },
   )
-  await waitFrame(width <= NARROW_WIDTH ? SLUG : "Widget")
+  await waitFrame(ready)
   return harness
 }
 
@@ -278,6 +287,14 @@ test("Left closes only an already-collapsed sidebar plan", async () => {
   harness.run("tree.collapse")
   await waitFrame("▸ 0001-widget", "Timeline")
   expect(harness.onClose).not.toHaveBeenCalled()
+  harness.run("tree.collapse")
+  expect(harness.onClose).toHaveBeenCalledTimes(1)
+})
+
+test("Left on an empty dashboard closes it as the footer advertises", async () => {
+  await fixture()
+  await rm(join(root, "docs"), { recursive: true, force: true })
+  const harness = await renderDashboard(WIDE_WIDTH, () => WIDE_WIDTH, false, "No plans found")
   harness.run("tree.collapse")
   expect(harness.onClose).toHaveBeenCalledTimes(1)
 })
@@ -1026,11 +1043,75 @@ test("two quick run presses create exactly one run session", async () => {
   await settle()
   expect(services.sent).toEqual([expect.objectContaining({ name: "makina-implement", text: SLUG })])
   expect(services.toasts.at(-1)?.title).toBe("Makina run requested")
-  // The guard is released once the first request settles.
+  // The sent command is still being admitted, so the plan does not show the run yet.
+  services.created.mockImplementation(() => Promise.resolve({ id: "run-session" }))
+  harness.run("run")
+  await settle()
+  expect(services.created).toHaveBeenCalledTimes(1)
+  expect(services.sent).toHaveLength(1)
+})
+
+test("a failed run request releases the admission guard at once", async () => {
+  await fixture([packet("a", "Ash")])
+  const harness = await renderDashboard()
+  const services = recordingRunServices(harness, () => Promise.reject(new Error("host offline")))
+  harness.run("run")
+  await settle()
+  expect(services.toasts.at(-1)).toEqual(
+    expect.objectContaining({ title: "Could not start Makina run", message: "host offline" }),
+  )
   services.created.mockImplementation(() => Promise.resolve({ id: "run-session" }))
   harness.run("run")
   await settle()
   expect(services.created).toHaveBeenCalledTimes(2)
+  expect(services.sent).toEqual([expect.objectContaining({ sessionID: "run-session" })])
+})
+
+test("an expired admission window reuses the recorded run session instead of creating one", async () => {
+  await fixture([packet("a", "Ash")])
+  const harness = await renderDashboard()
+  const services = recordingRunServices(harness)
+  harness.run("run")
+  await settle()
+  Object.assign(harness.context.data.session, {
+    get: (id: string) => (id === "run-session" ? { id } : undefined),
+  })
+  try {
+    setSystemTime(Date.now() + RUN_ADMISSION_GRACE_MS + 1)
+    harness.run("run")
+    await settle()
+  } finally {
+    setSystemTime()
+  }
+  expect(services.created).toHaveBeenCalledTimes(1)
+  expect(services.sent).toEqual([
+    expect.objectContaining({ sessionID: "run-session" }),
+    expect.objectContaining({ sessionID: "run-session" }),
+  ])
+})
+
+test("a checkpoint naming the requested session releases the admission guard", async () => {
+  await fixture([packet("a", "Ash")])
+  const [written, setWritten] = createSignal(false)
+  await servePlans((plans) =>
+    written()
+      ? plans.map((plan) => ({
+          ...plan,
+          execution: "failed",
+          checkpoint: ownedCheckpoint("run-session"),
+        }))
+      : plans,
+  )
+  const harness = await renderDashboard()
+  const services = recordingRunServices(harness)
+  harness.run("run")
+  await settle()
+  setWritten(true)
+  harness.tick()
+  await waitFrame("Execution: failed")
+  harness.run("run")
+  await settle()
+  expect(services.sent).toHaveLength(2)
 })
 
 test("a landed plan is refused without creating a session", async () => {
@@ -1201,6 +1282,41 @@ test("a live run is refused without creating a session or sending a command", as
   expect(services.sent).toEqual([])
   expect(services.toasts).toEqual([
     expect.objectContaining({ message: `${SLUG} is already running.` }),
+  ])
+})
+
+test("an unverified run lock is refused with its cause rather than claimed running", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) =>
+    plans.map((plan) => ({ ...plan, execution: "lock unverified", lockError: "corrupt lock" })),
+  )
+  const harness = await renderDashboard()
+  await waitFrame("Execution: lock unverified")
+  const services = recordingRunServices(harness)
+  harness.run("run")
+  await settle()
+  expect(services.created).not.toHaveBeenCalled()
+  expect(services.sent).toEqual([])
+  expect(services.toasts).toEqual([
+    expect.objectContaining({
+      title: "Run lock unverified",
+      message: `${SLUG} cannot start: corrupt lock`,
+      variant: "info",
+    }),
+  ])
+})
+
+test("a run whose stop is pending is refused as stopping", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) => plans.map((plan) => ({ ...plan, execution: "stop requested" })))
+  const harness = await renderDashboard()
+  await waitFrame("Execution: stop requested")
+  const services = recordingRunServices(harness)
+  harness.run("run")
+  await settle()
+  expect(services.created).not.toHaveBeenCalled()
+  expect(services.toasts).toEqual([
+    expect.objectContaining({ message: `${SLUG} is stopping; wait for the stop to finish.` }),
   ])
 })
 

@@ -61,7 +61,6 @@ const PLAN_ENTRY_PENDING_SUFFIX = " · pending"
 const PLAN_ENTRY_DRAFT_SUFFIX = " · draft"
 const TIMELINE_ROW_INDENT = "  "
 const TIMELINE_ROW_NAME = "Timeline"
-const TIMELINE_GROUP_HEADER_TEMPLATE = "{marker} {label} · {count}"
 const TIMELINE_GROUP_MARKER_EXPANDED = "▾"
 const TIMELINE_GROUP_MARKER_COLLAPSED = "▸"
 const DASHBOARD_FOOTER_HINT =
@@ -622,7 +621,10 @@ function collapseDashboardSelection(options: {
   onClose: () => void
 }): void {
   const { item, state, treeItems, onClose } = options
-  if (!item) return
+  if (!item) {
+    onClose()
+    return
+  }
   const plan = state.plans()[item.planIndex]
   if (!plan) return
   const owner = planIdentity(plan)
@@ -961,12 +963,8 @@ function planCount(count: number): string {
 }
 
 function timelineGroupHeader(label: string, count: number, collapsed: boolean): string {
-  return TIMELINE_GROUP_HEADER_TEMPLATE.replace(
-    "{marker}",
-    collapsed ? TIMELINE_GROUP_MARKER_COLLAPSED : TIMELINE_GROUP_MARKER_EXPANDED,
-  )
-    .replace("{count}", taskCount(count))
-    .replace("{label}", () => label)
+  const marker = collapsed ? TIMELINE_GROUP_MARKER_COLLAPSED : TIMELINE_GROUP_MARKER_EXPANDED
+  return `${marker} ${label} · ${taskCount(count)}`
 }
 
 function DashboardTimeline(props: {
@@ -1216,15 +1214,45 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
   ]
 }
 
-/** Plans whose run request is being admitted, keyed by checkout root and slug. */
-const startingRuns = new Set<string>()
+/**
+ * How long a sent run request stays deduplicated while the dashboard cannot
+ * yet observe it: the queued `/makina-implement` must still reach a model turn
+ * that calls `makina_implement` and takes the run lock. Two minutes covers a
+ * queued turn behind an active one without blocking a genuine retry for long.
+ */
+export const RUN_ADMISSION_GRACE_MS = 120_000
+
+/**
+ * A run request being admitted. `sessionId` is the session the command was
+ * sent to (absent while the request itself is still in flight, which never
+ * expires), and `expiresAt` ends the deduplication window.
+ */
+interface RunAdmission {
+  sessionId?: string
+  expiresAt: number
+}
+
+/** Run requests being admitted, keyed by checkout root and slug. */
+const runAdmissions = new Map<string, RunAdmission>()
+
+/** Whether the dashboard now shows the run that `admission` requested. */
+function admissionObserved(plan: DashboardPlan, admission: RunAdmission): boolean {
+  return (
+    executionMayBeLive(plan.execution) ||
+    (admission.sessionId !== undefined &&
+      plan.checkpoint?.invokingSessionID === admission.sessionId)
+  )
+}
 
 /**
  * Request a run for `plan` unless it is refused (a proposal, a possibly live
- * run or a landed plan), at most once at a time per checkout and slug: a
- * second press while the first request is still being admitted (before a
- * reload can observe the live run) is ignored instead of creating a duplicate
- * run session.
+ * run or a landed plan). Each checkout and slug admits one request at a time:
+ * a press while a request is in flight, or within RUN_ADMISSION_GRACE_MS after
+ * its command was sent and before the plan shows the run (live execution or a
+ * checkpoint naming the request's session), is ignored instead of creating a
+ * duplicate run session and model turn. A failed request releases the guard
+ * at once; a press after the window expires reuses the recorded session when
+ * the host still has it.
  */
 async function startDashboardRun(options: {
   props: MakinaDashboardProps
@@ -1232,33 +1260,49 @@ async function startDashboardRun(options: {
   reload: () => Promise<void>
 }): Promise<void> {
   const { props, plan } = options
+  const key = JSON.stringify([props.root, plan.slug])
+  const admission = runAdmissions.get(key)
+  if (admission && admissionObserved(plan, admission)) {
+    runAdmissions.delete(key)
+  }
   const refusal = runRefusal(plan)
   if (refusal) {
     await props.context.ui.toast.show({ ...refusal, variant: "info" })
     return
   }
-  const key = JSON.stringify([props.root, plan.slug])
-  if (startingRuns.has(key)) {
+  const pending = runAdmissions.get(key)
+  if (pending && Date.now() < pending.expiresAt) {
     return
   }
-  startingRuns.add(key)
-  try {
-    await requestDashboardRun(options)
-  } finally {
-    startingRuns.delete(key)
+  runAdmissions.set(key, { expiresAt: Number.POSITIVE_INFINITY })
+  const sessionId = await requestDashboardRun(options, pending?.sessionId)
+  if (sessionId) {
+    runAdmissions.set(key, { sessionId, expiresAt: Date.now() + RUN_ADMISSION_GRACE_MS })
+  } else {
+    runAdmissions.delete(key)
   }
 }
 
-async function requestDashboardRun(options: {
-  props: MakinaDashboardProps
-  plan: DashboardPlan
-  reload: () => Promise<void>
-}): Promise<void> {
+/**
+ * Send `/makina-implement` for `plan` and return the session it was sent to,
+ * or undefined when no command was sent (no model, or the host refused). A
+ * failure after the command was sent is reported without disowning the sent
+ * request, so the admission guard stays in place.
+ */
+async function requestDashboardRun(
+  options: {
+    props: MakinaDashboardProps
+    plan: DashboardPlan
+    reload: () => Promise<void>
+  },
+  previousSessionId: string | undefined,
+): Promise<string | undefined> {
   const { props, plan, reload } = options
+  let sent: string | undefined
   try {
-    const sessionId = await runSessionId(props, plan)
+    const sessionId = await runSessionId(props, plan, previousSessionId)
     if (!sessionId) {
-      return
+      return undefined
     }
     await props.context.client.session.command({
       sessionID: sessionId,
@@ -1266,6 +1310,7 @@ async function requestDashboardRun(options: {
       text: plan.slug,
       delivery: props.context.data.session.status(sessionId) === "running" ? "queue" : "steer",
     })
+    sent = sessionId
     if (props.context.ui.tabs.enabled()) {
       props.context.ui.tabs.focus(sessionId)
     }
@@ -1277,11 +1322,12 @@ async function requestDashboardRun(options: {
     await reload()
   } catch (cause) {
     await props.context.ui.toast.show({
-      title: "Could not start Makina run",
+      title: sent ? "Makina run requested; dashboard update failed" : "Could not start Makina run",
       message: errorMessage(cause),
       variant: "error",
     })
   }
+  return sent
 }
 
 /** A stop marker is useful while a run is live or its lock owner cannot be verified. */
@@ -1293,6 +1339,15 @@ function canRequestStop(plan: DashboardPlan | undefined): boolean {
 function runRefusal(plan: DashboardPlan): { title?: string; message: string } | undefined {
   if (plan.staged) {
     return { title: "Proposal not runnable", message: proposalRefusal(plan) }
+  }
+  if (plan.execution === "lock unverified") {
+    return {
+      title: "Run lock unverified",
+      message: `${plan.slug} cannot start: ${truncateReason(plan.lockError ?? "lock owner could not be verified")}`,
+    }
+  }
+  if (plan.execution === "stop requested") {
+    return { message: `${plan.slug} is stopping; wait for the stop to finish.` }
   }
   if (executionMayBeLive(plan.execution)) {
     return { message: `${plan.slug} is already running.` }
@@ -1314,14 +1369,20 @@ function proposalRefusal(plan: DashboardPlan): string {
   return `Legacy draft pending approval: run /makina-plan-approve legacy/${plan.slug}`
 }
 
-/** Resume the checkpoint's available session, or create a child pinned to the selected model. */
+/**
+ * Resume the checkpoint's available session, else the session an earlier
+ * unobserved request was sent to, or create a child pinned to the selected
+ * model.
+ */
 async function runSessionId(
   props: MakinaDashboardProps,
   plan: DashboardPlan,
+  previousSessionId: string | undefined,
 ): Promise<string | undefined> {
-  const oldId = plan.checkpoint?.invokingSessionID
-  if (oldId && props.context.data.session.get(oldId)) {
-    return oldId
+  for (const id of [plan.checkpoint?.invokingSessionID, previousSessionId]) {
+    if (id && props.context.data.session.get(id)) {
+      return id
+    }
   }
   const model = selectedModelRef(props.context)
   if (!model) {
