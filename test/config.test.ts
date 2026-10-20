@@ -9,19 +9,19 @@ import {
   writeFactoryConfigText,
 } from "../src/config.ts"
 
-const regexPattern1 = /agent_retry_backoff_ms/u
-const regexPattern2 = /base_branch/u
-const regexPattern3 = /concurrency/u
-const regexPattern4 = /gate_iterations/u
-const regexPattern5 = /gates/u
-const regexPattern6 = /land_strategy/u
-const regexPattern7 = /models must be a table/u
-const regexPattern8 = /models\.developer/u
-const regexPattern9 = /non-empty command/u
-const regexPattern10 = /non-empty name/u
-const regexPattern11 = /not valid TOML/u
-const regexPattern13 = /reviewer_iterations/u
-const regexPattern14 = /task_grain/u
+const backoffCapRefusal = /caps\.agent_retry_backoff_ms must be an integer >= 1/u
+const emptyBaseBranchRefusal = /base_branch must not be empty/u
+const concurrencyRefusal = /concurrency must be an integer >= 1/u
+const gateIterationsCapRefusal = /caps\.gate_iterations must be an integer >= 1/u
+const emptyGatesRefusal = /\[\[gates\]\] must be a non-empty array/u
+const landStrategyRefusal = /land_strategy must be 'squash' or 'merge'/u
+const modelsTableRefusal = /models must be a table/u
+const developerModelRefusal = /models\.developer must be a 'provider\/model' id/u
+const gateCommandRefusal = /needs a non-empty command/u
+const gateNameRefusal = /needs a non-empty name/u
+const invalidTomlRefusal = /is not valid TOML/u
+const reviewerIterationsCapRefusal = /caps\.reviewer_iterations must be an integer >= 1/u
+const taskGrainRefusal = /task_grain must be 'intern', 'standard', or 'coarse'/u
 
 const EXPECTED_DEFAULT_AGENT_RETRIES = 3
 const EXPECTED_DEFAULT_DEVELOPER_RETRIES = 3
@@ -95,18 +95,20 @@ test("legacy task_grain and iteration caps parse without being retained", () => 
 })
 
 test("fails closed on invalid values", () => {
-  expect(() => parseFactoryConfig("concurrency = 0")).toThrow(regexPattern3)
-  expect(() => parseFactoryConfig("concurrency = -1")).toThrow(regexPattern3)
-  expect(() => parseFactoryConfig('land_strategy = "rebase"')).toThrow(regexPattern6)
-  expect(() => parseFactoryConfig('task_grain = "tiny"')).toThrow(regexPattern14)
-  expect(() => parseFactoryConfig('base_branch = ""')).toThrow(regexPattern2)
+  expect(() => parseFactoryConfig("concurrency = 0")).toThrow(concurrencyRefusal)
+  expect(() => parseFactoryConfig("concurrency = -1")).toThrow(concurrencyRefusal)
+  expect(() => parseFactoryConfig('land_strategy = "rebase"')).toThrow(landStrategyRefusal)
+  expect(() => parseFactoryConfig('task_grain = "tiny"')).toThrow(taskGrainRefusal)
+  expect(() => parseFactoryConfig('base_branch = ""')).toThrow(emptyBaseBranchRefusal)
   for (const branch of [" main", "main ", " "]) {
     expect(() => parseFactoryConfig(`base_branch = "${branch}"`)).toThrow(
       "base_branch must not have leading or trailing whitespace",
     )
   }
-  expect(() => parseFactoryConfig("[caps]\ngate_iterations = 0")).toThrow(regexPattern4)
-  expect(() => parseFactoryConfig("[caps]\nreviewer_iterations = 0")).toThrow(regexPattern13)
+  expect(() => parseFactoryConfig("[caps]\ngate_iterations = 0")).toThrow(gateIterationsCapRefusal)
+  expect(() => parseFactoryConfig("[caps]\nreviewer_iterations = 0")).toThrow(
+    reviewerIterationsCapRefusal,
+  )
   expect(() =>
     parseFactoryConfig(`[caps]
 developer_retries = 0
@@ -117,14 +119,16 @@ developer_retries = 0
 developer_retries = "3"
 `),
   ).toThrow("developer_retries")
-  expect(() => parseFactoryConfig("[caps]\nagent_retry_backoff_ms = 0")).toThrow(regexPattern1)
+  expect(() => parseFactoryConfig("[caps]\nagent_retry_backoff_ms = 0")).toThrow(backoffCapRefusal)
 })
 
 test("fails closed on bad gates", () => {
-  expect(() => parseFactoryConfig("gates = []")).toThrow(regexPattern5)
-  expect(() => parseFactoryConfig("[[gates]]")).toThrow(regexPattern10)
-  expect(() => parseFactoryConfig('[[gates]]\nname = "a"')).toThrow(regexPattern9)
-  expect(() => parseFactoryConfig('[[gates]]\nname = ""\ncommand = "true"')).toThrow(regexPattern10)
+  expect(() => parseFactoryConfig("gates = []")).toThrow(emptyGatesRefusal)
+  expect(() => parseFactoryConfig("[[gates]]")).toThrow(gateNameRefusal)
+  expect(() => parseFactoryConfig('[[gates]]\nname = "a"')).toThrow(gateCommandRefusal)
+  expect(() => parseFactoryConfig('[[gates]]\nname = ""\ncommand = "true"')).toThrow(
+    gateNameRefusal,
+  )
 })
 
 test("gate deadlines use explicit positive millisecond values", () => {
@@ -167,7 +171,7 @@ test("gate scopes and complete input closures are validated without guessing hea
 })
 
 test("fails closed on invalid TOML", () => {
-  expect(() => parseFactoryConfig("not [ valid toml")).toThrow(regexPattern11)
+  expect(() => parseFactoryConfig("not [ valid toml")).toThrow(invalidTomlRefusal)
 })
 
 test("an invalid TOML refusal keeps the parser error as its cause without a name prefix", () => {
@@ -225,9 +229,11 @@ test("[models] role overrides do not require a separate spawn opt-in", () => {
 })
 
 test("[models] fails closed on bad values, ignores unknown roles", () => {
-  expect(() => parseFactoryConfig("models = 5")).toThrow(regexPattern7)
-  expect(() => parseFactoryConfig('[models]\ndeveloper = "no-slash"')).toThrow(regexPattern8)
-  expect(() => parseFactoryConfig("[models]\ndeveloper = 5")).toThrow(regexPattern8)
+  expect(() => parseFactoryConfig("models = 5")).toThrow(modelsTableRefusal)
+  expect(() => parseFactoryConfig('[models]\ndeveloper = "no-slash"')).toThrow(
+    developerModelRefusal,
+  )
+  expect(() => parseFactoryConfig("[models]\ndeveloper = 5")).toThrow(developerModelRefusal)
   expect(parseFactoryConfig('[models]\nplanner = "test/p"').models).toEqual({})
 })
 

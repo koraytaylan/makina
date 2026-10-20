@@ -107,7 +107,7 @@ test("durations render seconds, then minutes and seconds, then hours and minutes
 
 test("completed work reports no remaining time", () => {
   expect(estimateRemainingMs(activity({ completed: 70 }))).toBe(0)
-  expect(formatDuration(LONG_DURATION_MS)).toBe("1h 1m")
+  expect(formatRemaining(activity({ completed: 70 }))).toBe("~0s remaining")
 })
 
 test("activity snapshots survive a round trip and clear on demand", async () => {

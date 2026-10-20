@@ -14,7 +14,7 @@ import { noop } from "../src/noop.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 
-const regexPattern1 = /missing|not found/u
+const missingPlanFilesPattern = /missing|not found/u
 
 let dir = ""
 
@@ -53,7 +53,7 @@ function guardApi(): SessionApi & { touched: string[] } {
 }
 
 describe("non-repository refusals", () => {
-  test("/makina-implement refuses before touching anything", async () => {
+  test("runFactory refuses a non-repository root before touching anything", async () => {
     const root = await plainDir()
     const config = parseFactoryConfig("")
     const report = await runFactory({
@@ -77,7 +77,7 @@ describe("non-repository refusals", () => {
     expect(report).toContain("git repositories only")
   })
 
-  test("/makina-plan refuses before prompting the invoking session", async () => {
+  test("startPlanAuthor refuses before prompting the invoking session", async () => {
     const root = await plainDir()
     const api = guardApi()
     await expect(
@@ -91,16 +91,18 @@ describe("non-repository refusals", () => {
     expect(api.touched).toEqual([])
   })
 
-  test("/makina-plan-approve refuses before touching drafts or the directory", async () => {
+  test("legacy approvePlan refuses before touching drafts or the directory", async () => {
     const root = await plainDir()
     await expect(approvePlan({ root, arg: "", log: noop })).rejects.toThrow(
       `refused: ${root} is not a git repository`,
     )
   })
 
-  test("plan loading still works for reading, and a plan dir in a non-repo is inert for the factory", async () => {
+  test("loadPlan does not refuse a non-repository root and reports the missing plan files", async () => {
     const root = await plainDir()
-    // validatePlan-level loading is pure file access; it does not refuse.
-    await expect(loadPlan(join(root, "docs", "plans", "0001-x"))).rejects.toThrow(regexPattern1)
+    // Plan loading is pure file access: outside Git it fails only on the incomplete plan directory.
+    await expect(loadPlan(join(root, "docs", "plans", "0001-x"))).rejects.toThrow(
+      missingPlanFilesPattern,
+    )
   })
 })
