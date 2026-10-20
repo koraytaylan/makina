@@ -6,7 +6,10 @@ import { loadCheckpoint, slugDir } from "../src/checkpoint.ts"
 import {
   clearRunActivity,
   type FactoryDeps,
+  implementingArchitectRules,
   persistStop,
+  READ_ONLY_ARCHITECT_DENIED_ACTIONS,
+  readOnlyArchitectRules,
   repairFactoryPlanRecord,
   resolvedOrchestratorModel,
   roleSessionLossLabel,
@@ -40,6 +43,34 @@ test("role turn options carry the configured retry policy and exactly the given 
   })
   // An absent scope signal must stay absent rather than fall back to another source.
   expect(roleTurnOptions(deps, undefined).signal).toBeUndefined()
+})
+
+test("read-only architects keep verification authority but every side effect is denied after it", () => {
+  const rules = readOnlyArchitectRules()
+  expect(rules[0]).toEqual({ action: "*", resource: "*", effect: "allow" })
+  // Later rules override the allow-all, so each denial must follow it.
+  expect(rules.slice(1)).toEqual(
+    [
+      "edit",
+      "subagent",
+      "makina_implement",
+      "makina_repair",
+      "makina_repair_feedback",
+      "makina_task",
+      "makina_plan",
+      "makina_config",
+    ].map((action) => ({ action, resource: "*", effect: "deny" as const })),
+  )
+  expect(READ_ONLY_ARCHITECT_DENIED_ACTIONS).toHaveLength(rules.length - 1)
+})
+
+test("implementing architects keep edit authority but never start nested lifecycle runs", () => {
+  expect(implementingArchitectRules()).toEqual([
+    { action: "*", resource: "*", effect: "allow" },
+    ...["makina_implement", "makina_repair", "makina_repair_feedback", "makina_plan"].map(
+      (action) => ({ action, resource: "*", effect: "deny" as const }),
+    ),
+  ])
 })
 
 test("a lost role session is worded by how the host lost it", () => {

@@ -7,6 +7,7 @@ import {
   finishTrackedSession,
   IntegrationReviewStoppedError,
   type IntegrationRound,
+  implementingArchitectRules,
   isRecoverableRoleSession,
   MAX_SCOPE_SESSION_RESTARTS,
   resolvedRoleModel,
@@ -27,7 +28,6 @@ import { promptAndExtract, roleMilestone } from "./sessions.ts"
 import { MAX_ROLE_SUMMARY_CHARACTERS } from "./taskOrchestrator.ts"
 import type { Checkpoint, Finding, IntegrationProgress, Plan } from "./types.ts"
 import { findingPath } from "./verdict.ts"
-import { architectVerificationRules } from "./verification.ts"
 
 /**
  * One owner-authorized amendment escalation per run. That escalation carries
@@ -219,7 +219,7 @@ function amendApprovedPlan(options: {
       title: `Architect: plan amendment — round ${round}`,
       directory: integrationWorktree,
       agent: "build",
-      permissions: architectVerificationRules(),
+      permissions: implementingArchitectRules(),
       model: archModel,
       verification: integrationChecks(plan, config),
       unrestrictedVerification: true,

@@ -368,7 +368,20 @@ test("architect consultation is a nested, read-only action requested by the task
     title: "Architect: 0101-add-result · test/architect",
     location: { directory: worktree },
   })
-  expect(h.created[0]?.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
+  // The read-only consultation keeps verification authority but every side effect is denied.
+  expect(h.created[0]?.permissions).toEqual([
+    { action: "*", resource: "*", effect: "allow" },
+    ...[
+      "edit",
+      "subagent",
+      "makina_implement",
+      "makina_repair",
+      "makina_repair_feedback",
+      "makina_task",
+      "makina_plan",
+      "makina_config",
+    ].map((action) => ({ action, resource: "*", effect: "deny" as const })),
+  ])
   expect(h.interrupted).toEqual(["architect", "orchestrator"])
 })
 

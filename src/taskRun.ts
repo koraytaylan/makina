@@ -14,6 +14,7 @@ import {
   developerRules,
   type FactoryDeps,
   finishTrackedSession,
+  implementingArchitectRules,
   isRecoverableRoleSession,
   MAX_ROLE_SESSION_RECOVERIES,
   resolvedOrchestratorModel,
@@ -30,7 +31,7 @@ import {
   type TaskRunOptions,
   writeTaskStatus,
 } from "./factoryContext.ts"
-import { pathPresent } from "./fsPath.ts"
+import { isAbsentPathError, pathPresent } from "./fsPath.ts"
 import { type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {
   branchExists,
@@ -79,7 +80,7 @@ import {
 } from "./taskOrchestrator.ts"
 import type { DeveloperFailure, Task, TaskCheckpoint, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
-import { architectVerificationRules, failureFingerprint } from "./verification.ts"
+import { failureFingerprint } from "./verification.ts"
 
 /**
  * Plan-branch landing attempts one task may spend, persisted as `mergeAttempts`
@@ -399,7 +400,7 @@ async function developTask(
       title: `${role === "architect" ? "Architect" : "Developer"}: ${task.file}${titleSuffix ?? (role === "architect" && task.role !== "architect" ? " — takeover" : "")}`,
       directory: worktree,
       agent: "build",
-      permissions: role === "architect" ? architectVerificationRules() : developerRules(plan),
+      permissions: role === "architect" ? implementingArchitectRules() : developerRules(plan),
       verification:
         role === "architect" ? architectTaskChecks(plan, task, config) : taskChecks(task, config),
       unrestrictedVerification: role === "architect",
@@ -1409,8 +1410,8 @@ async function conflictMarkerPaths(worktree: string, paths: string[]): Promise<s
  * is never decoded as text; every other read error propagates.
  */
 async function hasConflictMarkers(path: string): Promise<boolean> {
-  const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error
+  const info = await lstat(path).catch((error: unknown) => {
+    if (!isAbsentPathError(error)) throw error
   })
   if (!info?.isFile()) return false
   const content = await readFile(path)

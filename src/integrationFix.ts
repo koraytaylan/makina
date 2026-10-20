@@ -5,6 +5,7 @@ import {
   type FactoryDeps,
   finishTrackedSession,
   IntegrationReviewStoppedError,
+  implementingArchitectRules,
   isRecoverableRoleSession,
   MAX_SCOPE_SESSION_RESTARTS,
   publishActivity,
@@ -23,7 +24,6 @@ import { forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts
 import { isSessionLostError, promptAndExtract } from "./sessions.ts"
 import type { Finding } from "./types.ts"
 import { findingPath } from "./verdict.ts"
-import { architectVerificationRules } from "./verification.ts"
 
 /** One architect cannot reliably clear an unbounded finding list in a single turn. */
 const MAX_FINDINGS_PER_FIX_PASS = 8
@@ -198,7 +198,7 @@ async function runIntegrationFixer(
       title: `Architect: integration fixes — round ${round}${label ? ` — ${label}` : ""}`,
       directory: integrationWorktree,
       agent: "build",
-      permissions: architectVerificationRules(),
+      permissions: implementingArchitectRules(),
       model: archModel,
       verification: integrationChecks(plan, config),
       unrestrictedVerification: true,

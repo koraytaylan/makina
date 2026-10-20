@@ -17,6 +17,7 @@ import {
   type IntegrationRoundOptions,
   MAX_SCOPE_SESSION_RESTARTS,
   publishActivity,
+  readOnlyArchitectRules,
   repairFactoryPlanRecord,
   resolvedRoleModel,
   roleTurnOptions,
@@ -58,26 +59,7 @@ import {
 } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { promptAndExtract, roleMilestone, SessionNoReplyError } from "./sessions.ts"
-import type {
-  Checkpoint,
-  Finding,
-  Gate,
-  IntegrationProgress,
-  PermissionRule,
-  Plan,
-  Verdict,
-} from "./types.ts"
-import { architectVerificationRules } from "./verification.ts"
-
-/**
- * Integration and final reviewers keep the architect's verification authority
- * but, like task reviewers, may never edit: read-only scope is denied up front
- * for every path (plan records, review evidence and the base checkout too),
- * not only detected afterwards in the reviewed checkout.
- */
-function integrationReviewerRules(): PermissionRule[] {
-  return [...architectVerificationRules(), { action: "edit", resource: "*", effect: "deny" }]
-}
+import type { Checkpoint, Finding, Gate, IntegrationProgress, Plan, Verdict } from "./types.ts"
 
 /** Corrective guidance once the host has restored a checkout a gate sweep changed. */
 const DISCARDED_BYPRODUCTS =
@@ -1052,7 +1034,9 @@ function integrationVerdict(options: {
       title: `Architect: integration review — round ${round}${options.label ? ` — ${options.label}` : ""}`,
       directory: worktree,
       agent: "build",
-      permissions: integrationReviewerRules(),
+      // Integration and final reviewers verify like architects but never edit, delegate or
+      // start lifecycle runs: read-only scope is denied up front for every path.
+      permissions: readOnlyArchitectRules(),
       model,
       verification: integrationChecks(deps.plan, config),
       unrestrictedVerification: true,

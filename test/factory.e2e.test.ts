@@ -17,8 +17,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   acquireLock,
+  integrationWorktreePath,
   LockHeldError,
   loadCheckpoint,
+  planBranchName,
   requestStop,
   saveCheckpoint,
   slugDir,
@@ -36,7 +38,7 @@ import { noop } from "../src/noop.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan, withFrontmatter } from "../src/plan.ts"
 import { type SessionApi, SessionInterruptedError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
-import type { FactoryConfig, Plan } from "../src/types.ts"
+import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
 import { roleVerification } from "../src/verification.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
 import { runTaskModel } from "./taskModel.ts"
@@ -193,6 +195,27 @@ const PLAN_ARCHITECTURE =
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** All roles configured: every work turn delegates to its configured subagent model. */
+/** Read-only architects verify like architects but every side effect is denied after the allow. */
+const READ_ONLY_ARCHITECT_RULES = [
+  { action: "*", resource: "*", effect: "allow" },
+  ...[
+    "edit",
+    "subagent",
+    "makina_implement",
+    "makina_repair",
+    "makina_repair_feedback",
+    "makina_task",
+    "makina_plan",
+    "makina_config",
+  ].map((action) => ({ action, resource: "*", effect: "deny" as const })),
+]
+/** Implementing architects keep edit and verification authority but never start nested lifecycle runs. */
+const IMPLEMENTING_ARCHITECT_RULES = [
+  { action: "*", resource: "*", effect: "allow" },
+  ...["makina_implement", "makina_repair", "makina_repair_feedback", "makina_plan"].map(
+    (action) => ({ action, resource: "*", effect: "deny" as const }),
+  ),
+]
 const MODELS_ALL = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\norchestrator = "test/orchestrator-model"\ndeveloper = "test/dev-model"\nreviewer = "test/rev-model"\narchitect = "test/arch-model"\n\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "bun run checks/verify-mathmod.ts"\n`
 
 /** One role override: other workers and task coordinators inherit the selected main-chat model. */
@@ -2047,15 +2070,13 @@ test(
     for (const role of h.api.created) {
       const title = String(role.title)
       if (title.startsWith("Architect: integration review")) {
-        // Integration reviewers verify like architects but may never edit.
-        expect(role.permissions).toEqual([
-          { action: "*", resource: "*", effect: "allow" },
-          { action: "edit", resource: "*", effect: "deny" },
-        ])
+        // Integration reviewers verify like architects but may never edit, delegate or start
+        // lifecycle runs.
+        expect(role.permissions).toEqual(READ_ONLY_ARCHITECT_RULES)
         continue
       }
       if (title.startsWith("Architect:")) {
-        expect(role.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
+        expect(role.permissions).toEqual(IMPLEMENTING_ARCHITECT_RULES)
         continue
       }
       expect(role.permissions).toContainEqual({
@@ -2455,7 +2476,7 @@ test("architect takeover uses its configured model without any tool-permission r
     parentID: "child-1",
     model: { providerID: "test", id: "arch-model" },
   })
-  expect(architect?.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
+  expect(architect?.permissions).toEqual(IMPLEMENTING_ARCHITECT_RULES)
 })
 
 test(
@@ -4445,6 +4466,47 @@ test("an integration checkout path on another branch refuses the run before any 
   expect((await sh(h.root, "git rev-parse stray-plan")).output.trim()).toBe(strayHead)
   expect(h.api.created.some((entry) => String(entry.title).startsWith("Developer:"))).toBe(false)
 })
+
+for (const [field, value, refusal] of [
+  [
+    "planDir",
+    "docs/plans/0002-other-plan",
+    "refused: saved integration checkout is outside factory ownership",
+  ],
+  [
+    "baseBranch",
+    "release",
+    "refused: Implementation cannot resume safely for 0001-add-math-module; repair its saved run first",
+  ],
+] as const) {
+  test(`a saved checkpoint whose ${field} differs refuses the resume before any task work`, async () => {
+    const h = await harness(`checkpoint-${field}`, "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const slug = "0001-add-math-module"
+    // Every ownership field matches this run except the one under test.
+    const saved: Checkpoint = {
+      slug,
+      planDir: "docs/plans/0001-add-math-module",
+      baseBranch: "main",
+      base: await revParse(h.root, "HEAD"),
+      phase: "registered",
+      planBranch: planBranchName(slug),
+      integrationWorktree: integrationWorktreePath(h.root, slug),
+      startedAt: 0,
+      updatedAt: 0,
+      tasks: {},
+      [field]: value,
+    }
+    await saveCheckpoint(h.root, saved)
+    // One refusal, worded once, before any role session or checkpoint write.
+    expect(await h.run()).toBe(refusal)
+    expect(h.api.created).toEqual([])
+    expect(await loadCheckpoint(h.root, slug)).toEqual(saved)
+  })
+}
 
 /** Whether the witness preflight announced its start in the invoking chat. */
 function preflightStarted(api: FakeApi): boolean {

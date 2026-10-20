@@ -5,7 +5,11 @@ import {
   sameCheckout,
 } from "./checkoutSnapshot.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { finishTrackedSession, spawnTrackedSession } from "./factoryContext.ts"
+import {
+  finishTrackedSession,
+  readOnlyArchitectRules,
+  spawnTrackedSession,
+} from "./factoryContext.ts"
 import { shortOid } from "./git.ts"
 import {
   finishRoleSession,
@@ -19,7 +23,6 @@ import {
   taskSessionTitle,
 } from "./sessions.ts"
 import type { Gate, TaskCheckpoint } from "./types.ts"
-import { architectVerificationRules } from "./verification.ts"
 
 /** Bound supplemental coordinator instructions and role summaries independently of task duration. */
 export const TASK_INSTRUCTIONS_LIMIT = 4000
@@ -289,7 +292,8 @@ async function consultArchitect(
     model: task.architectModel,
     verification: task.architectGates ?? [],
     unrestrictedVerification: true,
-    permissions: architectVerificationRules(),
+    // The consultation is read-only: edits, delegation and lifecycle runs are denied up front.
+    permissions: readOnlyArchitectRules(),
   })
   let outcome: { reply: string } | { error: unknown }
   try {
