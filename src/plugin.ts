@@ -3,6 +3,7 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path"
 import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
+import { startApprovalControl } from "./approvalControl.ts"
 import { approvePlan, startPlanAuthor } from "./author.ts"
 import {
   abortBackgroundRun,
@@ -129,7 +130,7 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
   // Unload aborts pending admissions and deferred auto-resume waits, then waits for them.
   const lifetime = new PluginLifetime()
   await registerServerTools(context, log, repairs, { api, planning, lifetime })
-  await registerCommands(context, api, log, { repairs, planning })
+  await registerCommands(context, api, log, { repairs, planning, lifetime })
   ignoreRejection(
     lifetime.hold(
       autoResumeInterruptedRuns({ context, api, log, lifetime }).catch((error) =>
@@ -540,7 +541,7 @@ function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning
             properties: {
               slug: { type: "string" },
               objective: { type: "string" },
-              dependsOn: { type: "array", items: { type: "string" } },
+              dependsOn: { type: "array", items: { type: "string" }, uniqueItems: true },
             },
             required: ["slug", "objective", "dependsOn"],
             additionalProperties: false,
@@ -1048,13 +1049,13 @@ async function registerCommands(
   context: PluginContext,
   api: SessionApi,
   log: Log,
-  workflows: { repairs: RepairAgents; planning: Planning },
+  workflows: { repairs: RepairAgents; planning: Planning; lifetime: PluginLifetime },
 ): Promise<void> {
   await context.command.transform((editor) => {
     addInitCommand(editor, context, api, log)
     addImplementCommand(editor, api, log)
     addPlanCommand(editor, { api, log, planning: workflows.planning })
-    addApprovalCommand(editor, api, log)
+    addApprovalCommand(editor, { api, log, lifetime: workflows.lifetime })
     addRepairCommand(editor, api, log, workflows.repairs)
     addStopCommand(editor, api, log)
   })
@@ -1274,6 +1275,9 @@ async function authorCommand(
       log,
     })
   } catch (error) {
+    // A refused start (for example outside a Git repository) must not retain the
+    // request's attachments or owner registration; an existing run is untouched.
+    planning.abandon(input.sessionID)
     log(`plan command failed: ${errorMessage(error)}`)
     await notifier(api, input.sessionID, log).report(
       `Makina plan authoring failed: ${errorMessage(error)}`,
@@ -1282,33 +1286,102 @@ async function authorCommand(
   }
 }
 
-function addApprovalCommand(editor: CommandEditor, api: SessionApi, log: Log): void {
+interface ApprovalDependencies {
+  api: SessionApi
+  log: Log
+  /** Plugin lifetime; unloading aborts an approval's proof run before anything lands. */
+  lifetime: PluginLifetime
+}
+
+function addApprovalCommand(editor: CommandEditor, dependencies: ApprovalDependencies): void {
   editor.add({
     name: "makina-plan-approve",
     description:
-      "Approve a reviewed planning branch by squash-merging its entire plan batch into the configured base branch, retaining the planning branch; never starts implementation.",
-    execute: (input) => approvalCommand(api, log, input),
+      "Approve a reviewed planning branch by squash-merging its entire plan batch into the configured base branch, retaining the planning branch; never starts implementation. Proofs run in the background and the report arrives when they settle; /makina-stop cancels them before anything lands.",
+    execute: (input) => approvalCommand(dependencies, input),
   })
 }
 
-/** Land an explicitly selected reviewed batch; legacy publication requires an explicit prefix. */
-async function approvalCommand(api: SessionApi, log: Log, input: CommandInvocation): Promise<void> {
+/**
+ * Admit an explicitly selected approval as host-owned background work: the
+ * command returns once the checkout is resolved, the proof run continues
+ * under the plugin lifetime and the kill switch, and the verified report is
+ * delivered to the invoking conversation when it settles. Legacy publication
+ * requires an explicit prefix.
+ */
+async function approvalCommand(
+  dependencies: ApprovalDependencies,
+  input: CommandInvocation,
+): Promise<void> {
+  const { api, log, lifetime } = dependencies
   const mode = input.delivery ?? "steer"
   const arg = (input.prompt.text ?? "").trim().replace(approveCommandPrefixPattern, "").trim()
+  const notify = notifier(api, input.sessionID, log)
+  let root: string
   try {
-    const root = await sessionDirectory(api, input.sessionID)
-    const report = arg.startsWith("legacy/")
-      ? await approvePlan({ root, arg: arg.slice("legacy/".length), log })
-      : await approvePlanningBranch(root, arg)
-    log(`plan approval finished: ${report.split("\n")[0]}`)
-    await notifier(api, input.sessionID, log).report(report, mode)
+    lifetime.signal.throwIfAborted()
+    root = await sessionDirectory(api, input.sessionID)
   } catch (error) {
-    log(`plan approval failed: ${errorMessage(error)}`)
-    await notifier(api, input.sessionID, log).report(
-      `Makina plan approval failed: ${errorMessage(error)}`,
-      mode,
-    )
+    await reportApprovalFailure(dependencies, input.sessionID, mode, error)
+    return
   }
+  ignoreRejection(
+    lifetime.hold(
+      settleApproval(dependencies, { root, arg, sessionID: input.sessionID, mode }).catch(
+        (error: unknown) => log(`plan approval report delivery failed: ${errorMessage(error)}`),
+      ),
+    ),
+  )
+  await notify.notice(
+    `Makina plan approval started in the background${arg ? ` for ${arg}` : ""}; /makina-stop cancels its proofs before anything lands, and the report will arrive in this conversation when it settles.`,
+  )
+}
+
+/** One admitted approval: its checkout, selection and report destination. */
+interface ApprovalRequest {
+  root: string
+  arg: string
+  sessionID: string
+  mode: CommandInvocation["delivery"]
+}
+
+/** Run one approval under its kill-switch control and deliver its outcome as the final report. */
+async function settleApproval(
+  dependencies: ApprovalDependencies,
+  request: ApprovalRequest,
+): Promise<void> {
+  const { api, log, lifetime } = dependencies
+  const { root, arg, sessionID, mode } = request
+  let report: string
+  try {
+    const control = await startApprovalControl(root, lifetime.signal)
+    try {
+      report = arg.startsWith("legacy/")
+        ? await approvePlan({ root, arg: arg.slice("legacy/".length), log, signal: control.signal })
+        : await approvePlanningBranch(root, arg, { log, signal: control.signal })
+    } finally {
+      await control.dispose()
+    }
+  } catch (error) {
+    await reportApprovalFailure(dependencies, sessionID, mode, error)
+    return
+  }
+  log(`plan approval finished: ${report.split("\n")[0]}`)
+  await notifier(api, sessionID, log).report(report, mode)
+}
+
+async function reportApprovalFailure(
+  dependencies: Pick<ApprovalDependencies, "api" | "log">,
+  sessionID: string,
+  mode: CommandInvocation["delivery"],
+  error: unknown,
+): Promise<void> {
+  const { api, log } = dependencies
+  log(`plan approval failed: ${errorMessage(error)}`)
+  await notifier(api, sessionID, log).report(
+    `Makina plan approval failed: ${errorMessage(error)}`,
+    mode,
+  )
 }
 
 /** Resolve supported host location shapes to a checkout root; missing metadata refuses the command. */

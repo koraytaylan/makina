@@ -8,8 +8,9 @@ import type {
   ToastOptions,
 } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { approvalStopPath, liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
 import { stopRequestPath } from "../src/checkpoint.ts"
-import { gitOk } from "../src/git.ts"
+import { gitOk, repositoryRoot } from "../src/git.ts"
 import { registerStopCommand, stopOutcome } from "../src/tuiStop.ts"
 
 const dirs: string[] = []
@@ -228,6 +229,37 @@ test("names only the runs whose stop marker was written and the cause of each fa
   expect(toast.message).toMatch(FAILED_MARKER_PATTERN)
   expect(toast.title).toBe("Makina partially stopped")
   expect(toast.variant).toBe("error")
+})
+
+test("a plan approval proving in the background is named and receives its stop marker", async () => {
+  const previousStateHome = process.env.XDG_STATE_HOME
+  const stateHome = await mkdtemp(join(tmpdir(), "makina-tui-stop-state-"))
+  dirs.push(stateHome)
+  process.env.XDG_STATE_HOME = stateHome
+  try {
+    const h = await fixture({
+      sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
+      currentSessionID: "ses-b",
+    })
+    const root = await repositoryRoot(h.root)
+    const control = await startApprovalControl(root, new AbortController().signal)
+    try {
+      const [approval] = await liveApprovals(root)
+      if (!approval) throw new Error("approval is not registered")
+      h.commands.get("makina.stop")?.run()
+      const toast = await within(h.completion)
+      expect(h.dialogs[0]?.title).toBe("Stop 1 Makina run(s)?")
+      expect(h.dialogs[0]?.message).toContain(`plan approval ${approval.token}`)
+      expect(await Bun.file(approvalStopPath(root, approval.token)).exists()).toBe(true)
+      expect(toast.message).toContain(`stop requested for plan approval ${approval.token}`)
+      expect(toast.variant).toBe("success")
+    } finally {
+      await control.dispose()
+    }
+  } finally {
+    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
+    else process.env.XDG_STATE_HOME = previousStateHome
+  }
 })
 
 test("a corrupt stale run lock never keeps the kill switch from interrupting sessions", async () => {

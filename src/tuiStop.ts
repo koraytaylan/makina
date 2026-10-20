@@ -1,4 +1,5 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { liveApprovals, requestApprovalStop } from "./approvalControl.ts"
 import { loadCheckpoint, requestStop, runLockIsLive } from "./checkpoint.ts"
 import { factoryRunSlugs } from "./dashboard.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -10,8 +11,9 @@ const MAX_LISTED_SESSIONS = 20
 /**
  * TUI-only kill switch: confirm, then immediately interrupt the running
  * sessions of the current session family plus the families that own live
- * Makina runs in this repository, after writing those runs' stop markers.
- * Unrelated sessions are never interrupted.
+ * Makina runs in this repository, after writing the stop markers of those runs
+ * and of any plan approval proving in the background. Unrelated sessions are
+ * never interrupted.
  */
 export function registerStopCommand(context: TuiContext): void {
   context.keymap.layer(() => ({
@@ -32,11 +34,14 @@ async function runStop(context: TuiContext): Promise<void> {
   const root = await stopRoot(context)
   const plans = root ? await liveFactoryPlans(root) : []
   const relevant = await relevantSessionIDs(context, root, plans)
+  const markers = root
+    ? [...plans.map((plan) => runMarker(root, plan)), ...(await approvalMarkers(root))]
+    : []
   const sessions = context.data.session
     .list()
     .filter((session) => relevant.has(session.id))
     .filter((session) => context.data.session.status(session.id) === "running")
-  if (sessions.length === 0 && plans.length === 0) {
+  if (sessions.length === 0 && markers.length === 0) {
     ignoreRejection(
       context.ui.toast.show({
         message: "Nothing relevant is running; no sessions or Makina runs were stopped",
@@ -46,8 +51,8 @@ async function runStop(context: TuiContext): Promise<void> {
     return
   }
   const confirmed = await context.ui.dialog.confirm({
-    title: stopTitle(sessions.length, plans.length),
-    message: stopMessage(sessions, plans),
+    title: stopTitle(sessions.length, markers.length),
+    message: stopMessage(sessions, markers),
     label: { confirm: "Stop immediately", cancel: "Cancel" },
   })
   if (!confirmed) {
@@ -58,16 +63,14 @@ async function runStop(context: TuiContext): Promise<void> {
   }
   // Write Makina stop markers first so the factory records a stopped run instead
   // of interpreting the interrupted role turn as a retryable failure.
-  const markerResults = root
-    ? await Promise.allSettled(plans.map((plan) => requestStop(root, plan.slug)))
-    : []
+  const markerResults = await Promise.allSettled(markers.map((marker) => marker.request()))
   const interruptResults = await Promise.allSettled(
     sessions.map((session) =>
       context.client.session.interrupt({ sessionID: session.id, resume: false }),
     ),
   )
   const outcome = stopOutcome(
-    plans.map((plan, index) => ({ label: plan.slug, result: markerResults[index] })),
+    markers.map((marker, index) => ({ label: marker.label, result: markerResults[index] })),
     sessions.map((session, index) => ({
       label: sessionLabel(session),
       result: interruptResults[index],
@@ -158,18 +161,18 @@ async function relevantSessionIDs(
 }
 
 /** Confirm title naming the scope: relevant running sessions, or only Makina runs. */
-function stopTitle(sessions: number, plans: number): string {
+function stopTitle(sessions: number, markers: number): string {
   if (sessions === 0) {
-    return `Stop ${plans} Makina run(s)?`
+    return `Stop ${markers} Makina run(s)?`
   }
   return `Stop ${sessions} relevant running session(s)?`
 }
 
 function stopMessage(
   sessions: readonly { id: string; title?: string }[],
-  plans: readonly StopPlan[],
+  markers: readonly StopMarker[],
 ): string {
-  const markerLine = `Makina stop markers will be written for: ${plans.map(planLabel).join(", ")}`
+  const markerLine = `Makina stop markers will be written for: ${markers.map((marker) => marker.detail).join(", ")}`
   if (sessions.length === 0) {
     return markerLine
   }
@@ -182,15 +185,55 @@ function stopMessage(
     `These ${sessions.length} relevant running session(s) will be stopped immediately:`,
     ...listed,
     ...(remaining > 0 ? [`- and ${remaining} more`] : []),
-    ...(plans.length > 0 ? ["", markerLine] : []),
+    ...(markers.length > 0 ? ["", markerLine] : []),
   ]
   return lines.join("\n")
 }
 
-function planLabel(plan: StopPlan): string {
-  return plan.lockError === undefined
-    ? plan.slug
-    : `${plan.slug} (lock unverified: ${plan.lockError})`
+/** One stop marker the kill switch writes: its outcome label, confirmation detail and write. */
+interface StopMarker {
+  label: string
+  detail: string
+  request: () => Promise<void>
+}
+
+function runMarker(root: string, plan: StopPlan): StopMarker {
+  return {
+    label: plan.slug,
+    detail: lockDetail(plan.slug, plan.lockError),
+    request: () => requestStop(root, plan.slug),
+  }
+}
+
+/**
+ * Markers for plan approvals proving in the background. An approval registry
+ * that cannot be listed becomes one marker whose write fails with that cause,
+ * so the failure is named in the outcome instead of silently skipped.
+ */
+async function approvalMarkers(root: string): Promise<StopMarker[]> {
+  try {
+    return (await liveApprovals(root)).map((approval) => {
+      const label = `plan approval ${approval.token}`
+      return {
+        label,
+        detail: lockDetail(label, approval.lockError),
+        request: () => requestApprovalStop(root, approval.token),
+      }
+    })
+  } catch (error) {
+    const cause = errorMessage(error)
+    return [
+      {
+        label: "plan approvals",
+        detail: `plan approvals (registry unreadable: ${cause})`,
+        request: () => Promise.reject(new Error(`approval registry unreadable: ${cause}`)),
+      },
+    ]
+  }
+}
+
+function lockDetail(label: string, lockError: string | undefined): string {
+  return lockError === undefined ? label : `${label} (lock unverified: ${lockError})`
 }
 
 /** The repository whose Makina runs are stoppable; undefined still lets sessions be stopped. */

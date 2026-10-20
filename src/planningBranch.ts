@@ -15,7 +15,7 @@ import { executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue } from "./executionContract.ts"
 import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
 import { branchExists, currentBranch, git, gitOk, revParse, statusClean } from "./git.ts"
-import { runExecutionChecks } from "./lifecycle.ts"
+import { runExecutionChecks, serializedWorktree } from "./lifecycle.ts"
 import { ignoreMessage } from "./noop.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { gatedTaskIssue, loadPlan, validatePlan } from "./plan.ts"
@@ -511,41 +511,59 @@ export async function withApprovalCheckout<T>(
   const directory = join(scratch, "approval")
   let attached = false
   try {
-    await gitOk(root, [
-      "-c",
-      "core.hooksPath=/dev/null",
-      "worktree",
-      "add",
-      "--detach",
-      directory,
-      ref,
-    ])
+    await serializedWorktree(() =>
+      gitOk(root, [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "worktree",
+        "add",
+        "--detach",
+        directory,
+        ref,
+      ]),
+    )
     attached = true
     return await work(directory)
   } finally {
-    const steps: Array<[string, () => Promise<unknown>]> = [
-      [
-        "remove worktree",
-        () =>
-          attached ? gitOk(root, ["worktree", "remove", "--force", directory]) : Promise.resolve(),
-      ],
-      ["delete checkout", () => rm(directory, { recursive: true, force: true })],
-      ["prune worktrees", () => gitOk(root, ["worktree", "prune"])],
+    // Removal runs in series with every other worktree registration and removal.
+    await serializedWorktree(() =>
+      cleanupSteps(log, [
+        [
+          "remove worktree",
+          () =>
+            attached
+              ? gitOk(root, ["worktree", "remove", "--force", directory])
+              : Promise.resolve(),
+        ],
+        ["delete checkout", () => rm(directory, { recursive: true, force: true })],
+        ["prune worktrees", () => gitOk(root, ["worktree", "prune"])],
+      ]),
+    )
+    await cleanupSteps(log, [
       ["delete scratch", () => environment.dispose()],
       // The path is unique, so its build output can never be reused.
       [
         "delete build output",
         () => rm(buildDirectory(directory), { recursive: true, force: true }),
       ],
-    ]
-    // Each step depends on the previous one finishing, so they run in order.
-    await steps.reduce(async (previous, [name, step]) => {
-      await previous
-      await step().catch((error: unknown) => {
-        log(`approval checkout cleanup could not ${name}: ${errorMessage(error)}`)
-      })
-    }, Promise.resolve())
+    ])
   }
+}
+
+/**
+ * Run cleanup steps in order, each after the previous one finished; a failed
+ * step is logged and never thrown, so cleanup cannot mask the work's outcome.
+ */
+async function cleanupSteps(
+  log: (message: string) => void,
+  steps: Array<[string, () => Promise<unknown>]>,
+): Promise<void> {
+  await steps.reduce(async (previous, [name, step]) => {
+    await previous
+    await step().catch((error: unknown) => {
+      log(`approval checkout cleanup could not ${name}: ${errorMessage(error)}`)
+    })
+  }, Promise.resolve())
 }
 
 /**

@@ -5,8 +5,11 @@ import { join } from "node:path"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
+import { approvalControlDir, liveApprovals } from "../src/approvalControl.ts"
 import { buildDirectory, executionEnvironment } from "../src/execution.ts"
 import { currentBranch, gitOk, revParse, statusClean } from "../src/git.ts"
+import { serializedWorktree } from "../src/lifecycle.ts"
+import { ignoreMessage, ignoreRejection } from "../src/noop.ts"
 import {
   assertReviewEvidence,
   Planning,
@@ -34,6 +37,10 @@ import type { SessionApi } from "../src/sessions.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 
 const TEST_TIMEOUT_MS = 30_000
+/** Long enough for an unserialized worktree add to have started running the approval work. */
+const SERIALIZATION_OBSERVATION_MS = 200
+const WAIT_ATTEMPTS = 400
+const WAIT_INTERVAL_MS = 50
 const SHA1_HEX_LENGTH = 40
 const EMPTY_PLANNING_REVIEW = JSON.stringify({ findings: [] })
 const packetPathPattern = /ONLY docs\/plans\/([^/]+)\/tasks\/([^\s.]+\.md)/u
@@ -54,6 +61,7 @@ afterEach(async () => {
   await Promise.all(
     roots.splice(0).map(async (root) => {
       await rm(planningDirectory(root), { recursive: true, force: true })
+      await rm(approvalControlDir(root), { recursive: true, force: true })
       await rm(root, { recursive: true, force: true })
     }),
   )
@@ -1318,6 +1326,14 @@ async function executeRegisteredPlan(
   return result.result
 }
 
+/** Poll until a background outcome is observable, failing the test instead of hanging. */
+async function waitFor(condition: () => boolean, attempts = WAIT_ATTEMPTS): Promise<void> {
+  if (condition()) return
+  if (attempts === 0) throw new Error("timed out waiting for a background outcome")
+  await Bun.sleep(WAIT_INTERVAL_MS)
+  await waitFor(condition, attempts - 1)
+}
+
 async function pluginFixture(root: string, api = new PlanningApi(root)) {
   const tools = new Map<string, Info>()
   const commands = new Map<string, CommandDefinition>()
@@ -1386,7 +1402,15 @@ test(
         prompt: { text: "plans/math-tools" },
         delivery: "steer",
       } as never)
+      // The command returns after admission; the verified report arrives when the proofs settle.
+      expect(
+        wired.api.milestones.some((notice) =>
+          String(notice.text).includes("Makina plan approval started in the background"),
+        ),
+      ).toBe(true)
+      await waitFor(() => wired.api.prompts.some((text) => text.includes("squash-merged")))
       expect(wired.api.prompts.at(-1)).toContain("squash-merged 1 plan(s) into main")
+      expect(await liveApprovals(root)).toEqual([])
       expect(await statusClean(root)).toBe(true)
       expect(
         await readFile(join(root, "docs", "plans", "0001-math-core", "PLAN.md"), "utf8"),
@@ -1937,6 +1961,37 @@ test(
 )
 
 test(
+  "a cancelled approval stops its proofs and lands nothing",
+  async () => {
+    const root = await fixture()
+    await author(plannerFor(root).planner, [briefs[0]])
+    const head = await revParse(root, "HEAD")
+    const controller = new AbortController()
+    const messages: string[] = []
+    await expect(
+      approvePlanningBranch(root, "math-tools", {
+        signal: controller.signal,
+        log: (message) => {
+          messages.push(message)
+          // The kill switch fires once the first proof starts.
+          if (message.startsWith("approval proof 1/1")) controller.abort(new Error("stopped"))
+        },
+      }),
+    ).rejects.toThrow("stopped")
+    expect(messages[0]).toStartWith("approval proof 1/1")
+    expect(await revParse(root, "HEAD")).toBe(head)
+    expect((await listPlanningRecords(root))[0].approvedOid).toBeUndefined()
+    expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain("approval")
+    const stopped = new AbortController()
+    stopped.abort(new Error("stopped before start"))
+    await expect(
+      approvePlanningBranch(root, "math-tools", { signal: stopped.signal }),
+    ).rejects.toThrow("stopped before start")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
   "a commit merely titled like an approval is not mistaken for the batch's landing",
   async () => {
     const root = await fixture()
@@ -1989,6 +2044,44 @@ test(
       }),
     ).toBe("landed")
     expect(messages.some((message) => message.includes("could not remove worktree"))).toBe(true)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "approval checkouts register and remove their worktree in series with other checkouts",
+  async () => {
+    const root = await fixture()
+    const order: string[] = []
+    const earlier = Promise.withResolvers<void>()
+    const pendingAdd = serializedWorktree(() => earlier.promise)
+    const queuedStarted = Promise.withResolvers<void>()
+    const queuedRelease = Promise.withResolvers<void>()
+    let listedDuringQueued = ""
+    const approval = withApprovalCheckout(root, "HEAD", ignoreMessage, (directory) => {
+      order.push("work")
+      // A mutation queued while the approval runs must finish before its removal.
+      ignoreRejection(
+        serializedWorktree(async () => {
+          order.push("queued mutation")
+          queuedStarted.resolve()
+          await queuedRelease.promise
+          listedDuringQueued = await gitOk(root, ["worktree", "list", "--porcelain"])
+        }),
+      )
+      return Promise.resolve(directory)
+    })
+    // Registration waits behind the earlier mutation instead of racing it.
+    await Bun.sleep(SERIALIZATION_OBSERVATION_MS)
+    expect(order).toEqual([])
+    earlier.resolve()
+    await pendingAdd
+    await queuedStarted.promise
+    expect(order).toEqual(["work", "queued mutation"])
+    queuedRelease.resolve()
+    const checkout = await approval
+    expect(listedDuringQueued).toContain(checkout)
+    expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain(checkout)
   },
   TEST_TIMEOUT_MS,
 )

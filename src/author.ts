@@ -59,6 +59,8 @@ export interface ApproveDeps {
   /** Draft number, name, or path; empty → the only staged draft. */
   arg: string
   log: (message: string) => void
+  /** Cancels the publication proof; nothing is published once it aborts. */
+  signal?: AbortSignal
 }
 
 /**
@@ -102,7 +104,8 @@ async function rewritePlanName(dir: string, from: string, to: string): Promise<v
  * Returns the human-readable report.
  */
 export async function approvePlan(deps: ApproveDeps): Promise<string> {
-  const { root, arg, log } = deps
+  const { root, arg, log, signal } = deps
+  signal?.throwIfAborted()
   if (!(await isGitRepo(root))) {
     throw new Error(
       `refused: ${root} is not a git repository — /makina-plan-approve publishes drafts into docs/plans/ and commits them; run it inside a git repository`,
@@ -129,7 +132,8 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   const publishAs = await publicationName(root, name, log)
   const rel = join("docs", "plans", publishAs)
   const publication = { root, name, draftPath, publishAs, rel, dest: join(root, rel) }
-  if (plan.preflightChecks) await verifyDraftPublication(publication, log)
+  if (plan.preflightChecks) await verifyDraftPublication(publication, log, signal)
+  signal?.throwIfAborted()
   const published = await publishDraft(publication)
   if (typeof published !== "string") return published.refusal
   const oid = published
@@ -202,6 +206,7 @@ async function discardPublication(root: string, rel: string, dest: string): Prom
 async function verifyDraftPublication(
   publication: DraftPublication,
   log: (message: string) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   const { root, name, draftPath, publishAs, rel: relPath } = publication
   await withApprovalCheckout(root, "HEAD", log, async (directory) => {
@@ -213,7 +218,7 @@ async function verifyDraftPublication(
     await gitOk(directory, ["add", "--", relPath])
     await gitOk(directory, ["commit", "-m", `docs(plans): verify legacy ${publishAs}`])
     // Legacy drafts predate execution checks; only declared witnesses are run.
-    await proveApprovalReadiness(directory, plan, log, { requireExecutionChecks: false })
+    await proveApprovalReadiness(directory, plan, log, { requireExecutionChecks: false, signal })
   })
 }
 

@@ -30,6 +30,8 @@ const AUTO_RESUME_POLL_MS = 25
 const MAX_AUTO_RESUME_ATTEMPTS = 3
 /** Longer than the plugin's first lock retry delays, so a held lock is observed while waiting. */
 const LOCK_HOLD_MS = 800
+/** Global planning owner registry shared by every plugin instance in this process. */
+const PLANNING_REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
 let root = ""
 
 afterEach(async () => {
@@ -250,6 +252,19 @@ class CommandSessions implements SessionApi {
     this.queuedNotices.length = 0
   }
 
+  /** Await a framed final report containing `text`, delivered by background work when it settles. */
+  waitForReportContaining(text: string): Promise<string> {
+    const delivered = this.reports.find((report) => report.includes(text))
+    if (delivered !== undefined) return Promise.resolve(delivered)
+    return new Promise((resolve) => {
+      const wait = (report: string): void => {
+        if (report.includes(text)) resolve(report)
+        else this.reportWaiters.push(wait)
+      }
+      this.reportWaiters.push(wait)
+    })
+  }
+
   /** Await the framed final report delivered after a background run settles. */
   waitForReport(): Promise<string> {
     const last = this.reports.at(-1)
@@ -300,7 +315,7 @@ async function command(
   if (!stop) throw new Error("stop command missing")
   api.taskTool = tools.get("task")
   if (!api.taskTool) throw new Error("task tool missing")
-  return { command: selected, tool, stop, dispose }
+  return { command: selected, tool, stop, dispose, commands }
 }
 
 async function executeFactory(
@@ -914,6 +929,67 @@ test("the implementation command refuses a session outside Git before admitting 
     expect(api.reports.at(-1)).toContain("Makina implementation refused:")
     expect(api.children).toEqual([])
   } finally {
+    await rm(outside, { recursive: true, force: true })
+  }
+})
+
+/** Run one registered command by name as the parent conversation. */
+async function runCommand(
+  commands: Map<string, CommandDefinition>,
+  name: string,
+  prompt: Record<string, unknown>,
+): Promise<void> {
+  const definition = commands.get(name)
+  if (!definition) throw new Error(`${name} is not registered`)
+  await definition.execute({ sessionID: "parent", prompt, delivery: "steer" } as never)
+}
+
+test("bare command names report usage instead of admitting their name as an argument", async () => {
+  await repository()
+  const previousStateHome = process.env.XDG_STATE_HOME
+  const stateHome = await mkdtemp(join(tmpdir(), "makina-command-state-"))
+  process.env.XDG_STATE_HOME = stateHome
+  const api = new CommandSessions()
+  const { commands, dispose } = await command(api)
+  try {
+    await runCommand(commands, "makina-implement", { text: "/makina-implement" })
+    expect(api.reports.at(-1)).toContain("Usage: /makina-implement <plan-dir>")
+    await runCommand(commands, "makina-plan", { text: "/makina-plan " })
+    expect(api.reports.at(-1)).toContain("Usage: /makina-plan <objective>")
+    await runCommand(commands, "makina-plan-approve", { text: "/makina-plan-approve" })
+    expect(await api.waitForReportContaining("plan approval failed")).toContain(
+      "Makina plan approval failed: select one planning branch: none available",
+    )
+    // Only framed host reports reached the conversation: no coordinator or planning turn.
+    expect(api.parentPrompts.every((text) => text.startsWith("[makina final report"))).toBe(true)
+    expect(api.children).toEqual([])
+  } finally {
+    await dispose()
+    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
+    else process.env.XDG_STATE_HOME = previousStateHome
+    await rm(stateHome, { recursive: true, force: true })
+  }
+})
+
+test("a refused plan command releases its request attachments and owner registration", async () => {
+  await repository()
+  const outside = await mkdtemp(join(tmpdir(), "makina-outside-"))
+  const api = new CommandSessions()
+  api.locate("parent", outside)
+  const { commands, dispose } = await command(api)
+  try {
+    await runCommand(commands, "makina-plan", {
+      text: "/makina-plan add math",
+      files: [{ uri: "file:///source/goal.md" }],
+    })
+    expect(api.reports.at(-1)).toContain("Makina plan authoring failed:")
+    const registry = (globalThis as Record<symbol, { owners: Map<string, unknown> } | undefined>)[
+      PLANNING_REGISTRY_KEY
+    ]
+    expect(registry?.owners.has("parent") ?? false).toBe(false)
+    expect(api.parentPrompts.every((text) => text.startsWith("[makina final report"))).toBe(true)
+  } finally {
+    await dispose()
     await rm(outside, { recursive: true, force: true })
   }
 })

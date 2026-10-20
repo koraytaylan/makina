@@ -246,8 +246,13 @@ const SOURCE_DIFF = ["diff", "--no-ext-diff", "--no-textconv"]
 
 let worktreeMutations: Promise<void> = Promise.resolve()
 
-/** Git worktree metadata is shared; serialize registration/removal while review work runs concurrently. */
-function serializedWorktree<T>(work: () => Promise<T>): Promise<T> {
+/**
+ * Git worktree metadata is shared by every checkout of a repository: run each
+ * registration or removal in series with all others in this process, so
+ * factory, review, lifecycle and approval checkouts never race on it. A failed
+ * step never blocks the queue.
+ */
+export function serializedWorktree<T>(work: () => Promise<T>): Promise<T> {
   const next = worktreeMutations.then(work, work)
   worktreeMutations = next.then(noop, noop)
   return next
