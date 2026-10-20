@@ -11,6 +11,10 @@ import { slugDir } from "./checkpoint.ts"
 import { noop } from "./noop.ts"
 
 interface BackgroundRun {
+  /** Repository root whose plan this run executes; locates its resume marker. */
+  readonly root: string
+  /** Plan slug this run executes; locates its resume marker. */
+  readonly slug: string
   /**
    * Plugin instance that admitted the run. The registry is process-wide so two
    * instances never start the same plan twice, but only the owning instance's
@@ -115,12 +119,15 @@ export function clearAutoResumeMarker(root: string, slug: string): void {
  * manual start leaves it at zero and therefore resets the budget.
  */
 export function trackBackgroundRun(
-  key: string,
+  plan: { root: string; slug: string },
   controller: AbortController,
   outcome: Promise<string>,
   options: { owner: object; priorAttempts?: number },
 ): void {
+  const key = backgroundRunKey(plan.root, plan.slug)
   const run: BackgroundRun = {
+    root: plan.root,
+    slug: plan.slug,
     owner: options.owner,
     controller,
     outcome,
@@ -131,7 +138,7 @@ export function trackBackgroundRun(
   const settle = (): void => {
     if (active.get(key) !== run) return
     active.delete(key)
-    if (!run.reloadAborted) clearMarkerForKey(key)
+    if (!run.reloadAborted) clearAutoResumeMarker(run.root, run.slug)
   }
   outcome.then(settle, settle).catch(noop)
 }
@@ -144,11 +151,6 @@ export function backgroundRunOutcome(key: string): Promise<string> | undefined {
 /** Prevent a second setup pass from starting the same plan while its resumed run is active. */
 export function backgroundRunActive(key: string): boolean {
   return active.has(key)
-}
-
-function clearMarkerForKey(key: string): void {
-  const [root, slug] = key.split("\u0000")
-  if (root && slug) clearAutoResumeMarker(root, slug)
 }
 
 /** Registry entries of one plugin instance's runs, as `[key, run]` pairs. */
@@ -175,11 +177,10 @@ export function abortBackgroundRuns(owner: object, reason = "plugin unloaded"): 
  */
 export function abortBackgroundRun(key: string, reason = "plugin unloaded"): void {
   const run = active.get(key)
-  const [root, slug] = key.split("\u0000")
-  if (!(run && root && slug) || run.reloadAborted) return
-  const existing = readAutoResumeMarker(root, slug)
+  if (!run || run.reloadAborted) return
+  const existing = readAutoResumeMarker(run.root, run.slug)
   // A marker failure is best effort; the in-process run must still stop.
-  writeAutoResumeMarker(root, slug, {
+  writeAutoResumeMarker(run.root, run.slug, {
     at: Date.now(),
     attempts: Math.max(existing?.attempts ?? 0, run.priorAttempts) + 1,
     reason,

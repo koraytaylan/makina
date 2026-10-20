@@ -510,7 +510,12 @@ function admitBackgroundRun(options: {
       caller?.removeEventListener("abort", onInterrupt)
     }
     if (start.kind === "refused") return cause ? { kind: "cancelled", cause } : start
-    trackBackgroundRun(key, controller, start.outcome, { owner: lifetime, priorAttempts })
+    trackBackgroundRun(
+      { root: dependencies.root, slug: dependencies.plan.slug },
+      controller,
+      start.outcome,
+      { owner: lifetime, priorAttempts },
+    )
     if (lifetime.signal.aborted) abortBackgroundRun(key, UNLOAD_REASON)
     return cause ? { kind: "cancelled", cause, outcome: start.outcome } : start
   }
@@ -775,7 +780,7 @@ function addRepairTool(editor: ToolEditor, api: SessionApi): void {
       }
       try {
         const plan = input.plan.trim()
-        const root = await sessionDirectory(api, execution.sessionID)
+        const root = await sessionDirectory(api, execution.sessionID, execution.signal)
         return toolResult({
           ok: true,
           report: await withActivity({
@@ -1125,6 +1130,7 @@ async function implementTool(
       log,
       sessionId: execution.sessionID,
       raw: input.plan.trim(),
+      signal: execution.signal,
     })
     const framed = (text: string) => ({
       content: `Makina factory report for ${run.planPath}:\n\n${text}`,
@@ -1156,6 +1162,9 @@ async function implementTool(
       content: `Makina implementation started in the background for ${run.planPath}; progress stays visible in the Makina dashboard, where the run can be stopped immediately. The verified final report will arrive in this conversation when the run settles.`,
     }
   } catch (error) {
+    // A cancelled session lookup throws; it is an interruption, not a failed start.
+    if (execution.signal?.aborted)
+      return { content: `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}` }
     return failedStart(error)
   }
 }
@@ -1342,12 +1351,14 @@ async function prepareFactoryRun(options: {
   log: Log
   sessionId: string
   raw: string
+  /** Tool cancellation; it abandons the bounded host session lookup at once. */
+  signal?: AbortSignal
 }): Promise<{
   planPath: string
   dependencies: Omit<FactoryDeps, "signal" | "modelExists">
 }> {
-  const { api, log, sessionId, raw } = options
-  const root = await sessionDirectory(api, sessionId)
+  const { api, log, sessionId, raw, signal } = options
+  const root = await sessionDirectory(api, sessionId, signal)
   const { plan, config } = await loadRunTarget(root, raw)
   log(
     `run: plan ${plan.relPath} in ${root} (base ${config.baseBranch}, concurrency ${config.concurrency}, ${config.gates.length} gate(s))`,
@@ -1393,10 +1404,13 @@ async function planCommand(
     return
   }
   try {
+    // Every refusable pre-admission step (host lookup, non-Git location) runs
+    // before begin, which replaces this conversation's retained discovery run.
+    const root = await sessionDirectory(api, input.sessionID)
     planning.begin(input.sessionID, input.prompt)
     await startPlanAuthor({
       api,
-      root: await sessionDirectory(api, input.sessionID),
+      root,
       invokingSessionID: input.sessionID,
       objective,
       delivery: mode,
@@ -1404,8 +1418,11 @@ async function planCommand(
       log,
     })
   } catch (error) {
-    // A refused start (for example outside a Git repository) must not retain the
-    // request's attachments or owner registration; an existing run is untouched.
+    // A start refused before begin (a failed host lookup or a location outside
+    // Git) leaves any retained discovery run untouched. Once begin has replaced
+    // the run, a failed admission only drops the request's attachments and owner
+    // registration: the old run is not restored, because a partly admitted
+    // prompt must not author from a decomposition for a different objective.
     planning.abandon(input.sessionID)
     log(`plan command failed: ${errorMessage(error)}`)
     await notifier(api, input.sessionID).notice(
@@ -1527,9 +1544,18 @@ async function reportApprovalFailure(
   await notifier(api, sessionId).notice(`Makina plan approval failed: ${errorMessage(error)}`)
 }
 
-/** Resolve supported host location shapes to a checkout root; missing metadata refuses the command. */
-async function sessionDirectory(api: SessionApi, sessionId: string): Promise<string> {
-  return repositoryRoot(await sessionLocation(api, sessionId))
+/**
+ * Resolve supported host location shapes to a checkout root; missing metadata
+ * refuses the command. `signal` (a tool call's cancellation) abandons the
+ * bounded host lookup at once instead of waiting out its timeout.
+ * @throws {Error} When the lookup fails, times out or is cancelled, or the location is not in Git.
+ */
+async function sessionDirectory(
+  api: SessionApi,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  return repositoryRoot(await sessionLocation(api, sessionId, signal))
 }
 
 /**

@@ -110,6 +110,10 @@ class CommandSessions implements SessionApi {
   private readonly reportWaiters: Array<(text: string) => void> = []
   private readonly noticeWaiters: Array<() => void> = []
   failAdmission = false
+  /** When set, the parent's session lookup hangs until cancelled and calls this once it is issued. */
+  hangParentLookup?: () => void
+  /** When set, the parent's session lookup fails, as a host outage would. */
+  failParentLookup = false
   onDevelop?: () => void | Promise<void>
   taskTool?: ToolInfo
   private readonly turns = new Map<string, unknown[]>([["parent", []]])
@@ -134,7 +138,21 @@ class CommandSessions implements SessionApi {
     return Promise.resolve({ id })
   }
 
-  get(input: { sessionID: string }): Promise<Record<string, unknown>> {
+  get(
+    input: { sessionID: string },
+    options?: { signal?: AbortSignal },
+  ): Promise<Record<string, unknown>> {
+    if (input.sessionID === "parent" && this.failParentLookup) {
+      return Promise.reject(new Error("host session lookup unavailable"))
+    }
+    const hang = input.sessionID === "parent" ? this.hangParentLookup : undefined
+    if (hang) {
+      const signal = options?.signal
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true })
+        hang()
+      })
+    }
     return Promise.resolve({
       location: { directory: this.directories.get(input.sessionID) ?? root },
       model: { providerID: "test", id: "chosen" },
@@ -361,7 +379,7 @@ async function command(
   if (!stop) throw new Error("stop command missing")
   api.taskTool = tools.get("task")
   if (!api.taskTool) throw new Error("task tool missing")
-  return { command: selected, tool, stop, dispose, commands, shell: hooks.shell }
+  return { command: selected, tool, stop, dispose, commands, tools, shell: hooks.shell }
 }
 
 async function executeFactory(
@@ -1221,4 +1239,62 @@ test("a refused plan command releases its request attachments and owner registra
     await dispose()
     await rm(outside, { recursive: true, force: true })
   }
+})
+
+test("a cancelled implement or repair tool abandons a hung session lookup at once", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { tool, tools } = await command(api)
+  const before = await gitOk(root, ["rev-parse", "HEAD"])
+  const implementCall = new AbortController()
+  api.hangParentLookup = () => implementCall.abort(new Error("tool call cancelled"))
+  // The default test timeout is far below the host lookup bound, so only cancellation settles it.
+  expect(await executeFactory(tool, { signal: implementCall.signal })).toBe(
+    "Makina factory report:\n\nstopped safely before starting: implementation was interrupted",
+  )
+  expect(await admissionTrace(api)).toEqual(notAdmitted(before))
+  const repair = tools.get("repair")
+  if (!repair) throw new Error("repair tool missing")
+  const repairCall = new AbortController()
+  api.hangParentLookup = () => repairCall.abort(new Error("tool call cancelled"))
+  const result = await repair.execute({ plan: "1" }, {
+    sessionID: "parent",
+    signal: repairCall.signal,
+    progress: () => Promise.resolve(),
+  } as unknown as ToolContext)
+  expect(JSON.parse(String(result.content))).toMatchObject({ ok: false })
+  expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)
+})
+
+test("a plan command refused before admission keeps the conversation's retained discovery", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { commands, tools } = await command(api)
+  const plan = tools.get("plan")
+  if (!plan) throw new Error("planning tool missing")
+  const execute = async (
+    input: unknown,
+  ): Promise<{ ok: boolean; result?: unknown; error?: string }> => {
+    const output = await plan.execute(input, {
+      sessionID: "parent",
+      signal: new AbortController().signal,
+      progress: () => Promise.resolve(),
+    } as unknown as ToolContext)
+    return JSON.parse(String(output.content))
+  }
+  const discovered = await execute({ action: "discover", objective: "add math" })
+  expect(discovered.ok).toBe(true)
+  const discoveryChildren = api.children.length
+  api.failParentLookup = true
+  await runCommand(commands, "makina-plan", { text: "/makina-plan add math" })
+  expect(api.lastNotice()).toContain(
+    "Makina plan authoring failed: host session lookup unavailable",
+  )
+  api.failParentLookup = false
+  const authored = await execute({ action: "author", slug: "", plans: [] })
+  expect(authored.ok).toBe(false)
+  expect(authored.error).not.toContain("run discovery from the main chat before authoring")
+  // The retained run answers a repeated discovery without admitting another architect.
+  expect(await execute({ action: "discover", objective: "add math" })).toEqual(discovered)
+  expect(api.children).toHaveLength(discoveryChildren)
 })
