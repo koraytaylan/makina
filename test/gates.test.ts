@@ -140,6 +140,17 @@ test.each([
   },
 )
 
+test("preparation that advances its own checkout's branch names that shared ref too", async () => {
+  const root = await checkout()
+  const command = `${IDENTITY} commit -q --no-verify --allow-empty -m 'chore: prepare'`
+  const gate: Gate = { name: "focused", command: "true", setup: [{ name: "install", command }] }
+  const [result] = await runGates([gate], root, () => undefined)
+  expect(result?.passed).toBe(false)
+  expect(result?.output).toContain(
+    "Preparation 'install' changed project files or checkout Git state; shared Git ref refs/heads/main",
+  )
+})
+
 test("preparation writing only ignored output passes without a shared-state violation", async () => {
   const root = await checkout()
   const gate: Gate = {

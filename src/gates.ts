@@ -1,5 +1,6 @@
 import {
   checkoutSnapshot,
+  realOrListedPath,
   type SharedGitState,
   sharedGitState,
   sharedGitStateChanges,
@@ -192,6 +193,8 @@ async function checkoutViolation(gate: Gate, worktree: string): Promise<string> 
 interface PreparationState {
   checkout: string
   shared: SharedGitState
+  /** The setup checkout's resolved path, whose own branch is never exempt as owned elsewhere. */
+  guarded: string
 }
 
 /**
@@ -199,11 +202,12 @@ interface PreparationState {
  * config, hooks and info a linked worktree shares with its source repository.
  */
 async function preparationState(worktree: string): Promise<PreparationState> {
-  const [checkout, shared] = await Promise.all([
+  const [checkout, shared, guarded] = await Promise.all([
     checkoutSnapshot(worktree),
     sharedGitState(worktree),
+    realOrListedPath(worktree),
   ])
-  return { checkout, shared }
+  return { checkout, shared, guarded }
 }
 
 /** Name what a setup command changed, or nothing when it stayed within ignored output. */
@@ -213,7 +217,9 @@ function preparationViolation(
 ): string | undefined {
   const violations = [
     ...(before.checkout === after.checkout ? [] : ["project files or checkout Git state"]),
-    ...sharedGitStateChanges(before.shared, after.shared).map((change) => `shared Git ${change}`),
+    ...sharedGitStateChanges(before.shared, after.shared, before.guarded).map(
+      (change) => `shared Git ${change}`,
+    ),
   ]
   return violations.length ? violations.join("; ") : undefined
 }
