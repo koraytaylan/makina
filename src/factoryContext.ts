@@ -30,12 +30,6 @@ import type {
   Task,
 } from "./types.ts"
 
-/**
- * Directory name of a run's integration checkout under `wt/`, beside the task
- * checkouts named by task id; a task may therefore never use this id.
- */
-export const INTEGRATION_CHECKOUT_NAME = "plan"
-
 /** Role summaries share the task coordinator's instruction bound. */
 export const MAX_ROLE_SUMMARY_CHARACTERS = TASK_INSTRUCTIONS_LIMIT
 

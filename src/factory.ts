@@ -5,7 +5,6 @@ import { MODEL_ROLES } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
   type FactoryDeps,
-  INTEGRATION_CHECKOUT_NAME,
   IntegrationReviewStoppedError,
   repairFactoryPlanRecord,
   runStopRequested,
@@ -28,7 +27,7 @@ import {
   shortOid,
 } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
-import { loadPlan } from "./plan.ts"
+import { INTEGRATION_CHECKOUT_NAME, loadPlan } from "./plan.ts"
 import { clearFactoryActivity } from "./progress.ts"
 import { preserveIntegrationEdits } from "./recover.ts"
 import { parentAbortCause, type StopMonitor, startStopMonitor } from "./runControl.ts"

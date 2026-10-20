@@ -374,3 +374,20 @@ test.each([
   )
   expect((await loadPlan(planDir)).tasks).toHaveLength(1)
 })
+
+test("authoring refuses the task id reserved for the integration checkout", async () => {
+  const planDir = await planFixture([
+    { name: "0101-plan.md", frontmatter: BASE_FRONTMATTER({ id: "plan" }), body: BODY },
+  ])
+  const { plan, issues } = await validatePlan(planDir)
+  expect(plan).toBeUndefined()
+  expect(
+    issues.some((issue) =>
+      issue.includes("task id 'plan' is reserved for the run's integration checkout"),
+    ),
+  ).toBe(true)
+  // Structural loading keeps the older contract readable for repair; the factory still refuses it.
+  const structural = await validatePlan(planDir, { authoring: false })
+  expect(structural.issues).toEqual([])
+  expect(structural.plan?.tasks.map((task) => task.id)).toEqual(["plan"])
+})

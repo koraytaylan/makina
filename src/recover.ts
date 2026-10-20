@@ -22,7 +22,13 @@ import {
 } from "./integrationEdits.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
 import { planDirectoryPattern } from "./patterns.ts"
-import { loadPlan, normalizeTaskStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
+import {
+  INTEGRATION_CHECKOUT_NAME,
+  loadPlan,
+  normalizeTaskStatus,
+  readFrontmatter,
+  withFrontmatter,
+} from "./plan.ts"
 import { PLAN_RECORDS_ROOT, PLAN_ROLLUP_RECORD, planDirPath, planRecordDir } from "./planPaths.ts"
 import {
   approvedPlanRef,
@@ -645,7 +651,7 @@ function recoveryCheckoutPaths(root: string, plan: Plan, checkpoint: Checkpoint)
     }
   }
   const branch = `plan/${plan.slug}`
-  const path = join(slugDir(root, plan.slug), "wt", "plan")
+  const path = join(slugDir(root, plan.slug), "wt", INTEGRATION_CHECKOUT_NAME)
   if (
     checkpoint.planBranch !== branch ||
     checkpoint.integrationWorktree !== path ||

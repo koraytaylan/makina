@@ -23,6 +23,12 @@ import {
 /** A plan document or task packet fails the factory's executable-input contract. */
 export class PlanError extends Error {}
 
+/**
+ * Directory name of a run's integration checkout under `wt/`, beside the task
+ * checkouts named by task id; a task may therefore never use this id.
+ */
+export const INTEGRATION_CHECKOUT_NAME = "plan"
+
 const FILE_PATTERN = /^(\d{4})-([a-z0-9-]+)\.md$/u
 const KINDS: TaskKind[] = ["task", "chore"]
 const MAX_TASK_STEPS = 6
@@ -803,7 +809,7 @@ async function parseTask(path: string, name: string, authoring: boolean): Promis
   // Every independent issue is collected; only a missing or unparsable header stops early.
   const fileMatch = FILE_PATTERN.exec(name)
   const issues = fileMatch ? [] : [where("task filename must be WWSS-task-id.md")]
-  const metadata = validateTaskMetadata(meta, fileMatch, where)
+  const metadata = validateTaskMetadata(meta, fileMatch, where, authoring)
   const bodyValidation = validateTaskBody(body, where)
   const proofs = parseTaskProofs(meta, where)
   issues.push(...metadata.issues, ...bodyValidation.issues, ...proofs.issues)
@@ -863,6 +869,7 @@ function validateTaskMetadata(
   meta: Record<string, unknown>,
   fileMatch: RegExpExecArray | null,
   where: (message: string) => string,
+  authoring: boolean,
 ): { fields?: TaskMetadataFields; issues: string[] } {
   const id = typeof meta.id === "string" && meta.id.trim() !== "" ? meta.id : undefined
   const status = normalizeTaskStatus(meta.status)
@@ -870,7 +877,7 @@ function validateTaskMetadata(
   const touches = meta.touches ?? []
   const mergedAs = typeof meta.merged_as === "string" ? meta.merged_as : ""
   const issues = [
-    ...metadataIdentityIssues(meta, id, fileMatch, where),
+    ...metadataIdentityIssues({ meta, id, filename: fileMatch, where, authoring }),
     ...metadataStateIssues({ meta, status, dependsOn, touches, where }),
     ...mergedAsIssues(meta.merged_as, status, where),
   ]
@@ -893,17 +900,32 @@ function validateTaskMetadata(
   }
 }
 
-function metadataIdentityIssues(
-  meta: Record<string, unknown>,
-  id: string | undefined,
-  filename: RegExpExecArray | null,
-  where: (message: string) => string,
-): string[] {
+/**
+ * Identity issues of one task packet. Authoring refuses the id reserved for the
+ * integration checkout, so such a plan never reaches approval or any repository
+ * change; structural loading keeps it readable so an older contract stays
+ * repairable, and the factory still refuses to run it.
+ */
+function metadataIdentityIssues(options: {
+  meta: Record<string, unknown>
+  id: string | undefined
+  filename: RegExpExecArray | null
+  where: (message: string) => string
+  authoring: boolean
+}): string[] {
+  const { meta, id, filename, where, authoring } = options
   const issues: string[] = []
   if (id === undefined) {
     issues.push(where("frontmatter needs an id"))
   } else if (filename && id !== filename[2]) {
     issues.push(where(`filename id '${filename[2]}' does not match frontmatter id '${id}'`))
+  }
+  if (authoring && id === INTEGRATION_CHECKOUT_NAME) {
+    issues.push(
+      where(
+        `task id '${INTEGRATION_CHECKOUT_NAME}' is reserved for the run's integration checkout; rename the task`,
+      ),
+    )
   }
   if (typeof meta.title !== "string" || meta.title.trim() === "") {
     issues.push(where("frontmatter needs a title"))
