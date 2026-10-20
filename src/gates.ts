@@ -5,6 +5,7 @@ import {
   sharedGitStateChanges,
 } from "./checkoutSnapshot.ts"
 import { runShell } from "./runShell.ts"
+import { findSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
 import { failureFingerprint, reusableProof, verifiedGate } from "./verification.ts"
 
@@ -45,15 +46,15 @@ export async function runGates(
   const { signal, onProgress } = options
   const results: GateResult[] = []
   const prepared = new Set<string>()
-  for (const [offset, gate] of gates.entries()) {
+  // Gate commands can depend on earlier gate effects, so they run in order.
+  await findSequentially(gates, async (gate, offset) => {
     signal?.throwIfAborted()
     onProgress?.({ index: offset + 1, total: gates.length, gate })
-    // biome-ignore lint/performance/noAwaitInLoops: Gate commands can depend on earlier gate effects.
     const result = await preparedGate(gate, worktree, log, { prepared, signal })
     if (result.reused) log(`gate '${gate.name}': reused host proof for identical declared inputs`)
     results.push(result)
-    if (!result.passed) break
-  }
+    return result.passed ? undefined : result
+  })
   return results
 }
 
@@ -72,11 +73,11 @@ async function preparedGate(
   const reused = await reusableProof(gate, worktree, signal)
   if (reused) return reused
   const preparationEvidence: string[] = []
-  const setupResults = await (gate.setup ?? []).reduce(
-    async (previous, setup) => {
-      const failure = await previous
+  const setupFailure = await findSequentially(
+    gate.setup ?? [],
+    async (setup): Promise<GateResult | undefined> => {
       const key = JSON.stringify(setup)
-      if (failure || prepared.has(key)) return failure
+      if (prepared.has(key)) return
       signal?.throwIfAborted()
       const before = await preparationState(worktree)
       const result = await executeGate(setup, worktree, log, signal)
@@ -94,9 +95,8 @@ async function preparedGate(
       prepared.add(key)
       preparationEvidence.push(result.output)
     },
-    Promise.resolve(undefined as GateResult | undefined),
   )
-  if (setupResults) return setupResults
+  if (setupFailure) return setupFailure
   const result = await verifiedGate(
     gate,
     worktree,

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { lstat, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { forEachSequentially, mapSequentially } from "./sequential.ts"
 import type { Finding, Verdict } from "./types.ts"
 import { parseVerdictRecord } from "./verdict.ts"
 
@@ -153,15 +154,14 @@ async function store(
 
 /** Validate against host memory, never a reviewer-editable manifest or a model's coverage claims. */
 async function verifyEvidence(context: Pick<ReviewContext, "files" | "signal">): Promise<void> {
-  await context.files.reduce(async (previous, evidence) => {
-    await previous
+  await forEachSequentially(context.files, async (evidence) => {
     context.signal?.throwIfAborted()
     if (!(await lstat(evidence.file)).isFile())
       throw new Error("Integration review evidence is not a regular file")
     const content = await readFile(evidence.file)
     if (content.length !== evidence.bytes || digest(content) !== evidence.sha256)
       throw new Error(`Integration review evidence changed: ${evidence.file}`)
-  }, Promise.resolve())
+  })
 }
 
 /** Strict receipt instructions are also used for the single verdict-format retry. */
@@ -402,13 +402,8 @@ export async function boundedIntegrationFix(input: {
   const directory = await mkdtemp(join(input.evidenceRoot, "fix-"))
   const context = { directory, files: [] as Evidence[] }
   const original = await store(context, "original-fix.txt", input.packet)
-  const chunks = await splitIntegrationMaterial(input.packet).reduce<Promise<Evidence[]>>(
-    async (previous, text, index) => {
-      const result = await previous
-      result.push(await store(context, `chunk-${index}.txt`, text))
-      return result
-    },
-    Promise.resolve([]),
+  const chunks = await mapSequentially(splitIntegrationMaterial(input.packet), (text, index) =>
+    store(context, `chunk-${index}.txt`, text),
   )
   const manifest = await store(
     context,
@@ -518,19 +513,17 @@ export async function boundedIntegrationReview(
   }
   const original = await store(context, "original-packet.txt", input.packet)
   let offset = 0
-  const nodes = await splitIntegrationMaterial(input.packet).reduce<Promise<ReviewNode[]>>(
-    async (previous, material, index) => {
-      const result = await previous
+  const nodes = await mapSequentially(
+    splitIntegrationMaterial(input.packet),
+    async (material, index): Promise<ReviewNode> => {
       const start = offset
       offset += Buffer.byteLength(material)
       const id = digest(
         JSON.stringify([directory, input.base, input.head, original.sha256, start, offset]),
       )
       const evidence = await store(context, `chunk-${index}.txt`, material)
-      result.push({ id, start, end: offset, evidence, material })
-      return result
+      return { id, start, end: offset, evidence, material }
     },
-    Promise.resolve([]),
   )
   assertCoverage(nodes, 0, original.bytes)
   await store(

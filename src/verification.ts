@@ -4,6 +4,7 @@ import { lstat, readdir, realpath } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
 import process from "node:process"
 import type { GateResult } from "./gates.ts"
+import { forEachSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
 
 interface VerificationPolicy {
@@ -245,12 +246,11 @@ async function inputKey(gate: Gate, directory: string, signal?: AbortSignal): Pr
   const ordered = [...closure].sort(
     ([left], [right]) => Number(left > right) - Number(left < right),
   )
-  await ordered.reduce(async (previous, [path, info]) => {
-    await previous
+  await forEachSequentially(ordered, async ([path, info]) => {
     signal?.throwIfAborted()
     hash.update(JSON.stringify([path, info.mode]))
     if (info.isFile()) hash.update(await fileHash(resolve(directory, path), signal))
-  }, Promise.resolve())
+  })
   signal?.throwIfAborted()
   return hash.digest("hex")
 }
@@ -276,15 +276,9 @@ async function inputClosure(
     closure.set(path, info)
     if (!info.isDirectory()) return
     const entries = (await readdir(resolve(root, path))).sort()
-    await entries.reduce(async (previous, entry) => {
-      await previous
-      await visit(join(path, entry))
-    }, Promise.resolve())
+    await forEachSequentially(entries, (entry) => visit(join(path, entry)))
   }
-  await matches.reduce(async (previous, path) => {
-    await previous
-    await visit(path)
-  }, Promise.resolve())
+  await forEachSequentially(matches, visit)
   return closure
 }
 
@@ -320,8 +314,7 @@ async function inputPaths(
   signal?: AbortSignal,
 ): Promise<Set<string>> {
   const paths = new Set<string>()
-  await patterns.reduce(async (previous, pattern) => {
-    await previous
+  await forEachSequentially(patterns, async (pattern) => {
     signal?.throwIfAborted()
     for await (const path of new Bun.Glob(pattern).scan({
       cwd: directory,
@@ -331,7 +324,7 @@ async function inputPaths(
       signal?.throwIfAborted()
       paths.add(path)
     }
-  }, Promise.resolve())
+  })
   return paths
 }
 

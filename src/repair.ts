@@ -9,6 +9,7 @@ import {
   progressDocument,
   repairedPlanDocument,
 } from "./planRecord.ts"
+import { forEachSequentially } from "./sequential.ts"
 import type { Checkpoint, Plan } from "./types.ts"
 
 /** A scoped factory repair; no completion roll-up is written before integration acceptance. */
@@ -66,8 +67,7 @@ export async function inspectRunPlanRecord(
       .filter(([, task]) => task.stage === "done")
       .map(([id]) => id),
   )
-  await [...files].reduce(async (previous, [path, entry]) => {
-    await previous
+  await forEachSequentially(files, async ([path, entry]) => {
     if (!progressDocument(path, plan.relPath)) return
     const current = currentFiles.get(path)
     const id = TASK_PACKET_PATTERN.exec(path)?.groups?.id
@@ -93,7 +93,7 @@ export async function inspectRunPlanRecord(
       },
     )
     documents.push({ path, text, changed: text !== working })
-  }, Promise.resolve())
+  })
   const dirty = await gitOk(worktree, ["status", "--porcelain", "--", plan.relPath])
   const changes = await planRecordIntegrityIssues(worktree, plan.relPath, approved, head)
   changes.push(...documents.filter((doc) => doc.changed).map((doc) => doc.path))

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process"
 import { rm } from "node:fs/promises"
 import process from "node:process"
 import { noop } from "./noop.ts"
+import { forEachSequentially } from "./sequential.ts"
 
 const MAX_GIT_BUFFER_BYTES = 67_108_864
 /** Repository-relative path of the gitignored, machine-local factory settings file. */
@@ -319,8 +320,7 @@ async function disposeWorktree(
       "remove worktree",
       () => gitOk(root, ["worktree", "remove", "--force", directory]),
     ])
-  await steps.reduce(async (previous, [step, run]) => {
-    await previous
+  await forEachSequentially(steps, async ([step, run]) => {
     await run().catch((error: unknown) => onCleanupFailure(step, error))
-  }, Promise.resolve())
+  })
 }

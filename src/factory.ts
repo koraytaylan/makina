@@ -73,6 +73,7 @@ import { preserveIntegrationEdits } from "./recover.ts"
 import { repairRunPlanRecord } from "./repair.ts"
 import { taskReviewDiff } from "./reviewDiff.ts"
 import { DASHBOARD_STOP_REASON, type StopMonitor, startStopMonitor } from "./runControl.ts"
+import { forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
 import {
   finishRoleSession,
   isSessionLostError,
@@ -173,36 +174,6 @@ const AUTHORIZATION_RECORD = "AUTHORIZATION.md"
 /** Host states that require a fresh role conversation rather than another turn on the dead one. */
 function isRecoverableRoleSession(error: unknown): boolean {
   return error instanceof SessionLostError || error instanceof SessionNoReplyError
-}
-
-/** Returned by a {@link repeatSequentially} step to request another ordered attempt. */
-const REPEAT: unique symbol = Symbol("repeat")
-
-/**
- * Run `step` with attempt numbers 0, 1, 2, … until it settles with a value
- * other than {@link REPEAT}. Each attempt starts only after the previous one
- * settled, so host work that must observe its predecessor (persisted
- * checkpoints, replacement sessions, stop rechecks) stays strictly ordered;
- * bounding the attempts is the step's responsibility.
- */
-async function repeatSequentially<T>(
-  step: (attempt: number) => Promise<T | typeof REPEAT>,
-  attempt = 0,
-): Promise<T> {
-  const result = await step(attempt)
-  if (result === REPEAT) return repeatSequentially(step, attempt + 1)
-  return result
-}
-
-/** Visit `items` in order, starting each visit only after the previous one settled. */
-function forEachSequentially<T>(
-  items: readonly T[],
-  visit: (item: T, index: number) => Promise<void>,
-): Promise<void> {
-  return items.reduce<Promise<void>>(
-    (previous, item, index) => previous.then(() => visit(item, index)),
-    Promise.resolve(),
-  )
 }
 
 /**

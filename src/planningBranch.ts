@@ -31,6 +31,7 @@ import { gatedTaskIssue, loadPlan, validatePlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import { verifyPlanRecordReadiness } from "./repair.ts"
+import { forEachSequentially } from "./sequential.ts"
 import { readPlanStatusMarker } from "./status.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 
@@ -543,12 +544,11 @@ async function cleanupSteps(
   log: (message: string) => void,
   steps: Array<[string, () => Promise<unknown>]>,
 ): Promise<void> {
-  await steps.reduce(async (previous, [name, step]) => {
-    await previous
+  await forEachSequentially(steps, async ([name, step]) => {
     await step().catch((error: unknown) => {
       log(`approval checkout cleanup could not ${name}: ${errorMessage(error)}`)
     })
-  }, Promise.resolve())
+  })
 }
 
 /**
@@ -593,11 +593,10 @@ async function approvalPreflight(
   log: (message: string) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  await record.plans.reduce(async (previous, brief, index) => {
-    await previous
+  await forEachSequentially(record.plans, async (brief, index) => {
     signal?.throwIfAborted()
     log(`approval proof ${index + 1}/${record.plans.length}: ${brief.slug}`)
     const plan = await loadPlan(join(directory, "docs/plans", brief.slug))
     await proveApprovalReadiness(directory, plan, log, { requireExecutionChecks: true, signal })
-  }, Promise.resolve())
+  })
 }

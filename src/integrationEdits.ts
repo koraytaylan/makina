@@ -3,6 +3,7 @@ import { lstat, readFile, readlink } from "node:fs/promises"
 import { join } from "node:path"
 import { SNAPSHOT_DIFF } from "./checkoutSnapshot.ts"
 import { gitOk } from "./git.ts"
+import { forEachSequentially } from "./sequential.ts"
 
 /** Every approved plan document lives here; roles never write it during execution. */
 export const PLAN_RECORDS_ROOT = "docs/plans"
@@ -72,14 +73,13 @@ export async function integrationEditsFingerprint(directory: string): Promise<st
     .split("\0")
     .filter(Boolean)
     .sort()
-  await paths.reduce(async (previous, path) => {
-    await previous
+  await forEachSequentially(paths, async (path) => {
     const entry = await readCheckoutEntry(join(directory, path))
     if (entry.kind === "missing")
       throw new Error(`refused: interrupted integration file disappeared while pinning: ${path}`)
     if (entry.kind === "unsupported")
       throw new Error(`refused: unsupported interrupted integration file: ${path}`)
     hash.update(JSON.stringify([path, entry.mode, entry.content.length])).update(entry.content)
-  }, Promise.resolve())
+  })
   return hash.digest("hex")
 }

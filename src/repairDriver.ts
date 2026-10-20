@@ -12,6 +12,7 @@ import { PLAN_RECORDS_ROOT } from "./integrationEdits.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { verifyFactoryRunRecovery } from "./recover.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
+import { forEachSequentially } from "./sequential.ts"
 import {
   finishRoleSession,
   type PromptOptions,
@@ -166,8 +167,7 @@ export class RepairDriver implements TaskDriver {
     const executionEvidence: string[] = []
     // The host verifies every required plan plus any extra reviewer target, each exactly once.
     const targets = [...new Set([...required, ...claimed])]
-    await targets.reduce(async (previous, target) => {
-      await previous
+    await forEachSequentially(targets, async (target) => {
       await verifyFactoryRunRecovery(this.options.root, target)
       executionEvidence.push(
         ...(await verifyRepairFeasibility(
@@ -177,7 +177,7 @@ export class RepairDriver implements TaskDriver {
           this.options.modelExists,
         )),
       )
-    }, Promise.resolve())
+    })
     if ((await repairSnapshot(this.options.root)) !== this.revision)
       return this.reject(
         "Repository changed during the final continuation proof; obtain fresh review",
@@ -487,15 +487,14 @@ export function namedRepairPlans(instructions: string): string[] {
 export async function repairRequiredTargets(root: string, instructions: string): Promise<string[]> {
   const named = namedRepairPlans(instructions)
   if (!named.length) return interruptedPlans(root)
-  await named.reduce(async (previous, slug) => {
-    await previous
+  await forEachSequentially(named, async (slug) => {
     await resolvePlanDir(root, `${PLAN_RECORDS_ROOT}/${slug}`).catch((error: unknown) => {
       throw new Error(
         `refused: repair names plan ${slug}, which is not a published plan under ${PLAN_RECORDS_ROOT}: ${errorMessage(error)}`,
         { cause: error },
       )
     })
-  }, Promise.resolve())
+  })
   return named
 }
 
@@ -545,12 +544,11 @@ export async function repairSnapshot(root: string): Promise<string> {
   const owned = await ownedWorktrees(root, worktrees)
   frameRecord(hash, String(owned.length))
   // One running hash: owned checkouts and records are framed strictly in sorted order.
-  await owned.reduce(async (previous, path) => {
-    await previous
+  await forEachSequentially(owned, async (path) => {
     frameRecord(hash, path)
     if ((await snapshotEntry(path, "")).kind === "missing") frameRecord(hash, "missing")
     else await frameCheckout(hash, path)
-  }, Promise.resolve())
+  })
   const records = await protectedRecordPaths(root)
   frameRecord(hash, String(records.length))
   await framePaths(hash, root, records)
@@ -593,10 +591,9 @@ async function frameCheckout(hash: Hash, directory: string): Promise<void> {
 
 /** Frame each entry in the given order; a vanished record is framed as missing, not refused. */
 async function framePaths(hash: Hash, root: string, paths: string[]): Promise<void> {
-  await paths.reduce(async (previous, path) => {
-    await previous
+  await forEachSequentially(paths, async (path) => {
     frameRecord(hash, JSON.stringify(await snapshotEntry(root, path)))
-  }, Promise.resolve())
+  })
 }
 
 /** Plan records, factory settings and every saved checkpoint, including ignored ones, sorted. */

@@ -31,6 +31,7 @@ import {
 } from "./planRecord.ts"
 import { isAncestor } from "./repair.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
+import { forEachSequentially, mapSequentially } from "./sequential.ts"
 import type { Checkpoint, FactoryConfig, Plan, Task } from "./types.ts"
 
 type CheckoutPath = Pick<RecoveryCheckout, "path" | "branch">
@@ -248,8 +249,7 @@ export async function verifyFactoryRunAdmission(
     )
   }
   const checkouts = recoveryCheckoutPaths(root, plan, checkpoint)
-  await checkouts.reduce(async (previous, checkout) => {
-    await previous
+  await forEachSequentially(checkouts, async (checkout) => {
     if (!(await pathPresent(checkout.path))) return
     overlays.set(
       checkout.path,
@@ -259,7 +259,7 @@ export async function verifyFactoryRunAdmission(
         resumableIntegrationEdits(plan, checkpoint, checkout),
       ),
     )
-  }, Promise.resolve())
+  })
   return { checkpoint, base, checkouts, overlays }
 }
 
@@ -464,10 +464,9 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
   await writeFile(backup, `${JSON.stringify({ checkpoint, checkouts }, null, 2)}\n`, { flag: "wx" })
   // recoveryCheckouts already built and preflighted every merged tree; advance each
   // checkout in turn, keeping both its head and the base as parents to preserve history.
-  await checkouts.reduce(async (previous, checkout) => {
-    await previous
+  await forEachSequentially(checkouts, async (checkout) => {
     await advanceCheckout(checkout, base, checkout.tree)
-  }, Promise.resolve())
+  })
   const advanced = checkpoint.base !== base
   checkpoint.base = base
   if (advanced) {
@@ -487,8 +486,7 @@ async function verifyProgress(
   heads: { base: string; integration: string },
 ): Promise<void> {
   const tasks = new Map(plan.tasks.map((task) => [task.id, task]))
-  await Object.entries(checkpoint.tasks).reduce(async (previous, [id, progress]) => {
-    await previous
+  await forEachSequentially(Object.entries(checkpoint.tasks), async ([id, progress]) => {
     const task = tasks.get(id)
     if (!task) throw new Error(`refused: saved task ${id} is absent from the published plan`)
     if (progress.stage !== "done") return
@@ -501,17 +499,15 @@ async function verifyProgress(
       throw new Error(
         `refused: landing ${progress.landingOid} of task ${id} is not on the integration branch`,
       )
-  }, Promise.resolve())
-  await plan.tasks
-    .filter((task) => task.status === "done")
-    .reduce(async (previous, task) => {
-      await previous
-      if (!task.mergedAs) throw new Error(`refused: completed task ${task.id} has no landing OID`)
-      if (!(await isAncestor(root, task.mergedAs, heads.base)))
-        throw new Error(
-          `refused: landing ${task.mergedAs} of completed task ${task.id} is not on the base`,
-        )
-    }, Promise.resolve())
+  })
+  const completed = plan.tasks.filter((task) => task.status === "done")
+  await forEachSequentially(completed, async (task) => {
+    if (!task.mergedAs) throw new Error(`refused: completed task ${task.id} has no landing OID`)
+    if (!(await isAncestor(root, task.mergedAs, heads.base)))
+      throw new Error(
+        `refused: landing ${task.mergedAs} of completed task ${task.id} is not on the base`,
+      )
+  })
 }
 
 /**
@@ -543,25 +539,20 @@ async function recoveryCheckouts(
   const ids = Object.entries(checkpoint.tasks)
     .filter(([, task]) => task.stage !== "done")
     .map(([id]) => id)
-  const heads = await pending.reduce(
-    async (previous, checkout, index) => {
-      const collected = await previous
-      const task = tasks.get(ids[index]!)!
-      await assertTaskNotLanded(root, checkpoint, task, integrationHead)
-      const head = await pendingCheckoutHead(root, checkout, mode)
-      if (head !== undefined) collected.push({ ...checkout, head })
-      return collected
-    },
-    Promise.resolve([{ ...integration!, head: integrationHead }]),
-  )
+  const heads = [{ ...integration!, head: integrationHead }]
+  await forEachSequentially(pending, async (checkout, index) => {
+    const task = tasks.get(ids[index]!)!
+    await assertTaskNotLanded(root, checkpoint, task, integrationHead)
+    const head = await pendingCheckoutHead(root, checkout, mode)
+    if (head !== undefined) heads.push({ ...checkout, head })
+  })
   const context = await recoveryContext(root, base, plan, checkpoint)
-  const checkouts = await heads.reduce(
-    async (previous, checkout) => {
-      const collected = await previous
-      collected.push({ ...checkout, tree: await recoveryTree(root, checkout.head, base, context) })
-      return collected
-    },
-    Promise.resolve([] as RecoveryCheckout[]),
+  const checkouts = await mapSequentially(
+    heads,
+    async (checkout): Promise<RecoveryCheckout> => ({
+      ...checkout,
+      tree: await recoveryTree(root, checkout.head, base, context),
+    }),
   )
   return { checkouts, overlay }
 }
@@ -692,19 +683,17 @@ async function recoveryContext(
   }
   const recordPath = [...PLAN_RECORDS_ROOT.split("/"), plan.slug]
   const directory = recordPath.join("/")
-  const completed = await plan.tasks
-    .filter((task) => checkpoint.tasks[task.id]?.stage === "done")
-    .reduce(async (previous, task) => {
-      const blobs = await previous
-      const name = `${task.file}.md`
-      const text = await gitOk(root, ["show", `${approved}:${directory}/tasks/${name}`])
-      const document = withFrontmatter(text, {
-        status: "done",
-        merged_as: JSON.stringify(checkpoint.tasks[task.id]!.landingOid),
-      })
-      blobs.set(name, await gitOkWithInput(root, ["hash-object", "-w", "--stdin"], document))
-      return blobs
-    }, Promise.resolve(new Map<string, string>()))
+  const completed = new Map<string, string>()
+  const landed = plan.tasks.filter((task) => checkpoint.tasks[task.id]?.stage === "done")
+  await forEachSequentially(landed, async (task) => {
+    const name = `${task.file}.md`
+    const text = await gitOk(root, ["show", `${approved}:${directory}/tasks/${name}`])
+    const document = withFrontmatter(text, {
+      status: "done",
+      merged_as: JSON.stringify(checkpoint.tasks[task.id]!.landingOid),
+    })
+    completed.set(name, await gitOkWithInput(root, ["hash-object", "-w", "--stdin"], document))
+  })
   return {
     recordPath,
     records: await revParse(root, `${approved}:${directory}`),

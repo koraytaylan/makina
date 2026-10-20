@@ -3,6 +3,7 @@ import { constants } from "node:fs"
 import { lstat, open, readdir, readlink, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import { git, gitOk } from "./git.ts"
+import { forEachSequentially } from "./sequential.ts"
 
 /**
  * Porcelain diff invocation for snapshots: byte-exact binary output with no
@@ -118,12 +119,11 @@ async function snapshotRepository(hash: Hash, directory: string, depth: number):
     .sort()
   frameRecord(hash, String(paths.length))
   // Entries feed one running hash, so they are recorded strictly in sorted order.
-  await paths.reduce(async (previous, path) => {
-    await previous
+  await forEachSequentially(paths, async (path) => {
     const entry = await snapshotEntry(directory, path)
     frameRecord(hash, JSON.stringify(entry))
     if (entry.kind === "directory") await snapshotNested(hash, join(directory, path), depth + 1)
-  }, Promise.resolve())
+  })
 }
 
 /** Git lists an untracked nested repository as `dir/`; fold in its full state, not just its name. */
@@ -206,10 +206,9 @@ async function controlDigest(commonDir: string): Promise<string> {
   )
   const paths = nested.flat().sort()
   frameRecord(hash, String(paths.length))
-  await paths.reduce(async (previous, path) => {
-    await previous
+  await forEachSequentially(paths, async (path) => {
     frameRecord(hash, JSON.stringify(await snapshotEntry(commonDir, path)))
-  }, Promise.resolve())
+  })
   return hash.digest("hex")
 }
 

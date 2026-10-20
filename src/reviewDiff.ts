@@ -1,6 +1,7 @@
 import { basename } from "node:path"
 import { executionPath } from "./executionContract.ts"
 import { diffOmittingLockfiles, git, gitOk, LOCKFILES, OBJECT_ID_PATTERN, revParse } from "./git.ts"
+import { foldSequentially } from "./sequential.ts"
 
 /** A pinned, complete implementation diff; protected plan records are independently restored and verified. */
 export interface TaskReviewDiff {
@@ -26,12 +27,9 @@ export async function taskReviewDiff(
     .filter(Boolean)
     .sort()
   if (!bases.length) throw new Error("Review has no common implementation ancestry")
-  const base = await bases
-    .slice(1)
-    .reduce(
-      async (previous, next) => mergeReviewBases(worktree, await previous, next, planPath),
-      Promise.resolve(bases[0]!),
-    )
+  const base = await foldSequentially(bases.slice(1), bases[0]!, (left, right) =>
+    mergeReviewBases(worktree, left, right, planPath),
+  )
   return { head, base, bases, diff: await diffOmittingLockfiles(worktree, base, head, [planPath]) }
 }
 

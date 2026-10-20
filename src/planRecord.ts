@@ -8,6 +8,7 @@ import {
   readFrontmatter,
   withFrontmatter,
 } from "./plan.ts"
+import { forEachSequentially } from "./sequential.ts"
 import { factoryRunsSections } from "./status.ts"
 import type { Checkpoint } from "./types.ts"
 
@@ -283,8 +284,7 @@ export async function planRecordIntegrityIssues(
   }
   // Tree identities avoid spawning two Git processes per unchanged file; changed
   // progress documents are read serially so large plans cannot exhaust process slots.
-  await [...approved].reduce(async (previous, [path, before]) => {
-    await previous
+  await forEachSequentially(approved, async ([path, before]) => {
     const after = current.get(path)
     if (!after) {
       return
@@ -310,6 +310,6 @@ export async function planRecordIntegrityIssues(
     if (!preserved) {
       issues.push(`${path}: changed beyond the factory's status fields`)
     }
-  }, Promise.resolve())
+  })
   return issues
 }

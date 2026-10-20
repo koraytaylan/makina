@@ -31,6 +31,7 @@ import {
   planningReviewPrompt,
 } from "./planningPrompts.ts"
 import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
+import { foldSequentially, forEachSequentially } from "./sequential.ts"
 import {
   boundedTurn,
   finishRoleSession,
@@ -1027,10 +1028,9 @@ export async function planningSnapshot(root: string, scope: string): Promise<str
     .filter(Boolean)
   const files = [...new Set(listed)].sort()
   frameRecord(hash, String(files.length))
-  await files.reduce(async (previous, file) => {
-    await previous
+  await forEachSequentially(files, async (file) => {
     frameRecord(hash, JSON.stringify(await snapshotEntry(root, file)))
-  }, Promise.resolve())
+  })
   return hash.digest("hex")
 }
 
@@ -1057,8 +1057,10 @@ function planDocumentPaths(slug: string): string[] {
 }
 
 async function inspectPlanningTree(root: string, path: string): Promise<boolean> {
-  return (await readdir(join(root, path))).reduce(async (previous, name) => {
-    const found = await previous
-    return Boolean(await inspectPlanningFile(root, `${path}/${name}`)) || found
-  }, Promise.resolve(false))
+  // Inspect every entry, even after a match, so an unsafe later file still fails.
+  return foldSequentially(
+    await readdir(join(root, path)),
+    false,
+    async (found, name) => Boolean(await inspectPlanningFile(root, `${path}/${name}`)) || found,
+  )
 }

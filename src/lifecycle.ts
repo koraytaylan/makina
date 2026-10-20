@@ -14,6 +14,7 @@ import { runGates } from "./gates.ts"
 import { git, gitOk, revParse, withDisposableWorktree } from "./git.ts"
 import { noop } from "./noop.ts"
 import { pendingTasks, taskChecks } from "./planChecks.ts"
+import { foldSequentially, forEachSequentially } from "./sequential.ts"
 import type { ExecutionCheck, FactoryConfig, Gate, Plan } from "./types.ts"
 
 /** Exercise pending task routes on accepted prerequisites and integration feasibility on its approved baseline, not product acceptance. */
@@ -31,8 +32,7 @@ export async function runExecutionChecks(
   const baselineIssues = await executionBaselineIssues(root, plan, options)
   if (baselineIssues.length > 0) throw new Error(baselineIssues.join("\n"))
   const proof: string[] = []
-  await (plan.executionChecks ?? []).reduce(async (previous, check) => {
-    await previous
+  await forEachSequentially(plan.executionChecks ?? [], async (check) => {
     signal?.throwIfAborted()
     const tasks = pendingTasks(plan).filter((task) => check.tasks.includes(task.id))
     const integration = check.tasks.includes(INTEGRATION_EXECUTION)
@@ -69,7 +69,7 @@ export async function runExecutionChecks(
     const evidence = `Execution '${check.name}': ${check.role}; ${integration ? "integration" : `${tasks.length} pending task(s)`}; approved setup + execution witness passed in a fresh checkout\n${commandEvidence.join("\n")}`
     log(evidence)
     proof.push(evidence)
-  }, Promise.resolve())
+  })
   return proof
 }
 
@@ -84,8 +84,7 @@ export async function replayPlanBlockers(
   const proof: string[] = []
   if (!checkpoint || checkpoint.phase === "landed") return proof
   const recordPrefix = await planRecordPrefix(root, plan)
-  await Object.entries(checkpoint.tasks).reduce(async (previous, [id, progress]) => {
-    await previous
+  await forEachSequentially(Object.entries(checkpoint.tasks), async ([id, progress]) => {
     signal?.throwIfAborted()
     if (progress.stage !== "failed") return
     const task = plan.tasks.find((candidate) => candidate.id === id)
@@ -122,7 +121,7 @@ export async function replayPlanBlockers(
     proof.push(
       `Original plan blocker '${id}': approved actions left tracked files unchanged and actual task gates passed against preserved implementation in a fresh checkout\n${commandEvidence.join("\n")}`,
     )
-  }, Promise.resolve())
+  })
   return proof
 }
 
@@ -156,8 +155,7 @@ async function prove(
 }
 
 async function seedFixtures(check: ExecutionCheck, directory: string): Promise<void> {
-  await (check.fixtures ?? []).reduce(async (previous, fixture) => {
-    await previous
+  await forEachSequentially(check.fixtures ?? [], async (fixture) => {
     const source = join(directory, fixture.source)
     // Require a tracked, literal plan artifact rather than a warm machine-local file.
     await gitOk(directory, ["cat-file", "-e", `HEAD:${fixture.source}`])
@@ -167,19 +165,19 @@ async function seedFixtures(check: ExecutionCheck, directory: string): Promise<v
     const target = join(directory, fixture.target)
     await mkdir(dirname(target), { recursive: true })
     await copyFile(source, target)
-  }, Promise.resolve())
+  })
 }
 
 async function safeTarget(directory: string, target: string): Promise<void> {
-  await target.split("/").reduce(async (previous, part) => {
-    const path = join(await previous, part)
+  await foldSequentially(target.split("/"), directory, async (parent, part) => {
+    const path = join(parent, part)
     const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error
     })
     if (info?.isSymbolicLink() || (info && !info.isDirectory() && !info.isFile()))
       throw new Error("Execution fixture target traverses a link or special file")
     return path
-  }, Promise.resolve(directory))
+  })
 }
 
 /**
