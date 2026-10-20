@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
@@ -11,23 +11,40 @@ import { moveEvents } from "./moveEvents.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 
 let root = ""
+const EDITED_CONCURRENCY = 3
 afterEach(async () => {
   if (root) await rm(root, { recursive: true, force: true })
 })
 
-async function fixture() {
+type ConfigTool = (input: unknown, sessionID?: string) => Promise<{ content: string }>
+
+/**
+ * Git fixture whose sessions are bound to the checkout root, except
+ * `nested-session` (a subdirectory) and `outside-session` (a non-Git folder).
+ */
+async function fixture(): Promise<ConfigTool> {
   root = await mkdtemp(join(tmpdir(), "makina-plugin-"))
   await gitOk(root, ["init", "-q", "-b", "main"])
-  const tools = new Map<string, { execute: (input: unknown) => Promise<{ content: string }> }>()
+  const locations: Record<string, string> = {
+    "nested-session": join(root, "src"),
+    "outside-session": join(root, "..", `${basename(root)}-outside`),
+  }
+  const tools = new Map<
+    string,
+    { execute: (input: unknown, execution: unknown) => Promise<{ content: string }> }
+  >()
   const context = {
-    session: {},
+    session: {
+      get: (input: { sessionID: string }) =>
+        Promise.resolve({ location: { directory: locations[input.sessionID] ?? root } }),
+    },
     tool: {
       transform: async (callback: (editor: unknown) => void) =>
         callback({
           namespace: () => undefined,
           add: (tool: {
             name: string
-            execute: (input: unknown) => Promise<{ content: string }>
+            execute: (input: unknown, execution: unknown) => Promise<{ content: string }>
           }) => tools.set(tool.name, tool),
         }),
     },
@@ -36,7 +53,9 @@ async function fixture() {
     },
   } as unknown as PluginContext
   await setupMakina(withPluginHooks(context).context)
-  return tools.get("config")!
+  const config = tools.get("config")!
+  return (input, sessionID = "config-session") =>
+    config.execute(input, { sessionID, signal: new AbortController().signal })
 }
 
 test("commands invoked from a subdirectory resolve the repository root", async () => {
@@ -108,9 +127,9 @@ test("commands invoked from a subdirectory resolve the repository root", async (
 
 test("config tool rejects malformed values and relative roots without writing", async () => {
   const config = await fixture()
-  const result = await config.execute({ action: "set", root, values: null })
+  const result = await config({ action: "set", root, values: null })
   expect(JSON.parse(result.content).error).toBe("values must be an object")
-  const relative = await config.execute({ action: "set", root: ".", values: {} })
+  const relative = await config({ action: "set", root: ".", values: {} })
   expect(JSON.parse(relative.content).ok).toBe(false)
 })
 
@@ -120,7 +139,7 @@ test("config tool refuses untyped values that would inject TOML tables", async (
   const refused = await Promise.all(
     [{ concurrency: injected }, { gates: [] }, { land_strategy: "rebase" }].map(
       async (values) =>
-        JSON.parse((await config.execute({ action: "set", root, values })).content) as {
+        JSON.parse((await config({ action: "set", root, values })).content) as {
           ok: boolean
           error: string
         },
@@ -132,7 +151,7 @@ test("config tool refuses untyped values that would inject TOML tables", async (
   }
   await expect(readFile(join(root, ".makina/factory.toml"), "utf8")).rejects.toThrow()
   const accepted = JSON.parse(
-    (await config.execute({ action: "set", root, values: { concurrency: 2 } })).content,
+    (await config({ action: "set", root, values: { concurrency: 2 } })).content,
   ) as { ok: boolean; config: { concurrency: number; gates: unknown[] } }
   expect(accepted.ok).toBe(true)
   expect(accepted.config.gates).toEqual([{ name: "true", command: "true" }])
@@ -287,12 +306,84 @@ test.each(["failure", "stale", "missing"])(
   },
 )
 
-test("an unreadable existing config does not become the default config", async () => {
+test("an unreadable existing config is refused as tool content, never read as defaults", async () => {
   const config = await fixture()
   await mkdir(join(root, ".makina/factory.toml"), { recursive: true })
   await writeFile(join(root, ".makina/factory.toml/keep"), "user data")
-  await expect(config.execute({ action: "get", root })).rejects.toThrow()
-  await expect(
-    config.execute({ action: "set", root, values: { concurrency: 2 } }),
-  ).rejects.toThrow()
+  const results = await Promise.all(
+    [
+      { action: "get", root },
+      { action: "set", root, values: { concurrency: 2 } },
+    ].map(async (input) => JSON.parse((await config(input)).content) as Record<string, unknown>),
+  )
+  for (const result of results) {
+    expect(result.ok).toBe(false)
+    expect(String(result.error)).toContain("refused: cannot read")
+    expect(result).not.toHaveProperty("config")
+  }
+  expect(await readFile(join(root, ".makina/factory.toml/keep"), "utf8")).toBe("user data")
+})
+
+test("config tool edits the session's checkout root when root is omitted", async () => {
+  const config = await fixture()
+  await mkdir(join(root, "src"))
+  const written = JSON.parse(
+    (await config({ action: "set", values: { concurrency: EDITED_CONCURRENCY } }, "nested-session"))
+      .content,
+  ) as { ok: boolean }
+  expect(written.ok).toBe(true)
+  expect(await readFile(join(root, ".makina/factory.toml"), "utf8")).toContain(
+    `concurrency = ${EDITED_CONCURRENCY}`,
+  )
+  const read = JSON.parse((await config({ action: "get" }, "nested-session")).content) as {
+    exists: boolean
+    config: { concurrency: number }
+  }
+  expect(read.exists).toBe(true)
+  expect(read.config.concurrency).toBe(EDITED_CONCURRENCY)
+})
+
+test("config tool refuses a subdirectory root instead of writing a config nothing reads", async () => {
+  const config = await fixture()
+  const nested = join(root, "src")
+  await mkdir(nested)
+  const results = await Promise.all(
+    ["get", "set"].map(
+      async (action) =>
+        JSON.parse((await config({ action, root: nested, values: {} })).content) as {
+          ok: boolean
+          error: string
+        },
+    ),
+  )
+  for (const result of results) {
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain(`use ${root}`)
+  }
+  expect(await Bun.file(join(nested, ".makina/factory.toml")).exists()).toBe(false)
+})
+
+test("config tool refuses another repository's root and a non-Git session", async () => {
+  const config = await fixture()
+  const other = await mkdtemp(join(tmpdir(), "makina-plugin-other-"))
+  const outside = join(root, "..", `${basename(root)}-outside`)
+  await mkdir(outside)
+  try {
+    await gitOk(other, ["init", "-q", "-b", "main"])
+    const foreign = JSON.parse(
+      (await config({ action: "set", root: other, values: { concurrency: 2 } })).content,
+    ) as { ok: boolean; error: string }
+    expect(foreign.ok).toBe(false)
+    expect(foreign.error).toContain("is not this session's repository root")
+    expect(await Bun.file(join(other, ".makina/factory.toml")).exists()).toBe(false)
+    const unbound = JSON.parse((await config({ action: "get" }, "outside-session")).content) as {
+      ok: boolean
+      error: string
+    }
+    expect(unbound.ok).toBe(false)
+    expect(unbound.error).toContain("is not a git repository")
+  } finally {
+    await rm(other, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
+  }
 })

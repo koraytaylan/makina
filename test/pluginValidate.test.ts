@@ -14,15 +14,24 @@ afterEach(async () => {
 })
 
 interface Tool {
-  execute: (input: unknown) => Promise<{ content: string }>
+  execute: (input: unknown, execution?: unknown) => Promise<{ content: string }>
 }
+
+/** Session locations by id; an unknown session has no location metadata. */
+let sessionLocations: Record<string, string> = {}
 
 async function fixture(): Promise<Tool> {
   root = await mkdtemp(join(tmpdir(), "makina-plugin-validate-"))
   await gitOk(root, ["init", "-q", "-b", "main"])
   const tools = new Map<string, Tool>()
+  sessionLocations = {}
   const context = {
-    session: {},
+    session: {
+      get: (input: { sessionID: string }) => {
+        const directory = sessionLocations[input.sessionID]
+        return Promise.resolve(directory ? { location: { directory } } : {})
+      },
+    },
     tool: {
       transform: async (callback: (editor: unknown) => void) =>
         callback({
@@ -141,4 +150,86 @@ execution_checks: ${JSON.stringify([
   expect(result.readiness.issues.join("\n")).toContain("second-future.ts")
   expect(result.readiness.issues.join("\n")).not.toContain("0101-a.md")
   expect(result.readiness.issues.join("\n")).not.toContain("pending.ts")
+})
+
+/** Write a minimal structurally valid plan whose only witness source is its own task packet. */
+async function writePlan(checkout: string, slug: string): Promise<void> {
+  const planDir = join(checkout, "docs", "plans", slug)
+  await mkdir(join(planDir, "tasks"), { recursive: true })
+  await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n")
+  await writeFile(join(planDir, "ARCHITECTURE.md"), ARCHITECTURE)
+  await writeFile(join(planDir, "tasks", "0101-a.md"), TASK)
+  await writeFile(
+    join(planDir, "PLAN.md"),
+    `---
+objective: "Do a thing"
+depends_on: []
+status: todo
+preflight_checks: [{"name":"baseline","command":"git diff --check","scope":"integration"}]
+checks: [{"name":"integration","command":"git diff --check","scope":"integration"}]
+execution_checks: ${JSON.stringify([
+      {
+        name: "route",
+        tasks: ["a"],
+        role: "developer",
+        operations: ["edit"],
+        command: "git diff --check",
+        constraints: [
+          {
+            task: "a",
+            name: "baseline",
+            sources: [`docs/plans/${slug}/tasks/0101-a.md`],
+            checks: [{ name: "proof", command: "git diff --check", scope: "task" }],
+          },
+        ],
+      },
+    ])}
+---
+# Plan
+`,
+  )
+}
+
+const execution = (sessionID: string) => ({ sessionID, signal: new AbortController().signal })
+
+test("validate_plan resolves a relative path in the invoking session's checkout, not the server cwd", async () => {
+  const tool = await fixture()
+  const worktree = await mkdtemp(join(tmpdir(), "makina-plugin-validate-worktree-"))
+  try {
+    await gitOk(worktree, ["init", "-q", "-b", "plans/other"])
+    await mkdir(join(worktree, "src"))
+    await writePlan(worktree, "0002-elsewhere")
+    sessionLocations["plan-author"] = join(worktree, "src")
+    const result = JSON.parse(
+      (await tool.execute({ path: "docs/plans/0002-elsewhere" }, execution("plan-author"))).content,
+    ) as { ok: boolean; slug: string }
+    expect(result.ok).toBe(true)
+    expect(result.slug).toBe("0002-elsewhere")
+  } finally {
+    await rm(worktree, { recursive: true, force: true })
+  }
+})
+
+test("validate_plan resolves a relative path against an explicit absolute root", async () => {
+  const tool = await fixture()
+  await writePlan(root, "0003-rooted")
+  const result = JSON.parse(
+    (await tool.execute({ path: "docs/plans/0003-rooted", root }, execution("unknown"))).content,
+  ) as { ok: boolean; slug: string }
+  expect(result).toMatchObject({ ok: true, slug: "0003-rooted" })
+})
+
+test("validate_plan refuses a relative root and an unlocatable session instead of using the cwd", async () => {
+  const tool = await fixture()
+  const relativeRoot = JSON.parse(
+    (await tool.execute({ path: "docs/plans/0001-x", root: "." }, execution("unknown"))).content,
+  ) as { ok: boolean; issues: string[] }
+  expect(relativeRoot).toEqual({ ok: false, issues: ["root must be an absolute repository path"] })
+  const unlocated = JSON.parse(
+    (await tool.execute({ path: "docs/plans/0001-x" }, execution("unknown"))).content,
+  ) as { ok: boolean; issues: string[] }
+  expect(unlocated.ok).toBe(false)
+  expect(unlocated.issues.join("\n")).toContain(
+    "cannot determine the session's repository directory",
+  )
 })

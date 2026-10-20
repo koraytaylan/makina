@@ -1,6 +1,5 @@
-import { mkdir, readdir, writeFile } from "node:fs/promises"
+import { mkdir, readdir, realpath, writeFile } from "node:fs/promises"
 import { basename, isAbsolute, join, relative, resolve } from "node:path"
-import process from "node:process"
 import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
@@ -14,7 +13,7 @@ import {
   readAutoResumeMarker,
   trackBackgroundRun,
 } from "./backgroundRun.ts"
-import { LockHeldError, loadCheckpoint, requestStop } from "./checkpoint.ts"
+import { LockHeldError, loadCheckpoint, requestStop, runLockIsLive } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -53,6 +52,12 @@ type ModelRef = ReturnType<typeof parseModelRef>
 type Log = (message: string) => void
 const initCommandPrefixPattern = /^\/?makina-init(?:\s+|$)/u
 const MAX_AUTO_RESUME_ATTEMPTS = 3
+/** Lock polls while an unloaded predecessor drains; about 100 s in total with the backoff below. */
+const AUTO_RESUME_LOCK_RETRIES = 24
+/** First lock retry delay; each later retry doubles it up to the cap. */
+const AUTO_RESUME_LOCK_RETRY_MS = 250
+/** Upper bound for one lock retry delay. */
+const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5_000
 /** Bound for one host model-catalog request; it never bounds role work. */
 const MODEL_LOOKUP_TIMEOUT_MS = 30_000
 const AUTO_RESUME_REGISTRY_KEY = Symbol.for("opencode-makina.auto-resumes")
@@ -75,14 +80,17 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
   const planning = new Planning(api, (model, root, signal) =>
     lookup(parseModelRef(model), root, signal),
   )
+  // Ends deferred auto-resume work, such as waiting for a predecessor's lock, on unload.
+  const lifetime = new AbortController()
   await registerServerTools(context, log, repairs, { api, planning })
   await registerCommands(context, api, log, { repairs, planning })
   ignoreRejection(
-    autoResumeInterruptedRuns(context, api, log).catch((error) =>
+    autoResumeInterruptedRuns({ context, api, log, signal: lifetime.signal }).catch((error) =>
       log(`makina auto-resume failed: ${errorMessage(error)}`),
     ),
   )
   return async () => {
+    lifetime.abort(new Error("plugin unloaded"))
     abortBackgroundRuns()
     await planning.dispose()
     await repairs.dispose()
@@ -91,17 +99,28 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
   }
 }
 
+interface AutoResumeScope {
+  context: PluginContext
+  api: SessionApi
+  log: Log
+  /** Plugin-lifetime signal; aborting it abandons waits but never touches a saved marker. */
+  signal: AbortSignal
+}
+
 /**
  * Resume runs that a previous plugin instance aborted for a host unload. The
  * checkpoint already owns the plan, base and accepted work; only admission and
- * the final report need to be re-established in this plugin instance.
+ * the final report need to be re-established in this plugin instance. Runs,
+ * markers and background keys live under the checkout root, so a host opened
+ * in a subdirectory scans the same root that implementation commands use.
  */
-async function autoResumeInterruptedRuns(
-  context: PluginContext,
-  api: SessionApi,
-  log: Log,
-): Promise<void> {
-  const root = (context as unknown as { location?: { directory?: string } }).location?.directory
+async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> {
+  // Older hosts and fixtures may omit the location even though the type requires it.
+  const location: PluginContext["location"] | undefined = scope.context.location
+  const directory = location?.directory
+  if (!directory) return
+  // A folder outside Git cannot own a factory run.
+  const root = await repositoryRoot(directory).catch(() => undefined)
   if (!root) return
   const entries = await readdir(join(root, ".makina", "factory"), {
     withFileTypes: true,
@@ -115,7 +134,7 @@ async function autoResumeInterruptedRuns(
         if (guard.has(key)) return
         guard.add(key)
         try {
-          await resumeInterruptedRun({ context, api, log, root, slug: entry.name })
+          await resumeInterruptedRun({ ...scope, root, slug: entry.name })
         } finally {
           guard.delete(key)
         }
@@ -123,13 +142,9 @@ async function autoResumeInterruptedRuns(
   )
 }
 
-async function resumeInterruptedRun(input: {
-  context: PluginContext
-  api: SessionApi
-  log: Log
-  root: string
-  slug: string
-}): Promise<void> {
+type ResumeInput = AutoResumeScope & { root: string; slug: string }
+
+async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
   const { api, log, root, slug } = input
   const marker = readAutoResumeMarker(root, slug)
   if (!marker) return
@@ -150,22 +165,84 @@ async function resumeInterruptedRun(input: {
       )
       return
     }
-    if (!(await startResumedRun(input, checkpoint))) return
-    log(`makina auto-resumed ${slug} after a host plugin reload`)
-  } catch (error) {
-    // A lock still releasing from the unloaded instance keeps the marker for
-    // the next setup or manual run without a notice that it will not resume;
-    // every other failure, including an unreadable checkpoint, is not retryable.
-    if (error instanceof LockHeldError) {
-      log(`makina auto-resume deferred for ${slug}: ${errorMessage(error)}`)
+    const result = await startWhenLockReleases(input, checkpoint, marker.attempts)
+    if (result.kind === "held") {
+      // The marker stays for the next setup or a manual run; tell the user, since log is silent.
+      await noticeResumeNotStarted(
+        { api, log, checkpoint, slug },
+        `deferred because the run lock is still held (${result.message}); the next host reload retries it`,
+      )
       return
     }
+    if (result.kind === "started") log(`makina auto-resumed ${slug} after a host plugin reload`)
+  } catch (error) {
+    // Every failure other than a held lock, including an unreadable checkpoint, is not retryable.
     clearAutoResumeMarker(root, slug)
     log(`makina auto-resume failed for ${slug}: ${errorMessage(error)}`)
     if (checkpoint) {
       await noticeResumeNotStarted({ api, log, checkpoint, slug }, `failed: ${errorMessage(error)}`)
     }
   }
+}
+
+type LockWaitResult =
+  | { kind: "started" | "refused" | "abandoned" }
+  | { kind: "held"; message: string }
+
+/**
+ * Start the resumed run once the unloaded predecessor releases its run lock.
+ * The wait polls with bounded backoff before admission so the expensive
+ * preflight does not rerun per attempt, and a lock contested after preflight
+ * shares the same budget. It abandons without starting when the plugin unloads,
+ * the plan becomes active here, or another run claimed the marker; lock
+ * retries never spend the host-reload attempt budget.
+ */
+async function startWhenLockReleases(
+  input: ResumeInput,
+  checkpoint: ResumableCheckpoint,
+  priorAttempts: number,
+  attempt = 0,
+): Promise<LockWaitResult> {
+  const { root, slug, signal } = input
+  if (attempt > 0) await abortableDelay(lockRetryDelay(attempt), signal)
+  if (
+    signal.aborted ||
+    backgroundRunActive(backgroundRunKey(root, slug)) ||
+    !readAutoResumeMarker(root, slug)
+  ) {
+    return { kind: "abandoned" }
+  }
+  let message = `a makina run appears active for plan '${slug}'`
+  if (!(await runLockIsLive(root, slug))) {
+    try {
+      const started = await startResumedRun(input, checkpoint, priorAttempts)
+      return { kind: started ? "started" : "refused" }
+    } catch (error) {
+      if (!(error instanceof LockHeldError)) throw error
+      message = errorMessage(error)
+    }
+  }
+  if (attempt >= AUTO_RESUME_LOCK_RETRIES) return { kind: "held", message }
+  return startWhenLockReleases(input, checkpoint, priorAttempts, attempt + 1)
+}
+
+/** Exponential backoff for one lock retry, capped so the whole wait stays bounded. */
+function lockRetryDelay(attempt: number): number {
+  return Math.min(AUTO_RESUME_LOCK_RETRY_MS * 2 ** (attempt - 1), AUTO_RESUME_LOCK_RETRY_MAX_MS)
+}
+
+/** Sleep that resolves early, without throwing, when the signal aborts. */
+function abortableDelay(milliseconds: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve()
+  return new Promise((resolveDelay) => {
+    const finish = (): void => {
+      clearTimeout(timer)
+      signal.removeEventListener("abort", finish)
+      resolveDelay()
+    }
+    const timer = setTimeout(finish, milliseconds)
+    signal.addEventListener("abort", finish, { once: true })
+  })
 }
 
 type ResumableCheckpoint = Checkpoint & { invokingSessionID: string }
@@ -175,8 +252,9 @@ type ResumableCheckpoint = Checkpoint & { invokingSessionID: string }
  * conversation; returns false after clearing the marker when the run is refused.
  */
 async function startResumedRun(
-  input: { context: PluginContext; api: SessionApi; log: Log; root: string; slug: string },
+  input: ResumeInput,
   checkpoint: ResumableCheckpoint,
+  priorAttempts: number,
 ): Promise<boolean> {
   const { api, log, root, slug } = input
   const target = await loadResumeTarget(root, checkpoint.planDir)
@@ -197,7 +275,8 @@ async function startResumedRun(
     await noticeResumeNotStarted({ api, log, checkpoint, slug }, `refused: ${start.message}`)
     return false
   }
-  trackBackgroundRun(backgroundRunKey(root, slug), controller, start.outcome)
+  // The factory cleared the marker on admission; the run carries the spent reload budget.
+  trackBackgroundRun(backgroundRunKey(root, slug), controller, start.outcome, { priorAttempts })
   const report = notifier(api, checkpoint.invokingSessionID, log)
   ignoreRejection(
     start.outcome
@@ -297,9 +376,9 @@ async function registerServerTools(
   const { api, planning } = workflows
   await context.tool.transform((editor) => {
     editor.namespace({ name: "makina", description: "Makina plan factory tooling" })
-    addValidatePlanTool(editor)
+    addValidatePlanTool(editor, api)
     addPlanningTool(editor, api, planning)
-    addConfigTool(editor, context, log)
+    addConfigTool(editor, api, log)
     addImplementTool(editor, { context, log, api })
     addTaskTool(editor, api)
     addRepairTool(editor, api)
@@ -441,7 +520,7 @@ function addRepairTool(editor: ToolEditor, api: SessionApi): void {
   })
 }
 
-function addValidatePlanTool(editor: ToolEditor): void {
+function addValidatePlanTool(editor: ToolEditor, api: SessionApi): void {
   editor.add({
     name: "validate_plan",
     description:
@@ -449,25 +528,39 @@ function addValidatePlanTool(editor: ToolEditor): void {
     input: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Plan directory, absolute or relative to root" },
-        root: { type: "string", description: "Repository root used to resolve a relative path" },
+        path: {
+          type: "string",
+          description: "Plan directory, absolute or relative to root",
+        },
+        root: {
+          type: "string",
+          description:
+            "Absolute repository root used to resolve a relative path; defaults to this session's checkout root",
+        },
       },
       required: ["path"],
       additionalProperties: false,
     },
     options: { namespace: "makina" },
-    execute: validatePlanTool,
+    execute: (input, execution) => validatePlanTool(api, input, execution),
   })
 }
 
 /** Resolve a draft path and encode validation issues, including filesystem errors, as tool content. */
-async function validatePlanTool(rawInput: unknown): Promise<{ content: string }> {
+async function validatePlanTool(
+  api: SessionApi,
+  rawInput: unknown,
+  execution: Pick<ToolContext, "sessionID" | "signal">,
+): Promise<{ content: string }> {
   const input = (rawInput ?? {}) as { path?: unknown; root?: unknown }
   if (typeof input.path !== "string") {
     return toolResult({ ok: false, issues: ["path is required"] })
   }
-  const path = resolve(typeof input.root === "string" ? input.root : process.cwd(), input.path)
+  if (input.root !== undefined && (typeof input.root !== "string" || !isAbsolute(input.root))) {
+    return toolResult({ ok: false, issues: ["root must be an absolute repository path"] })
+  }
   try {
+    const path = await validationPath(api, { path: input.path, root: input.root }, execution)
     const { plan, issues } = await validatePlan(path)
     if (!plan) return toolResult({ ok: false, issues })
     return toolResult({
@@ -479,6 +572,25 @@ async function validatePlanTool(rawInput: unknown): Promise<{ content: string }>
   } catch (error) {
     return toolResult({ ok: false, issues: [errorMessage(error)] })
   }
+}
+
+/**
+ * Resolve the plan directory to validate. An absolute path needs no session; a
+ * relative one resolves against an explicit absolute root, else the invoking
+ * session's checkout root (or its raw folder before Git exists), never the
+ * server process's working directory, which may belong to another checkout.
+ * @throws {Error} When the session location cannot be determined.
+ */
+async function validationPath(
+  api: SessionApi,
+  input: { path: string; root?: string },
+  execution: Pick<ToolContext, "sessionID" | "signal">,
+): Promise<string> {
+  if (isAbsolute(input.path)) return resolve(input.path)
+  if (input.root !== undefined) return resolve(input.root, input.path)
+  const location = await sessionLocation(api, execution.sessionID, execution.signal)
+  const base = (await isGitRepo(location)) ? await repositoryRoot(location) : location
+  return resolve(base, input.path)
 }
 
 /** Cheap pre-pass check: every witness source and fixture must exist at its baseline revision. */
@@ -498,16 +610,20 @@ async function staticExecutionReadiness(
   }
 }
 
-function addConfigTool(editor: ToolEditor, context: PluginContext, log: Log): void {
+function addConfigTool(editor: ToolEditor, api: SessionApi, log: Log): void {
   editor.add({
     name: "config",
     description:
-      "Read or change this repository's makina factory settings (.makina/factory.toml). action=get returns the parsed config (or its validation error); action=set applies only the provided values — base_branch, land_strategy, and concurrency — validates the result fail-closed, and writes the file only when it parses.",
+      "Read or change this session's repository makina factory settings (.makina/factory.toml at the checkout root). action=get returns the parsed config (or its validation error); action=set applies only the provided values — base_branch, land_strategy, and concurrency — validates the result fail-closed, and writes the file only when it parses.",
     input: {
       type: "object",
       properties: {
         action: { type: "string", enum: ["get", "set"] },
-        root: { type: "string", description: "Repository root (absolute path)" },
+        root: {
+          type: "string",
+          description:
+            "Optional absolute checkout root; when given it must be this session's repository root",
+        },
         values: {
           type: "object",
           properties: {
@@ -518,19 +634,24 @@ function addConfigTool(editor: ToolEditor, context: PluginContext, log: Log): vo
           additionalProperties: false,
         },
       },
-      required: ["action", "root"],
+      required: ["action"],
       additionalProperties: false,
     },
     options: { namespace: "makina" },
-    execute: (input) => configTool(context, log, input),
+    execute: (input, execution) => configTool({ api, log }, input, execution),
   })
 }
 
-/** Read validated defaults or edit repository settings; writes require an absolute Git checkout path. */
+/**
+ * Read or edit the settings every factory reader uses: the file at the invoking
+ * session's checkout root. A supplied root that names a subdirectory or another
+ * repository is refused rather than silently retargeted, and an unreadable
+ * config is reported as a refusal instead of becoming the defaults.
+ */
 async function configTool(
-  context: PluginContext,
-  log: Log,
+  dependencies: { api: SessionApi; log: Log },
   rawInput: unknown,
+  execution: Pick<ToolContext, "sessionID" | "signal">,
 ): Promise<{ content: string }> {
   const input = (rawInput ?? {}) as {
     action?: unknown
@@ -541,20 +662,53 @@ async function configTool(
   if (invalid) {
     return toolResult({ ok: false, error: invalid })
   }
-  const root = input.root as string
-  const action = input.action as "get" | "set"
+  let root: string
+  try {
+    root = await configRoot(dependencies.api, input.root as string | undefined, execution)
+  } catch (error) {
+    return toolResult({ ok: false, error: errorMessage(error) })
+  }
   const path = join(root, ".makina", "factory.toml")
-  const text = await readFactoryConfigText(root)
-  if (action === "get") {
+  let text: string
+  try {
+    text = await readFactoryConfigText(root)
+  } catch (error) {
+    return toolResult({ ok: false, error: `refused: cannot read ${path}: ${errorMessage(error)}` })
+  }
+  if (input.action === "get") {
     return readConfigTool(text)
   }
-  if (!(await isGitRepo(root))) {
-    return toolResult({
-      ok: false,
-      error: `refused: ${root} is not a git repository — the makina factory works inside git repositories only`,
-    })
+  return writeConfigTool({ log: dependencies.log, root, path, text, values: input.values ?? {} })
+}
+
+/**
+ * The invoking session's checkout root, which an optional supplied root must
+ * name exactly (compared after resolving symlinks).
+ * @throws {Error} When the session is not in a Git checkout or the root differs.
+ */
+async function configRoot(
+  api: SessionApi,
+  supplied: string | undefined,
+  execution: Pick<ToolContext, "sessionID" | "signal">,
+): Promise<string> {
+  const location = await sessionLocation(api, execution.sessionID, execution.signal)
+  if (!(await isGitRepo(location))) {
+    throw new Error(
+      `refused: ${location} is not a git repository — the makina factory works inside git repositories only`,
+    )
   }
-  return writeConfigTool({ log, root, path, text, values: input.values ?? {} })
+  const root = await repositoryRoot(location)
+  if (supplied === undefined) return root
+  const [actual, expected] = await Promise.all([
+    realpath(supplied).catch(() => resolve(supplied)),
+    realpath(root),
+  ])
+  if (actual !== expected) {
+    throw new Error(
+      `refused: ${supplied} is not this session's repository root; use ${root} or omit root`,
+    )
+  }
+  return root
 }
 
 function validateConfigInput(input: {
@@ -565,10 +719,9 @@ function validateConfigInput(input: {
   if (input.action !== "get" && input.action !== "set") {
     return "action must be 'get' or 'set'"
   }
-  if (typeof input.root !== "string") {
-    return "root (repository root) is required"
+  if (input.root !== undefined && (typeof input.root !== "string" || !isAbsolute(input.root))) {
+    return "root must be an absolute repository path"
   }
-  if (!isAbsolute(input.root)) return "root must be an absolute repository path"
   if (
     input.values !== undefined &&
     (typeof input.values !== "object" || input.values === null || Array.isArray(input.values))

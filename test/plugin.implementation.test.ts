@@ -26,6 +26,10 @@ const EXPECTED_ROLE_CHILDREN = 4
 const RESULT_SLUG = "0001-result"
 const AUTO_RESUME_POLLS = 200
 const AUTO_RESUME_POLL_MS = 25
+/** Must match the plugin's host-reload budget for auto-resume. */
+const MAX_AUTO_RESUME_ATTEMPTS = 3
+/** Longer than the plugin's first lock retry delays, so a held lock is observed while waiting. */
+const LOCK_HOLD_MS = 800
 let root = ""
 
 afterEach(async () => {
@@ -260,12 +264,13 @@ async function command(
   catalog: () => Promise<unknown> = async () => ({
     data: [{ providerID: "test", id: "chosen", enabled, variants: [] }],
   }),
+  directory = root,
 ) {
   const commands = new Map<string, CommandDefinition>()
   const tools = new Map<string, ToolInfo>()
   const context = {
     session: api,
-    location: { directory: root },
+    location: { directory },
     model: { list: catalog },
     tool: {
       transform: async (callback: (editor: unknown) => void) =>
@@ -281,7 +286,7 @@ async function command(
         }),
     },
   } as unknown as PluginContext
-  await setupMakina(withPluginHooks(context).context)
+  const dispose = await setupMakina(withPluginHooks(context).context)
   const selected = commands.get("makina-implement")
   if (!selected) throw new Error("implementation command missing")
   const tool = tools.get("implement")
@@ -290,7 +295,7 @@ async function command(
   if (!stop) throw new Error("stop command missing")
   api.taskTool = tools.get("task")
   if (!api.taskTool) throw new Error("task tool missing")
-  return { command: selected, tool, stop }
+  return { command: selected, tool, stop, dispose }
 }
 
 async function executeFactory(
@@ -545,23 +550,26 @@ test("a plugin unload names the interruption and the next plugin instance auto-r
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
 
   api.onDevelop = undefined
-  const key = backgroundRunKey(root, RESULT_SLUG)
-  const interruptedOutcome = backgroundRunOutcome(key)
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   await command(api)
-  let resumed: Promise<string> | undefined
-  for (let attempt = 0; attempt < AUTO_RESUME_POLLS; attempt++) {
-    const candidate = backgroundRunOutcome(key)
-    if (candidate && candidate !== interruptedOutcome) {
-      resumed = candidate
-      break
-    }
-    // biome-ignore lint/performance/noAwaitInLoops: polling observes the host's asynchronous setup and admission.
-    await new Promise((resolve) => setTimeout(resolve, AUTO_RESUME_POLL_MS))
-  }
+  const resumed = await resumedOutcome(interruptedOutcome)
   expect(resumed).toBeDefined()
   expect(await resumed).toContain("completed: plan 0001-result")
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
 })
+
+/** Await the next started outcome for the fixture plan after the given one, within the poll budget. */
+async function resumedOutcome(
+  previous: Promise<string> | undefined,
+): Promise<Promise<string> | undefined> {
+  const key = backgroundRunKey(root, RESULT_SLUG)
+  const started = () => {
+    const candidate = backgroundRunOutcome(key)
+    return candidate && candidate !== previous ? candidate : undefined
+  }
+  await eventually(() => started() !== undefined)
+  return started()
+}
 
 /** Poll asynchronous plugin setup work until the condition holds or the bounded budget ends. */
 async function eventually(condition: () => boolean): Promise<boolean> {
@@ -617,6 +625,93 @@ test("a malformed saved checkpoint clears its auto-resume marker instead of retr
   await command(api)
   expect(await eventually(() => readAutoResumeMarker(root, RESULT_SLUG) === undefined)).toBe(true)
   expect(api.children).toEqual([])
+})
+
+test("a host opened in a checkout subdirectory auto-resumes the run saved at the repository root", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  await command(api, true, undefined, join(root, "src"))
+  const resumed = await resumedOutcome(interruptedOutcome)
+  expect(resumed).toBeDefined()
+  expect(await resumed).toContain("completed: plan 0001-result")
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+})
+
+/** Reload the plugin, let it auto-resume the run, and return that run's report and the next marker count. */
+async function reloadInterruptedAgain(
+  api: CommandSessions,
+): Promise<{ report: string | undefined; attempts: number | undefined }> {
+  const previous = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  await command(api)
+  const report = await await resumedOutcome(previous)
+  return { report, attempts: readAutoResumeMarker(root, RESULT_SLUG)?.attempts }
+}
+
+test("a run interrupted by every host reload stops auto-resuming after the attempt budget", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  // Each resumed run is unloaded again; the factory clears the marker on admission every time.
+  api.onDevelop = () => abortBackgroundRuns("plugin unloaded")
+  const second = await reloadInterruptedAgain(api)
+  expect(second.report).toContain("reason: interrupted: plugin unloaded")
+  expect(second.attempts).toBe(MAX_AUTO_RESUME_ATTEMPTS - 1)
+  const third = await reloadInterruptedAgain(api)
+  expect(third.report).toContain("reason: interrupted: plugin unloaded")
+  expect(third.attempts).toBe(MAX_AUTO_RESUME_ATTEMPTS)
+  api.onDevelop = undefined
+  const exhausted = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  await command(api)
+  expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
+  expect(resumeNotice(api)).toContain(
+    `auto-resume skipped after ${MAX_AUTO_RESUME_ATTEMPTS} host reload attempts`,
+  )
+  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(exhausted)
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+})
+
+test("auto-resume waits for a predecessor's run lock and starts once it is released", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  const release = await acquireLock(root, RESULT_SLUG)
+  let released = false
+  try {
+    await command(api)
+    await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
+    expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
+    expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+    await release()
+    released = true
+    const resumed = await resumedOutcome(interruptedOutcome)
+    expect(resumed).toBeDefined()
+    expect(await resumed).toContain("completed: plan 0001-result")
+    expect(resumeNotice(api)).toBeUndefined()
+  } finally {
+    if (!released) await release()
+  }
+})
+
+test("an unloaded plugin abandons a pending lock wait and keeps the marker", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  const release = await acquireLock(root, RESULT_SLUG)
+  try {
+    const { dispose } = await command(api)
+    await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
+    await dispose()
+  } finally {
+    await release()
+  }
+  await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
+  // Disposal drains the registry, so any resumed start would be the only recorded outcome.
+  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBeUndefined()
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+  expect(resumeNotice(api)).toBeUndefined()
 })
 
 test("a model catalog outage refuses the run without claiming the model is unavailable", async () => {
