@@ -146,7 +146,9 @@ export async function setupMakina(
   const api = sessions.api
   const log: Log = options.log ?? ignoreMessage
   const lookup = modelLookup(context)
-  const repairs = new RepairAgents(api, (model, root) => lookup(parseModelRef(model), root))
+  const repairs = new RepairAgents(api, (model, root, signal) =>
+    lookup(parseModelRef(model), root, signal),
+  )
   const planning = new Planning(api, (model, root, signal) =>
     lookup(parseModelRef(model), root, signal),
   )
