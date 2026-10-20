@@ -315,7 +315,7 @@ export async function observeRunState(
   return { state: "interrupted" }
 }
 
-/** True when a run may still be active, so starting another is refused and stop stays available. */
+/** True when a run may still be active, so starting another is refused. */
 export function executionMayBeLive(execution: RunStateLabel): boolean {
   return (
     execution === "running" || execution === "stop requested" || execution === "lock unverified"

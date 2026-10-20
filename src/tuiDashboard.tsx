@@ -479,6 +479,7 @@ function renderDashboardLayout(options: {
           error: state.error,
           views,
         }),
+        error: state.error,
         current: selection.current,
         currentFile: selection.currentFile,
       }}
@@ -745,6 +746,8 @@ interface DashboardLayoutOptions {
   setSelected: (value: number | ((previous: number) => number)) => unknown
   sidebarLabelLimit: () => number
   detail: () => string
+  /** The latest reload failure, cleared by the next successful reload. */
+  error: () => string
   current: () => DashboardPlan | undefined
   currentFile: () => DashboardPlan["files"][number] | undefined
 }
@@ -763,14 +766,27 @@ function DashboardLayout({ options }: { options: DashboardLayoutOptions }) {
   )
 }
 
+/**
+ * Header naming the root and plan count. A failed reload is flagged here while
+ * a plan is selected, so a stale snapshot never reads as current; with no plan
+ * selected the detail pane already shows the failure instead.
+ */
 function DashboardHeader({ options }: { options: DashboardLayoutOptions }) {
   const { props, theme, plans } = options
+  const refreshError = () => (options.current() ? options.error() : "")
   return (
     <box flexDirection="row" paddingX={1} height={1}>
       <text fg={theme.accent}>Makina</text>
       <text fg={theme.muted} truncate={true}>
         {`  ${props.context.ui.format.path(props.root)}  ·  ${planCount(plans().length)}`}
       </text>
+      <Show when={refreshError()}>
+        {(error) => (
+          <text fg={theme.error} flexShrink={0}>
+            {` · refresh failed: ${truncateReason(error())}`}
+          </text>
+        )}
+      </Show>
     </box>
   )
 }

@@ -960,6 +960,22 @@ async function settle(frames = 10, frame = 0): Promise<void> {
   return settle(frames, frame + 1)
 }
 
+/**
+ * Render frames until `done` holds, for actions awaiting real filesystem I/O
+ * whose latency a fixed frame count cannot bound under a loaded test run.
+ */
+async function settleUntil(done: () => boolean, frame = 0): Promise<void> {
+  if (done()) {
+    return
+  }
+  if (frame >= MAX_FRAMES) {
+    throw new Error("Dashboard action did not settle")
+  }
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  await setup?.renderOnce()
+  return settleUntil(done, frame + 1)
+}
+
 /** Host services consumed by run admission, recording each command sent to a session. */
 function runServices(harness: ReturnType<typeof dashboardHarness>): unknown[] {
   const sent: unknown[] = []
@@ -1033,6 +1049,28 @@ test("an older reload that resolves last never replaces a newer snapshot", async
   const frame = setup?.captureCharFrame() ?? ""
   expect(frame).toContain("Status: Fresh status")
   expect(frame).not.toContain("Stale status")
+})
+
+test("a failed reload after a loaded snapshot is flagged in the header until a reload succeeds", async () => {
+  await fixture([packet("a", "Ash")])
+  const harness = await renderDashboard()
+  expect(setup?.captureCharFrame() ?? "").not.toContain("refresh failed")
+  const dashboardModule = await import("../src/dashboard.ts")
+  const load = spyOn(dashboardModule, "loadDashboardPlans").mockRejectedValueOnce(
+    new Error("plans unreadable"),
+  )
+  harness.run("refresh")
+  await waitFrame("refresh failed: plans unreadable")
+  const header = (setup?.captureCharFrame() ?? "").split("\n")[0] ?? ""
+  expect(header).toContain("Makina")
+  expect(header).toContain("refresh failed: plans unreadable")
+  // The stale snapshot stays visible, and the failure is not repeated in the detail.
+  const frame = setup?.captureCharFrame() ?? ""
+  expect(frame).toContain("0001-widget")
+  expect(frame.split("refresh failed").length - 1).toBe(1)
+  load.mockRestore()
+  harness.run("refresh")
+  expect(await waitFrame("0001-widget", "refresh failed")).not.toContain("refresh failed")
 })
 
 /** Host services for run admission that also record toasts and gate session creation. */
@@ -1449,7 +1487,7 @@ test("a dashboard stop writes a marker attributed to the dashboard", async () =>
   const release = await acquireLock(root, SLUG)
   try {
     harness.run("stop")
-    await settle()
+    await settleUntil(() => services.toasts.length > 0)
     expect(await stopRequestReason(root, SLUG)).toBe("stop requested from the dashboard")
     expect(services.toasts).toEqual([expect.objectContaining({ title: "Stop requested" })])
   } finally {
@@ -1473,7 +1511,7 @@ test("a run that finishes while the stop confirmation is open reports nothing to
     },
   })
   harness.run("stop")
-  await settle()
+  await settleUntil(() => services.toasts.length > 0)
   expect(await stopRequestReason(root, SLUG)).toBeUndefined()
   expect(services.toasts).toEqual([
     expect.objectContaining({
@@ -1496,7 +1534,7 @@ test("a stop marker that cannot be written for a live run is reported as a failu
   await mkdir(join(stopRequestPath(root, SLUG), "occupied"), { recursive: true })
   try {
     harness.run("stop")
-    await settle()
+    await settleUntil(() => services.toasts.length > 0)
     expect(services.toasts).toEqual([
       expect.objectContaining({ title: "Could not request stop", variant: "error" }),
     ])

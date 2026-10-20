@@ -18,11 +18,6 @@ export const TASK_STATUS_WIDTH =
   Math.max(...[...Object.values(STATUS_LABELS), GATED_STATUS_LABEL].map((label) => label.length)) +
   1
 
-/** Readable status word with its glyph, the one status vocabulary shared by every surface. */
-export function taskStatusLabel(status: WaveStatus): string {
-  return STATUS_LABELS[status]
-}
-
 /** Singular-aware count helper behind {@link taskCountWithGated}. */
 function taskCount(count: number): string {
   return `${count} ${count === 1 ? "task" : "tasks"}`
