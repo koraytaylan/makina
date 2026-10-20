@@ -133,7 +133,9 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   const publishAs = await publicationName(root, name, log)
   const rel = planRecordDir(publishAs)
   const publication = { root, name, draftPath, publishAs, rel, dest: join(root, rel) }
-  if (plan.preflightChecks) await verifyDraftPublication(publication, log, signal)
+  // Any declared proof is run: preflight feasibility or fresh-checkout execution witnesses.
+  if (plan.preflightChecks || plan.executionChecks)
+    await verifyDraftPublication(publication, log, signal)
   signal?.throwIfAborted()
   const published = await publishDraft(publication)
   if (typeof published !== "string") return published.refusal
@@ -168,7 +170,9 @@ interface DraftPublication {
  * Only the plan path is committed, so unrelated staged work stays intact. On any
  * failure after the exclusive destination is created, the plan path is unstaged
  * and removed so a failed approval never leaves an untracked plan that later
- * approvals would count as a taken number.
+ * approvals would count as a taken number. The number, chosen before the proofs
+ * ran, is rechecked once this exclusive directory exists: every racing publisher
+ * then sees the others' directories, so at most one of them can commit it.
  */
 async function publishDraft(publication: DraftPublication): Promise<string | { refusal: string }> {
   const { root, name, draftPath, publishAs, rel, dest } = publication
@@ -178,6 +182,8 @@ async function publishDraft(publication: DraftPublication): Promise<string | { r
     await copyDraft(root, draftPath, dest, () => {
       created = true
     })
+    const collision = await numberCollision(root, publishAs)
+    if (collision) return { refusal: collision }
     const copiedIssue = await copiedDraftIssue(dest, publishAs)
     if (copiedIssue) return { refusal: copiedIssue }
     if (publishAs !== name) {
@@ -189,11 +195,20 @@ async function publishDraft(publication: DraftPublication): Promise<string | { r
     await gitOk(root, ["commit", "-m", `chore: author plan ${publishAs}`, "--", rel])
     committed = true
     return await revParse(root, "HEAD")
-  } catch (error) {
+  } finally {
     // Once committed, the plan is published history and must not be deleted from the checkout.
     if (created && !committed) await discardPublication(root, rel, dest)
-    throw error
   }
+}
+
+/** A refusal when another published plan already holds `publishAs`'s number. */
+async function numberCollision(root: string, publishAs: string): Promise<string | undefined> {
+  const number = parsePlanNumber(publishAs)
+  const rival = (await existingPlans(root)).find(
+    (existing) => existing !== publishAs && parsePlanNumber(existing) === number,
+  )
+  if (!rival) return undefined
+  return `refused: plan number ${publishAs.slice(0, PLAN_NUMBER_WIDTH)} was taken by concurrently published plan ${rival} while proofs ran — nothing was committed; retry approval to renumber`
 }
 
 /** Best-effort unstage of only the plan path, then removal of its directory. */

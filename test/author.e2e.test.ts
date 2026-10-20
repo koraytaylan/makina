@@ -649,3 +649,66 @@ test(
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )
+
+test(
+  "legacy approval runs declared execution witnesses even without preflight checks",
+  async () => {
+    stagingFor()
+    const root = await buildRepo("legacy-execution-only")
+    const name = "0004-add-math-functions"
+    const draft = await stageDraft(root, name)
+    // The approved packet check fails on the baseline, which lacks src/mathmod.ts.
+    const check = "bun run checks/verify-mathmod.ts"
+    await writeFile(
+      join(draft, "tasks", "0101-add-math-functions.md"),
+      TASK_0101.replace(
+        'merged_as: ""',
+        `merged_as: ""\nchecks: [{name: verify, command: '${check}'}]`,
+      ),
+    )
+    await writeFile(
+      join(draft, "PLAN.md"),
+      `---\nchecks: [{name: group, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [add-math-functions], role: developer, operations: [edit], command: "${check}"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Plan\n`,
+    )
+    const head = await gitOk(root, ["rev-parse", "HEAD"])
+    await expect(approvePlan({ root, arg: "0004", log: noop })).rejects.toThrow(
+      "gate 'execution' (bun run checks/verify-mathmod.ts) -> exit 1",
+    )
+    expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
+    expect(await existingPlans(root)).toEqual(["0003-existing-thing"])
+    expect(await gitOk(root, ["status", "--porcelain", "--", "docs"])).toBe("")
+    expect(await listDrafts(root)).toEqual([name])
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a plan number taken by a concurrent publication while proofs ran is refused without committing",
+  async () => {
+    stagingFor()
+    const root = await buildRepo("legacy-number-race")
+    const name = "0004-add-math-functions"
+    const draft = await stageDraft(root, name)
+    // The proof window is where a concurrent approval publishes the same number.
+    const rival = join(root, "docs", "plans", "0004-rival")
+    const command = `mkdir -p ${JSON.stringify(rival)}`
+    await writeFile(
+      join(draft, "PLAN.md"),
+      `---\npreflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
+    )
+    await writeFile(
+      join(draft, "ARCHITECTURE.md"),
+      `${ARCHITECTURE}\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| add-math-functions | Existing baseline | Baseline is readable | baseline |\n`,
+    )
+    const head = await gitOk(root, ["rev-parse", "HEAD"])
+    const report = await approvePlan({ root, arg: "0004", log: noop })
+    expect(report).toStartWith(
+      "refused: plan number 0004 was taken by concurrently published plan 0004-rival",
+    )
+    expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
+    expect(await existingPlans(root)).toEqual(["0003-existing-thing", "0004-rival"])
+    expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("")
+    expect(await listDrafts(root)).toEqual([name])
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)
