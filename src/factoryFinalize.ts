@@ -25,6 +25,7 @@ import { integrationChecks } from "./planChecks.ts"
 import { approvedPlanRef, planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
 import { roleMilestone } from "./sessions.ts"
 import { ROLLUP_COMPLETE, recordPlanRun, recordRollupRow, writeStatusMarker } from "./status.ts"
+import { shortOid } from "./taskOrchestrator.ts"
 import type { Checkpoint, FactoryConfig, Finding, Plan, Task } from "./types.ts"
 
 const WHITESPACE_RUN_PATTERN = /\s+/gu
@@ -298,7 +299,7 @@ async function landCompletedPlan(
   } catch (error) {
     deps.log(`Factory ${plan.slug}: local settings migration failed: ${errorMessage(error)}`)
   }
-  return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${skipped.length > 0 ? `, ${skipped.length} gated task(s) skipped` : ""}, integration review closed after ${integration.rounds} round(s), landed on ${config.baseBranch} as ${landed.slice(0, 10)} (${config.landStrategy})${followUpReport(integration.followUps, plan)}`
+  return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${skipped.length > 0 ? `, ${skipped.length} gated task(s) skipped` : ""}, integration review closed after ${integration.rounds} round(s), landed on ${config.baseBranch} as ${shortOid(landed)} (${config.landStrategy})${followUpReport(integration.followUps, plan)}`
 }
 
 /** One single-line `[severity] title (file)` entry per accepted minor finding, in review order. */

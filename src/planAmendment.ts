@@ -3,7 +3,6 @@ import { saveCheckpoint } from "./checkpoint.ts"
 import {
   type FactoryDeps,
   finishTrackedSession,
-  type IntegrationProgress,
   type IntegrationRound,
   isRecoverableRoleSession,
   MAX_ROLE_SESSION_RECOVERIES,
@@ -19,7 +18,8 @@ import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import { planAmendmentPacket } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { promptAndExtract, roleMilestone, SessionNoReplyError } from "./sessions.ts"
-import type { Checkpoint, Finding, Plan } from "./types.ts"
+import { shortOid } from "./taskOrchestrator.ts"
+import type { Checkpoint, Finding, IntegrationProgress, Plan } from "./types.ts"
 import { architectVerificationRules } from "./verification.ts"
 
 /** One owner-authorized amendment escalation per run; a second protected-record finding fails closed. */
@@ -60,7 +60,7 @@ export async function protectedRecordBlock(options: {
       deps,
       round,
       finding,
-      `the approved plan revision ${approved.slice(0, 10)} has no owner authorization record at ${planAuthorizationRelPath(deps.plan)}`,
+      `the approved plan revision ${shortOid(approved)} has no owner authorization record at ${planAuthorizationRelPath(deps.plan)}`,
     )
   }
   const escalation = `round ${round}: review requires a protected plan-record change (${finding.title}); escalating one owner-authorized amendment to the architect`

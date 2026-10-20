@@ -7,7 +7,6 @@ import {
   compactFindings,
   type FactoryDeps,
   finishTrackedSession,
-  type IntegrationProgress,
   IntegrationReviewStoppedError,
   type IntegrationRound,
   type IntegrationRoundOptions,
@@ -45,7 +44,8 @@ import {
 } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { promptAndExtract, roleMilestone, SessionNoReplyError } from "./sessions.ts"
-import type { Checkpoint, Finding, Gate, Plan, Verdict } from "./types.ts"
+import { shortOid } from "./taskOrchestrator.ts"
+import type { Checkpoint, Finding, Gate, IntegrationProgress, Plan, Verdict } from "./types.ts"
 import { architectVerificationRules } from "./verification.ts"
 
 /** Corrective guidance once the host has restored a checkout a gate sweep changed. */
@@ -209,7 +209,7 @@ async function gateCheckoutMutation(
     .map((gate) => `'${gate.name}'`)
     .join(", ")
   const moved =
-    head === before.head ? "" : `; HEAD moved ${before.head.slice(0, 10)} -> ${head.slice(0, 10)}`
+    head === before.head ? "" : `; HEAD moved ${shortOid(before.head)} -> ${shortOid(head)}`
   const detail = `integration gate(s) ${ran} changed project files or Git state; gates may write only ignored output${moved}\nChanged paths:\n${paths.join("\n") || "(none listed; index or HEAD changed)"}`
   if (!(before.clean && (await restoreGateCheckout(worktree, before)))) {
     return {
@@ -513,7 +513,7 @@ async function runDeltaReview(
     scopeNote:
       reviewBase === checkpoint.base
         ? undefined
-        : `Incremental delta review: prior independent reviews covered ${checkpoint.base.slice(0, 10)}..${reviewBase.slice(0, 10)}; this round reviews only ${reviewBase.slice(0, 10)}..${reviewedHead.slice(0, 10)} after a fix pass. Verify every open finding below and inspect actual source for interactions with the previously reviewed code.`,
+        : `Incremental delta review: prior independent reviews covered ${shortOid(checkpoint.base)}..${shortOid(reviewBase)}; this round reviews only ${shortOid(reviewBase)}..${shortOid(reviewedHead)} after a fix pass. Verify every open finding below and inspect actual source for interactions with the previously reviewed code.`,
   })
   const reviewStarted = Date.now()
   await publishActivity(deps, {
@@ -526,7 +526,7 @@ async function runDeltaReview(
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Integration review round ${round}: starting an independent ${reviewBase === checkpoint.base ? "complete" : "incremental delta"} review of ${reviewBase.slice(0, 10)}..${reviewedHead.slice(0, 10)} (${Buffer.byteLength(review.packet)} packet bytes).`,
+    `Integration review round ${round}: starting an independent ${reviewBase === checkpoint.base ? "complete" : "incremental delta"} review of ${shortOid(reviewBase)}..${shortOid(reviewedHead)} (${Buffer.byteLength(review.packet)} packet bytes).`,
     { stage: "review", round },
   )
   try {
@@ -695,7 +695,7 @@ async function integrationReviewPacket(options: {
   const instructions = await collectReviewInstructions(worktree, plan, base, head)
   const model = resolvedRoleModel(config, "architect")
   log(
-    `Factory ${plan.slug}: integration review round ${round} — a fresh read-only subagent on ${model} judges ${base.slice(0, 10)}..${head.slice(0, 10)}`,
+    `Factory ${plan.slug}: integration review round ${round} — a fresh read-only subagent on ${model} judges ${shortOid(base)}..${shortOid(head)}`,
   )
   const packet = integrationBriefPacket({
     plan,
@@ -765,7 +765,7 @@ async function finalIntegrationVerdict(input: {
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Integration review round ${round}: delta review raised no blocking finding; starting the fresh final whole-plan review at ${reviewedHead.slice(0, 10)}.`,
+    `Integration review round ${round}: delta review raised no blocking finding; starting the fresh final whole-plan review at ${shortOid(reviewedHead)}.`,
     { stage: "review", round },
   )
   const decision = await runFinalReviewDecision({

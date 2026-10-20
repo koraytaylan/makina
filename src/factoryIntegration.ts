@@ -3,7 +3,6 @@ import { errorMessage } from "./errorMessage.ts"
 import {
   type FactoryDeps,
   type IntegrationOutcome,
-  type IntegrationProgress,
   type IntegrationRound,
   MAX_ROLE_SESSION_RECOVERIES,
   stopCause,
@@ -11,7 +10,7 @@ import {
 import { integrationReviewRound } from "./integrationRound.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { isSessionLostError } from "./sessions.ts"
-import type { Checkpoint } from "./types.ts"
+import type { Checkpoint, IntegrationProgress } from "./types.ts"
 
 /** Productive integration rounds beyond the configured no-progress cap remain bounded by this factor. */
 const INTEGRATION_ROUND_CEILING_FACTOR = 4

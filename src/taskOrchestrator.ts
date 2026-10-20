@@ -18,9 +18,12 @@ import { architectVerificationRules } from "./verification.ts"
 
 /** Bound supplemental coordinator instructions and role summaries independently of task duration. */
 export const TASK_INSTRUCTIONS_LIMIT = 4000
-/** Abbreviated object id length used when naming commits in refusals. */
-const SHORT_OID_LENGTH = 10
+/** Abbreviated object id length used when naming commits in logs, reports and refusals. */
+export const SHORT_OID_LENGTH = 10
 const REGISTRY_KEY = Symbol.for("opencode-makina.active-task-orchestrators")
+
+/** Abbreviate an object id to {@link SHORT_OID_LENGTH} characters for human-readable evidence. */
+export const shortOid = (oid: string): string => oid.slice(0, SHORT_OID_LENGTH)
 
 /** An active task conversation that drives its own scoped tools and owns its role children. */
 export interface TaskOrchestrator {
@@ -375,7 +378,7 @@ async function assertReadOnlyConsultation(
   const { worktree } = entry.task
   const after = await checkoutState(worktree)
   if (sameCheckout(before, after)) return
-  const detail = `the read-only architect consultation changed the task checkout ${worktree} (HEAD ${before.head.slice(0, SHORT_OID_LENGTH)} -> ${after.head.slice(0, SHORT_OID_LENGTH)}${before.branch === after.branch ? "" : `, branch ${before.branch || "detached"} -> ${after.branch || "detached"}`})`
+  const detail = `the read-only architect consultation changed the task checkout ${worktree} (HEAD ${shortOid(before.head)} -> ${shortOid(after.head)}${before.branch === after.branch ? "" : `, branch ${before.branch || "detached"} -> ${after.branch || "detached"}`})`
   if (before.clean && (await restoreCheckout(worktree, before))) {
     throw new Error(
       `refused: ${detail}; the host restored the pre-consultation checkout and its advice is not evidence`,
