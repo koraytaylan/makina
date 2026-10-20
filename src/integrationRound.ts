@@ -1019,7 +1019,7 @@ async function integrationVerdictAttempt(
   sessionId: string,
   options: { round: number; packet: string; label?: string; id?: string; signal?: AbortSignal },
 ): Promise<IntegrationDecision | null> {
-  const { api, config, invokingSessionID } = deps
+  const { api, invokingSessionID } = deps
   const { round, packet, signal } = options
   const first = await promptAndExtract(api, sessionId, packet, roleTurnOptions(deps, signal))
   const firstVerdict = parseIntegrationDecision(first, options.id)
