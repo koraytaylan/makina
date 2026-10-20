@@ -753,9 +753,10 @@ and may not even be callable).
 
 - **Host-owned lifecycle**: task status, landing OIDs, and the roll-up are
   written by the factory, never by the conversation.
-- **Plan-level gating**: before the lock or any model spend, `/makina-implement`
-  refuses a plan whose `PLAN.md` `depends_on` plans are not completed in both
-  their own `STATUS.md` and the `docs/plans/STATUS.md` roll-up row; disagreement
+- **Plan-level gating**: under the run lock, before any model spend or witness
+  preflight, `/makina-implement` refuses a plan whose `PLAN.md` `depends_on`
+  plans are not completed in both their own `STATUS.md` and the
+  `docs/plans/STATUS.md` roll-up row; disagreement
   between the two records is refused, not resolved.
 - **Isolation**: each task gets a worktree under `.makina/factory/`
   (gitignored, ensured at preflight); every packet forbids git write commands

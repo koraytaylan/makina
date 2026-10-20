@@ -31,12 +31,13 @@ OpenCode server itself; there is no separate build script.
 | Plan parsing, authoring validation, DAG and path resolution | `src/plan.ts`, `src/resolvePlanDir.ts`, `src/patterns.ts`, `src/types.ts` |
 | Complete execution contracts, fresh-checkout witnesses and original-blocker replay | `src/executionContract.ts`, `src/lifecycle.ts`, `src/feasibility.ts` |
 | Factory admission, scheduling, retries, conflict handling and landing | `src/factory.ts`, `src/factoryContext.ts`, `src/taskPool.ts`, `src/taskRun.ts`, `src/factoryFinalize.ts`, `src/taskOrchestrator.ts`, `src/sequential.ts` |
-| Native session adapter, role lifecycle, model selection and delivery | `src/pluginSessions.ts`, `src/sessions.ts` |
+| Native session adapter, role lifecycle, model selection and delivery | `src/pluginSessions.ts`, `src/sessions.ts`, `src/initSession.ts` |
 | Role packets and instruction discovery | `src/prompts.ts` |
 | Worker reports and independent review verdicts | `src/developerReport.ts`, `src/verdict.ts` |
 | Bounded integration review, complete packet coverage and synthesis | `src/integrationReview.ts`, `src/factoryIntegration.ts`, `src/integrationRound.ts`, `src/integrationFix.ts`, `src/planAmendment.ts`, `src/factoryReporters.ts` |
 | Gate execution, role authority and proof caching | `src/gates.ts`, `src/verification.ts`, `src/runShell.ts`, `src/execution.ts` |
 | Git operations, review diff provenance, locks, checkpoints and cooperative stop | `src/git.ts`, `src/reviewDiff.ts`, `src/checkpoint.ts` |
+| Stop control, background runs, auto-resume and approval kill switch | `src/runControl.ts`, `src/backgroundRun.ts`, `src/approvalControl.ts`, `src/tuiStop.ts`, `src/plugin.ts` |
 | Approved plan integrity and completion roll-up | `src/planRecord.ts`, `src/status.ts` |
 | In-run record repair and stopped-run baseline/edit recovery | `src/repair.ts`, `src/recover.ts`, `src/integrationEdits.ts` |
 | Model-led repair workflow | `src/repairAgent.ts`, `src/repairDriver.ts` |
