@@ -4,7 +4,7 @@ import {
   sharedGitState,
   sharedGitStateChanges,
 } from "./checkoutSnapshot.ts"
-import { gitOk } from "./git.ts"
+import { changedPathListing } from "./git.ts"
 import { runShell } from "./runShell.ts"
 import { findSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
@@ -81,6 +81,8 @@ export async function runGates(
  * Prepare and verify one gate. An identical cached host proof executes nothing, so it
  * skips preparation entirely; otherwise setup runs first and the proof key is computed
  * afresh afterwards, because setup may change ignored files that are declared inputs.
+ * When every setup command was already prepared earlier in the sweep, nothing ran since
+ * the lookup, so its digest is reused rather than hashing the input closure again.
  */
 async function preparedGate(
   gate: Gate,
@@ -90,15 +92,17 @@ async function preparedGate(
 ): Promise<GateResult> {
   const { prepared, signal, rejectCheckoutChanges } = options
   const proof = { signal, checked: rejectCheckoutChanges }
-  const reused = await reusableProof(gate, worktree, proof)
-  if (reused) return reused
+  const lookup = await reusableProof(gate, worktree, proof)
+  if (lookup.proof) return lookup.proof
   const preparationEvidence: string[] = []
+  let preparationRan = false
   const setupFailure = await findSequentially(
     gate.setup ?? [],
     async (setup): Promise<GateResult | undefined> => {
       const key = JSON.stringify(setup)
       if (prepared.has(key)) return
       signal?.throwIfAborted()
+      preparationRan = true
       const before = await preparationState(worktree)
       const result = await executeGate(setup, worktree, log, signal)
       const violation = preparationViolation(before, await preparationState(worktree))
@@ -124,7 +128,9 @@ async function preparedGate(
       rejectCheckoutChanges
         ? checkedGate(gate, worktree, log, signal)
         : executeGate(gate, worktree, log, signal),
-    proof,
+    preparationRan || lookup.digest === undefined
+      ? proof
+      : { ...proof, precomputedDigest: lookup.digest },
   )
   return preparationEvidence.length
     ? { ...result, output: `${preparationEvidence.join("\n")}\n${result.output}` }
@@ -179,14 +185,7 @@ async function checkedGate(
 
 /** Describe a checkout change by gate name with a locale-independent status listing. */
 async function checkoutViolation(gate: Gate, worktree: string): Promise<string> {
-  const status = await gitOk(worktree, [
-    "status",
-    "--porcelain=v1",
-    "--untracked-files=all",
-    "--no-renames",
-  ])
-  // Default ordering compares UTF-16 code units, so the listing is locale-independent.
-  const paths = status.split("\n").filter(Boolean).toSorted()
+  const paths = await changedPathListing(worktree)
   return `gate '${gate.name}' changed project files or Git state; gates may write only ignored output.\nCheckout status after the gate:\n${paths.join("\n") || "(none listed; HEAD or the index changed)"}`
 }
 

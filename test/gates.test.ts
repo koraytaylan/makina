@@ -206,6 +206,27 @@ test("an identical reused proof skips preparation, while changed inputs prepare 
   expect(await readFile(join(root, "out", "setup-runs"), "utf8")).toBe("xx")
 })
 
+test("setup that rewrites a declared input is keyed afresh, while an already prepared gate reuses its lookup", async () => {
+  const root = await checkout()
+  await mkdir(join(root, "out"))
+  await writeFile(join(root, "out", "generated"), "old\n")
+  const setup = [{ name: "generate", command: "printf 'new\\n' > out/generated" }]
+  const gates: Gate[] = [
+    { name: "generated", command: "cat out/generated", inputs: ["out/generated"], setup },
+    { name: "plain", command: "cat input", inputs: ["input"], setup },
+  ]
+  const first = await runGates(gates, root, noop, { rejectCheckoutChanges: true })
+  // A digest taken before the setup ran would make the post-execution check fail closed.
+  expect(first).toMatchObject([{ passed: true }, { passed: true }])
+  expect(first[0]?.output).toContain("new")
+  expect(first.map((result) => result.reused)).toEqual([undefined, undefined])
+  const second = await runGates(gates, root, noop, { rejectCheckoutChanges: true })
+  expect(second).toMatchObject([
+    { passed: true, reused: true },
+    { passed: true, reused: true },
+  ])
+})
+
 test("failures differing only in printed timing repeat their fingerprint", async () => {
   const root = await checkout()
   const gate: Gate = { name: "suite", command: "cat report; exit 1" }

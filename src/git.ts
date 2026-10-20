@@ -359,9 +359,26 @@ export async function commitAll(cwd: string, message: string): Promise<string> {
 }
 
 /** Read unmerged paths using NUL delimiters so unusual filenames remain intact. */
-export async function unresolvedPaths(cwd: string): Promise<string[]> {
+async function unresolvedPaths(cwd: string): Promise<string[]> {
   const output = await gitOk(cwd, ["diff", "--name-only", "--diff-filter=U", "-z"])
   return output.split("\0").filter(Boolean)
+}
+
+/**
+ * List a checkout's changed paths as porcelain v1 status lines (untracked files
+ * included, renames split into deletion and addition), sorted by UTF-16 code
+ * units so the listing, and any failure fingerprint built from it, is
+ * locale-independent.
+ */
+export async function changedPathListing(worktree: string): Promise<string[]> {
+  const status = await gitOk(worktree, [
+    "status",
+    "--porcelain=v1",
+    "--untracked-files=all",
+    "--no-renames",
+  ])
+  // Default ordering compares UTF-16 code units, so the listing is locale-independent.
+  return status.split("\n").filter(Boolean).toSorted()
 }
 
 let worktreeMutations: Promise<void> = Promise.resolve()

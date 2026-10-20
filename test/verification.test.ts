@@ -11,6 +11,7 @@ import {
   architectVerificationRules,
   bindVerification,
   clearVerification,
+  reusableProof,
   roleVerification,
   verificationBound,
   verificationShellRestricted,
@@ -20,6 +21,8 @@ import {
 const roots: string[] = []
 const EXECUTABLE_MODE = 0o755
 const SHORT_PROOF_TIMEOUT_MS = 30
+const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/u
+const SHA256_HEX_LENGTH = 64
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
@@ -226,6 +229,71 @@ test("an owner's cancellation never fails a live waiter, which proves the gate i
     Promise.reject(new Error("must reuse the waiter's proof")),
   )
   expect(reused.reused).toBe(true)
+})
+
+test("reusableProof returns its digest, which verifiedGate uses only for the first lookup", async () => {
+  const h = await fixture()
+  await writeFile(join(h.root, "config"), "settings")
+  const miss = await reusableProof(h.gate, h.root)
+  expect(miss.proof).toBeUndefined()
+  expect(miss.digest).toMatch(SHA256_HEX_PATTERN)
+  await symlink(join(h.root, "input"), join(h.root, "linked"))
+  expect(await reusableProof({ ...h.gate, inputs: ["linked"] }, h.root)).toEqual({})
+  expect(await reusableProof({ ...h.gate, inputs: undefined }, h.root)).toEqual({})
+  // A stale precomputed digest is never trusted after execution: the recomputed check fails closed.
+  const stale = await verifiedGate(
+    h.gate,
+    h.root,
+    () => Promise.resolve({ passed: true, output: "stale proof" }),
+    { precomputedDigest: "0".repeat(SHA256_HEX_LENGTH) },
+  )
+  expect(stale.passed).toBe(false)
+  expect(stale.output).toContain("Declared verification inputs changed during execution")
+  const proved = await verifiedGate(
+    h.gate,
+    h.root,
+    () => Promise.resolve({ passed: true, output: "fresh proof" }),
+    { precomputedDigest: miss.digest },
+  )
+  expect(proved).toMatchObject({ passed: true, output: "fresh proof" })
+  const hit = await reusableProof(h.gate, h.root)
+  expect(hit).toMatchObject({ digest: miss.digest, proof: { passed: true, reused: true } })
+})
+
+test("a caller retrying after a pending proof recomputes its digest rather than reusing the precomputed one", async () => {
+  const h = await fixture()
+  await writeFile(join(h.root, "config"), "settings")
+  const { digest } = await reusableProof(h.gate, h.root, { checked: true })
+  let complete: (result: { passed: boolean; output: string }) => void = () => undefined
+  let started: () => void = () => undefined
+  const active = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const running = verifiedGate(h.gate, h.root, () => {
+    started()
+    return new Promise((resolve) => {
+      complete = resolve
+    })
+  })
+  await active
+  let waiterExecuted = false
+  const waiting = verifiedGate(
+    h.gate,
+    h.root,
+    () => {
+      waiterExecuted = true
+      return Promise.resolve({ passed: true, output: "waiter proof of edited inputs" })
+    },
+    { checked: true, precomputedDigest: digest },
+  )
+  // The owner's proof covers the original inputs; the waiter must notice the edit.
+  await writeFile(join(h.root, "config"), "edited")
+  complete({ passed: true, output: "owner proof" })
+  // The owner observes its inputs changed during execution and fails closed; the checked
+  // waiter only waited for it to settle and then proves the edited inputs itself.
+  expect((await running).passed).toBe(false)
+  expect(await waiting).toMatchObject({ passed: true, output: "waiter proof of edited inputs" })
+  expect(waiterExecuted).toBe(true)
 })
 
 test("a declared directory input covers edits, additions and deletions beneath it", async () => {

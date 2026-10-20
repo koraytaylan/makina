@@ -36,6 +36,28 @@ export interface ProofOptions {
   checked?: boolean
 }
 
+/**
+ * Options for {@link verifiedGate}. `precomputedDigest` is the input digest a
+ * caller computed with {@link reusableProof} when nothing has executed in the
+ * checkout since; it replaces only the first cache lookup, while every later
+ * lookup and the post-execution change check recompute the digest.
+ */
+export interface VerifiedGateOptions extends ProofOptions {
+  precomputedDigest?: string
+}
+
+/** A {@link reusableProof} lookup: the reusable proof, if any, and the digest it was keyed by. */
+export interface ProofLookup {
+  proof?: GateResult
+  /** Absent when the gate declares no inputs or its inputs could not be keyed yet. */
+  digest?: string
+}
+
+/** Order strings by UTF-16 code units, independently of the host locale. */
+function compareCodeUnits(left: string, right: string): number {
+  return Number(left > right) - Number(left < right)
+}
+
 /** The cache key for one input digest under one checking mode. */
 function proofKey(digest: string, checked: boolean): string {
   return `${checked ? "checked" : "unchecked"}:${digest}`
@@ -157,26 +179,28 @@ function cachedProof(keys: string[]): GateResult | undefined {
  * executing anything, so callers can skip preparation that a reused proof never needs.
  * Gates without declared inputs, and inputs that cannot be keyed yet, are misses; the
  * normal verified path then reports any input error after preparation. A checked
- * request accepts only a proof that was itself checked.
+ * request accepts only a proof that was itself checked. The computed digest is
+ * returned too, so a caller that executes nothing before {@link verifiedGate} can
+ * pass it on instead of reading and hashing the whole input closure again.
  * @throws When `signal` aborts.
  */
 export async function reusableProof(
   gate: Gate,
   directory: string,
   options: ProofOptions = {},
-): Promise<GateResult | undefined> {
+): Promise<ProofLookup> {
   const { signal, checked = false } = options
   signal?.throwIfAborted()
-  if (!gate.inputs) return undefined
+  if (!gate.inputs) return {}
   let digest: string
   try {
     digest = await inputDigest(gate, directory, signal)
   } catch {
     signal?.throwIfAborted()
-    return undefined
+    return {}
   }
   const cached = cachedProof(acceptableKeys(digest, checked))
-  return cached ? reusedProof(cached) : undefined
+  return cached ? { proof: reusedProof(cached), digest } : { digest }
 }
 
 /**
@@ -185,17 +209,20 @@ export async function reusableProof(
  * for another caller's pending proof of the same inputs rather than racing it in the
  * same checkout; a checked caller only waits for an unchecked one to settle and then
  * proves the gate itself, because that proof never observed checkout changes.
+ * Each retry after waiting recomputes the digest, because the inputs may have
+ * changed meanwhile.
  */
 export async function verifiedGate(
   gate: Gate,
   directory: string,
   execute: () => Promise<GateResult>,
-  options: ProofOptions = {},
+  options: VerifiedGateOptions = {},
 ): Promise<GateResult> {
-  const { signal, checked = false } = options
+  const { precomputedDigest, ...proof } = options
+  const { signal, checked = false } = proof
   signal?.throwIfAborted()
   if (!gate.inputs) return execute()
-  const digest = await inputDigest(gate, directory, signal)
+  const digest = precomputedDigest ?? (await inputDigest(gate, directory, signal))
   signal?.throwIfAborted()
   const cached = cachedProof(acceptableKeys(digest, checked))
   if (cached) return reusedProof(cached)
@@ -203,7 +230,7 @@ export async function verifiedGate(
   const looseKey = proofKey(digest, false)
   if (checked && state.pending.has(looseKey)) {
     await settledProof(state.pending.get(looseKey), signal)
-    return verifiedGate(gate, directory, execute, options)
+    return verifiedGate(gate, directory, execute, proof)
   }
   // Callers wait for existing work, but never cancel another caller's proof.
   const pendingKey = acceptableKeys(digest, checked).find((candidate) =>
@@ -213,7 +240,7 @@ export async function verifiedGate(
   if (pendingKey !== undefined && pending) {
     return (
       (await adoptedFailure(pendingKey, pending, signal)) ??
-      verifiedGate(gate, directory, execute, options)
+      verifiedGate(gate, directory, execute, proof)
     )
   }
   const key = proofKey(digest, checked)
@@ -327,13 +354,12 @@ async function waitForProof(
 async function inputDigest(gate: Gate, directory: string, signal?: AbortSignal): Promise<string> {
   const matches = await inputPaths(gate.inputs ?? [], directory, signal)
   const closure = await inputClosure([...matches], directory, signal)
+  // Code-unit ordering keeps the key independent of the host locale.
   const environment = Object.entries(process.env).sort(([left], [right]) =>
-    left.localeCompare(right),
+    compareCodeUnits(left, right),
   )
   const hash = createHash("sha256").update(JSON.stringify({ directory, gate, environment }))
-  const ordered = [...closure].sort(
-    ([left], [right]) => Number(left > right) - Number(left < right),
-  )
+  const ordered = [...closure].sort(([left], [right]) => compareCodeUnits(left, right))
   await forEachSequentially(ordered, async ([path, info]) => {
     signal?.throwIfAborted()
     hash.update(JSON.stringify([path, info.mode]))
