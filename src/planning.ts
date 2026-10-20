@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { PLAN_DOCUMENTS } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { EXECUTION_FIXTURE_DIRECTORY, planRecordPrefix } from "./executionContract.ts"
 import { verifyPlanningExecution } from "./feasibility.ts"
 import { gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
 import { jsonSpans } from "./jsonSpans.ts"
@@ -656,11 +657,15 @@ export class Planning {
     if (pass.round >= run.config.planCriticIterations)
       throw new Error(`plan review budget exhausted for ${plan.slug}: ${pass.feedback}`)
     const files = planDocumentPaths(plan.slug)
+    // The same prefix fixture validation enforces, so the allowance cannot drift from it.
+    const record = await planRecordPrefix(run.record.directory, {
+      dir: join(run.record.directory, "docs", "plans", plan.slug),
+    })
     const reply = await this.role(parent, run, {
       title: `Architect: ${plan.slug}`,
       prompt: planAuthorPrompt(run.record, plan, pass.feedback),
       plan,
-      files: [...files, `docs/plans/${plan.slug}/execution/**`],
+      files: [...files, `${record}${EXECUTION_FIXTURE_DIRECTORY}**`],
       forwardAttachments: true,
     })
     run.controller.signal.throwIfAborted()

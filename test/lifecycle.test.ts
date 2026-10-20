@@ -36,6 +36,7 @@ import { gitOk, revParse } from "../src/git.ts"
 import { isolatedCheckout, replayPlanBlockers, runExecutionChecks } from "../src/lifecycle.ts"
 import { loadPlan, validatePlan, withFrontmatter } from "../src/plan.ts"
 import { pendingTasks, taskChecks } from "../src/planChecks.ts"
+import { initialPlanningIssues } from "../src/planningBranch.ts"
 import { recoverFactoryRun, verifiedExecutionBaseline } from "../src/recover.ts"
 import { RepairDriver } from "../src/repairDriver.ts"
 import type { Gate, Plan } from "../src/types.ts"
@@ -1128,6 +1129,26 @@ test("fixture sources come from the plan record's execution directory wherever t
   }))
   expect(executionIssue({ ...plan, executionChecks: relocated }, custom)).toBeUndefined()
   expect(executionIssue({ ...plan, executionChecks: relocated })).toContain("fixture must use")
+})
+
+test("planning validation with a checkout judges fixtures where the plan record lives", async () => {
+  const { root } = await fixture()
+  const custom = "plans/custom"
+  await mkdir(join(root, "plans"))
+  await gitOk(root, ["mv", REL, custom])
+  const manifestPath = join(root, custom, "PLAN.md")
+  await writeFile(
+    manifestPath,
+    (await readFile(manifestPath, "utf8")).replaceAll(`${REL}/`, `${custom}/`),
+  )
+  await commit(root)
+  const plan = await loadPlan(join(root, custom))
+  const located = (await initialPlanningIssues(plan, undefined, root)).join("\n")
+  expect(located).not.toContain("fixture must use")
+  expect((await initialPlanningIssues(plan)).join("\n")).toContain(
+    // Without a checkout the authoring default, docs/plans/<slug>/, applies.
+    "fixture must use approved docs/plans/custom/execution/ sources",
+  )
 })
 
 test("baseline audit reports an uninspectable baseline once and honours cancellation", async () => {

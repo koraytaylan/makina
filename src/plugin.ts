@@ -1,5 +1,5 @@
 import { readdir, realpath } from "node:fs/promises"
-import { basename, isAbsolute, join, relative, resolve } from "node:path"
+import { basename, isAbsolute, join, resolve } from "node:path"
 import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
@@ -20,6 +20,7 @@ import { parseFactoryConfig, readFactoryConfigText, writeFactoryConfigText } fro
 import { editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
+import { planRecordPrefix } from "./executionContract.ts"
 import { type FactoryDeps, type FactoryStart, startFactory } from "./factory.ts"
 import { isGitRepo, repositoryRoot } from "./git.ts"
 import { initializeMakina } from "./init.ts"
@@ -452,7 +453,8 @@ async function loadResumeTarget(
 ): Promise<{ plan: Plan; config: FactoryConfig }> {
   const directory = await resolvePlanDir(root, planDir)
   const plan = await loadPlan(directory)
-  plan.relPath = planDir
+  // Checkout-relative like a fresh run's, not the raw saved argument.
+  plan.relPath = (await planRecordPrefix(root, plan)).slice(0, -1)
   return { plan, config: parseFactoryConfig(await readFactoryConfigText(root)) }
 }
 
@@ -1218,7 +1220,8 @@ async function prepareFactoryRun(options: {
   const configText = await readFactoryConfigText(root)
   const config = parseFactoryConfig(configText)
   const plan = await loadPlan(planDir)
-  plan.relPath = relative(root, planDir)
+  // Canonical on both sides, exactly as a resumed run derives it for the checkpoint match.
+  plan.relPath = (await planRecordPrefix(root, plan)).slice(0, -1)
   log(
     `run: plan ${plan.relPath} in ${root} (base ${config.baseBranch}, concurrency ${config.concurrency}, ${config.gates.length} gate(s))`,
   )

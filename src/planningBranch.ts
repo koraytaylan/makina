@@ -12,7 +12,7 @@ import {
 import { errorMessage } from "./errorMessage.ts"
 import { buildDirectory, executionEnvironment } from "./execution.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
-import { executionIssue } from "./executionContract.ts"
+import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
 import { branchExists, currentBranch, git, gitOk, revParse, statusClean } from "./git.ts"
 import { runExecutionChecks, serializedWorktree } from "./lifecycle.ts"
@@ -291,7 +291,8 @@ export async function initialPlanningIssues(
     )
   const feasibility = feasibilityIssue(plan)
   if (feasibility) issues.push(feasibility)
-  const execution = executionIssue(plan)
+  // With a checkout, judge fixture ownership where the record actually lives.
+  const execution = executionIssue(plan, root ? await planRecordPrefix(root, plan) : undefined)
   if (execution) issues.push(execution)
   if (root) issues.push(...(await executionBaselineIssues(root, plan)))
   const verification = config ? verificationIssue(plan, config) : undefined
