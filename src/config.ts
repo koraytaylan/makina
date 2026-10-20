@@ -142,25 +142,23 @@ function applyBasicSettings(raw: Record<string, unknown>, config: FactoryConfig)
 }
 
 function applyBaseBranch(value: unknown, config: FactoryConfig): void {
-  const baseBranch = value
-  if (baseBranch !== undefined && typeof baseBranch !== "string") {
+  if (value !== undefined && typeof value !== "string") {
     throw new ConfigError("factory.toml: base_branch must be a string")
   }
-  if (typeof baseBranch === "string") {
-    if (baseBranch.trim() === "") {
+  if (typeof value === "string") {
+    if (value.trim() === "") {
       throw new ConfigError("factory.toml: base_branch must not be empty")
     }
-    config.baseBranch = baseBranch
+    config.baseBranch = value
   }
 }
 
 function applyLandStrategy(value: unknown, config: FactoryConfig): void {
-  const landStrategy = value
-  if (landStrategy !== undefined && landStrategy !== "squash" && landStrategy !== "merge") {
+  if (value !== undefined && value !== "squash" && value !== "merge") {
     throw new ConfigError("factory.toml: land_strategy must be 'squash' or 'merge'")
   }
-  if (landStrategy === "squash" || landStrategy === "merge") {
-    config.landStrategy = landStrategy
+  if (value === "squash" || value === "merge") {
+    config.landStrategy = value
   }
 }
 
@@ -251,7 +249,7 @@ export function parseGate(
   return {
     name,
     command,
-    ...(timeoutMs === undefined ? {} : { timeoutMs: Number(timeoutMs) }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(scope === undefined ? {} : { scope }),
     ...(inputs === undefined ? {} : { inputs: inputs as string[] }),
   }

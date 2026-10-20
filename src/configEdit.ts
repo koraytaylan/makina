@@ -21,7 +21,6 @@ export const CONFIG_EDIT_KEYS = ["base_branch", "land_strategy", "concurrency"] 
 type ConfigEditKey = (typeof CONFIG_EDIT_KEYS)[number]
 
 const CONTROL_CHARACTER = /\p{Cc}/u
-const DELETE_CHARACTER = /\u007f/gu
 
 /**
  * Narrow untrusted editor input to typed values, refusing unknown keys and
@@ -76,11 +75,11 @@ function tomlScalar(key: ConfigEditKey, values: ConfigValues): string | undefine
 }
 
 /**
- * Encode a TOML basic string: JSON escapes quotes, backslashes and C0 controls
- * with sequences TOML shares, and DEL, which JSON leaves raw, is escaped too.
+ * Encode a TOML basic string. `validatedConfigValues` has already rejected every
+ * `\p{Cc}` character, U+007F included, so JSON's quote and backslash escaping
+ * alone yields a valid TOML basic string.
  */
-const tomlString = (value: string) =>
-  JSON.stringify(value).replace(DELETE_CHARACTER, String.raw`\u007F`)
+const tomlString = (value: string) => JSON.stringify(value)
 
 function tableBoundary(lines: string[]): number {
   for (let i = 0; i < lines.length; i++) {
