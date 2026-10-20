@@ -122,6 +122,38 @@ describe("roll-up board row update", () => {
   })
 })
 
+describe("roll-up board row formatting", () => {
+  test("rewrites the row exactly, with no trailing space and its CRLF ending kept", async () => {
+    const root = await scratch()
+    const plansDir = join(root, "docs", "plans")
+    await mkdir(plansDir, { recursive: true })
+    const header =
+      "| Plan | Title | Status | Tasks | Outcome | Status doc |\r\n|---|---|---|---|---|---|\r\n"
+    await writeFile(
+      join(plansDir, "STATUS.md"),
+      `# board\r\n\r\n${header}| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math/STATUS.md) |\r\n`,
+    )
+    await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")
+    expect(await readFile(join(plansDir, "STATUS.md"), "utf8")).toBe(
+      `# board\r\n\r\n${header}| 0001 | Add math | ✅ Complete | 2/2 | outcome | [status](0001-add-math/STATUS.md) |\r\n`,
+    )
+  })
+
+  test("a row without a closing pipe keeps every cell and gains one", async () => {
+    const root = await scratch()
+    const plansDir = join(root, "docs", "plans")
+    await mkdir(plansDir, { recursive: true })
+    await writeFile(
+      join(plansDir, "STATUS.md"),
+      "# board\n\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math/STATUS.md)\n",
+    )
+    await recordRollupRow(root, "0001-add-math", "✅ Complete", "2/2")
+    expect(await readFile(join(plansDir, "STATUS.md"), "utf8")).toBe(
+      "# board\n\n| 0001 | Add math | ✅ Complete | 2/2 | outcome | [status](0001-add-math/STATUS.md) |\n",
+    )
+  })
+})
+
 async function publishPlan(root: string, slug: string, statusText: string): Promise<void> {
   const dir = join(root, "docs", "plans", slug)
   await mkdir(join(dir, "tasks"), { recursive: true })

@@ -3,7 +3,7 @@ import { readdir, realpath, stat } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve } from "node:path"
 import { PLAN_NUMBER_WIDTH } from "./drafts.ts"
 import { decimalArgumentPattern, leadingZerosPattern, planDirectoryPattern } from "./patterns.ts"
-import { planDirPath, plansDirPath } from "./planPaths.ts"
+import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir, plansDirPath } from "./planPaths.ts"
 
 /**
  * Resolve a path, slug, or decimal number to a canonical plan directory.
@@ -28,9 +28,9 @@ export async function resolvePlanDir(root: string, arg: string): Promise<string>
   if (numbered) {
     return containedPlan(root, numbered)
   }
-  const numberedLookup = decimal ? `, docs/plans/${planNumber(arg)}-*` : ""
+  const numberedLookup = decimal ? `, ${PLAN_RECORDS_ROOT}/${planNumber(arg)}-*` : ""
   throw new Error(
-    `plan directory not found: '${arg}' (looked for ${direct}, docs/plans/${arg}${numberedLookup})`,
+    `plan directory not found: '${arg}' (looked for ${direct}, ${planRecordDir(arg)}${numberedLookup})`,
   )
 }
 
@@ -86,7 +86,7 @@ async function numberedPlan(root: string, arg: string): Promise<string | undefin
     .sort()
   if (matches.length > 1) {
     throw new Error(
-      `plan number '${arg}' is ambiguous: ${matches.map((name) => `docs/plans/${name}`).join(", ")}`,
+      `plan number '${arg}' is ambiguous: ${matches.map((name) => planRecordDir(name)).join(", ")}`,
     )
   }
   return matches[0] === undefined ? undefined : join(directory, matches[0])

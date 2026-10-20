@@ -15,7 +15,13 @@ import {
   trailingPeriodPattern,
 } from "./patterns.ts"
 import { normalizePlanStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
-import { planDirPath, plansDirPath, rollupPath } from "./planPaths.ts"
+import {
+  PLAN_ROLLUP_RECORD,
+  planDirPath,
+  planRecordDir,
+  plansDirPath,
+  rollupPath,
+} from "./planPaths.ts"
 import type { PlanStatus } from "./types.ts"
 
 const MINIMUM_PLAN_STATUS_COLUMNS = 6
@@ -262,15 +268,19 @@ export async function recordRollupRow(
   const location = locateRollupRow(lines, slug)
   if (location.kind === "ambiguous") {
     throw new Error(
-      `refused: docs/plans/STATUS.md has ${location.rows} rows that could belong to ${slug}; give each plan one row naming its status doc`,
+      `refused: ${PLAN_ROLLUP_RECORD} has ${location.rows} rows that could belong to ${slug}; give each plan one row naming its status doc`,
     )
   }
   if (location.kind === "row") {
     const { cells } = location
     cells[ROLLUP_STATUS_CELL] = status
     cells[ROLLUP_TASKS_CELL] = tasks
-    // Rebuild from the split cells; the line always has the leading pipe.
-    lines[location.index] = `| ${cells.slice(1).join(" | ")}`
+    // Rebuild from the inner cells (the line always has the leading pipe),
+    // closing with one pipe and keeping a CRLF board's carriage return.
+    const original = lines[location.index]
+    const inner = cells.slice(1, original.trimEnd().endsWith("|") ? -1 : undefined)
+    const carriageReturn = original.endsWith("\r") ? "\r" : ""
+    lines[location.index] = `| ${inner.join(" | ")} |${carriageReturn}`
     await writeFile(path, lines.join("\n"))
     return
   }
@@ -307,7 +317,7 @@ export async function assessPlanCompletion(
     return {
       own,
       completed: false,
-      detail: `${slug} has ${location.rows} ambiguous rows in docs/plans/STATUS.md`,
+      detail: `${slug} has ${location.rows} ambiguous rows in ${PLAN_ROLLUP_RECORD}`,
     }
   }
   const rollup =
@@ -317,7 +327,7 @@ export async function assessPlanCompletion(
       own,
       rollup,
       completed: false,
-      detail: `missing completion record in ${own === undefined ? `${slug}/STATUS.md` : "docs/plans/STATUS.md"}`,
+      detail: `missing completion record in ${own === undefined ? `${slug}/STATUS.md` : PLAN_ROLLUP_RECORD}`,
     }
   }
   if (own !== rollup) {
@@ -375,7 +385,7 @@ export async function planStatusError(
   }
   return [
     `refused: plan '${slug}' depends on ${dependsOn.join(", ")} and cannot start yet`,
-    ...missing.map((dep) => `- ${dep}: no plan directory at docs/plans/${dep}`),
+    ...missing.map((dep) => `- ${dep}: no plan directory at ${planRecordDir(dep)}`),
     ...blocking.map((detail) => `- ${detail}`),
   ].join("\n")
 }
