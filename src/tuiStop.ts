@@ -65,6 +65,19 @@ async function runStop(context: TuiContext): Promise<void> {
     context.ui.toast.show({ message: "Cancelled — nothing was stopped", variant: "info" })
     return
   }
+  context.ui.toast.show(await settleStop(context, markers, sessions, unresolved))
+}
+
+/**
+ * Write every stop marker, then interrupt every session, then re-probe each
+ * rejected marker's target, and build the outcome from those results.
+ */
+async function settleStop(
+  context: TuiContext,
+  markers: readonly StopMarker[],
+  sessions: readonly { id: string; title?: string }[],
+  unresolved: readonly UnresolvedFamily[],
+): Promise<ReturnType<typeof stopOutcome>> {
   // Write Makina stop markers first so the factory records a stopped run instead
   // of interpreting the interrupted role turn as a retryable failure.
   const markerResults = await Promise.allSettled(markers.map((marker) => marker.request()))
@@ -73,21 +86,46 @@ async function runStop(context: TuiContext): Promise<void> {
       context.client.session.interrupt({ sessionID: session.id, resume: false }),
     ),
   )
-  const outcome = stopOutcome(
-    markers.map((marker, index) => ({ label: marker.label, result: markerResults[index] })),
+  const ended = await Promise.all(
+    markers.map((marker, index) => markerTargetEnded(marker, markerResults[index])),
+  )
+  return stopOutcome(
+    markers.map((marker, index) => ({
+      label: marker.label,
+      result: markerResults[index],
+      ...(ended[index] ? { ended: true } : {}),
+    })),
     sessions.map((session, index) => ({
       label: sessionLabel(session),
       result: interruptResults[index],
     })),
     unresolved,
   )
-  context.ui.toast.show(outcome)
 }
 
-/** One stop operation paired with its settled result; a missing result never counts as success. */
+/**
+ * One stop operation paired with its settled result; a missing result never
+ * counts as success. `ended` records that a rejected request's target was
+ * re-probed afterwards and proven to be no longer running.
+ */
 interface StopOperation {
   label: string
   result: PromiseSettledResult<unknown> | undefined
+  ended?: boolean
+}
+
+/**
+ * Whether a rejected marker's target ended while the confirmation was open:
+ * only an explicit re-probe that proves the run or approval is no longer live
+ * counts, so an indeterminate probe, a probe failure or a fulfilled request
+ * never hides a failed stop.
+ */
+async function markerTargetEnded(
+  marker: StopMarker,
+  result: PromiseSettledResult<unknown> | undefined,
+): Promise<boolean> {
+  if (result?.status !== "rejected" || !marker.ended) return false
+  return await marker.ended().catch(() => false)
 }
 
 /** A live run whose owning session family could not be resolved, so its sessions were not interrupted. */
@@ -100,8 +138,10 @@ interface UnresolvedFamily {
  * Build the completion toast from per-operation results so it names exactly
  * which runs were asked to stop and which markers or interrupts failed, and
  * why; the title and variant reflect whether everything, something or nothing
- * succeeded. Every unresolved run family counts as a failure because its role
- * sessions could not be identified and interrupted.
+ * succeeded. A rejected marker whose target was proven to have ended is named
+ * as already finished and counts as neither a success nor a failure, because
+ * nothing is left running. Every unresolved run family counts as a failure
+ * because its role sessions could not be identified and interrupted.
  */
 export function stopOutcome(
   markers: readonly StopOperation[],
@@ -109,12 +149,20 @@ export function stopOutcome(
   unresolved: readonly UnresolvedFamily[] = [],
 ): { title: string; message: string; variant: "success" | "error" } {
   const requested = markers.filter((marker) => marker.result?.status === "fulfilled")
-  const failedMarkers = markers.filter((marker) => marker.result?.status !== "fulfilled")
+  const finished = markers.filter(
+    (marker) => marker.result?.status === "rejected" && marker.ended === true,
+  )
+  const failedMarkers = markers.filter(
+    (marker) => marker.result?.status !== "fulfilled" && !finished.includes(marker),
+  )
   const stopped = interrupts.filter((session) => session.result?.status === "fulfilled")
   const failedInterrupts = interrupts.filter((session) => session.result?.status !== "fulfilled")
   const parts = [`${stopped.length} session(s) interrupted immediately`]
   if (requested.length > 0) {
     parts.push(`stop requested for ${requested.map((marker) => marker.label).join(", ")}`)
+  }
+  if (finished.length > 0) {
+    parts.push(`already finished: ${finished.map((marker) => marker.label).join(", ")}`)
   }
   for (const marker of failedMarkers) {
     parts.push(`stop marker failed for ${marker.label}: ${failureReason(marker.result)}`)
@@ -222,11 +270,16 @@ function stopMessage(
   return lines.join("\n")
 }
 
-/** One stop marker the kill switch writes: its outcome label, confirmation detail and write. */
+/**
+ * One stop marker the kill switch writes: its outcome label, confirmation
+ * detail and write, plus an optional re-probe resolving true only when the
+ * target is proven to be no longer running.
+ */
 interface StopMarker {
   label: string
   detail: string
   request: () => Promise<void>
+  ended?: () => Promise<boolean>
 }
 
 /**
@@ -246,6 +299,7 @@ function runMarker(
     label: plan.slug,
     detail: familyCauses.reduce(familyDetail, lockDetail(plan.slug, plan.lockError)),
     request: () => requestStop(root, plan.slug, "kill-switch"),
+    ended: async () => !(await runLockIsLive(root, plan.slug)),
   }
 }
 
@@ -262,6 +316,8 @@ async function approvalMarkers(root: string): Promise<StopMarker[]> {
         label,
         detail: lockDetail(label, approval.lockError),
         request: () => requestApprovalStop(root, approval.token),
+        ended: async () =>
+          !(await liveApprovals(root)).some((live) => live.token === approval.token),
       }
     })
   } catch (error) {

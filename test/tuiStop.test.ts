@@ -42,6 +42,8 @@ async function fixture(options: {
   familyThrows?: ReadonlySet<string>
   /** Session ids whose host interrupt rejects. */
   rejectInterrupt?: ReadonlySet<string>
+  /** Runs while the confirmation is open, as a target ending before the user confirms would. */
+  whileConfirming?: () => Promise<void>
 }): Promise<{
   root: string
   commands: Map<string, KeymapCommand>
@@ -92,9 +94,10 @@ async function fixture(options: {
     },
     ui: {
       dialog: {
-        confirm: (input: DialogConfirmOptions) => {
+        confirm: async (input: DialogConfirmOptions) => {
           dialogs.push(input)
-          return Promise.resolve(options.confirm ?? true)
+          await options.whileConfirming?.()
+          return options.confirm ?? true
         },
       },
       toast: {
@@ -521,4 +524,84 @@ test("the stop outcome reports total failure and never counts a missing result a
       "0 session(s) interrupted immediately; stop marker failed for 0001-a: EACCES; stop marker failed for 0002-b: no result was reported; interrupt failed for ses-a: gone",
     variant: "error",
   })
+})
+
+test("a run that ended while the confirmation was open is reported as already finished, not failed", async () => {
+  let root = ""
+  const h = await fixture({
+    sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
+    currentSessionID: "ses-a",
+    whileConfirming: () => rm(join(root, ".makina", "factory", "0001-a", "run.lock")),
+  })
+  root = h.root
+  await liveRun(h.root, "0001-a")
+  h.commands.get("makina.stop")?.run()
+  const toast = await within(h.completion)
+  expect(h.dialogs[0]?.message).toContain("0001-a")
+  expect(await Bun.file(stopRequestPath(h.root, "0001-a")).exists()).toBe(false)
+  expect(toast).toEqual({
+    title: "Makina stopped",
+    message: "1 session(s) interrupted immediately; already finished: 0001-a",
+    variant: "success",
+  })
+})
+
+test("a plan approval that finished while the confirmation was open is reported as already finished", async () => {
+  const previousStateHome = process.env.XDG_STATE_HOME
+  const stateHome = await mkdtemp(join(tmpdir(), "makina-tui-stop-state-"))
+  dirs.push(stateHome)
+  process.env.XDG_STATE_HOME = stateHome
+  try {
+    let dispose: () => Promise<void> = () => Promise.resolve()
+    const h = await fixture({
+      sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
+      currentSessionID: "ses-b",
+      whileConfirming: () => dispose(),
+    })
+    const root = await repositoryRoot(h.root)
+    const control = await startApprovalControl(root, new AbortController().signal)
+    dispose = () => control.dispose()
+    try {
+      const [approval] = await liveApprovals(root)
+      if (!approval) throw new Error("approval is not registered")
+      h.commands.get("makina.stop")?.run()
+      const toast = await within(h.completion)
+      expect(h.dialogs[0]?.title).toBe("Stop 1 plan approval(s)?")
+      expect(toast).toEqual({
+        title: "Makina stopped",
+        message: `0 session(s) interrupted immediately; already finished: plan approval ${approval.token}`,
+        variant: "success",
+      })
+    } finally {
+      await control.dispose()
+    }
+  } finally {
+    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
+    else process.env.XDG_STATE_HOME = previousStateHome
+  }
+})
+
+test("an already-finished target counts as neither success nor failure in the stop outcome", () => {
+  const finished = { status: "rejected", reason: new Error("no active Makina run") } as const
+  expect(
+    stopOutcome(
+      [
+        { label: "0001-a", result: finished, ended: true },
+        { label: "0002-b", result: { status: "rejected", reason: new Error("EACCES") } },
+      ],
+      [],
+    ),
+  ).toEqual({
+    title: "Makina stop failed",
+    message:
+      "0 session(s) interrupted immediately; already finished: 0001-a; stop marker failed for 0002-b: EACCES",
+    variant: "error",
+  })
+  // A fulfilled request is never reclassified, even when flagged.
+  expect(
+    stopOutcome(
+      [{ label: "0001-a", result: { status: "fulfilled", value: undefined }, ended: true }],
+      [],
+    ).message,
+  ).toBe("0 session(s) interrupted immediately; stop requested for 0001-a")
 })
