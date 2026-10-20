@@ -354,7 +354,7 @@ export async function selectedSessionModel(api: SessionApi, sessionId: string): 
     (model.variant !== undefined && typeof model.variant !== "string")
   ) {
     throw new Error(
-      "refused: select a model in the main chat before implementing; unset roles inherit that selection",
+      "refused: select a model in the main chat; unset Makina roles inherit that selection",
     )
   }
   const reference = `${model.providerID}/${model.id}${model.variant ? `#${model.variant}` : ""}`
