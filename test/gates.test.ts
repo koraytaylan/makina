@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
@@ -243,4 +243,102 @@ test("failure fingerprints keep counts and file locations distinct", () => {
   expect(failureFingerprint("a.ts:12:34 failed")).not.toBe(failureFingerprint("a.ts:12:35 failed"))
   expect(failureFingerprint("3 pass\n1 fail")).not.toBe(failureFingerprint("4 pass\n1 fail"))
   expect(failureFingerprint("took 5ms")).toBe(failureFingerprint("took 17 ms"))
+})
+
+test.each([
+  ["rewrites core.hooksPath", "git config core.hooksPath /x"],
+  [
+    "writes a hook",
+    "printf '#!/bin/sh\\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit",
+  ],
+  ["writes repository info", "printf 'secret\\n' >> .git/info/exclude"],
+])("a checked gate that %s in the shared repository fails and names itself", async (_, command) => {
+  const root = await checkout()
+  // Precreate the directories so only the command's own file write can change the digest.
+  await Promise.all(
+    ["hooks", "info"].map((path) => mkdir(join(root, ".git", path), { recursive: true })),
+  )
+  const log: string[] = []
+  const [result] = await runGates(
+    [{ name: "hooks", command }],
+    root,
+    (message) => log.push(message),
+    {
+      rejectCheckoutChanges: true,
+    },
+  )
+  expect(result?.passed).toBe(false)
+  expect(result?.output).toContain(
+    "gate 'hooks' changed the shared repository config, hooks or info; gates may write only ignored output.",
+  )
+  expect(result?.output).not.toContain("Checkout status after the gate")
+  expect(result?.fingerprint).toBe(failureFingerprint(result?.output ?? ""))
+  expect(log).toContain("gate 'hooks': changed project files or Git state")
+})
+
+test("a checked gate tolerates concurrent movement of shared refs", async () => {
+  const root = await checkout()
+  const [result] = await runGates(
+    [
+      {
+        name: "refs",
+        command: "git update-ref refs/remotes/origin/main HEAD && git tag fetched && mkdir -p out",
+      },
+    ],
+    root,
+    noop,
+    { rejectCheckoutChanges: true },
+  )
+  expect(result?.passed).toBe(true)
+})
+
+const HUGE_LINE_BYTES = 1_048_576
+const EURO = "\u20AC"
+const EURO_BYTES = 3
+/** Enough three-byte scalars to exceed the evidence byte bound at a non-scalar offset. */
+const EURO_REPEATS = 30_000
+const EURO_RUN = /^\u20AC+$/u
+const RETAINED_LINES = 40
+const TOTAL_LINES = 100
+const MAX_EVIDENCE_BYTES = 65_536
+/** Room for the gate header and the omitted-bytes marker around the bounded detail. */
+const EVIDENCE_OVERHEAD_BYTES = 256
+
+test("one enormous output line is bounded by bytes and keeps a stable fingerprint", async () => {
+  const command = `head -c ${HUGE_LINE_BYTES} /dev/zero | tr '\\0' a; printf '\\342\\202\\254tail'; exit 1`
+  const run = async () => (await runGates([{ name: "huge", command }], process.cwd(), noop))[0]
+  const first = await run()
+  const second = await run()
+  const bytes = Buffer.byteLength(first?.output ?? "")
+  expect(bytes).toBeLessThanOrEqual(MAX_EVIDENCE_BYTES + EVIDENCE_OVERHEAD_BYTES)
+  expect(first?.output).toContain(
+    `[${HUGE_LINE_BYTES + Buffer.byteLength(`${EURO}tail`) - MAX_EVIDENCE_BYTES} earlier bytes omitted]`,
+  )
+  expect(first?.output.endsWith(`${EURO}tail`)).toBe(true)
+  expect(first?.output).not.toContain("�")
+  expect(first?.fingerprint).toBe(second?.fingerprint ?? "")
+  expect(first?.fingerprint).toBe(failureFingerprint(first?.output ?? ""))
+})
+
+test("a byte cut inside a multibyte scalar advances to the next scalar boundary", async () => {
+  // Three-byte scalars repeated so the byte cut cannot land on a scalar start.
+  const command = `for i in $(seq 1 ${EURO_REPEATS}); do printf '\\342\\202\\254'; done; exit 1`
+  const [result] = await runGates([{ name: "scalars", command }], process.cwd(), noop)
+  const detail = result?.output.split("\n").at(-1) ?? ""
+  expect(detail).toMatch(EURO_RUN)
+  expect(Buffer.byteLength(detail)).toBeLessThanOrEqual(MAX_EVIDENCE_BYTES)
+  expect(Buffer.byteLength(detail)).toBeGreaterThan(MAX_EVIDENCE_BYTES - EURO_BYTES)
+})
+
+test("many lines keep the last forty lines, matching the line bound exactly", async () => {
+  const [result] = await runGates(
+    [{ name: "lines", command: `printf '\\n'; seq 1 ${TOTAL_LINES}; exit 1` }],
+    process.cwd(),
+    noop,
+  )
+  const lines = result?.output.split("\n") ?? []
+  const firstRetained = TOTAL_LINES - RETAINED_LINES + 1
+  expect(lines.slice(1)).toEqual(
+    Array.from({ length: RETAINED_LINES }, (_, index) => String(index + firstRetained)),
+  )
 })

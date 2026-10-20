@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
-import { createReadStream, type Stats } from "node:fs"
-import { lstat, readdir, realpath } from "node:fs/promises"
+import { constants, type Stats } from "node:fs"
+import { lstat, open, readdir, realpath } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
 import process from "node:process"
 import type { GateResult } from "./gates.ts"
@@ -21,6 +21,30 @@ interface VerificationRegistry {
 
 const REGISTRY_KEY = Symbol.for("opencode-makina.verification")
 const MAX_CACHED_PROOFS = 256
+const READ_CHUNK_BYTES = 65_536
+// Distinct single-bit flags, so their sum is their union; O_NONBLOCK keeps an input
+// swapped for a FIFO after validation from stalling the key computation.
+const SAFE_READ_FLAGS = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
+
+/**
+ * Proof cache options. `checked` marks a proof sweep that rejects any change to
+ * project files or checkout Git state: a checked proof also satisfies an unchecked
+ * request, but an unchecked proof can never satisfy a checked one.
+ */
+export interface ProofOptions {
+  signal?: AbortSignal
+  checked?: boolean
+}
+
+/** The cache key for one input digest under one checking mode. */
+function proofKey(digest: string, checked: boolean): string {
+  return `${checked ? "checked" : "unchecked"}:${digest}`
+}
+
+/** Cached proofs acceptable to a request, strongest first. */
+function acceptableKeys(digest: string, checked: boolean): string[] {
+  return checked ? [proofKey(digest, true)] : [proofKey(digest, true), proofKey(digest, false)]
+}
 
 function registry(): VerificationRegistry {
   const host = globalThis as typeof globalThis & Record<symbol, VerificationRegistry | undefined>
@@ -118,64 +142,82 @@ function reusedProof(cached: GateResult): GateResult {
   }
 }
 
+/** The first cached proof among `keys`, in order. */
+function cachedProof(keys: string[]): GateResult | undefined {
+  const { cache } = registry()
+  for (const key of keys) {
+    const cached = cache.get(key)
+    if (cached) return cached
+  }
+  return undefined
+}
+
 /**
  * Look up a cached successful proof for the checkout's current declared inputs without
  * executing anything, so callers can skip preparation that a reused proof never needs.
  * Gates without declared inputs, and inputs that cannot be keyed yet, are misses; the
- * normal verified path then reports any input error after preparation.
+ * normal verified path then reports any input error after preparation. A checked
+ * request accepts only a proof that was itself checked.
  * @throws When `signal` aborts.
  */
 export async function reusableProof(
   gate: Gate,
   directory: string,
-  signal?: AbortSignal,
+  options: ProofOptions = {},
 ): Promise<GateResult | undefined> {
+  const { signal, checked = false } = options
   signal?.throwIfAborted()
   if (!gate.inputs) return undefined
-  let key: string
+  let digest: string
   try {
-    key = await inputKey(gate, directory, signal)
+    digest = await inputDigest(gate, directory, signal)
   } catch {
     signal?.throwIfAborted()
     return undefined
   }
-  const cached = registry().cache.get(key)
+  const cached = cachedProof(acceptableKeys(digest, checked))
   return cached ? reusedProof(cached) : undefined
 }
 
-/** Reuse successful proofs only for a declared complete input closure, never failed or interrupted runs. */
+/**
+ * Reuse successful proofs only for a declared complete input closure, never failed or
+ * interrupted runs, and never an unchecked proof for a checked request. Callers wait
+ * for another caller's pending proof of the same inputs rather than racing it in the
+ * same checkout; a checked caller only waits for an unchecked one to settle and then
+ * proves the gate itself, because that proof never observed checkout changes.
+ */
 export async function verifiedGate(
   gate: Gate,
   directory: string,
   execute: () => Promise<GateResult>,
-  signal?: AbortSignal,
+  options: ProofOptions = {},
 ): Promise<GateResult> {
+  const { signal, checked = false } = options
   signal?.throwIfAborted()
   if (!gate.inputs) return execute()
-  const key = await inputKey(gate, directory, signal)
+  const digest = await inputDigest(gate, directory, signal)
   signal?.throwIfAborted()
-  const state = registry()
-  const cached = state.cache.get(key)
+  const cached = cachedProof(acceptableKeys(digest, checked))
   if (cached) return reusedProof(cached)
-  // Callers wait for existing work, but never cancel another caller's proof.
-  const pending = state.pending.get(key)
-  if (pending) {
-    let result: GateResult
-    try {
-      result = await waitForProof(pending, signal)
-    } catch (error) {
-      // Only this caller's own cancellation may end its proof; when the owner was
-      // cancelled or failed to run, prove the gate afresh under this caller's signal.
-      if (signal?.aborted) throw error
-      if (state.pending.get(key) === pending) state.pending.delete(key)
-      return verifiedGate(gate, directory, execute, signal)
-    }
-    signal?.throwIfAborted()
-    // A concurrent failure for the same checkout and inputs fails closed; it is never cached.
-    if (!result.passed) return result
-    return verifiedGate(gate, directory, execute, signal)
+  const state = registry()
+  const looseKey = proofKey(digest, false)
+  if (checked && state.pending.has(looseKey)) {
+    await settledProof(state.pending.get(looseKey), signal)
+    return verifiedGate(gate, directory, execute, options)
   }
-  const running = executeVerified(gate, directory, execute, { key, signal })
+  // Callers wait for existing work, but never cancel another caller's proof.
+  const pendingKey = acceptableKeys(digest, checked).find((candidate) =>
+    state.pending.has(candidate),
+  )
+  const pending = pendingKey === undefined ? undefined : state.pending.get(pendingKey)
+  if (pendingKey !== undefined && pending) {
+    return (
+      (await adoptedFailure(pendingKey, pending, signal)) ??
+      verifiedGate(gate, directory, execute, options)
+    )
+  }
+  const key = proofKey(digest, checked)
+  const running = executeVerified(gate, directory, execute, { digest, key, signal })
   state.pending.set(key, running)
   try {
     return await running
@@ -189,12 +231,12 @@ async function executeVerified(
   gate: Gate,
   directory: string,
   execute: () => Promise<GateResult>,
-  options: { key: string; signal?: AbortSignal },
+  options: { digest: string; key: string; signal?: AbortSignal },
 ): Promise<GateResult> {
-  const { key, signal } = options
+  const { digest, key, signal } = options
   const result = await execute()
   signal?.throwIfAborted()
-  if ((await inputKey(gate, directory, signal)) !== key) {
+  if ((await inputDigest(gate, directory, signal)) !== digest) {
     const output = `${result.output}\nDeclared verification inputs changed during execution; this proof cannot accept the checkout.`
     return {
       ...result,
@@ -214,6 +256,48 @@ function storeProof(key: string, result: GateResult): void {
     if (oldest) cache.delete(oldest)
   }
   cache.set(key, result)
+}
+
+/**
+ * Wait for another caller's acceptable proof. Returns its failure, which fails closed
+ * and is never cached, or nothing when the caller should look again: the proof passed
+ * and is now cached, or its owner was cancelled or failed to run, in which case this
+ * caller proves the gate afresh under its own signal.
+ * @throws When this caller's own `signal` aborts.
+ */
+async function adoptedFailure(
+  key: string,
+  pending: Promise<GateResult>,
+  signal?: AbortSignal,
+): Promise<GateResult | undefined> {
+  const state = registry()
+  let result: GateResult
+  try {
+    result = await waitForProof(pending, signal)
+  } catch (error) {
+    // Only this caller's own cancellation may end its proof.
+    if (signal?.aborted) throw error
+    if (state.pending.get(key) === pending) state.pending.delete(key)
+    return undefined
+  }
+  signal?.throwIfAborted()
+  return result.passed ? undefined : result
+}
+
+/**
+ * Wait until another caller's proof settles, whatever its outcome, without adopting it.
+ * @throws When this caller's own `signal` aborts.
+ */
+async function settledProof(
+  pending: Promise<GateResult> | undefined,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!pending) return
+  try {
+    await waitForProof(pending, signal)
+  } catch (error) {
+    if (signal?.aborted) throw error
+  }
 }
 
 async function waitForProof(
@@ -236,7 +320,11 @@ async function waitForProof(
   }
 }
 
-async function inputKey(gate: Gate, directory: string, signal?: AbortSignal): Promise<string> {
+/**
+ * Digest the gate, its directory, the host environment and every declared input's
+ * path, mode and bytes; the checking mode is applied separately by {@link proofKey}.
+ */
+async function inputDigest(gate: Gate, directory: string, signal?: AbortSignal): Promise<string> {
   const matches = await inputPaths(gate.inputs ?? [], directory, signal)
   const closure = await inputClosure([...matches], directory, signal)
   const environment = Object.entries(process.env).sort(([left], [right]) =>
@@ -249,7 +337,7 @@ async function inputKey(gate: Gate, directory: string, signal?: AbortSignal): Pr
   await forEachSequentially(ordered, async ([path, info]) => {
     signal?.throwIfAborted()
     hash.update(JSON.stringify([path, info.mode]))
-    if (info.isFile()) hash.update(await fileHash(resolve(directory, path), signal))
+    if (info.isFile()) hash.update(await fileHash(resolve(directory, path), info, signal))
   })
   signal?.throwIfAborted()
   return hash.digest("hex")
@@ -328,8 +416,28 @@ async function inputPaths(
   return paths
 }
 
-async function fileHash(path: string, signal?: AbortSignal): Promise<Buffer> {
-  const hash = createHash("sha256")
-  for await (const chunk of createReadStream(path, { signal })) hash.update(chunk)
-  return hash.digest()
+/**
+ * Hash the bytes of the regular file `checked` describes without following links or
+ * blocking on special files: the opened handle must still be that same regular file,
+ * so an input swapped for a symlink, FIFO or other file after validation fails closed.
+ * @throws When the file vanished, became a link or special file, or changed identity,
+ * or when `signal` aborts.
+ */
+async function fileHash(path: string, checked: Stats, signal?: AbortSignal): Promise<Buffer> {
+  const handle = await open(path, SAFE_READ_FLAGS)
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || info.dev !== checked.dev || info.ino !== checked.ino) {
+      throw new Error(`verification input '${path}' changed while its proof key was computed`)
+    }
+    const hash = createHash("sha256")
+    const stream = handle.createReadStream({ autoClose: false, highWaterMark: READ_CHUNK_BYTES })
+    for await (const chunk of stream as AsyncIterable<Buffer>) {
+      signal?.throwIfAborted()
+      hash.update(chunk)
+    }
+    return hash.digest()
+  } finally {
+    await handle.close()
+  }
 }

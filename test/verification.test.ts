@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { runGates } from "../src/gates.ts"
+import { gitOk } from "../src/git.ts"
+import { noop } from "../src/noop.ts"
 import type { Gate } from "../src/types.ts"
 import {
   architectVerificationRules,
@@ -176,19 +178,16 @@ test("cancelled callers cannot accept cached evidence or cancel another caller's
     h.gate,
     h.root,
     () => Promise.reject(new Error("must not execute")),
-    controller.signal,
+    { signal: controller.signal },
   )
   controller.abort(new Error("cancel waiting proof"))
   await expect(waiting).rejects.toThrow("cancel waiting proof")
   complete({ passed: true, output: "real proof" })
   expect((await running).passed).toBe(true)
   await expect(
-    verifiedGate(
-      h.gate,
-      h.root,
-      () => Promise.reject(new Error("must not execute")),
-      controller.signal,
-    ),
+    verifiedGate(h.gate, h.root, () => Promise.reject(new Error("must not execute")), {
+      signal: controller.signal,
+    }),
   ).rejects.toThrow("cancel waiting proof")
 })
 
@@ -210,7 +209,7 @@ test("an owner's cancellation never fails a live waiter, which proves the gate i
         )
       })
     },
-    owner.signal,
+    { signal: owner.signal },
   )
   await active
   const waiter = new AbortController()
@@ -218,7 +217,7 @@ test("an owner's cancellation never fails a live waiter, which proves the gate i
     h.gate,
     h.root,
     () => Promise.resolve({ passed: true, output: "waiter proof" }),
-    waiter.signal,
+    { signal: waiter.signal },
   )
   owner.abort(new Error("owner cancelled"))
   await expect(running).rejects.toThrow("owner cancelled")
@@ -251,4 +250,89 @@ test("a declared directory input covers edits, additions and deletions beneath i
   expect(await h.count()).toBe("xxxx")
   await symlink(join(h.root, "input"), join(h.root, "dir", "linked"))
   await expect(h.run()).rejects.toThrow("symlink")
+})
+
+/** A committed Git checkout whose gate rewrites a tracked file outside its declared inputs. */
+async function gitFixture() {
+  const root = await mkdtemp(join(tmpdir(), "makina-proof-mode-"))
+  roots.push(root)
+  await writeFile(join(root, "in.txt"), "input")
+  await writeFile(join(root, "out.txt"), "tracked")
+  await gitOk(root, ["init", "-q", "-b", "main"])
+  await gitOk(root, ["add", "in.txt", "out.txt"])
+  await gitOk(root, [
+    "-c",
+    "user.name=test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "-q",
+    "-m",
+    "test: track proof fixture",
+  ])
+  const gate: Gate = {
+    name: "rewrite",
+    command: "echo $RANDOM$RANDOM > out.txt",
+    inputs: ["in.txt"],
+  }
+  return { root, gate }
+}
+
+test("an unchecked proof never satisfies a checked sweep of the same inputs", async () => {
+  const { root, gate } = await gitFixture()
+  const [loose] = await runGates([gate], root, noop)
+  expect(loose).toMatchObject({ passed: true })
+  expect((await runGates([gate], root, noop))[0]?.reused).toBe(true)
+  const [strict] = await runGates([gate], root, noop, { rejectCheckoutChanges: true })
+  expect(strict?.reused).toBeUndefined()
+  expect(strict?.passed).toBe(false)
+  expect(strict?.output).toContain("gate 'rewrite' changed project files or Git state")
+})
+
+test("a checked proof satisfies later checked and unchecked requests", async () => {
+  const h = await fixture()
+  const checked = { checked: true }
+  const first = await verifiedGate(
+    h.gate,
+    h.root,
+    () => Promise.resolve({ passed: true, output: "strict" }),
+    checked,
+  )
+  expect(first.reused).toBeUndefined()
+  const fail = () => Promise.reject(new Error("must reuse the checked proof"))
+  expect((await verifiedGate(h.gate, h.root, fail, checked)).reused).toBe(true)
+  expect((await verifiedGate(h.gate, h.root, fail)).reused).toBe(true)
+})
+
+test("a checked caller waits for a pending unchecked proof, then proves the gate itself", async () => {
+  const h = await fixture()
+  let complete: (result: { passed: boolean; output: string }) => void = () => undefined
+  let started: () => void = () => undefined
+  const active = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const order: string[] = []
+  const loose = verifiedGate(h.gate, h.root, () => {
+    started()
+    return new Promise((resolve) => {
+      complete = resolve
+    })
+  })
+  await active
+  const strict = verifiedGate(
+    h.gate,
+    h.root,
+    () => {
+      order.push("strict")
+      return Promise.resolve({ passed: true, output: "strict proof" })
+    },
+    { checked: true },
+  )
+  await Bun.sleep(SHORT_PROOF_TIMEOUT_MS)
+  expect(order).toEqual([])
+  order.push("loose settled")
+  complete({ passed: true, output: "loose proof" })
+  expect((await loose).output).toBe("loose proof")
+  expect(await strict).toMatchObject({ passed: true, output: "strict proof" })
+  expect(order).toEqual(["loose settled", "strict"])
 })

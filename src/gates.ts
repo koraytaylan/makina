@@ -11,6 +11,13 @@ import type { Gate } from "./types.ts"
 import { failureFingerprint, reusableProof, verifiedGate } from "./verification.ts"
 
 const MAX_GATE_OUTPUT_LINES = 40
+/** Byte bound on retained gate evidence, so one enormous line cannot flood prompts or checkpoints. */
+const MAX_GATE_OUTPUT_BYTES = 65_536
+/** Every UTF-16 code unit encodes to at most this many UTF-8 bytes. */
+const MAX_UTF8_BYTES_PER_UNIT = 3
+/** UTF-8 continuation bytes are exactly 0x80 through 0xBF. */
+const UTF8_CONTINUATION_MIN = 0x80
+const UTF8_CONTINUATION_END = 0xc0
 
 /**
  * Gate evidence: `output` keeps the raw diagnostics, while a failure's `fingerprint`
@@ -82,7 +89,8 @@ async function preparedGate(
   options: { prepared: Set<string>; signal?: AbortSignal; rejectCheckoutChanges: boolean },
 ): Promise<GateResult> {
   const { prepared, signal, rejectCheckoutChanges } = options
-  const reused = await reusableProof(gate, worktree, signal)
+  const proof = { signal, checked: rejectCheckoutChanges }
+  const reused = await reusableProof(gate, worktree, proof)
   if (reused) return reused
   const preparationEvidence: string[] = []
   const setupFailure = await findSequentially(
@@ -116,19 +124,35 @@ async function preparedGate(
       rejectCheckoutChanges
         ? checkedGate(gate, worktree, log, signal)
         : executeGate(gate, worktree, log, signal),
-    signal,
+    proof,
   )
   return preparationEvidence.length
     ? { ...result, output: `${preparationEvidence.join("\n")}\n${result.output}` }
     : result
 }
 
+/** What a checked gate must leave untouched: its checkout and the shared Git control files. */
+interface GateGuardState {
+  checkout: string
+  control: string
+}
+
+async function gateGuardState(worktree: string): Promise<GateGuardState> {
+  const [checkout, shared] = await Promise.all([
+    checkoutSnapshot(worktree),
+    sharedGitState(worktree),
+  ])
+  return { checkout, control: shared.control }
+}
+
 /**
- * Execute one gate command and fail it when it changed project files or
- * checkout Git state, naming that gate: a gate may write only ignored output,
- * so its byproducts can never be blamed on a later role or committed as work.
- * Shared refs are deliberately not compared, because concurrent host work
- * legitimately moves them while a gate runs.
+ * Execute one gate command and fail it when it changed project files, checkout
+ * Git state, or the repository config, hooks or info that every linked worktree
+ * shares, naming that gate: a gate may write only ignored output, so its
+ * byproducts can never be blamed on a later role, committed as work, or change
+ * how Git (including the host's own commit hooks) behaves in other checkouts.
+ * Shared refs are deliberately not compared, because concurrent host work and the
+ * user's own fetches or stashes legitimately move them while a gate runs.
  */
 async function checkedGate(
   gate: Gate,
@@ -136,9 +160,25 @@ async function checkedGate(
   log: (message: string) => void,
   signal?: AbortSignal,
 ): Promise<GateResult> {
-  const before = await checkoutSnapshot(worktree)
+  const before = await gateGuardState(worktree)
   const result = await executeGate(gate, worktree, log, signal)
-  if ((await checkoutSnapshot(worktree)) === before) return result
+  const after = await gateGuardState(worktree)
+  const violations = [
+    ...(after.checkout === before.checkout ? [] : [await checkoutViolation(gate, worktree)]),
+    ...(after.control === before.control
+      ? []
+      : [
+          `gate '${gate.name}' changed the shared repository config, hooks or info; gates may write only ignored output.`,
+        ]),
+  ]
+  if (!violations.length) return result
+  const output = [result.output, ...violations].join("\n")
+  log(`gate '${gate.name}': changed project files or Git state`)
+  return { ...result, passed: false, output, fingerprint: failureFingerprint(output) }
+}
+
+/** Describe a checkout change by gate name with a locale-independent status listing. */
+async function checkoutViolation(gate: Gate, worktree: string): Promise<string> {
   const status = await gitOk(worktree, [
     "status",
     "--porcelain=v1",
@@ -147,9 +187,7 @@ async function checkedGate(
   ])
   // Default ordering compares UTF-16 code units, so the listing is locale-independent.
   const paths = status.split("\n").filter(Boolean).toSorted()
-  const output = `${result.output}\ngate '${gate.name}' changed project files or Git state; gates may write only ignored output.\nCheckout status after the gate:\n${paths.join("\n") || "(none listed; HEAD or the index changed)"}`
-  log(`gate '${gate.name}': changed project files or Git state`)
-  return { ...result, passed: false, output, fingerprint: failureFingerprint(output) }
+  return `gate '${gate.name}' changed project files or Git state; gates may write only ignored output.\nCheckout status after the gate:\n${paths.join("\n") || "(none listed; HEAD or the index changed)"}`
 }
 
 interface PreparationState {
@@ -196,7 +234,7 @@ async function executeGate(
   const result = await runShell(worktree, gate.command, signal, gate.timeoutMs)
   // runShell reports cancellation as exit 130; it must not consume retries or fail a task.
   signal?.throwIfAborted()
-  const detail = result.output.split("\n").slice(-MAX_GATE_OUTPUT_LINES).join("\n")
+  const detail = boundedDetail(result.output)
   const output = `gate '${gate.name}' (${gate.command}) -> exit ${result.code}${detail ? `\n${detail}` : ""}`
   const evidence = {
     passed: result.code === 0,
@@ -206,6 +244,37 @@ async function executeGate(
   }
   log(`gate '${gate.name}': exit ${result.code} after ${Date.now() - started} ms`)
   return evidence
+}
+
+/**
+ * Keep the last {@link MAX_GATE_OUTPUT_LINES} lines of gate output, then at most
+ * {@link MAX_GATE_OUTPUT_BYTES} UTF-8 bytes of them, cut on a scalar boundary and
+ * prefixed with the number of omitted bytes.
+ */
+function boundedDetail(output: string): string {
+  // Scan back for the newline before the retained lines instead of splitting all output.
+  let start = output.length
+  let lines = 0
+  while (lines < MAX_GATE_OUTPUT_LINES && start > 0) {
+    start = output.lastIndexOf("\n", start - 1)
+    lines += 1
+  }
+  const detail = lines === MAX_GATE_OUTPUT_LINES && start >= 0 ? output.slice(start + 1) : output
+  const total = Buffer.byteLength(detail)
+  if (total <= MAX_GATE_OUTPUT_BYTES) return detail
+  // The byte suffix lies within this many trailing code units, so the whole text is never copied.
+  const bytes = Buffer.from(detail.slice(-MAX_GATE_OUTPUT_BYTES * MAX_UTF8_BYTES_PER_UNIT))
+  let cut = Math.max(0, bytes.byteLength - MAX_GATE_OUTPUT_BYTES)
+  // Advance past continuation bytes so the retained suffix starts on a scalar boundary.
+  while (
+    cut < bytes.byteLength &&
+    (bytes[cut] ?? 0) >= UTF8_CONTINUATION_MIN &&
+    (bytes[cut] ?? 0) < UTF8_CONTINUATION_END
+  ) {
+    cut += 1
+  }
+  const kept = bytes.subarray(cut)
+  return `[${total - kept.byteLength} earlier bytes omitted]\n${kept.toString("utf8")}`
 }
 
 /** An unchanged failure after a corrective pass needs intervention, not another identical retry. */
