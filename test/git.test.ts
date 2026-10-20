@@ -20,6 +20,10 @@ import {
 /** Larger than a pipe buffer, so Git exiting without reading stdin raises EPIPE. */
 const LARGE_INPUT_BYTES = 1_048_576
 const SHORT_GIT_TIMEOUT_MS = 100
+/** How long a background descendant keeps Git's inherited output open after Git exits. */
+const DESCENDANT_HOLD_SECONDS = 5
+/** A Git call settling on its own exit finishes far inside the descendant's hold. */
+const SETTLE_BOUND_MS = 3000
 const SHA1_HEX_LENGTH = 40
 const MISSING_OBJECT = "0".repeat(SHA1_HEX_LENGTH)
 /** Owner-executable hook permissions. */
@@ -339,6 +343,17 @@ test("git input that Git exits without reading is not an error; its exit status 
     await gitOk(root, ["rev-parse", "HEAD"]).then((out) => out.trim()),
   )
   expect((await git(root, ["cat-file", "-e", MISSING_OBJECT], { input })).code).not.toBe(0)
+})
+
+test("a Git call settles on its own exit even while a descendant still holds its output", async () => {
+  const { root } = await repository()
+  // The alias's shell exits at once, leaving a background sleep that inherited Git's output:
+  // a pipe would stay open until the sleep ends, but the reaped exit decides completion.
+  const alias = `alias.held=!sleep ${DESCENDANT_HOLD_SECONDS} & printf done`
+  const started = performance.now()
+  const result = await git(root, ["-c", alias, "held"])
+  expect(performance.now() - started).toBeLessThan(SETTLE_BOUND_MS)
+  expect(result).toEqual({ code: 0, stdout: "done", stderr: "" })
 })
 
 test("a bounded git invocation rejects with a timeout instead of waiting for its input", async () => {

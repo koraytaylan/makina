@@ -1,7 +1,10 @@
-import { execFile } from "node:child_process"
-import { rm } from "node:fs/promises"
+import { spawn } from "node:child_process"
+import { randomUUID } from "node:crypto"
+import { type FileHandle, open, rm, unlink } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
+import type { Writable } from "node:stream"
 import { executionEnvironment, removeBuildDirectory } from "./execution.ts"
 import { noop } from "./noop.ts"
 import { createSerializer, forEachSequentially } from "./sequential.ts"
@@ -81,76 +84,224 @@ export interface GitOptions {
 
 /**
  * Run `git <args>` in `cwd`; non-zero exits are results, not exceptions.
- * `options.input` is streamed to standard input, so no scratch file is needed;
- * Git exiting before reading all of it (EPIPE) is not an error, because its exit
- * status decides, but any other input write failure behind a successful exit is,
- * since Git may then have acted on truncated input.
- * @throws {Error} Naming the arguments and `cwd` when Git cannot run, its output
- * exceeds the buffer, it exceeds `options.timeoutMs`, or a successful exit could not
- * read its input; the original error is kept as `cause` where one exists.
+ * Output is captured in unlinked private files rather than pipes and the call
+ * settles on the reaped exit, so a lost pipe end-of-file notification (observed
+ * from Bun's child-process layer after Git had exited) can neither hang it nor
+ * truncate its output. `options.input` is streamed to standard input, so no
+ * scratch file is needed; Git exiting before reading all of it (EPIPE) is not an
+ * error, because its exit status decides, but any other input write failure, or
+ * input still undelivered, behind a successful exit is, since Git may then have
+ * acted on truncated input.
+ * @throws {Error} Naming the arguments and `cwd` when Git cannot run or is killed,
+ * its output exceeds the buffer, it exceeds `options.timeoutMs`, or a successful
+ * exit could not read its input; the original error is kept as `cause` where one exists.
  */
-export function git(cwd: string, args: string[], options: GitOptions = {}): Promise<RunResult> {
-  const { input, timeoutMs } = options
+export async function git(
+  cwd: string,
+  args: string[],
+  options: GitOptions = {},
+): Promise<RunResult> {
   const command = `git ${args.join(" ")}`
-  return new Promise((resolve, reject) => {
-    let inputError: NodeJS.ErrnoException | undefined
-    const child = execFile(
-      "git",
-      args,
-      {
-        cwd,
-        env: gitEnvironment(),
-        maxBuffer: MAX_GIT_BUFFER_BYTES,
-        ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
-      },
-      (error, stdout, stderr) => {
-        const failure = invocationFailure(command, cwd, { error, inputError, timeoutMs })
-        if (failure) {
-          reject(failure)
-          return
-        }
-        const code: unknown = error?.code
-        resolve({
-          code: typeof code === "number" ? code : 0,
-          stdout: String(stdout),
-          stderr: String(stderr),
-        })
-      },
-    )
-    if (input !== undefined) {
-      child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
-        inputError = error
-      })
-      child.stdin?.end(input)
-    }
-  })
+  const files = await Promise.all([outputFile(), outputFile()])
+  try {
+    const [stdout, stderr] = files
+    const code = await runGit({ cwd, args, command, options, stdout: stdout.fd, stderr: stderr.fd })
+    const [out, err] = await Promise.all(files.map((file) => readOutput(file, command, cwd)))
+    return { code, stdout: out, stderr: err }
+  } finally {
+    await Promise.allSettled(files.map((file) => file.close()))
+  }
 }
 
 /**
- * Classify a Git invocation; undefined means its exit status is the result.
- * Numeric codes are exits; string codes are spawn or output-limit failures, and a
- * kill without either is the timeout.
+ * A private read-write file for one Git output stream, unlinked at once so it
+ * leaves nothing behind even if the host dies mid-call.
  */
-function invocationFailure(
-  command: string,
-  cwd: string,
-  outcome: { error: Error | null; inputError?: NodeJS.ErrnoException; timeoutMs?: number },
-): Error | undefined {
-  const { error, inputError, timeoutMs } = outcome
-  if (!error) {
-    if (inputError && inputError.code !== "EPIPE") {
-      return new Error(`${command} could not read its input in ${cwd}: ${inputError.message}`, {
-        cause: inputError,
+async function outputFile(): Promise<FileHandle> {
+  const path = join(tmpdir(), `makina-git-${randomUUID()}`)
+  const file = await open(path, "wx+", PRIVATE_FILE_MODE)
+  try {
+    await unlink(path)
+  } catch (error) {
+    await file.close()
+    throw error
+  }
+  return file
+}
+
+/** Owner-only permissions for a captured Git output file. */
+const PRIVATE_FILE_MODE = 0o600
+
+/**
+ * Read a finished Git output file from its start (Git advanced the shared
+ * offset), refusing output larger than {@link MAX_GIT_BUFFER_BYTES}.
+ */
+async function readOutput(file: FileHandle, command: string, cwd: string): Promise<string> {
+  const { size } = await file.stat()
+  if (size > MAX_GIT_BUFFER_BYTES) {
+    throw new Error(`${command} failed in ${cwd}: output exceeds ${MAX_GIT_BUFFER_BYTES} bytes`)
+  }
+  const buffer = Buffer.alloc(size)
+  return buffer.toString("utf8", 0, await readInto(file, buffer, 0))
+}
+
+/** Fill `buffer` from `file` at `offset` onward; returns the bytes read before end of file. */
+async function readInto(file: FileHandle, buffer: Buffer, offset: number): Promise<number> {
+  if (offset >= buffer.length) {
+    return offset
+  }
+  const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset)
+  return bytesRead === 0 ? offset : readInto(file, buffer, offset + bytesRead)
+}
+
+/** One Git process launch whose output goes to already-open files. */
+interface GitLaunch {
+  cwd: string
+  args: string[]
+  command: string
+  options: GitOptions
+  stdout: number
+  stderr: number
+}
+
+/**
+ * How long a successful exit waits for standard input's own completion events;
+ * Git exits 0 only after reading what it needs, so this only bounds notification.
+ */
+const INPUT_SETTLE_GRACE_MS = 1000
+
+/** Spawn Git and resolve its numeric exit status once the process is reaped. */
+function runGit(launch: GitLaunch): Promise<number> {
+  const { cwd, args, command, options, stdout, stderr } = launch
+  const child = spawn("git", args, {
+    cwd,
+    env: gitEnvironment(),
+    stdio: ["pipe", stdout, stderr],
+  })
+  const { stdin } = child
+  if (!stdin) {
+    child.kill()
+    return Promise.reject(new Error(`${command} failed in ${cwd}: no standard input pipe`))
+  }
+  const input = feedInput(stdin, options.input)
+  const deadline = killAfter(child, options.timeoutMs)
+  return new Promise<number>((resolve, reject) => {
+    child.once("error", (error) =>
+      reject(new Error(`${command} failed in ${cwd}: ${error.message}`, { cause: error })),
+    )
+    child.once("exit", (code, signal) => {
+      input.settled.then(() => {
+        try {
+          resolve(
+            exitStatus({
+              command,
+              cwd,
+              code,
+              signal,
+              timedOut: deadline.expired(),
+              timeoutMs: options.timeoutMs,
+              inputError: input.error(),
+              inputPending: input.pending(),
+            }),
+          )
+        } catch (error) {
+          reject(error)
+        }
       })
+    })
+  }).finally(() => {
+    deadline.cancel()
+    stdin.destroy()
+  })
+}
+
+/** Progress of the input written to one Git process. */
+interface InputFeed {
+  /** Settles once the write finished, failed or closed, or after {@link INPUT_SETTLE_GRACE_MS}. */
+  settled: Promise<void>
+  error: () => NodeJS.ErrnoException | undefined
+  /** Input was supplied but its write has not finished. */
+  pending: () => boolean
+}
+
+/**
+ * Write `input` to Git's standard input and close it. Without input, standard
+ * input stays open as before: a command that would wait for it is bounded only
+ * by its timeout rather than silently reading an empty stream.
+ */
+function feedInput(stdin: Writable, input: string | undefined): InputFeed {
+  let failure: NodeJS.ErrnoException | undefined
+  stdin.on("error", (error: NodeJS.ErrnoException) => {
+    failure ??= error
+  })
+  if (input === undefined) {
+    return { settled: Promise.resolve(), error: () => failure, pending: () => false }
+  }
+  const settled = new Promise<void>((resolve) => {
+    const done = (): void => {
+      clearTimeout(grace)
+      resolve()
     }
-    return undefined
+    const grace = setTimeout(done, INPUT_SETTLE_GRACE_MS)
+    stdin.once("finish", done)
+    stdin.once("error", done)
+    stdin.once("close", done)
+  })
+  stdin.end(input)
+  return { settled, error: () => failure, pending: () => !stdin.writableFinished }
+}
+
+/** Kill `child` after `timeoutMs`, if bounded, remembering whether the deadline fired. */
+function killAfter(
+  child: { kill: () => boolean },
+  timeoutMs: number | undefined,
+): { expired: () => boolean; cancel: () => void } {
+  let expired = false
+  const timer =
+    timeoutMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          expired = true
+          child.kill()
+        }, timeoutMs)
+  return { expired: () => expired, cancel: () => clearTimeout(timer) }
+}
+
+/**
+ * Classify a reaped Git process: a numeric exit is the result unless a
+ * successful exit hides an input failure; a kill is the timeout when the host
+ * killed it, and any other signal a failure.
+ */
+function exitStatus(outcome: {
+  command: string
+  cwd: string
+  code: number | null
+  signal: NodeJS.Signals | null
+  timedOut: boolean
+  timeoutMs?: number
+  inputError?: NodeJS.ErrnoException
+  /** Input was supplied but its write had not finished when Git exited. */
+  inputPending: boolean
+}): number {
+  const { command, cwd, code, signal, timedOut, timeoutMs, inputError, inputPending } = outcome
+  if (code === null) {
+    if (timedOut) {
+      throw new Error(`${command} timed out after ${timeoutMs}ms in ${cwd}`)
+    }
+    throw new Error(`${command} failed in ${cwd}: terminated by ${signal ?? "an unknown signal"}`)
   }
-  const { code, killed } = error as { killed?: boolean; code?: unknown }
-  if (typeof code === "number") return undefined
-  if (typeof code !== "string" && killed && timeoutMs !== undefined) {
-    return new Error(`${command} timed out after ${timeoutMs}ms in ${cwd}`, { cause: error })
+  if (code !== 0) {
+    return code
   }
-  return new Error(`${command} failed in ${cwd}: ${error.message}`, { cause: error })
+  if (inputError && inputError.code !== "EPIPE") {
+    throw new Error(`${command} could not read its input in ${cwd}: ${inputError.message}`, {
+      cause: inputError,
+    })
+  }
+  if (inputPending && !inputError) {
+    throw new Error(`${command} could not read its input in ${cwd}: input was not delivered`)
+  }
+  return code
 }
 
 /**
