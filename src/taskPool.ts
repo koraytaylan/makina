@@ -1,4 +1,3 @@
-import { saveCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
   type FactoryDeps,
@@ -33,7 +32,11 @@ export function createLandingScheduler(): LandingSerializer {
   return createSerializer()
 }
 
-/** Bound worker count and await every worker's settlement before reporting aggregate failures. */
+/**
+ * Bound worker count and await every worker's settlement before reporting
+ * aggregate failures. The caller persists the failed (or stopped) phase with
+ * its actual cause, so no causeless failed checkpoint is ever published here.
+ */
 export async function runTaskWorkers(deps: FactoryDeps, context: TaskPoolContext): Promise<void> {
   const { config } = deps
   const workers = Array.from(
@@ -43,8 +46,6 @@ export async function runTaskWorkers(deps: FactoryDeps, context: TaskPoolContext
   const results = await Promise.allSettled(workers)
   const failures = results.filter((result) => result.status === "rejected")
   if (failures.length > 0) {
-    context.checkpoint.phase = "failed"
-    await saveCheckpoint(deps.root, context.checkpoint)
     throw new AggregateError(
       failures.map((failure) => failure.reason),
       `factory workers failed: ${failures.map((failure) => errorMessage(failure.reason)).join("; ")}`,
