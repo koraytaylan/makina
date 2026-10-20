@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto"
 import { lstat, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { jsonSpans } from "./jsonSpans.ts"
 import type { Finding, Verdict } from "./types.ts"
-import { parseVerdict } from "./verdict.ts"
+import { parseVerdictRecord } from "./verdict.ts"
 
 /** Transport envelope in UTF-8 bytes, not a claimed token count or a provider context override. */
 export const MAX_INTEGRATION_PACKET_BYTES = 262_144
@@ -25,6 +24,11 @@ export interface IntegrationReviewRequest {
   label: string
   id?: string
   directory?: string
+  /**
+   * Aborts when this scope's result can no longer count: the run was cancelled or a
+   * sibling scope of the same level failed. Judges should cancel the session's work.
+   */
+  signal?: AbortSignal
 }
 
 /** Bounded progress for one review level or final synthesis. */
@@ -67,31 +71,35 @@ interface ReviewContext {
   progress?: (progress: IntegrationReviewProgress) => void
 }
 
+/**
+ * The single scope-receipt rule, re-checked at every layer: after parsing, after the
+ * injectable judge returns, and before a receipt is stored. A receipt has zero
+ * findings, names exactly the host scope, and carries a nonempty summary within
+ * {@link SUMMARY_BYTES} as a JSON string.
+ */
+function validReceipt(
+  decision: { findings?: unknown; review_id?: unknown; summary?: unknown },
+  id: string,
+): boolean {
+  return (
+    Array.isArray(decision.findings) &&
+    decision.findings.length === 0 &&
+    decision.review_id === id &&
+    typeof decision.summary === "string" &&
+    decision.summary.trim() !== "" &&
+    Buffer.byteLength(JSON.stringify(decision.summary)) <= SUMMARY_BYTES
+  )
+}
+
 /** Preserve the ordinary verdict parser, but fail closed on missing, stale or oversized batch receipts. */
 export function parseIntegrationDecision(text: string, id?: string): IntegrationDecision | null {
-  const verdict = parseVerdict(text)
-  if (verdict?.verdict === "REJECT") return { ...verdict, report: text }
-  if (!(verdict && id)) return verdict
-  const spans = jsonSpans(text)
-  const last = spans.findLast(([start, end]) => {
-    try {
-      return "verdict" in JSON.parse(text.slice(start, end))
-    } catch {
-      return false
-    }
-  })
-  if (!last) return null
-  const raw = JSON.parse(text.slice(last[0], last[1])) as Record<string, unknown>
-  if (
-    raw.review_id !== id ||
-    !Array.isArray(raw.findings) ||
-    raw.findings.length ||
-    typeof raw.summary !== "string" ||
-    !raw.summary.trim() ||
-    Buffer.byteLength(JSON.stringify(raw.summary)) > SUMMARY_BYTES
-  )
-    return null
-  return { ...verdict, review_id: id, summary: raw.summary }
+  const record = parseVerdictRecord(text)
+  if (!record) return null
+  const { verdict, raw } = record
+  if (verdict.verdict === "REJECT") return { ...verdict, report: text }
+  if (!id) return verdict
+  if (!validReceipt(raw, id)) return null
+  return { ...verdict, review_id: id, summary: raw.summary as string }
 }
 
 /** The transport bound is enforced on the complete rendered packet, not merely its diff. */
@@ -189,14 +197,14 @@ async function decide(
   const work = async (directory: string): Promise<IntegrationDecision | null> => {
     const packet = scopePacket(context, node, kind, directory)
     assertIntegrationPacket(packet)
-    const decision = await context.judge({ packet, label: kind, id: node.id, directory })
-    if (
-      decision?.verdict === "ACCEPT" &&
-      (decision.findings.length ||
-        decision.review_id !== node.id ||
-        !decision.summary?.trim() ||
-        Buffer.byteLength(JSON.stringify(decision.summary)) > SUMMARY_BYTES)
-    )
+    const decision = await context.judge({
+      packet,
+      label: kind,
+      id: node.id,
+      directory,
+      ...(context.signal ? { signal: context.signal } : {}),
+    })
+    if (decision?.verdict === "ACCEPT" && !validReceipt(decision, node.id))
       throw new Error("Integration review acceptance has no valid bounded scope receipt")
     return decision
   }
@@ -222,12 +230,7 @@ async function receipt(
   node: ReviewNode,
   decision: IntegrationDecision,
 ): Promise<ReviewNode> {
-  if (
-    decision.verdict !== "ACCEPT" ||
-    decision.findings.length ||
-    decision.review_id !== node.id ||
-    !decision.summary
-  )
+  if (decision.verdict !== "ACCEPT" || !validReceipt(decision, node.id))
     throw new Error("Integration review acceptance has no valid scope receipt")
   const material = JSON.stringify({
     review_id: node.id,
@@ -242,35 +245,47 @@ async function receipt(
   return { ...node, evidence, material }
 }
 
+/**
+ * Run `work` over `items` with at most `limit` in flight, pulling from one shared
+ * cursor so a slow item never stalls queued work behind it. Results keep input order.
+ * The first failure is rethrown unchanged: it stops new work and aborts the signal
+ * handed to in-flight siblings (also linked to `parent`), whose own errors are ignored.
+ */
 async function mapLimit<T, R>(
   items: readonly T[],
   limit: number,
-  work: (item: T, index: number) => Promise<R>,
-  onDone?: (completed: number) => void,
+  work: (item: T, index: number, signal: AbortSignal) => Promise<R>,
+  options: { onDone?: (completed: number) => void; parent?: AbortSignal } = {},
 ): Promise<R[]> {
   if (items.length === 0) return []
   const results = new Array<R>(items.length)
   const width = Math.min(Math.max(1, Math.floor(limit)), items.length)
+  const siblings = new AbortController()
+  const signal = options.parent
+    ? AbortSignal.any([options.parent, siblings.signal])
+    : siblings.signal
   let failed = false
   let failure: unknown
   let completed = 0
-  const workers = Array.from({ length: width }, (_, worker) => {
-    const indices: number[] = []
-    for (let index = worker; index < items.length; index += width) indices.push(index)
-    return indices.reduce(async (previous, index) => {
-      await previous
+  let next = 0
+  const worker = async (): Promise<void> => {
+    if (failed || next >= items.length) return
+    const index = next
+    next += 1
+    try {
+      results[index] = await work(items[index]!, index, signal)
+      completed += 1
+      options.onDone?.(completed)
+    } catch (error) {
       if (failed) return
-      try {
-        results[index] = await work(items[index]!, index)
-        completed += 1
-        onDone?.(completed)
-      } catch (error) {
-        failed = true
-        failure = error
-      }
-    }, Promise.resolve())
-  })
-  await Promise.all(workers)
+      failed = true
+      failure = error
+      siblings.abort(new Error("A sibling integration review scope failed", { cause: error }))
+      return
+    }
+    await worker()
+  }
+  await Promise.all(Array.from({ length: width }, worker))
   if (failed) throw failure
   return results
 }
@@ -283,14 +298,18 @@ async function reviewLevel(
   kind: string,
   concurrency: number,
 ): Promise<ReviewNode[] | Verdict | null> {
+  context.progress?.({ completed: 0, total: nodes.length, label: kind })
   const decisions = await mapLimit(
     nodes,
     concurrency,
-    (node, index) => {
-      context.signal?.throwIfAborted()
-      return decide(context, node, `${kind} ${index + 1}/${nodes.length}`)
+    (node, index, signal) => {
+      signal.throwIfAborted()
+      return decide({ ...context, signal }, node, `${kind} ${index + 1}/${nodes.length}`)
     },
-    (completed) => context.progress?.({ completed, total: nodes.length, label: kind }),
+    {
+      onDone: (completed) => context.progress?.({ completed, total: nodes.length, label: kind }),
+      ...(context.signal ? { parent: context.signal } : {}),
+    },
   )
   const outcomes = await Promise.all(
     decisions.map(async (decision, index): Promise<ScopeOutcome> => {
@@ -531,7 +550,6 @@ export async function boundedIntegrationReview(
   input.log?.(
     `Integration review evidence: ${context.manifest}; ${original.bytes} original UTF-8 bytes; ${nodes.length} exhaustive batches; pinned ${input.base}..${input.head}`,
   )
-  input.progress?.({ completed: 0, total: nodes.length, label: "batch" })
   const leaves = await reviewLevel(context, nodes, "batch", concurrency)
   return finishPartitionedReview(context, leaves, original.bytes, concurrency)
 }

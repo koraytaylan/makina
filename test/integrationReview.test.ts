@@ -5,6 +5,7 @@ import { join } from "node:path"
 import {
   boundedIntegrationFix,
   boundedIntegrationReview,
+  type IntegrationReviewProgress,
   type IntegrationReviewRequest,
   MAX_INTEGRATION_PACKET_BYTES,
   parseIntegrationDecision,
@@ -19,6 +20,7 @@ const SMALL_SCALAR_BYTES = 4
 const PARALLEL_BATCHES = 3
 const SLOW_REVIEW_MS = 20
 const FAST_REVIEW_MS = 1
+const STALL_LIMIT_MS = 10_000
 const BATCH_INDEX = /batch (\d+)\//u
 const ID = "bound-scope"
 const SUMMARY =
@@ -114,19 +116,29 @@ test(
   async () => {
     const h = await fixture("x".repeat(MULTILEVEL_MATERIAL_BYTES))
     const labels: string[] = []
+    const progress: IntegrationReviewProgress[] = []
     expect(
       (
-        await boundedIntegrationReview(h, (request) => {
-          expect(Buffer.byteLength(request.packet)).toBeLessThanOrEqual(
-            MAX_INTEGRATION_PACKET_BYTES,
-          )
-          labels.push(request.label)
-          return accept(request, "S".repeat(LONG_SUMMARY_CHARS))
-        })
+        await boundedIntegrationReview(
+          { ...h, progress: (event) => progress.push(event) },
+          (request) => {
+            expect(Buffer.byteLength(request.packet)).toBeLessThanOrEqual(
+              MAX_INTEGRATION_PACKET_BYTES,
+            )
+            labels.push(request.label)
+            return accept(request, "S".repeat(LONG_SUMMARY_CHARS))
+          },
+        )
       )?.verdict,
     ).toBe("ACCEPT")
     expect(labels.some((label) => label.startsWith("synthesis tier"))).toBe(true)
     expect(labels.at(-1)).toBe("final cross-cutting review")
+    // Every level announces 0/N before its first session completes, so the
+    // dashboard never keeps showing a finished level.
+    const levels = [...new Set(progress.map((event) => event.label))]
+    expect(levels.some((label) => label.startsWith("synthesis tier"))).toBe(true)
+    for (const label of levels)
+      expect(progress.find((event) => event.label === label)?.completed).toBe(0)
   },
   LARGE_TEST_TIMEOUT_MS,
 )
@@ -250,7 +262,7 @@ test("aggregated fix requests stay bounded without dropping late findings or acc
   await small.verify()
 })
 
-test.each(["missing", "wrong", "oversized"])(
+test.each(["missing", "wrong", "oversized", "blank"])(
   "%s coverage receipts cannot accept a batch or launch the final review",
   async (kind) => {
     const h = await fixture()
@@ -261,7 +273,11 @@ test.each(["missing", "wrong", "oversized"])(
         return {
           ...accept(request),
           review_id: kind === "missing" ? undefined : kind === "wrong" ? "stale" : request.id,
-          summary: kind === "oversized" ? "x".repeat(MAX_INTEGRATION_PACKET_BYTES) : SUMMARY,
+          summary:
+            new Map([
+              ["oversized", "x".repeat(MAX_INTEGRATION_PACKET_BYTES)],
+              ["blank", " \n "],
+            ]).get(kind) ?? SUMMARY,
         }
       }),
     ).rejects.toThrow("scope receipt")
@@ -349,4 +365,65 @@ test("batch receipt parsing preserves real rejections and requires the exact sco
   ).toBe("REJECT")
   expect(parseIntegrationDecision('{"verdict":"ACCEPT","findings":[]}')?.verdict).toBe("ACCEPT")
   expect(parseIntegrationDecision("no verdict", ID)).toBeNull()
+})
+
+test("a slow batch never stalls queued batches that an idle reviewer could take", async () => {
+  const h = await fixture("source\n".repeat(MAX_INTEGRATION_PACKET_BYTES * PARALLEL_BATCHES))
+  const total = splitIntegrationMaterial(h.packet).length
+  let othersDone = 0
+  let releaseSlow: () => void = () => undefined
+  const othersFinished = new Promise<void>((resolve) => {
+    releaseSlow = resolve
+  })
+  const verdict = await boundedIntegrationReview({ ...h, concurrency: 2 }, async (request) => {
+    const index = Number(BATCH_INDEX.exec(request.label)?.[1]) - 1
+    if (index === 0) {
+      // Static striping would queue later batches behind this one and never finish.
+      await Promise.race([
+        othersFinished,
+        new Promise((_resolve, reject) =>
+          setTimeout(() => reject(new Error("queued batches stalled")), STALL_LIMIT_MS),
+        ),
+      ])
+    } else if (request.label.startsWith("batch") && ++othersDone === total - 1) releaseSlow()
+    return accept(request)
+  })
+  expect(verdict?.verdict).toBe("ACCEPT")
+  expect(othersDone).toBe(total - 1)
+})
+
+test("a failed batch aborts in-flight siblings, starts no new scope and keeps its own error", async () => {
+  const h = await fixture("source\n".repeat(MAX_INTEGRATION_PACKET_BYTES * PARALLEL_BATCHES))
+  const labels: string[] = []
+  let siblingSignal: AbortSignal | undefined
+  await expect(
+    boundedIntegrationReview({ ...h, concurrency: 2 }, async (request) => {
+      labels.push(request.label)
+      const index = Number(BATCH_INDEX.exec(request.label)?.[1]) - 1
+      if (index === 1) {
+        siblingSignal = request.signal
+        await new Promise((resolve) => request.signal?.addEventListener("abort", resolve))
+        throw new Error("sibling session cancelled")
+      }
+      await new Promise((resolve) => setTimeout(resolve, FAST_REVIEW_MS))
+      throw new Error("provider.invalid-request HTTP 413")
+    }),
+  ).rejects.toThrow("HTTP 413")
+  expect(siblingSignal?.aborted).toBe(true)
+  expect(labels).toHaveLength(2)
+})
+
+test("receipt parsing uses the authoritative verdict object and rejects an unbounded summary", () => {
+  const receipt = { verdict: "ACCEPT", findings: [], review_id: ID, summary: SUMMARY }
+  const quoted = `Example: {"verdict":"REJECT","findings":[]}\n${JSON.stringify(receipt)}`
+  expect(parseIntegrationDecision(quoted, ID)).toEqual({
+    verdict: "ACCEPT",
+    findings: [],
+    review_id: ID,
+    summary: SUMMARY,
+  })
+  expect(parseIntegrationDecision(JSON.stringify({ ...receipt, summary: "\t \n" }), ID)).toBeNull()
+  expect(
+    parseIntegrationDecision(JSON.stringify({ ...receipt, summary: ["not", "text"] }), ID),
+  ).toBeNull()
 })
