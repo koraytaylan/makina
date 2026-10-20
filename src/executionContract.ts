@@ -1,8 +1,6 @@
-import { realpath } from "node:fs/promises"
-import { isAbsolute, relative, sep } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { parsePlanChecks, pendingTasks } from "./planChecks.ts"
-import { PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
+import { canonicalCheckoutChild, PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
 import type { ExecutionCheck, ExecutionConstraint, Gate, Plan, Task } from "./types.ts"
 
 export const INTEGRATION_EXECUTION = "$integration"
@@ -58,11 +56,9 @@ function defaultPlanRecordPrefix(plan: Pick<Plan, "slug">): string {
  * @throws {Error} When the plan directory is not strictly inside the checkout.
  */
 export async function planRecordPrefix(root: string, plan: Pick<Plan, "dir">): Promise<string> {
-  const [canonicalRoot, canonicalPlan] = await Promise.all([realpath(root), realpath(plan.dir)])
-  const rel = relative(canonicalRoot, canonicalPlan)
-  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
-    throw new Error(`plan record must be inside the checkout: ${plan.dir}`)
-  return `${rel.split(sep).join("/")}/`
+  const child = await canonicalCheckoutChild(root, plan.dir)
+  if (child === undefined) throw new Error(`plan record must be inside the checkout: ${plan.dir}`)
+  return `${child.rel}/`
 }
 
 /** Require literal checkout-relative file paths; fixture seeding never writes Git or factory state. */
