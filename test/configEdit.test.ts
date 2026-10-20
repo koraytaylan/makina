@@ -104,6 +104,15 @@ describe("factory.toml editor input validation", () => {
     }
   })
 
+  test("refuses a base branch with leading or trailing whitespace", () => {
+    for (const branch of [" main", "main ", "\u00a0main", " "]) {
+      expect(() => validatedConfigValues({ base_branch: branch })).toThrow(
+        "base_branch must not have leading or trailing whitespace",
+      )
+      expect(() => editedConfig(WITH_EVERYTHING, { base_branch: branch })).toThrow(ConfigEditError)
+    }
+  })
+
   test("refuses unknown keys and non-object settings", () => {
     expect(() => validatedConfigValues({ gates: [] })).toThrow("unknown setting 'gates'")
     for (const values of [null, [], "concurrency = 2", 2]) {

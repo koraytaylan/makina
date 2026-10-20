@@ -100,6 +100,11 @@ test("fails closed on invalid values", () => {
   expect(() => parseFactoryConfig('land_strategy = "rebase"')).toThrow(regexPattern6)
   expect(() => parseFactoryConfig('task_grain = "tiny"')).toThrow(regexPattern14)
   expect(() => parseFactoryConfig('base_branch = ""')).toThrow(regexPattern2)
+  for (const branch of [" main", "main ", " "]) {
+    expect(() => parseFactoryConfig(`base_branch = "${branch}"`)).toThrow(
+      "base_branch must not have leading or trailing whitespace",
+    )
+  }
   expect(() => parseFactoryConfig("[caps]\ngate_iterations = 0")).toThrow(regexPattern4)
   expect(() => parseFactoryConfig("[caps]\nreviewer_iterations = 0")).toThrow(regexPattern13)
   expect(() =>

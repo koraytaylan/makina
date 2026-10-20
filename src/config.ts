@@ -58,8 +58,10 @@ export async function writeFactoryConfigText(root: string, text: string): Promis
     // chmod is exact; a creation mode would be narrowed by the process umask.
     if (mode !== undefined) await chmod(temporary, mode)
     await rename(temporary, target)
-  } finally {
+  } catch (error) {
+    // Only a failed write, chmod or rename leaves the temporary file behind.
     await rm(temporary, { force: true })
+    throw error
   }
 }
 
@@ -147,8 +149,15 @@ function applyBaseBranch(value: unknown, config: FactoryConfig): void {
     throw new ConfigError("factory.toml: base_branch must be a string")
   }
   if (typeof value === "string") {
-    if (value.trim() === "") {
+    if (value === "") {
       throw new ConfigError("factory.toml: base_branch must not be empty")
+    }
+    // Git ref names cannot carry surrounding whitespace; accepting it would make
+    // every later branch comparison fail with a misleading checkout error.
+    if (value !== value.trim()) {
+      throw new ConfigError(
+        "factory.toml: base_branch must not have leading or trailing whitespace",
+      )
     }
     config.baseBranch = value
   }

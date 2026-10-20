@@ -23,6 +23,22 @@ type ConfigEditKey = (typeof CONFIG_EDIT_KEYS)[number]
 const CONTROL_CHARACTER = /\p{Cc}/u
 
 /**
+ * Accept a branch name that can be written as one TOML scalar and matched by
+ * later Git comparisons. The TUI trims before writing, so the headless tool
+ * must not store surrounding whitespace that no branch name can ever carry.
+ * @throws {ConfigEditError} When the value is empty, has surrounding whitespace, or contains control characters.
+ */
+function validatedBaseBranch(value: unknown): string {
+  if (typeof value !== "string" || value === "" || CONTROL_CHARACTER.test(value)) {
+    throw new ConfigEditError("base_branch must be a non-empty string without control characters")
+  }
+  if (value !== value.trim()) {
+    throw new ConfigEditError("base_branch must not have leading or trailing whitespace")
+  }
+  return value
+}
+
+/**
  * Narrow untrusted editor input to typed values, refusing unknown keys and
  * any value whose type could not be emitted as exactly one TOML scalar.
  * @throws {ConfigEditError} When the input is not an object of known, well-typed settings.
@@ -40,16 +56,7 @@ export function validatedConfigValues(values: unknown): ConfigValues {
   }
   const { base_branch: baseBranch, land_strategy: landStrategy, concurrency } = input
   const result: ConfigValues = {}
-  if (baseBranch !== undefined) {
-    if (
-      typeof baseBranch !== "string" ||
-      baseBranch.trim() === "" ||
-      CONTROL_CHARACTER.test(baseBranch)
-    ) {
-      throw new ConfigEditError("base_branch must be a non-empty string without control characters")
-    }
-    result.base_branch = baseBranch
-  }
+  if (baseBranch !== undefined) result.base_branch = validatedBaseBranch(baseBranch)
   if (landStrategy !== undefined) {
     if (landStrategy !== "squash" && landStrategy !== "merge") {
       throw new ConfigEditError("land_strategy must be 'squash' or 'merge'")
