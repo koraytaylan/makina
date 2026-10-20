@@ -31,7 +31,13 @@ import {
   planningReviewPrompt,
 } from "./planningPrompts.ts"
 import type { PlanBrief, PlanningAttachments, PlanningRun } from "./planningTypes.ts"
-import { PLAN_DOCUMENTS, PLAN_RECORDS_ROOT, planDirPath, planRecordDir } from "./planPaths.ts"
+import {
+  PLAN_DOCUMENTS,
+  PLAN_RECORDS_ROOT,
+  planDirPath,
+  planRecordDir,
+  TASK_PACKETS_DIRECTORY,
+} from "./planPaths.ts"
 import { foldSequentially, forEachSequentially } from "./sequential.ts"
 import {
   boundedTurn,
@@ -647,8 +653,11 @@ export class Planning {
     feedback: string,
   ): Promise<void> {
     const path = planDirPath(run.record.directory, plan.slug)
-    await safePlanningParents(run.record.directory, `${planRecordDir(plan.slug)}/tasks`)
-    await mkdir(join(path, "tasks"), { recursive: true })
+    await safePlanningParents(
+      run.record.directory,
+      `${planRecordDir(plan.slug)}/${TASK_PACKETS_DIRECTORY}`,
+    )
+    await mkdir(join(path, TASK_PACKETS_DIRECTORY), { recursive: true })
     await this.planPass(parent, run, plan, { feedback, round: 0 })
   }
 
@@ -722,7 +731,7 @@ export class Planning {
     plan: PlanBrief,
     reply: string,
   ): Promise<void> {
-    const directory = `${planRecordDir(plan.slug)}/tasks`
+    const directory = `${planRecordDir(plan.slug)}/${TASK_PACKETS_DIRECTORY}`
     if (![...run.packetFiles].some((path) => path.startsWith(`${directory}/`)))
       throw new Error(
         `planning author produced no task packets for ${plan.slug}: ${replyExcerpt(reply)}`,
@@ -937,7 +946,7 @@ export class Planning {
     binding.release?.()
     binding.release = undefined
     try {
-      const path = `${planRecordDir(plan.slug)}/tasks/${file}`
+      const path = `${planRecordDir(plan.slug)}/${TASK_PACKETS_DIRECTORY}/${file}`
       const result = await this.role(parent, run, {
         title: `Reviewer packet author: ${plan.slug}/${file}`,
         prompt: packetPrompt(plan.slug, file, input.instructions),
@@ -966,7 +975,7 @@ export class Planning {
    * @throws {CorrectablePlanningRequest} When no tracked packet has that name.
    */
   private async retire(run: PlanningRun, plan: PlanBrief, file: string): Promise<unknown> {
-    const path = `${planRecordDir(plan.slug)}/tasks/${file}`
+    const path = `${planRecordDir(plan.slug)}/${TASK_PACKETS_DIRECTORY}/${file}`
     const directory = run.record.directory
     // Rejects symlinked parents or a symlinked packet before anything is removed.
     await inspectPlanningFile(directory, path)

@@ -11,9 +11,19 @@ import { planDirectoryPattern } from "./patterns.ts"
 export const PLAN_RECORDS_ROOT = "docs/plans"
 /**
  * Documents every plan record directory must hold, in the canonical review
- * order; task packets under `tasks/` follow them.
+ * order; task packets under {@link TASK_PACKETS_DIRECTORY} follow them.
  */
 export const PLAN_DOCUMENTS: readonly string[] = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
+/** Directory, relative to a plan's record directory, that holds its task packets. */
+export const TASK_PACKETS_DIRECTORY = "tasks"
+/** File name of one task packet, from the extension-free `file` a task carries. */
+export function taskPacketName(file: string): string {
+  return `${file}.md`
+}
+/** One task packet's path relative to its plan's record directory, with `/` separators. */
+export function taskPacketRelPath(file: string): string {
+  return `${TASK_PACKETS_DIRECTORY}/${taskPacketName(file)}`
+}
 /** File name of the cross-plan completion roll-up board inside {@link PLAN_RECORDS_ROOT}. */
 const ROLLUP_FILE = "STATUS.md"
 /** Repository-relative path of the cross-plan completion roll-up board. */

@@ -6,7 +6,7 @@ import process from "node:process"
 import { compareCodeUnits } from "./compare.ts"
 import { git, isGitRepo } from "./git.ts"
 import { decimalArgumentPattern, PLAN_NUMBER_WIDTH, planDirectoryPattern } from "./patterns.ts"
-import { PLAN_DOCUMENTS, plansDirPath } from "./planPaths.ts"
+import { PLAN_DOCUMENTS, plansDirPath, TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 
 const REPOSITORY_HASH_LENGTH = 8
 const DECIMAL_RADIX = 10
@@ -184,7 +184,8 @@ export function planDocOrder(paths: string[]): string[] {
     if (doc >= 0) {
       return doc
     }
-    return path.startsWith("tasks/") || path.includes("/tasks/")
+    return path.startsWith(`${TASK_PACKETS_DIRECTORY}/`) ||
+      path.includes(`/${TASK_PACKETS_DIRECTORY}/`)
       ? TASK_PACKET_SORT_ORDER
       : OTHER_FILE_SORT_ORDER
   }

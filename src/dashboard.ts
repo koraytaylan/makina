@@ -15,7 +15,7 @@ import {
   readPlanningRecord,
 } from "./planningBranch.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
-import { planDirPath, plansDirPath } from "./planPaths.ts"
+import { planDirPath, plansDirPath, TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
 
 /** Tolerant task display record; unknown status keeps malformed or historical packets visible. */
@@ -127,7 +127,7 @@ export interface ObservedRunState {
 
 const MARKDOWN_FILE_PATTERN = /\.md$/iu
 /** Exact lowercase `tasks/` directory, like every tree and footer reader; any extension case. */
-const TASK_PACKET_PATTERN = /^tasks\/(?<file>[^/]+\.[Mm][Dd])$/u
+const TASK_PACKET_PATTERN = new RegExp(`^${TASK_PACKETS_DIRECTORY}/(?<file>[^/]+\\.[Mm][Dd])$`, "u")
 
 /** Entry identity and labels for a directory whose listing failed for a reason other than absence. */
 interface UnreadableDirectory {
@@ -185,7 +185,7 @@ function displayTask(file: string, text: string, checkpoint?: Checkpoint): Dashb
   const publishedStatus = taskStatus(frontmatter.status)
   return {
     id,
-    filePath: `tasks/${file}`,
+    filePath: `${TASK_PACKETS_DIRECTORY}/${file}`,
     title: typeof frontmatter.title === "string" ? frontmatter.title : file,
     status: publishedStatus === "done" || !runStage ? publishedStatus : stageStatus[runStage],
     ...(runStage ? { stage: runStage } : {}),
@@ -212,7 +212,7 @@ function packetTasks(
  * and malformed packets stay visible instead of failing the whole plan.
  */
 export async function readPlanTasks(planDir: string): Promise<DashboardTask[]> {
-  const tasksDir = join(planDir, "tasks")
+  const tasksDir = join(planDir, TASK_PACKETS_DIRECTORY)
   const entries = await readdir(tasksDir, { withFileTypes: true }).catch(() => [])
   const packets = await Promise.all(
     entries

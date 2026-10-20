@@ -12,7 +12,7 @@ import {
   workstreamNumberPattern,
 } from "./patterns.ts"
 import { parsePlanChecks } from "./planChecks.ts"
-import { PLAN_DOCUMENTS } from "./planPaths.ts"
+import { PLAN_DOCUMENTS, TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 import { canonicalTouch, REPOSITORY_ROOT, touchesOverlap } from "./touchClaims.ts"
 import {
   isImplementationRole,
@@ -312,9 +312,9 @@ export async function validatePlan(
     return { issues: [planDirectoryIssue(planDir, entries)] }
   }
   const issues: string[] = [...requiredDocumentIssues(entries)]
-  if (!entries.includes("tasks")) {
+  if (!entries.includes(TASK_PACKETS_DIRECTORY)) {
     issues.push(
-      "plan has no tasks/ directory — historical monolithic task-list plans are inert records, not executable inputs",
+      `plan has no ${TASK_PACKETS_DIRECTORY}/ directory — historical monolithic task-list plans are inert records, not executable inputs`,
     )
   }
   const scope = entries.includes("PLAN.md")
@@ -333,7 +333,7 @@ export async function validatePlan(
     issues.push(...architectureIssues(architectureText))
   }
   const architecture = architectureText ?? ""
-  const taskLoad = await loadPlanTasks(planDir, entries.includes("tasks"), authoring)
+  const taskLoad = await loadPlanTasks(planDir, entries.includes(TASK_PACKETS_DIRECTORY), authoring)
   issues.push(...taskLoad.issues)
   const tasks = taskLoad.tasks
   issues.push(...validateTaskGraph(tasks))
@@ -458,10 +458,10 @@ async function loadPlanTasks(
   if (!hasTaskDirectory) {
     return { tasks: [], issues: [] }
   }
-  const taskDir = join(planDir, "tasks")
+  const taskDir = join(planDir, TASK_PACKETS_DIRECTORY)
   const entries = await readdir(taskDir).catch((error: unknown) => errorCode(error))
   if (!Array.isArray(entries)) {
-    return { tasks: [], issues: [`tasks/ is unreadable: ${entries}`] }
+    return { tasks: [], issues: [`${TASK_PACKETS_DIRECTORY}/ is unreadable: ${entries}`] }
   }
   const files = entries
     .filter((name) => name.endsWith(".md"))

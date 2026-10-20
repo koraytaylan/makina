@@ -2,7 +2,13 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { canonicalCheckoutChild, PLAN_DOCUMENTS } from "../src/planPaths.ts"
+import {
+  canonicalCheckoutChild,
+  PLAN_DOCUMENTS,
+  TASK_PACKETS_DIRECTORY,
+  taskPacketName,
+  taskPacketRelPath,
+} from "../src/planPaths.ts"
 
 const dirs: string[] = []
 
@@ -56,4 +62,10 @@ test("a missing path cannot be canonicalized", async () => {
 
 test("every plan record requires its three documents in canonical review order", () => {
   expect(PLAN_DOCUMENTS).toEqual(["PLAN.md", "ARCHITECTURE.md", "STATUS.md"])
+})
+
+test("task packets live as Markdown files directly under the plan's tasks directory", () => {
+  expect(TASK_PACKETS_DIRECTORY).toBe("tasks")
+  expect(taskPacketName("0101-add-proof")).toBe("0101-add-proof.md")
+  expect(taskPacketRelPath("0101-add-proof")).toBe("tasks/0101-add-proof.md")
 })

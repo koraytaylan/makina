@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises"
 import { basename, join, relative } from "node:path"
 import { git, gitOk, isAncestor, revParse } from "./git.ts"
 import { normalizeTaskStatus, packetFilenameId, readFrontmatter, withFrontmatter } from "./plan.ts"
-import { PLAN_DOCUMENTS } from "./planPaths.ts"
+import { PLAN_DOCUMENTS, taskPacketRelPath } from "./planPaths.ts"
 import {
   approvedPlanRef,
   planRecordEntries,
@@ -88,7 +88,7 @@ export async function verifyPlanRecordReadiness(root: string, plan: Plan): Promi
   const relPath = relative(root, plan.dir)
   const base = await revParse(root, "HEAD")
   const files = await planRecordEntries(root, base, relPath)
-  const required = [...PLAN_DOCUMENTS, ...plan.tasks.map((task) => `tasks/${task.file}.md`)]
+  const required = [...PLAN_DOCUMENTS, ...plan.tasks.map((task) => taskPacketRelPath(task.file))]
   for (const path of required) {
     if (!files.has(`${relPath}/${path}`)) {
       throw new Error(`approved plan document is not committed: ${relPath}/${path}`)

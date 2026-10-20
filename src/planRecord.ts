@@ -8,6 +8,7 @@ import {
   readFrontmatter,
   withFrontmatter,
 } from "./plan.ts"
+import { TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { documentLineEnding, factoryRunsSections } from "./status.ts"
 import type { Checkpoint } from "./types.ts"
@@ -20,7 +21,7 @@ const BLANK_LINE = /^\s*$/u
 // Text appended after existing content: nothing, or new lines rather than an extended last line.
 const APPENDED_LINES = /^(?:$|\r?\n)/u
 // A packet relative to its plan directory: only its direct `tasks/` children, as the loader reads.
-const TASK_PACKET_RELATIVE = /^tasks\/[^/]+\.md$/u
+const TASK_PACKET_RELATIVE = new RegExp(`^${TASK_PACKETS_DIRECTORY}/[^/]+\\.md$`, "u")
 /**
  * Masked form of a document with no frontmatter left: a NUL never appears in a
  * Markdown record, so this cannot collide with a document's own delimiters.

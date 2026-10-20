@@ -9,6 +9,7 @@ import {
 import { errorMessage } from "./errorMessage.ts"
 import { shortOid } from "./git.ts"
 import { withFrontmatter } from "./plan.ts"
+import { taskPacketRelPath } from "./planPaths.ts"
 import { type FactoryActivity, writeFactoryActivity } from "./progress.ts"
 import type { InstructionFiles } from "./prompts.ts"
 import { repairRunPlanRecord } from "./repair.ts"
@@ -245,7 +246,7 @@ export async function writeTaskStatus(
   task: Task,
   updates: Record<string, string>,
 ): Promise<void> {
-  const path = join(workdir, plan.relPath, "tasks", `${task.file}.md`)
+  const path = join(workdir, plan.relPath, taskPacketRelPath(task.file))
   const text = await readFile(path, "utf8")
   await writeFile(path, withFrontmatter(text, updates))
 }

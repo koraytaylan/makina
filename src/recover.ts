@@ -37,6 +37,9 @@ import {
   PLAN_ROLLUP_RECORD,
   planDirPath,
   planRecordDir,
+  TASK_PACKETS_DIRECTORY,
+  taskPacketName,
+  taskPacketRelPath,
 } from "./planPaths.ts"
 import {
   approvedPlanRef,
@@ -650,7 +653,7 @@ async function assertTaskNotLanded(
   task: Task,
   integrationHead: string,
 ): Promise<void> {
-  const file = `${checkpoint.planDir}/tasks/${task.file}.md`
+  const file = `${checkpoint.planDir}/${taskPacketRelPath(task.file)}`
   if (!(await gitOk(root, ["ls-tree", integrationHead, "--", file])).trim()) return
   if (recordedStatus(await gitOk(root, ["show", `${integrationHead}:${file}`])) === "done")
     throw new Error(
@@ -731,8 +734,11 @@ async function recoveryContext(
   const completed = new Map<string, string>()
   const landed = plan.tasks.filter((task) => checkpoint.tasks[task.id]?.stage === "done")
   await forEachSequentially(landed, async (task) => {
-    const name = `${task.file}.md`
-    const text = await gitOk(root, ["show", `${approved}:${directory}/tasks/${name}`])
+    const name = taskPacketName(task.file)
+    const text = await gitOk(root, [
+      "show",
+      `${approved}:${directory}/${TASK_PACKETS_DIRECTORY}/${name}`,
+    ])
     const document = withFrontmatter(text, {
       status: "done",
       merged_as: JSON.stringify(checkpoint.tasks[task.id]!.landingOid),
@@ -817,7 +823,7 @@ async function recoveryTree(
   const done = new Map(
     [...context.completed].map(([name, oid]): [string, TreeEdit] => [name, { type: "blob", oid }]),
   )
-  return editTree(root, tree, [...recordPath, "tasks"], done)
+  return editTree(root, tree, [...recordPath, TASK_PACKETS_DIRECTORY], done)
 }
 
 /** Keep the checkout's own factory run notes on top of the approved STATUS.md. */
