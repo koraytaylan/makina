@@ -612,6 +612,44 @@ describe("unknown frontmatter keys", () => {
   })
 })
 
+describe("unknown keys inside proof entries", () => {
+  test("a misspelled key inside a PLAN.md proof entry is an authoring issue", async () => {
+    const planDir = await makePlan([TASK("0101-a.md", "a")], {
+      plan: '---\nobjective: Prove a\nchecks: [{name: c, command: "cargo test", scope: integration}]\npreflight_checks: [{name: p, command: "cargo check"}, {name: q, command: "cargo test", timout_ms: 600000}]\nsetup_checks: [{name: s, command: "cargo fetch", input: [Cargo.lock]}]\n---\n',
+    })
+    const { plan, issues } = await validatePlan(planDir)
+    expect(plan).toBeUndefined()
+    expect(issues).toEqual([
+      "PLAN.md: preflight_checks[1]: unknown key 'timout_ms' (allowed keys: name, command, scope, inputs, timeout_ms) — a misspelled key silently drops its constraint",
+      "PLAN.md: setup_checks[0]: unknown key 'input' (allowed keys: name, command, scope, inputs, timeout_ms) — a misspelled key silently drops its constraint",
+    ])
+  })
+
+  test("a misspelled key inside a task packet proof entry is an authoring issue", async () => {
+    const planDir = await makePlan([
+      TASK("0101-a.md", "a", {
+        checks: '[{name: t, command: "cargo test -p a", timeout_ms: 1000, inputs: [src/**]}]',
+        setup_checks: '[{name: s, command: "cargo fetch", scopes: task}]',
+      }),
+    ])
+    const { issues } = await validatePlan(planDir)
+    expect(issues.filter((issue) => issue.startsWith("0101-a.md:"))).toEqual([
+      "0101-a.md: setup_checks[0]: unknown key 'scopes' (allowed keys: name, command, scope, inputs, timeout_ms) — a misspelled key silently drops its constraint",
+    ])
+  })
+
+  test("structural loading keeps a proof entry with an extra key loadable", async () => {
+    const planDir = await makePlan(
+      [TASK("0101-a.md", "a", { checks: '[{name: t, command: "cargo test -p a", note: x}]' })],
+      {
+        plan: '---\nobjective: Prove a\nchecks: [{name: c, command: "cargo test", owner: x}]\n---\n',
+      },
+    )
+    expect((await loadPlan(planDir)).tasks[0].checks?.[0].name).toBe("t")
+    expect((await validatePlan(planDir, { authoring: false })).issues).toEqual([])
+  })
+})
+
 describe("document structure is read from prose, not substrings", () => {
   const ARCHITECTURE = (invariants: string) =>
     `# architecture\n\n${invariants}\n\n## State\n\nNone — nothing.\n\n## Untrusted inputs\n\nNone — nothing.\n`

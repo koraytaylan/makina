@@ -70,6 +70,12 @@ const PLAN_KEYS = new Set([
   "setup_checks",
   "execution_checks",
 ])
+/** Every key a proof entry (`checks`, `setup_checks`, `preflight_checks`) defines. */
+const GATE_KEYS = new Set(["name", "command", "scope", "inputs", "timeout_ms"])
+/** PLAN.md proof lists parsed as plain gates; `execution_checks` names its own undeclared fields. */
+const PLAN_GATE_FIELDS = ["checks", "preflight_checks", "setup_checks"] as const
+/** Task-packet proof lists parsed as plain gates. */
+const TASK_GATE_FIELDS = ["checks", "setup_checks"] as const
 const STATUS_SEPARATOR_PATTERN = /[\s-]+/gu
 const INVARIANT_ROW_PATTERN = /^\|\s*(INV-\d+)\s*\|/gmu
 const INVARIANT_REFERENCE_PATTERN = /INV-\d+/gu
@@ -199,7 +205,11 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
     issues.push("PLAN.md: depends_on contains duplicate plan slugs")
   }
   if (authoring) {
-    issues.push(...unknownKeyIssues(meta, PLAN_KEYS).map((issue) => `PLAN.md: ${issue}`))
+    issues.push(
+      ...[...unknownKeyIssues(meta, PLAN_KEYS), ...proofEntryKeyIssues(meta, PLAN_GATE_FIELDS)].map(
+        (issue) => `PLAN.md: ${issue}`,
+      ),
+    )
   }
   return {
     status: status ?? "todo",
@@ -257,14 +267,45 @@ function parseDocumentChecks(meta: Record<string, unknown>, issues: string[]) {
   }
 }
 
-/** Report keys outside a document's contract; a typo would otherwise silently drop a constraint. */
-function unknownKeyIssues(meta: Record<string, unknown>, allowed: Set<string>): string[] {
+/**
+ * Report keys outside a document's contract; a typo would otherwise silently drop a constraint.
+ * @param noun What a key is called in the message, such as `frontmatter key` or `key`.
+ */
+function unknownKeyIssues(
+  meta: Record<string, unknown>,
+  allowed: Set<string>,
+  noun = "frontmatter key",
+): string[] {
   return Object.keys(meta)
     .filter((key) => !allowed.has(key))
     .map(
       (key) =>
-        `unknown frontmatter key '${key}' (allowed keys: ${[...allowed].join(", ")}) — a misspelled key silently drops its constraint`,
+        `unknown ${noun} '${key}' (allowed keys: ${[...allowed].join(", ")}) — a misspelled key silently drops its constraint`,
     )
+}
+
+/**
+ * Report authoring typos inside a proof list's entries: the gate parser reads
+ * only its declared fields, so a misspelled `timeout_ms` or `inputs` would
+ * otherwise run the proof under the host default timeout or uncached.
+ * Malformed lists and entries are left to the gate parser's own issue.
+ */
+function gateEntryKeyIssues(value: unknown, field: string): string[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  return value.flatMap((entry, index) =>
+    typeof entry === "object" && entry !== null && !Array.isArray(entry)
+      ? unknownKeyIssues(entry as Record<string, unknown>, GATE_KEYS, "key").map(
+          (issue) => `${field}[${index}]: ${issue}`,
+        )
+      : [],
+  )
+}
+
+/** Authoring-only typo issues for every listed proof field of a document's frontmatter. */
+function proofEntryKeyIssues(meta: Record<string, unknown>, fields: readonly string[]): string[] {
+  return fields.flatMap((field) => gateEntryKeyIssues(meta[field], field))
 }
 
 /** Validation result with a usable plan only when no independent authoring issues remain. */
@@ -836,7 +877,11 @@ async function parseTask(path: string, name: string, authoring: boolean): Promis
   const proofs = parseTaskProofs(meta, where)
   issues.push(...metadata.issues, ...bodyValidation.issues, ...proofs.issues)
   if (authoring) {
-    issues.push(...unknownKeyIssues(meta, TASK_KEYS).map(where))
+    issues.push(
+      ...[...unknownKeyIssues(meta, TASK_KEYS), ...proofEntryKeyIssues(meta, TASK_GATE_FIELDS)].map(
+        where,
+      ),
+    )
   }
   if (issues.length > 0 || !metadata.fields) {
     return { issues }
