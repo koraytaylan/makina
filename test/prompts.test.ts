@@ -183,7 +183,15 @@ test("the final integration review names minor findings as its only follow-up ch
 })
 
 test("integration review treats a recorded owner authorization as approved plan context", () => {
-  expect(packets.integration).toContain("AUTHORIZATION.md")
+  expect(packets.integration).toContain(
+    "- /repo/docs/plans/0001-add-proof/AUTHORIZATION.md (owner authorization record; read when present)",
+  )
+  expect(packets.integration).toContain(
+    "the host records the exact authorization in AUTHORIZATION.md and aligns the saved baseline",
+  )
+  expect(integrationFixPacket([], 1, "/repo")).toContain(
+    "Owner-authorized amendments recorded in the plan's AUTHORIZATION.md are approved context",
+  )
   expect(packets.integration).toContain("Owner-authorized")
   expect(packets.integration).toContain("supersedes the earlier criterion")
   expect(packets.integration).toContain("Do not report the amendment itself as a finding")
