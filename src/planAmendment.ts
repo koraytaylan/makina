@@ -15,7 +15,6 @@ import {
   spawnTrackedSession,
 } from "./factoryContext.ts"
 import { git, gitOk, revParse, shortOid } from "./git.ts"
-import { findingPath } from "./integrationFix.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
 import { loadPlan } from "./plan.ts"
 import { integrationChecks } from "./planChecks.ts"
@@ -24,6 +23,7 @@ import { planAmendmentPacket } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { promptAndExtract, roleMilestone } from "./sessions.ts"
 import type { Checkpoint, Finding, IntegrationProgress, Plan } from "./types.ts"
+import { findingPath } from "./verdict.ts"
 import { architectVerificationRules } from "./verification.ts"
 
 /** One owner-authorized amendment escalation per run; a second protected-record finding fails closed. */

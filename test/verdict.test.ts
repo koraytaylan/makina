@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Finding } from "../src/types.ts"
-import { parseVerdict, parseVerdictRecord } from "../src/verdict.ts"
+import { findingPath, parseVerdict, parseVerdictRecord } from "../src/verdict.ts"
 
 const fencedVerdict = (payload: unknown): string => `\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``
 
@@ -250,4 +250,13 @@ describe("authoritative verdict record", () => {
     expect(parseVerdictRecord(text)).toBeNull()
     expect(parseVerdict(text)).toBeNull()
   })
+})
+
+test("a finding path drops its locator and normalizes one spelling per file", () => {
+  const path = (file: string) => findingPath({ title: "issue", file })
+  expect(path(" ./src//a.ts:12:4 ")).toBe("src/a.ts")
+  expect(path(".\\src\\a.ts:12-20")).toBe("src/a.ts")
+  expect(path("././src/a.ts")).toBe("src/a.ts")
+  expect(path("src/a.ts")).toBe("src/a.ts")
+  expect(findingPath({ title: "issue" })).toBe("")
 })
