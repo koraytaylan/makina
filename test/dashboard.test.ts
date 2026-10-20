@@ -140,8 +140,9 @@ test("isolates invalid planning records and never probes Git for approved batche
   expect(plans[0]?.checkpointError).toStartWith("invalid planning record: moved.json: ")
   expect(plans[1]?.checkpointError).toStartWith("invalid planning record: broken.json: ")
   // The strict reader's own prefix is not repeated inside the dashboard's.
-  for (const plan of plans.slice(0, 2))
+  for (const plan of plans.slice(0, 2)) {
     expect(plan.checkpointError?.match(/invalid planning record/gu)).toHaveLength(1)
+  }
   expect(plans[2]).toMatchObject({ planningBranch: batch.branch, execution: "not started" })
   expect(probe.mock.calls.map(([, branch]) => branch)).toEqual([batch.branch])
 })
@@ -178,8 +179,8 @@ test("shows pending batches from every checkout key, including legacy linked-che
     plans: [{ slug: "0002-legacy-plan", objective: "Keyed by checkout", dependsOn: [] }],
   })
 
-  for (const checkout of [root, linked]) {
-    const plans = await loadDashboardPlans(checkout)
+  const listings = await Promise.all([root, linked].map(loadDashboardPlans))
+  for (const plans of listings) {
     expect(
       plans.map((plan) => [plan.slug, plan.planningBranch, plan.invalidRecord ?? false]),
     ).toEqual([
