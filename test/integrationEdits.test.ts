@@ -7,7 +7,6 @@ import {
   integrationEditsFingerprint,
   integrationEditsSnapshot,
   protectedPlanRecordsDirty,
-  readCheckoutEntry,
 } from "../src/integrationEdits.ts"
 
 const roots: string[] = []
@@ -120,15 +119,14 @@ test("fingerprints refuse an untracked nested repository instead of silently ski
   )
 })
 
-test("checkout entries distinguish missing, unsupported, file and symlink paths", async () => {
+test("fingerprints pin HEAD even when a new commit leaves every relative diff unchanged", async () => {
   const root = await repository()
-  await symlink("tracked.ts", join(root, "link"))
-  expect(await readCheckoutEntry(join(root, "absent"))).toEqual({ kind: "missing" })
-  expect((await readCheckoutEntry(join(root, "docs"))).kind).toBe("unsupported")
-  const file = await readCheckoutEntry(join(root, "tracked.ts"))
-  expect(file.kind === "content" && file.content.toString()).toBe("export {}\n")
-  const link = await readCheckoutEntry(join(root, "link"))
-  expect(link.kind === "content" && link.content.toString()).toBe("tracked.ts")
+  await writeFile(join(root, "tracked.ts"), "export const dirty = true\n")
+  const before = await integrationEditsFingerprint(root)
+  const diff = await gitOk(root, ["diff", "HEAD"])
+  await gitOk(root, ["commit", "--allow-empty", "-qm", "test: same tree, new HEAD"])
+  expect(await gitOk(root, ["diff", "HEAD"])).toBe(diff)
+  expect(await integrationEditsFingerprint(root)).not.toBe(before)
 })
 
 test("fingerprints ignore user diff color, external diff and textconv configuration", async () => {

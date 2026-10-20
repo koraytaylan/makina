@@ -1,32 +1,8 @@
 import { createHash } from "node:crypto"
-import { lstat, readFile, readlink } from "node:fs/promises"
-import { join } from "node:path"
-import { SNAPSHOT_DIFF } from "./checkoutSnapshot.ts"
+import { frameRecord, SNAPSHOT_DIFF, snapshotEntry } from "./checkoutSnapshot.ts"
 import { gitOk } from "./git.ts"
 import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
-
-/** One checkout path's on-disk identity, read without following symlinks. */
-export type CheckoutEntry =
-  | { kind: "missing" }
-  | { kind: "unsupported"; mode: number }
-  | { kind: "content"; mode: number; content: Buffer }
-
-/**
- * Read a checkout path for fingerprinting: a regular file's bytes, a symlink's
- * target text, `missing` when absent, or `unsupported` for any other type
- * (directories such as untracked nested repositories, FIFOs, sockets, devices).
- * @throws {Error} For filesystem errors other than a missing path.
- */
-export async function readCheckoutEntry(file: string): Promise<CheckoutEntry> {
-  const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-  })
-  if (!info) return { kind: "missing" }
-  if (!(info.isFile() || info.isSymbolicLink())) return { kind: "unsupported", mode: info.mode }
-  const content = info.isSymbolicLink() ? Buffer.from(await readlink(file)) : await readFile(file)
-  return { kind: "content", mode: info.mode, content }
-}
 
 /** Whether a checkout has any staged, unstaged or untracked change under the plan records. */
 export async function protectedPlanRecordsDirty(directory: string): Promise<boolean> {
@@ -52,32 +28,35 @@ export async function integrationEditsSnapshot(directory: string): Promise<strin
  * uses it to pin an overlay that may still contain a lost fixer's unauthorized
  * plan-record edit; the host discards those records under its run lock before
  * preserving the implementation remainder.
- * @throws {Error} When an untracked entry is not a regular file or symlink, or vanishes mid-read.
+ * @throws {Error} When an untracked entry is not a regular file or symlink, or vanishes or is
+ *   swapped for a link while being read.
  */
 export async function integrationEditsFingerprint(directory: string): Promise<string> {
   const hash = createHash("sha256")
   const streams = await Promise.all(
     [
+      // HEAD first: relative diffs alone cannot tell a moved HEAD from unchanged edits.
+      ["rev-parse", "--verify", "HEAD"],
       ["status", "--porcelain", "--untracked-files=all", "-z"],
       [...SNAPSHOT_DIFF, "HEAD"],
       [...SNAPSHOT_DIFF, "--cached", "HEAD"],
     ].map((args) => gitOk(directory, args)),
   )
-  for (const text of streams) {
-    // Each stream is framed so staged/unstaged state cannot collide.
-    hash.update(`${Buffer.byteLength(text)}:`).update(text)
-  }
+  // Each stream is length-framed so HEAD, staged and unstaged state cannot collide.
+  for (const text of streams) frameRecord(hash, text)
   const paths = (await gitOk(directory, ["ls-files", "--others", "--exclude-standard", "-z"]))
     .split("\0")
     .filter(Boolean)
     .sort()
+  frameRecord(hash, String(paths.length))
   await forEachSequentially(paths, async (path) => {
-    const entry = await readCheckoutEntry(join(directory, path))
+    // Never follows links or blocks on a FIFO, and streams file bytes with bounded memory.
+    const entry = await snapshotEntry(directory, path)
     if (entry.kind === "missing")
       throw new Error(`refused: interrupted integration file disappeared while pinning: ${path}`)
-    if (entry.kind === "unsupported")
+    if (entry.kind === "directory" || entry.kind === "special")
       throw new Error(`refused: unsupported interrupted integration file: ${path}`)
-    hash.update(JSON.stringify([path, entry.mode, entry.content.length])).update(entry.content)
+    frameRecord(hash, JSON.stringify(entry))
   })
   return hash.digest("hex")
 }
