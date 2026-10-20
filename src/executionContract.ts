@@ -13,8 +13,11 @@ import {
 
 export const INTEGRATION_EXECUTION = "$integration"
 
+/** Plan-record subdirectory holding approved execution fixture sources. */
+export const EXECUTION_DIRECTORY = "execution"
+
 /** Fixture sources are approved plan artifacts under this plan-record subdirectory. */
-export const EXECUTION_FIXTURE_DIRECTORY = "execution/"
+export const EXECUTION_FIXTURE_DIRECTORY = `${EXECUTION_DIRECTORY}/`
 
 /**
  * Private harness scratch prefix: the only factory-state location a fixture may

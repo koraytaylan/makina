@@ -5,7 +5,11 @@ import { isDeepStrictEqual } from "node:util"
 import { frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { EXECUTION_FIXTURE_DIRECTORY, planRecordPrefix } from "./executionContract.ts"
+import {
+  EXECUTION_DIRECTORY,
+  EXECUTION_FIXTURE_DIRECTORY,
+  planRecordPrefix,
+} from "./executionContract.ts"
 import { type ReadinessModelLookup, verifyPlanningExecution } from "./feasibility.ts"
 import { gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
 import { jsonSpans } from "./jsonSpans.ts"
@@ -1188,7 +1192,7 @@ async function inspectPlanningFile(root: string, path: string): Promise<string |
 function planDocumentPaths(slug: string): string[] {
   return [
     ...PLAN_DOCUMENTS.map((file) => `${planRecordDir(slug)}/${file}`),
-    `${planRecordDir(slug)}/execution`,
+    `${planRecordDir(slug)}/${EXECUTION_DIRECTORY}`,
   ]
 }
 
