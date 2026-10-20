@@ -89,6 +89,9 @@ into that command only, not every future acceptance gate.
 
 Structural parsing/`makina_validate_plan` is separate from readiness, so older
 records can be read and recovered before their execution evidence is repaired.
+The validator also reports static baseline-source gaps in execution witnesses
+(missing or non-regular constraint and fixture sources) without executing the
+proofs, so authors can fix them before spending a full authoring/review pass.
 Saved-run readiness verifies owned clean integration history, landing OIDs and
 matching completion records, then excludes accepted tasks only in an in-memory
 view and uses the pinned integration revision for fresh-checkout witnesses;
@@ -514,7 +517,9 @@ issue at once: layout, frontmatter, the task DAG, architecture declarations,
 invariant closure (every INV id proved by some task; no task citing an
 undeclared one), and intern grain (one owner per file, at most six steps, no
 whole-tree globs on construction tasks, no compound package-proof Done whens,
-duplicate ids, cycles, all-gated plans).
+duplicate ids, cycles, all-gated plans). It additionally reports every execution
+witness source or fixture that is absent or not a regular file at the baseline
+revision, without executing those proofs.
 
 **Task breakdown and review.** The planner and independent plan reviewers require
 junior-friendly packets, each achieving exactly one outcome with its own proof

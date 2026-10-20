@@ -10,7 +10,7 @@ import { jsonSpans } from "./jsonSpans.ts"
 import { validatePlan } from "./plan.ts"
 import {
   createPlanningBranch,
-  initialPlanningIssue,
+  initialPlanningIssues,
   listPlanningRecords,
   safePlanningParents,
   savePlanningRecord,
@@ -494,8 +494,9 @@ export class Planning {
     else if (
       JSON.stringify([...validated.dependsOn].sort()) === JSON.stringify([...plan.dependsOn].sort())
     ) {
-      const initialIssue = await initialPlanningIssue(validated, run.config)
-      if (initialIssue) feedback = initialIssue
+      const initialIssues = await initialPlanningIssues(validated, run.config, run.record.directory)
+      if (initialIssues.length > 0)
+        feedback = `Static readiness failed:\n${initialIssues.join("\n")}`
       else {
         try {
           const proof = await verifyPlanningExecution(

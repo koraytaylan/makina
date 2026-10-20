@@ -2,6 +2,7 @@ import { copyFile, lstat, mkdir, rm } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { buildDirectory, executionEnvironment } from "./execution.ts"
+import { executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue, INTEGRATION_EXECUTION } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
 import { gitOk, revParse } from "./git.ts"
@@ -20,6 +21,8 @@ export async function runExecutionChecks(
   signal?.throwIfAborted()
   const issue = executionIssue(plan)
   if (issue) throw new Error(issue)
+  const baselineIssues = await executionBaselineIssues(root, plan, options)
+  if (baselineIssues.length > 0) throw new Error(baselineIssues.join("\n"))
   const proof: string[] = []
   await (plan.executionChecks ?? []).reduce(async (previous, check) => {
     await previous

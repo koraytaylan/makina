@@ -5,6 +5,7 @@ import process from "node:process"
 import { existingPlans, nextPlanNumber } from "./author.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { repoKey } from "./drafts.ts"
+import { executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue } from "./executionContract.ts"
 import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
 import { branchExists, currentBranch, git, gitOk, revParse, statusClean } from "./git.ts"
@@ -209,8 +210,14 @@ export async function validatePlanningRecord(
         join(record.directory, "docs", "plans", brief.slug),
       )
       if (!plan) throw new Error(`invalid plan ${brief.slug}: ${issues.join("; ")}`)
-      const initialIssue = await initialPlanningIssue(plan, config)
-      if (initialIssue) throw new Error(initialIssue)
+      // The second approval check runs on a staged squash merge before its commit;
+      // approvalPreflight revalidates executable sources against that committed HEAD.
+      const initialIssues = await initialPlanningIssues(
+        plan,
+        config,
+        checkDiff ? record.directory : undefined,
+      )
+      if (initialIssues.length > 0) throw new Error(initialIssues.join("\n"))
       if (
         JSON.stringify([...plan.dependsOn].sort()) !== JSON.stringify([...brief.dependsOn].sort())
       )
@@ -229,27 +236,48 @@ export async function validatePlanningRecord(
     throw new Error("planning branch changed files outside its assigned plans")
 }
 
-/** Authoring cannot fabricate execution progress or pre-complete future implementation. */
+/**
+ * Authoring cannot fabricate execution progress or pre-complete future
+ * implementation. When the checkout is supplied, also reject execution-witness
+ * sources and fixtures that do not exist at the baseline they claim to prove,
+ * returning every static issue in one pass instead of one per authoring round.
+ */
+export async function initialPlanningIssues(
+  plan: Plan,
+  config?: FactoryConfig,
+  root?: string,
+): Promise<string[]> {
+  const issues: string[] = []
+  if (plan.status !== "todo" || plan.tasks.some((task) => task.status !== "todo" || task.mergedAs))
+    issues.push(`new plan ${plan.slug} must have todo tasks and no landing evidence`)
+  if ((await readPlanStatusMarker(plan.dir)) !== "todo")
+    issues.push(`new plan ${plan.slug} STATUS.md must declare status: todo`)
+  if (!plan.checks?.length)
+    issues.push(`new plan ${plan.slug} PLAN.md must declare integration checks in frontmatter`)
+  const gated = gatedTaskIssue(plan)
+  if (gated) issues.push(gated)
+  const missing = plan.tasks.find((task) => !task.checks?.length)
+  if (missing)
+    issues.push(
+      `task '${missing.id}' must declare approved lightweight checks in frontmatter; shell access is unavailable to developers/reviewers`,
+    )
+  const feasibility = feasibilityIssue(plan)
+  if (feasibility) issues.push(feasibility)
+  const execution = executionIssue(plan)
+  if (execution) issues.push(execution)
+  if (root) issues.push(...(await executionBaselineIssues(root, plan)))
+  const verification = config ? verificationIssue(plan, config) : undefined
+  if (verification) issues.push(verification)
+  return [...new Set(issues)]
+}
+
+/** Compatibility wrapper returning the first static authoring issue. */
 export async function initialPlanningIssue(
   plan: Plan,
   config?: FactoryConfig,
+  root?: string,
 ): Promise<string | undefined> {
-  if (plan.status !== "todo" || plan.tasks.some((task) => task.status !== "todo" || task.mergedAs))
-    return `new plan ${plan.slug} must have todo tasks and no landing evidence`
-  if ((await readPlanStatusMarker(plan.dir)) !== "todo")
-    return `new plan ${plan.slug} STATUS.md must declare status: todo`
-  if (!plan.checks?.length)
-    return `new plan ${plan.slug} PLAN.md must declare integration checks in frontmatter`
-  const gated = gatedTaskIssue(plan)
-  if (gated) return gated
-  const missing = plan.tasks.find((task) => !task.checks?.length)
-  if (missing)
-    return `task '${missing.id}' must declare approved lightweight checks in frontmatter; shell access is unavailable to developers/reviewers`
-  return (
-    feasibilityIssue(plan) ??
-    executionIssue(plan) ??
-    (config ? verificationIssue(plan, config) : undefined)
-  )
+  return (await initialPlanningIssues(plan, config, root))[0]
 }
 
 /** Squash a reviewed batch on the configured base, preserving its branch and all worker commits. */

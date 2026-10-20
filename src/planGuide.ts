@@ -63,7 +63,8 @@ and the graph acyclic; new plans may contain only unattended factory implementat
 so gated or externally owned tasks, verification/validation-only packets, all-gated
 plans and historical monolithic task lists are refused.
 Task count and wave width are not capped by execution concurrency.
-Validate drafts with makina_validate_plan and resolve every issue before approval.
+Validate drafts with makina_validate_plan and resolve every issue, including its
+static baseline-source readiness report, before approval.
 
 ## Commence implementation
 
@@ -78,6 +79,9 @@ PLAN.md also declares nonempty preflight_checks with that schema: lightweight
 baseline witnesses executable before future product code exists, proving the
 Feasibility table's assumptions; approval, implementation and saved-run repair
 acceptance execute these checks and refuse on failure or checkout mutation.
+Preflights run in a fresh isolated checkout with no installed dependencies:
+provision packages inside the preflight command itself, or use a dependency-free
+source/API witness; setup_checks prepare execution witnesses, not preflights.
 Never hand contradictory acceptance requirements to implementation; repairing
 records or saved baselines alone does not establish the pending plan's feasibility.
 Existing project checks in .makina/factory.toml remain supported: lightweight
@@ -96,10 +100,14 @@ never project files, index or HEAD; initial lockfile generation belongs to the
 architect implementation, not read-only preparation in later fresh worktrees.
 PLAN.md execution_checks must cover every pending task exactly once and include
 a separate architect tasks: ["$integration"] witness without shell actions.
+Its command must exactly equal one of the commands declared in PLAN.md checks;
+a probe script or generic environment check is not an approved integration witness.
 Each entry uses name, tasks, role, command, optional fixtures [{source, target}]
 and optional actions (named task-scoped commands, architect-owned tasks only).
 Fixture sources are committed plan artifacts; targets must be owned by every
 represented task/prerequisite chain, or be private .makina/lifecycle/ probes.
+Prefer block-style YAML for long checks, preflight_checks and execution_checks
+lists; one-line flow arrays can exceed the authoring read limit and hide entries.
 Group tasks only with matching roles and identical setup_checks. The host seeds
 fixtures in fresh disposable checkouts, executes authorized actions and the
 actual task/integration preparation, then the probe; no warmed node_modules or
@@ -110,11 +118,13 @@ generation require architect ownership and approved actions demonstrating them.
 Host fixture seeding does not prove that a worker has lossless copy authority.
 Prefer execution witness constraints: [{task, name, sources, checks}] covering
 every represented pending task and a separate $integration constraint; sources
-must be tracked regular files and named task-scoped checks must exercise real
-frozen naming/AST/API, boundary, setup and proof-runner constraints on existing
-code or narrow samples. Review must audit each task's actual operations and
-source constraints, rejecting generic environment-only probes, omitted policies,
-checker stubs and incompatible required external option/property names.
+and fixture sources must be tracked regular files at the witness baseline (HEAD
+for a new plan), never files the plan's tasks will create—list future paths in
+touches. Named task-scoped checks must exercise real frozen naming/AST/API,
+boundary, setup and proof-runner constraints on existing code or narrow samples.
+Review must audit each task's actual operations and source constraints,
+rejecting generic environment-only probes, omitted policies, checker stubs and
+incompatible required external option/property names.
 The host executes the witness and these source-specific checks, not automatic
 future task/full-product acceptance gates: do not implement all unfinished tasks
 or fake their tests just to establish feasibility. Legacy witnesses without

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
+import { executionBaselineIssues } from "../src/executionBaseline.ts"
 import { executionIssue, parseExecutionChecks } from "../src/executionContract.ts"
 import {
   runPlanPreflight,
@@ -223,6 +224,69 @@ test("execution contracts cover every task and integration with matching roles a
       ]),
     ).toThrow()
   }
+})
+
+test("execution baseline sources must already exist and every gap is reported", async () => {
+  const { root, plan } = await fixture()
+  const existing = `${REL}/fixtures/probe.ts`
+  const missing = `${REL}/fixtures/future.ts`
+  const check = {
+    ...plan.executionChecks![1]!,
+    constraints: [
+      {
+        task: "consumer",
+        name: "consumer-source",
+        sources: [existing, missing, `${REL}/fixtures/second-future.ts`],
+        checks: [{ name: "consumer-proof", command: "git diff --check", scope: "task" as const }],
+      },
+    ],
+  }
+  const issues = await executionBaselineIssues(root, { ...plan, executionChecks: [check] })
+  expect(issues.some((issue) => issue.includes("probe.ts"))).toBe(false)
+  expect(issues.some((issue) => issue.includes("future.ts") && issue.includes("is absent"))).toBe(
+    true,
+  )
+  expect(issues.some((issue) => issue.includes("second-future.ts"))).toBe(true)
+  const fixtureCheck = {
+    ...plan.executionChecks![1]!,
+    fixtures: [
+      ...plan.executionChecks![1]!.fixtures!,
+      {
+        source: `${REL}/fixtures/missing-fixture.ts`,
+        target: ".makina/lifecycle/probe/missing.ts",
+      },
+    ],
+  }
+  const fixtureIssues = await executionBaselineIssues(root, {
+    ...plan,
+    executionChecks: [fixtureCheck],
+  })
+  expect(fixtureIssues.some((issue) => issue.includes("missing-fixture.ts"))).toBe(true)
+})
+
+test("readiness refuses missing baseline sources before running any execution gates", async () => {
+  const { root, plan } = await fixture()
+  const bootstrap = {
+    ...plan.executionChecks![0]!,
+    constraints: [
+      {
+        task: "bootstrap",
+        name: "bootstrap-source",
+        sources: [`${REL}/fixtures/future-bootstrap.ts`],
+        checks: [{ name: "bootstrap-proof", command: "git diff --check", scope: "task" as const }],
+      },
+    ],
+  }
+  await expect(
+    runExecutionChecks(
+      root,
+      {
+        ...plan,
+        executionChecks: [bootstrap, plan.executionChecks![1]!, plan.executionChecks![2]!],
+      },
+      () => undefined,
+    ),
+  ).rejects.toThrow("future-bootstrap.ts")
 })
 
 test("a generic shared environment probe cannot certify distinct approved packet proofs", async () => {

@@ -18,6 +18,7 @@ import { LockHeldError, loadCheckpoint, requestStop } from "./checkpoint.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { executionBaselineIssues } from "./executionBaseline.ts"
 import { type FactoryDeps, type runFactory, startFactory } from "./factory.ts"
 import { isGitRepo, repositoryRoot } from "./git.ts"
 import { initializeMakina } from "./init.ts"
@@ -396,7 +397,7 @@ function addValidatePlanTool(editor: ToolEditor): void {
   editor.add({
     name: "validate_plan",
     description:
-      "Validate plan structure (layout, parsed frontmatter, DAGs, architecture, invariants and grain), including older records needing repair. This does not certify execution readiness or publication: planning/approval and repair independently validate permissions, saved progress and executable feasibility evidence.",
+      "Validate plan structure (layout, parsed frontmatter, DAGs, architecture, invariants and grain), including older records needing repair, and report static baseline-source gaps in execution witnesses. This does not execute proofs or certify execution readiness or publication: planning/approval and repair independently validate permissions, saved progress and executable feasibility evidence.",
     input: {
       type: "object",
       properties: {
@@ -420,13 +421,32 @@ async function validatePlanTool(rawInput: unknown): Promise<{ content: string }>
   const path = resolve(typeof input.root === "string" ? input.root : process.cwd(), input.path)
   try {
     const { plan, issues } = await validatePlan(path)
-    return toolResult(
-      plan
-        ? { ok: true, slug: plan.slug, tasks: plan.tasks.length, readiness: "not_evaluated" }
-        : { ok: false, issues },
-    )
+    if (!plan) return toolResult({ ok: false, issues })
+    return toolResult({
+      ok: true,
+      slug: plan.slug,
+      tasks: plan.tasks.length,
+      readiness: await staticExecutionReadiness(plan),
+    })
   } catch (error) {
     return toolResult({ ok: false, issues: [errorMessage(error)] })
+  }
+}
+
+/** Cheap pre-pass check: every witness source and fixture must exist at its baseline revision. */
+async function staticExecutionReadiness(
+  plan: Plan,
+): Promise<{ ok: boolean; issues: string[]; scope: "baseline_sources" }> {
+  try {
+    const checkout = await repositoryRoot(plan.dir)
+    const issues = await executionBaselineIssues(checkout, plan, { allowPlanWorkingTree: true })
+    return { ok: issues.length === 0, issues, scope: "baseline_sources" }
+  } catch (error) {
+    return {
+      ok: false,
+      issues: [`baseline source check unavailable: ${errorMessage(error)}`],
+      scope: "baseline_sources",
+    }
   }
 }
 
