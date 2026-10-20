@@ -6,12 +6,14 @@ import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { gitOk } from "../src/git.ts"
-import { setupMakina } from "../src/plugin.ts"
+import { sessionLocation, setupMakina } from "../src/plugin.ts"
 import { moveEvents } from "./moveEvents.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 
 let root = ""
 const EDITED_CONCURRENCY = 3
+/** Short lookup bound so a hung host session request settles inside the test window. */
+const HUNG_LOOKUP_TIMEOUT_MS = 50
 afterEach(async () => {
   if (root) await rm(root, { recursive: true, force: true })
 })
@@ -386,4 +388,43 @@ test("config tool refuses another repository's root and a non-Git session", asyn
     await rm(other, { recursive: true, force: true })
     await rm(outside, { recursive: true, force: true })
   }
+})
+
+test("a hung host session lookup refuses with a timeout instead of hanging the command", async () => {
+  let cancelled = false
+  const api = {
+    get: (_input: unknown, options?: { signal?: AbortSignal }) => {
+      options?.signal?.addEventListener("abort", () => {
+        cancelled = true
+      })
+      return new Promise<never>(() => undefined)
+    },
+  }
+  await expect(
+    sessionLocation(api as never, "test-session", undefined, HUNG_LOOKUP_TIMEOUT_MS),
+  ).rejects.toThrow("host session lookup timed out")
+  expect(cancelled).toBe(true)
+})
+
+test("a session lookup honours caller cancellation and supported location shapes", async () => {
+  const caller = new AbortController()
+  caller.abort()
+  const never = { get: () => new Promise<never>(() => undefined) }
+  await expect(sessionLocation(never as never, "test-session", caller.signal)).rejects.toThrow(
+    "interrupted",
+  )
+  const shapes = [
+    { location: { directory: "/checkout/a" } },
+    { location: "/checkout/b" },
+    { directory: { directory: "/checkout/c" } },
+  ]
+  const resolved = await Promise.all(
+    shapes.map((info) =>
+      sessionLocation({ get: () => Promise.resolve(info) } as never, "test-session"),
+    ),
+  )
+  expect(resolved).toEqual(["/checkout/a", "/checkout/b", "/checkout/c"])
+  await expect(
+    sessionLocation({ get: () => Promise.resolve({}) } as never, "test-session"),
+  ).rejects.toThrow("cannot determine the session's repository directory")
 })

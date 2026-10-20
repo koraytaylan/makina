@@ -63,6 +63,8 @@ const AUTO_RESUME_LOCK_RETRY_MS = 250
 const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5_000
 /** Bound for one host model-catalog request; it never bounds role work. */
 const MODEL_LOOKUP_TIMEOUT_MS = 30_000
+/** Bound for one host session-location lookup that resolves a command's checkout. */
+const SESSION_LOOKUP_TIMEOUT_MS = 30_000
 const AUTO_RESUME_REGISTRY_KEY = Symbol.for("opencode-makina.auto-resumes")
 /** Abort reason for a host unload; saved checkpoints with it are auto-resumable. */
 const UNLOAD_REASON = "plugin unloaded"
@@ -1314,13 +1316,24 @@ async function sessionDirectory(api: SessionApi, sessionId: string): Promise<str
   return repositoryRoot(await sessionLocation(api, sessionId))
 }
 
-/** Read the raw session location, including folders that have not been initialized with Git. */
-async function sessionLocation(
-  api: SessionApi,
+/**
+ * Read the raw session location, including folders that have not been
+ * initialized with Git. The host lookup is bounded, so a hung request refuses
+ * the command with a timeout instead of blocking it forever.
+ * @throws {Error} When the lookup times out, is cancelled, or reports no directory.
+ */
+export async function sessionLocation(
+  api: Pick<SessionApi, "get">,
   sessionId: string,
   signal?: AbortSignal,
+  timeoutMs = SESSION_LOOKUP_TIMEOUT_MS,
 ): Promise<string> {
-  const info = (await api.get({ sessionID: sessionId }, { signal })) as {
+  const info = (await boundedTurn(
+    (requestSignal) => api.get({ sessionID: sessionId }, { signal: requestSignal }),
+    timeoutMs,
+    "host session lookup timed out",
+    signal,
+  )) as {
     location?: { directory?: string } | string
     directory?: { directory?: string }
   }

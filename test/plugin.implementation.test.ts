@@ -613,6 +613,19 @@ test("a refused auto-resume names its cause to the invoking conversation", async
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
 })
 
+test("a failed auto-resume names its cause to the invoking conversation", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  // An unparseable factory config makes the resumed admission throw rather than refuse.
+  await writeFile(join(root, ".makina/factory.toml"), "concurrency = = 2\n")
+  await command(api)
+  expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
+  expect(resumeNotice(api)).toContain("auto-resume failed:")
+  expect(resumeNotice(api)).toContain("/makina-implement docs/plans/0001-result")
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+})
+
 test("an exhausted auto-resume budget notifies the invoking conversation", async () => {
   await repository()
   const api = new CommandSessions()
