@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { readFile, stat, writeFile } from "node:fs/promises"
+import { lstat, readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
@@ -120,7 +120,14 @@ import { architectVerificationRules } from "./verification.ts"
 const MAX_MERGE_ATTEMPTS = 9
 /** Productive integration rounds beyond the configured no-progress cap remain bounded by this factor. */
 const INTEGRATION_ROUND_CEILING_FACTOR = 4
-const CONFLICT_MARKER_PATTERN = /^(?:<<<<<<< |=======\r?$|>>>>>>> )/mu
+/**
+ * Git's opening and closing conflict-marker lines. A bare `=======` line is
+ * not matched on its own, because it is also a valid setext or reST heading
+ * underline in a correctly resolved file.
+ */
+const CONFLICT_MARKER_PATTERN = /^(?:<{7}|>{7})(?: |\r?$)/mu
+/** Git's binary heuristic: a NUL byte within this many leading bytes marks content as binary. */
+const BINARY_SNIFF_BYTES = 8000
 const MAX_ROLE_SUMMARY_CHARACTERS = 4000
 /**
  * Task-level budget of fresh-session restarts for lost or silent role sessions
@@ -129,8 +136,8 @@ const MAX_ROLE_SUMMARY_CHARACTERS = 4000
  * failed task resets it. A lost host session is not a code failure.
  */
 const MAX_ROLE_SESSION_RECOVERIES = 3
-/** Long integration gate sweeps report progress often enough to look alive without flooding the chat. */
-const INTEGRATION_GATE_MILESTONE_INTERVAL_MS = 30_000
+/** Long integration gate sweeps and reviews report progress often enough to look alive without flooding the chat. */
+const INTEGRATION_MILESTONE_INTERVAL_MS = 30_000
 /** A review round without a valid verdict retries itself here before failing closed. */
 const MAX_REVIEW_RECOVERIES = 2
 /** Prior findings are verification context, not a second full evidence transcript. */
@@ -152,6 +159,9 @@ const LOCAL_FACTORY_SETTINGS_PATH = ".makina/factory.toml"
 
 /** One owner-authorized amendment escalation per run; a second protected-record finding fails closed. */
 const MAX_PLAN_AMENDMENT_ATTEMPTS = 1
+
+/** The plan owner's read-only authorization record, relative to the plan directory. */
+const AUTHORIZATION_RECORD = "AUTHORIZATION.md"
 
 /** Host states that require a fresh role conversation rather than another turn on the dead one. */
 function isRecoverableRoleSession(error: unknown): boolean {
@@ -307,7 +317,11 @@ interface TaskLandingOptions {
   serialized: LandingSerializer
 }
 
-/** Inputs of one scheduled task run before its worktree context is prepared. */
+/**
+ * Inputs of one scheduled task run before its worktree context is prepared,
+ * and of its landing, whose conflict replay records outcomes in the same
+ * pool-wide task statuses.
+ */
 interface TaskRunOptions extends TaskLandingOptions {
   statuses: Map<string, string>
 }
@@ -538,16 +552,18 @@ async function finishTrackedSession(
   }
 }
 
+/** The caller-supplied fields of one activity snapshot; the clock fields are stamped on build. */
+type ActivityInput = Omit<FactoryActivity, "updatedAt" | "lastProgressAt">
+
 /** Build one activity snapshot with a consistent clock. */
-function factoryActivity(input: {
-  stage: FactoryActivity["stage"]
-  label: string
-  completed: number
-  total: number
-  startedAt: number
-}): FactoryActivity {
+function factoryActivity(input: ActivityInput): FactoryActivity {
   const now = Date.now()
   return { ...input, updatedAt: now, lastProgressAt: now }
+}
+
+/** Replace this plan's activity snapshot with a freshly stamped one. */
+function publishActivity(deps: FactoryDeps, input: ActivityInput): Promise<void> {
+  return writeFactoryActivity(deps.root, deps.plan.slug, factoryActivity(input))
 }
 
 /** Minor observations are recorded follow-ups; blockers and majors must be fixed. */
@@ -831,8 +847,8 @@ async function integrateAndLand(deps: FactoryDeps, state: FactoryExecutionState)
     return `failed: ${recordIssue}`
   }
   await assertLandingBase(deps, checkpoint)
-  await recordPlanCompletion(deps, state, integration.detail)
-  return landCompletedPlan(deps, state, integration.detail)
+  await recordPlanCompletion(deps, state, integration.rounds)
+  return landCompletedPlan(deps, state, integration.rounds)
 }
 
 async function stopBeforeIntegration(
@@ -922,7 +938,7 @@ async function repairFactoryPlanRecord(
 async function recordPlanCompletion(
   deps: FactoryDeps,
   state: FactoryExecutionState,
-  integrationRounds: string,
+  integrationRounds: number,
 ): Promise<void> {
   const { plan, log } = deps
   const { integrationWorktree, runnable, skipped } = state
@@ -962,22 +978,18 @@ async function assertLandingBase(deps: FactoryDeps, checkpoint: Checkpoint): Pro
 async function landCompletedPlan(
   deps: FactoryDeps,
   state: FactoryExecutionState,
-  integrationRounds: string,
+  integrationRounds: number,
 ): Promise<string> {
   const { root, plan, config } = deps
   const { checkpoint, planBranch, integrationWorktree, runnable, skipped, statuses } = state
   const landingStarted = Date.now()
-  await writeFactoryActivity(
-    root,
-    plan.slug,
-    factoryActivity({
-      stage: "landing",
-      label: "landing plan",
-      completed: 0,
-      total: 1,
-      startedAt: landingStarted,
-    }),
-  )
+  await publishActivity(deps, {
+    stage: "landing",
+    label: "landing plan",
+    completed: 0,
+    total: 1,
+    startedAt: landingStarted,
+  })
   const taskLines = plan.tasks
     .filter((task) => !task.gated && statuses.get(task.id) === "done")
     .map((task) => formatLandedTask(task, checkpoint))
@@ -1000,17 +1012,13 @@ async function landCompletedPlan(
   await git(root, ["worktree", "prune"])
   checkpoint.phase = "landed"
   await saveCheckpoint(root, checkpoint)
-  await writeFactoryActivity(
-    root,
-    plan.slug,
-    factoryActivity({
-      stage: "landing",
-      label: "landing plan",
-      completed: 1,
-      total: 1,
-      startedAt: landingStarted,
-    }),
-  )
+  await publishActivity(deps, {
+    stage: "landing",
+    label: "landing plan",
+    completed: 1,
+    total: 1,
+    startedAt: landingStarted,
+  })
   try {
     await migrateLocalSettings(root)
   } catch (error) {
@@ -1032,7 +1040,7 @@ async function mergePlan(options: {
   plan: Plan
   runnable: Task[]
   skipped: string[]
-  integrationRounds: string
+  integrationRounds: number
   taskLines: string
 }): Promise<void> {
   const {
@@ -1116,6 +1124,11 @@ async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promise<Task
       throw error
     }
     summary = errorMessage(error)
+    if (error instanceof TaskTerminalError) {
+      // The nested landing work already recorded this failure exactly once.
+      outcome = { task: context.task, ok: false, detail: error.progress.evidence }
+      return outcome
+    }
     // A run stop interrupts role turns and the coordinator; it is not a task failure.
     if (await runStopRequested(deps)) {
       outcome = await stopTask(context, stopCause(deps))
@@ -1480,6 +1493,7 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
         if (!progress.done) signal.throwIfAborted()
         return progress
       } catch (error) {
+        if (error instanceof TaskTerminalError) return error.progress
         if (context.tstate.stage === "done") throw error
         if (signal.aborted || context.deps.signal?.aborted) {
           // An interrupted tool call, lost coordinator or run stop is not a task failure: keep the
@@ -1556,6 +1570,26 @@ function taskProgress(state: TaskDriveState, evidence: string): TaskProgress {
     done: false,
     evidence,
   }
+}
+
+/**
+ * A task outcome {@link failTask} already recorded inside nested landing work
+ * (conflict resolution or its replayed proof). Outer drivers return the carried
+ * progress rather than recording the failure a second time.
+ */
+class TaskTerminalError extends Error {
+  readonly progress: TaskProgress
+
+  constructor(progress: TaskProgress) {
+    super(progress.evidence)
+    this.name = "TaskTerminalError"
+    this.progress = progress
+  }
+}
+
+/** Surface terminal progress from nested landing work as a {@link TaskTerminalError}. */
+function throwIfTerminal(progress: TaskProgress): void {
+  if (progress.done) throw new TaskTerminalError(progress)
 }
 
 function terminalTaskProgress(outcome: TaskOutcome): TaskProgress {
@@ -2022,7 +2056,7 @@ function taskReviewPacket(context: TaskRunContext, diff: string, instructions: s
 async function acceptTaskReview(context: TaskRunContext): Promise<TaskOutcome> {
   const { task, statuses, deps, checkpoint, serialized } = context
   await removeDeveloper(context)
-  const landed = await landTask(deps, { checkpoint, task, serialized })
+  const landed = await landTask(deps, { checkpoint, task, serialized, statuses })
   if (!landed) {
     return failTask(context, "landing exhausted its merge budget")
   }
@@ -2201,7 +2235,7 @@ async function executeQueuedTask(
  * stage update, merge or conflict-resolution spend.
  * @returns The landed task revision's short OID, or undefined once the budget is spent.
  */
-function landTask(deps: FactoryDeps, options: TaskLandingOptions): Promise<string | undefined> {
+function landTask(deps: FactoryDeps, options: TaskRunOptions): Promise<string | undefined> {
   const { checkpoint, task } = options
   const { root } = deps
   const tstate = checkpoint.tasks[task.id]
@@ -2229,7 +2263,7 @@ function landTask(deps: FactoryDeps, options: TaskLandingOptions): Promise<strin
 /** Serialize plan-branch merges, then replay conflicts outside that queue into the task checkout. */
 async function attemptTaskLanding(
   deps: FactoryDeps,
-  options: TaskLandingOptions,
+  options: TaskRunOptions,
 ): Promise<{ kind: "retry" } | { kind: "landed"; oid: string }> {
   const { checkpoint, task, serialized } = options
   const integrationWorktree = checkpoint.integrationWorktree
@@ -2310,10 +2344,14 @@ function replayPlanBranch(options: {
   return mergeBranch(worktree, planBranch, `chore: merge plan head into ${task.id}`)
 }
 
-/** Conflict workers share failure-aware retries and architect ownership with ordinary implementation. */
+/**
+ * Conflict workers share failure-aware retries and architect ownership with
+ * ordinary implementation. One replay context, bound to the pool's real task
+ * statuses, carries the resolution through fresh gates and review.
+ */
 async function resolveTaskConflict(
   deps: FactoryDeps,
-  options: TaskLandingOptions,
+  options: TaskRunOptions,
   conflicts: string[],
 ): Promise<void> {
   const { plan } = deps
@@ -2330,9 +2368,19 @@ async function resolveTaskConflict(
   // Staging marks every conflicted path resolved; conflict markers were already rejected above.
   await gitOk(worktree, ["add", "-A"])
   await commitAll(worktree, `chore: resolve plan-branch conflicts for ${task.id}`)
-  await verifyConflictReplay(deps, options)
+  // The merge can change instruction files under the task's touches.
+  context.instructions = await collectInstructionFiles(worktree, task.touches)
+  await verifyConflictReplay(context)
 }
 
+/**
+ * Run one conflict worker and classify its failure as ordinary implementation
+ * does: a lost or silent session abandons the replayed merge and restarts the
+ * landing on the session-recovery budget, a terminal provider failure or a
+ * reported plan blocker goes straight to the architect, and only an ordinary
+ * failed or invalid report or leftover markers spend a developer retry.
+ * @returns True once every conflicted path is free of conflict markers.
+ */
 async function runConflictImplementation(
   context: TaskRunContext,
   conflicts: string[],
@@ -2354,9 +2402,22 @@ async function runConflictImplementation(
     )
   } catch (error) {
     deps.taskSignal?.throwIfAborted()
-    return retryConflictImplementation(context, `Conflict worker failed: ${errorMessage(error)}`)
+    if (isRecoverableRoleSession(error)) {
+      // The restarted landing must find its reviewed snapshot, not a half-resolved merge.
+      await abortConflictMerge(worktree)
+      throw error
+    }
+    const evidence = `Conflict worker failed: ${errorMessage(error)}`
+    if (error instanceof SessionTurnError) return escalateConflictBlocker(context, evidence)
+    return retryConflictImplementation(context, evidence)
   }
   const report = parseDeveloperReport(reply)
+  if (report?.blocker === "plan") {
+    return escalateConflictBlocker(
+      context,
+      `Plan contract blocker: ${report.reason}\n${report.failed.join("\n")}`,
+    )
+  }
   if (!report || report.status === "FAILED") {
     return retryConflictImplementation(
       context,
@@ -2365,37 +2426,75 @@ async function runConflictImplementation(
         : "Conflict worker did not return a valid implementation report.",
     )
   }
-  const unresolved = await Promise.all(
-    conflicts.map(async (path) => {
-      const text = await readFile(join(worktree, path), "utf8")
-      return CONFLICT_MARKER_PATTERN.test(text) ? path : ""
-    }),
-  )
-  if (!unresolved.some(Boolean)) return true
-  const evidence = `Unresolved conflict markers remain in: ${unresolved.filter(Boolean).join(", ")}`
+  const unresolved = await conflictMarkerPaths(worktree, conflicts)
+  if (unresolved.length === 0) return true
+  const evidence = `Unresolved conflict markers remain in: ${unresolved.join(", ")}`
   await collectFailureDiagnosis(context, evidence)
   return retryConflictImplementation(context, evidence)
+}
+
+/** The conflicted paths whose resolved content still carries a Git conflict marker. */
+async function conflictMarkerPaths(worktree: string, paths: string[]): Promise<string[]> {
+  const marked = await Promise.all(
+    paths.map(async (path) => ((await hasConflictMarkers(join(worktree, path))) ? path : "")),
+  )
+  return marked.filter(Boolean)
+}
+
+/**
+ * Scan one resolved path for conflict markers. A path resolved by deletion, or
+ * replaced by a link or directory, has no text to scan, and binary content
+ * (Git's heuristic: a NUL byte in its first {@link BINARY_SNIFF_BYTES} bytes)
+ * is never decoded as text; every other read error propagates.
+ */
+async function hasConflictMarkers(path: string): Promise<boolean> {
+  const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error
+  })
+  if (!info?.isFile()) return false
+  const content = await readFile(path)
+  if (content.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return false
+  return CONFLICT_MARKER_PATTERN.test(content.toString("utf8"))
+}
+
+/** Abandon the replayed plan-branch merge; a missing merge means the checkout moved, so this fails closed. */
+async function abortConflictMerge(worktree: string): Promise<void> {
+  await gitOk(worktree, ["merge", "--abort"])
+}
+
+/** A structural conflict blocker gets one architect owner without spending a developer retry. */
+async function escalateConflictBlocker(context: TaskRunContext, evidence: string): Promise<false> {
+  await abortConflictMerge(context.worktree)
+  throwIfTerminal(
+    await escalateTaskBlocker({ context, stage: "develop", accepted: false }, "develop", evidence),
+  )
+  return false
 }
 
 async function retryConflictImplementation(
   context: TaskRunContext,
   evidence: string,
-): Promise<boolean> {
-  await gitOk(context.worktree, ["merge", "--abort"])
-  const progress = await retryTaskImplementation(
-    { context, stage: "develop", accepted: false },
-    "develop",
-    evidence,
+): Promise<false> {
+  await abortConflictMerge(context.worktree)
+  throwIfTerminal(
+    await retryTaskImplementation(
+      { context, stage: "develop", accepted: false },
+      "develop",
+      evidence,
+    ),
   )
-  if (progress.done) throw new Error(progress.evidence)
   return false
 }
 
+/**
+ * Build the replay context for one conflict. It shares the pool's task
+ * statuses, so a failure recorded during replay is visible to the scheduler.
+ */
 async function replayTaskContext(
   deps: FactoryDeps,
-  options: TaskLandingOptions,
+  options: TaskRunOptions,
 ): Promise<TaskRunContext> {
-  const { checkpoint, task, serialized } = options
+  const { checkpoint, task, serialized, statuses } = options
   const tstate = checkpoint.tasks[task.id]
   return {
     deps,
@@ -2405,15 +2504,14 @@ async function replayTaskContext(
     tstate,
     worktree: tstate.worktree,
     taskBranch: tstate.branch,
-    statuses: new Map(),
+    statuses,
     developed: false,
     instructions: await collectInstructionFiles(tstate.worktree, task.touches),
   }
 }
 
 /** Conflict edits invalidate prior proof and acceptance; a fresh reviewer must judge the merged tree. */
-async function verifyConflictReplay(deps: FactoryDeps, options: TaskLandingOptions): Promise<void> {
-  const context = await replayTaskContext(deps, options)
+async function verifyConflictReplay(context: TaskRunContext): Promise<void> {
   try {
     await verifyReplayRounds({ context, stage: "gate", accepted: false })
   } finally {
@@ -2434,7 +2532,7 @@ async function verifyReplayRounds(state: TaskDriveState): Promise<void> {
     "Verify and repair the merged task without repeating failed approaches.",
     deps.taskSignal ?? deps.signal,
   )
-  if (progress.done) throw new Error(progress.evidence)
+  throwIfTerminal(progress)
   return verifyReplayRounds(state)
 }
 
@@ -2454,7 +2552,8 @@ type IntegrationRound =
       complete?: boolean
     }
 
-type IntegrationOutcome = { ok: boolean; detail: string }
+/** An accepted integration names its closing round; a refusal names its cause. */
+type IntegrationOutcome = { ok: true; rounds: number } | { ok: false; detail: string }
 
 /** Persisted integration-loop progress; {@link integrationReview} always initializes it. */
 type IntegrationProgress = NonNullable<Checkpoint["integration"]>
@@ -2543,7 +2642,7 @@ async function settleIntegrationRound(options: {
     progress.stalled = 0
     progress.lastDetail = result.detail
     await saveCheckpoint(deps.root, checkpoint)
-    return { ok: true, detail: String(round) }
+    return { ok: true, rounds: round }
   }
   if (result.kind === "stop") {
     await saveCheckpoint(deps.root, checkpoint)
@@ -2658,17 +2757,13 @@ async function beginIntegrationGates(
   gates: Gate[],
   started: number,
 ): Promise<void> {
-  await writeFactoryActivity(
-    deps.root,
-    deps.plan.slug,
-    factoryActivity({
-      stage: "gates",
-      label: "integration gates",
-      completed: 0,
-      total: gates.length,
-      startedAt: started,
-    }),
-  )
+  await publishActivity(deps, {
+    stage: "gates",
+    label: "integration gates",
+    completed: 0,
+    total: gates.length,
+    startedAt: started,
+  })
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
@@ -2693,17 +2788,13 @@ async function runIntegrationGateSweep(options: {
     signal: deps.signal,
     onProgress: integrationGateReporter(deps, round, started),
   })
-  await writeFactoryActivity(
-    deps.root,
-    deps.plan.slug,
-    factoryActivity({
-      stage: "gates",
-      label: "integration gates",
-      completed: results.filter((result) => result.passed).length,
-      total: gates.length,
-      startedAt: started,
-    }),
-  )
+  await publishActivity(deps, {
+    stage: "gates",
+    label: "integration gates",
+    completed: results.filter((result) => result.passed).length,
+    total: gates.length,
+    startedAt: started,
+  })
   if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) {
     return {
       gates,
@@ -2741,41 +2832,70 @@ async function runIntegrationGateSweep(options: {
   return { gates, results }
 }
 
+/** One progress report: its activity snapshot, whether it is final, and its chat milestone. */
+interface ThrottledReport {
+  activity: ActivityInput
+  final: boolean
+  milestone: (
+    activity: FactoryActivity,
+    now: number,
+  ) => {
+    text: string
+    metadata: Record<string, string | number | boolean | null>
+  }
+}
+
+/**
+ * Publish every progress snapshot, but post a chat milestone only for the
+ * first and final reports and at most once per
+ * {@link INTEGRATION_MILESTONE_INTERVAL_MS} between them. Delivery failures
+ * never interrupt the host work being reported.
+ */
+function throttledReporter<T>(
+  deps: FactoryDeps,
+  describe: (progress: T) => ThrottledReport,
+): (progress: T) => void {
+  let last = 0
+  return (progress) => {
+    const now = Date.now()
+    const report = describe(progress)
+    const activity = factoryActivity(report.activity)
+    ignoreRejection(writeFactoryActivity(deps.root, deps.plan.slug, activity))
+    if (!report.final && now - last < INTEGRATION_MILESTONE_INTERVAL_MS) return
+    last = now
+    const { text, metadata } = report.milestone(activity, now)
+    ignoreRejection(roleMilestone(deps.api, deps.invokingSessionID, text, metadata))
+  }
+}
+
 /** Publish live review counts and a throttled chat milestone with the current ETA. */
 function integrationReviewReporter(
   deps: FactoryDeps,
   round: number,
   started: number,
 ): (progress: IntegrationReviewProgress) => void {
-  let last = 0
-  return (progress) => {
-    const now = Date.now()
+  return throttledReporter(deps, (progress: IntegrationReviewProgress) => {
     const label = progress.label === "batch" ? "review batch" : progress.label
-    const activity = factoryActivity({
-      stage: "review",
-      label,
-      completed: progress.completed,
-      total: progress.total,
-      startedAt: started,
-    })
-    ignoreRejection(writeFactoryActivity(deps.root, deps.plan.slug, activity))
-    if (progress.completed < progress.total && now - last < INTEGRATION_GATE_MILESTONE_INTERVAL_MS)
-      return
-    last = now
-    ignoreRejection(
-      roleMilestone(
-        deps.api,
-        deps.invokingSessionID,
-        `Integration review ${progress.completed}/${progress.total} ${label} · ${formatRemaining(activity, now)}.`,
-        {
+    return {
+      activity: {
+        stage: "review",
+        label,
+        completed: progress.completed,
+        total: progress.total,
+        startedAt: started,
+      },
+      final: progress.completed >= progress.total,
+      milestone: (activity, now) => ({
+        text: `Integration review ${progress.completed}/${progress.total} ${label} · ${formatRemaining(activity, now)}.`,
+        metadata: {
           stage: "review",
           round,
           completed: progress.completed,
           total: progress.total,
         },
-      ),
-    )
-  }
+      }),
+    }
+  })
 }
 
 /** Throttle gate progress to one chat milestone every interval, plus the first and last gate. */
@@ -2784,36 +2904,26 @@ function integrationGateReporter(
   round: number,
   started: number,
 ): (progress: GateProgress) => void {
-  let last = 0
-  return (progress) => {
-    const now = Date.now()
-    const completed = Math.max(0, progress.index - 1)
-    const activity = factoryActivity({
+  return throttledReporter(deps, (progress: GateProgress) => ({
+    activity: {
       stage: "gates",
       label: progress.gate.name,
-      completed,
+      completed: Math.max(0, progress.index - 1),
       total: progress.total,
       startedAt: started,
-    })
-    ignoreRejection(writeFactoryActivity(deps.root, deps.plan.slug, activity))
-    if (progress.index < progress.total && now - last < INTEGRATION_GATE_MILESTONE_INTERVAL_MS)
-      return
-    last = now
-    ignoreRejection(
-      roleMilestone(
-        deps.api,
-        deps.invokingSessionID,
-        `Integration gates ${progress.index}/${progress.total} — ${progress.gate.name} (${formatDuration(now - started)} elapsed · ${formatRemaining(activity, now)}).`,
-        {
-          stage: "gate",
-          round,
-          gate: progress.gate.name,
-          index: progress.index,
-          total: progress.total,
-        },
-      ),
-    )
-  }
+    },
+    final: progress.index >= progress.total,
+    milestone: (activity, now) => ({
+      text: `Integration gates ${progress.index}/${progress.total} — ${progress.gate.name} (${formatDuration(now - started)} elapsed · ${formatRemaining(activity, now)}).`,
+      metadata: {
+        stage: "gate",
+        round,
+        gate: progress.gate.name,
+        index: progress.index,
+        total: progress.total,
+      },
+    }),
+  }))
 }
 
 async function integrationReviewRound(options: IntegrationRoundOptions): Promise<IntegrationRound> {
@@ -2916,6 +3026,16 @@ async function protectedRecordBlock(options: {
       "the run already spent its one owner-authorized amendment escalation",
     )
   }
+  const approved = approvedPlanRef(checkpoint)
+  if (!(await approvedAuthorizationExists(integrationWorktree, deps.plan, approved))) {
+    // Absent authorization fails closed without spending an architect session.
+    return blockedPlanAmendment(
+      deps,
+      round,
+      finding,
+      `the approved plan revision ${approved.slice(0, 10)} has no owner authorization record at ${planAuthorizationRelPath(deps.plan)}`,
+    )
+  }
   progress.amendmentAttempts = (progress.amendmentAttempts ?? 0) + 1
   await saveCheckpoint(deps.root, checkpoint)
   const escalation = `round ${round}: review requires a protected plan-record change (${finding.title}); escalating one owner-authorized amendment to the architect`
@@ -2933,6 +3053,7 @@ async function protectedRecordBlock(options: {
     round,
     finding,
   })
+  if (amended.rejected) return blockedPlanAmendment(deps, round, finding, amended.rejected)
   if (amended.changed) {
     return {
       kind: "amend",
@@ -2964,14 +3085,50 @@ async function blockedPlanAmendment(
   return { kind: "blocked", detail }
 }
 
-/** Run one architect in the integration checkout and commit only an authorized plan-record change. */
+/** The plan owner's authorization record, relative to the repository root. */
+function planAuthorizationRelPath(plan: Pick<Plan, "relPath">): string {
+  return `${plan.relPath}/${AUTHORIZATION_RECORD}`
+}
+
+/** The plan owner's authorization record inside one checkout. */
+function planAuthorizationPath(worktree: string, plan: Pick<Plan, "relPath">): string {
+  return join(worktree, plan.relPath, AUTHORIZATION_RECORD)
+}
+
+/**
+ * Whether the approved plan revision already carries a non-blank owner
+ * authorization record. Only the plan owner, through host-owned approval or
+ * stopped-run repair, can establish it; an amendment architect never can.
+ */
+async function approvedAuthorizationExists(
+  worktree: string,
+  plan: Pick<Plan, "relPath">,
+  approvedRef: string,
+): Promise<boolean> {
+  const record = await git(worktree, ["show", `${approvedRef}:${planAuthorizationRelPath(plan)}`])
+  return record.code === 0 && record.stdout.trim() !== ""
+}
+
+/** An amendment architect's result; `rejected` names a refused edit that was discarded uncommitted. */
+interface PlanAmendmentResult {
+  changed: boolean
+  report: string
+  rejected?: string
+}
+
+/**
+ * Run one architect in the integration checkout and commit only an authorized
+ * plan-record change. The owner authorization record is read-only: any edit to
+ * it discards the whole uncommitted amendment and leaves the approved revision
+ * where it was.
+ */
 function amendApprovedPlan(options: {
   deps: FactoryDeps
   checkpoint: Checkpoint
   integrationWorktree: string
   round: number
   finding: Finding
-}): Promise<{ changed: boolean; report: string }> {
+}): Promise<PlanAmendmentResult> {
   const { deps, checkpoint, integrationWorktree, round, finding } = options
   const { api, plan, config, invokingSessionID, log } = deps
   const archModel = config.models.architect ?? ""
@@ -2979,11 +3136,12 @@ function amendApprovedPlan(options: {
     planRelPath: plan.relPath,
     round,
     finding,
-    authorizationPath: join(integrationWorktree, plan.relPath, "AUTHORIZATION.md"),
+    authorizationPath: planAuthorizationPath(integrationWorktree, plan),
   })
   assertIntegrationPacket(packet)
   // A vanished amendment architect is replaced with the same finding.
   return repeatSequentially(async (attempt) => {
+    const head = await revParse(integrationWorktree, "HEAD")
     const sessionId = await spawnTrackedSession(deps, {
       parentID: invokingSessionID,
       title: `Architect: plan amendment — round ${round}`,
@@ -3000,13 +3158,11 @@ function amendApprovedPlan(options: {
         backoffMs: config.agentRetryBackoffMs,
         signal: deps.signal,
       })
-      await assertOnlyPlanRecordChanges(integrationWorktree, plan.relPath)
-      const changed = await commitPlanAmendment(integrationWorktree, plan.relPath, round)
-      if (changed) {
-        checkpoint.planApproved = await revParse(integrationWorktree, "HEAD")
-        await saveCheckpoint(deps.root, checkpoint)
-      }
-      return { changed, report }
+      return await settlePlanAmendment(
+        { deps, checkpoint, integrationWorktree, round },
+        head,
+        report,
+      )
     } catch (error) {
       if (!isRecoverableRoleSession(error) || attempt >= MAX_ROLE_SESSION_RECOVERIES) throw error
       log(
@@ -3019,14 +3175,71 @@ function amendApprovedPlan(options: {
   })
 }
 
-/** A plan amendment may not smuggle in implementation or evidence edits. */
+/**
+ * Judge an amendment architect's finished turn against the host boundaries:
+ * HEAD must not move, edits must stay inside the plan record, and the owner
+ * authorization record must be untouched; only then does the host commit the
+ * change and move the approved plan revision to it.
+ */
+async function settlePlanAmendment(
+  options: {
+    deps: FactoryDeps
+    checkpoint: Checkpoint
+    integrationWorktree: string
+    round: number
+  },
+  head: string,
+  report: string,
+): Promise<PlanAmendmentResult> {
+  const { deps, checkpoint, integrationWorktree, round } = options
+  const { plan } = deps
+  if ((await revParse(integrationWorktree, "HEAD")) !== head) {
+    throw new Error("Plan amendment architect moved HEAD; only the host commits amendments")
+  }
+  await assertOnlyPlanRecordChanges(integrationWorktree, plan.relPath)
+  if (await authorizationRecordChanged(integrationWorktree, plan)) {
+    await restorePlanRecord(integrationWorktree, plan.relPath)
+    return {
+      changed: false,
+      report,
+      rejected: `the architect edited the read-only owner authorization record ${planAuthorizationRelPath(plan)}, so the amendment was discarded uncommitted`,
+    }
+  }
+  const changed = await commitPlanAmendment(integrationWorktree, plan.relPath, round)
+  if (changed) {
+    checkpoint.planApproved = await revParse(integrationWorktree, "HEAD")
+    await saveCheckpoint(deps.root, checkpoint)
+  }
+  return { changed, report }
+}
+
+/** Whether the checkout's owner authorization record differs from HEAD in any way, staged or not. */
+async function authorizationRecordChanged(
+  worktree: string,
+  plan: Pick<Plan, "relPath">,
+): Promise<boolean> {
+  const status = await gitOk(worktree, [
+    "status",
+    "--porcelain",
+    "-z",
+    "--untracked-files=all",
+    "--",
+    planAuthorizationRelPath(plan),
+  ])
+  return status !== ""
+}
+
+/**
+ * A plan amendment may not smuggle in implementation or evidence edits. Paths
+ * are read NUL-delimited and untrimmed, so quoted or whitespace-bearing names
+ * are judged literally rather than as Git's display form.
+ */
 async function assertOnlyPlanRecordChanges(worktree: string, planRelPath: string): Promise<void> {
   const [modified, untracked] = await Promise.all([
-    gitOk(worktree, ["diff", "--name-only", "HEAD"]),
-    gitOk(worktree, ["ls-files", "--others", "--exclude-standard"]),
+    gitOk(worktree, ["diff", "--name-only", "-z", "HEAD"]),
+    gitOk(worktree, ["ls-files", "--others", "--exclude-standard", "-z"]),
   ])
-  const outside = [...modified.split("\n"), ...untracked.split("\n")]
-    .map((path) => path.trim())
+  const outside = [...modified.split("\0"), ...untracked.split("\0")]
     .filter(Boolean)
     .filter((path) => path !== planRelPath && !path.startsWith(`${planRelPath}/`))
   if (outside.length > 0) {
@@ -3193,17 +3406,13 @@ async function runDeltaReview(
         : `Incremental delta review: prior independent reviews covered ${checkpoint.base.slice(0, 10)}..${reviewBase.slice(0, 10)}; this round reviews only ${reviewBase.slice(0, 10)}..${reviewedHead.slice(0, 10)} after a fix pass. Verify every open finding below and inspect actual source for interactions with the previously reviewed code.`,
   })
   const reviewStarted = Date.now()
-  await writeFactoryActivity(
-    deps.root,
-    deps.plan.slug,
-    factoryActivity({
-      stage: "review",
-      label: "independent review",
-      completed: 0,
-      total: 1,
-      startedAt: reviewStarted,
-    }),
-  )
+  await publishActivity(deps, {
+    stage: "review",
+    label: "independent review",
+    completed: 0,
+    total: 1,
+    startedAt: reviewStarted,
+  })
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
@@ -3212,19 +3421,13 @@ async function runDeltaReview(
   )
   try {
     const verdict = await boundedIntegrationReview(
-      {
+      boundedReviewOptions(deps, {
         packet: review.packet,
         base: reviewBase,
         head: reviewedHead,
         worktree: integrationWorktree,
-        authorizationPath: join(integrationWorktree, deps.plan.relPath, "AUTHORIZATION.md"),
-        evidenceRoot: join(slugDir(deps.root, deps.plan.slug), "reviews"),
-        signal: deps.signal,
-        log: deps.log,
-        concurrency: deps.config.concurrency,
-        isolate: (work) => isolatedCheckout(deps.root, reviewedHead, work),
         progress: integrationReviewReporter(deps, round, reviewStarted),
-      },
+      }),
       (request) => judgeIntegrationScope(options, reviewedHead, snapshot, request),
     )
     return { verdict, instructions: review.instructions }
@@ -3440,17 +3643,13 @@ async function finalIntegrationVerdict(input: {
   const id = createHash("sha256").update(packet).digest("hex")
   const started = Date.now()
   const reporter = integrationReviewReporter(deps, round, started)
-  await writeFactoryActivity(
-    deps.root,
-    deps.plan.slug,
-    factoryActivity({
-      stage: "review",
-      label: "final whole-plan review",
-      completed: 0,
-      total: 1,
-      startedAt: started,
-    }),
-  )
+  await publishActivity(deps, {
+    stage: "review",
+    label: "final whole-plan review",
+    completed: 0,
+    total: 1,
+    startedAt: started,
+  })
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
@@ -3465,18 +3664,40 @@ async function finalIntegrationVerdict(input: {
     snapshot,
     reporter,
   })
-  await writeFactoryActivity(
-    deps.root,
-    deps.plan.slug,
-    factoryActivity({
-      stage: "review",
-      label: "final whole-plan review",
-      completed: 1,
-      total: 1,
-      startedAt: started,
-    }),
-  )
+  await publishActivity(deps, {
+    stage: "review",
+    label: "final whole-plan review",
+    completed: 1,
+    total: 1,
+    startedAt: started,
+  })
   return decision
+}
+
+/**
+ * Options shared by every bounded review of one pinned integration head: the
+ * plan's owner authorization record, the run's review evidence directory, the
+ * run signal and log, the worker cap, and disposable checkouts at that head.
+ */
+function boundedReviewOptions(
+  deps: FactoryDeps,
+  scope: {
+    packet: string
+    base: string
+    head: string
+    worktree: string
+    progress: (progress: IntegrationReviewProgress) => void
+  },
+): Parameters<typeof boundedIntegrationReview>[0] {
+  return {
+    ...scope,
+    authorizationPath: planAuthorizationPath(scope.worktree, deps.plan),
+    evidenceRoot: join(slugDir(deps.root, deps.plan.slug), "reviews"),
+    signal: deps.signal,
+    log: deps.log,
+    concurrency: deps.config.concurrency,
+    isolate: (work) => isolatedCheckout(deps.root, scope.head, work),
+  }
 }
 
 /** Use one direct final review unless its complete-plan packet needs bounded partitioning. */
@@ -3495,19 +3716,13 @@ function runFinalReviewDecision(input: {
       `Factory ${deps.plan.slug}: final complete-plan review packet is large; using bounded partition`,
     )
     return boundedIntegrationReview(
-      {
+      boundedReviewOptions(deps, {
         packet,
         base: checkpoint.base,
         head: reviewedHead,
         worktree: integrationWorktree,
-        authorizationPath: join(integrationWorktree, deps.plan.relPath, "AUTHORIZATION.md"),
-        evidenceRoot: join(slugDir(deps.root, deps.plan.slug), "reviews"),
-        signal: deps.signal,
-        log: deps.log,
-        concurrency: deps.config.concurrency,
-        isolate: (work) => isolatedCheckout(deps.root, reviewedHead, work),
         progress: (progress) => reporter({ ...progress, label: "final whole-plan review" }),
-      },
+      }),
       (request) => judgeIntegrationScope(options, reviewedHead, snapshot, request),
     )
   }
@@ -3683,32 +3898,24 @@ async function integrationFix(
 
 /** Publish a fix-pass activity snapshot while the architect works. */
 async function beginIntegrationFix(deps: FactoryDeps, started: number): Promise<void> {
-  await writeFactoryActivity(
-    deps.root,
-    deps.plan.slug,
-    factoryActivity({
-      stage: "fix",
-      label: "applying integration fixes",
-      completed: 0,
-      total: 1,
-      startedAt: started,
-    }),
-  )
+  await publishActivity(deps, {
+    stage: "fix",
+    label: "applying integration fixes",
+    completed: 0,
+    total: 1,
+    startedAt: started,
+  })
 }
 
 /** Mark the fix pass complete only after its worktree changes are committed. */
 async function finishIntegrationFix(deps: FactoryDeps, started: number): Promise<void> {
-  await writeFactoryActivity(
-    deps.root,
-    deps.plan.slug,
-    factoryActivity({
-      stage: "fix",
-      label: "applying integration fixes",
-      completed: 1,
-      total: 1,
-      startedAt: started,
-    }),
-  )
+  await publishActivity(deps, {
+    stage: "fix",
+    label: "applying integration fixes",
+    completed: 1,
+    total: 1,
+    startedAt: started,
+  })
 }
 
 /**

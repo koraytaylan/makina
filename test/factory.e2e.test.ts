@@ -64,6 +64,10 @@ const BOUNDED_REVIEW_PREFIX = "You are the integration reviewer for a host-parti
 const BOUNDED_BATCH_NUMBER = /; batch (\d+)\/(\d+);/u
 const FIX_EVIDENCE_MANIFEST = /preserved losslessly in (.+?manifest\.json)/u
 const AUTHORIZATION_PATH = /Read the owner authorization record at (\S+)/u
+/** A host "Task <id> failed" milestone, after any activity banner line. */
+const TASK_FAILED_MILESTONE = /(?:^|\n)Task \S+ failed: /u
+/** The host's task failure log line. */
+const TASK_FAILED_LOG = /^task \S+: failed — /u
 
 let roots: string[] = []
 
@@ -2913,15 +2917,35 @@ test("a review finding on the protected plan record blocks for authorized repair
   const report = await h.run()
   expect(report).toStartWith("failed: integration review did not close")
   expect(report).toContain("protected plan-record change")
-  expect(report).toContain("made no authorized plan-record change")
+  expect(report).toContain(
+    `has no owner authorization record at ${PLAN_RECORD_PATH}/AUTHORIZATION.md`,
+  )
   expect(fixes).toBe(0)
   expect(
     h.api.created.some((entry) => String(entry.title).startsWith("Architect: integration fixes")),
   ).toBe(false)
+  // Absent authorization fails closed before any amendment architect is spent.
   expect(
     h.api.created.filter((entry) => String(entry.title).startsWith("Architect: plan amendment")),
-  ).toHaveLength(1)
+  ).toHaveLength(0)
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeUndefined()
 })
+
+/** Commit the plan owner's authorization record into the approved plan revision. */
+async function seedOwnerAuthorization(root: string): Promise<void> {
+  await writeFile(
+    join(root, PLAN_RECORD_PATH, "AUTHORIZATION.md"),
+    "# Owner authorization\n\nThe owner authorizes amending the 0101 approved criterion.\n",
+  )
+  await sh(root, `git add ${PLAN_RECORD_PATH}/AUTHORIZATION.md && git commit -qm 'docs: authorize'`)
+}
+
+/** The task criterion file beside the authorization record a packet names. */
+function criterionFileOf(prompt: string): string {
+  const path = AUTHORIZATION_PATH.exec(prompt)?.[1]
+  if (!path) throw new Error("amendment packet did not name the authorization record")
+  return join(path, "..", "tasks", "0101-add-math-functions.md")
+}
 
 test("an owner-authorized protected-record finding escalates to one plan amendment architect", async () => {
   let amendments = 0
@@ -2942,21 +2966,71 @@ test("an owner-authorized protected-record finding escalates to one plan amendme
       amendments++
       expect(prompt).toContain("protected plan-record change")
       expect(prompt).toContain("AUTHORIZATION.md")
-      const path = AUTHORIZATION_PATH.exec(prompt)?.[1]
-      if (!path) throw new Error("amendment packet did not name the authorization record")
-      await writeFile(path, "# Owner authorization\n\nAmended approved criterion.\n")
-      return "Recorded the owner-authorized amendment; no implementation files changed."
+      const criterion = criterionFileOf(prompt)
+      await writeFile(
+        criterion,
+        `${await readFile(criterion, "utf8")}\nAmended approved criterion.\n`,
+      )
+      // A non-ASCII record name must be judged literally, never as Git's quoted display form.
+      await writeFile(join(criterion, "..", "..", "amendment-notes-ü.md"), "Amendment basis.\n")
+      return "Applied the owner-authorized amendment; no implementation files changed."
     },
   })
+  await seedOwnerAuthorization(h.root)
   const report = await h.run()
   expect(report).toStartWith("completed:")
   expect(amendments).toBe(1)
   expect(
     h.api.created.filter((entry) => String(entry.title).startsWith("Architect: plan amendment")),
   ).toHaveLength(1)
-  const authorization = join(h.root, PLAN_RECORD_PATH, "AUTHORIZATION.md")
-  expect(await readFile(authorization, "utf8")).toContain("Amended approved criterion.")
+  const criterion = join(h.root, PLAN_RECORD_PATH, "tasks", "0101-add-math-functions.md")
+  expect(await readFile(criterion, "utf8")).toContain("Amended approved criterion.")
+  expect(await readFile(join(h.root, PLAN_RECORD_PATH, "amendment-notes-ü.md"), "utf8")).toBe(
+    "Amendment basis.\n",
+  )
+  expect(await readFile(join(h.root, PLAN_RECORD_PATH, "AUTHORIZATION.md"), "utf8")).toContain(
+    "The owner authorizes amending the 0101 approved criterion.",
+  )
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeString()
+})
+
+test("an amendment architect that edits the owner authorization record is refused uncommitted", async () => {
+  const h = await harness("tampered-plan-authorization", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: () =>
+      verdictReply("REJECT", [
+        {
+          title: "the approved criterion needs an amendment",
+          severity: "major",
+          file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
+        },
+      ]),
+    amendment: async ({ prompt }) => {
+      const path = AUTHORIZATION_PATH.exec(prompt)?.[1]
+      if (!path) throw new Error("amendment packet did not name the authorization record")
+      const criterion = criterionFileOf(prompt)
+      await writeFile(criterion, `${await readFile(criterion, "utf8")}\nWeakened criterion.\n`)
+      await writeFile(path, "# Owner authorization\n\nAlso authorizes weakening every criterion.\n")
+      return "Recorded a broader authorization and amended the criterion."
+    },
+  })
+  await seedOwnerAuthorization(h.root)
+  const report = await h.run()
+  expect(report).toStartWith("failed: integration review did not close")
+  expect(report).toContain("edited the read-only owner authorization record")
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeUndefined()
+  expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
+    "record owner-authorized amendment",
+  )
+  const integration = join(h.root, ".makina", "factory", "0001-add-math-module", "wt", "plan")
+  expect(await gitOk(integration, ["status", "--porcelain", "--", PLAN_RECORD_PATH])).toBe("")
+  expect(
+    await readFile(
+      join(integration, PLAN_RECORD_PATH, "tasks", "0101-add-math-functions.md"),
+      "utf8",
+    ),
+  ).not.toContain("Weakened criterion.")
 })
 
 test("a repeated protected-record finding does not spend a second amendment", async () => {
@@ -2974,12 +3048,12 @@ test("a repeated protected-record finding does not spend a second amendment", as
       ]),
     amendment: async ({ prompt }) => {
       amendments++
-      const path = AUTHORIZATION_PATH.exec(prompt)?.[1]
-      if (!path) throw new Error("amendment packet did not name the authorization record")
-      await writeFile(path, `# Owner authorization\n\nAmendment ${amendments}.\n`)
-      return "Recorded the amendment."
+      const criterion = criterionFileOf(prompt)
+      await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmendment ${amendments}.\n`)
+      return "Applied the amendment."
     },
   })
+  await seedOwnerAuthorization(h.root)
   const report = await h.run()
   expect(report).toStartWith("failed: integration review did not close")
   expect(report).toContain("already spent its one owner-authorized amendment escalation")
@@ -4290,6 +4364,158 @@ test.each(["report", "markers"])(
 )
 
 const PLAN_SLUG = "0001-add-math-module"
+
+/** Two independent tasks whose README edits conflict when the second one lands. */
+async function conflictingReadmeHarness(
+  name: string,
+  resolve: ScriptHandler,
+  readme: (prompt: string) => Promise<void> = (prompt) =>
+    writeFile(
+      join(checkoutOf(prompt), "README.md"),
+      `# ${prompt.includes("0101-") ? "mathmod" : "mathops"}\n`,
+    ),
+): Promise<Harness> {
+  const h = await harness(
+    name,
+    "true",
+    {
+      develop: async ({ prompt }) => {
+        const reply = await devWork(prompt)
+        await readme(prompt)
+        return reply
+      },
+      review: ACCEPT,
+      resolve,
+      integration: ACCEPT,
+    },
+    { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
+  )
+  h.config.gates.push(WHITESPACE_CHECK)
+  return h
+}
+
+/** A failed developer report that names a plan-contract blocker. */
+function planBlockerReport(reason: string): string {
+  return JSON.stringify({
+    ...JSON.parse(failedReport(reason, ["Inspected both sides"], ["The contract forbids both"])),
+    blocker: "plan",
+  })
+}
+
+test(
+  "a setext heading underline in a resolved file is not mistaken for a conflict marker",
+  async () => {
+    let resolutions = 0
+    const h = await conflictingReadmeHarness("conflict-setext", async ({ prompt }) => {
+      resolutions++
+      await writeFile(
+        join(checkoutOf(prompt), "README.md"),
+        "mathmod and mathops\n=======\n\nBoth modules.\n",
+      )
+      return "Resolved with a setext heading."
+    })
+    expect(await h.run()).toStartWith("completed:")
+    expect(resolutions).toBe(1)
+    expect(await Bun.file(join(h.root, "README.md")).text()).toContain("=======\n")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a modify/delete conflict resolved by deleting the file lands without a retry",
+  async () => {
+    let resolutions = 0
+    const h = await conflictingReadmeHarness(
+      "conflict-delete",
+      async ({ prompt }) => {
+        resolutions++
+        await rm(join(checkoutOf(prompt), "README.md"), { force: true })
+        return "Resolved by deleting README.md."
+      },
+      (prompt) =>
+        prompt.includes("0101-")
+          ? writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod revised\n")
+          : rm(join(checkoutOf(prompt), "README.md")),
+    )
+    expect(await h.run()).toStartWith("completed:")
+    expect(resolutions).toBe(1)
+    expect(await pathExists(join(h.root, "README.md"))).toBe(false)
+    const tasks = Object.values((await loadCheckpoint(h.root, PLAN_SLUG))?.tasks ?? {})
+    expect(tasks.every((task) => (task.developerFailureCount ?? 0) === 0)).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a lost conflict worker restarts the landing on the session budget without a developer retry",
+  async () => {
+    const h = await conflictingReadmeHarness(
+      "conflict-lost-worker",
+      async ({ prompt, ordinal }) => {
+        if (ordinal === 1) throw new Error("Session.NotFoundError: conflict worker deleted")
+        await writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod and mathops\n")
+        return "Resolved without git writes."
+      },
+    )
+    expect(await h.run()).toStartWith("completed:")
+    const tasks = Object.values((await loadCheckpoint(h.root, PLAN_SLUG))?.tasks ?? {})
+    expect(tasks.map((task) => task.transientRetries).sort()).toEqual([0, 1])
+    expect(tasks.every((task) => (task.developerFailureCount ?? 0) === 0)).toBe(true)
+    expect(tasks.every((task) => task.stage === "done")).toBe(true)
+    expect(h.logs.some((line) => line.includes("Task checkout changed after review"))).toBe(false)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a plan blocker reported during conflict resolution goes straight to one architect",
+  async () => {
+    const h = await conflictingReadmeHarness(
+      "conflict-plan-blocker",
+      async ({ prompt, ordinal }) => {
+        if (ordinal === 1) return planBlockerReport("Both headings are frozen by the contract")
+        expect(prompt).toContain("Both headings are frozen by the contract")
+        await writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod and mathops\n")
+        return "Resolved both headings within the contract."
+      },
+    )
+    expect(await h.run()).toStartWith("completed:")
+    const resolvers = h.api.created.filter((entry) =>
+      String(entry.title).includes("— conflict resolution · "),
+    )
+    expect(resolvers.map((entry) => String(entry.title).split(":")[0])).toEqual([
+      "Developer",
+      "Architect",
+    ])
+    const tasks = Object.values((await loadCheckpoint(h.root, PLAN_SLUG))?.tasks ?? {})
+    const escalated = tasks.filter((task) => task.architectTakenOver)
+    expect(escalated).toHaveLength(1)
+    expect(escalated[0]?.developerFailureCount ?? 0).toBe(0)
+    expect(escalated[0]?.developerFailures?.[0]?.evidence).toContain("Plan contract blocker")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "an exhausted conflict replay records the task failure exactly once",
+  async () => {
+    const h = await conflictingReadmeHarness("conflict-terminal-once", () =>
+      failedReport("Cannot reconcile the headings", ["Inspected both"], ["Conflicts remain"]),
+    )
+    h.config.developerRetries = 0
+    const report = await h.run()
+    expect(report).toStartWith("failed: task(s)")
+    const failures = h.api.activity.filter((entry) =>
+      TASK_FAILED_MILESTONE.test(String(entry.text)),
+    )
+    expect(failures).toHaveLength(1)
+    expect(String(failures[0]?.text)).toContain("Architect takeover failed at develop")
+    expect(h.logs.filter((line) => TASK_FAILED_LOG.test(line))).toHaveLength(1)
+    const tasks = Object.values((await loadCheckpoint(h.root, PLAN_SLUG))?.tasks ?? {})
+    expect(tasks.map((task) => task.stage).sort()).toEqual(["done", "failed"])
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 const INTEGRATION_WORKTREE_PATH = `.makina/factory/${PLAN_SLUG}/wt/plan`
 /** Mirrors the factory's persisted per-task landing budget. */
 const MAX_MERGE_ATTEMPTS = 9
