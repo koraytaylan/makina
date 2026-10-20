@@ -178,7 +178,7 @@ test("an invalid TOML refusal keeps the parser error as its cause without a name
   expect(message).toBe(`factory.toml is not valid TOML: ${(cause as Error).message}`)
 })
 
-test("[models] configures the per-role subagent models when opted in with spawn = true", () => {
+test("[models] configures the per-role subagent models alongside the legacy spawn key", () => {
   const config = parseFactoryConfig(`
 [models]
 spawn = true
@@ -187,18 +187,28 @@ developer = "ollama-cloud/deepseek-v4.1-flash#high"
 reviewer = "ollama-cloud/deepseek-v4.1-flash#high"
 architect = "ollama-cloud/glm-5.3-flash#max"
 `)
-  expect(config.models.spawn).toBe(true)
+  expect(config.models).toEqual({
+    orchestrator: "ollama-cloud/glm-5.3-flash#max",
+    developer: "ollama-cloud/deepseek-v4.1-flash#high",
+    reviewer: "ollama-cloud/deepseek-v4.1-flash#high",
+    architect: "ollama-cloud/glm-5.3-flash#max",
+  })
   expect(config.models.orchestrator).toBe("ollama-cloud/glm-5.3-flash#max")
   expect(config.models.developer).toBe("ollama-cloud/deepseek-v4.1-flash#high")
   expect(config.models.reviewer).toBe("ollama-cloud/deepseek-v4.1-flash#high")
   expect(config.models.architect).toBe("ollama-cloud/glm-5.3-flash#max")
 })
 
-test("[models] is optional and the legacy spawn key remains compatible", () => {
+test("[models] is optional and the legacy spawn key is accepted without being retained", () => {
   expect(parseFactoryConfig("").models).toEqual({})
-  expect(parseFactoryConfig(`[models]\nspawn = ${String(false)}\n`).models).toEqual({
-    spawn: false,
-  })
+  expect(parseFactoryConfig(`[models]\nspawn = ${String(false)}\n`).models).toEqual({})
+  expect(parseFactoryConfig(`[models]\nspawn = ${String(true)}\n`).models).toEqual({})
+})
+
+test("[models] still fails closed on a malformed legacy spawn value", () => {
+  expect(() => parseFactoryConfig('[models]\nspawn = "yes"\n')).toThrow(
+    "factory.toml: models.spawn must be a boolean",
+  )
 })
 
 test("[models] role overrides do not require a separate spawn opt-in", () => {
@@ -213,9 +223,7 @@ test("[models] fails closed on bad values, ignores unknown roles", () => {
   expect(() => parseFactoryConfig("models = 5")).toThrow(regexPattern7)
   expect(() => parseFactoryConfig('[models]\ndeveloper = "no-slash"')).toThrow(regexPattern8)
   expect(() => parseFactoryConfig("[models]\ndeveloper = 5")).toThrow(regexPattern8)
-  expect(parseFactoryConfig('[models]\nplanner = "test/p"').models).toEqual({
-    spawn: false,
-  })
+  expect(parseFactoryConfig('[models]\nplanner = "test/p"').models).toEqual({})
 })
 
 test("namespaced model ids are accepted without truncation", () => {

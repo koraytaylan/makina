@@ -306,6 +306,8 @@ function applyModels(value: unknown, config: FactoryConfig): void {
     throw new ConfigError("factory.toml: models must be a table")
   }
   const models = value as Record<string, unknown>
+  // Legacy key: validated so a malformed value still fails closed, but implementation
+  // roles always delegate, so its value is not retained.
   const spawn = models.spawn
   if (spawn !== undefined && typeof spawn !== "boolean") {
     throw new ConfigError("factory.toml: models.spawn must be a boolean")
@@ -322,6 +324,4 @@ function applyModels(value: unknown, config: FactoryConfig): void {
     }
     config.models[role] = model
   }
-  // Retain the legacy key for compatibility; implementation roles always delegate.
-  config.models.spawn = spawn === true
 }
