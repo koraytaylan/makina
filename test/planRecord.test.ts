@@ -321,8 +321,13 @@ describe("plan-record integrity: frontmatter boundary", () => {
     const approved = "# Scope\n\nApproved.\n"
     await writeFile(join(root, plan), approved)
     await commit(root, "test: plain plan")
-    const repaired = repairedPlanDocument(plan, approved, "---\nstatus: failed\n---\n# Other\n")
-    expect(repaired).toBe("---\n\nstatus: failed\n---\n# Scope\n\nApproved.\n")
+    const repaired = repairedPlanDocument(
+      plan,
+      approved,
+      "---\nstatus: failed\n---\n# Other\n",
+      PLAN_REL,
+    )
+    expect(repaired).toBe("---\nstatus: failed\n---\n# Scope\n\nApproved.\n")
     expect(await issuesAfter(root, plan, repaired)).toEqual([])
     expect(
       await issuesAfter(root, plan, "---\nstatus: failed\nowner: x\n---\n# Scope\n\nApproved.\n"),
@@ -412,7 +417,6 @@ describe("plan-record integrity: plan paths containing a tasks segment", () => {
     const current = '---\nstatus: completed\nmerged_as: "abc"\n---\n# Scope\n'
     const expected = "---\nstatus: completed\n---\n# Scope\n"
     expect(repairedPlanDocument(plan, approved, current, nestedPlan)).toBe(expected)
-    expect(repairedPlanDocument(plan, approved, current)).toBe(expected)
     const task = join(nestedPlan, "tasks", "0101-a.md")
     const repaired = repairedPlanDocument(
       task,
@@ -427,13 +431,15 @@ describe("plan-record integrity: plan paths containing a tasks segment", () => {
 test("rebuilding a document retains progress and run notes, but not requirement changes", () => {
   const approved = "# Status\n\nApproved scope.\n"
   const current = "---\nstatus: failed\n---\n# Changed scope\n\n## Factory runs\n\n- prior run\n"
-  const repaired = repairedPlanDocument(`${PLAN_REL}/STATUS.md`, approved, current)
+  const repaired = repairedPlanDocument(`${PLAN_REL}/STATUS.md`, approved, current, PLAN_REL)
   expect(repaired).toContain("status: failed")
   expect(repaired).toContain("Approved scope.")
   expect(repaired).toContain("## Factory runs\n\n- prior run")
   expect(repaired).not.toContain("Changed scope")
-  expect(repairedPlanDocument(`${PLAN_REL}/ARCHITECTURE.md`, approved, current)).toBe(approved)
-  expect(repairedPlanDocument(TASK_FILE, TASK("a"))).toBe(TASK("a"))
+  expect(repairedPlanDocument(`${PLAN_REL}/ARCHITECTURE.md`, approved, current, PLAN_REL)).toBe(
+    approved,
+  )
+  expect(repairedPlanDocument(TASK_FILE, TASK("a"), undefined, PLAN_REL)).toBe(TASK("a"))
 })
 
 test("rebuilding a task keeps approved proof commands byte for byte", () => {
@@ -445,7 +451,7 @@ test("rebuilding a task keeps approved proof commands byte for byte", () => {
   const current = TASK("a")
     .replace("status: todo", "status: done")
     .replace('merged_as: ""', () => 'merged_as: "$&"')
-  const repaired = repairedPlanDocument(TASK_FILE, approved, current)
+  const repaired = repairedPlanDocument(TASK_FILE, approved, current, PLAN_REL)
   expect(repaired).toBe(
     approved
       .replace("status: todo", "status: done")
@@ -455,14 +461,16 @@ test("rebuilding a task keeps approved proof commands byte for byte", () => {
 
 test("a malformed current header carries no progress into the rebuilt document", () => {
   const approved = TASK("a")
-  expect(repairedPlanDocument(TASK_FILE, approved, "---\n- done\n---\n")).toBe(approved)
-  expect(repairedPlanDocument(TASK_FILE, approved, "---\nstatus: [\n---\n")).toBe(approved)
+  expect(repairedPlanDocument(TASK_FILE, approved, "---\n- done\n---\n", PLAN_REL)).toBe(approved)
+  expect(repairedPlanDocument(TASK_FILE, approved, "---\nstatus: [\n---\n", PLAN_REL)).toBe(
+    approved,
+  )
 })
 
 test("progress recovery replaces whitespace-formatted YAML keys without duplicating them", () => {
   const approved = TASK("a").replace("status: todo", "status : todo")
   const current = TASK("a").replace("status: todo", "status: done")
-  const repaired = repairedPlanDocument(TASK_FILE, approved, current)
+  const repaired = repairedPlanDocument(TASK_FILE, approved, current, PLAN_REL)
   expect(repaired).toContain("status: done")
   expect(repaired).not.toContain("status : todo")
 })

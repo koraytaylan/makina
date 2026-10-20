@@ -18,11 +18,8 @@ const LINE_BREAK = /\r?\n/u
 const BLANK_LINE = /^\s*$/u
 // Text appended after existing content: nothing, or new lines rather than an extended last line.
 const APPENDED_LINES = /^(?:$|\r?\n)/u
-// The fallback classification for callers without a plan path: a packet sits directly in `tasks/`.
-const TASK_PACKET_LOCATION = /(?:^|\/)tasks\/[^/]+\.md$/u
-// The exact classification relative to a known plan directory: only its direct `tasks/` children, as the loader reads.
+// A packet relative to its plan directory: only its direct `tasks/` children, as the loader reads.
 const TASK_PACKET_RELATIVE = /^tasks\/[^/]+\.md$/u
-const LAST_SEGMENT = /[^/]+$/u
 /**
  * Masked form of a document with no frontmatter left: a NUL never appears in a
  * Markdown record, so this cannot collide with a document's own delimiters.
@@ -96,18 +93,11 @@ const NAMED_KINDS = new Map<string, DocumentKind>([
 ])
 
 /**
- * Classify a repository-relative plan-record path. With `planRelPath` the
- * decision is exact; without it a packet is a Markdown file directly inside a
- * `tasks/` directory, so a plan whose own path contains `tasks/` is never
- * mistaken for a packet.
+ * Classify a repository-relative plan-record path exactly, relative to its plan
+ * directory, so a plan whose own path contains `tasks/` is never mistaken for a
+ * packet and a path outside the plan is never a progress document.
  */
-function documentKind(path: string, planRelPath?: string): DocumentKind {
-  if (planRelPath === undefined) {
-    if (TASK_PACKET_LOCATION.test(path)) {
-      return "task"
-    }
-    return NAMED_KINDS.get(LAST_SEGMENT.exec(path)?.[0] ?? "") ?? "other"
-  }
+function documentKind(path: string, planRelPath: string): DocumentKind {
   if (!path.startsWith(`${planRelPath}/`)) {
     return "other"
   }
@@ -216,14 +206,14 @@ function progressUpdates(kind: DocumentKind, text: string): Record<string, strin
  * Rebuild approved requirements while retaining committed host-owned progress
  * and run notes. A STATUS.md keeps its approved text and later sections; the
  * current run notes replace the approved ones only when they extend them.
- * @param planRelPath The plan directory, which makes the document's role exact;
- *   without it the role is inferred from the path's own shape.
+ * @param current The run's committed text, or `undefined` when it has none.
+ * @param planRelPath The plan directory, which decides the document's role.
  */
 export function repairedPlanDocument(
   path: string,
   approved: string,
-  current?: string,
-  planRelPath?: string,
+  current: string | undefined,
+  planRelPath: string,
 ): string {
   if (current === undefined) {
     return approved
@@ -233,7 +223,8 @@ export function repairedPlanDocument(
   let text = approved
   if (Object.keys(updates).length > 0) {
     text = withFrontmatter(
-      frontmatterHeaderPattern.test(text) ? text : `---\n\n---\n${text}`,
+      // An immediately closed block: its first key opens it, as writeStatusMarker writes it.
+      frontmatterHeaderPattern.test(text) ? text : `---\n---\n${text}`,
       updates,
     )
   }

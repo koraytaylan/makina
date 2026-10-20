@@ -4998,7 +4998,10 @@ test(
   async () => {
     // Complete reviews report 3, then 1 (fix makes no change), then 2 and 2
     // (fixes commit): neither 2 is fewer than the best count 1.
-    const counts = [3, 1, 2, 2]
+    const firstFindings = 3
+    const bestFindings = 1
+    const regressedFindings = 2
+    const counts = [firstFindings, bestFindings, regressedFindings, regressedFindings]
     let reviews = 0
     let fixes = 0
     const findings = () =>
@@ -5023,13 +5026,13 @@ test(
     h.config.integrationReviewIterations = noProgressCap
     const report = await h.run()
     expect(report).toStartWith(
-      `failed: integration review did not close (no integration review progress in ${noProgressCap} consecutive round(s) after ${counts.length} total round(s); best review finding count was 1`,
+      `failed: integration review did not close (no integration review progress in ${noProgressCap} consecutive round(s) after ${counts.length} total round(s); best review finding count was ${bestFindings}`,
     )
     expect(reviews).toBe(counts.length)
     expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.integration).toMatchObject({
       rounds: counts.length,
       stalled: noProgressCap,
-      lastFindings: 1,
+      lastFindings: bestFindings,
     })
   },
   FACTORY_TEST_TIMEOUT_MS,
