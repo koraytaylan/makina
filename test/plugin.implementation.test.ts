@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
@@ -7,10 +7,9 @@ import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, Info as ToolInfo } from "@opencode/plugin/promise/tool"
 import {
-  abortBackgroundRuns,
+  abortBackgroundRun,
   backgroundRunKey,
   backgroundRunOutcome,
-  drainBackgroundRuns,
   readAutoResumeMarker,
   writeAutoResumeMarker,
 } from "../src/backgroundRun.ts"
@@ -33,10 +32,18 @@ const MAX_AUTO_RESUME_ATTEMPTS = 3
 const LOCK_HOLD_MS = 800
 /** Global planning owner registry shared by every plugin instance in this process. */
 const PLANNING_REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
+/** The run lock's staleness window in src/checkpoint.ts. */
+const LOCK_STALE_MS = 1_800_000
+/** Margin past the staleness window, so the lock's owner is inspected rather than trusted. */
+const STALE_LOCK_MARGIN_MS = 60_000
+/** Unload hooks of every plugin instance a test set up; each runs at most once. */
+const disposers = new Set<() => Promise<void>>()
 let root = ""
 
 afterEach(async () => {
-  await drainBackgroundRuns()
+  // Each instance's unload aborts and drains only the runs it owns.
+  await Promise.all([...disposers].map((dispose) => dispose()))
+  disposers.clear()
   if (root) await rm(root, { recursive: true, force: true })
 })
 
@@ -333,7 +340,13 @@ async function command(
         }),
     },
   } as unknown as PluginContext
-  const dispose = await setupMakina(withPluginHooks(context).context)
+  const unload = await setupMakina(withPluginHooks(context).context)
+  let unloading: Promise<void> | undefined
+  const dispose = (): Promise<void> => {
+    unloading ??= unload()
+    return unloading
+  }
+  disposers.add(dispose)
   const selected = commands.get("makina-implement")
   if (!selected) throw new Error("implementation command missing")
   const tool = tools.get("implement")
@@ -601,7 +614,7 @@ test("a plugin unload names the interruption and the next plugin instance auto-r
   await repository()
   const api = new CommandSessions()
   const { tool } = await command(api)
-  api.onDevelop = () => abortBackgroundRuns("plugin unloaded")
+  api.onDevelop = unloadFixtureRun
   const report = await executeFactory(tool)
   expect(report).toContain("stopped safely:")
   expect(report).toContain("reason: interrupted: plugin unloaded")
@@ -617,6 +630,11 @@ test("a plugin unload names the interruption and the next plugin instance auto-r
   expect(await resumed).toContain("completed: plan 0001-result")
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
 })
+
+/** Abort the fixture plan's run exactly as its owning plugin instance's unload would. */
+function unloadFixtureRun(): void {
+  abortBackgroundRun(backgroundRunKey(root, RESULT_SLUG), "plugin unloaded")
+}
 
 /** Await the next started outcome for the fixture plan after the given one, within the poll budget. */
 async function resumedOutcome(
@@ -643,7 +661,7 @@ async function eventually(condition: () => boolean): Promise<boolean> {
 /** Leave one saved run interrupted by a plugin unload with its auto-resume marker. */
 async function interruptedRun(api: CommandSessions): Promise<void> {
   const { tool } = await command(api)
-  api.onDevelop = () => abortBackgroundRuns("plugin unloaded")
+  api.onDevelop = unloadFixtureRun
   const report = await executeFactory(tool)
   api.onDevelop = undefined
   if (!report.includes("reason: interrupted: plugin unloaded"))
@@ -727,7 +745,7 @@ test("a run interrupted by every host reload stops auto-resuming after the attem
   const api = new CommandSessions()
   await interruptedRun(api)
   // Each resumed run is unloaded again; the factory clears the marker on admission every time.
-  api.onDevelop = () => abortBackgroundRuns("plugin unloaded")
+  api.onDevelop = unloadFixtureRun
   const second = await reloadInterruptedAgain(api)
   expect(second.report).toContain("reason: interrupted: plugin unloaded")
   expect(second.attempts).toBe(MAX_AUTO_RESUME_ATTEMPTS - 1)
@@ -768,10 +786,51 @@ test("auto-resume waits for a predecessor's run lock and starts once it is relea
   }
 })
 
+test("auto-resume retries a stale lock whose owner is unreadable instead of clearing the marker", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  const lock = join(root, ".makina/factory", RESULT_SLUG, "run.lock")
+  await writeFile(lock, "not a lock owner")
+  const stale = new Date(Date.now() - LOCK_STALE_MS - STALE_LOCK_MARGIN_MS)
+  await utimes(lock, stale, stale)
+  await command(api)
+  await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
+  // An indeterminate owner is a held lock: the marker survives and nothing reports failure.
+  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+  expect(resumeNotice(api)).toBeUndefined()
+  await rm(lock)
+  const resumed = await resumedOutcome(interruptedOutcome)
+  expect(resumed).toBeDefined()
+  expect(await resumed).toContain("completed: plan 0001-result")
+  expect(resumeNotice(api)).toBeUndefined()
+})
+
+test("another plugin instance's unload leaves this instance's background run running", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const other = await command(api)
+  // Set up last, so the role task tool the fake sessions call belongs to this instance.
+  const { tool } = await command(api)
+  let unloadingOther: Promise<void> | undefined
+  api.onDevelop = () => {
+    unloadingOther = other.dispose()
+  }
+  expect(await executeFactory(tool)).toContain("completed: plan 0001-result")
+  expect(unloadingOther).toBeDefined()
+  await unloadingOther
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+  const state = await Bun.file(join(root, ".makina/factory/0001-result/state.json")).json()
+  expect(state.phase).toBe("landed")
+})
+
 test("an unloaded plugin abandons a pending lock wait and keeps the marker", async () => {
   await repository()
   const api = new CommandSessions()
   await interruptedRun(api)
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   const release = await acquireLock(root, RESULT_SLUG)
   try {
     const { dispose } = await command(api)
@@ -781,8 +840,8 @@ test("an unloaded plugin abandons a pending lock wait and keeps the marker", asy
     await release()
   }
   await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
-  // Disposal drains the registry, so any resumed start would be the only recorded outcome.
-  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBeUndefined()
+  // Any resumed start would replace the interrupted run as the plan's recorded outcome.
+  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
   expect(resumeNotice(api)).toBeUndefined()
 })
@@ -911,6 +970,7 @@ test("an unload during auto-resume admission keeps the marker without starting t
   await repository()
   const api = new CommandSessions()
   await interruptedRun(api)
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   const children = api.children.length
   let disposing: Promise<void> | undefined
   const plugin = await command(
@@ -923,8 +983,8 @@ test("an unload during auto-resume admission keeps the marker without starting t
   expect(await eventually(() => disposing !== undefined)).toBe(true)
   await disposing
   expect(api.children).toHaveLength(children)
-  // Disposal drains the registry, so any resumed start would be the only recorded outcome.
-  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBeUndefined()
+  // Any resumed start would replace the interrupted run as the plan's recorded outcome.
+  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
   expect(await Bun.file(join(root, ".makina/factory", RESULT_SLUG, "run.lock")).exists()).toBe(
     false,
   )

@@ -11,6 +11,12 @@ import { slugDir } from "./checkpoint.ts"
 import { noop } from "./noop.ts"
 
 interface BackgroundRun {
+  /**
+   * Plugin instance that admitted the run. The registry is process-wide so two
+   * instances never start the same plan twice, but only the owning instance's
+   * unload may abort the run or drain its registry entry.
+   */
+  owner: object
   controller: AbortController
   outcome: Promise<string>
   /** Set when a host unload aborted this run; its resume marker must survive settlement. */
@@ -31,7 +37,8 @@ export interface AutoResumeMarker {
 }
 
 const active = new Map<string, BackgroundRun>()
-const outcomes = new Map<string, Promise<string>>()
+/** Each plan's last started run, kept after settlement until its owner drains. */
+const outcomes = new Map<string, BackgroundRun>()
 
 /** Stable key for one repository plan, independent of the invoking session. */
 export function backgroundRunKey(root: string, slug: string): string {
@@ -102,22 +109,27 @@ export function clearAutoResumeMarker(root: string, slug: string): void {
 }
 
 /**
- * Track a started run so plugin unload can abort it and tests can await its
- * outcome. An auto-resumed run passes the attempts its marker already recorded
- * so the reload budget accumulates; a manual start leaves it at zero and
- * therefore resets the budget.
+ * Track a started run for its owning plugin instance so that instance's unload
+ * can abort it and tests can await its outcome. An auto-resumed run passes the
+ * attempts its marker already recorded so the reload budget accumulates; a
+ * manual start leaves it at zero and therefore resets the budget.
  */
 export function trackBackgroundRun(
   key: string,
   controller: AbortController,
   outcome: Promise<string>,
-  options: { priorAttempts?: number } = {},
+  options: { owner: object; priorAttempts?: number },
 ): void {
-  const run: BackgroundRun = { controller, outcome, priorAttempts: options.priorAttempts ?? 0 }
+  const run: BackgroundRun = {
+    owner: options.owner,
+    controller,
+    outcome,
+    priorAttempts: options.priorAttempts ?? 0,
+  }
   active.set(key, run)
-  outcomes.set(key, outcome)
+  outcomes.set(key, run)
   const settle = (): void => {
-    if (active.get(key)?.outcome !== outcome) return
+    if (active.get(key) !== run) return
     active.delete(key)
     if (!run.reloadAborted) clearMarkerForKey(key)
   }
@@ -126,7 +138,7 @@ export function trackBackgroundRun(
 
 /** Last started outcome for a plan, retained after settlement for deterministic observation. */
 export function backgroundRunOutcome(key: string): Promise<string> | undefined {
-  return outcomes.get(key)
+  return outcomes.get(key)?.outcome
 }
 
 /** Prevent a second setup pass from starting the same plan while its resumed run is active. */
@@ -139,13 +151,19 @@ function clearMarkerForKey(key: string): void {
   if (root && slug) clearAutoResumeMarker(root, slug)
 }
 
+/** Registry entries of one plugin instance's runs, as `[key, run]` pairs. */
+function ownedRuns(registry: Map<string, BackgroundRun>, owner: object): [string, BackgroundRun][] {
+  return [...registry].filter(([, run]) => run.owner === owner)
+}
+
 /**
- * Abort each active run's controller immediately and leave a resume marker for
- * the reloaded plugin. A run already aborted for an unload is skipped, so repeated calls
+ * Abort each of one plugin instance's active runs immediately and leave a
+ * resume marker for the reloaded plugin; runs other instances own are left
+ * untouched. A run already aborted for an unload is skipped, so repeated calls
  * before it settles record one reload attempt rather than inflating the budget.
  */
-export function abortBackgroundRuns(reason = "plugin unloaded"): void {
-  for (const key of active.keys()) abortBackgroundRun(key, reason)
+export function abortBackgroundRuns(owner: object, reason = "plugin unloaded"): void {
+  for (const [key] of ownedRuns(active, owner)) abortBackgroundRun(key, reason)
 }
 
 /**
@@ -170,10 +188,18 @@ export function abortBackgroundRun(key: string, reason = "plugin unloaded"): voi
   run.controller.abort(new Error(reason))
 }
 
-/** Await every active run after interrupting role sessions; locks release in their finally blocks. */
-export async function drainBackgroundRuns(): Promise<void> {
-  const pending = [...active.values()].map((run) => run.outcome)
-  await Promise.allSettled(pending)
-  active.clear()
-  outcomes.clear()
+/**
+ * Await one plugin instance's runs after interrupting role sessions; locks
+ * release in their finally blocks. Only that instance's registry entries are
+ * then forgotten, and only while they still map to the drained run, so a newer
+ * run another instance admitted for the same plan stays tracked.
+ */
+export async function drainBackgroundRuns(owner: object): Promise<void> {
+  // Every active run is also its plan's latest recorded run.
+  const drained = ownedRuns(outcomes, owner)
+  await Promise.allSettled(drained.map(([, run]) => run.outcome))
+  for (const [key, run] of drained) {
+    if (active.get(key) === run) active.delete(key)
+    if (outcomes.get(key) === run) outcomes.delete(key)
+  }
 }

@@ -150,13 +150,14 @@ export async function setupMakina(context: PluginContext): Promise<() => Promise
   )
   return async () => {
     lifetime.end()
-    abortBackgroundRuns(UNLOAD_REASON)
+    // Only this instance's runs; another location's instance keeps owning its own.
+    abortBackgroundRuns(lifetime, UNLOAD_REASON)
     // A run admitted during unload registers itself already aborted before this settles.
     await lifetime.settled()
     await planning.dispose()
     await repairs.dispose()
     await sessions.dispose()
-    await drainBackgroundRuns()
+    await drainBackgroundRuns(lifetime)
   }
 }
 
@@ -275,13 +276,14 @@ async function startWhenLockReleases(
     return { kind: "abandoned" }
   }
   let message = `a makina run appears active for plan '${slug}'`
-  if (!(await runLockIsLive(root, slug))) {
-    try {
+  try {
+    // An indeterminate lock owner is held, not a failure: retry and keep the marker.
+    if (!(await runLockIsLive(root, slug))) {
       return { kind: await startResumedRun(input, checkpoint, priorAttempts) }
-    } catch (error) {
-      if (!(error instanceof LockHeldError)) throw error
-      message = errorMessage(error)
     }
+  } catch (error) {
+    if (!(error instanceof LockHeldError)) throw error
+    message = errorMessage(error)
   }
   if (attempt >= AUTO_RESUME_LOCK_RETRIES) return { kind: "held", message }
   return startWhenLockReleases(input, checkpoint, priorAttempts, attempt + 1)
@@ -320,7 +322,7 @@ async function startResumedRun(
   priorAttempts: number,
 ): Promise<"started" | "refused" | "abandoned"> {
   const { api, log, root, slug } = input
-  const target = await loadResumeTarget(root, checkpoint.planDir)
+  const target = await loadRunTarget(root, checkpoint.planDir)
   const admission = await admitBackgroundRun({
     lifetime: input.lifetime,
     lookup: modelLookup(input.context),
@@ -343,17 +345,34 @@ async function startResumedRun(
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
-  const report = notifier(api, checkpoint.invokingSessionID)
-  ignoreRejection(
-    admission.outcome
-      .then(
-        (outcome) =>
-          report.report(`Makina factory report for ${target.plan.relPath}:\n\n${outcome}`),
-        (error) => report.report(`Makina factory failed: ${errorMessage(error)}`),
-      )
-      .catch((error) => log(`makina auto-resume report failed: ${errorMessage(error)}`)),
+  deliverRunReport(
+    { api, log, sessionID: checkpoint.invokingSessionID, planPath: target.plan.relPath },
+    admission.outcome,
+    "makina auto-resume report failed",
   )
   return "started"
+}
+
+/**
+ * Deliver a background run's settled outcome to its invoking conversation as
+ * the framed final report; a delivery failure is logged under `failureLabel`
+ * and never escapes into the run.
+ */
+function deliverRunReport(
+  target: { api: SessionApi; log: Log; sessionID: string; planPath: string },
+  outcome: Promise<string>,
+  failureLabel: string,
+): void {
+  const { api, log, sessionID, planPath } = target
+  const report = (text: string) => notifier(api, sessionID).report(text)
+  ignoreRejection(
+    outcome
+      .then(
+        (text) => report(`Makina factory report for ${planPath}:\n\n${text}`),
+        (error) => report(`Makina factory failed: ${errorMessage(error)}`),
+      )
+      .catch((error) => log(`${failureLabel}: ${errorMessage(error)}`)),
+  )
 }
 
 /** Why a pending admission was cancelled before the run was admitted. */
@@ -411,7 +430,7 @@ function admitBackgroundRun(options: {
       caller?.removeEventListener("abort", onInterrupt)
     }
     if (start.kind === "refused") return cause ? { kind: "cancelled", cause } : start
-    trackBackgroundRun(key, controller, start.outcome, { priorAttempts })
+    trackBackgroundRun(key, controller, start.outcome, { owner: lifetime, priorAttempts })
     if (lifetime.signal.aborted) abortBackgroundRun(key, UNLOAD_REASON)
     return cause ? { kind: "cancelled", cause, outcome: start.outcome } : start
   }
@@ -450,16 +469,21 @@ async function resumableCheckpoint(
   return checkpoint as ResumableCheckpoint
 }
 
-/** Rehydrate the approved plan and local factory settings for a saved run. */
-async function loadResumeTarget(
+/**
+ * Load the approved plan and local factory settings for a fresh or resumed run.
+ * The config is parsed before the plan so a run with both invalid reports the
+ * config error first, and the plan's path is checkout-relative rather than the
+ * raw argument, so a resumed run matches its saved checkpoint exactly.
+ */
+async function loadRunTarget(
   root: string,
-  planDir: string,
+  planArg: string,
 ): Promise<{ plan: Plan; config: FactoryConfig }> {
-  const directory = await resolvePlanDir(root, planDir)
+  const directory = await resolvePlanDir(root, planArg)
+  const config = parseFactoryConfig(await readFactoryConfigText(root))
   const plan = await loadPlan(directory)
-  // Checkout-relative like a fresh run's, not the raw saved argument.
   plan.relPath = (await planRecordPrefix(root, plan)).slice(0, -1)
-  return { plan, config: parseFactoryConfig(await readFactoryConfigText(root)) }
+  return { plan, config }
 }
 
 /**
@@ -999,14 +1023,10 @@ async function implementTool(
       default:
         break
     }
-    const deliver = (text: string) => notifier(api, execution.sessionID).report(text)
-    ignoreRejection(
-      admission.outcome
-        .then(
-          (outcome) => deliver(`Makina factory report for ${run.planPath}:\n\n${outcome}`),
-          (error) => deliver(`Makina factory failed: ${errorMessage(error)}`),
-        )
-        .catch((error) => log(`makina background report delivery failed: ${errorMessage(error)}`)),
+    deliverRunReport(
+      { api, log, sessionID: execution.sessionID, planPath: run.planPath },
+      admission.outcome,
+      "makina background report delivery failed",
     )
     return {
       content: `Makina implementation started in the background for ${run.planPath}; progress stays visible in the Makina dashboard, where the run can be stopped immediately. The verified final report will arrive in this conversation when the run settles.`,
@@ -1202,12 +1222,7 @@ async function prepareFactoryRun(options: {
 }> {
   const { api, log, sessionId, raw } = options
   const root = await sessionDirectory(api, sessionId)
-  const planDir = await resolvePlanDir(root, raw)
-  const configText = await readFactoryConfigText(root)
-  const config = parseFactoryConfig(configText)
-  const plan = await loadPlan(planDir)
-  // Canonical on both sides, exactly as a resumed run derives it for the checkpoint match.
-  plan.relPath = (await planRecordPrefix(root, plan)).slice(0, -1)
+  const { plan, config } = await loadRunTarget(root, raw)
   log(
     `run: plan ${plan.relPath} in ${root} (base ${config.baseBranch}, concurrency ${config.concurrency}, ${config.gates.length} gate(s))`,
   )

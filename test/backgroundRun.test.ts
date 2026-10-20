@@ -7,6 +7,7 @@ import {
   abortBackgroundRuns,
   backgroundRunActive,
   backgroundRunKey,
+  backgroundRunOutcome,
   clearAutoResumeMarker,
   drainBackgroundRuns,
   readAutoResumeMarker,
@@ -17,10 +18,14 @@ import { slugDir } from "../src/checkpoint.ts"
 
 const SLUG = "0001-background"
 const PRIOR_RELOAD_ATTEMPTS = 2
+/** Owner tokens standing in for two coexisting plugin instances in one process. */
+const OWNER = { instance: "first" }
+const OTHER_OWNER = { instance: "second" }
 const roots: string[] = []
 
 afterEach(async () => {
-  await drainBackgroundRuns()
+  await drainBackgroundRuns(OWNER)
+  await drainBackgroundRuns(OTHER_OWNER)
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
@@ -39,9 +44,9 @@ test("a host unload leaves an incremented resume marker that settlement preserve
     settle = resolve
   })
   writeAutoResumeMarker(root, SLUG, { at: 1, attempts: 1, reason: "plugin unloaded" })
-  trackBackgroundRun(key, controller, outcome)
+  trackBackgroundRun(key, controller, outcome, { owner: OWNER })
   expect(backgroundRunActive(key)).toBe(true)
-  abortBackgroundRuns()
+  abortBackgroundRuns(OWNER)
   expect(controller.signal.aborted).toBe(true)
   expect(readAutoResumeMarker(root, SLUG)?.attempts).toBe(2)
   settle("stopped")
@@ -55,7 +60,7 @@ test("a normally settled run clears its marker", async () => {
   const root = await fixture()
   writeAutoResumeMarker(root, SLUG, { at: 1, attempts: 1, reason: "plugin unloaded" })
   const key = backgroundRunKey(root, SLUG)
-  trackBackgroundRun(key, new AbortController(), Promise.resolve("landed"))
+  trackBackgroundRun(key, new AbortController(), Promise.resolve("landed"), { owner: OWNER })
   await Promise.resolve()
   await Promise.resolve()
   expect(readAutoResumeMarker(root, SLUG)).toBeUndefined()
@@ -74,17 +79,18 @@ test("an auto-resumed run carries its prior attempts after the factory clears th
   const key = backgroundRunKey(root, SLUG)
   // startFactory removes the marker once it holds the lock, so only the run remembers the count.
   trackBackgroundRun(key, new AbortController(), Promise.resolve("stopped"), {
+    owner: OWNER,
     priorAttempts: PRIOR_RELOAD_ATTEMPTS,
   })
-  abortBackgroundRuns()
+  abortBackgroundRuns(OWNER)
   expect(readAutoResumeMarker(root, SLUG)?.attempts).toBe(PRIOR_RELOAD_ATTEMPTS + 1)
 })
 
 test("a manual start resets the reload budget", async () => {
   const root = await fixture()
   const key = backgroundRunKey(root, SLUG)
-  trackBackgroundRun(key, new AbortController(), Promise.resolve("stopped"))
-  abortBackgroundRuns()
+  trackBackgroundRun(key, new AbortController(), Promise.resolve("stopped"), { owner: OWNER })
+  abortBackgroundRuns(OWNER)
   expect(readAutoResumeMarker(root, SLUG)?.attempts).toBe(1)
 })
 
@@ -95,9 +101,9 @@ test("repeated unload aborts of one unsettled run record a single reload attempt
   const outcome = new Promise<string>((resolve) => {
     settle = resolve
   })
-  trackBackgroundRun(key, new AbortController(), outcome)
-  abortBackgroundRuns()
-  abortBackgroundRuns()
+  trackBackgroundRun(key, new AbortController(), outcome, { owner: OWNER })
+  abortBackgroundRuns(OWNER)
+  abortBackgroundRuns(OWNER)
   expect(readAutoResumeMarker(root, SLUG)?.attempts).toBe(1)
   settle("stopped")
   await outcome
@@ -115,6 +121,7 @@ test("a run admitted during unload is aborted alone and keeps its marker after s
     new Promise<string>((resolve) => {
       settleOther = resolve
     }),
+    { owner: OWNER },
   )
   // The admission's own controller already observed the unload before the run was tracked.
   const controller = new AbortController()
@@ -123,7 +130,10 @@ test("a run admitted during unload is aborted alone and keeps its marker after s
   const outcome = new Promise<string>((resolve) => {
     settle = resolve
   })
-  trackBackgroundRun(key, controller, outcome, { priorAttempts: PRIOR_RELOAD_ATTEMPTS })
+  trackBackgroundRun(key, controller, outcome, {
+    owner: OWNER,
+    priorAttempts: PRIOR_RELOAD_ATTEMPTS,
+  })
   abortBackgroundRun(key)
   abortBackgroundRun(key)
   abortBackgroundRun(backgroundRunKey(root, "0003-unknown"))
@@ -137,6 +147,59 @@ test("a run admitted during unload is aborted alone and keeps its marker after s
   expect(backgroundRunActive(key)).toBe(false)
   expect(readAutoResumeMarker(root, SLUG)?.attempts).toBe(PRIOR_RELOAD_ATTEMPTS + 1)
   settleOther("landed")
+})
+
+test("one plugin instance's unload aborts and drains only the runs it owns", async () => {
+  const root = await fixture()
+  const ownedKey = backgroundRunKey(root, SLUG)
+  const otherKey = backgroundRunKey(root, "0002-other")
+  const owned = new AbortController()
+  const other = new AbortController()
+  let settleOwned: (value: string) => void = () => undefined
+  let settleOther: (value: string) => void = () => undefined
+  const ownedOutcome = new Promise<string>((resolve) => {
+    settleOwned = resolve
+  })
+  const otherOutcome = new Promise<string>((resolve) => {
+    settleOther = resolve
+  })
+  trackBackgroundRun(ownedKey, owned, ownedOutcome, { owner: OWNER })
+  trackBackgroundRun(otherKey, other, otherOutcome, { owner: OTHER_OWNER })
+  abortBackgroundRuns(OWNER)
+  expect(owned.signal.aborted).toBe(true)
+  expect(readAutoResumeMarker(root, SLUG)?.attempts).toBe(1)
+  expect(other.signal.aborted).toBe(false)
+  expect(readAutoResumeMarker(root, "0002-other")).toBeUndefined()
+  settleOwned("stopped")
+  await drainBackgroundRuns(OWNER)
+  expect(backgroundRunActive(ownedKey)).toBe(false)
+  expect(backgroundRunOutcome(ownedKey)).toBeUndefined()
+  // The other instance's run is still tracked, so its own unload can abort and drain it.
+  expect(backgroundRunActive(otherKey)).toBe(true)
+  expect(backgroundRunOutcome(otherKey)).toBe(otherOutcome)
+  abortBackgroundRuns(OTHER_OWNER)
+  expect(other.signal.aborted).toBe(true)
+  expect(readAutoResumeMarker(root, "0002-other")?.attempts).toBe(1)
+  settleOther("stopped")
+  await drainBackgroundRuns(OTHER_OWNER)
+  expect(backgroundRunActive(otherKey)).toBe(false)
+  expect(backgroundRunOutcome(otherKey)).toBeUndefined()
+})
+
+test("draining an owner keeps a newer run another instance started for the same plan", async () => {
+  const root = await fixture()
+  const key = backgroundRunKey(root, SLUG)
+  trackBackgroundRun(key, new AbortController(), Promise.resolve("stopped"), { owner: OWNER })
+  await Promise.resolve()
+  let settle: (value: string) => void = () => undefined
+  const newer = new Promise<string>((resolve) => {
+    settle = resolve
+  })
+  trackBackgroundRun(key, new AbortController(), newer, { owner: OTHER_OWNER })
+  await drainBackgroundRuns(OWNER)
+  expect(backgroundRunActive(key)).toBe(true)
+  expect(backgroundRunOutcome(key)).toBe(newer)
+  settle("landed")
 })
 
 test("a marker is renamed into place and a failed write leaves no temporary file", async () => {
