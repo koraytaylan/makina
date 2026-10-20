@@ -1,3 +1,4 @@
+import { posix } from "node:path"
 import { jsonSpans } from "./jsonSpans.ts"
 import type { Finding, Severity, Verdict } from "./types.ts"
 
@@ -7,8 +8,8 @@ const FINDING_LOCATOR_PATTERN = /:\d+(?:[-:]\d+)*$/u
 /** Any run of leading `./` segments, which name the same repository-relative path. */
 const LEADING_CURRENT_DIRECTORY_PATTERN = /^(?:\.\/)+/u
 
-/** Consecutive path separators, which Git treats as one. */
-const REPEATED_SEPARATOR_PATTERN = /\/{2,}/gu
+/** What `posix.normalize` returns for an empty path, which names no file. */
+const EMPTY_NORMALIZED_PATH = "."
 
 /**
  * Off-contract reviewer severities that unambiguously escalate. "low" and any
@@ -215,15 +216,14 @@ function ambiguous(
 
 /**
  * The repository-relative file a finding names, without a trailing `:line`,
- * `:line:column` or `:start-end` locator. Surrounding whitespace, leading
- * `./` segments, repeated separators and Windows separators are normalized so one file always groups, and
- * is judged, under a single spelling.
+ * `:line:column` or `:start-end` locator. Surrounding whitespace, Windows
+ * separators, repeated separators and inner `.`/`..` segments are normalized
+ * and leading `./` segments dropped, so one file always groups, and is judged
+ * (including as a protected plan record), under a single spelling. A missing
+ * or empty file stays `""`; a trailing separator is preserved.
  */
 export function findingPath(finding: Finding): string {
-  return (finding.file ?? "")
-    .trim()
-    .replace(FINDING_LOCATOR_PATTERN, "")
-    .replaceAll("\\", "/")
-    .replace(REPEATED_SEPARATOR_PATTERN, "/")
-    .replace(LEADING_CURRENT_DIRECTORY_PATTERN, "")
+  const raw = (finding.file ?? "").trim().replace(FINDING_LOCATOR_PATTERN, "").replaceAll("\\", "/")
+  const path = posix.normalize(raw).replace(LEADING_CURRENT_DIRECTORY_PATTERN, "")
+  return path === EMPTY_NORMALIZED_PATH ? "" : path
 }

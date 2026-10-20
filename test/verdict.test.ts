@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { findingTouchesPlanRecord } from "../src/planAmendment.ts"
 import type { Finding } from "../src/types.ts"
 import { findingPath, parseVerdict, parseVerdictRecord } from "../src/verdict.ts"
 
@@ -259,4 +260,32 @@ test("a finding path drops its locator and normalizes one spelling per file", ()
   expect(path("././src/a.ts")).toBe("src/a.ts")
   expect(path("src/a.ts")).toBe("src/a.ts")
   expect(findingPath({ title: "issue" })).toBe("")
+})
+
+test("a finding path collapses inner dot segments but keeps empty and trailing-slash spellings", () => {
+  const path = (file: string) => findingPath({ title: "issue", file })
+  expect(path("src/a/../b.ts:3")).toBe("src/b.ts")
+  expect(path("docs/plans/./0001-x/PLAN.md")).toBe("docs/plans/0001-x/PLAN.md")
+  expect(path("src\\a\\..\\b.ts")).toBe("src/b.ts")
+  expect(path("../outside.ts")).toBe("../outside.ts")
+  expect(path("docs/plans/0001-x/")).toBe("docs/plans/0001-x/")
+  expect(path("  ")).toBe("")
+  expect(path(".")).toBe("")
+  expect(path("./")).toBe("")
+})
+
+test("a protected plan record finding spelled with inner dot segments is still detected", () => {
+  const plan = "docs/plans/0001-x"
+  expect(
+    findingTouchesPlanRecord({ title: "issue", file: "docs/plans/./0001-x/PLAN.md" }, plan),
+  ).toBe(true)
+  expect(
+    findingTouchesPlanRecord(
+      { title: "issue", file: "docs/plans/0001-x/../0001-x/STATUS.md:4" },
+      plan,
+    ),
+  ).toBe(true)
+  expect(
+    findingTouchesPlanRecord({ title: "issue", file: "docs/plans/0001-x/../0002-y/PLAN.md" }, plan),
+  ).toBe(false)
 })
