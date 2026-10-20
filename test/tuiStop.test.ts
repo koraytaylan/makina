@@ -15,6 +15,10 @@ import { gitOk, repositoryRoot } from "../src/git.ts"
 import { registerStopCommand, stopOutcome, stopTitle } from "../src/tuiStop.ts"
 import type { Checkpoint } from "../src/types.ts"
 
+/** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */
+const SHA1_OID_LENGTH = 40
+/** A full object ID for on-disk checkpoint fixtures, which refuse abbreviated or symbolic bases. */
+const FIXTURE_BASE_OID = "c".repeat(SHA1_OID_LENGTH)
 const dirs: string[] = []
 /** One day: backdates a lock well past the factory's 30-minute stale age so its owner must be parsed. */
 const STALE_LOCK_AGE_MS = 86_400_000
@@ -233,7 +237,7 @@ async function runCheckpoint(root: string, slug: string, invokingSessionID: stri
     invokingSessionID,
     planDir: join(root, "docs/plans", slug),
     baseBranch: "main",
-    base: "base-oid",
+    base: FIXTURE_BASE_OID,
     planBranch: "plan/a",
     integrationWorktree: root,
     startedAt: 0,

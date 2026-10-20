@@ -8,6 +8,10 @@ import { loadFactoryProgress, renderProgress } from "../src/factoryProgress.ts"
 import { writeFactoryActivity } from "../src/progress.ts"
 import type { Checkpoint } from "../src/types.ts"
 
+/** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */
+const SHA1_OID_LENGTH = 40
+/** A full object ID for on-disk checkpoint fixtures, which refuse abbreviated or symbolic bases. */
+const FIXTURE_BASE_OID = "c".repeat(SHA1_OID_LENGTH)
 const OLD_LOCK_TIME = new Date(0)
 /** Exceeds every valid pid, so the liveness probe deterministically reports a dead owner. */
 const DEAD_PID = 2_147_483_647
@@ -26,7 +30,7 @@ async function writeCheckpoint(
       slug,
       planDir: `docs/plans/${slug}`,
       baseBranch: "main",
-      base: "abc",
+      base: FIXTURE_BASE_OID,
       planBranch: `plan/${slug}`,
       integrationWorktree: join(root, "wt"),
       startedAt: 0,
@@ -136,7 +140,7 @@ function registerSessionProgressTest(): void {
           slug,
           planDir: `docs/plans/${slug}`,
           baseBranch: "main",
-          base: "abc",
+          base: FIXTURE_BASE_OID,
           planBranch: `plan/${slug}`,
           integrationWorktree: join(root, "wt"),
           startedAt: 0,

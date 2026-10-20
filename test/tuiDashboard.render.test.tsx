@@ -24,6 +24,10 @@ import {
 } from "../src/tuiDashboard.tsx"
 import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"
 
+/** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */
+const SHA1_OID_LENGTH = 40
+/** A full object ID for on-disk checkpoint fixtures, which refuse abbreviated or symbolic bases. */
+const FIXTURE_BASE_OID = "c".repeat(SHA1_OID_LENGTH)
 const MAX_FRAMES = 2000
 const POLL_INTERVAL_MS = 2000
 const WIDE_WIDTH = 180
@@ -540,7 +544,7 @@ test("captured dashboard poll updates a rewritten checkpoint stage", async () =>
       phase: "running",
       planDir: join(root, "docs/plans", SLUG),
       baseBranch: "develop",
-      base: "base-oid",
+      base: FIXTURE_BASE_OID,
       planBranch: "plan/widget",
       integrationWorktree: root,
       startedAt: 0,
@@ -906,7 +910,7 @@ test("run and stop availability follows the owner from every tree row kind", asy
       invokingSessionID: "running-session",
       planDir: join(root, "docs/plans", SLUG),
       baseBranch: "develop",
-      base: "base-oid",
+      base: FIXTURE_BASE_OID,
       planBranch: "plan/widget",
       integrationWorktree: root,
       startedAt: 0,
@@ -1253,7 +1257,7 @@ function ownedCheckpoint(invokingSessionId: string): Checkpoint {
     invokingSessionID: invokingSessionId,
     planDir: join(root, "docs/plans", SLUG),
     baseBranch: "develop",
-    base: "base-oid",
+    base: FIXTURE_BASE_OID,
     planBranch: "plan/widget",
     integrationWorktree: root,
     startedAt: 0,

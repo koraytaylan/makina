@@ -138,7 +138,7 @@ test("concurrent checkpoint snapshots are atomic and ordered", async () => {
     slug: "0001-a",
     planDir: "docs/plans/0001-a",
     baseBranch: "main",
-    base: "abc",
+    base: "c".repeat(COMMIT_OID_LENGTH),
     phase: "running",
     planBranch: "plan/0001-a",
     integrationWorktree: join(root, "wt"),
@@ -162,7 +162,7 @@ test("failure history and architect ownership persist, while older task checkpoi
     slug: "0001-a",
     planDir: "docs/plans/0001-a",
     baseBranch: "main",
-    base: "abc",
+    base: "c".repeat(COMMIT_OID_LENGTH),
     phase: "running",
     planBranch: "plan/0001-a",
     integrationWorktree: join(root, "wt"),
@@ -201,7 +201,7 @@ test("integration review progress survives a snapshot round trip", async () => {
     slug: "0001-a",
     planDir: "docs/plans/0001-a",
     baseBranch: "main",
-    base: "abc",
+    base: "c".repeat(COMMIT_OID_LENGTH),
     phase: "stopped",
     planBranch: "plan/0001-a",
     integrationWorktree: join(root, "wt"),
@@ -265,7 +265,7 @@ test.each([
     slug: "0001-a",
     planDir: "docs/plans/0001-a",
     baseBranch: "main",
-    base: "abc",
+    base: "c".repeat(COMMIT_OID_LENGTH),
     phase: "stopped",
     planBranch: "plan/0001-a",
     integrationWorktree: join(root, "wt"),
@@ -300,7 +300,7 @@ test.each([
     slug: "0001-a",
     planDir: "docs/plans/0001-a",
     baseBranch: "main",
-    base: "abc",
+    base: "c".repeat(COMMIT_OID_LENGTH),
     phase: "running",
     planBranch: "plan/0001-a",
     integrationWorktree: join(root, "wt"),
@@ -318,7 +318,7 @@ function baseCheckpoint(): Checkpoint {
     slug: "0001-a",
     planDir: "docs/plans/0001-a",
     baseBranch: "main",
-    base: "abc",
+    base: "c".repeat(COMMIT_OID_LENGTH),
     phase: "stopped",
     planBranch: "plan/0001-a",
     integrationWorktree: join(root, "wt"),
@@ -327,6 +327,15 @@ function baseCheckpoint(): Checkpoint {
     tasks: {},
   }
 }
+
+test.each(["main", "abc1234", "-x"])(
+  "a checkpoint base that is not a full object ID is refused: %s",
+  async (base) => {
+    await fixture()
+    await saveCheckpoint(root, { ...baseCheckpoint(), base })
+    await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
+  },
+)
 
 test("a SHA-256 integration review head survives a snapshot round trip", async () => {
   await fixture()

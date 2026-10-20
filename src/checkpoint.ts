@@ -413,10 +413,14 @@ export async function loadCheckpoint(root: string, slug: string): Promise<Checkp
 function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false
   const record = value as Record<string, unknown>
-  const strings = ["planDir", "baseBranch", "base", "planBranch", "integrationWorktree"]
+  const strings = ["planDir", "baseBranch", "planBranch", "integrationWorktree"]
   return (
     record.slug === slug &&
     strings.every((key) => typeof record[key] === "string" && record[key] !== "") &&
+    // `base` is passed to Git as a revision, so only a full object ID is accepted:
+    // a ref name could move and an option-shaped value could be parsed as a flag.
+    typeof record.base === "string" &&
+    OBJECT_ID_PATTERN.test(record.base) &&
     memberOf(CHECKPOINT_PHASE_SET, record.phase) &&
     typeof record.startedAt === "number" &&
     Number.isFinite(record.startedAt) &&

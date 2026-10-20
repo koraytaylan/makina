@@ -22,6 +22,10 @@ import {
   savePlanningRecord,
 } from "../src/planningBranch.ts"
 
+/** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */
+const SHA1_OID_LENGTH = 40
+/** A full object ID for on-disk checkpoint fixtures, which refuse abbreviated or symbolic bases. */
+const FIXTURE_BASE_OID = "c".repeat(SHA1_OID_LENGTH)
 const gitModule = await import("../src/git.ts")
 const STALE_LOCK_TIME = new Date(0)
 /** Exceeds every valid pid, so the probe deterministically reports a dead owner. */
@@ -262,7 +266,7 @@ async function writeDashboardFixtures(
       slug: "0001-add-widget",
       planDir: "docs/plans/0001-add-widget",
       baseBranch: "main",
-      base: "abc",
+      base: FIXTURE_BASE_OID,
       planBranch: "plan/0001-add-widget",
       integrationWorktree: join(rootPath, "wt"),
       startedAt: 0,
