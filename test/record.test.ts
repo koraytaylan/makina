@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test"
-import { isFiniteNumber, isNonNegativeSafeInteger, isPlainRecord } from "../src/record.ts"
+import {
+  isFiniteNumber,
+  isNonNegativeSafeInteger,
+  isPlainRecord,
+  isPositiveSafeInteger,
+} from "../src/record.ts"
 
 test.each([
   { value: {}, expected: true },
@@ -28,6 +33,16 @@ test.each([
   { value: undefined, expected: false },
 ])("accepts %j as a counter only when it is a safe non-negative integer", ({ value, expected }) => {
   expect(isNonNegativeSafeInteger(value)).toBe(expected)
+})
+
+test("accepts a count only when it is a safe positive integer", () => {
+  for (const value of [1, 2, Number.MAX_SAFE_INTEGER])
+    expect(isPositiveSafeInteger(value)).toBe(true)
+  const fraction = 0.5
+  const unsafe = Number.MAX_SAFE_INTEGER + 2
+  for (const value of [0, -1, 1 + fraction, unsafe, Number.NaN, "2", 2n, undefined]) {
+    expect(isPositiveSafeInteger(value)).toBe(false)
+  }
 })
 
 test.each([

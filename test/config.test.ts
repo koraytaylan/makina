@@ -24,7 +24,6 @@ import {
   readFactoryConfigText,
   writeFactoryConfigText,
 } from "../src/config.ts"
-import { isPositiveSafeInteger } from "../src/record.ts"
 import { LAND_STRATEGIES } from "../src/types.ts"
 
 const backoffCapRefusal = /caps\.agent_retry_backoff_ms must be an integer >= 1/u
@@ -116,7 +115,7 @@ test("legacy task_grain and iteration caps parse without being retained", () => 
   expect(Object.keys(legacy)).not.toContain("reviewerIterations")
 })
 
-test("land strategy and positive integer guards accept exactly the documented values", () => {
+test("the land strategy guard accepts exactly the documented values", () => {
   expect(LAND_STRATEGIES).toEqual(["squash", "merge"])
   expect(Object.isFrozen(LAND_STRATEGIES)).toBe(true)
   for (const strategy of LAND_STRATEGIES) expect(isLandStrategy(strategy)).toBe(true)
@@ -124,13 +123,6 @@ test("land strategy and positive integer guards accept exactly the documented va
   // Inherited object keys and near misses are not strategies.
   for (const value of ["constructor", "toString", "__proto__", "Squash", "", 1, null, undefined]) {
     expect(isLandStrategy(value)).toBe(false)
-  }
-  for (const value of [1, 2, Number.MAX_SAFE_INTEGER])
-    expect(isPositiveSafeInteger(value)).toBe(true)
-  const fraction = 0.5
-  const unsafe = Number.MAX_SAFE_INTEGER + 2
-  for (const value of [0, -1, 1 + fraction, unsafe, Number.NaN, "2", 2n, undefined]) {
-    expect(isPositiveSafeInteger(value)).toBe(false)
   }
   // An inherited key is refused by the parser too, with the unchanged message.
   expect(() => parseFactoryConfig('land_strategy = "constructor"')).toThrow(landStrategyRefusal)

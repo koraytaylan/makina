@@ -12,14 +12,13 @@ import { Plugin } from "@opencode/plugin/tui"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import {
   isLandStrategy,
-  isPositiveSafeInteger,
-  LAND_STRATEGIES,
   parseFactoryConfig,
   readFactoryConfigText,
   writeFactoryConfigText,
 } from "./config.ts"
 import { type ConfigValues, editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { isPositiveSafeInteger } from "./record.ts"
 import {
   READABLE_TOAST_DURATION_MS,
   registerMakinaCommands,
@@ -30,7 +29,7 @@ import { registerMakinaDashboard } from "./tuiDashboard.tsx"
 import { registerRoleModelPickers } from "./tuiModel.ts"
 import { registerFactoryProgress } from "./tuiProgress.ts"
 import { registerStopCommand } from "./tuiStop.ts"
-import type { FactoryConfig, LandStrategy } from "./types.ts"
+import { type FactoryConfig, LAND_STRATEGIES, type LandStrategy } from "./types.ts"
 
 const MAX_CONCURRENCY_PROMPTS = 3
 

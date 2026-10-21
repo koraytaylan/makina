@@ -3,16 +3,12 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import {
-  LAND_STRATEGIES,
-  MODEL_ROLES,
-  parseFactoryConfig,
-  readFactoryConfigText,
-} from "../src/config.ts"
+import { MODEL_ROLES, parseFactoryConfig, readFactoryConfigText } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import plugin from "../src/tui.ts"
 import { READABLE_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
+import { LAND_STRATEGIES } from "../src/types.ts"
 
 const EXPECTED_CONCURRENCY = 3
 const EDITED_CONCURRENCY = 5
