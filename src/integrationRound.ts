@@ -101,13 +101,9 @@ async function beginIntegrationGates(
 }
 
 /** Run one round's gates while keeping the invoking chat informed of real progress. */
-async function runIntegrationGateSweep(options: {
-  deps: FactoryDeps
-  checkpoint: Checkpoint
-  integrationWorktree: string
-  round: number
-  failures: { previous?: string }
-}): Promise<IntegrationGateSweep> {
+async function runIntegrationGateSweep(
+  options: Omit<IntegrationRoundOptions, "progress">,
+): Promise<IntegrationGateSweep> {
   const { deps, checkpoint, integrationWorktree, round, failures } = options
   const gates = integrationChecks(deps.plan, deps.config)
   const started = Date.now()
@@ -379,18 +375,12 @@ function withGateMutation(results: GateResult[], mutation: GateResult): GateResu
 export async function integrationReviewRound(
   options: IntegrationRoundOptions,
 ): Promise<IntegrationRound> {
-  const { deps, checkpoint, integrationWorktree, round, failures, progress } = options
+  const { deps, checkpoint, integrationWorktree, round, progress } = options
   if (await runStopRequested(deps)) {
     return { kind: "stop", started: false }
   }
   await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
-  const sweep = await runIntegrationGateSweep({
-    deps,
-    checkpoint,
-    integrationWorktree,
-    round,
-    failures,
-  })
+  const sweep = await runIntegrationGateSweep(options)
   if (sweep.outcome) return sweep.outcome
   const gatesOutput = sweep.results.map((result) => result.output).join("\n")
   const reviewed = await checkedIntegrationVerdict(options, gatesOutput)
