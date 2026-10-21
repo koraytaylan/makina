@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { gitOk, revParse, statusClean } from "../src/git.ts"
+import { commitAll, gitOk, revParse, statusClean } from "../src/git.ts"
 import { startStopMonitor } from "../src/runControl.ts"
 import { type SessionApi, takeActivityWarnings } from "../src/sessions.ts"
 import {
@@ -39,8 +39,7 @@ async function repository(): Promise<string> {
   const root = await scratchDirectory()
   await initTestRepository(root, "task")
   await writeFile(join(root, "README.md"), "# task\n")
-  await gitOk(root, ["add", "README.md"])
-  await gitOk(root, ["commit", "--quiet", "-m", "chore: seed task checkout"])
+  await commitAll(root, "chore: seed task checkout")
   return root
 }
 

@@ -23,7 +23,7 @@ import {
 } from "../src/checkpoint.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { pathPresent } from "../src/fsPath.ts"
-import { gitOk, revParse } from "../src/git.ts"
+import { commitAll, gitOk, revParse } from "../src/git.ts"
 import {
   createPlanningBranch,
   listPlanningRecords,
@@ -119,8 +119,7 @@ checks: [{name: whitespace, command: "git diff --check"}]
 `,
   )
   await initTestRepository(root)
-  await gitOk(root, ["add", "."])
-  await gitOk(root, ["commit", "-qm", "chore: fixture"])
+  await commitAll(root, "chore: fixture")
 }
 
 class CommandSessions implements SessionApi {
@@ -1235,8 +1234,7 @@ test("the implementation tool refuses an in-repository directory that is not a p
   await cp(join(root, "docs/plans/0001-result"), join(root, "docs/plans/odd plan"), {
     recursive: true,
   })
-  await gitOk(root, ["add", "."])
-  await gitOk(root, ["commit", "-qm", "chore: unpublished copies"])
+  await commitAll(root, "chore: unpublished copies")
   const before = await gitOk(root, ["rev-parse", "HEAD"])
   const refusal =
     "Makina factory refused to start: implementation requires the published plan under docs/plans"
@@ -1255,8 +1253,7 @@ test("a symlinked published plan entry is not refused as unpublished", async () 
   await cp(published, join(root, "store/0001-result"), { recursive: true })
   await rm(published, { recursive: true })
   await symlink("../../store/0001-result", published)
-  await gitOk(root, ["add", "."])
-  await gitOk(root, ["commit", "-qm", "chore: link the published plan"])
+  await commitAll(root, "chore: link the published plan")
   const api = new CommandSessions()
   const { tool } = await command(api)
   expect(await executeFactory(tool)).not.toContain("requires the published plan")

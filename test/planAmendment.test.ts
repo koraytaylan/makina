@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { gitOk, revParse } from "../src/git.ts"
+import { commitAll, revParse } from "../src/git.ts"
 import {
   findingTouchesPlanRecord,
   protectedFindingsTitle,
@@ -80,8 +80,7 @@ async function authorizedCheckout(): Promise<string> {
   await writeFile(join(root, PLAN, "PLAN.md"), "# Plan\n")
   await writeFile(join(root, PLAN, "AUTHORIZATION.md"), "The owner authorizes amendments.\n")
   await initTestRepository(root, "plan/01-x")
-  await gitOk(root, ["add", "-A"])
-  await gitOk(root, ["commit", "--quiet", "-m", "chore: approved plan"])
+  await commitAll(root, "chore: approved plan")
   return root
 }
 

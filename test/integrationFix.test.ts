@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { planBranchName } from "../src/checkpoint.ts"
 import { MAX_SCOPE_SESSION_RESTARTS } from "../src/factoryContext.ts"
-import { currentBranch, gitOk, revParse } from "../src/git.ts"
+import { commitAll, currentBranch, gitOk, revParse } from "../src/git.ts"
 import { integrationFix } from "../src/integrationFix.ts"
 import { isSessionLostError, type SessionApi, SessionLostError } from "../src/sessions.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -24,8 +24,7 @@ async function integrationCheckout(): Promise<string> {
   await writeFile(join(root, ".gitignore"), ".makina/\n")
   await writeFile(join(root, PLAN, "PLAN.md"), "# Plan\n")
   await initTestRepository(root, planBranchName(SLUG))
-  await gitOk(root, ["add", "-A"])
-  await gitOk(root, ["commit", "--quiet", "-m", "chore: plan branch"])
+  await commitAll(root, "chore: plan branch")
   return root
 }
 

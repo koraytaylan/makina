@@ -1,19 +1,17 @@
 import { expect, test } from "bun:test"
-import { execFile, execFileSync } from "node:child_process"
+import { execFileSync } from "node:child_process"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { promisify } from "node:util"
 import { loadCheckpoint, registeredTask } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import type { FactoryDeps, IntegrationRoundOptions } from "../src/factoryContext.ts"
-import { gitOk, revParse } from "../src/git.ts"
+import { commitAll, gitOk, revParse } from "../src/git.ts"
 import { integrationReviewRound } from "../src/integrationRound.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 
-const run = promisify(execFile)
 const PLAN_REL = join("docs", "plans", "0001-only-task")
 const TASK = `---
 id: only-task
@@ -79,10 +77,8 @@ async function unchangedPlanBranch(configText = BASE_CONFIG): Promise<{
   await writeFile(join(planDir, "ARCHITECTURE.md"), ARCHITECTURE)
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")
   await writeFile(join(planDir, "tasks", "0101-only-task.md"), TASK)
-  const git = (...args: string[]) => run("git", args, { cwd: root })
   await initTestRepository(root)
-  await git("add", "-A")
-  await git("commit", "-qm", "chore: plan fixture")
+  await commitAll(root, "chore: plan fixture")
   const plan = await loadPlan(planDir)
   plan.relPath = PLAN_REL
   const base = await revParse(root, "HEAD")
@@ -190,9 +186,7 @@ async function landingDuringGates() {
   const root = options.integrationWorktree
   await mkdir(join(root, "src"), { recursive: true })
   await writeFile(join(root, "src", "only.ts"), "export const only = 1\n")
-  await run("git", ["add", "-A"], { cwd: root })
-  await run("git", ["commit", "-qm", "feat: only module"], { cwd: root })
-  const landing = await revParse(root, "HEAD")
+  const landing = await commitAll(root, "feat: only module")
   await mkdir(join(root, ".makina", "build"), { recursive: true })
   await writeFile(join(root, IGNORED_OUTPUT), "kept\n")
   const log = options.deps.log

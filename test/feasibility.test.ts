@@ -22,7 +22,7 @@ import {
   verifyPlanningExecution,
   verifyRepairFeasibility,
 } from "../src/feasibility.ts"
-import { gitOk } from "../src/git.ts"
+import { commitAll, gitOk } from "../src/git.ts"
 import { loadPlan } from "../src/plan.ts"
 import { verifyFactoryRunRecovery } from "../src/recover.ts"
 import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
@@ -72,8 +72,7 @@ async function fixture(command = "git diff --check") {
     "---\nid: proof\ntitle: Prove task\nworkstream: '0100'\nkind: task\ndepends_on: []\ngated: false\ntouches: [src/proof.ts]\nstatus: todo\nmerged_as: ''\nchecks: [{name: focused, command: 'test -f src/proof.ts'}]\n---\n# Proof\n\n**Steps:**\n1. Implement the task and its focused proof.\n\n- **Done when:** `test -f src/proof.ts` succeeds.\n",
   )
   await initTestRepository(root)
-  await gitOk(root, ["add", "."])
-  await gitOk(root, ["commit", "-qm", "test: feasibility fixture"])
+  await commitAll(root, "test: feasibility fixture")
   return { root, plan: await loadPlan(path) }
 }
 

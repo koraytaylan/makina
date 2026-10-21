@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { gitOk } from "../src/git.ts"
+import { commitAll, gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
@@ -134,8 +134,7 @@ execution_checks: ${JSON.stringify([
 # Plan
 `,
   )
-  await gitOk(root, ["add", "."])
-  await gitOk(root, ["commit", "-qm", "chore: plan fixture"])
+  await commitAll(root, "chore: plan fixture")
   await mkdir(join(planDir, "execution"), { recursive: true })
   await writeFile(join(planDir, "execution", "pending.ts"), "export {}\n")
   const result = JSON.parse((await tool.execute({ path: planDir, root })).content) as {
