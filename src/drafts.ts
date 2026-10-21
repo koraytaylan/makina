@@ -92,22 +92,3 @@ export function planDocOrder(paths: string[]): string[] {
   }
   return [...paths].sort((a, b) => rank(a) - rank(b) || compareCodeUnits(a, b))
 }
-
-/** Every file of a draft directory, as review-ordered relative POSIX paths. */
-export async function collectDraftFiles(draftDir: string): Promise<string[]> {
-  const found: string[] = []
-  const walk = async (dir: string, prefix: string): Promise<void> => {
-    await Promise.all(
-      (await readdir(dir, { withFileTypes: true })).map(async (entry) => {
-        const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`
-        if (entry.isDirectory()) {
-          await walk(join(dir, entry.name), rel)
-        } else if (entry.isFile()) {
-          found.push(rel)
-        }
-      }),
-    )
-  }
-  await walk(draftDir, "")
-  return planDocOrder(found)
-}

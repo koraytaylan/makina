@@ -1,20 +1,13 @@
 /**
  * Unit tests for the draft staging helpers: per-repository staging keys,
- * argument matching, review ordering, and draft file collection.
+ * argument matching and review ordering.
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
-import {
-  collectDraftFiles,
-  draftsBase,
-  draftsDir,
-  listDrafts,
-  matchDraftName,
-  planDocOrder,
-} from "../src/drafts.ts"
+import { draftsBase, draftsDir, listDrafts, matchDraftName, planDocOrder } from "../src/drafts.ts"
 import { PLAN_DOCUMENTS } from "../src/planPaths.ts"
 import { makinaStateHome, repoKey } from "../src/stateHome.ts"
 
@@ -132,24 +125,6 @@ describe("review ordering", () => {
       "tasks/0101-a.md",
       "tasks/0102-b.md",
       "notes.md",
-    ])
-  })
-
-  test("collectDraftFiles walks a draft directory into review-ordered relative paths", async () => {
-    base = join(tmpdir(), `makina-draft-files-${crypto.randomUUID()}`)
-    const dir = join(base, "0004-x")
-    await mkdir(join(dir, "tasks"), { recursive: true })
-    await writeFile(join(dir, "STATUS.md"), "# status\n")
-    await writeFile(join(dir, "PLAN.md"), "# scope\n")
-    await writeFile(join(dir, "ARCHITECTURE.md"), "# arch\n")
-    await writeFile(join(dir, "tasks", "0101-a.md"), "a\n")
-    await writeFile(join(dir, "tasks", "0201-b.md"), "b\n")
-    expect(await collectDraftFiles(dir)).toEqual([
-      "PLAN.md",
-      "ARCHITECTURE.md",
-      "STATUS.md",
-      "tasks/0101-a.md",
-      "tasks/0201-b.md",
     ])
   })
 })
