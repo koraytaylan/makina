@@ -16,6 +16,7 @@ import {
   branchLabel,
   developerRules,
   type FactoryDeps,
+  finishAfterTurn,
   finishTrackedSession,
   implementingArchitectRules,
   isRecoverableRoleSession,
@@ -27,6 +28,7 @@ import {
   roleSessionLossLabel,
   roleTurnOptions,
   runStopRequested,
+  settled,
   spawnTrackedSession,
   stopCause,
   type TaskLandingOptions,
@@ -208,11 +210,13 @@ function driveFreshOrchestrators(
         caught instanceof TaskOrchestratorFailure && caught.coordinatorFinished
           ? caught.cause
           : caught
-      // A deleted coordinator is a host-state failure, not a task failure.
+      // A deleted coordinator is a host-state failure, not a task failure; a landed or
+      // recorded-failed task is terminal and never restarts in a fresh coordinator.
       const recoveries = tstate.transientRetries + 1
       if (
         !isRecoverableRoleSession(error) ||
         tstate.stage === "done" ||
+        tstate.stage === "failed" ||
         recoveries > MAX_ROLE_SESSION_RECOVERIES ||
         (await runStopRequested(deps))
       )
@@ -552,7 +556,7 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
       context.deps = { ...context.deps, taskSignal: signal }
       try {
         signal.throwIfAborted()
-        const progress = await advanceTaskWithSessionRecovery(state, instructions, signal)
+        const progress = await advanceTaskWithSessionRecovery(state, instructions)
         if (!progress.done) signal.throwIfAborted()
         return progress
       } catch (error) {
@@ -603,7 +607,6 @@ function initialTaskStage(context: TaskRunContext): TaskDriveState["stage"] {
 function advanceTaskWithSessionRecovery(
   state: TaskDriveState,
   instructions: string,
-  signal?: AbortSignal,
 ): Promise<TaskProgress> {
   return repeatSequentially(async () => {
     try {
@@ -611,8 +614,6 @@ function advanceTaskWithSessionRecovery(
     } catch (error) {
       const { context } = state
       const { deps, tstate, checkpoint } = context
-      signal?.throwIfAborted()
-      deps.signal?.throwIfAborted()
       await rethrowIfStopping(deps, error)
       if (!isRecoverableRoleSession(error)) throw error
       const recoveries = tstate.transientRetries + 1
@@ -1059,26 +1060,26 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
   })
   tstate.reviewerSessionID = reviewerSessionId
   await saveCheckpoint(root, checkpoint)
-  let verdict: Verdict | null = null
-  let deliveryError: TransientError | undefined
-  try {
-    await assertReadOnlyReview(worktree, pinned)
-    verdict = await taskReviewVerdict(context, reviewerSessionId, packet)
-  } catch (error) {
-    if (!(error instanceof TransientError)) throw error
-    deliveryError = error
-  } finally {
-    try {
-      await finishTrackedSession(deps, invokingSessionID, reviewerSessionId)
-    } finally {
+  const turn = await settled(
+    (async () => {
       await assertReadOnlyReview(worktree, pinned)
-    }
+      return taskReviewVerdict(context, reviewerSessionId, packet)
+    })(),
+  )
+  try {
+    // An unconfirmed finish stays terminal and still names the review turn's own failure.
+    await finishAfterTurn(deps, invokingSessionID, reviewerSessionId, turn)
+  } finally {
+    // A read-only violation overrides every turn and cleanup outcome.
+    await assertReadOnlyReview(worktree, pinned)
   }
+  if (!("error" in turn)) return { verdict: turn.value, reviewedHead }
+  const deliveryError = turn.error
   // Cleanup and snapshot errors must remain terminal, never be mistaken for a recoverable model reply.
+  if (!(deliveryError instanceof TransientError)) throw deliveryError
   // A vanished reviewer session is recoverable in a fresh independent session.
   if (isRecoverableRoleSession(deliveryError)) throw deliveryError
-  if (deliveryError) throw new ReviewDeliveryError(deliveryError.message, { cause: deliveryError })
-  return { verdict, reviewedHead }
+  throw new ReviewDeliveryError(deliveryError.message, { cause: deliveryError })
 }
 
 const READ_ONLY_REVIEW_CHANGED =
@@ -1585,11 +1586,9 @@ async function verifyConflictReplay(context: TaskRunContext): Promise<string> {
  */
 async function verifyReplayRounds(state: TaskDriveState): Promise<void> {
   if (state.stage === "land") return
-  const { deps } = state.context
   const progress = await advanceTaskWithSessionRecovery(
     state,
     "Verify and repair the merged task without repeating failed approaches.",
-    deps.taskSignal ?? deps.signal,
   )
   throwIfTerminal(progress)
   return verifyReplayRounds(state)

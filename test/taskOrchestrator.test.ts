@@ -248,42 +248,81 @@ test(
   RELOAD_PROOF_TIMEOUT_MS,
 )
 
-test("orchestrator failure cancels and settles in-flight host work before releasing its binding", async () => {
-  let stopped = false
-  let action: Promise<TaskProgress> | undefined
+/**
+ * Fail the coordinator's observation while its advance action is still in flight;
+ * the fake action settles only once the drive aborts it, through `onAbort`.
+ */
+function failCoordinatorDuringAction(onAbort: () => Promise<TaskProgress>) {
+  const state: { stopped: boolean; action?: Promise<TaskProgress> } = { stopped: false }
   const h = fixture(() => "unused")
   h.api.prompt = ({ sessionID }) => {
-    action = executeTaskAction(sessionID, { action: "advance" }, new AbortController().signal)
+    state.action = executeTaskAction(sessionID, { action: "advance" }, new AbortController().signal)
     return Promise.resolve({})
   }
   h.api.wait = () => Promise.reject(new Error("orchestrator observation failed"))
   const work = driver(
     (_instructions, signal) =>
-      new Promise((resolve) => {
+      new Promise((resolve, reject) => {
         signal.addEventListener(
           "abort",
           () => {
-            stopped = true
-            resolve({
-              stage: "failed",
-              done: true,
-              evidence: "cancelled",
-              outcome: { ok: false, detail: "cancelled" },
-            })
+            state.stopped = true
+            onAbort().then(resolve, reject)
           },
           { once: true },
         )
       }),
   )
-  await expect(driveTaskOrchestrator(h.task, work)).rejects.toThrow(
-    "orchestrator observation failed",
+  return { h, state, work }
+}
+
+test("orchestrator failure cancels and settles in-flight host work before releasing its binding", async () => {
+  const { h, state, work } = failCoordinatorDuringAction(() =>
+    Promise.reject(new Error("advance cancelled")),
   )
-  expect(stopped).toBe(true)
-  expect((await action)?.stage).toBe("failed")
+  const failure = await driveTaskOrchestrator(h.task, work).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  expect(failure).toBeInstanceOf(TaskOrchestratorFailure)
+  expect(String(failure)).toContain("orchestrator observation failed")
+  expect(state.stopped).toBe(true)
+  await expect(state.action ?? Promise.resolve()).rejects.toThrow("advance cancelled")
   expect(h.interrupted).toEqual(["orchestrator"])
   await expect(
     executeTaskAction(h.task.id, { action: "advance" }, new AbortController().signal),
   ).rejects.toThrow("not an active task orchestrator")
+})
+
+test("a terminal outcome an in-flight action records after the coordinator fails is adopted", async () => {
+  const { h, state, work } = failCoordinatorDuringAction(() =>
+    Promise.resolve({
+      stage: "failed",
+      done: true,
+      evidence: "recorded failure",
+      outcome: { ok: false, detail: "recorded failure" },
+    }),
+  )
+  const result = await driveTaskOrchestrator(h.task, work)
+  expect(result.outcome).toEqual({ ok: false, detail: "recorded failure" })
+  expect(result.summary).toStartWith("Orchestrator summary unavailable: ")
+  expect(result.summary).toContain("orchestrator observation failed")
+  expect(result).not.toHaveProperty("cleanupError")
+  expect(state.stopped).toBe(true)
+  expect((await state.action)?.stage).toBe("failed")
+  expect(h.interrupted).toEqual(["orchestrator"])
+  await expect(
+    executeTaskAction(h.task.id, { action: "advance" }, new AbortController().signal),
+  ).rejects.toThrow("not an active task orchestrator")
+})
+
+test("a late terminal outcome keeps an unconfirmed coordinator finish as its cleanup error", async () => {
+  const { h, work } = failCoordinatorDuringAction(() => Promise.resolve(COMPLETE))
+  rejectCoordinatorInterrupt(h)
+  const result = await driveTaskOrchestrator(h.task, work)
+  expect(result.outcome).toEqual(COMPLETE.outcome)
+  expect(result.summary).toContain("orchestrator observation failed")
+  expect(String(result.cleanupError)).toContain("host interrupt rejected")
 })
 
 /** Make the host reject the coordinator's interrupt, so its finish cannot be confirmed. */

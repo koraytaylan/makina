@@ -208,8 +208,8 @@ export interface TaskDriveResult {
 /**
  * Keep the orchestrator's model/tool loop alive for the entire task, adopting only verified results.
  * The coordinator is always finished once the drive settles; its binding is released only after any in-flight host work has settled.
- * @returns The verified outcome, carrying any coordinator finish failure as {@link TaskDriveResult.cleanupError}.
- * @throws {TaskOrchestratorFailure} When the driver failed, recording whether the coordinator finish was confirmed.
+ * @returns The verified outcome, including one an in-flight action recorded after the coordinator drive failed, carrying any coordinator finish failure as {@link TaskDriveResult.cleanupError}.
+ * @throws {TaskOrchestratorFailure} When the driver failed before the task reached a verified terminal outcome, recording whether the coordinator finish was confirmed.
  */
 export async function driveTaskOrchestrator(
   task: TaskOrchestrator,
@@ -232,9 +232,28 @@ export async function driveTaskOrchestrator(
   // Cancellation must settle the tool's host work before its binding or checkout can be released.
   await entry.pending?.catch(() => undefined)
   entries.delete(task.id)
-  if ("error" in driven)
-    throw new TaskOrchestratorFailure(driven.error, "error" in cleanup ? cleanup : undefined)
-  return "error" in cleanup ? { ...driven.value, cleanupError: cleanup.error } : driven.value
+  let result: TaskDriveResult
+  if ("error" in driven) {
+    const late = settledTerminalResult(entry, driven.error)
+    if (late === undefined)
+      throw new TaskOrchestratorFailure(driven.error, "error" in cleanup ? cleanup : undefined)
+    result = late
+  } else {
+    result = driven.value
+  }
+  return "error" in cleanup ? { ...result, cleanupError: cleanup.error } : result
+}
+
+/**
+ * Adopt a verified terminal outcome that an in-flight tool action recorded
+ * only after the coordinator drive itself failed: the host already landed or
+ * failed the task, so the coordinator failure only costs its summary.
+ * @returns The verified result, or `undefined` when the task never reached a terminal outcome.
+ */
+function settledTerminalResult(entry: ActiveTask, error: unknown): TaskDriveResult | undefined {
+  const { done, outcome } = entry.progress
+  if (!(done && outcome)) return undefined
+  return { outcome, summary: `Orchestrator summary unavailable: ${errorMessage(error)}` }
 }
 
 async function driveBoundTask(entry: ActiveTask) {
