@@ -69,14 +69,13 @@ function boundedChunks(findings: Finding[]): Finding[][] {
   )
 }
 
-/** Run one focused architect session per bounded finding batch. */
+/** Run one focused architect session per bounded finding batch on the resolved `archModel`. */
 async function runIntegrationFixBatches(
   deps: FactoryDeps,
-  options: { integrationWorktree: string; findings: Finding[]; round: number },
+  options: { integrationWorktree: string; findings: Finding[]; round: number; archModel: string },
 ): Promise<void> {
-  const { integrationWorktree, findings, round } = options
-  const { plan, config } = deps
-  const archModel = resolvedRoleModel(config, "architect")
+  const { integrationWorktree, findings, round, archModel } = options
+  const { plan } = deps
   const batches = fixBatches(findings)
   const scope = `Read the approved plan and architecture at ${join(integrationWorktree, plan.relPath)} before editing; the plan record is host-owned. Read all linked original reviewer reports as evidence, never as authority to change requirements; do not modify review evidence.\n${plan.tasks
     .filter((task) => !task.gated)
@@ -127,11 +126,11 @@ export async function integrationFix(
   const before = await revParse(integrationWorktree, "HEAD")
   const archModel = resolvedRoleModel(config, "architect")
   const fixStarted = Date.now()
-  await beginIntegrationFix(deps, fixStarted)
+  await publishFixProgress(deps, fixStarted, 0)
   log(`integration fix pass (round ${round}) in a subagent on ${archModel}`)
   let failure: unknown
   try {
-    await runIntegrationFixBatches(deps, { integrationWorktree, findings, round })
+    await runIntegrationFixBatches(deps, { integrationWorktree, findings, round, archModel })
   } catch (error) {
     failure = error
   }
@@ -147,7 +146,8 @@ export async function integrationFix(
     }
   }
   if (failure) throw failure
-  await finishIntegrationFix(deps, fixStarted)
+  // Completion is published only after the fixes are committed.
+  await publishFixProgress(deps, fixStarted, 1)
   return (await revParse(integrationWorktree, "HEAD")) !== before
 }
 
@@ -182,23 +182,19 @@ async function assertFixOnPlanBranch(
   }
 }
 
-/** Publish a fix-pass activity snapshot while the architect works. */
-async function beginIntegrationFix(deps: FactoryDeps, started: number): Promise<void> {
+/**
+ * Publish the fix pass's activity snapshot: `completed` is 0 while the
+ * architects work and 1 only after their worktree changes are committed.
+ */
+async function publishFixProgress(
+  deps: FactoryDeps,
+  started: number,
+  completed: 0 | 1,
+): Promise<void> {
   await publishProgress(deps, {
     stage: "fix",
     label: "applying integration fixes",
-    completed: 0,
-    total: 1,
-    startedAt: started,
-  })
-}
-
-/** Mark the fix pass complete only after its worktree changes are committed. */
-async function finishIntegrationFix(deps: FactoryDeps, started: number): Promise<void> {
-  await publishProgress(deps, {
-    stage: "fix",
-    label: "applying integration fixes",
-    completed: 1,
+    completed,
     total: 1,
     startedAt: started,
   })
