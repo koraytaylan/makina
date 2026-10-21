@@ -64,7 +64,7 @@ requires you to search and reuse.
 | Any Git process | `src/git.ts`: `git`/`gitOk`, typed wrappers (`revParse`, `resolveRevision`, `branchHead`, `isAncestor`, `showIfPresent`, `statusClean`, `commitAll`, `shortOid`, `repositoryRoot`), NUL-delimited `diffNameOnly`/`mergeTree`/`changedPathListing`, `withoutGitOverrides`, `WITHOUT_HOOKS` |
 | Worktrees and fresh checkouts | `serializedWorktree`, `withDisposableWorktree`, `withDisposableScratchCheckout`, `parseWorktreeListing`, `acquireAll` (`src/git.ts`); `isolatedCheckout`/`logCheckoutCleanup` (`src/lifecycle.ts`) |
 | Any other subprocess, scratch or build directory | `runShell`/`isGateTimeout` (`src/runShell.ts`); `executionEnvironment`/`removeBuildDirectory` (`src/execution.ts`) |
-| Absent paths and host-state writes | `src/fsPath.ts`: `unlessMissing` (ENOENT only, host state), `unlessAbsent`/`lstatIfPresent`/`pathPresent`/`isAbsentPathError` (ENOENT or ENOTDIR); `writeFileAtomic`, `PRIVATE_FILE_MODE`/`PRIVATE_DIRECTORY_MODE` |
+| Absent paths and host-state writes | `src/fsPath.ts`: `unlessMissing`, `unlessAbsent`/`lstatIfPresent`/`pathPresent`/`isAbsentPathError`; `writeFileAtomic`, `PRIVATE_FILE_MODE`/`PRIVATE_DIRECTORY_MODE` |
 | Ordered, bounded or serialized async work | `src/sequential.ts`: `forEachSequentially`, `mapSequentially`, `foldSequentially`, `findSequentially`, `repeatSequentially`, `mapBounded`, `createSerializer`, `createKeyedSerializer`; pools via `createTaskPool`/`PlanningPool` |
 | Teardown and multi-failure reporting | `disposeInOrder`, `failAfterCleanup`, `settleAll` (`src/dispose.ts`); `runCleanupSteps` (`src/git.ts`) |
 | Checkout identity and fingerprints | `src/checkoutSnapshot.ts`: `checkoutState`, `sameCheckout`, `restoreCheckout`, `frameRecord`, `sharedGitState`, `SNAPSHOT_DIFF` |
@@ -87,7 +87,8 @@ requires you to search and reuse.
 2. Write a failing test that reproduces the defect (Tests).
 3. Apply the fix per Change discipline and Robust code.
 4. Update JSDoc and test titles that describe the behavior (Documentation
-   comments).
+   comments), and apply User-facing behavior if the fix changes anything
+   user-visible.
 5. Follow Verification.
 6. Commit and report per Commit and report.
 
@@ -101,18 +102,22 @@ requires you to search and reuse.
    Shared helpers and single sources of truth.
 4. Update the project map for added, split or renamed modules (Change
    discipline).
-5. Follow Verification.
-6. Commit and report per Commit and report.
+5. Move or delete JSDoc with every relocated or removed declaration
+   (Documentation comments).
+6. Follow Verification.
+7. Commit and report per Commit and report.
 
 ### New or changed behavior
 
 1. Add tests for the behavior and every fail-closed branch (Tests).
-2. Apply the wording and `README.md` rules for anything user-visible
+2. Implement the behavior per Change discipline, Robust code and Shared helpers
+   and single sources of truth.
+3. Apply the wording and `README.md` rules for anything user-visible
    (User-facing behavior).
-3. Document only non-obvious contracts (Documentation comments).
-4. Check the diff against Change discipline before verifying.
-5. Follow Verification.
-6. Commit and report per Commit and report.
+4. Document only non-obvious contracts (Documentation comments).
+5. Check the diff against Change discipline before verifying.
+6. Follow Verification.
+7. Commit and report per Commit and report.
 
 ### Factory and role behavior changes
 
@@ -133,16 +138,16 @@ requires you to search and reuse.
 
 ### Documentation-only change
 
-1. Verify as the documentation-only bullet in Required checks directs.
-2. Resolve documentation conflicts as Scope and authority directs.
+1. Make the edit, resolving any documentation conflict against the
+   implementation and tests as Scope and authority directs.
+2. Verify as the documentation-only bullet in Required checks directs.
 3. Commit and report per Commit and report.
 
 ## Verification
 
 1. Complete a related edit group, run focused proofs as useful, then run the
    commands in Required checks once for that group.
-2. Run `bun install` only when dependencies are missing or stale (Dependencies
-   and repository hygiene).
+2. Install dependencies per Dependencies and repository hygiene.
 3. A focused proof is `bun test test/plan.test.ts` (substitute the relevant
    file); plain `bun test` skips the `scripts/test.ts` coverage wrapper behind
    `bun run test`, so it never replaces the full suite.
@@ -150,8 +155,8 @@ requires you to search and reuse.
    run expensive jobs sequentially.
 5. Use bounded commands and task-private `TMPDIR` scratch under `~/.cache`, then
    clean up your scratch.
-6. Format only the files you changed and inspect the diff afterwards (Required
-   checks).
+6. Format per Required checks, then inspect the diff for rewritten unrelated
+   work (Commits).
 
 ## Commit and report
 

@@ -11,9 +11,13 @@ article below is a citable body of law.
 - The Safety articles are implementation contracts to preserve, not substitutes
   for actual host permission enforcement.
 - Resolve stale or contradictory descriptive documentation (`README.md`, JSDoc,
-  the agent guide's maps) from the implementation and tests; a conflict between
-  an article of this constitution and the code is a defect to fix, never a
-  waiver of the article.
+  the agent guide's maps) from the implementation and tests.
+- A conflict between an article of this constitution and the code is a defect
+  in the code: fix the code to satisfy the article and never treat the conflict
+  as a waiver.
+- An article changes only through an explicit, reviewed constitution change. A
+  Safety article may be realigned to verified code behavior only when the
+  realignment is equally or more protective, and is never weakened.
 
 ## Project and toolchain
 
@@ -107,9 +111,9 @@ bunx --no-install tsc --noEmit
 - Validate input before mutating a registry.
 - Bounded concurrency stops new items, aborts in-flight siblings and surfaces the
   first failure promptly.
-- Subprocess code kills and reaps the whole process group on every exit path and
-  settles deadlines independently of pipe EOF.
-- Read untrusted files with `O_NOFOLLOW|O_NONBLOCK` and a byte bound.
+- Subprocess code kills and reaps the whole process group on every exit path,
+  settles deadlines independently of pipe EOF, and reads untrusted files with
+  `O_NOFOLLOW|O_NONBLOCK` and a byte bound.
 - Never act on a check made before a concurrent writer could finish.
 - Interrupt a session before judging its checkout.
 - In TUI code, discard stale reloads, scope keys to the focused panel, and hold
@@ -361,7 +365,10 @@ reviewers must check these manually:
   commit; a worker's `COMPLETE` is not acceptance.
 - Parse model replies only through the shared parsers: one complete JSON object,
   the final verdict wins, a malformed or competing final payload fails closed
-  (never an earlier ACCEPT), and off-schema values are refused, not coerced.
+  (never an earlier ACCEPT), and an off-schema verdict or findings shape is
+  refused, never coerced; any normalization may only escalate: off-contract
+  finding severities map only upward (`SEVERITY_SYNONYMS` in `src/verdict.ts`),
+  an unknown severity blocks as major, and findings force REJECT.
 - A format-correction turn may only re-serialize the original payload, never add
   keys, flip REJECT to ACCEPT or excuse a failure.
 - Large integration reviews must partition the complete pinned packet
@@ -392,11 +399,12 @@ reviewers must check these manually:
   approve their own work.
 - Role and planning prompts stay generic and match the receiving role's tool
   authority: no commands for shell-less roles, no project-specific remarks.
-- Enforce read-only roles up front with `readOnlyArchitectRules()` (the
-  architect allow followed by denies for every
-  `READ_ONLY_ARCHITECT_DENIED_ACTIONS` entry), never a bare `*` allow, and key
-  every mutating tool in `MAKINA_PERMISSIONS`; a snapshot only detects
-  violations, whose edits are restored and fail the step, never committed.
+- Enforce read-only roles up front, never with a bare `*` allow: read-only
+  architects use `readOnlyArchitectRules()` (the architect allow followed by
+  denies for every `READ_ONLY_ARCHITECT_DENIED_ACTIONS` entry) and task
+  reviewers use `reviewerRules()` (`src/factoryContext.ts`); key every mutating
+  tool in `MAKINA_PERMISSIONS`; a snapshot only detects violations, whose edits
+  are restored and fail the step, never committed.
 - Preserve native terminal provider diagnostics and prompt alignment; do not
   retry permanent request failures as missing assistant text, leak raw response
   bodies, resubmit admitted work (including merely because waiting or extraction
