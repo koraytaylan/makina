@@ -53,7 +53,7 @@ import { repositoryRoot, tryRepositoryRoot } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { initializeMakina } from "./init.ts"
 import { moveInitializedSession } from "./initSession.ts"
-import { ignoreMessage, ignoreRejection } from "./noop.ts"
+import { ignoreRejection, noop } from "./noop.ts"
 import {
   approveCommandPrefixPattern,
   commandArgument,
@@ -162,7 +162,7 @@ export async function setupMakina(
 ): Promise<() => Promise<void>> {
   const sessions = await pluginSessions(context)
   const api = sessions.api
-  const log: Log = options.log ?? ignoreMessage
+  const log: Log = options.log ?? noop
   // One stateless catalog lookup shared by planning, repair and every factory admission.
   const lookup = modelLookup(context)
   const modelExists: ReadinessModelLookup = (model, root, signal) =>

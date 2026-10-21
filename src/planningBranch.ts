@@ -22,7 +22,7 @@ import {
   withDisposableScratchCheckout,
 } from "./git.ts"
 import { logCheckoutCleanup, runExecutionChecks } from "./lifecycle.ts"
-import { ignoreMessage, noop } from "./noop.ts"
+import { noop } from "./noop.ts"
 import { PLAN_NUMBER_WIDTH, planDirectoryPattern } from "./patterns.ts"
 import { gatedTaskIssue, loadPlan, validatePlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
@@ -626,7 +626,7 @@ export async function approvePlanningBranch(
   arg: string,
   options: ApprovalOptions = {},
 ): Promise<string> {
-  const { log = ignoreMessage, signal } = options
+  const { log = noop, signal } = options
   signal?.throwIfAborted()
   const record = selectPlanningRecord(await listPlanningRecords(root), arg)
   if (!record.readyOid || record.readyOid !== (await revParse(root, `refs/heads/${record.branch}`)))

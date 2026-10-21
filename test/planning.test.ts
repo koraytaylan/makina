@@ -9,7 +9,7 @@ import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { approvalControlDir, liveApprovals } from "../src/approvalControl.ts"
 import { buildDirectory, executionEnvironment } from "../src/execution.ts"
 import { currentBranch, gitOk, revParse, serializedWorktree, statusClean } from "../src/git.ts"
-import { ignoreMessage, ignoreRejection } from "../src/noop.ts"
+import { ignoreRejection, noop } from "../src/noop.ts"
 import {
   assertReviewEvidence,
   Planning,
@@ -2499,14 +2499,14 @@ test(
       mode: 0o755,
     })
     await gitOk(root, ["config", "core.hooksPath", hooks])
-    const hooked = await withApprovalCheckout(root, "HEAD", ignoreMessage, (directory) =>
+    const hooked = await withApprovalCheckout(root, "HEAD", noop, (directory) =>
       Bun.file(join(directory, "hook-provisioned")).exists(),
     )
     expect(hooked).toBe(false)
     const registered = () => gitOk(root, ["worktree", "list", "--porcelain"])
     const before = await registered()
     await expect(
-      withApprovalCheckout(root, "refs/heads/absent", ignoreMessage, () => Promise.resolve()),
+      withApprovalCheckout(root, "refs/heads/absent", noop, () => Promise.resolve()),
     ).rejects.toThrow()
     expect(await registered()).toBe(before)
     expect(before).not.toContain("approval")
@@ -2567,7 +2567,7 @@ test(
     const queuedStarted = Promise.withResolvers<void>()
     const queuedRelease = Promise.withResolvers<void>()
     let listedDuringQueued = ""
-    const approval = withApprovalCheckout(root, "HEAD", ignoreMessage, (directory) => {
+    const approval = withApprovalCheckout(root, "HEAD", noop, (directory) => {
       order.push("work")
       // A mutation queued while the approval runs must finish before its removal.
       ignoreRejection(

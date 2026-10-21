@@ -22,7 +22,7 @@ import {
 import { lstatIfPresent } from "./fsPath.ts"
 import { runGates } from "./gates.ts"
 import { type CleanupFailure, git, gitOk, revParse, withDisposableScratchCheckout } from "./git.ts"
-import { ignoreMessage } from "./noop.ts"
+import { noop } from "./noop.ts"
 import { pendingTasks, taskChecks } from "./planChecks.ts"
 import { foldSequentially, forEachSequentially, mapSequentially } from "./sequential.ts"
 import type { ExecutionCheck, ExecutionConstraint, FactoryConfig, Gate, Plan } from "./types.ts"
@@ -187,7 +187,7 @@ export async function replayPlanBlockers(
               // Approved actions may add what the architect itself would create (such as an
               // initial lockfile) but never rewrite, delete or stage its tracked bytes.
               commandEvidence.push(
-                ...(await prove(check.actions ?? [], directory, ignoreMessage, { signal })),
+                ...(await prove(check.actions ?? [], directory, noop, { signal })),
               )
               const rewritten = await changedTrackedPaths(directory)
               if (rewritten.length > 0)
@@ -196,7 +196,7 @@ export async function replayPlanBlockers(
                 )
               // Like the real task gate sweep, a replayed gate may write only ignored output.
               commandEvidence.push(
-                ...(await prove(taskChecks(task, config), directory, ignoreMessage, {
+                ...(await prove(taskChecks(task, config), directory, noop, {
                   signal,
                   rejectCheckoutChanges: true,
                 })),

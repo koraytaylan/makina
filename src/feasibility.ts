@@ -19,7 +19,7 @@ import {
   runExecutionChecks,
   WITNESS_SCOPE,
 } from "./lifecycle.ts"
-import { ignoreMessage } from "./noop.ts"
+import { noop } from "./noop.ts"
 import { loadPlan } from "./plan.ts"
 import { pendingTasks, verificationIssue } from "./planChecks.ts"
 import { planDirPath } from "./planPaths.ts"
@@ -401,7 +401,7 @@ async function witnessAdmission(
     directory: root,
     ref: baseline.approvalRef,
     clean: "checkout",
-    log: ignoreMessage,
+    log: noop,
     signal: options.signal,
     onCleanupFailure: logCheckoutCleanup(PREFLIGHT_SCOPE, cleanupLog),
   })
@@ -446,7 +446,7 @@ export async function verifyRepairFeasibility(
   const cleanup: string[] = []
   const note = (message: string) => cleanup.push(message)
   const outcome = await implementationAdmission(root, plan, config, {
-    log: ignoreMessage,
+    log: noop,
     cleanupLog: note,
     signal,
     modelExists,
@@ -497,12 +497,12 @@ export async function verifyPlanningExecution(
     directory: root,
     ref: oid,
     clean: "planRecord",
-    log: ignoreMessage,
+    log: noop,
     signal,
     onCleanupFailure: logCheckoutCleanup(PREFLIGHT_SCOPE, note),
   })
   evidence.push(
-    ...(await runExecutionChecks(root, plan, ignoreMessage, {
+    ...(await runExecutionChecks(root, plan, noop, {
       signal,
       baselineRef: oid,
       integrationBaselineRef: oid,
