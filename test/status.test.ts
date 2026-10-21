@@ -190,6 +190,11 @@ test("reads the plan's own STATUS.md marker from frontmatter and from a bullet",
   await mkdir(dir, { recursive: true })
   await writeFile(join(dir, "STATUS.md"), "---\nstatus: completed\n---\n# Plan 0001\n")
   expect(await readPlanStatusMarker(dir)).toBe("completed")
+  // Authoring synonyms in a dependency's frontmatter release dependents as completed.
+  await writeFile(join(dir, "STATUS.md"), "---\nstatus: Done\n---\n# Plan 0001\n")
+  expect(await readPlanStatusMarker(dir)).toBe("completed")
+  await writeFile(join(dir, "STATUS.md"), "---\nstatus: complete\n---\n# Plan 0001\n")
+  expect(await readPlanStatusMarker(dir)).toBe("completed")
   await writeFile(join(dir, "STATUS.md"), "# Plan 0001\n- **Status:** In progress.\n")
   expect(await readPlanStatusMarker(dir)).toBe("in_progress")
   // Trailing whitespace is trimmed before the period, and case folds in normalization.

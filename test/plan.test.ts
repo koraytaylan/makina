@@ -13,12 +13,14 @@ import {
 import {
   landedTaskUpdates,
   loadPlan,
+  normalizePlanStatus,
   packetFilenameId,
   readFrontmatter,
   validatePlan,
   withFrontmatter,
   withFrontmatterBlock,
 } from "../src/plan.ts"
+import type { PlanStatus } from "../src/types.ts"
 import {
   DONE_WHEN,
   type PacketFile,
@@ -156,6 +158,27 @@ test("treats planned as the canonical todo status", async () => {
   const planDir = await makePlan([TASK("0101-a.md", "a", { status: "planned" })])
   const plan = await loadPlan(planDir)
   expect(plan.tasks[0].status).toBe("todo")
+})
+
+test.each<[unknown, PlanStatus | undefined]>([
+  ["done", "completed"],
+  ["complete", "completed"],
+  ["Done", "completed"],
+  [" COMPLETE ", "completed"],
+  ["completed", "completed"],
+  ["planned", "todo"],
+  ["not started", "todo"],
+  ["Not-Started", "todo"],
+  ["not_started", "todo"],
+  ["in progress", "in_progress"],
+  ["in-progress", "in_progress"],
+  ["finished", undefined],
+  ["nonsense", undefined],
+  [0, undefined],
+  [null, undefined],
+  [undefined, undefined],
+])("plan status %p normalizes to %p", (value, expected) => {
+  expect(normalizePlanStatus(value)).toBe(expected)
 })
 
 test("loads approval-bound task and integration proofs with location-assigned scope", async () => {
