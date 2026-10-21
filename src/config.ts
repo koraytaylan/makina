@@ -12,6 +12,27 @@ import type { FactoryConfig } from "./types.ts"
 /** Invalid TOML or a known setting that violates the factory configuration contract. */
 class ConfigError extends Error {}
 
+/** How an accepted plan branch lands on the base branch. */
+export type LandStrategy = FactoryConfig["landStrategy"]
+
+/** Membership table keyed by {@link LandStrategy}, so adding a strategy without listing it fails to compile. */
+const LAND_STRATEGY_MEMBERS: Readonly<Record<LandStrategy, true>> = { squash: true, merge: true }
+
+/** Every accepted land strategy, in documentation order, for schemas and validation. */
+export const LAND_STRATEGIES: readonly LandStrategy[] = Object.freeze(
+  Object.keys(LAND_STRATEGY_MEMBERS) as LandStrategy[],
+)
+
+/** Whether `value` names an accepted land strategy (own keys only, never inherited names). */
+export function isLandStrategy(value: unknown): value is LandStrategy {
+  return typeof value === "string" && Object.hasOwn(LAND_STRATEGY_MEMBERS, value)
+}
+
+/** Whether `value` is an integer of at least 1 that a JavaScript number represents exactly. */
+export function isPositiveSafeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1
+}
+
 /**
  * One past the largest permission value (including setuid/setgid/sticky): the
  * remainder of a stat mode by it is the permission part preserved on replace.
@@ -188,19 +209,20 @@ function applyBaseBranch(value: unknown, config: FactoryConfig): void {
 }
 
 function applyLandStrategy(value: unknown, config: FactoryConfig): void {
-  if (value !== undefined && value !== "squash" && value !== "merge") {
+  if (value === undefined) {
+    return
+  }
+  if (!isLandStrategy(value)) {
     throw new ConfigError("factory.toml: land_strategy must be 'squash' or 'merge'")
   }
-  if (value === "squash" || value === "merge") {
-    config.landStrategy = value
-  }
+  config.landStrategy = value
 }
 
 function applyConcurrency(value: unknown, config: FactoryConfig): void {
   if (value === undefined) {
     return
   }
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+  if (!isPositiveSafeInteger(value)) {
     throw new ConfigError("factory.toml: concurrency must be an integer >= 1")
   }
   config.concurrency = value
@@ -240,7 +262,7 @@ function capValue(caps: Record<string, unknown>, tomlKey: string): number | unde
   if (cap === undefined) {
     return undefined
   }
-  if (typeof cap !== "number" || !Number.isSafeInteger(cap) || cap < 1) {
+  if (!isPositiveSafeInteger(cap)) {
     throw new ConfigError(`factory.toml: caps.${tomlKey} must be an integer >= 1`)
   }
   return cap

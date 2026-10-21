@@ -1,6 +1,12 @@
 import { isDeepStrictEqual } from "node:util"
 import { parse } from "smol-toml"
-import { baseBranchProblem, parseFactoryConfig } from "./config.ts"
+import {
+  baseBranchProblem,
+  isLandStrategy,
+  isPositiveSafeInteger,
+  type LandStrategy,
+  parseFactoryConfig,
+} from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { tomlTableHeaderPattern } from "./patterns.ts"
 import { isPlainRecord } from "./record.ts"
@@ -12,7 +18,7 @@ export class ConfigEditError extends Error {}
 /** Editor-owned top-level settings; omitted members preserve their current TOML values. */
 export interface ConfigValues {
   base_branch?: string
-  land_strategy?: "squash" | "merge"
+  land_strategy?: LandStrategy
   concurrency?: number
 }
 
@@ -57,13 +63,13 @@ export function validatedConfigValues(input: unknown): ConfigValues {
   const result: ConfigValues = {}
   if (baseBranch !== undefined) result.base_branch = validatedBaseBranch(baseBranch)
   if (landStrategy !== undefined) {
-    if (landStrategy !== "squash" && landStrategy !== "merge") {
+    if (!isLandStrategy(landStrategy)) {
       throw new ConfigEditError("land_strategy must be 'squash' or 'merge'")
     }
     result.land_strategy = landStrategy
   }
   if (concurrency !== undefined) {
-    if (typeof concurrency !== "number" || !Number.isSafeInteger(concurrency) || concurrency < 1) {
+    if (!isPositiveSafeInteger(concurrency)) {
       throw new ConfigEditError("concurrency must be an integer >= 1")
     }
     result.concurrency = concurrency

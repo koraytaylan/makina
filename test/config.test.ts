@@ -4,6 +4,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   factoryConfigPath,
+  isLandStrategy,
+  isPositiveSafeInteger,
+  LAND_STRATEGIES,
   parseFactoryConfig,
   parseGate,
   readFactoryConfigText,
@@ -95,6 +98,27 @@ test("legacy task_grain and iteration caps parse without being retained", () => 
   expect(Object.keys(legacy)).not.toContain("taskGrain")
   expect(Object.keys(legacy)).not.toContain("gateIterations")
   expect(Object.keys(legacy)).not.toContain("reviewerIterations")
+})
+
+test("land strategy and positive integer guards accept exactly the documented values", () => {
+  expect(LAND_STRATEGIES).toEqual(["squash", "merge"])
+  expect(Object.isFrozen(LAND_STRATEGIES)).toBe(true)
+  for (const strategy of LAND_STRATEGIES) expect(isLandStrategy(strategy)).toBe(true)
+  // Inherited object keys and near misses are not strategies.
+  for (const value of ["constructor", "toString", "__proto__", "Squash", "", 1, null, undefined]) {
+    expect(isLandStrategy(value)).toBe(false)
+  }
+  for (const value of [1, 2, Number.MAX_SAFE_INTEGER])
+    expect(isPositiveSafeInteger(value)).toBe(true)
+  const fraction = 0.5
+  const unsafe = Number.MAX_SAFE_INTEGER + 2
+  for (const value of [0, -1, 1 + fraction, unsafe, Number.NaN, "2", 2n, undefined]) {
+    expect(isPositiveSafeInteger(value)).toBe(false)
+  }
+  // An inherited key is refused by the parser too, with the unchanged message.
+  expect(() => parseFactoryConfig('land_strategy = "constructor"')).toThrow(landStrategyRefusal)
+  expect(parseFactoryConfig('land_strategy = "merge"').landStrategy).toBe("merge")
+  expect(parseFactoryConfig("").landStrategy).toBe("squash")
 })
 
 test("fails closed on invalid values", () => {

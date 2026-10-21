@@ -28,6 +28,7 @@ import {
 } from "./checkpoint.ts"
 import {
   factoryConfigPath,
+  LAND_STRATEGIES,
   parseFactoryConfig,
   readFactoryConfig,
   readFactoryConfigText,
@@ -1130,7 +1131,7 @@ function addConfigTool(editor: ToolEditor, api: SessionApi, log: Log): void {
           type: "object",
           properties: {
             base_branch: { type: "string" },
-            land_strategy: { type: "string", enum: ["squash", "merge"] },
+            land_strategy: { type: "string", enum: [...LAND_STRATEGIES] },
             concurrency: { type: "integer", minimum: 1 },
           },
           additionalProperties: false,

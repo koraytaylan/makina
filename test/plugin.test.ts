@@ -5,7 +5,7 @@ import { basename, join } from "node:path"
 import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
-import { parseFactoryConfig } from "../src/config.ts"
+import { LAND_STRATEGIES, parseFactoryConfig } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
 import { NOTICE_FRAME, sessionLocation } from "../src/sessions.ts"
@@ -182,6 +182,11 @@ test("the config tool declares the makina_config permission that role rule sets 
     namespace: "makina",
     permission: "makina_config",
   })
+  // The schema advertises exactly the land strategies the config parser accepts.
+  const input = registeredTools.get("config")?.input as {
+    properties: { values: { properties: { land_strategy: { enum: string[] } } } }
+  }
+  expect(input.properties.values.properties.land_strategy.enum).toEqual([...LAND_STRATEGIES])
 })
 
 test("config tool rejects malformed values and relative roots without writing", async () => {

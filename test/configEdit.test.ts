@@ -94,6 +94,7 @@ describe("factory.toml editor input validation", () => {
       { concurrency: Number.MAX_SAFE_INTEGER + 2 },
       { land_strategy: "squash\n[caps]" },
       { land_strategy: 1 },
+      { land_strategy: "constructor" },
       { base_branch: 7 },
       { base_branch: " " },
       { base_branch: 'main"\n[[gates]]\nname = "pwn"\ncommand = "x"' },
