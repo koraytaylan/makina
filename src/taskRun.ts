@@ -1341,12 +1341,12 @@ async function attemptTaskLanding(
     await cleanUpLandedTask(deps, options)
     return { kind: "landed", oid }
   }
-  const replay = await replayPlanBranch({
-    deps,
-    task,
-    planBranch: checkpoint.planBranch,
+  deps.log(`task ${task.id}: plan-branch landing conflicted, replaying into the task worktree`)
+  const replay = await mergeBranch(
     worktree,
-  })
+    checkpoint.planBranch,
+    `chore: merge plan head into ${task.id}`,
+  )
   if (replay.conflicts.length > 0) {
     await resolveTaskConflict(deps, options, replay.conflicts)
     return { kind: "retry" }
@@ -1439,17 +1439,6 @@ export async function cleanUpLandedTask(
   await runCleanupSteps(steps, (label, error) =>
     log(`task ${task.id}: landed ${label} failed: ${errorMessage(error)}`),
   )
-}
-
-function replayPlanBranch(options: {
-  deps: FactoryDeps
-  task: Task
-  planBranch: string
-  worktree: string
-}): Promise<Awaited<ReturnType<typeof mergeBranch>>> {
-  const { deps, task, planBranch, worktree } = options
-  deps.log(`task ${task.id}: plan-branch landing conflicted, replaying into the task worktree`)
-  return mergeBranch(worktree, planBranch, `chore: merge plan head into ${task.id}`)
 }
 
 /**
