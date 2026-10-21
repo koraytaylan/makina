@@ -6,7 +6,7 @@ import {
   PLAN_SCOPE_DOCUMENT,
   planAuthorizationPath,
 } from "./planPaths.ts"
-import { canonicalTouch, REPOSITORY_ROOT } from "./touchClaims.ts"
+import { canonicalTouch, GLOB_CHARACTER_PATTERN, REPOSITORY_ROOT } from "./touchClaims.ts"
 import {
   type Finding,
   type Gate,
@@ -26,9 +26,6 @@ const NON_BLOCKING_SEVERITY: Severity = "minor"
 const BLOCKING_SEVERITY_LABEL = SEVERITIES.filter(
   (severity) => severity !== NON_BLOCKING_SEVERITY,
 ).join("/")
-
-/** A claim segment holding a glob character, matching touchClaims' glob reading. */
-const GLOB_SEGMENT_PATTERN = /[*?[\]{}]/u
 
 /** Severity assumed for a finding whose reviewer omitted one, matching the verdict contract example. */
 const DEFAULT_FINDING_SEVERITY: Severity = "major"
@@ -150,7 +147,7 @@ export interface InstructionFiles {
  */
 function literalClaimPrefix(claim: string): string {
   const segments = canonicalTouch(claim).split("/")
-  const globAt = segments.findIndex((segment) => GLOB_SEGMENT_PATTERN.test(segment))
+  const globAt = segments.findIndex((segment) => GLOB_CHARACTER_PATTERN.test(segment))
   const literal = globAt === -1 ? segments : segments.slice(0, globAt)
   return literal.length === 0 ? REPOSITORY_ROOT : literal.join("/")
 }

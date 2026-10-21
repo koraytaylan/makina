@@ -4,7 +4,8 @@
  */
 import { posix } from "node:path"
 
-const GLOB_CHARACTER_PATTERN = /[*?[\]{}]/u
+/** Any glob metacharacter; a claim or claim segment holding one is read as a pattern. */
+export const GLOB_CHARACTER_PATTERN = /[*?[\]{}]/u
 /** Any run of leading `./` segments, which name the same repository-relative path. */
 export const LEADING_CURRENT_DIRECTORY_PATTERN = /^(?:\.\/)+/u
 const TRAILING_SLASHES_PATTERN = /\/+$/u
