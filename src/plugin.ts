@@ -62,7 +62,7 @@ import {
   stopPlanCommandPrefixPattern,
 } from "./patterns.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
-import { Planning } from "./planning.ts"
+import { PLANNING_ACTIONS, Planning, type PlanningAction } from "./planning.ts"
 import {
   approvePlanningBranch,
   listPlanningRecords,
@@ -873,9 +873,6 @@ function withActivity<T>(options: {
   return work().finally(stop)
 }
 
-/** The `makina_plan` actions, in schema order; the planning host parses its own input. */
-const PLANNING_ACTIONS = ["discover", "author", "packet", "retire", "checkpoint"] as const
-
 function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning): void {
   editor.add({
     name: "plan",
@@ -936,9 +933,6 @@ const PLANNING_ACTIVITY: Readonly<Record<PlanningAction, string>> = {
   retire: "The host is retiring an obsolete task packet.",
   checkpoint: "The host is committing the plan checkpoint.",
 }
-
-/** The `makina_plan` actions the tool schema accepts. */
-type PlanningAction = (typeof PLANNING_ACTIONS)[number]
 
 /**
  * Heartbeat text for a planning tool call; an unknown action (which the

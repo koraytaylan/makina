@@ -59,6 +59,12 @@ import {
 import { structuredReply } from "./structuredReply.ts"
 import type { PermissionRule, Plan } from "./types.ts"
 
+/** The `makina_plan` actions, in schema order; the single source for the tool schema and dispatch. */
+export const PLANNING_ACTIONS = ["discover", "author", "packet", "retire", "checkpoint"] as const
+
+/** One `makina_plan` action the tool schema accepts. */
+export type PlanningAction = (typeof PLANNING_ACTIONS)[number]
+
 // Checkpointable plan record paths, as listed to an architect: "A, B, C or D".
 const CHECKPOINT_PATHS = `${PLAN_DOCUMENTS.join(", ")} or ${EXECUTION_FIXTURE_DIRECTORY}`
 // Case-insensitive prefix: reject, rejects, rejected and rejection all record a rejection.
@@ -124,23 +130,23 @@ interface PlanningBinding {
 }
 
 type BoundPlanningInput =
-  | { action: "checkpoint" }
-  | { action: "packet"; file: string; instructions: string }
-  | { action: "retire"; file: string }
+  | { action: Extract<PlanningAction, "checkpoint"> }
+  | { action: Extract<PlanningAction, "packet">; file: string; instructions: string }
+  | { action: Extract<PlanningAction, "retire">; file: string }
 
 function boundPlanningInput(input: {
   action?: string
   file?: string
   instructions?: string
 }): BoundPlanningInput {
-  if (input.action === "checkpoint") return { action: "checkpoint" }
-  if (input.action === "retire") {
+  if (input.action === ("checkpoint" satisfies PlanningAction)) return { action: "checkpoint" }
+  if (input.action === ("retire" satisfies PlanningAction)) {
     // The same filename contract as packet authoring, so only a task packet can be removed.
     if (typeof input.file !== "string" || !packetFilenamePattern.test(input.file))
       throw new CorrectablePlanningRequest("retire requires an existing WWSS-slug.md packet file")
     return { action: "retire", file: input.file }
   }
-  if (input.action !== "packet")
+  if (input.action !== ("packet" satisfies PlanningAction))
     throw new CorrectablePlanningRequest(
       "bound plan architects may only request packet, retire or checkpoint actions",
     )
@@ -451,9 +457,9 @@ export class Planning {
     const binding = this.bindings.get(sessionId)
     if (binding) return await this.boundAction(sessionId, binding, input, signal)
     try {
-      if (input.action === "discover")
+      if (input.action === ("discover" satisfies PlanningAction))
         return await this.discover(sessionId, input.objective ?? "", signal)
-      if (input.action === "author") {
+      if (input.action === ("author" satisfies PlanningAction)) {
         const run = this.runs.get(sessionId)
         if (!run) throw new Error("run discovery from the main chat before authoring")
         if (run.operation) throw new Error("planning operation already active in this conversation")
@@ -464,7 +470,11 @@ export class Planning {
       }
       throw new Error("planning action is not authorized for this session")
     } catch (error) {
-      if (!signal.aborted && (input.action === "discover" || input.action === "author"))
+      if (
+        !signal.aborted &&
+        (input.action === ("discover" satisfies PlanningAction) ||
+          input.action === ("author" satisfies PlanningAction))
+      )
         await roleMilestone(
           this.api,
           sessionId,
