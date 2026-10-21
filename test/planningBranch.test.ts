@@ -190,6 +190,28 @@ test(
   TEST_TIMEOUT_MS,
 )
 
+test(
+  "approval with a removed planning worktree refuses with a restore instruction that works",
+  async () => {
+    const root = await fixture()
+    const record = await reviewedBatch(
+      await createPlanningBranch(root, "math-tools", "main", [mathCore]),
+    )
+    await rm(record.directory, { recursive: true, force: true })
+    await expect(approvePlanningBranch(root, record.branch)).rejects.toThrow(
+      `planning checkout ${record.directory} for ${record.branch} is missing; restore it (git worktree prune, then git worktree add ${record.directory} ${record.branch}) before approval`,
+    )
+    expect(await revParse(root, "HEAD")).toBe(record.baseOid)
+    // The named restore steps succeed despite the stale registration and allow approval.
+    await gitOk(root, ["worktree", "prune"])
+    await gitOk(root, ["worktree", "add", "-q", record.directory, record.branch])
+    expect(await approvePlanningBranch(root, record.branch)).toContain(
+      "squash-merged 1 plan(s) into main",
+    )
+  },
+  TEST_TIMEOUT_MS,
+)
+
 test("a failed record write removes the unrecorded branch and worktree so a retry reuses the name", async () => {
   const root = await fixture()
   const base = planningDirectory(root)

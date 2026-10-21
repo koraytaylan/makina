@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises"
+import { mkdir, readdir, readFile, realpath } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
@@ -7,7 +7,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
-import { writeFileAtomic } from "./fsPath.ts"
+import { isAbsentPathError, lstatIfPresent, writeFileAtomic } from "./fsPath.ts"
 import {
   branchExists,
   currentBranch,
@@ -333,9 +333,7 @@ export async function safePlanningParents(root: string, path: string): Promise<v
   })
   await Promise.all(
     parents.map(async (parent) => {
-      const info = await lstat(parent).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error
-      })
+      const info = await lstatIfPresent(parent)
       if (info && (!info.isDirectory() || info.isSymbolicLink()))
         throw new Error(`unsafe planning directory: ${parent}`)
     }),
@@ -869,20 +867,30 @@ export async function proveApprovalReadiness(
  * Whether `directory` lies strictly inside the planning home and resolves to the
  * same place beneath the canonical home: symlinks among the home's own ancestors
  * (a symlinked `$HOME` or `XDG_STATE_HOME`, macOS `/var`) are accepted, while a
- * symlinked key directory or worktree below the home is refused.
+ * symlinked key directory or worktree below the home is refused. Throws a restore
+ * instruction naming `branch` when the checkout is provably absent, and rethrows
+ * every other resolution failure, including one resolving the home itself.
  */
-async function canonicalPlanningCheckout(directory: string): Promise<boolean> {
+async function canonicalPlanningCheckout(directory: string, branch: string): Promise<boolean> {
   const home = planningHome()
   const inside = relative(home, directory)
   if (inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside))
     return false
-  const [actual, realHome] = await Promise.all([realpath(directory), realpath(home)])
+  // The home resolves first, so its own failure is never reported as a missing checkout.
+  const realHome = await realpath(home)
+  const actual = await realpath(directory).catch((error: unknown) => {
+    if (!isAbsentPathError(error)) throw error
+    // A deleted worktree usually stays registered, so `git worktree add` alone is refused.
+    throw new Error(
+      `planning checkout ${directory} for ${branch} is missing; restore it (git worktree prune, then git worktree add ${directory} ${branch}) before approval`,
+    )
+  })
   return actual === join(realHome, inside)
 }
 
 /**
- * Check that the configured base is unchanged, the planning worktree is clean on
- * its branch, and the user checkout is clean on the base.
+ * Check that the configured base is unchanged, the planning worktree exists at its
+ * canonical path and is clean on its branch, and the user checkout is clean on the base.
  */
 async function assertApprovalPreconditions(root: string, record: PlanningRecord): Promise<void> {
   const config = parseFactoryConfig(await readFactoryConfigText(root))
@@ -890,7 +898,7 @@ async function assertApprovalPreconditions(root: string, record: PlanningRecord)
     throw new Error(
       "configured base branch changed since planning; re-review the batch against the intended base before approval",
     )
-  if (!(await canonicalPlanningCheckout(record.directory)))
+  if (!(await canonicalPlanningCheckout(record.directory, record.branch)))
     throw new Error(
       `planning checkout ${record.directory} is not a canonical path inside the planning home ${planningHome()}; a symlinked worktree or key directory is refused`,
     )
