@@ -11,7 +11,7 @@ import {
   planRecordPrefix,
 } from "./executionContract.ts"
 import { type ReadinessModelLookup, verifyPlanningExecution } from "./feasibility.ts"
-import { gitCommonDir, gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
+import { gitCommonDir, gitOk, repositoryRoot, revParse, statusClean, WITHOUT_HOOKS } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { jsonSpans } from "./jsonSpans.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
@@ -67,11 +67,17 @@ const ACCEPT_DECISION = /\bACCEPT\b/u
 // withholds acceptance; "acceptance" is excluded so "nothing blocks acceptance" stays neutral.
 const NEGATED_ACCEPT =
   /\b(?:not|never|no|cannot|cant|wont|dont|\w+n['\u2019]t|unable\s+to)\s+(?:\w+\s+){0,2}accept(?!ance)/iu
+/** Finding severities that block planning acceptance. */
+const BLOCKING_SEVERITY_VALUES = ["medium", "high", "critical"] as const
+type BlockingSeverity = (typeof BLOCKING_SEVERITY_VALUES)[number]
+const BLOCKING_SEVERITIES: readonly string[] = BLOCKING_SEVERITY_VALUES
+const SEVERITY_ALTERNATION = `(?:${BLOCKING_SEVERITY_VALUES.join("|")})`
 // A severity used as a finding label ("(high)", "critical:", "severity: medium") records a
 // finding; bare mentions such as "no medium-or-higher findings" do not.
-const LABELED_SEVERITY =
-  /[([]\s*(?:medium|high|critical)\s*[)\]]|\b(?:medium|high|critical)\s*:|\bseverity\W{0,3}(?:medium|high|critical)\b/iu
-const BLOCKING_SEVERITIES: readonly string[] = ["medium", "high", "critical"]
+const LABELED_SEVERITY = new RegExp(
+  `[([]\\s*${SEVERITY_ALTERNATION}\\s*[)\\]]|\\b${SEVERITY_ALTERNATION}\\s*:|\\bseverity\\W{0,3}${SEVERITY_ALTERNATION}\\b`,
+  "iu",
+)
 // Fields a format correction may repair on an otherwise preserved invalid finding.
 const CORRECTABLE_FINDING_KEYS = new Set(["severity", "plan"])
 // Bound a role reply quoted in an error; head and tail keep its opening and final status line.
@@ -155,7 +161,7 @@ function boundPlanningInput(input: {
 }
 
 interface PlanningFinding {
-  severity: "medium" | "high" | "critical"
+  severity: BlockingSeverity
   plan: string
   message: string
 }
@@ -212,8 +218,13 @@ function rejectsOutsideFindings(rest: Record<string, unknown>): boolean {
     REJECT_DECISION.test(text) ||
     NEGATED_ACCEPT.test(text) ||
     LABELED_SEVERITY.test(text) ||
-    Object.values(rest).some((value) => Array.isArray(value) && value.length > 0)
+    hasNonEmptyArray(rest)
   )
+}
+
+/** Whether any review field outside findings is a non-empty array (such as off-schema issues). */
+function hasNonEmptyArray(rest: Record<string, unknown>): boolean {
+  return Object.values(rest).some((value) => Array.isArray(value) && value.length > 0)
 }
 
 /** Whether a parsed review value is a non-empty record of content (not absent or empty). */
@@ -234,7 +245,7 @@ function parsedAcceptance(before: Record<string, unknown>): boolean {
   const { findings, ...rest } = before
   return (
     explicitAcceptance(JSON.stringify(rest)) &&
-    !Object.values(rest).some((value) => Array.isArray(value) && value.length > 0) &&
+    !hasNonEmptyArray(rest) &&
     (Array.isArray(findings) || !hasContent(findings))
   )
 }
@@ -1108,7 +1119,17 @@ export class Planning {
         ...existing,
       ])
       if (diff.trim())
-        await gitOk(run.record.directory, ["commit", "--only", "-m", message, "--", ...existing])
+        // Hooks are disabled: a repository hook could fail in this dependency-free checkout
+        // or rewrite the inspected model-authored files before they are committed.
+        await gitOk(run.record.directory, [
+          ...WITHOUT_HOOKS,
+          "commit",
+          "--only",
+          "-m",
+          message,
+          "--",
+          ...existing,
+        ])
     })
     // Drop the chain entry only when no later commit has queued behind this one.
     const tail: Promise<void> = operation.then(noop, noop).then(() => {

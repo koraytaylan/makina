@@ -2352,6 +2352,40 @@ test(
 )
 
 test(
+  "planning worktree registration and packet commits never run repository hooks",
+  async () => {
+    const root = await fixture()
+    const hooks = join(root, "..", `${crypto.randomUUID()}-hooks`)
+    roots.push(hooks)
+    await mkdir(hooks)
+    // A rejecting pre-commit hook would fail every host commit; a post-checkout hook would
+    // dirty the planning worktree.
+    await writeFile(join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+    await writeFile(join(hooks, "post-checkout"), "#!/bin/sh\ntouch hook-provisioned\n", {
+      mode: 0o755,
+    })
+    await gitOk(root, ["config", "core.hooksPath", hooks])
+    const { planner } = plannerFor(root)
+    const result = (await author(planner)) as { branch: string; reviewedCommit: string }
+    expect(result.branch).toBe("plans/math-tools")
+    const [record] = await listPlanningRecords(root)
+    expect(record.readyOid).toBe(result.reviewedCommit)
+    expect(await Bun.file(join(record.directory, "hook-provisioned")).exists()).toBe(false)
+    expect(await statusClean(record.directory)).toBe(true)
+    const authored = await gitOk(record.directory, [
+      "ls-tree",
+      "-r",
+      "--name-only",
+      result.reviewedCommit,
+      "--",
+      "docs/plans/0001-math-core/tasks",
+    ])
+    expect(authored.trim()).not.toBe("")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
   "approval checkouts never see hook-provisioned files and a failed add leaves nothing registered",
   async () => {
     const root = await fixture()
