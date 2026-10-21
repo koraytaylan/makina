@@ -21,10 +21,12 @@ import {
   revParse,
   runCleanupSteps,
   serializedWorktree,
+  showIfPresent,
   statusClean,
   tryRepositoryRoot,
   withDisposableScratchCheckout,
   withDisposableWorktree,
+  writeBlob,
 } from "../src/git.ts"
 import { initTestRepository, OWNER_ALL, removeFixtures, UNDELETABLE_ENTRIES } from "./execution.ts"
 
@@ -434,6 +436,16 @@ test("a branch head resolves through refs/heads, never a same-named tag, and ref
   await expect(branchHead(root, "plan/absent")).rejects.toThrow(
     "refused: no local branch refs/heads/plan/absent",
   )
+})
+
+test("an optional revision read separates an absent path from a failing read, and blobs round-trip", async () => {
+  const { root } = await repository()
+  expect(await showIfPresent(root, "HEAD", "tracked.txt")).toBe("base\n")
+  expect(await showIfPresent(root, "HEAD", "absent.txt")).toBeUndefined()
+  // A missing revision is a Git failure, never an absent path.
+  await expect(showIfPresent(root, MISSING_OBJECT, "tracked.txt")).rejects.toThrow()
+  const blob = await writeBlob(root, "written\n")
+  expect(await gitOk(root, ["cat-file", "blob", blob])).toBe("written\n")
 })
 
 test("cleanup steps run in order and each failure is reported without skipping the rest", async () => {

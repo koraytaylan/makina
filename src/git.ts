@@ -447,6 +447,26 @@ export async function gitOkWithInput(
   return (await gitOk(cwd, args, { input, timeoutMs })).trim()
 }
 
+/** Write `text` to the object database as a blob and return its object ID. */
+export function writeBlob(cwd: string, text: string): Promise<string> {
+  return gitOkWithInput(cwd, ["hash-object", "-w", "--stdin"], text)
+}
+
+/**
+ * The content of `path` at `rev`, or `undefined` when that tree has no such
+ * entry. Absence is read from `ls-tree` listing nothing, never from a failing
+ * `show`, so a bad revision, corrupt object or timeout still throws.
+ * @throws {Error} When either Git command fails.
+ */
+export async function showIfPresent(
+  cwd: string,
+  rev: string,
+  path: string,
+): Promise<string | undefined> {
+  if (!(await gitOk(cwd, ["ls-tree", rev, "--", path])).trim()) return undefined
+  return gitOk(cwd, ["show", `${rev}:${path}`])
+}
+
 /** Porcelain v1 status codes whose `-z` record carries a second (source) path. */
 const RENAME_OR_COPY_PATTERN = /[RC]/u
 /** Width of the `XY` status code on a porcelain v1 status record. */

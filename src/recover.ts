@@ -24,7 +24,9 @@ import {
   repositoryRoot,
   revParse,
   serializedWorktree,
+  showIfPresent,
   statusClean,
+  writeBlob,
 } from "./git.ts"
 import {
   integrationEditsFingerprint,
@@ -833,10 +835,7 @@ async function recoveryContext(
     // A done task without its landing commit cannot be recorded as landed; never write a guessed OID.
     if (!landingOid) throw new Error(`cannot recover task ${task.id}: missing landing OID`)
     const document = withFrontmatter(text, landedTaskUpdates(landingOid))
-    completed.set(
-      taskPacketName(task.file),
-      await gitOkWithInput(root, ["hash-object", "-w", "--stdin"], document),
-    )
+    completed.set(taskPacketName(task.file), await writeBlob(root, document))
   })
   return {
     recordPath,
@@ -913,10 +912,9 @@ async function recoveryTree(
 /** Keep the checkout's own factory run notes on top of the approved STATUS.md. */
 async function runNotesBlob(root: string, head: string, context: RecoveryContext): Promise<string> {
   const file = [...context.recordPath, PLAN_STATUS_DOCUMENT].join("/")
-  const present = (await gitOk(root, ["ls-tree", head, "--", file])).trim() !== ""
-  const current = present ? await gitOk(root, ["show", `${head}:${file}`]) : undefined
+  const current = await showIfPresent(root, head, file)
   const text = repairedPlanDocument(file, context.status, current, context.recordPath.join("/"))
-  return gitOkWithInput(root, ["hash-object", "-w", "--stdin"], text)
+  return writeBlob(root, text)
 }
 
 /**
