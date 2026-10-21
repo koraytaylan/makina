@@ -251,23 +251,21 @@ function parseProofField<T>(
   }
 }
 
+/** Parse the gate list in `meta[field]` through {@link parseProofField}, naming the field once. */
+function parseGateField(
+  meta: Record<string, unknown>,
+  field: string,
+  scope: "task" | "integration",
+  report: (message: string) => void,
+): ReturnType<typeof parsePlanChecks> {
+  return parseProofField(field, () => parsePlanChecks(meta[field], scope, field), report)
+}
+
 function parseDocumentChecks(meta: Record<string, unknown>, issues: string[]): PlanProofs {
   const report = (message: string) => issues.push(`${PLAN_SCOPE_DOCUMENT}: ${message}`)
-  const checks = parseProofField(
-    "checks",
-    () => parsePlanChecks(meta.checks, "integration", "checks"),
-    report,
-  )
-  const preflightChecks = parseProofField(
-    "preflight_checks",
-    () => parsePlanChecks(meta.preflight_checks, "integration", "preflight_checks"),
-    report,
-  )
-  const setupChecks = parseProofField(
-    "setup_checks",
-    () => parsePlanChecks(meta.setup_checks, "task", "setup_checks"),
-    report,
-  )
+  const checks = parseGateField(meta, "checks", "integration", report)
+  const preflightChecks = parseGateField(meta, "preflight_checks", "integration", report)
+  const setupChecks = parseGateField(meta, "setup_checks", "task", report)
   const executionChecks = parseProofField(
     "execution_checks",
     () => parseExecutionChecks(meta.execution_checks),
@@ -898,16 +896,8 @@ function parseTaskProofs(
 ): Pick<Task, "checks" | "setupChecks" | "role"> & { issues: string[] } {
   const issues: string[] = []
   const report = (message: string) => issues.push(where(message))
-  const checks = parseProofField(
-    "checks",
-    () => parsePlanChecks(meta.checks, "task", "checks"),
-    report,
-  )
-  const setupChecks = parseProofField(
-    "setup_checks",
-    () => parsePlanChecks(meta.setup_checks, "task", "setup_checks"),
-    report,
-  )
+  const checks = parseGateField(meta, "checks", "task", report)
+  const setupChecks = parseGateField(meta, "setup_checks", "task", report)
   const role = meta.role
   if (role !== undefined && !isImplementationRole(role)) {
     report("role must be developer or architect")
