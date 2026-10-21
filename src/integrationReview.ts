@@ -339,12 +339,17 @@ async function reviewLevel(
   concurrency: number,
 ): Promise<ReviewNode[] | Verdict | null> {
   context.progress?.({ completed: 0, total: nodes.length, label: kind })
+  // One label per scope names both its judge session and its REJECT log line.
+  const scopes = nodes.map((node, index) => ({
+    node,
+    label: `${kind} ${index + 1}/${nodes.length}`,
+  }))
   const decisions = await mapLimit(
-    nodes,
+    scopes,
     concurrency,
-    (node, index, signal) => {
+    ({ node, label }, _index, signal) => {
       signal.throwIfAborted()
-      return decide({ ...context, signal }, node, `${kind} ${index + 1}/${nodes.length}`)
+      return decide({ ...context, signal }, node, label)
     },
     {
       onDone: (completed) => context.progress?.({ completed, total: nodes.length, label: kind }),
@@ -352,11 +357,8 @@ async function reviewLevel(
     },
   )
   const outcomes = await Promise.all(
-    decisions.map((decision, index) =>
-      scopeOutcome(context, nodes[index]!, decision, {
-        kind,
-        label: `${kind} ${index + 1}/${nodes.length}`,
-      }),
+    scopes.map(({ node, label }, index) =>
+      scopeOutcome(context, node, decisions[index]!, { kind, label }),
     ),
   )
   const accepted: ReviewNode[] = []
