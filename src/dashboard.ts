@@ -36,6 +36,7 @@ import {
   plansDirPath,
   TASK_PACKETS_DIRECTORY,
 } from "./planPaths.ts"
+import { repositoryIdentity } from "./stateHome.ts"
 import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
 
 /**
@@ -500,16 +501,18 @@ interface InvalidPlanningRecord {
 async function readPendingPlanningRecords(
   root: string,
 ): Promise<{ batches: PlanningRecord[]; invalid: DashboardPlan[] }> {
-  const listings = await Promise.all(
-    (await displayPlanningRecordBases(root)).map((base) => readPendingPlanningBase(root, base)),
-  )
+  const { bases, invalid } = await displayPlanningRecordBases(root)
+  const listings = await Promise.all(bases.map((base) => readPendingPlanningBase(root, base)))
   // Bases are distinct, so valid records cannot repeat (each names its own
   // directory), but unlistable bases share the stand-in slug and same-named
   // invalid files share one visible slug; such entries merge into one whose
   // cause names every distinct failure, so no checkout's cause is hidden.
   return {
     batches: listings.flatMap((listing) => listing.batches),
-    invalid: mergeInvalidRecordPlans(listings.flatMap((listing) => listing.invalid)),
+    invalid: mergeInvalidRecordPlans([
+      ...invalid,
+      ...listings.flatMap((listing) => listing.invalid),
+    ]),
   }
 }
 
@@ -541,14 +544,27 @@ function mergeInvalidRecordPlans(plans: readonly DashboardPlan[]): DashboardPlan
 }
 
 /**
- * The planning directories to display. A root Git cannot enumerate (such as a
- * plain directory) still shows the records under its own checkout key.
+ * The planning directories to display. A non-repository root still shows the
+ * records under its own checkout key. When a repository's checkouts cannot be
+ * enumerated, its shared-identity and own directories are still listed beside
+ * one entry naming the failure, so no batch disappears over a hidden cause.
  */
-async function displayPlanningRecordBases(root: string): Promise<PlanningRecordBase[]> {
+async function displayPlanningRecordBases(
+  root: string,
+): Promise<{ bases: PlanningRecordBase[]; invalid: DashboardPlan[] }> {
   try {
-    return await planningRecordBases(root)
-  } catch {
-    return [{ base: planningDirectory(root), repository: root }]
+    return { bases: await planningRecordBases(root), invalid: [] }
+  } catch (error) {
+    const own = { base: planningDirectory(root), repository: root }
+    if ((await tryRepositoryRoot(root).catch(() => undefined)) === undefined) {
+      return { bases: [own], invalid: [] }
+    }
+    const repository = await repositoryIdentity(root).catch(() => root)
+    const shared = { base: planningDirectory(repository), repository }
+    return {
+      bases: shared.base === own.base ? [own] : [shared, own],
+      invalid: [unreadableDirectoryPlan(UNREADABLE_PLANNING_DIRECTORY, error)],
+    }
   }
 }
 

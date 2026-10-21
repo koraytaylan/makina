@@ -270,6 +270,23 @@ test("unlistable planning directories in several checkouts name every cause in o
   }
 })
 
+test("a failed worktree listing still shows shared-identity batches beside its cause", async () => {
+  await linkedCheckoutFixture("unlisted-worktrees")
+  const linked = join(draftsBase, "linked")
+  const batch = await createPlanningBranch(root, "shared", "main", [
+    { slug: "shared-plan", objective: "Keyed by repository", dependsOn: [] },
+  ])
+  spyOn(gitModule, "listWorktrees").mockRejectedValue(new Error("worktree listing failed"))
+  const plans = await loadDashboardPlans(linked)
+  expect(
+    plans.map((plan) => [plan.slug, plan.planningBranch, plan.invalidRecord ?? false]),
+  ).toEqual([
+    ["plans/planning-records", undefined, true],
+    [batch.plans[0]?.slug, batch.branch, false],
+  ])
+  expect(plans[0]?.checkpointError).toBe("planning records unreadable: worktree listing failed")
+})
+
 test("same-named invalid planning records in two checkouts name both causes in one entry", async () => {
   const { bases } = await linkedCheckoutFixture("same-named-records")
   await Promise.all(bases.map((base) => mkdir(base, { recursive: true })))
