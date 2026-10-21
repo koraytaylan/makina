@@ -8,6 +8,7 @@ import {
   readFile,
   rename,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises"
@@ -15,7 +16,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
-import { parseFactoryConfig } from "../src/config.ts"
+import { PERMISSION_MODULUS, parseFactoryConfig } from "../src/config.ts"
+import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { gitOk, gitOkWithInput, revParse } from "../src/git.ts"
 import { loadPlan, withFrontmatter } from "../src/plan.ts"
 import { setupMakina } from "../src/plugin.ts"
@@ -198,6 +200,9 @@ test("recovers a legacy saved run, preserves history and progress, and survives 
   expect(
     JSON.parse(await readFile(join(slugDir(h.root, SLUG), backup), "utf8")).checkpoint,
   ).toEqual(h.checkpoint)
+  expect((await stat(join(slugDir(h.root, SLUG), backup))).mode % PERMISSION_MODULUS).toBe(
+    PRIVATE_FILE_MODE,
+  )
   expect(await recoverFactoryRun(h.root, "4")).toContain("already current")
 })
 

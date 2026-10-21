@@ -9,7 +9,7 @@ import {
   taskCheckout,
 } from "./checkpoint.ts"
 import { loadFactoryConfig } from "./config.ts"
-import { pathPresent } from "./fsPath.ts"
+import { PRIVATE_FILE_MODE, pathPresent } from "./fsPath.ts"
 import {
   branchExists,
   commitAll,
@@ -549,12 +549,12 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
   )
     return `Saved baseline for ${plan.slug} is already current.`
   const backup = join(slugDir(root, plan.slug), `recovery-${crypto.randomUUID()}.json`)
-  await writeFile(backup, `${JSON.stringify({ checkpoint, checkouts }, null, 2)}\n`, { flag: "wx" })
-  // recoveryCheckouts already built and preflighted every merged tree; advance each
-  // checkout in turn, keeping both its head and the base as parents to preserve history.
-  await forEachSequentially(checkouts, async (checkout) => {
-    await advanceCheckout(checkout, base, checkout.tree)
+  await writeFile(backup, `${JSON.stringify({ checkpoint, checkouts }, null, 2)}\n`, {
+    flag: "wx",
+    mode: PRIVATE_FILE_MODE,
   })
+  // Merged trees are preflighted; advance each checkout with its head and the base as parents.
+  await forEachSequentially(checkouts, (checkout) => advanceCheckout(checkout, base, checkout.tree))
   const advanced = checkpoint.base !== base
   // A verified crash-window landing is adopted as the completion the checkpoint missed.
   for (const [id, landingOid] of adopted)

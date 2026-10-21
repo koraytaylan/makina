@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
@@ -33,6 +33,8 @@ import {
   taskState,
   taskWorktreePath,
 } from "../src/checkpoint.ts"
+import { PERMISSION_MODULUS } from "../src/config.ts"
+import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import {
@@ -156,10 +158,14 @@ test.each([
   await expect(acquireLock(root, "0001-a")).rejects.toThrow("appears active")
 })
 
-test("a release cannot delete a replacement lock", async () => {
+test("a private lock's release cannot delete a replacement lock", async () => {
   await fixture()
   const release = await acquireLock(root, "0001-a")
   const path = join(slugDir(root, "0001-a"), "run.lock")
+  expect((await stat(slugDir(root, "0001-a"))).mode % PERMISSION_MODULUS).toBe(
+    PRIVATE_DIRECTORY_MODE,
+  )
+  expect((await stat(path)).mode % PERMISSION_MODULUS).toBe(PRIVATE_FILE_MODE)
   await writeFile(path, "replacement owner")
   await release()
   expect(await readFile(path, "utf8")).toBe("replacement owner")
@@ -428,10 +434,16 @@ test("an unknown task stage is refused", async () => {
   await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
 })
 
-test("a durable snapshot leaves no temporary files behind", async () => {
+test("a durable snapshot leaves no temporary files behind and stays private", async () => {
   await fixture()
   await saveCheckpoint(root, baseCheckpoint())
   expect(await readdir(slugDir(root, "0001-a"))).toEqual(["state.json"])
+  expect((await stat(slugDir(root, "0001-a"))).mode % PERMISSION_MODULUS).toBe(
+    PRIVATE_DIRECTORY_MODE,
+  )
+  expect(
+    (await stat(join(slugDir(root, "0001-a"), CHECKPOINT_FILE))).mode % PERMISSION_MODULUS,
+  ).toBe(PRIVATE_FILE_MODE)
 })
 
 test("an unparsable snapshot reports the parser message without a class prefix and keeps the cause", async () => {

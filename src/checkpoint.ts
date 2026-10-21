@@ -3,7 +3,12 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 import process from "node:process"
 import { errorMessage } from "./errorMessage.ts"
-import { unlessMissing, writeFileAtomic } from "./fsPath.ts"
+import {
+  PRIVATE_DIRECTORY_MODE,
+  PRIVATE_FILE_MODE,
+  unlessMissing,
+  writeFileAtomic,
+} from "./fsPath.ts"
 import {
   FACTORY_STATE_PATH,
   git,
@@ -510,8 +515,11 @@ export function saveCheckpoint(root: string, checkpoint: Checkpoint): Promise<vo
  * previous or the new complete snapshot.
  */
 async function writeCheckpoint(dir: string, text: string): Promise<void> {
-  await mkdir(dir, { recursive: true })
-  await writeFileAtomic(join(dir, CHECKPOINT_FILE), text, { durable: true })
+  await mkdir(dir, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  await writeFileAtomic(join(dir, CHECKPOINT_FILE), text, {
+    durable: true,
+    mode: PRIVATE_FILE_MODE,
+  })
 }
 
 /** Return mutable task state, registering it in the checkpoint when first accessed. */
@@ -540,7 +548,7 @@ export function taskState(checkpoint: Checkpoint, taskId: string): TaskCheckpoin
  */
 export async function acquireLock(root: string, slug: string): Promise<() => Promise<void>> {
   const dir = slugDir(root, slug)
-  await mkdir(dir, { recursive: true })
+  await mkdir(dir, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const lockPath = runLockPath(root, slug)
   const guard = join(dir, "lock.guard")
   await mkdir(guard).catch((error: NodeJS.ErrnoException) => {
@@ -564,6 +572,7 @@ export async function acquireLock(root: string, slug: string): Promise<() => Pro
     await rm(lockPath, { force: true })
     await writeFile(lockPath, `${JSON.stringify({ pid: process.pid, at: Date.now(), token })}\n`, {
       flag: "wx",
+      mode: PRIVATE_FILE_MODE,
     })
   } finally {
     await rm(guard, { recursive: true })
