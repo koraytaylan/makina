@@ -54,7 +54,7 @@ import {
   shortOid,
   statusClean,
 } from "./git.ts"
-import { planRecordsStatus } from "./integrationEdits.ts"
+import { planRecordsDirty } from "./integrationEdits.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { landedTaskUpdates } from "./plan.ts"
@@ -1044,8 +1044,8 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   })
   // Explicit untracked and ignored listing, so neither status.showUntrackedFiles nor a
   // self-ignoring record can hide a gate-created plan-record file from this refusal.
-  const recordChanges = await planRecordsStatus(worktree, context.deps.plan.relPath)
-  if (recordChanges !== "" || (await revParse(worktree, "HEAD")) !== gateHead) {
+  const recordsDirty = await planRecordsDirty(worktree, context.deps.plan.relPath)
+  if (recordsDirty || (await revParse(worktree, "HEAD")) !== gateHead) {
     await restorePlanRecord(worktree, context.deps.plan.relPath)
     throw new Error("Task gate changed the approved plan record; its proof is invalid")
   }

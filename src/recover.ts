@@ -34,7 +34,7 @@ import {
 import {
   integrationEditsFingerprint,
   integrationEditsSnapshot,
-  planRecordsStatus,
+  planRecordsDirty,
   protectedPlanRecordsDirty,
 } from "./integrationEdits.ts"
 import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
@@ -542,7 +542,7 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
   ) {
     throw new Error("refused: recovery must run on the saved, configured base branch")
   }
-  if ((await planRecordsStatus(root, planRecordDir(plan.slug), PLAN_ROLLUP_RECORD)).trim())
+  if (await planRecordsDirty(root, planRecordDir(plan.slug), PLAN_ROLLUP_RECORD))
     throw new Error("refused: recovery requires clean published plan records")
   await assertNoGitOperation(root)
   const base = await revParse(root, "HEAD")

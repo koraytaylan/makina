@@ -3,7 +3,7 @@ import { basename, join } from "node:path"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing } from "./fsPath.ts"
 import { branchHead, gitOk, hasStagedChanges, isAncestor, revParse, showIfPresent } from "./git.ts"
-import { planRecordsStatus } from "./integrationEdits.ts"
+import { planRecordsDirty } from "./integrationEdits.ts"
 import {
   landedTaskUpdates,
   normalizeTaskStatus,
@@ -77,10 +77,9 @@ export async function inspectRunPlanRecord(
     const working = await unlessMissing(readFile(join(worktree, path), "utf8"))
     documents.push({ path, text, changed: text !== working })
   })
-  const dirty = await planRecordsStatus(worktree, plan.relPath)
   const changes = await planRecordIntegrityIssues(worktree, plan.relPath, approved, head)
   changes.push(...documents.filter((doc) => doc.changed).map((doc) => doc.path))
-  if (dirty.trim() !== "") changes.push("uncommitted plan-record edits")
+  if (await planRecordsDirty(worktree, plan.relPath)) changes.push("uncommitted plan-record edits")
   return { changes: [...new Set(changes)], documents }
 }
 
