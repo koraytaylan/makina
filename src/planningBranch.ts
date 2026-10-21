@@ -17,6 +17,7 @@ import {
   revParse,
   serializedWorktree,
   statusClean,
+  WITHOUT_HOOKS,
   withDisposableScratchCheckout,
 } from "./git.ts"
 import { logCheckoutCleanup, runExecutionChecks } from "./lifecycle.ts"
@@ -43,12 +44,6 @@ const PUBLISHED_PLANS_PREFIX = `${PLAN_RECORDS_ROOT}/`
 const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u
 /** Extension of a host-owned planning record beside its planning worktree. */
 export const PLANNING_RECORD_EXTENSION = ".json"
-/**
- * Disables every repository hook for one host-owned Git command: a pre-commit,
- * prepare-commit-msg or commit-msg hook could otherwise rewrite reviewed content
- * or the approval subject after the host validated them.
- */
-const WITHOUT_HOOKS = ["-c", "core.hooksPath=/dev/null"] as const
 /** The `git worktree list --porcelain` line naming one registered checkout. */
 const WORKTREE_LINE_PREFIX = "worktree "
 /** The `git ls-tree` entry prefix of a directory (a tree object). */
