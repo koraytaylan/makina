@@ -30,9 +30,9 @@ import {
 import {
   factoryConfigPath,
   LAND_STRATEGIES,
+  loadFactoryConfig,
   parseFactoryConfig,
   readFactoryConfig,
-  readFactoryConfigText,
   writeFactoryConfigText,
 } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
@@ -780,7 +780,7 @@ async function loadRunTarget(
   planArg: string,
 ): Promise<{ plan: Plan; config: FactoryConfig }> {
   const directory = await resolvePlanDir(root, planArg)
-  const config = parseFactoryConfig(await readFactoryConfigText(root))
+  const config = await loadFactoryConfig(root)
   await requirePublishedPlan(root, directory)
   const plan = await loadPlan(directory)
   plan.relPath = await planRecordRelPath(root, plan)
