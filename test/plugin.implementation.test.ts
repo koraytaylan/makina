@@ -632,15 +632,45 @@ test("disabled inherited models refuse without spawning or mutating the reposito
   expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)
 })
 
+test("an invalid auto-resume target is labelled a refusal, not a failure", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  await writeFile(join(root, ".makina/factory.toml"), "concurrency = = 2\n")
+  await command(api)
+  expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
+  expect(resumeNotice(api)).toContain("auto-resume refused: factory.toml is not valid TOML")
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+})
+
+test.each([
+  { plan: "docs/plans/missing", config: undefined, cause: "plan directory not found" },
+  { plan: "1", config: "concurrency = = 2\n", cause: "factory.toml is not valid TOML" },
+])("the factory tool refuses before admission: $cause", async ({ plan, config, cause }) => {
+  await repository()
+  const api = new CommandSessions()
+  const { tool } = await command(api)
+  const before = await gitOk(root, ["rev-parse", "HEAD"])
+  if (config !== undefined) await writeFile(join(root, ".makina/factory.toml"), config)
+  const report = await executeFactory(tool, { input: { plan } })
+  expect(report).toStartWith(`Makina factory refused to start: ${cause}`)
+  expect(await admissionTrace(api)).toEqual(notAdmitted(before))
+})
+
 test("failed command admission cannot start a hidden factory run", async () => {
   await repository()
   const api = new CommandSessions()
   api.failAdmission = true
   const { command: implement } = await command(api)
   const before = await gitOk(root, ["rev-parse", "HEAD"])
-  await expect(
-    implement.execute({ sessionID: "parent", prompt: { text: "1" }, delivery: "steer" } as never),
-  ).rejects.toThrow("prompt admission unavailable")
+  await implement.execute({
+    sessionID: "parent",
+    prompt: { text: "1" },
+    delivery: "steer",
+  } as never)
+  expect(api.lastNotice()).toContain(
+    "Makina implementation handoff failed: prompt admission unavailable",
+  )
   expect(api.children).toEqual([])
   expect(await api.context({ sessionID: "parent" })).toEqual([])
   expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)
@@ -927,11 +957,12 @@ test("a failed auto-resume names its cause to the invoking conversation", async 
   await repository()
   const api = new CommandSessions()
   await interruptedRun(api)
-  // An unparseable factory config makes the resumed admission throw rather than refuse.
-  await writeFile(join(root, ".makina/factory.toml"), "concurrency = = 2\n")
-  await command(api)
+  // A host catalog outage makes the resumed admission throw a failure, not a refusal.
+  await command(api, true, () => Promise.reject(new Error("catalog offline")))
   expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
-  expect(resumeNotice(api)).toContain("auto-resume failed:")
+  expect(resumeNotice(api)).toContain(
+    "auto-resume failed: model catalog lookup failed: catalog offline",
+  )
   expect(resumeNotice(api)).toContain("/makina-implement docs/plans/0001-result")
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
 })

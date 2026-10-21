@@ -773,19 +773,24 @@ function isUnloadStopCause(stopReason: string | undefined): boolean {
  * config error first, publication is checked before the plan is parsed, and
  * the plan's path is checkout-relative rather than the raw argument, so a
  * resumed run matches its saved checkpoint exactly.
- * @throws {Error} A `refused:` error from {@link requirePublishedPlan} when the
- *   directory is not a published plan, before any lock, branch or model spend.
+ * @throws {Error} A `refused:` error for every load failure (a missing or
+ *   unpublished plan directory, invalid settings, an unloadable plan), before
+ *   any lock, branch or model spend, so every caller labels it a refusal.
  */
 async function loadRunTarget(
   root: string,
   planArg: string,
 ): Promise<{ plan: Plan; config: FactoryConfig }> {
-  const directory = await resolvePlanDir(root, planArg)
-  const config = await loadFactoryConfig(root)
-  await requirePublishedPlan(root, directory, "implementation")
-  const plan = await loadPlan(directory)
-  plan.relPath = await planRecordRelPath(root, plan)
-  return { plan, config }
+  try {
+    const directory = await resolvePlanDir(root, planArg)
+    const config = await loadFactoryConfig(root)
+    await requirePublishedPlan(root, directory, "implementation")
+    const plan = await loadPlan(directory)
+    plan.relPath = await planRecordRelPath(root, plan)
+    return { plan, config }
+  } catch (error) {
+    throw new Error(refusedCause(errorMessage(error)), { cause: error })
+  }
 }
 
 /**
@@ -1455,23 +1460,30 @@ function addInitCommand(editor: CommandEditor, context: PluginContext, api: Sess
     execute: async (input) => {
       const folder = commandArgument(input.prompt.text, initCommandPrefixPattern)
       const notify = notifier(api, input.sessionID)
+      const move = api.move?.bind(api)
+      let initialized: Awaited<ReturnType<typeof initializeMakina>>
       try {
-        const move = api.move?.bind(api)
         if (!move)
           throw new Error("refused: host cannot move this session to the initialized directory")
-        const directory = await sessionLocation(api, input.sessionID)
-        const initialized = await initializeMakina(directory, folder)
+        initialized = await initializeMakina(await sessionLocation(api, input.sessionID), folder)
+      } catch (error) {
+        await notify.notice(`Makina initialization failed: ${errorMessage(error)}`)
+        return
+      }
+      // Notices spend no model turn: initialization is complete, or refused, on its own.
+      try {
         await moveInitializedSession({ api, move }, context.event, {
           sessionId: input.sessionID,
           directory: initialized.directory,
         })
-        // Notices spend no model turn: initialization is complete, or refused, on its own.
-        await notify.notice(
-          `${initialized.report} Current session moved to ${initialized.directory}.`,
-        )
       } catch (error) {
-        await notify.notice(`Makina initialization failed: ${errorMessage(error)}`)
+        // The commit stands: report it with the move blocker, which already names the retained directory.
+        await notify.notice(`${initialized.report} Blocker: ${errorMessage(error)}`)
+        return
       }
+      await notify.notice(
+        `${initialized.report} Current session moved to ${initialized.directory}.`,
+      )
     },
   })
 }
@@ -1561,12 +1573,17 @@ async function implementCommand(api: SessionApi, input: CommandInvocation): Prom
     )
     return
   }
-  await admitSessionPrompt(api, {
-    ...input.prompt,
-    sessionID: input.sessionID,
-    delivery: mode,
-    text: `/makina-implement ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call makina_implement exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. The tool starts the run in the background and returns after admission; do not wait on it, re-call it, or start alternative work, and keep this conversation available for steering. Progress milestones are informational: do not acknowledge them individually. When the framed final report arrives, relay it without starting further work; a refused or failed outcome is not success, and do not retry automatically.`,
-  })
+  try {
+    await admitSessionPrompt(api, {
+      ...input.prompt,
+      sessionID: input.sessionID,
+      delivery: mode,
+      text: `/makina-implement ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call makina_implement exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. The tool starts the run in the background and returns after admission; do not wait on it, re-call it, or start alternative work, and keep this conversation available for steering. Progress milestones are informational: do not acknowledge them individually. When the framed final report arrives, relay it without starting further work; a refused or failed outcome is not success, and do not retry automatically.`,
+    })
+  } catch (error) {
+    // Like plan and repair, a failed handoff is a notice, never a rejection to the host.
+    await notify.notice(`Makina implementation handoff failed: ${errorMessage(error)}`)
+  }
 }
 
 /**

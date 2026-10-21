@@ -437,13 +437,16 @@ test.each(["failure", "stale", "missing"])(
         delivery: "steer",
       } as never)
       expect(prompts).toEqual([])
-      expect(described(notices)[0]).toContain("Makina initialization failed")
       expect(described(notices)[0]).not.toContain("Current session moved")
       if (mode === "missing") {
+        expect(described(notices)[0]).toContain("Makina initialization failed")
         await expect(readFile(join(root, "project/docs/plans/README.md"))).rejects.toThrow()
       } else {
-        expect(described(notices)[0]).toContain("repository initialized")
+        // The committed scaffold stands, so the notice keeps its report and names the move blocker.
+        expect(described(notices)[0]).toContain(`Makina initialized in ${join(root, "project")}`)
+        expect(described(notices)[0]).toContain("Blocker: repository initialized")
         expect(described(notices)[0]).toContain("session move failed")
+        expect(described(notices)[0]).not.toContain("Makina initialization failed")
       }
     } finally {
       await dispose()
