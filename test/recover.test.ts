@@ -27,7 +27,7 @@ import {
   verifyFactoryRunRecovery,
 } from "../src/recover.ts"
 import { repairRunPlanRecord } from "../src/repair.ts"
-import { RepairDriver } from "../src/repairDriver.ts"
+import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { completeReport } from "./developerReport.ts"
 import { removeFixtures } from "./execution.ts"
@@ -541,6 +541,7 @@ test("repair drives a partial success back to an architect, fixes the run, and o
       architect: "test/main#high",
     },
     turns: { retries: 0, backoffMs: 0 },
+    requiredTargets: await repairRequiredTargets(h.root, ""),
   })
   const signal = new AbortController().signal
   try {

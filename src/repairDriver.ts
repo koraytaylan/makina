@@ -56,11 +56,11 @@ export interface RepairDriverOptions {
   modelExists?: ReadinessModelLookup
   /**
    * Plans the host itself must verify after an independent ACCEPT, whatever
-   * targets the reviewer names; see {@link repairRequiredTargets}. When
-   * omitted, the driver derives the interrupted-run default before the first
-   * repair pass, so a caller can never fall back to reviewer-chosen scope.
+   * targets the reviewer names. Callers must supply the host-derived scope fixed
+   * at admission (see {@link repairRequiredTargets}), so the driver never falls
+   * back to reviewer-chosen or silently re-derived scope.
    */
-  requiredTargets?: readonly string[]
+  requiredTargets: readonly string[]
 }
 
 /**
@@ -95,10 +95,11 @@ export class RepairDriver implements TaskDriver {
   private report?: string
   private revision = ""
   private terminal?: TaskProgress
-  private required?: readonly string[]
+  private readonly required: readonly string[]
 
   constructor(options: RepairDriverOptions) {
     this.options = options
+    this.required = [...new Set(options.requiredTargets)]
     this.api = taskRoleApi(options.api, options.parentId)
   }
 
@@ -114,13 +115,6 @@ export class RepairDriver implements TaskDriver {
   async advance(instructions: string, signal: AbortSignal): Promise<TaskProgress> {
     if (this.terminal) return this.terminal
     signal.throwIfAborted()
-    try {
-      this.required ??= this.options.requiredTargets
-        ? [...new Set(this.options.requiredTargets)]
-        : await repairRequiredTargets(this.options.root, "")
-    } catch (error) {
-      return this.fail(`Required repair targets could not be established: ${errorMessage(error)}`)
-    }
     try {
       return this.stage === "review"
         ? await this.review(instructions, this.required, signal)

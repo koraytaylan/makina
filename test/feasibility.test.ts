@@ -27,7 +27,7 @@ import {
 import { gitOk } from "../src/git.ts"
 import { loadPlan } from "../src/plan.ts"
 import { verifyFactoryRunRecovery } from "../src/recover.ts"
-import { RepairDriver } from "../src/repairDriver.ts"
+import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
 import { removeFixtures } from "./execution.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
@@ -487,6 +487,7 @@ test("repair cannot accept a consistent saved run whose unstarted task remains i
     config: { ...parseFactoryConfig('base_branch="main"'), integrationReviewIterations: 1 },
     models,
     turns: { retries: 1, backoffMs: 1 },
+    requiredTargets: await repairRequiredTargets(root, ""),
   })
   expect(await driver.advance("", signal())).toMatchObject({ stage: "review" })
   const outcome = await driver.advance("", signal())
@@ -596,6 +597,7 @@ test.each([
     config: { ...config, integrationReviewIterations: 1 },
     models,
     turns: { retries: 1, backoffMs: 1 },
+    requiredTargets: await repairRequiredTargets(root, ""),
   })
   expect(await driver.advance("", signal())).toMatchObject({ stage: "review" })
   const outcome = await driver.advance("", signal())
@@ -699,6 +701,7 @@ test("repair independently executes baseline witnesses for never-started plans b
     config: parseFactoryConfig('base_branch="main"'),
     models,
     turns: { retries: 1, backoffMs: 1 },
+    requiredTargets: await repairRequiredTargets(root, ""),
   })
   expect(await driver.advance("", signal())).toMatchObject({ stage: "review" })
   const accepted = await driver.advance("", signal())

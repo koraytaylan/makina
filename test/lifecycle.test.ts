@@ -50,7 +50,7 @@ import { loadPlan, validatePlan, withFrontmatter } from "../src/plan.ts"
 import { pendingTasks, taskChecks } from "../src/planChecks.ts"
 import { initialPlanningIssues } from "../src/planningBranch.ts"
 import { recoverFactoryRun, verifiedExecutionBaseline } from "../src/recover.ts"
-import { RepairDriver, repairSnapshot } from "../src/repairDriver.ts"
+import { RepairDriver, repairRequiredTargets, repairSnapshot } from "../src/repairDriver.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import type { Gate, Plan } from "../src/types.ts"
 import {
@@ -983,6 +983,7 @@ test("independent ACCEPT and green prototypes cannot bypass the host's original-
     config: { ...parseFactoryConfig('base_branch="main"'), integrationReviewIterations: 1 },
     models: { architect: "test/architect", orchestrator: "test/main" },
     turns: { retries: 1, backoffMs: 1 },
+    requiredTargets: await repairRequiredTargets(root, ""),
   })
   try {
     expect((await driver.advance("", new AbortController().signal)).stage).toBe("review")
