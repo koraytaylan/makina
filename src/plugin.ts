@@ -38,7 +38,6 @@ import { editedConfig } from "./configEdit.ts"
 import { disposeInOrder } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
-import { planRecordPrefix } from "./executionContract.ts"
 import {
   ACTIVITY_WARNINGS_PREFIX,
   type FactoryDeps,
@@ -68,7 +67,7 @@ import {
   listPlanningRecords,
   selectPlanningRecord,
 } from "./planningBranch.ts"
-import { isPublishedPlan, PLAN_RECORDS_ROOT } from "./planPaths.ts"
+import { isPublishedPlan, PLAN_RECORDS_ROOT, planRecordRelPath } from "./planPaths.ts"
 import { pluginSessions } from "./pluginSessions.ts"
 import { isPlainRecord } from "./record.ts"
 import { recoverFactoryRun } from "./recover.ts"
@@ -788,7 +787,7 @@ async function loadRunTarget(
   const config = parseFactoryConfig(await readFactoryConfigText(root))
   await requirePublishedPlan(root, directory)
   const plan = await loadPlan(directory)
-  plan.relPath = (await planRecordPrefix(root, plan)).slice(0, -1)
+  plan.relPath = await planRecordRelPath(root, plan)
   return { plan, config }
 }
 

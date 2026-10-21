@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import { parsePlanChecks, pendingTasks } from "./planChecks.ts"
-import { canonicalCheckoutChild, PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
+import { PLAN_RECORDS_ROOT, planRecordDir, planRecordRelPath } from "./planPaths.ts"
 import { isPlainRecord } from "./record.ts"
 import { dependencyAncestors } from "./taskGraph.ts"
 import { touchCovers } from "./touchClaims.ts"
@@ -69,15 +69,13 @@ function defaultPlanRecordPrefix(plan: Pick<Plan, "slug">): string {
 }
 
 /**
- * Checkout-relative, slash-terminated plan-record prefix derived from the
- * canonical checkout and plan directory, so plans resolved outside
- * `docs/plans` are judged where they actually live.
+ * Checkout-relative, slash-terminated plan-record prefix: the
+ * {@link planRecordRelPath} directory with a trailing `/`, so plans resolved
+ * outside `docs/plans` are judged where they actually live.
  * @throws {Error} When the plan directory is not strictly inside the checkout.
  */
 export async function planRecordPrefix(root: string, plan: Pick<Plan, "dir">): Promise<string> {
-  const child = await canonicalCheckoutChild(root, plan.dir)
-  if (child === undefined) throw new Error(`plan record must be inside the checkout: ${plan.dir}`)
-  return `${child.rel}/`
+  return `${await planRecordRelPath(root, plan)}/`
 }
 
 /**
