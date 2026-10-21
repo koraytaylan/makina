@@ -28,27 +28,20 @@ export function registerStopCommand(context: TuiContext): void {
 
 async function runStop(context: TuiContext): Promise<void> {
   const { root, probeError } = await stopRoot(context)
-  const unresolvedRoot =
+  const unresolvedRoot = (label: string): StopMarker[] =>
     probeError === undefined
       ? []
-      : [
-          failedMarker(
-            "Makina runs",
-            "repository unresolved",
-            probeError,
-            "Makina repository unresolved",
-          ),
-        ]
+      : [failedMarker(label, "repository unresolved", probeError, "Makina repository unresolved")]
   const { plans, markers: listingMarkers } = root
     ? await liveFactoryPlans(root)
-    : { plans: [], markers: unresolvedRoot }
+    : { plans: [], markers: unresolvedRoot("Makina runs") }
   const relevant = relevantSessionIDs(context, plans)
   const unresolved = [...unresolvedFamilies(plans), ...relevant.unresolved]
   const runMarkers = [
     ...(root ? plans.map((plan) => runMarker(root, plan, relevant.unresolved)) : []),
     ...listingMarkers,
   ]
-  const approvals = root ? await approvalMarkers(root) : []
+  const approvals = root ? await approvalMarkers(root) : unresolvedRoot("plan approvals")
   const markers = [...runMarkers, ...approvals]
   const sessions = context.data.session
     .list()
