@@ -1,4 +1,4 @@
-import { jsonSpans } from "./jsonSpans.ts"
+import { type JsonSpan, jsonSpans, parseJsonSpan, someNestedRecord } from "./jsonSpans.ts"
 import { jsonFences, structuredReply } from "./structuredReply.ts"
 
 /** Keys that mark a decision object wherever they appear, whatever their value. */
@@ -19,14 +19,7 @@ const DECISION_KEYS: ReadonlySet<string> = new Set([
  * while a report-shaped `failed` list still competes.
  */
 function competesAsReport(raw: unknown): boolean {
-  const pending: unknown[] = [raw]
-  while (pending.length > 0) {
-    const node = pending.pop()
-    if (typeof node !== "object" || node === null) continue
-    if (!Array.isArray(node) && Object.entries(node).some(reportEntry)) return true
-    for (const child of Object.values(node)) pending.push(child)
-  }
-  return false
+  return someNestedRecord(raw, (record) => Object.entries(record).some(reportEntry))
 }
 
 /** Whether one object entry is report-like: a decision key, or a non-numeric `failed`. */
@@ -37,19 +30,13 @@ function reportEntry([key, value]: [string, unknown]): boolean {
 
 const WHITESPACE_ONLY = /^\s*$/u
 
-/** A half-open `[start, end)` range of reply text. */
-type Bounds = readonly [number, number]
-
 /** Balanced, parseable spans that are diagnostic data rather than competing decisions. */
-function diagnosticSpans(text: string): Bounds[] {
-  return jsonSpans(text).filter(([spanStart, spanEnd]) => {
-    try {
-      return !competesAsReport(JSON.parse(text.slice(spanStart, spanEnd)))
-    } catch {
-      // Malformed payloads always stay in place, so a broken competing
-      // decision still fails closed in structuredReply.
-      return false
-    }
+function diagnosticSpans(text: string): JsonSpan[] {
+  return jsonSpans(text).filter((span) => {
+    const raw = parseJsonSpan(text, span)
+    // Malformed payloads always stay in place, so a broken competing
+    // decision still fails closed in structuredReply.
+    return raw !== undefined && !competesAsReport(raw)
   })
 }
 
@@ -59,9 +46,9 @@ function diagnosticSpans(text: string): Bounds[] {
  * empty to begin with, or that holds any other content, stays, so competing or
  * ambiguous fences still fail closed.
  */
-function removalBounds(text: string, spans: Bounds[]): Bounds[] {
-  const claimed = new Set<Bounds>()
-  const removals: Bounds[] = []
+function removalBounds(text: string, spans: JsonSpan[]): JsonSpan[] {
+  const claimed = new Set<JsonSpan>()
+  const removals: JsonSpan[] = []
   // structuredReply's own fences, so a fence emptied here is exactly one it would see.
   for (const fence of jsonFences(text)) {
     const inside = spans.filter(

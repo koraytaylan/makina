@@ -75,13 +75,16 @@ function closingBrace(text: string, open: number, closes: Map<number, number>): 
   }
 }
 
+/** A half-open `[start, end)` range of text holding one balanced `{...}` span. */
+export type JsonSpan = readonly [number, number]
+
 /**
  * Every balanced top-level `{...}` span in `text`, in order. An opening brace that
  * never closes (for example a stray `{` in prose) is treated as prose, and scanning
  * resumes after it, so it cannot hide a later complete object.
  */
-export function jsonSpans(text: string): [number, number][] {
-  const spans: [number, number][] = []
+export function jsonSpans(text: string): JsonSpan[] {
+  const spans: JsonSpan[] = []
   const closes = new Map<number, number>()
   let open = text.indexOf("{")
   while (open >= 0) {
@@ -94,4 +97,35 @@ export function jsonSpans(text: string): [number, number][] {
     }
   }
   return spans
+}
+
+/**
+ * Parse one balanced span as JSON, or undefined when it is not valid JSON. A span
+ * always starts with `{`, so a successful parse is never itself undefined.
+ */
+export function parseJsonSpan(text: string, [start, end]: JsonSpan): unknown {
+  try {
+    return JSON.parse(text.slice(start, end))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether `raw` holds, at any depth, a non-array object satisfying `predicate`.
+ * Arrays are traversed but never tested themselves; an explicit stack keeps deeply
+ * nested input from exhausting the call stack.
+ */
+export function someNestedRecord(
+  raw: unknown,
+  predicate: (record: Record<string, unknown>) => boolean,
+): boolean {
+  const pending: unknown[] = [raw]
+  while (pending.length > 0) {
+    const node = pending.pop()
+    if (typeof node !== "object" || node === null) continue
+    if (!Array.isArray(node) && predicate(node as Record<string, unknown>)) return true
+    for (const child of Object.values(node)) pending.push(child)
+  }
+  return false
 }

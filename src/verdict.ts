@@ -1,5 +1,5 @@
 import { posix } from "node:path"
-import { jsonSpans } from "./jsonSpans.ts"
+import { type JsonSpan, jsonSpans, parseJsonSpan, someNestedRecord } from "./jsonSpans.ts"
 import { LEADING_CURRENT_DIRECTORY_PATTERN } from "./touchClaims.ts"
 import type { Finding, Severity, Verdict } from "./types.ts"
 
@@ -85,15 +85,6 @@ const REJECTION_TEXT_PATTERNS: readonly RegExp[] = [
   /"findings"\s*:\s*\[\s*\{/u,
 ]
 
-/** Parse one balanced span, or undefined when it is not valid JSON. */
-function parseSpan(text: string, [start, end]: [number, number]): unknown {
-  try {
-    return JSON.parse(text.slice(start, end))
-  } catch {
-    return undefined
-  }
-}
-
 /**
  * Whether a parsed span carries a rejection signal at any depth: a REJECT
  * verdict or a non-empty findings list, regardless of whether the rest of its
@@ -101,14 +92,7 @@ function parseSpan(text: string, [start, end]: [number, number]): unknown {
  * object (`{"review":{"verdict":"REJECT"}}`) cannot be overridden by a later ACCEPT.
  */
 function signalsRejection(raw: unknown): boolean {
-  const pending: unknown[] = [raw]
-  while (pending.length > 0) {
-    const node = pending.pop()
-    if (typeof node !== "object" || node === null) continue
-    if (!Array.isArray(node) && directRejection(node as Record<string, unknown>)) return true
-    for (const child of Object.values(node)) pending.push(child)
-  }
-  return false
+  return someNestedRecord(raw, directRejection)
 }
 
 /** Whether one object itself names a REJECT verdict or a non-empty findings list. */
@@ -123,8 +107,8 @@ function directRejection(record: Record<string, unknown>): boolean {
  * walked at any depth, while an unparseable one is checked textually so a
  * malformed REJECT block or findings list still counts as a rejection.
  */
-function spanSignalsRejection(text: string, span: [number, number]): boolean {
-  const raw = parseSpan(text, span)
+function spanSignalsRejection(text: string, span: JsonSpan): boolean {
+  const raw = parseJsonSpan(text, span)
   if (raw !== undefined) return signalsRejection(raw)
   const source = text.slice(span[0], span[1])
   return REJECTION_TEXT_PATTERNS.some((pattern) => pattern.test(source))
@@ -134,7 +118,7 @@ function spanSignalsRejection(text: string, span: [number, number]): boolean {
  * Whether prose outside the balanced spans after `index` names a verdict, which
  * marks a truncated or unbalanced final decision such as a trailing `{"verdict":`.
  */
-function trailingVerdictFragment(text: string, spans: [number, number][], index: number): boolean {
+function trailingVerdictFragment(text: string, spans: JsonSpan[], index: number): boolean {
   for (let next = index + 1; next <= spans.length; next++) {
     const gap = text.slice(spans[next - 1][1], next < spans.length ? spans[next][0] : text.length)
     if (VERDICT_KEY_PATTERN.test(gap)) return true
@@ -170,7 +154,7 @@ export function parseVerdictRecord(
 ): { verdict: Verdict; raw: Record<string, unknown> } | null {
   const spans = jsonSpans(text)
   for (let i = spans.length - 1; i >= 0; i--) {
-    const raw = parseSpan(text, spans[i])
+    const raw = parseJsonSpan(text, spans[i])
     if (raw === undefined) {
       // A balanced but unparseable span that names a verdict is a malformed
       // final decision: fail closed rather than fall back to an earlier quoted
@@ -201,12 +185,7 @@ export function parseVerdictRecord(
  * can trigger. Later spans that name a verdict never reach here (they return
  * earlier), so only a later verdict-less findings list adds a signal.
  */
-function ambiguous(
-  text: string,
-  spans: [number, number][],
-  index: number,
-  verdict: Verdict,
-): boolean {
+function ambiguous(text: string, spans: JsonSpan[], index: number, verdict: Verdict): boolean {
   if (trailingVerdictFragment(text, spans, index)) return true
   if (verdict.verdict !== "ACCEPT") return false
   return spans.some((span) => spanSignalsRejection(text, span))
