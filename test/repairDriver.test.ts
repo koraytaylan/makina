@@ -69,7 +69,6 @@ test.each(["before", "after"] as const)(
       expect(progress).toMatchObject({ stage: "architect", done: false })
       expect(progress.evidence).toContain("Host repair snapshot failed")
       expect(progress.evidence).not.toContain("Role execution failed")
-      expect(repair.verifiedOutcome).toBeUndefined()
     } finally {
       await chmod(settings, READABLE_MODE)
       await repair.dispose()

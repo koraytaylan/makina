@@ -163,29 +163,24 @@ export class RepairAgents {
     run.busy = true
     const { driver, task } = this.orchestration(parentId, run, child, signal)
     let result: Awaited<ReturnType<typeof driveTaskOrchestrator>>
-    let late = ""
     try {
       result = await driveTaskOrchestrator(task, driver)
-      // An unconfirmed finish after the host's terminal outcome keeps the orchestrator's real
-      // summary and the coordinator set so cancelRun retries the finish; a confirmed finish
-      // releases the coordinator so cancelRun never finishes it again.
-      if (result.cleanupError !== undefined)
-        late = `\nRepair coordinator failed after the host's terminal outcome: ${errorMessage(result.cleanupError)}`
-      else run.child = undefined
     } catch (caught) {
-      // A driver failure whose coordinator finish was confirmed is reported as itself, and
-      // the coordinator is released so cancelRun never finishes it twice; only an
-      // unconfirmed finish keeps it set for cancelRun to retry.
+      // The orchestrator throws only before the host reached a terminal outcome. A failure whose
+      // coordinator finish was confirmed is reported as itself, and the coordinator is released so
+      // cancelRun never finishes it twice; only an unconfirmed finish keeps it set for a retry.
       const finished = caught instanceof TaskOrchestratorFailure && caught.coordinatorFinished
-      const error = finished ? caught.cause : caught
       if (finished) run.child = undefined
-      const terminal = driver.verifiedOutcome
-      if (!terminal) throw await this.cleanupFailure(parentId, run, error)
-      // A driver failure after the host's terminal outcome can neither retract nor replace
-      // that outcome; no orchestrator summary exists, so the failure is reported alongside it.
-      result = { outcome: terminal, summary: "Orchestrator summary unavailable." }
-      late = `\nRepair coordinator failed after the host's terminal outcome: ${errorMessage(error)}`
+      throw await this.cleanupFailure(parentId, run, finished ? caught.cause : caught)
     }
+    // An unconfirmed finish after the host's terminal outcome keeps the orchestrator's real
+    // summary and the coordinator set so cancelRun retries the finish; a confirmed finish
+    // releases the coordinator so cancelRun never finishes it again.
+    if (result.cleanupError === undefined) run.child = undefined
+    const late =
+      result.cleanupError === undefined
+        ? ""
+        : `\nRepair coordinator failed after the host's terminal outcome: ${errorMessage(result.cleanupError)}`
     if (!result.outcome.ok)
       throw await this.cleanupFailure(parentId, run, new Error(`${result.outcome.detail}${late}`))
     const verified = `${result.outcome.detail}\n${result.summary}${late}`

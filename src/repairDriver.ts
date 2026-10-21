@@ -12,7 +12,7 @@ import { CHECKPOINT_FILE, factoryDir, factoryStateSlugs, loadCheckpoint } from "
 import { compareCodeUnits } from "./compare.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { implementingArchitectRules, settled } from "./factoryContext.ts"
+import { finishAfterTurn, implementingArchitectRules, settled } from "./factoryContext.ts"
 import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
 import { FACTORY_STATE_PATH, gitOk, LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
@@ -101,14 +101,6 @@ export class RepairDriver implements TaskDriver {
     this.options = options
     this.required = [...new Set(options.requiredTargets)]
     this.api = taskRoleApi(options.api, options.parentId)
-  }
-
-  /**
-   * The terminal outcome once the host reached one, otherwise undefined. An `ok`
-   * outcome is host-verified acceptance that a later coordinator failure cannot retract.
-   */
-  get verifiedOutcome(): TaskProgress["outcome"] {
-    return this.terminal?.outcome
   }
 
   /** Only the bound orchestrator advances workers; success requires a fresh, unchanged review snapshot. */
@@ -294,17 +286,8 @@ export class RepairDriver implements TaskDriver {
         return await this.correctReport(id, role, reply, signal)
       })(),
     )
-    try {
-      await finishRoleSession(this.api, parentId, id)
-    } catch (cleanup) {
-      // The id stays in `children`, so advance() fails closed while keeping the original cause.
-      if (!("error" in outcome)) throw cleanup
-      throw new AggregateError(
-        [outcome.error, cleanup],
-        `${errorMessage(outcome.error)}\nRole cleanup also failed: ${errorMessage(cleanup)}`,
-        { cause: outcome.error },
-      )
-    }
+    // A failed finish leaves the id in `children`, so advance() fails closed naming both causes.
+    await finishAfterTurn({ api: this.api }, parentId, id, outcome)
     this.children.delete(id)
     if ("error" in outcome) throw outcome.error
     return outcome.value
