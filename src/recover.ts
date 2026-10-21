@@ -439,7 +439,7 @@ async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise
     base,
     mode: "verify",
   })
-  if (!(await checkoutsCurrent(root, checkouts)))
+  if (!(await checkoutsCurrent(root, checkouts, base)))
     throw new Error(
       `Implementation cannot resume safely for ${slug}; its preserved work needs repair`,
     )
@@ -516,7 +516,7 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
       `refused: saved base ${checkpoint.base} is no longer an ancestor of HEAD ${base}`,
     )
   const { checkouts } = await recoveryCheckouts(root, plan, checkpoint, { base, mode: "recover" })
-  if (checkpoint.base === base && (await checkoutsCurrent(root, checkouts)))
+  if (checkpoint.base === base && (await checkoutsCurrent(root, checkouts, base)))
     return `Saved baseline for ${plan.slug} is already current.`
   const backup = join(slugDir(root, plan.slug), `recovery-${crypto.randomUUID()}.json`)
   await writeFile(backup, `${JSON.stringify({ checkpoint, checkouts }, null, 2)}\n`, { flag: "wx" })
@@ -845,11 +845,22 @@ async function runNotesBlob(root: string, head: string, context: RecoveryContext
   return gitOkWithInput(root, ["hash-object", "-w", "--stdin"], text)
 }
 
-async function checkoutsCurrent(root: string, checkouts: RecoveryCheckout[]): Promise<boolean> {
+/**
+ * Whether every checkout already holds its merged tree and descends from `base`;
+ * an equal tree alone is not current, because the factory refuses to reattach a
+ * plan branch that does not descend from the pinned base.
+ */
+async function checkoutsCurrent(
+  root: string,
+  checkouts: RecoveryCheckout[],
+  base: string,
+): Promise<boolean> {
   return (
     await Promise.all(
       checkouts.map(
-        async (checkout) => checkout.tree === (await revParse(root, `${checkout.head}^{tree}`)),
+        async (checkout) =>
+          checkout.tree === (await revParse(root, `${checkout.head}^{tree}`)) &&
+          (await isAncestor(root, base, checkout.head)),
       ),
     )
   ).every(Boolean)
@@ -951,6 +962,12 @@ async function assertNoGitOperation(path: string): Promise<void> {
   if (marker) throw new Error(`refused: unresolved Git operation in ${path}: ${marker}`)
 }
 
+/**
+ * Fast-forward a checkout to `tree` on a commit whose parents are its head and
+ * `base`. The commit is written even when the tree is unchanged unless the head
+ * already descends from `base`, so a recovered checkout always has the pinned
+ * base in its history.
+ */
 async function advanceCheckout(
   checkout: RecoveryCheckout,
   base: string,
@@ -962,7 +979,11 @@ async function advanceCheckout(
   ) {
     throw new Error(`refused: checkout changed during recovery: ${checkout.path}`)
   }
-  if ((await revParse(checkout.path, "HEAD^{tree}")) === tree) return
+  if (
+    (await revParse(checkout.path, "HEAD^{tree}")) === tree &&
+    (await isAncestor(checkout.path, base, checkout.head))
+  )
+    return
   const commit = (
     await gitOk(checkout.path, [
       "commit-tree",

@@ -727,6 +727,34 @@ test("a live run lock prevents recovery", async () => {
   }
 })
 
+test.each(["moved", "pinned"] as const)(
+  "recovery makes every checkout descend from a tree-neutral new base (checkpoint base %s)",
+  async (state) => {
+    const h = await fixture()
+    await recoverFactoryRun(h.root, "4")
+    await gitOk(h.root, ["commit", "-q", "--allow-empty", "-m", "chore: tree-neutral base"])
+    const base = await revParse(h.root, "HEAD")
+    if (state === "pinned") {
+      // A run an earlier recovery left pinned to the new base without that base in its history.
+      await saveCheckpoint(h.root, { ...(await loadCheckpoint(h.root, SLUG))!, base })
+    }
+    const trees = await Promise.all(
+      [h.path, h.taskPath].map((path) => revParse(path, "HEAD^{tree}")),
+    )
+    expect(await recoverFactoryRun(h.root, "4")).toContain(`Recovered ${SLUG} at ${base}`)
+    await Promise.all(
+      [h.path, h.taskPath].map(async (path, index) => {
+        await gitOk(path, ["merge-base", "--is-ancestor", base, "HEAD"])
+        expect(await revParse(path, "HEAD^{tree}")).toBe(trees[index]!)
+      }),
+    )
+    expect((await loadCheckpoint(h.root, SLUG))?.base).toBe(base)
+    const head = await revParse(h.path, "HEAD")
+    expect(await recoverFactoryRun(h.root, "4")).toContain("already current")
+    expect(await revParse(h.path, "HEAD")).toBe(head)
+  },
+)
+
 test("recovery is idempotent after a crash before the checkpoint save, without rewriting recovered commits", async () => {
   const h = await fixture()
   await recoverFactoryRun(h.root, "4")
