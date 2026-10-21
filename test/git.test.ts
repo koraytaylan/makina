@@ -70,8 +70,7 @@ async function repository(): Promise<{ root: string; scratch: string }> {
 }
 
 async function registeredWorktrees(root: string): Promise<number> {
-  const listing = await gitOk(root, ["worktree", "list", "--porcelain", "-z"])
-  return listing.split("\0").filter((field) => field.startsWith("worktree ")).length
+  return parseWorktreeListing(await listWorktrees(root)).length
 }
 
 test("checkoutAt requires the branch, the head when given, and a clean status", async () => {
