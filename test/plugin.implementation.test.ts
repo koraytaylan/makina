@@ -57,9 +57,55 @@ const PLANNING_REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
 const LOCK_STALE_MS = 1_800_000
 /** Margin past the staleness window, so the lock's owner is inspected rather than trusted. */
 const STALE_LOCK_MARGIN_MS = 60_000
+/** Directory prefix of each command test's private `XDG_STATE_HOME`. */
+const COMMAND_STATE_PREFIX = "makina-command-state-"
 /** Unload hooks of every plugin instance a test set up; each runs at most once. */
 const disposers = new Set<() => Promise<void>>()
 let root = ""
+
+/**
+ * Run `run` with each named environment variable set, or deleted when its value
+ * is undefined, restoring every original value afterwards even when it throws.
+ */
+async function withEnv<T>(
+  vars: Record<string, string | undefined>,
+  run: () => Promise<T>,
+): Promise<T> {
+  const previous = Object.entries(vars).map(([name]) => [name, process.env[name]] as const)
+  const assign = (name: string, value: string | undefined): void => {
+    if (value === undefined) {
+      delete process.env[name]
+    } else {
+      process.env[name] = value
+    }
+  }
+  try {
+    for (const [name, value] of Object.entries(vars)) {
+      assign(name, value)
+    }
+    return await run()
+  } finally {
+    for (const [name, value] of previous) {
+      assign(name, value)
+    }
+  }
+}
+
+/**
+ * Run `run` against a fresh private `XDG_STATE_HOME`, restoring the previous
+ * value and removing the directory afterwards even when it throws.
+ */
+async function withStateHome<T>(
+  prefix: string,
+  run: (stateHome: string) => Promise<T>,
+): Promise<T> {
+  const stateHome = await mkdtemp(join(tmpdir(), prefix))
+  try {
+    return await withEnv({ XDG_STATE_HOME: stateHome }, () => run(stateHome))
+  } finally {
+    await rm(stateHome, { recursive: true, force: true })
+  }
+}
 
 afterEach(async () => {
   // Each instance's unload aborts and drains only the runs it owns.
@@ -1623,34 +1669,30 @@ async function runCommand(
 
 test("bare command names report usage instead of admitting their name as an argument", async () => {
   await repository()
-  const previousStateHome = process.env.XDG_STATE_HOME
-  const stateHome = await mkdtemp(join(tmpdir(), "makina-command-state-"))
-  process.env.XDG_STATE_HOME = stateHome
-  const api = new CommandSessions()
-  const { commands, dispose } = await command(api)
-  try {
-    await runCommand(commands, "makina-implement", { text: "/makina-implement" })
-    expect(api.lastNotice()).toContain("Usage: /makina-implement <plan-dir>")
-    await runCommand(commands, "makina-plan", { text: "/makina-plan " })
-    expect(api.lastNotice()).toContain("Usage: /makina-plan <objective>")
-    await runCommand(commands, "makina-plan-approve", { text: "/makina-plan-approve" })
-    // A selection refusal is reported directly; nothing was admitted, so nothing "started".
-    expect(api.lastNotice()).toBe(
-      "Makina plan approval failed: select one planning branch: none available",
-    )
-    expect(
-      api.notices.some((notice) => String(notice.description).includes("approval started")),
-    ).toBe(false)
-    // Usage and refusals are non-resuming notices: no model turn was admitted at all.
-    expect(api.parentPrompts).toEqual([])
-    expect(api.notices.every((notice) => notice.resume === false)).toBe(true)
-    expect(api.children).toEqual([])
-  } finally {
-    await dispose()
-    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
-    else process.env.XDG_STATE_HOME = previousStateHome
-    await rm(stateHome, { recursive: true, force: true })
-  }
+  await withStateHome(COMMAND_STATE_PREFIX, async () => {
+    const api = new CommandSessions()
+    const { commands, dispose } = await command(api)
+    try {
+      await runCommand(commands, "makina-implement", { text: "/makina-implement" })
+      expect(api.lastNotice()).toContain("Usage: /makina-implement <plan-dir>")
+      await runCommand(commands, "makina-plan", { text: "/makina-plan " })
+      expect(api.lastNotice()).toContain("Usage: /makina-plan <objective>")
+      await runCommand(commands, "makina-plan-approve", { text: "/makina-plan-approve" })
+      // A selection refusal is reported directly; nothing was admitted, so nothing "started".
+      expect(api.lastNotice()).toBe(
+        "Makina plan approval failed: select one planning branch: none available",
+      )
+      expect(
+        api.notices.some((notice) => String(notice.description).includes("approval started")),
+      ).toBe(false)
+      // Usage and refusals are non-resuming notices: no model turn was admitted at all.
+      expect(api.parentPrompts).toEqual([])
+      expect(api.notices.every((notice) => notice.resume === false)).toBe(true)
+      expect(api.children).toEqual([])
+    } finally {
+      await dispose()
+    }
+  })
 })
 
 /** Slug of the planning batch a background approval test reviews and approves. */
@@ -1695,10 +1737,7 @@ async function reviewedPlanningBranch(): Promise<void> {
 
 test("a plugin unload cancels a background plan approval before anything lands", async () => {
   await repository()
-  const previousStateHome = process.env.XDG_STATE_HOME
-  const stateHome = await mkdtemp(join(tmpdir(), "makina-command-state-"))
-  process.env.XDG_STATE_HOME = stateHome
-  try {
+  await withStateHome(COMMAND_STATE_PREFIX, async () => {
     await reviewedPlanningBranch()
     const base = await revParse(root, "HEAD")
     const api = new CommandSessions()
@@ -1738,14 +1777,7 @@ test("a plugin unload cancels a background plan approval before anything lands",
     })
     expect(descriptions().slice(before)).toEqual([failure])
     expect(await revParse(root, "HEAD")).toBe(base)
-  } finally {
-    if (previousStateHome === undefined) {
-      delete process.env.XDG_STATE_HOME
-    } else {
-      process.env.XDG_STATE_HOME = previousStateHome
-    }
-    await removeFixtures([stateHome])
-  }
+  })
 })
 
 /** Records the approval locks present at the instant the "started" notice reaches the host. */
@@ -1770,10 +1802,7 @@ class LockSnapshotSessions extends CommandSessions {
 
 test("an approval is registered with the kill switch before its started notice is sent", async () => {
   await repository()
-  const previousStateHome = process.env.XDG_STATE_HOME
-  const stateHome = await mkdtemp(join(tmpdir(), "makina-command-state-"))
-  process.env.XDG_STATE_HOME = stateHome
-  try {
+  await withStateHome(COMMAND_STATE_PREFIX, async () => {
     await reviewedPlanningBranch()
     const api = new LockSnapshotSessions(approvalControlDir(await repositoryIdentity(root)))
     const logs: string[] = []
@@ -1794,22 +1823,12 @@ test("an approval is registered with the kill switch before its started notice i
     } finally {
       await dispose()
     }
-  } finally {
-    if (previousStateHome === undefined) {
-      delete process.env.XDG_STATE_HOME
-    } else {
-      process.env.XDG_STATE_HOME = previousStateHome
-    }
-    await removeFixtures([stateHome])
-  }
+  })
 })
 
 test("a failed approval cleanup step is logged without replacing the approval outcome", async () => {
   await repository()
-  const previousStateHome = process.env.XDG_STATE_HOME
-  const stateHome = await mkdtemp(join(tmpdir(), "makina-command-state-"))
-  process.env.XDG_STATE_HOME = stateHome
-  try {
+  await withStateHome(COMMAND_STATE_PREFIX, async () => {
     await reviewedPlanningBranch()
     const controlDir = approvalControlDir(await repositoryIdentity(root))
     const api = new CommandSessions()
@@ -1853,83 +1872,60 @@ test("a failed approval cleanup step is logged without replacing the approval ou
     } finally {
       await dispose()
     }
-  } finally {
-    if (previousStateHome === undefined) {
-      delete process.env.XDG_STATE_HOME
-    } else {
-      process.env.XDG_STATE_HOME = previousStateHome
-    }
-    await removeFixtures([stateHome])
-  }
+  })
 })
 
 test("a legacy approval with no staged drafts reports failure, never a finished approval", async () => {
   await repository()
-  const previousStateHome = process.env.XDG_STATE_HOME
-  const previousDraftsDir = process.env.MAKINA_DRAFTS_DIR
-  const stateHome = await mkdtemp(join(tmpdir(), "makina-command-state-"))
-  process.env.XDG_STATE_HOME = stateHome
-  process.env.MAKINA_DRAFTS_DIR = join(stateHome, "drafts")
-  const api = new CommandSessions()
-  const logs: string[] = []
-  const { commands, dispose } = await command(api, true, undefined, {
-    setup: { log: (message: string) => logs.push(message) },
+  await withStateHome(COMMAND_STATE_PREFIX, async (stateHome) => {
+    await withEnv({ MAKINA_DRAFTS_DIR: join(stateHome, "drafts") }, async () => {
+      const api = new CommandSessions()
+      const logs: string[] = []
+      const { commands, dispose } = await command(api, true, undefined, {
+        setup: { log: (message: string) => logs.push(message) },
+      })
+      try {
+        await runCommand(commands, "makina-plan-approve", {
+          text: "/makina-plan-approve legacy/9999",
+        })
+        const failure = await api.waitForNoticeContaining("Makina plan approval failed")
+        expect(String(failure.description)).toStartWith(
+          "Makina plan approval failed: nothing to approve",
+        )
+        expect(
+          logs.some((line) => line.startsWith("plan approval failed: nothing to approve")),
+        ).toBe(true)
+        expect(logs.some((line) => line.startsWith("plan approval finished:"))).toBe(false)
+      } finally {
+        await dispose()
+      }
+    })
   })
-  try {
-    await runCommand(commands, "makina-plan-approve", { text: "/makina-plan-approve legacy/9999" })
-    const failure = await api.waitForNoticeContaining("Makina plan approval failed")
-    expect(String(failure.description)).toStartWith(
-      "Makina plan approval failed: nothing to approve",
-    )
-    expect(logs.some((line) => line.startsWith("plan approval failed: nothing to approve"))).toBe(
-      true,
-    )
-    expect(logs.some((line) => line.startsWith("plan approval finished:"))).toBe(false)
-  } finally {
-    await dispose()
-    if (previousStateHome === undefined) {
-      delete process.env.XDG_STATE_HOME
-    } else {
-      process.env.XDG_STATE_HOME = previousStateHome
-    }
-    if (previousDraftsDir === undefined) {
-      delete process.env.MAKINA_DRAFTS_DIR
-    } else {
-      process.env.MAKINA_DRAFTS_DIR = previousDraftsDir
-    }
-    await rm(stateHome, { recursive: true, force: true })
-  }
 })
 
 test("a legacy approval selection refusal is reported before anything starts or is staged", async () => {
   await repository()
-  const previousStateHome = process.env.XDG_STATE_HOME
-  const previousDraftsDir = process.env.MAKINA_DRAFTS_DIR
-  const stateHome = await mkdtemp(join(tmpdir(), "makina-command-state-"))
-  const drafts = join(stateHome, "drafts")
-  process.env.XDG_STATE_HOME = stateHome
-  process.env.MAKINA_DRAFTS_DIR = drafts
-  const api = new CommandSessions()
-  const { commands, dispose } = await command(api)
-  try {
-    await runCommand(commands, "makina-plan-approve", { text: "/makina-plan-approve legacy/" })
-    // The refusal is already posted when the command returns: nothing was admitted.
-    expect(api.lastNotice()).toStartWith("Makina plan approval failed: nothing to approve")
-    expect(
-      api.notices.some((notice) => String(notice.description).includes("approval started")),
-    ).toBe(false)
-    // Read-only pre-selection names the staging area but never creates it.
-    expect(await pathPresent(drafts)).toBe(false)
-    expect(api.parentPrompts).toEqual([])
-    expect(api.children).toEqual([])
-  } finally {
-    await dispose()
-    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
-    else process.env.XDG_STATE_HOME = previousStateHome
-    if (previousDraftsDir === undefined) delete process.env.MAKINA_DRAFTS_DIR
-    else process.env.MAKINA_DRAFTS_DIR = previousDraftsDir
-    await rm(stateHome, { recursive: true, force: true })
-  }
+  await withStateHome(COMMAND_STATE_PREFIX, async (stateHome) => {
+    const drafts = join(stateHome, "drafts")
+    await withEnv({ MAKINA_DRAFTS_DIR: drafts }, async () => {
+      const api = new CommandSessions()
+      const { commands, dispose } = await command(api)
+      try {
+        await runCommand(commands, "makina-plan-approve", { text: "/makina-plan-approve legacy/" })
+        // The refusal is already posted when the command returns: nothing was admitted.
+        expect(api.lastNotice()).toStartWith("Makina plan approval failed: nothing to approve")
+        expect(
+          api.notices.some((notice) => String(notice.description).includes("approval started")),
+        ).toBe(false)
+        // Read-only pre-selection names the staging area but never creates it.
+        expect(await pathPresent(drafts)).toBe(false)
+        expect(api.parentPrompts).toEqual([])
+        expect(api.children).toEqual([])
+      } finally {
+        await dispose()
+      }
+    })
+  })
 })
 
 /** Whether a plugin instance holds the planning owner registration for `sessionId`. */
@@ -2078,4 +2074,29 @@ test("a plan command refused before admission keeps the conversation's retained 
   // The retained run answers a repeated discovery without admitting another architect.
   expect(await execute({ action: "discover", objective: "add math" })).toEqual(discovered)
   expect(api.children).toHaveLength(discoveryChildren)
+})
+
+test("the env helpers restore set and unset variables and remove the state home on failure", async () => {
+  const name = "MAKINA_TEST_WITH_ENV"
+  const previousStateHome = process.env.XDG_STATE_HOME
+  process.env[name] = "original"
+  let seen = ""
+  try {
+    await expect(
+      withStateHome(COMMAND_STATE_PREFIX, (stateHome) => {
+        seen = stateHome
+        return withEnv({ [name]: undefined }, () => {
+          expect(process.env.XDG_STATE_HOME).toBe(stateHome)
+          expect(process.env[name]).toBeUndefined()
+          return Promise.reject(new Error("boom"))
+        })
+      }),
+    ).rejects.toThrow("boom")
+    expect(process.env[name]).toBe("original")
+    expect(process.env.XDG_STATE_HOME).toBe(previousStateHome)
+    expect(seen).not.toBe("")
+    expect(await pathPresent(seen)).toBe(false)
+  } finally {
+    delete process.env[name]
+  }
 })
