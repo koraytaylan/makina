@@ -355,10 +355,12 @@ test("plan status follows the frontmatter the dependency gate reads, not a stale
     "0005-broken": "---\n- not a mapping\n---\n# Plan 0005 — Broken\n",
     "0006-missing": "# Plan 0006 — Missing\n",
   }
-  for (const [slug, text] of Object.entries(statuses)) {
-    await mkdir(join(root, "docs", "plans", slug), { recursive: true })
-    await writeFile(join(root, "docs", "plans", slug, "STATUS.md"), text)
-  }
+  await Promise.all(
+    Object.entries(statuses).map(async ([slug, text]) => {
+      await mkdir(join(root, "docs", "plans", slug), { recursive: true })
+      await writeFile(join(root, "docs", "plans", slug, "STATUS.md"), text)
+    }),
+  )
   const plans = await loadDashboardPlans(root)
   expect(plans.map((plan) => [plan.slug, plan.status, plan.outcome])).toEqual([
     ["0006-missing", "—", "—"],
