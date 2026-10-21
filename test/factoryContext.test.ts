@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { loadCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { parseFactoryConfig } from "../src/config.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import {
   clearRunActivity,
@@ -13,6 +14,7 @@ import {
   implementingArchitectRules,
   interruptedCause,
   isRecoverableRoleSession,
+  MAX_SCOPE_SESSION_RESTARTS,
   PRIOR_FINDING_NOTE_LIMIT,
   persistStop,
   promptVerdictWithFormatRetry,
@@ -20,6 +22,7 @@ import {
   resolvedOrchestratorModel,
   roleSessionLossLabel,
   roleTurnOptions,
+  runArchitectScope,
   settled,
   stopCause,
   writeRunActivity,
@@ -379,4 +382,167 @@ test("an unconfirmed finish after a failed turn names both causes without a reco
   expect(aggregate.message).toContain("host interrupt rejected")
   expect(aggregate.cause).toBeUndefined()
   expect(isRecoverableRoleSession(aggregate)).toBe(false)
+})
+
+/** A session host that records spawns and interrupts in one ordered event list. */
+function scopeApi(directory: string, events: string[]): SessionApi {
+  let spawned = 0
+  return {
+    create: () => {
+      spawned += 1
+      events.push(`spawn ${spawned}`)
+      return Promise.resolve({ id: `architect-${spawned}` })
+    },
+    get: () => Promise.resolve({ location: { directory } }),
+    move: () => Promise.resolve(),
+    environment: () => Promise.resolve(),
+    remove: () => Promise.reject(new Error("must retain transcripts")),
+    prompt: () => Promise.reject(new Error("the scope's turn is caller-supplied")),
+    wait: () => Promise.resolve(),
+    context: () => Promise.resolve([]),
+    synthetic: () => Promise.resolve(),
+    update: () => Promise.resolve(),
+    interrupt: (input: { sessionID: string }) => {
+      events.push(`finish ${input.sessionID}`)
+      return Promise.resolve({})
+    },
+  } as unknown as SessionApi
+}
+
+/** Run-scoped dependencies for an architect scope in a fresh, marker-free plan root. */
+async function scopeDeps(events: string[], logs: string[], signal?: AbortSignal) {
+  const root = await mkdtemp(join(tmpdir(), "makina-architect-scope-"))
+  const config = parseFactoryConfig('base_branch = "main"\n')
+  config.models.architect = "provider/architect"
+  const deps = {
+    api: scopeApi(root, events),
+    root,
+    plan: { slug: "01-scope", relPath: "docs/plans/01-scope", tasks: [] },
+    config,
+    invokingSessionID: "main",
+    log: (line: string) => logs.push(line),
+    ...(signal ? { signal } : {}),
+  } as unknown as FactoryDeps
+  return { root, deps }
+}
+
+/** Scope options whose turn replays `outcomes` in order and records every hook in `events`. */
+function scriptedScope(root: string, events: string[], outcomes: unknown[]) {
+  return {
+    signal: undefined as AbortSignal | undefined,
+    title: "Architect: scope",
+    directory: root,
+    permissions: implementingArchitectRules(),
+    model: "provider/architect",
+    turn: (sessionId: string) => {
+      events.push(`turn ${sessionId}`)
+      const outcome = outcomes.shift()
+      return outcome instanceof Error ? Promise.reject(outcome) : Promise.resolve(String(outcome))
+    },
+    onSuccess: (value: string) => {
+      events.push(`judge ${value}`)
+      return Promise.resolve(value.toUpperCase())
+    },
+    restartable: (error: unknown) => error instanceof SessionNoReplyError,
+    restartLog: (_error: unknown, attempt: number) => `restart ${attempt + 1}`,
+    beforeRestart: () => {
+      events.push("before restart")
+      return Promise.resolve()
+    },
+  }
+}
+
+test("an architect scope finishes each session before judging it and restarts only restartable failures", async () => {
+  const events: string[] = []
+  const logs: string[] = []
+  const { root, deps } = await scopeDeps(events, logs)
+  try {
+    const silent = new SessionNoReplyError("no reply")
+    const result = await runArchitectScope(
+      deps,
+      scriptedScope(root, events, [silent, silent, "report"]),
+    )
+    expect(result).toBe("REPORT")
+    expect(events).toEqual([
+      "spawn 1",
+      "turn architect-1",
+      "finish architect-1",
+      "before restart",
+      "spawn 2",
+      "turn architect-2",
+      "finish architect-2",
+      "before restart",
+      "spawn 3",
+      "turn architect-3",
+      "finish architect-3",
+      "judge report",
+    ])
+    expect(logs).toEqual(["restart 1", "restart 2"])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("an architect scope bounds restarts and maps only the terminal failure", async () => {
+  const events: string[] = []
+  const logs: string[] = []
+  const { root, deps } = await scopeDeps(events, logs)
+  try {
+    const silent = new SessionNoReplyError("no reply")
+    const outcomes = Array.from({ length: MAX_SCOPE_SESSION_RESTARTS + 2 }, () => silent)
+    const mapped = new Error("mapped terminal failure")
+    const failure = await runArchitectScope(deps, {
+      ...scriptedScope(root, events, outcomes),
+      onTerminal: (error) => Promise.resolve(error === silent ? mapped : error),
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    expect(failure).toBe(mapped)
+    expect(events.filter((event) => event.startsWith("spawn"))).toHaveLength(
+      MAX_SCOPE_SESSION_RESTARTS + 1,
+    )
+    expect(logs).toHaveLength(MAX_SCOPE_SESSION_RESTARTS)
+    // A non-restartable failure ends the scope at once and is thrown unchanged without onTerminal.
+    events.length = 0
+    const fatal = new Error("fatal turn failure")
+    const unchanged = await runArchitectScope(deps, scriptedScope(root, events, [fatal])).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    expect(unchanged).toBe(fatal)
+    // The same host keeps numbering sessions after the exhausted scope's spawns.
+    const next = `architect-${MAX_SCOPE_SESSION_RESTARTS + 2}`
+    expect(events).toEqual([
+      `spawn ${MAX_SCOPE_SESSION_RESTARTS + 2}`,
+      `turn ${next}`,
+      `finish ${next}`,
+    ])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a stop observed before an architect scope spawns its session never spawns one", async () => {
+  const events: string[] = []
+  const run = new AbortController()
+  run.abort(new Error("stop requested from the dashboard"))
+  const { root, deps } = await scopeDeps(events, [], run.signal)
+  try {
+    // The run's stop surfaces as the integration stop even when the scope signal is live.
+    const stopped = runArchitectScope(deps, scriptedScope(root, events, ["report"]))
+    await expect(stopped).rejects.toBeInstanceOf(IntegrationReviewStoppedError)
+    // An aborted scope signal (a failed sibling scope) rethrows its own reason first.
+    const scope = new AbortController()
+    const sibling = new Error("sibling scope failed")
+    scope.abort(sibling)
+    const cancelled = runArchitectScope(deps, {
+      ...scriptedScope(root, events, ["report"]),
+      signal: scope.signal,
+    })
+    await expect(cancelled).rejects.toBe(sibling)
+    expect(events).toEqual([])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

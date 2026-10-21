@@ -7,7 +7,6 @@ import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import {
   branchLabel,
   type FactoryDeps,
-  finishAfterTurn,
   IntegrationReviewStoppedError,
   type IntegrationRound,
   implementingArchitectRules,
@@ -16,9 +15,8 @@ import {
   resolvedRoleModel,
   roleSessionLossLabel,
   roleTurnOptions,
+  runArchitectScope,
   runStopRequested,
-  settled,
-  spawnTrackedSession,
 } from "./factoryContext.ts"
 import {
   currentBranch,
@@ -31,11 +29,9 @@ import {
 } from "./git.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
 import { loadPlan } from "./plan.ts"
-import { integrationChecks } from "./planChecks.ts"
 import { planAuthorizationPath, planAuthorizationRelPath } from "./planPaths.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import { planAmendmentPacket } from "./prompts.ts"
-import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { isSessionLostError, promptAndExtract, roleMilestone } from "./sessions.ts"
 import type { Checkpoint, Finding, IntegrationProgress, Plan } from "./types.ts"
 import { findingPath } from "./verdict.ts"
@@ -269,7 +265,7 @@ function amendApprovedPlan(options: {
   before: CheckoutState
 }): Promise<PlanAmendmentResult> {
   const { deps, checkpoint, integrationWorktree, round, findings, before } = options
-  const { api, plan, config, invokingSessionID, log } = deps
+  const { api, plan, config } = deps
   const archModel = resolvedRoleModel(config, "architect")
   const packet = planAmendmentPacket({
     planRelPath: plan.relPath,
@@ -278,40 +274,22 @@ function amendApprovedPlan(options: {
     authorizationPath: planAuthorizationPath(integrationWorktree, plan.relPath),
   })
   assertIntegrationPacket(packet)
-  // A vanished amendment architect is replaced with the same findings.
-  return repeatSequentially(async (attempt) => {
-    // A run stop observed before a (replacement) architect exists never spawns one.
-    deps.signal?.throwIfAborted()
-    if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
-    const sessionId = await spawnTrackedSession(deps, {
-      parentID: invokingSessionID,
-      title: `Architect: plan amendment — round ${round}`,
-      directory: integrationWorktree,
-      agent: "build",
-      permissions: implementingArchitectRules(),
-      model: archModel,
-      verification: integrationChecks(plan, config),
-      unrestrictedVerification: true,
-    })
-    const turn = await settled(
+  // A vanished amendment architect is replaced with the same findings. The
+  // shell-capable architect is interrupted before its checkout is judged, so it
+  // cannot keep mutating it; an unconfirmed finish fails before any settle or commit.
+  return runArchitectScope(deps, {
+    signal: deps.signal,
+    title: `Architect: plan amendment — round ${round}`,
+    directory: integrationWorktree,
+    permissions: implementingArchitectRules(),
+    model: archModel,
+    turn: (sessionId) =>
       promptAndExtract(api, sessionId, packet, roleTurnOptions(deps, deps.signal)),
-    )
-    // Interrupt the shell-capable architect before judging the checkout so it cannot keep
-    // mutating it; an unconfirmed finish throws here, before any settle or commit, and
-    // still names the turn's own failure.
-    await finishAfterTurn(deps, invokingSessionID, sessionId, turn)
-    if (!("error" in turn))
-      return settlePlanAmendment(
-        { deps, checkpoint, integrationWorktree, round },
-        before,
-        turn.value,
-      )
-    const { error } = turn
-    if (!isRecoverableRoleSession(error) || attempt >= MAX_SCOPE_SESSION_RESTARTS) throw error
-    log(
+    onSuccess: (report) =>
+      settlePlanAmendment({ deps, checkpoint, integrationWorktree, round }, before, report),
+    restartable: isRecoverableRoleSession,
+    restartLog: (error, attempt) =>
       `Factory ${plan.slug}: plan amendment architect session ${roleSessionLossLabel(error)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh architect with the same findings`,
-    )
-    return REPEAT
   })
 }
 

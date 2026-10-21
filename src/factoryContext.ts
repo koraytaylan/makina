@@ -10,12 +10,13 @@ import {
 import { errorMessage } from "./errorMessage.ts"
 import { currentBranch, isAncestor, revParse, shortOid } from "./git.ts"
 import { withFrontmatter } from "./plan.ts"
+import { integrationChecks } from "./planChecks.ts"
 import { taskPacketRelPath } from "./planPaths.ts"
 import { clearFactoryActivity, type FactoryActivity, writeFactoryActivity } from "./progress.ts"
 import type { InstructionFiles } from "./prompts.ts"
 import { repairRunPlanRecord } from "./repair.ts"
 import { parentAbortCause } from "./runControl.ts"
-import { createKeyedSerializer } from "./sequential.ts"
+import { createKeyedSerializer, REPEAT, repeatSequentially } from "./sequential.ts"
 import {
   finishRoleSession,
   type PromptOptions,
@@ -429,6 +430,69 @@ export async function finishAfterTurn(
     [outcome.error, cleanup.error],
     `${errorMessage(outcome.error)}\nRole cleanup also failed: ${errorMessage(cleanup.error)}`,
   )
+}
+
+/**
+ * One integration-architect scope (a review scope, a fixer batch or a plan
+ * amendment) and what each caller owns: the cancelling `signal`, the session
+ * `title`, checkout `directory`, `permissions` and pinned `model`, the `turn`
+ * prompted in each fresh session, the `onSuccess` judgment of a finished turn,
+ * which failures are `restartable`, the `restartLog` line, an optional
+ * `onTerminal` mapping of the error that ends the scope, and an optional
+ * `beforeRestart` step run before a replacement session is spawned.
+ */
+export interface ArchitectScope<T, R> {
+  signal: AbortSignal | undefined
+  title: string
+  directory: string
+  permissions: SpawnOptions["permissions"]
+  model: string
+  turn: (sessionId: string) => Promise<T>
+  onSuccess: (value: T) => Promise<R>
+  restartable: (error: unknown) => boolean
+  restartLog: (error: unknown, attempt: number) => string
+  onTerminal?: (error: unknown) => Promise<unknown>
+  beforeRestart?: () => Promise<void>
+}
+
+/**
+ * Run one integration-architect scope in fresh build sessions with the plan's
+ * integration checks and unrestricted verification, restarting it locally at
+ * most {@link MAX_SCOPE_SESSION_RESTARTS} times. Ordering is the safety
+ * contract: a stop (aborted signal or persisted kill-switch marker) observed
+ * before a (replacement) session exists never spawns one, and every session is
+ * finished and unregistered before its outcome is judged, so a shell-capable
+ * architect can no longer mutate the checkout while `onSuccess` inspects it; an
+ * unconfirmed finish fails the scope, still naming the turn's own failure.
+ */
+export function runArchitectScope<T, R>(
+  deps: FactoryDeps,
+  scope: ArchitectScope<T, R>,
+): Promise<R> {
+  const { invokingSessionID } = deps
+  return repeatSequentially(async (attempt) => {
+    scope.signal?.throwIfAborted()
+    if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
+    const sessionId = await spawnTrackedSession(deps, {
+      parentID: invokingSessionID,
+      title: scope.title,
+      directory: scope.directory,
+      agent: "build",
+      permissions: scope.permissions,
+      model: scope.model,
+      verification: integrationChecks(deps.plan, deps.config),
+      unrestrictedVerification: true,
+    })
+    const outcome = await settled(scope.turn(sessionId))
+    await finishAfterTurn(deps, invokingSessionID, sessionId, outcome)
+    if (!("error" in outcome)) return scope.onSuccess(outcome.value)
+    const { error } = outcome
+    if (!scope.restartable(error) || attempt >= MAX_SCOPE_SESSION_RESTARTS)
+      throw scope.onTerminal ? await scope.onTerminal(error) : error
+    deps.log(scope.restartLog(error, attempt))
+    await scope.beforeRestart?.()
+    return REPEAT
+  })
 }
 
 /** The caller-supplied fields of one activity snapshot; the clock fields are stamped on build. */

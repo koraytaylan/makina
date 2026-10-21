@@ -9,7 +9,6 @@ import {
   blockingFindings,
   compactFindings,
   type FactoryDeps,
-  finishAfterTurn,
   IntegrationReviewStoppedError,
   type IntegrationRound,
   type IntegrationRoundOptions,
@@ -19,9 +18,8 @@ import {
   repairFactoryPlanRecord,
   resolvedRoleModel,
   roleTurnOptions,
+  runArchitectScope,
   runStopRequested,
-  settled,
-  spawnTrackedSession,
 } from "./factoryContext.ts"
 import { integrationGateReporter, integrationReviewReporter } from "./factoryReporters.ts"
 import { type GateResult, gateBlocker, runGates } from "./gates.ts"
@@ -59,7 +57,6 @@ import {
   integrationFinalReviewPacket,
   verdictRetryPacket,
 } from "./prompts.ts"
-import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone, SessionNoReplyError } from "./sessions.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { Checkpoint, Finding, Gate, IntegrationProgress, Plan, Verdict } from "./types.ts"
@@ -1014,38 +1011,25 @@ function integrationVerdict(options: {
   signal?: AbortSignal
 }): Promise<IntegrationDecision | null> {
   const { deps, worktree, round, packet } = options
-  const { config, invokingSessionID } = deps
-  const model = resolvedRoleModel(config, "architect")
+  const scope = options.label ? ` — ${options.label}` : ""
   assertIntegrationPacket(packet)
-  // Each replacement review session continues the same scope.
-  return repeatSequentially(async (attempt) => {
-    // A run stop observed before a (replacement) review session exists never
-    // spawns one, even when the marker was persisted between monitor polls.
-    options.signal?.throwIfAborted()
-    if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
-    const sessionId = await spawnTrackedSession(deps, {
-      parentID: invokingSessionID,
-      title: `Architect: integration review — round ${round}${options.label ? ` — ${options.label}` : ""}`,
-      directory: worktree,
-      agent: "build",
-      // Integration and final reviewers verify like architects but never edit, delegate or
-      // start lifecycle runs: read-only scope is denied up front for every path.
-      permissions: readOnlyArchitectRules(),
-      model,
-      verification: integrationChecks(deps.plan, config),
-      unrestrictedVerification: true,
-    })
-    const verdict = await settled(integrationVerdictAttempt(deps, sessionId, options))
-    // An unconfirmed finish fails the scope, still naming the review turn's own failure.
-    await finishAfterTurn(deps, invokingSessionID, sessionId, verdict)
-    if (!("error" in verdict)) return verdict.value
-    const { error } = verdict
-    if (!(error instanceof SessionNoReplyError) || attempt >= MAX_SCOPE_SESSION_RESTARTS)
-      throw error
-    deps.log(
-      `Integration review round ${round}${options.label ? ` — ${options.label}` : ""}: no assistant reply; retrying the scope in a fresh review session (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS})`,
-    )
-    return REPEAT
+  // Each replacement review session continues the same scope; a stop observed
+  // before one exists never spawns it, even when the marker was persisted
+  // between monitor polls.
+  return runArchitectScope(deps, {
+    signal: options.signal,
+    title: `Architect: integration review — round ${round}${scope}`,
+    directory: worktree,
+    // Integration and final reviewers verify like architects but never edit, delegate or
+    // start lifecycle runs: read-only scope is denied up front for every path.
+    permissions: readOnlyArchitectRules(),
+    model: resolvedRoleModel(deps.config, "architect"),
+    turn: (sessionId) => integrationVerdictAttempt(deps, sessionId, options),
+    onSuccess: (decision) => Promise.resolve(decision),
+    // A lost review session falls through to the round-level recovery instead.
+    restartable: (error) => error instanceof SessionNoReplyError,
+    restartLog: (_error, attempt) =>
+      `Integration review round ${round}${scope}: no assistant reply; retrying the scope in a fresh review session (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS})`,
   })
 }
 

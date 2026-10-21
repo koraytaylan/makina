@@ -4,7 +4,6 @@ import { errorMessage } from "./errorMessage.ts"
 import {
   assertOwnedBranchCheckout,
   type FactoryDeps,
-  finishAfterTurn,
   IntegrationReviewStoppedError,
   implementingArchitectRules,
   isRecoverableRoleSession,
@@ -13,16 +12,14 @@ import {
   resolvedRoleModel,
   roleSessionLossLabel,
   roleTurnOptions,
+  runArchitectScope,
   runStopRequested,
-  settled,
-  spawnTrackedSession,
 } from "./factoryContext.ts"
 import { commitAll, revParse, statusClean } from "./git.ts"
 import { boundedIntegrationFix } from "./integrationReview.ts"
-import { integrationChecks } from "./planChecks.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { integrationFixPacket } from "./prompts.ts"
-import { forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
+import { forEachSequentially } from "./sequential.ts"
 import { isSessionLostError, promptAndExtract } from "./sessions.ts"
 import type { Finding } from "./types.ts"
 import { findingPath } from "./verdict.ts"
@@ -227,41 +224,22 @@ async function runIntegrationFixer(
     label?: string
   },
 ): Promise<void> {
-  const { api, plan, config, invokingSessionID, log } = deps
   const { integrationWorktree, round, archModel, packet, verify, label } = options
   // Each replacement fixer session continues the same findings.
-  await repeatSequentially(async (attempt) => {
-    // A run stop observed before a (replacement) fixer exists never spawns one.
-    deps.signal?.throwIfAborted()
-    if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
-    const fixerSessionId = await spawnTrackedSession(deps, {
-      parentID: invokingSessionID,
-      title: `Architect: integration fixes — round ${round}${label ? ` — ${label}` : ""}`,
-      directory: integrationWorktree,
-      agent: "build",
-      permissions: implementingArchitectRules(),
-      model: archModel,
-      verification: integrationChecks(plan, config),
-      unrestrictedVerification: true,
-    })
-    const outcome = await settled(
-      promptAndExtract(api, fixerSessionId, packet, roleTurnOptions(deps, deps.signal)),
-    )
-    // An unconfirmed finish fails before evidence is judged, still naming the turn's own failure.
-    await finishAfterTurn(deps, invokingSessionID, fixerSessionId, outcome)
-    if (!("error" in outcome)) {
-      await verify()
-      return
-    }
-    const failure = outcome.error
-    if (!isRecoverableRoleSession(failure) || attempt >= MAX_SCOPE_SESSION_RESTARTS) {
-      throw await withEvidenceFailure(failure, verify)
-    }
-    log(
-      `Factory ${plan.slug}: integration fixer session ${roleSessionLossLabel(failure)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh fixer with the same findings`,
-    )
-    await verify()
-    return REPEAT
+  await runArchitectScope(deps, {
+    signal: deps.signal,
+    title: `Architect: integration fixes — round ${round}${label ? ` — ${label}` : ""}`,
+    directory: integrationWorktree,
+    permissions: implementingArchitectRules(),
+    model: archModel,
+    turn: (sessionId) =>
+      promptAndExtract(deps.api, sessionId, packet, roleTurnOptions(deps, deps.signal)),
+    onSuccess: verify,
+    restartable: isRecoverableRoleSession,
+    onTerminal: (failure) => withEvidenceFailure(failure, verify),
+    restartLog: (failure, attempt) =>
+      `Factory ${deps.plan.slug}: integration fixer session ${roleSessionLossLabel(failure)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh fixer with the same findings`,
+    beforeRestart: verify,
   })
 }
 
