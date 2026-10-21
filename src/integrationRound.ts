@@ -2,6 +2,7 @@ import {
   type CheckoutState,
   checkoutSnapshot,
   checkoutState,
+  forceRestore,
   restoreCheckout,
 } from "./checkoutSnapshot.ts"
 import { reviewEvidenceDir, saveCheckpoint } from "./checkpoint.ts"
@@ -28,7 +29,6 @@ import {
   currentBranch,
   diffNameOnly,
   diffOmittingLockfiles,
-  gitOk,
   revParse,
   shortOid,
   statusClean,
@@ -333,10 +333,7 @@ async function restoreCleanCommit(
   head: string,
 ): Promise<boolean> {
   try {
-    await gitOk(worktree, ["checkout", "--force", branch])
-    await gitOk(worktree, ["reset", "--hard", head])
-    // Without -x, ignored dependency and build output survives.
-    await gitOk(worktree, ["clean", "-fd"])
+    await forceRestore(worktree, branch, head)
     return (
       (await revParse(worktree, "HEAD")) === head &&
       (await currentBranch(worktree)) === branch &&

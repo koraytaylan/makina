@@ -569,17 +569,24 @@ export async function restoreCheckout(
   // A checkout that was dirty in `before` holds work this restore must never discard.
   if (!(before.clean && (before.branch || options.allowDetached))) return false
   try {
-    await gitOk(
-      worktree,
-      before.branch
-        ? ["checkout", "--force", before.branch]
-        : ["checkout", "--force", "--detach", before.head],
-    )
-    await gitOk(worktree, ["reset", "--hard", before.head])
-    // Without -x, ignored dependency and build output survives.
-    await gitOk(worktree, ["clean", "-fd"])
+    await forceRestore(worktree, before.branch, before.head)
     return sameCheckout(before, await checkoutState(worktree))
   } catch {
     return false
   }
+}
+
+/**
+ * Force `worktree` onto `branch` (detached when empty) at `head`, discarding
+ * tracked and non-ignored untracked changes. Callers verify the result.
+ * @throws {Error} When any Git step fails.
+ */
+export async function forceRestore(worktree: string, branch: string, head: string): Promise<void> {
+  await gitOk(
+    worktree,
+    branch ? ["checkout", "--force", branch] : ["checkout", "--force", "--detach", head],
+  )
+  await gitOk(worktree, ["reset", "--hard", head])
+  // Without -x, ignored dependency and build output survives.
+  await gitOk(worktree, ["clean", "-fd"])
 }
