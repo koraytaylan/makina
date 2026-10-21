@@ -80,6 +80,7 @@ import {
   driveTaskOrchestrator,
   finishTaskOrchestrator,
   orchestratorStage,
+  type TaskDriveResult,
   type TaskDriver,
   type TaskOrchestrator,
   TaskOrchestratorFailure,
@@ -134,6 +135,15 @@ export async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promi
   const orchestration: { driven?: boolean } = {}
   try {
     const result = await driveFreshOrchestrators(context, orchestration)
+    if (result.cleanupError !== undefined) {
+      // A verified failure keeps its recorded cause; only a landed task fails closed below.
+      if (result.outcome.ok || context.tstate.stage !== "failed") throw result.cleanupError
+      const unconfirmed = `coordinator finish unconfirmed: ${errorMessage(result.cleanupError)}`
+      deps.log(`task ${context.task.id}: ${unconfirmed}`)
+      outcome = { task: context.task, ...result.outcome }
+      summary = `${result.summary}\n${unconfirmed}`
+      return outcome
+    }
     outcome = { task: context.task, ...result.outcome }
     summary = result.summary
     return outcome
@@ -171,11 +181,12 @@ export async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promi
  * restarts, are parented to the invoking chat with the run-level session API,
  * and never start after a run stop. Each coordinator is untracked once its
  * drive settles, because the drive has already finished its session.
+ * @returns The verified outcome with any unconfirmed coordinator finish as its `cleanupError`.
  */
 function driveFreshOrchestrators(
   context: TaskRunContext,
   orchestration: { driven?: boolean },
-): Promise<{ outcome: { ok: boolean; detail: string }; summary: string }> {
+): Promise<TaskDriveResult> {
   const { deps, checkpoint, tstate } = context
   return repeatSequentially(async () => {
     // Only a coordinator that reached its drive finishes itself; a replacement
@@ -186,13 +197,9 @@ function driveFreshOrchestrators(
     if (!orchestrator) throw new Error("task orchestrator was not created")
     orchestration.driven = true
     try {
-      const { outcome, summary, cleanupError } = await driveTaskOrchestrator(
-        orchestrator,
-        createTaskDriver(context),
-      )
-      // An unconfirmed coordinator finish still fails the attempt, as it always has.
-      if (cleanupError !== undefined) throw cleanupError
-      return { outcome, summary }
+      // An unconfirmed coordinator finish is returned with the verified outcome; runTask
+      // keeps a recorded failure's cause and still fails a landed task closed.
+      return await driveTaskOrchestrator(orchestrator, createTaskDriver(context))
     } catch (caught) {
       // A driver failure after a confirmed coordinator finish is judged and reported as
       // itself; one whose finish also failed stays combined and is never recoverable.

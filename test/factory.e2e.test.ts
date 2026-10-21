@@ -1004,6 +1004,52 @@ test("a failure record that cannot be committed is logged while the task still f
   expect(checkpoint?.tasks["add-math-functions"].stage).toBe("failed")
 })
 
+test("an unconfirmed coordinator finish keeps the verified task failure's recorded cause", async () => {
+  const h = await harness("unconfirmed-coordinator-failure", "true", {
+    develop: DEVELOP,
+    review: async ({ prompt }) => {
+      await writeFile(join(checkoutOf(prompt), "src/mathmod.ts"), "unverified reviewer edit\n")
+      return verdictReply("ACCEPT")
+    },
+    integration: ACCEPT,
+  })
+  const coordinators = (): string[] =>
+    h.api.created.flatMap((entry, index) =>
+      String(entry.title).startsWith("Task orchestrator: 0101-add-math-functions")
+        ? [`child-${index + 1}`]
+        : [],
+    )
+  const interrupt = h.api.interrupt.bind(h.api)
+  const stub = spyOn(h.api, "interrupt").mockImplementation((input) =>
+    coordinators().includes(input.sessionID)
+      ? Promise.reject(new Error("coordinator cancellation unavailable"))
+      : interrupt(input),
+  )
+  let result: string
+  try {
+    result = await h.run()
+  } finally {
+    stub.mockRestore()
+  }
+  const reason = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+  expect(reason?.stage).toBe("failed")
+  expect(reason?.failureReason).toBeString()
+  expect(reason?.failureReason).not.toContain("cannot confirm interruption")
+  expect(result).toStartWith("failed:")
+  expect(result).toContain(String(reason?.failureReason))
+  expect(result).not.toContain("cannot confirm interruption")
+  expect(
+    h.api.activity.filter((entry) => String(entry.text).includes("Task add-math-functions failed")),
+  ).toHaveLength(1)
+  expect(
+    h.logs.some((line) =>
+      line.startsWith(
+        "task add-math-functions: coordinator finish unconfirmed: cannot confirm interruption",
+      ),
+    ),
+  ).toBe(true)
+})
+
 test("reviewer mutation cannot be concealed behind transport failure and architect escalation", async () => {
   const h = await harness("mutating-review-failure", "true", {
     develop: DEVELOP,
