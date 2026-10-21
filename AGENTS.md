@@ -29,7 +29,7 @@ OpenCode server itself; there is no separate build script.
 | --- | --- |
 | Main-chat planning, nested authors, concurrency, branch approval | `src/author.ts`, `src/planning.ts`, `src/planningPool.ts`, `src/planningBranch.ts`, `src/planningPrompts.ts`; `src/drafts.ts` retains legacy staging |
 | Per-user state home, repository identity keys and canonical plan numbering | `src/stateHome.ts`, `src/planNumbers.ts` |
-| Plan parsing, authoring validation, DAG and path resolution | `src/plan.ts`, `src/resolvePlanDir.ts`, `src/patterns.ts`, `src/types.ts` |
+| Plan parsing, authoring validation, DAG and path resolution | `src/plan.ts`, `src/resolvePlanDir.ts`, `src/patterns.ts`, `src/types.ts`, `src/planPaths.ts` (where plan records live), `src/planChecks.ts` (approval-bound plan checks) |
 | Complete execution contracts, fresh-checkout witnesses and original-blocker replay | `src/executionContract.ts`, `src/lifecycle.ts`, `src/feasibility.ts` |
 | Factory admission, scheduling, retries, conflict handling and landing | `src/factory.ts`, `src/factoryContext.ts`, `src/taskPool.ts`, `src/taskRun.ts`, `src/factoryFinalize.ts`, `src/taskOrchestrator.ts`, `src/sequential.ts` |
 | Native session adapter, role lifecycle, model selection and delivery | `src/pluginSessions.ts`, `src/sessions.ts` |
@@ -38,13 +38,13 @@ OpenCode server itself; there is no separate build script.
 | Worker reports and independent review verdicts | `src/developerReport.ts`, `src/verdict.ts` |
 | Bounded integration review, complete packet coverage and synthesis | `src/integrationReview.ts`, `src/factoryIntegration.ts`, `src/integrationRound.ts`, `src/integrationFix.ts`, `src/planAmendment.ts`, `src/factoryReporters.ts` |
 | Gate execution, role authority and proof caching | `src/gates.ts`, `src/verification.ts`, `src/runShell.ts`, `src/execution.ts` |
-| Git operations, review diff provenance, locks, checkpoints and cooperative stop | `src/git.ts`, `src/reviewDiff.ts`, `src/checkpoint.ts` |
+| Git operations, review diff provenance, locks, checkpoints and cooperative stop | `src/git.ts`, `src/reviewDiff.ts`, `src/checkpoint.ts`, `src/checkoutSnapshot.ts` (read-only and shared-Git-state guards) |
 | Stop control, background runs, auto-resume and approval kill switch | `src/runControl.ts`, `src/backgroundRun.ts`, `src/approvalControl.ts`, `src/tuiStop.ts`, `src/plugin.ts` |
 | Approved plan integrity and completion roll-up | `src/planRecord.ts`, `src/status.ts` |
 | In-run record repair and stopped-run baseline/edit recovery | `src/repair.ts`, `src/recover.ts`, `src/integrationEdits.ts` |
 | Model-led repair workflow | `src/repairAgent.ts`, `src/repairDriver.ts` |
 | Factory settings and narrowly scoped config edits | `src/config.ts`, `src/configEdit.ts`, `src/configModelEdit.ts` |
-| Dashboard, TUI command registration, draft review, role pickers and progress display | `src/dashboard.ts`, `src/tuiCommand.ts`, `src/tuiDashboard.tsx`, `src/tuiModel.ts`, `src/tuiProgress.ts`, `src/progress.ts`, `src/factoryProgress.ts`, `src/factoryProgressView.tsx` |
+| Dashboard, TUI command registration, draft review, role pickers and progress display | `src/dashboard.ts`, `src/dashboardLayout.ts`, `src/dashboardWaves.ts`, `src/dashboardTree.ts`, `src/dashboardTaskStatus.ts`, `src/tuiCommand.ts`, `src/tuiDashboard.tsx`, `src/tuiModel.ts`, `src/tuiProgress.ts`, `src/progress.ts`, `src/factoryProgress.ts`, `src/factoryProgressView.tsx` |
 
 Most modules have corresponding `test/<module>.test.ts` files; look at the
 directory before assuming an exact match.
