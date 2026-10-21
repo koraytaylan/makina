@@ -1007,7 +1007,7 @@ async function interruptRole(api: SessionApi, sessionId: string, timeoutMs: numb
 export interface PromptOptions {
   /** Forward original request attachments without changing their text offsets. */
   attachments?: Pick<CommandInvocation["prompt"], "files" | "skills" | "agents">
-  /** Transient (model/network) retries; these do not consume gate/review caps. */
+  /** Transient (model/network) retries; these never consume the developer retry or merge budget. */
   retries: number
   /** Delay before the first retry; it doubles per retry up to `MAX_PROMPT_BACKOFF_MS`. */
   backoffMs: number

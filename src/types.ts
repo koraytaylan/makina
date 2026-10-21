@@ -230,16 +230,16 @@ export interface TaskCheckpoint {
   /**
    * Task-cumulative, resume-surviving budget of fresh-session restarts used for
    * lost or silent role sessions and coordinators, reset only by an explicit
-   * retry of a failed task; it never consumes gate or review caps.
+   * retry of a failed task; it never consumes the developer retry budget.
    */
   transientRetries: number
-  /** Gate attempts consumed. */
+  /** Gate failures recorded; a diagnostic counter, not a budget. */
   gateAttempts: number
   /** Last failed gate signature; repeated identical failures stop rather than spend another worker. */
   gateFailureFingerprint?: string
   /** Concise terminal cause relayed to the main chat instead of a generic failure message. */
   failureReason?: string
-  /** Review attempts consumed. */
+  /** Review failures recorded; a diagnostic counter, not a budget. */
   reviewAttempts: number
   mergeAttempts: number
   worktree: string
