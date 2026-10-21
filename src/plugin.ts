@@ -16,6 +16,7 @@ import {
   drainBackgroundRuns,
   readAutoResumeMarker,
   trackBackgroundRun,
+  UNLOAD_REASON,
 } from "./backgroundRun.ts"
 import {
   factoryRunSlugs,
@@ -43,6 +44,7 @@ import {
   INTERRUPTED_BEFORE_START,
   startFactory,
 } from "./factory.ts"
+import type { ReadinessModelLookup } from "./feasibility.ts"
 import { repositoryRoot, tryRepositoryRoot } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { initializeMakina } from "./init.ts"
@@ -92,8 +94,6 @@ const AUTO_RESUME_LOCK_RETRIES = 24
 const AUTO_RESUME_LOCK_RETRY_MS = 250
 /** Upper bound for one lock retry delay. */
 const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5000
-/** Abort reason for a host unload; saved checkpoints stopped by it are auto-resumable. */
-const UNLOAD_REASON = "plugin unloaded"
 /**
  * Exact checkpoint stop cause the factory records for a host unload (an abort
  * reason that is not a stop request is saved as `interrupted: <reason>`).
@@ -103,6 +103,11 @@ const UNLOAD_STOP_CAUSE = `interrupted: ${UNLOAD_REASON}`
 const STOP_CAUSE_SUFFIX_SEPARATOR = "; "
 /** Punctuation joining a stop report to its trailing manual-resume advice ("; " or " — "). */
 const trailingAdviceSeparatorPattern = /[\s;,\u2014]+$/u
+/**
+ * Separator the factory places before the activity delivery warnings it appends
+ * to a settled run's report; everything from it on is the warnings block.
+ */
+const ACTIVITY_WARNINGS_PREFIX = "\nActivity delivery warning(s): "
 /** Implementation tool answer when this plugin instance is unloading and admits no run. */
 const UNLOADING_REFUSAL = "Makina factory refused to start: plugin is unloading"
 /** Owner named in the aggregated failure of plugin unload cleanup. */
@@ -158,17 +163,16 @@ export async function setupMakina(
   const sessions = await pluginSessions(context)
   const api = sessions.api
   const log: Log = options.log ?? ignoreMessage
+  // One stateless catalog lookup shared by planning, repair and every factory admission.
   const lookup = modelLookup(context)
-  const repairs = new RepairAgents(api, (model, root, signal) =>
-    lookup(parseModelRef(model), root, signal),
-  )
-  const planning = new Planning(api, (model, root, signal) =>
-    lookup(parseModelRef(model), root, signal),
-  )
+  const modelExists: ReadinessModelLookup = (model, root, signal) =>
+    lookup(parseModelRef(model), root, signal)
+  const repairs = new RepairAgents(api, modelExists)
+  const planning = new Planning(api, modelExists)
   // Unload aborts pending admissions and deferred auto-resume waits, then waits for them.
   const lifetime = new PluginLifetime()
   try {
-    await registerWorkflows(context, log, { api, repairs, planning, lifetime })
+    await registerWorkflows(context, log, { api, lookup, repairs, planning, lifetime })
   } catch (error) {
     // No disposer reaches the host on failure, so release everything built so far here.
     lifetime.end()
@@ -183,6 +187,7 @@ export async function setupMakina(
       autoResumeInterruptedRuns({
         context,
         api,
+        lookup,
         log,
         lifetime,
         lockWait: options.autoResumeLockWait ?? DEFAULT_LOCK_WAIT,
@@ -220,13 +225,19 @@ async function registerWorkflows(
   log: Log,
   workflows: {
     api: SessionApi
+    lookup: ModelLookup
     repairs: RepairAgents
     planning: Planning
     lifetime: PluginLifetime
   },
 ): Promise<void> {
-  const { api, repairs, planning, lifetime } = workflows
-  const tools = await registerServerTools(context, log, repairs, { api, planning, lifetime })
+  const { api, lookup, repairs, planning, lifetime } = workflows
+  const tools = await registerServerTools(context, log, repairs, {
+    api,
+    lookup,
+    planning,
+    lifetime,
+  })
   try {
     await registerCommands(context, api, log, { repairs, planning, lifetime })
   } catch (error) {
@@ -274,8 +285,11 @@ interface MakinaSetupOptions {
 }
 
 interface AutoResumeScope {
+  /** Host context; its location names the checkout scanned for interrupted runs. */
   context: PluginContext
   api: SessionApi
+  /** Shared host catalog lookup for the resumed runs' role models. */
+  lookup: ModelLookup
   log: Log
   /** Plugin lifetime; ending it abandons waits and admissions but never clears a saved marker. */
   lifetime: PluginLifetime
@@ -505,7 +519,7 @@ async function startResumedRun(
   const target = await loadRunTarget(root, checkpoint.planDir)
   const admission = await admitBackgroundRun({
     lifetime: input.lifetime,
-    lookup: modelLookup(input.context),
+    lookup: input.lookup,
     priorAttempts,
     dependencies: {
       api,
@@ -607,14 +621,19 @@ async function awaitsAutoResume(input: {
  * The interruption notice for a run awaiting auto-resume: the factory's stop
  * report with its cause, landed count and last integration action, whose
  * manual-resume advice is replaced because a manual start would race the
- * automatic one and reset its reload budget.
+ * automatic one and reset its reload budget. Activity delivery warnings the
+ * factory appended after the advice are split off first, so the advice is
+ * still found and removed, and are kept after the auto-resume sentence.
  */
 function autoResumePendingNotice(planPath: string, slug: string, text: string): string {
+  const warningsAt = text.indexOf(ACTIVITY_WARNINGS_PREFIX)
+  const report = warningsAt === -1 ? text : text.slice(0, warningsAt)
+  const warnings = warningsAt === -1 ? "" : text.slice(warningsAt)
   const manualResume = `resume with /makina-implement ${slug}`
-  const body = text.endsWith(manualResume)
-    ? text.slice(0, -manualResume.length).replace(trailingAdviceSeparatorPattern, "")
-    : text
-  return `Makina factory run for ${planPath} was interrupted by a host plugin reload: ${body}; the next plugin instance will resume this run automatically and deliver its final report to this conversation.`
+  const body = report.endsWith(manualResume)
+    ? report.slice(0, -manualResume.length).replace(trailingAdviceSeparatorPattern, "")
+    : report
+  return `Makina factory run for ${planPath} was interrupted by a host plugin reload: ${body}; the next plugin instance will resume this run automatically and deliver its final report to this conversation.${warnings}`
 }
 
 /** Why a pending admission was cancelled before the run was admitted. */
@@ -802,15 +821,20 @@ function registerServerTools(
   context: PluginContext,
   log: Log,
   repairs: RepairAgents,
-  workflows: { api: SessionApi; planning: Planning; lifetime: PluginLifetime },
+  workflows: {
+    api: SessionApi
+    lookup: ModelLookup
+    planning: Planning
+    lifetime: PluginLifetime
+  },
 ): Promise<Registration> {
-  const { api, planning, lifetime } = workflows
+  const { api, lookup, planning, lifetime } = workflows
   return context.tool.transform((editor) => {
     editor.namespace({ name: "makina", description: "Makina plan factory tooling" })
     addValidatePlanTool(editor, api)
     addPlanningTool(editor, api, planning)
     addConfigTool(editor, api, log)
-    addImplementTool(editor, { context, log, api, lifetime })
+    addImplementTool(editor, { lookup, log, api, lifetime })
     addTaskTool(editor, api)
     addRepairTool(editor, api)
     addRepairFeedbackTool(editor, api, repairs)
@@ -1277,7 +1301,8 @@ function addTaskTool(editor: ToolEditor, api: SessionApi): void {
 
 /** Host capabilities the implementation tool binds to each run. */
 interface ImplementDependencies {
-  context: PluginContext
+  /** Shared host catalog lookup for the run's role models. */
+  lookup: ModelLookup
   log: Log
   api: SessionApi
   lifetime: PluginLifetime
@@ -1294,7 +1319,7 @@ async function implementTool(
   rawInput: unknown,
   execution: ToolContext,
 ): Promise<{ content: string }> {
-  const { context, log, api, lifetime } = dependencies
+  const { lookup, log, api, lifetime } = dependencies
   const input = (rawInput ?? {}) as { plan?: unknown }
   if (typeof input.plan !== "string" || input.plan.trim() === "") {
     return { content: "Makina factory refused to start: plan is required" }
@@ -1318,7 +1343,7 @@ async function implementTool(
     await execution.progress({ status: "running", plan: run.planPath })
     const admission = await admitBackgroundRun({
       lifetime,
-      lookup: modelLookup(context),
+      lookup,
       dependencies: run.dependencies,
       caller: execution.signal,
     })

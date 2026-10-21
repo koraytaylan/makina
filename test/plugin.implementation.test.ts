@@ -131,6 +131,8 @@ class CommandSessions implements SessionApi {
   /** When set, the parent's session lookup fails, as a host outage would. */
   failParentLookup = false
   onDevelop?: () => void | Promise<void>
+  /** When set, the parent's informational activity milestones fail, as during a host unload. */
+  failActivity = false
   taskTool?: ToolInfo
   private readonly turns = new Map<string, unknown[]>([["parent", []]])
   private readonly directories = new Map<string, string>()
@@ -283,6 +285,13 @@ class CommandSessions implements SessionApi {
     return Promise.resolve(this.turns.get(sessionID) ?? [])
   }
   synthetic(input: Record<string, unknown>): Promise<unknown> {
+    if (
+      input.sessionID === "parent" &&
+      this.failActivity &&
+      String(input.text).startsWith(ACTIVITY_FRAME_PREFIX)
+    ) {
+      return Promise.reject(new Error("activity delivery unavailable"))
+    }
     this.notices.push(input)
     for (const notify of this.noticeWaiters.splice(0)) notify()
     // The real host drains queue inputs as new turns even when resume=false; steer joins the current turn.
@@ -724,6 +733,33 @@ test("a user stop whose concurrent failure mentions an unload is never auto-resu
   expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(stoppedOutcome)
   expect((await Bun.file(statePath).json()).phase).toBe("stopped")
 })
+
+test("an unload notice with activity warnings drops the manual resume and keeps the warnings last", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { tool } = await command(api)
+  api.onDevelop = () => {
+    api.failActivity = true
+    unloadFixtureRun()
+  }
+  expect(await executeFactory(tool)).toContain("reason: interrupted: plugin unloaded")
+  const interruption = String((await api.waitForNoticeContaining(RELOAD_INTERRUPTION)).description)
+  api.failActivity = false
+  api.onDevelop = undefined
+  const autoResume = "deliver its final report to this conversation."
+  const warnings = "\nActivity delivery warning(s): activity delivery unavailable"
+  expect(interruption).not.toContain("resume with /makina-implement")
+  expect(interruption).toContain(`${autoResume}${warnings}`)
+  expect(interruption.indexOf(warnings)).toBeGreaterThan(interruption.indexOf(autoResume))
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+  // Let the next plugin instance finish the resumed run so no work outlives the test.
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  await command(api)
+  expect(await await resumedOutcome(interruptedOutcome)).toContain("completed: plan 0001-result")
+})
+
+/** Model-facing frame that opens every informational activity milestone. */
+const ACTIVITY_FRAME_PREFIX = "[makina activity"
 
 /** Displayed text that opens a run's host-reload interruption notice. */
 const RELOAD_INTERRUPTION = "was interrupted by a host plugin reload"

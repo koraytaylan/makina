@@ -41,6 +41,12 @@ interface BackgroundRun {
   priorAttempts: number
 }
 
+/**
+ * Abort reason for a host plugin unload. The plugin derives the auto-resumable
+ * checkpoint stop cause from it, so every unload abort must use this exact text.
+ */
+export const UNLOAD_REASON = "plugin unloaded"
+
 /** Persisted proof that a host unload interrupted an active run. */
 export interface AutoResumeMarker {
   at: number
@@ -204,7 +210,7 @@ function ownedRuns(registry: Map<string, BackgroundRun>, owner: object): [string
  * untouched. A run already aborted for an unload is skipped, so repeated calls
  * before it settles record one reload attempt rather than inflating the budget.
  */
-export function abortBackgroundRuns(owner: object, reason = "plugin unloaded"): void {
+export function abortBackgroundRuns(owner: object, reason = UNLOAD_REASON): void {
   for (const [key] of ownedRuns(active, owner)) abortBackgroundRun(key, reason)
 }
 
@@ -215,7 +221,7 @@ export function abortBackgroundRuns(owner: object, reason = "plugin unloaded"): 
  * are ignored, and the marker is written even when the run's controller was
  * already aborted, so its settlement keeps the marker.
  */
-export function abortBackgroundRun(key: string, reason = "plugin unloaded"): void {
+export function abortBackgroundRun(key: string, reason = UNLOAD_REASON): void {
   const run = active.get(key)
   if (!run || run.reloadAborted) return
   const existing = readAutoResumeMarker(run.root, run.slug)
