@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathPresent } from "../src/fsPath.ts"
 import { git, revParse } from "../src/git.ts"
 import { withFrontmatter } from "../src/plan.ts"
 import {
@@ -15,6 +15,7 @@ import {
   verifyPlanRecordReadiness,
 } from "../src/planRecord.ts"
 import { recordPlanRun } from "../src/status.ts"
+import { sh } from "./execution.ts"
 
 const PLAN_REL = join("docs", "plans", "0001-test")
 const TASK_FILE = join(PLAN_REL, "tasks", "0101-a.md")
@@ -44,17 +45,6 @@ merged_as: ""
 - **Done when:** \`bun run checks/${id}.ts\` exits 0. [INV-1]
 `
 
-function sh(cwd: string, command: string): Promise<{ code: number; output: string }> {
-  return new Promise((resolve) => {
-    execFile("/bin/bash", ["-c", command], { cwd }, (error, stdout, stderr) => {
-      resolve({
-        code: (error as { code?: number } | null)?.code ?? 0,
-        output: `${stdout}\n${stderr}`,
-      })
-    })
-  })
-}
-
 /** Integrity issues after committing `text` at `rel` on top of the current HEAD. */
 async function issuesAfter(root: string, rel: string, text: string, plan = PLAN_REL) {
   const approved = await revParse(root, "HEAD")
@@ -67,12 +57,6 @@ async function commit(root: string, message: string): Promise<string> {
   await sh(root, `git add -A && git commit -qm '${message}'`)
   return revParse(root, "HEAD")
 }
-
-const pathExists = (path: string): Promise<boolean> =>
-  stat(path).then(
-    () => true,
-    () => false,
-  )
 
 let roots: string[] = []
 
@@ -337,8 +321,8 @@ describe("plan-record restore", () => {
     await restorePlanRecord(root, PLAN_REL)
 
     expect(await readFile(task, "utf8")).toBe(before)
-    expect(await pathExists(added)).toBe(false)
-    expect(await pathExists(outside)).toBe(true)
+    expect(await pathPresent(added)).toBe(false)
+    expect(await pathPresent(outside)).toBe(true)
     const status = await git(root, ["status", "--porcelain", "--", PLAN_REL])
     expect(status.stdout.trim()).toBe("")
   })
@@ -352,7 +336,7 @@ describe("plan-record restore", () => {
 
     await restorePlanRecord(root, PLAN_REL, approved)
 
-    expect(await pathExists(join(root, extra))).toBe(false)
+    expect(await pathPresent(join(root, extra))).toBe(false)
     expect((await git(root, ["ls-files", "--", extra])).stdout.trim()).toBe("")
     const diff = await git(root, ["diff", "--cached", "--name-status", approved, "--", PLAN_REL])
     expect(diff.stdout.trim()).toBe("")
@@ -366,7 +350,7 @@ describe("plan-record restore", () => {
 
     await restorePlanRecord(root, PLAN_REL)
 
-    expect(await pathExists(join(root, staged))).toBe(false)
+    expect(await pathPresent(join(root, staged))).toBe(false)
     expect((await git(root, ["ls-files", "--", staged])).stdout.trim()).toBe("")
     expect((await git(root, ["status", "--porcelain", "--", PLAN_REL])).stdout.trim()).toBe("")
   })
@@ -384,9 +368,9 @@ describe("plan-record restore: ignored paths", () => {
 
     await restorePlanRecord(root, PLAN_REL)
 
-    expect(await pathExists(ignore)).toBe(false)
-    expect(await pathExists(forged)).toBe(false)
-    expect(await pathExists(outside)).toBe(true)
+    expect(await pathPresent(ignore)).toBe(false)
+    expect(await pathPresent(forged)).toBe(false)
+    expect(await pathPresent(outside)).toBe(true)
   })
 })
 

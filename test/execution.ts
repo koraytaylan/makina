@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process"
 import { readdir, rm } from "node:fs/promises"
 import { join, sep } from "node:path"
 import { removeBuildDirectory } from "../src/execution.ts"
@@ -42,4 +43,19 @@ export async function initTestRepository(root: string, branch = "main"): Promise
   await gitOk(root, ["config", "user.email", "test@example.invalid"])
   await gitOk(root, ["config", "user.name", "test"])
   await gitOk(root, ["config", "commit.gpgsign", "false"])
+}
+
+/**
+ * Run `command` with bash in `cwd`, resolving its exit code (0 on success) and
+ * combined stdout and stderr instead of rejecting on a non-zero exit.
+ */
+export function sh(cwd: string, command: string): Promise<{ code: number; output: string }> {
+  return new Promise((resolve) => {
+    execFile("/bin/bash", ["-c", command], { cwd }, (error, stdout, stderr) => {
+      resolve({
+        code: (error as { code?: number } | null)?.code ?? 0,
+        output: `${stdout}\n${stderr}`,
+      })
+    })
+  })
 }

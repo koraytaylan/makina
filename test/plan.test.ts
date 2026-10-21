@@ -19,6 +19,13 @@ import {
   withFrontmatter,
   withFrontmatterBlock,
 } from "../src/plan.ts"
+import {
+  DONE_WHEN,
+  type PacketFile,
+  packetBody,
+  packetFrontmatter,
+  writePlanDirectory,
+} from "./planFixture.ts"
 
 /** Bytes in a SHA-1 object id, each spelled as two hex digits. */
 const SHA1_HEX_BYTES = 20
@@ -43,53 +50,27 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
-const TASK = (name: string, id: string, overrides: Record<string, string> = {}) => {
-  const fields: Record<string, string> = {
-    id,
-    title: '"T"',
-    workstream: '"0001"',
-    kind: "task",
-    depends_on: "[]",
-    gated: "false",
-    status: "todo",
-    merged_as: '""',
-    ...overrides,
-  }
-  const frontmatter = `${Object.entries(fields)
-    .map(([key, value]) => `${key}: ${value}`)
-    .join("\n")}\ntouches:\n  - src/${id}.rs`
-  return {
-    name,
-    frontmatter,
-    body: "`cargo test -p a` passes and proves the module. [INV-1]",
-  }
-}
+const TASK = (name: string, id: string, overrides: Record<string, string> = {}) => ({
+  name,
+  frontmatter: packetFrontmatter({ id, ...overrides }, [`src/${id}.rs`]),
+  body: DONE_WHEN,
+})
 
 /** A minimal authored PLAN.md: authoring validation requires a stated objective. */
 const DEFAULT_PLAN = "---\nobjective: test the plan\n---\n# scope\n"
 
+/** Write a plan of `tasks`, whose `body` is each packet's `Done when:` proof sentence. */
 async function makePlan(
-  tasks: Array<{ name: string; frontmatter: string; body: string }>,
+  tasks: readonly PacketFile[],
   extra?: { architecture?: string; plan?: string },
 ): Promise<string> {
   const dir = join(tmpdir(), `makina-plan-test-${crypto.randomUUID()}`)
   dirs.push(dir)
   const planDir = join(dir, "docs", "plans", "0001-test")
-  await mkdir(join(planDir, "tasks"), { recursive: true })
-  await writeFile(join(planDir, "PLAN.md"), extra?.plan ?? DEFAULT_PLAN)
-  await writeFile(
-    join(planDir, "ARCHITECTURE.md"),
-    extra?.architecture ??
-      "# architecture\n\n## Invariants\n\n| id | invariant | guards | enforced at |\n|---|---|---|---|\n| INV-1 | it works | `add(` | tests |\n\n## State\n\nNone — nothing.\n\n## Untrusted inputs\n\nNone — nothing.\n",
-  )
-  await writeFile(join(planDir, "STATUS.md"), "# status\n")
-  await Promise.all(
-    tasks.map((task) =>
-      writeFile(
-        join(planDir, "tasks", task.name),
-        `---\n${task.frontmatter}\n---\n# title\n\n**Steps:**\n1. step.\n\n- **Done when:** ${task.body}\n`,
-      ),
-    ),
+  await writePlanDirectory(
+    planDir,
+    tasks.map((task) => ({ ...task, body: packetBody(task.body) })),
+    { architecture: extra?.architecture, plan: extra?.plan ?? DEFAULT_PLAN },
   )
   return planDir
 }
@@ -893,29 +874,29 @@ describe("a fence closes only at a matching marker run", () => {
     return (await validatePlan(planDir)).issues
   }
 
-  const DONE_WHEN = "- **Done when:** `cargo test -p a` passes and proves the module. [INV-1]"
+  const DONE_LINE = `- **Done when:** ${DONE_WHEN}`
 
   test("a ``` example inside a ```` block stays fenced", async () => {
     const example = "````md\n```md\n- **Done when:** example only\n**Steps:**\n1. fake.\n```\n````"
-    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${example}\n\n${DONE_WHEN}\n`)).toEqual(
+    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${example}\n\n${DONE_LINE}\n`)).toEqual(
       [],
     )
     // The fenced Steps example cannot stand in for a missing prose Steps section.
-    expect(await issuesOf(`# t\n\n${example}\n\n${DONE_WHEN}\n`)).toContain(
+    expect(await issuesOf(`# t\n\n${example}\n\n${DONE_LINE}\n`)).toContain(
       "0101-a.md: missing ordered '**Steps:**'",
     )
   })
 
   test("a ``` line inside a ~~~ block, and an info-string or shorter run, stay fenced", async () => {
     const example = "~~~md\n```\n- **Done when:** example only\n~~~~\n"
-    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${example}\n${DONE_WHEN}\n`)).toEqual([])
+    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${example}\n${DONE_LINE}\n`)).toEqual([])
     const nested = "````md\n```ts\n```\n- **Done when:** example only\n````\n"
-    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${nested}\n${DONE_WHEN}\n`)).toEqual([])
+    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${nested}\n${DONE_LINE}\n`)).toEqual([])
   })
 
   test("an indented fence under a numbered step still opens and closes", async () => {
     const steps = "**Steps:**\n1. step.\n\n    ```sh\n    - **Done when:** example only\n    ```\n"
-    expect(await issuesOf(`# t\n\n${steps}\n${DONE_WHEN}\n`)).toEqual([])
+    expect(await issuesOf(`# t\n\n${steps}\n${DONE_LINE}\n`)).toEqual([])
   })
 })
 

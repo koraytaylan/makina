@@ -30,3 +30,68 @@ export async function mathRepository(root: string, factoryToml: string): Promise
   await gitOk(root, ["add", "README.md", ".makina/factory.toml", "checks/math.ts"])
   await gitOk(root, ["commit", "-qm", "chore: fixture"])
 }
+
+/** ARCHITECTURE.md declaring the single invariant INV-1 that authoring-validation packets cite. */
+export const INV1_ARCHITECTURE =
+  "# architecture\n\n## Invariants\n\n| id | invariant | guards | enforced at |\n|---|---|---|---|\n| INV-1 | it works | `add(` | tests |\n\n## State\n\nNone — nothing.\n\n## Untrusted inputs\n\nNone — nothing.\n"
+
+/** The default proof sentence of a validation packet, citing INV-1. */
+export const DONE_WHEN = "`cargo test -p a` passes and proves the module. [INV-1]"
+
+/** A packet body with one step and the given `Done when:` proof sentence. */
+export const packetBody = (doneWhen = DONE_WHEN): string =>
+  `# title\n\n**Steps:**\n1. step.\n\n- **Done when:** ${doneWhen}\n`
+
+/**
+ * Valid task-packet frontmatter (without fences) for task `a`, with `overrides`
+ * replacing or adding raw YAML field values and `touches` as its touch list.
+ */
+export function packetFrontmatter(
+  overrides: Record<string, string> = {},
+  touches: readonly string[] = ["src/a.rs"],
+): string {
+  const fields: Record<string, string> = {
+    id: "a",
+    title: '"T"',
+    workstream: '"0001"',
+    kind: "task",
+    depends_on: "[]",
+    gated: "false",
+    status: "todo",
+    merged_as: '""',
+    ...overrides,
+  }
+  const lines = Object.entries(fields).map(([key, value]) => `${key}: ${value}`)
+  return [...lines, "touches:", ...touches.map((touch) => `  - ${touch}`)].join("\n")
+}
+
+/** A task packet to write: its file name under `tasks/`, frontmatter and body. */
+export interface PacketFile {
+  name: string
+  frontmatter: string
+  body: string
+}
+
+/**
+ * Write a plan directory at `planDir`: `layout.docs` (default PLAN.md and
+ * STATUS.md, with PLAN.md holding `layout.plan` or a minimal stated objective),
+ * ARCHITECTURE.md (default {@link INV1_ARCHITECTURE}) and each packet under
+ * `tasks/`. Callers own the directory's cleanup.
+ */
+export async function writePlanDirectory(
+  planDir: string,
+  tasks: readonly PacketFile[],
+  layout: { plan?: string; architecture?: string; docs?: readonly string[] } = {},
+): Promise<void> {
+  await mkdir(join(planDir, "tasks"), { recursive: true })
+  const plan = layout.plan ?? "---\nobjective: validate the plan\n---\n# doc\n"
+  await Promise.all([
+    ...(layout.docs ?? ["PLAN.md", "STATUS.md"]).map((doc) =>
+      writeFile(join(planDir, doc), doc === "PLAN.md" ? plan : "# doc\n"),
+    ),
+    writeFile(join(planDir, "ARCHITECTURE.md"), layout.architecture ?? INV1_ARCHITECTURE),
+    ...tasks.map((task) =>
+      writeFile(join(planDir, "tasks", task.name), `---\n${task.frontmatter}\n---\n${task.body}`),
+    ),
+  ])
+}

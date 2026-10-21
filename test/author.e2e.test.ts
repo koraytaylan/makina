@@ -4,7 +4,6 @@
  * No model calls, no OpenCode server.
  */
 import { afterEach, describe, expect, test } from "bun:test"
-import { execFile } from "node:child_process"
 import { appendFile, chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -22,7 +21,7 @@ import {
   savePlanningRecord,
 } from "../src/planningBranch.ts"
 import type { SessionApi } from "../src/sessions.ts"
-import { removeFixtures } from "./execution.ts"
+import { removeFixtures, sh } from "./execution.ts"
 
 const AUTHORING_TEST_TIMEOUT_MS = 60_000
 const EXECUTABLE_HOOK_MODE = 0o755
@@ -56,17 +55,6 @@ function stagingFor(): void {
   const base = join(tmpdir(), `makina-drafts-${crypto.randomUUID()}`)
   stagingBases.push(base)
   process.env.MAKINA_DRAFTS_DIR = base
-}
-
-function sh(cwd: string, command: string): Promise<{ code: number; output: string }> {
-  return new Promise((resolve) => {
-    execFile("/bin/bash", ["-c", command], { cwd }, (error, stdout, stderr) => {
-      resolve({
-        code: (error as { code?: number } | null)?.code ?? 0,
-        output: `${stdout}\n${stderr}`,
-      })
-    })
-  })
 }
 
 const ARCHITECTURE = `# Architecture

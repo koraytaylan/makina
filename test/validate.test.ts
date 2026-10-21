@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises"
+import { rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { loadPlan, validatePlan } from "../src/plan.ts"
+import {
+  type PacketFile,
+  packetBody,
+  packetFrontmatter,
+  writePlanDirectory,
+} from "./planFixture.ts"
 
 let dir = ""
 
@@ -13,82 +19,21 @@ afterEach(async () => {
   dir = ""
 })
 
-const BASE_FRONTMATTER = (
-  overrides: Record<string, string> = {},
-  touches: string[] = ["src/a.rs"],
-) => {
-  const fields: Record<string, string> = {
-    id: "a",
-    title: '"T"',
-    workstream: '"0001"',
-    kind: "task",
-    depends_on: "[]",
-    gated: "false",
-    status: "todo",
-    merged_as: '""',
-    ...overrides,
-  }
-  return (
-    Object.entries(fields)
-      .map(([key, value]) => `${key}: ${value}`)
-      .join("\n") +
-    "\ntouches:\n" +
-    touches.map((touch) => `  - ${touch}`).join("\n")
-  )
-}
-
-const ARCHITECTURE = `# architecture
-
-## Invariants
-
-| id | invariant | guards | enforced at |
-|---|---|---|---|
-| INV-1 | it works | \`add(\` | tests |
-
-## State
-
-None — nothing.
-
-## Untrusted inputs
-
-None — nothing.
-`
-
-const BODY = `# title
-
-**Steps:**
-1. step.
-
-- **Done when:** \`cargo test -p a\` passes and proves the module. [INV-1]
-`
-
-/** A minimal authored PLAN.md: authoring validation requires a stated objective. */
-const PLAN_DOC = "---\nobjective: validate the plan\n---\n# doc\n"
+const BODY = packetBody()
 
 async function planFixture(
-  tasks: Array<{ name: string; frontmatter: string; body: string }>,
+  tasks: readonly PacketFile[],
   layout?: { docs?: string[]; architecture?: string },
 ): Promise<string> {
   dir = join(tmpdir(), `makina-validate-${crypto.randomUUID()}`)
   const planDir = join(dir, "docs", "plans", "0001-x")
-  await mkdir(join(planDir, "tasks"), { recursive: true })
-  await Promise.all(
-    (layout?.docs ?? ["PLAN.md", "STATUS.md"]).map((doc) =>
-      writeFile(join(planDir, doc), doc === "PLAN.md" ? PLAN_DOC : "# doc\n"),
-    ),
-  )
-  await writeFile(join(planDir, "ARCHITECTURE.md"), layout?.architecture ?? ARCHITECTURE)
-  await Promise.all(
-    tasks.map((task) =>
-      writeFile(join(planDir, "tasks", task.name), `---\n${task.frontmatter}\n---\n${task.body}`),
-    ),
-  )
+  await writePlanDirectory(planDir, tasks, layout)
   return planDir
 }
 
 test("clean plan returns the plan with no issues", async () => {
   const planDir = await planFixture([
-    { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+    { name: "0101-a.md", frontmatter: packetFrontmatter(), body: BODY },
   ])
   const { plan, issues } = await validatePlan(planDir)
   expect(issues).toEqual([])
@@ -100,10 +45,10 @@ test("reports every independent fault in one pass", async () => {
     [
       {
         name: "0101-a.md",
-        frontmatter: BASE_FRONTMATTER({ status: "weird" }),
+        frontmatter: packetFrontmatter({ status: "weird" }),
         body: "# t\n\n**Steps:**\n1. s\n",
       },
-      { name: "0102-b.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+      { name: "0102-b.md", frontmatter: packetFrontmatter(), body: BODY },
     ],
     { docs: [] },
   )
@@ -120,10 +65,10 @@ test("reports every independent fault in one pass", async () => {
 test("an unquoted workstream read as a number gets a quoting hint, never a padded value", async () => {
   const { issues } = await validatePlan(
     await planFixture([
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER({ workstream: "0100" }), body: BODY },
+      { name: "0101-a.md", frontmatter: packetFrontmatter({ workstream: "0100" }), body: BODY },
       {
         name: "0102-b.md",
-        frontmatter: BASE_FRONTMATTER({ id: "b", workstream: '"01"' }),
+        frontmatter: packetFrontmatter({ id: "b", workstream: '"01"' }),
         body: BODY,
       },
     ]),
@@ -140,7 +85,7 @@ test("invariant closure: unreferenced and unknown ids", async () => {
   const planDir = await planFixture([
     {
       name: "0101-a.md",
-      frontmatter: BASE_FRONTMATTER(),
+      frontmatter: packetFrontmatter(),
       body: BODY.replace("[INV-1]", "[INV-9]"),
     },
   ])
@@ -157,7 +102,7 @@ test("more than six numbered steps is too coarse", async () => {
     await planFixture([
       {
         name: "0101-a.md",
-        frontmatter: BASE_FRONTMATTER(),
+        frontmatter: packetFrontmatter(),
         body: `# t\n\n**Steps:**\n${steps}\n\n- **Done when:** \`cargo test -p a\` passes. [INV-1]\n`,
       },
     ]),
@@ -168,10 +113,10 @@ test("more than six numbered steps is too coarse", async () => {
 test("two non-chore tasks may not claim the same non-lockfile path", async () => {
   const { issues } = await validatePlan(
     await planFixture([
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+      { name: "0101-a.md", frontmatter: packetFrontmatter(), body: BODY },
       {
         name: "0102-b.md",
-        frontmatter: BASE_FRONTMATTER({ id: "b" }),
+        frontmatter: packetFrontmatter({ id: "b" }),
         body: BODY.replace("cargo test -p a", "cargo test -p b"),
       },
     ]),
@@ -180,12 +125,12 @@ test("two non-chore tasks may not claim the same non-lockfile path", async () =>
 })
 
 test("chore exemption and lockfile exemption for shared paths", async () => {
-  const Chore = BASE_FRONTMATTER({ kind: "chore", id: "sweep" })
+  const Chore = packetFrontmatter({ kind: "chore", id: "sweep" })
   const Lock = (id: string) =>
     `id: ${id}\ntitle: "T"\nworkstream: "0001"\nkind: task\ndepends_on: []\ngated: false\ntouches:\n  - Cargo.lock\nstatus: todo\nmerged_as: ""\n`
   const { issues } = await validatePlan(
     await planFixture([
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+      { name: "0101-a.md", frontmatter: packetFrontmatter(), body: BODY },
       {
         name: "0102-sweep.md",
         frontmatter: Chore,
@@ -207,7 +152,7 @@ test("chore exemption and lockfile exemption for shared paths", async () => {
 })
 
 test("construction tasks may not claim whole-tree globs", async () => {
-  const Glob = BASE_FRONTMATTER({}, ["crates/**"])
+  const Glob = packetFrontmatter({}, ["crates/**"])
   const { issues } = await validatePlan(
     await planFixture([{ name: "0101-a.md", frontmatter: Glob, body: BODY }]),
   )
@@ -219,7 +164,7 @@ test("a Done when naming two package proofs is two tasks", async () => {
     await planFixture([
       {
         name: "0101-a.md",
-        frontmatter: BASE_FRONTMATTER(),
+        frontmatter: packetFrontmatter(),
         body: "# t\n\n**Steps:**\n1. s\n\n- **Done when:** `cargo test -p a` and `cargo test -p b` both pass. [INV-1]\n",
       },
     ]),
@@ -241,7 +186,7 @@ test.each(["../outside.ts", "/outside.ts", "src/../../outside.ts"])(
   "touches must remain repository-relative: %s",
   async (path) => {
     const planDir = await planFixture([
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER({}, [path]), body: BODY },
+      { name: "0101-a.md", frontmatter: packetFrontmatter({}, [path]), body: BODY },
     ])
     expect((await validatePlan(planDir)).issues.join(" ")).toContain("repository-relative")
   },
@@ -251,7 +196,7 @@ test.each(["../outside", "0001-x", "0002-a, 0002-a"])(
   "unsafe, self, and duplicate plan dependencies are refused: %s",
   async (dependencies) => {
     const planDir = await planFixture([
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+      { name: "0101-a.md", frontmatter: packetFrontmatter(), body: BODY },
     ])
     await writeFile(
       join(planDir, "PLAN.md"),
@@ -265,7 +210,7 @@ test("an invariant mentioned only in the steps is not proven", async () => {
   const planDir = await planFixture([
     {
       name: "0101-a.md",
-      frontmatter: BASE_FRONTMATTER(),
+      frontmatter: packetFrontmatter(),
       body: BODY.replace("1. step.", "1. Implement INV-1.").replace(" [INV-1]", ""),
     },
   ])
@@ -275,10 +220,10 @@ test("an invariant mentioned only in the steps is not proven", async () => {
 test("empty architecture declarations and unfinished gated dependencies are refused", async () => {
   const planDir = await planFixture(
     [
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER({ gated: "true" }), body: BODY },
+      { name: "0101-a.md", frontmatter: packetFrontmatter({ gated: "true" }), body: BODY },
       {
         name: "0102-b.md",
-        frontmatter: BASE_FRONTMATTER({ id: "b", depends_on: "[a]" }, ["src/b.rs"]),
+        frontmatter: packetFrontmatter({ id: "b", depends_on: "[a]" }, ["src/b.rs"]),
         body: BODY,
       },
     ],
@@ -291,7 +236,7 @@ test("empty architecture declarations and unfinished gated dependencies are refu
 
 test("symlinks anywhere in a draft are refused before publication", async () => {
   const planDir = await planFixture([
-    { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+    { name: "0101-a.md", frontmatter: packetFrontmatter(), body: BODY },
   ])
   await symlink(join(planDir, "PLAN.md"), join(planDir, "extra.md"))
   expect((await validatePlan(planDir)).issues.join(" ")).toContain("symlink")
@@ -300,10 +245,10 @@ test("symlinks anywhere in a draft are refused before publication", async () => 
 describe("touch claims are compared canonically at authoring time", () => {
   const unordered = (left: string, right: string) =>
     planFixture([
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER({}, [left]), body: BODY },
+      { name: "0101-a.md", frontmatter: packetFrontmatter({}, [left]), body: BODY },
       {
         name: "0102-b.md",
-        frontmatter: BASE_FRONTMATTER({ id: "b" }, [right]),
+        frontmatter: packetFrontmatter({ id: "b" }, [right]),
         body: BODY.replace("cargo test -p a", "cargo test -p b"),
       },
     ])
@@ -345,7 +290,11 @@ test.each(["**", "*", "./", "**/a.rs"])(
   async (touch) => {
     const planDir = await planFixture([
       // Quoted: a bare `*` would start a YAML alias.
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER({}, [JSON.stringify(touch)]), body: BODY },
+      {
+        name: "0101-a.md",
+        frontmatter: packetFrontmatter({}, [JSON.stringify(touch)]),
+        body: BODY,
+      },
     ])
     expect((await validatePlan(planDir)).issues.join(" ")).toContain(
       "has not been cut finely enough",
@@ -359,7 +308,7 @@ describe("grain reads the Steps section", () => {
   test("numbered notes outside Steps are not steps", async () => {
     const body = `# t\n\n${notes}\n\n**Steps:**\n1. step.\n\n- **Done when:** \`cargo test -p a\` passes. [INV-1]\n\n## Notes\n\n${notes}\n`
     const planDir = await planFixture([
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body },
+      { name: "0101-a.md", frontmatter: packetFrontmatter(), body },
     ])
     expect((await validatePlan(planDir)).issues).toEqual([])
   })
@@ -367,7 +316,7 @@ describe("grain reads the Steps section", () => {
   test("the step limit is named from its constant", async () => {
     const body = `# t\n\n**Steps:**\n${notes}\n\n- **Done when:** \`cargo test -p a\` passes. [INV-1]\n`
     const planDir = await planFixture([
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body },
+      { name: "0101-a.md", frontmatter: packetFrontmatter(), body },
     ])
     expect((await validatePlan(planDir)).issues).toEqual([
       "task 'a' has 8 numbered steps — more than 6 is too coarse; split it",
@@ -378,7 +327,7 @@ describe("grain reads the Steps section", () => {
     const body =
       "# t\n\nWrite the **Steps:** later.\n\n- **Done when:** `cargo test -p a` passes. [INV-1]\n"
     const planDir = await planFixture([
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body },
+      { name: "0101-a.md", frontmatter: packetFrontmatter(), body },
     ])
     expect((await validatePlan(planDir)).issues).toContain(
       "0101-a.md: missing ordered '**Steps:**'",
@@ -393,7 +342,7 @@ test.each([
   "`pytest tests/a.py` and `pytest tests/b.py` pass",
 ])("compound package proofs are toolchain-neutral: %s", async (doneWhen) => {
   const body = `# t\n\n**Steps:**\n1. s\n\n- **Done when:** ${doneWhen}. [INV-1]\n`
-  const planDir = await planFixture([{ name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body }])
+  const planDir = await planFixture([{ name: "0101-a.md", frontmatter: packetFrontmatter(), body }])
   expect((await validatePlan(planDir)).issues.join(" ")).toContain(
     "two independently runnable package proofs",
   )
@@ -402,7 +351,7 @@ test.each([
 
 test("authoring refuses the task id reserved for the integration checkout", async () => {
   const planDir = await planFixture([
-    { name: "0101-plan.md", frontmatter: BASE_FRONTMATTER({ id: "plan" }), body: BODY },
+    { name: "0101-plan.md", frontmatter: packetFrontmatter({ id: "plan" }), body: BODY },
   ])
   const { plan, issues } = await validatePlan(planDir)
   expect(plan).toBeUndefined()
@@ -420,7 +369,7 @@ test("authoring refuses the task id reserved for the integration checkout", asyn
 test("a Steps section with only bulleted steps is unordered when authoring, loadable structurally", async () => {
   const body =
     "# t\n\n**Steps:**\n- do it\n\n- **Done when:** `cargo test -p a` passes and proves the module. [INV-1]\n"
-  const planDir = await planFixture([{ name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body }])
+  const planDir = await planFixture([{ name: "0101-a.md", frontmatter: packetFrontmatter(), body }])
   const { plan, issues } = await validatePlan(planDir)
   expect(plan).toBeUndefined()
   expect(issues).toContain("0101-a.md: missing ordered '**Steps:**'")
@@ -433,8 +382,8 @@ test("a Steps section with only bulleted steps is unordered when authoring, load
 describe("mis-cased packets and authored gated tasks", () => {
   test("a mis-cased .MD packet fails validation instead of being silently dropped", async () => {
     const planDir = await planFixture([
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
-      { name: "0102-b.MD", frontmatter: BASE_FRONTMATTER({ id: "b" }, ["src/b.rs"]), body: BODY },
+      { name: "0101-a.md", frontmatter: packetFrontmatter(), body: BODY },
+      { name: "0102-b.MD", frontmatter: packetFrontmatter({ id: "b" }, ["src/b.rs"]), body: BODY },
     ])
     const results = await Promise.all(
       [true, false].map((authoring) => validatePlan(planDir, { authoring })),
@@ -447,10 +396,10 @@ describe("mis-cased packets and authored gated tasks", () => {
 
   test("a gated task beside a normal one is refused when authoring but loads structurally", async () => {
     const planDir = await planFixture([
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+      { name: "0101-a.md", frontmatter: packetFrontmatter(), body: BODY },
       {
         name: "0102-b.md",
-        frontmatter: BASE_FRONTMATTER({ id: "b", gated: "true" }, ["src/b.rs"]),
+        frontmatter: packetFrontmatter({ id: "b", gated: "true" }, ["src/b.rs"]),
         body: BODY,
       },
     ])
@@ -465,7 +414,7 @@ describe("mis-cased packets and authored gated tasks", () => {
 describe("authored PLAN.md must state its objective", () => {
   test("a PLAN.md without frontmatter is refused when authoring but loads structurally", async () => {
     const planDir = await planFixture([
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+      { name: "0101-a.md", frontmatter: packetFrontmatter(), body: BODY },
     ])
     await writeFile(join(planDir, "PLAN.md"), "# Plan\n")
     const { plan, issues } = await validatePlan(planDir)
@@ -480,7 +429,7 @@ describe("authored PLAN.md must state its objective", () => {
     ["a non-string objective", "objective: 3"],
   ])("%s is refused when authoring but loads structurally", async (_label, frontmatter) => {
     const planDir = await planFixture([
-      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+      { name: "0101-a.md", frontmatter: packetFrontmatter(), body: BODY },
     ])
     await writeFile(join(planDir, "PLAN.md"), `---\n${frontmatter}\n---\n# Plan\n`)
     const { plan, issues } = await validatePlan(planDir)

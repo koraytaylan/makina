@@ -10,9 +10,9 @@
  */
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { AsyncLocalStorage } from "node:async_hooks"
-import { execFile, execFileSync } from "node:child_process"
+import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
-import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -45,7 +45,7 @@ import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
 import { roleVerification } from "../src/verification.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
-import { removeFixtures } from "./execution.ts"
+import { removeFixtures, sh } from "./execution.ts"
 import { runTaskModel } from "./taskModel.ts"
 
 /** The checkpoint module itself, so a test can wrap the run lock it hands out. */
@@ -105,23 +105,6 @@ const roots: string[] = []
 afterEach(async () => {
   await removeFixtures(roots.splice(0))
 })
-
-const pathExists = (path: string): Promise<boolean> =>
-  stat(path).then(
-    () => true,
-    () => false,
-  )
-
-function sh(cwd: string, command: string): Promise<{ code: number; output: string }> {
-  return new Promise((resolve) => {
-    execFile("/bin/bash", ["-c", command], { cwd }, (error, stdout, stderr) => {
-      resolve({
-        code: (error as { code?: number } | null)?.code ?? 0,
-        output: `${stdout}\n${stderr}`,
-      })
-    })
-  })
-}
 
 const MATHMOD_TS = `export function add(a: number, b: number): number {
   return a + b
@@ -521,7 +504,7 @@ class FakeApi implements SessionApi {
     try {
       if (
         text.startsWith("Task orchestration finished") &&
-        !(await pathExists(session.directory))
+        !(await pathPresent(session.directory))
       ) {
         throw new Error("cannot report from a deleted checkout")
       }
@@ -4194,7 +4177,7 @@ test("an amendment architect's staged move out of the implementation is judged b
   )
   const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
   expect(await gitOk(integration, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
-  expect(await pathExists(join(integration, "src", "mathmod.ts"))).toBe(true)
+  expect(await pathPresent(join(integration, "src", "mathmod.ts"))).toBe(true)
 })
 
 test("a finding whose note cites the plan record, or whose file is a sibling plan, is fixed normally", async () => {
@@ -5386,9 +5369,9 @@ test(
     expect(report).toContain("no plan directory at docs/plans/0099-nope")
     // Nothing ran and no worktree was created.
     expect(h.api.prompts).toHaveLength(0)
-    expect(await pathExists(join(h.root, ".makina", "factory", "0001-add-math-module", "wt"))).toBe(
-      false,
-    )
+    expect(
+      await pathPresent(join(h.root, ".makina", "factory", "0001-add-math-module", "wt")),
+    ).toBe(false)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -5440,7 +5423,7 @@ test("preflight refuses dirty work without changing files, index, or history", a
   expect(await h.run()).toContain("working tree is not clean")
   expect((await sh(h.root, "git rev-parse HEAD")).output.trim()).toBe(before)
   expect((await sh(h.root, "git status --porcelain")).output).toBe(status)
-  expect(await pathExists(join(h.root, ".gitignore"))).toBe(false)
+  expect(await pathPresent(join(h.root, ".gitignore"))).toBe(false)
   expect(h.api.prompts).toEqual([])
 })
 
@@ -5522,7 +5505,7 @@ test("an existing plan branch that is not built on the pinned base is refused be
   expect(h.api.created).toEqual([])
   expect(await revParse(h.root, "plan/0001-add-math-module")).toBe(stale)
   expect(checkpoint.phase).toBe("failed")
-  expect(await pathExists(checkpoint.integrationWorktree)).toBe(false)
+  expect(await pathPresent(checkpoint.integrationWorktree)).toBe(false)
   // A resume meets the same ancestry refusal rather than a missing checkout.
   const resumed = await h.run().catch((error: unknown) => String(error))
   expect(resumed).toContain(
@@ -5592,7 +5575,7 @@ test(
         .some((entry) => String(entry.title).includes("0101-add-math-functions")),
     ).toBe(false)
     // The adopted landing's checkout and branch are cleaned up as a normal landing's are.
-    expect(await pathExists(interrupted.tasks[id].worktree)).toBe(false)
+    expect(await pathPresent(interrupted.tasks[id].worktree)).toBe(false)
     expect((await gitOk(h.root, ["branch", "--list", branch])).trim()).toBe("")
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -5728,7 +5711,7 @@ test("a base that moves after the run pins it refuses plan-branch creation befor
   let advanced = false
   // Once the fresh checkpoint has pinned the base, a concurrent commit moves the branch.
   const stub = spyOn(gitModule, "branchHead").mockImplementation(async (cwd, ref) => {
-    if (!advanced && cwd === h.root && ref === "main" && (await pathExists(checkpointFile))) {
+    if (!advanced && cwd === h.root && ref === "main" && (await pathPresent(checkpointFile))) {
       advanced = true
       await writeFile(join(h.root, "docs", "base-advance.md"), "unrelated base work\n")
       await gitOk(h.root, ["add", "docs/base-advance.md"])
@@ -6051,7 +6034,7 @@ test("a gate that edits the plan record and other files gets both repaired and r
       const checkout = checkoutOf(prompt)
       // The review sees the restored checkout, never the first sweep's byproducts.
       expect(await Bun.file(join(checkout, "README.md")).text()).not.toContain("gate byproduct")
-      expect(await pathExists(join(checkout, "gate-byproduct.txt"))).toBe(false)
+      expect(await pathPresent(join(checkout, "gate-byproduct.txt"))).toBe(false)
       return verdictReply("ACCEPT")
     },
   })
@@ -6084,7 +6067,7 @@ if (process.cwd().endsWith("/wt/plan")) {
     PLAN_ARCHITECTURE,
   )
   expect(await Bun.file(join(h.root, "README.md")).text()).not.toContain("gate byproduct")
-  expect(await pathExists(join(h.root, "gate-byproduct.txt"))).toBe(false)
+  expect(await pathPresent(join(h.root, "gate-byproduct.txt"))).toBe(false)
 })
 
 test("recurring plan drift exhausts existing integration rounds and preserves all landed tasks", async () => {
@@ -6894,7 +6877,7 @@ test(
     )
     expect(await h.run()).toStartWith("completed:")
     expect(resolutions).toBe(1)
-    expect(await pathExists(join(h.root, "README.md"))).toBe(false)
+    expect(await pathPresent(join(h.root, "README.md"))).toBe(false)
     const tasks = Object.values((await loadCheckpoint(h.root, PLAN_SLUG))?.tasks ?? {})
     expect(tasks.every((task) => (task.developerFailureCount ?? 0) === 0)).toBe(true)
   },
@@ -7627,7 +7610,7 @@ test("integration fixer failures clean up the session and persist a failed phase
     join(h.root, ".makina/factory/0001-add-math-module/state.json"),
   ).json()
   expect(state.phase).toBe("failed")
-  expect(await pathExists(join(h.root, ".makina/factory/0001-add-math-module/run.lock"))).toBe(
+  expect(await pathPresent(join(h.root, ".makina/factory/0001-add-math-module/run.lock"))).toBe(
     false,
   )
 })
@@ -7725,7 +7708,7 @@ test("a setup failure after acquiring the lock releases it for the next run", as
   const stopPath = stopRequestPath(h.root, "0001-add-math-module")
   await mkdir(join(stopPath, "blocker"), { recursive: true })
   await expect(h.run()).rejects.toThrow()
-  expect(await pathExists(join(h.root, ".makina/factory/0001-add-math-module/run.lock"))).toBe(
+  expect(await pathPresent(join(h.root, ".makina/factory/0001-add-math-module/run.lock"))).toBe(
     false,
   )
   expect(await loadCheckpoint(h.root, "0001-add-math-module")).toBeUndefined()
