@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { aggregateFailures, disposeInOrder, failAfterCleanup } from "../src/dispose.ts"
+import { aggregateFailures, disposeInOrder, failAfterCleanup, settleAll } from "../src/dispose.ts"
 
 test("ordered cleanup runs every later step after a failing one and still rejects", async () => {
   const order: string[] = []
@@ -103,4 +103,26 @@ test("aggregated failures keep every cause in order and name each one after the 
   expect(failure).toBeInstanceOf(AggregateError)
   expect(failure?.errors).toEqual([first, "plain reason"])
   expect(failure?.message).toBe("factory workers failed: first worker crashed; plain reason")
+})
+
+test("settling awaits every promise and aggregates rejections in order with a count-aware prefix", async () => {
+  await settleAll([Promise.resolve(1), undefined], "unused")
+  let lateSettled = false
+  const late = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => {
+    lateSettled = true
+  })
+  const first = new Error("first run failed")
+  const failure = await settleAll(
+    [Promise.reject(first), late, Promise.reject("second reason")],
+    (failed) => `cleanup failed for ${failed} run(s)`,
+  ).catch((error: unknown) => error)
+  expect(lateSettled).toBe(true)
+  expect(failure).toBeInstanceOf(AggregateError)
+  expect((failure as AggregateError).errors).toEqual([first, "second reason"])
+  expect((failure as AggregateError).message).toBe(
+    "cleanup failed for 2 run(s): first run failed; second reason",
+  )
+  await expect(settleAll([Promise.reject(first)], "workers failed")).rejects.toThrow(
+    "workers failed: first run failed",
+  )
 })

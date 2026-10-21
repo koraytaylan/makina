@@ -1,6 +1,6 @@
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { loadFactoryConfig } from "./config.ts"
-import { aggregateFailures } from "./dispose.ts"
+import { settleAll } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { ReadinessModelLookup } from "./feasibility.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
@@ -251,15 +251,10 @@ export class RepairAgents {
     const child = run.child
     run.child = undefined
     try {
-      const results = await Promise.allSettled([
-        run.driver?.dispose(),
-        child ? finishRoleSession(this.api, parentId, child) : undefined,
-      ])
-      const failures = results.flatMap((result) =>
-        result.status === "rejected" ? [result.reason] : [],
+      await settleAll(
+        [run.driver?.dispose(), child ? finishRoleSession(this.api, parentId, child) : undefined],
+        "repair subagent cleanup failed",
       )
-      const failure = aggregateFailures(failures, "repair subagent cleanup failed")
-      if (failure) throw failure
     } finally {
       if (this.runs.get(parentId) === run) this.runs.delete(parentId)
     }
@@ -268,18 +263,11 @@ export class RepairAgents {
   /** Stop coordinators and every nested role on plugin unload, retaining all transcripts. */
   async dispose(): Promise<void> {
     this.shutdown.abort()
-    const results = await Promise.allSettled(
-      [...this.runs].map(([id, run]) => this.cancelRun(id, run)),
-    )
-    const reasons = results.flatMap((result) =>
-      result.status === "rejected" ? [result.reason] : [],
-    )
     // Each reason is already a cancelRun AggregateError naming its own causes.
-    const failure = aggregateFailures(
-      reasons,
-      `repair subagent cleanup failed for ${reasons.length} run(s)`,
+    await settleAll(
+      [...this.runs].map(([id, run]) => this.cancelRun(id, run)),
+      (failed) => `repair subagent cleanup failed for ${failed} run(s)`,
     )
-    if (failure) throw failure
   }
 }
 

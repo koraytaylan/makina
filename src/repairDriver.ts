@@ -10,7 +10,7 @@ import {
 import { CHECKPOINT_FILE, factoryDir, factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
-import { aggregateFailures } from "./dispose.ts"
+import { settleAll } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { finishAfterTurn, implementingArchitectRules, settled } from "./factoryContext.ts"
 import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
@@ -331,17 +331,14 @@ export class RepairDriver implements TaskDriver {
    * @throws {AggregateError} When any child's finish could not be confirmed.
    */
   async dispose(): Promise<void> {
-    const ids = [...this.children]
-    const results = await Promise.allSettled(
-      ids.map((id) => finishRoleSession(this.api, this.options.parentId, id)),
+    await settleAll(
+      [...this.children].map((id) =>
+        finishRoleSession(this.api, this.options.parentId, id).then(() => {
+          this.children.delete(id)
+        }),
+      ),
+      "repair worker cleanup failed",
     )
-    const failures: unknown[] = []
-    results.forEach((result, index) => {
-      if (result.status === "fulfilled") this.children.delete(ids[index]!)
-      else failures.push(result.reason)
-    })
-    const failure = aggregateFailures(failures, "repair worker cleanup failed")
-    if (failure) throw failure
   }
 }
 

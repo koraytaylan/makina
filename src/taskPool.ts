@@ -1,4 +1,4 @@
-import { aggregateFailures } from "./dispose.ts"
+import { settleAll } from "./dispose.ts"
 import {
   type FactoryDeps,
   runStopRequested,
@@ -47,12 +47,7 @@ export async function runTaskWorkers(deps: FactoryDeps, context: TaskPoolContext
     { length: Math.min(config.concurrency, context.pool.queue.length) },
     () => runTaskWorker(deps, context),
   )
-  const results = await Promise.allSettled(workers)
-  const failures = results.flatMap((result) =>
-    result.status === "rejected" ? [result.reason] : [],
-  )
-  const failure = aggregateFailures(failures, "factory workers failed")
-  if (failure) throw failure
+  await settleAll(workers, "factory workers failed")
 }
 
 /** Claim dependency-ready tasks until stop or exhaustion; already claimed work finishes safely. */

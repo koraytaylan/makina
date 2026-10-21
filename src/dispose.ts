@@ -17,6 +17,25 @@ export function aggregateFailures(
 }
 
 /**
+ * Await every promise concurrently, then report all rejections together in order.
+ * @param prefix Names the failed work, or derives that name from the failure count.
+ * @throws {AggregateError} After every promise has settled, when any of them rejected.
+ */
+export async function settleAll(
+  promises: Iterable<unknown>,
+  prefix: string | ((failed: number) => string),
+): Promise<void> {
+  const failures = (await Promise.allSettled(promises)).flatMap((result) =>
+    result.status === "rejected" ? [result.reason] : [],
+  )
+  const failure = aggregateFailures(
+    failures,
+    typeof prefix === "function" ? prefix(failures.length) : prefix,
+  )
+  if (failure) throw failure
+}
+
+/**
  * Run teardown steps one after another in their given order. A failing step
  * never skips a later one, so later hooks are still released and later runs
  * still drained when an earlier step cannot finish.
