@@ -37,6 +37,7 @@ import { setupMakina } from "../src/plugin.ts"
 import type { KeyedSerializer } from "../src/sequential.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { removeFixtures } from "./execution.ts"
+import { MATH_ARCHITECTURE, MATH_TASK_PACKET, mathRepository } from "./planFixture.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 
 const TEST_TIMEOUT_MS = 30_000
@@ -93,22 +94,10 @@ afterEach(async () => {
 async function fixture(concurrency = 1): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "planning-test-"))
   roots.push(root)
-  await mkdir(join(root, ".makina"))
-  await writeFile(join(root, "README.md"), "# Fixture\n")
-  await mkdir(join(root, "checks"))
-  await writeFile(
-    join(root, "checks/math.ts"),
-    'import { add } from "../src/math.ts"; if (add(2, 3) !== 5) throw new Error("addition is incorrect");\n',
-  )
-  await writeFile(
-    join(root, ".makina", "factory.toml"),
+  await mathRepository(
+    root,
     `base_branch = "main"\nconcurrency = ${concurrency}\n[models]\narchitect = "test/architect#high"\nreviewer = "test/reviewer#medium"\n[caps]\nplan_critic_iterations = 2\nintegration_review_iterations = 2\n`,
   )
-  await gitOk(root, ["init", "-q", "-b", "main"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
-  await gitOk(root, ["config", "user.name", "Test"])
-  await gitOk(root, ["add", "README.md", ".makina/factory.toml", "checks/math.ts"])
-  await gitOk(root, ["commit", "-qm", "chore: fixture"])
   return root
 }
 
@@ -278,14 +267,14 @@ class PlanningApi implements SessionApi {
   private packetContent(): string {
     if (this.controls.has("invalidPacket")) return "invalid task"
     if (this.controls.has("precomplete"))
-      return taskPacket().replace("status: todo", "status: done")
+      return MATH_TASK_PACKET.replace("status: todo", "status: done")
     if (this.controls.has("missingTaskChecks")) {
-      return taskPacket().replace(
+      return MATH_TASK_PACKET.replace(
         "checks: [{name: addition, command: 'bun run checks/math.ts'}]\n",
         "",
       )
     }
-    return taskPacket()
+    return MATH_TASK_PACKET
   }
   private async authorPlan(session: FakeSession, text: string): Promise<string> {
     const match = planOwnerPattern.exec(text)
@@ -305,7 +294,7 @@ class PlanningApi implements SessionApi {
       join(path, "execution/math.ts"),
       "export function add(a: number, b: number): number { return a + b }\n",
     )
-    await writeFile(join(path, "ARCHITECTURE.md"), architecture())
+    await writeFile(join(path, "ARCHITECTURE.md"), MATH_ARCHITECTURE)
     await writeFile(
       join(path, "STATUS.md"),
       this.controls.has("precompletePlan")
@@ -317,7 +306,7 @@ class PlanningApi implements SessionApi {
       return "BLOCKED: packet delegation unavailable"
     }
     if (this.controls.has("selfAuthoredPacket")) {
-      await writeFile(join(path, "tasks", "0101-addition.md"), taskPacket())
+      await writeFile(join(path, "tasks", "0101-addition.md"), MATH_TASK_PACKET)
       return "BLOCKED: packet delegation unavailable"
     }
     if (this.controls.has("noDelegation")) return "BLOCKED: packet delegation unavailable"
@@ -360,7 +349,7 @@ class PlanningApi implements SessionApi {
       await writeFile(planPath, plan.replace(groupChecksLinePattern, ""))
     }
     if (this.controls.has("undelegatedPacket")) {
-      await writeFile(join(path, "tasks", "0102-extra.md"), taskPacket())
+      await writeFile(join(path, "tasks", "0102-extra.md"), MATH_TASK_PACKET)
     }
     if (this.controls.has("removedDelegatedPackets"))
       await rm(join(path, "tasks"), { recursive: true, force: true })
@@ -486,10 +475,6 @@ const REVIEW_FORMATS: Array<[string, (reply: string) => string]> = [
   ["proseReview", (reply) => `Review complete.\n${reply}\nEnd of review.`],
 ]
 
-function architecture(): string {
-  return "# Architecture\n\n## Invariants\n\n| id | invariant | guards | enforced at |\n|---|---|---|---|\n| INV-1 | Addition is exact | `export function add(` | checks/math.ts |\n\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| addition | Integer addition with no shared state | Existing TypeScript arithmetic supports a plus b | baseline |\n\n## State\n\nNone — pure functions.\n\n## Untrusted inputs\n\nNone — integer inputs only.\n"
-}
-
 test(
   "planning refuses a failed feasibility witness before independent review or readiness",
   async () => {
@@ -529,10 +514,6 @@ test(
   },
   TEST_TIMEOUT_MS,
 )
-
-function taskPacket(): string {
-  return "---\nid: addition\ntitle: Add integer addition\nworkstream: '0001'\nkind: task\ndepends_on: []\ngated: false\ntouches:\n  - src/math.ts\nstatus: todo\nmerged_as: ''\nchecks: [{name: addition, command: 'bun run checks/math.ts'}]\n---\n# Addition\n\n**Steps:**\n1. Create `src/math.ts` exporting `add(a, b)`.\n\n- **Done when:** `bun run checks/math.ts` exits 0 proving `add(2, 3) === 5`. [INV-1]\n"
-}
 
 function plannerFor(root: string): { api: PlanningApi; planner: Planning } {
   const api = new PlanningApi(root)
