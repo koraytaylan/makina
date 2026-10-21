@@ -290,7 +290,7 @@ function killGroup(pid: number): string | undefined {
   try {
     process.kill(-pid, "SIGKILL")
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") return (error as Error).message
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") return errorMessage(error)
   }
   return undefined
 }

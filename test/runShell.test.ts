@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { access, mkdtemp, realpath } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -251,6 +251,26 @@ test("explicit task-tool cancellation kills the gate process group", async () =>
     encoding: "utf8",
   }).stdout.trim()
   expect(status === "" || status.startsWith("Z")).toBe(true)
+})
+
+test("a non-Error group-kill failure still reaches the gate diagnostics", async () => {
+  const kill = process.kill.bind(process)
+  // The group really dies, then the kill reports a thrown non-Error value.
+  const spy = spyOn(process, "kill").mockImplementation((pid: number, signal?: string | number) => {
+    const delivered = kill(pid, signal)
+    if (pid < 0 && signal === "SIGKILL") throw "kill denied"
+    return delivered
+  })
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  try {
+    const result = await runShell(process.cwd(), "sleep 60 & wait", controller.signal)
+    expect(result.code).toBe(INTERRUPTED_EXIT_CODE)
+    expect(result.output).toContain("gate process group could not be terminated: kill denied")
+  } finally {
+    clearTimeout(timer)
+    spy.mockRestore()
+  }
 })
 
 test("an already interrupted gate never starts", async () => {
