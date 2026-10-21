@@ -1,0 +1,52 @@
+import { expect, test } from "bun:test"
+import { SessionLostError, SessionTurnError } from "../src/sessions.ts"
+import { classifyWorkerError, classifyWorkerReply } from "../src/taskRun.ts"
+import { completeReport, failedReport } from "./developerReport.ts"
+
+const MISSING = "Worker did not return a valid report."
+
+test("a complete worker report needs no reroute", () => {
+  expect(classifyWorkerReply(completeReport("proof passed: 1 passed"), MISSING)).toBeUndefined()
+})
+
+test("a reply without a valid report retries with the caller's own missing-report evidence", () => {
+  expect(classifyWorkerReply("done, trust me", MISSING)).toEqual({
+    route: "retry",
+    evidence: MISSING,
+  })
+  expect(classifyWorkerReply("", "Conflict worker did not return a valid report.")).toEqual({
+    route: "retry",
+    evidence: "Conflict worker did not return a valid report.",
+  })
+})
+
+test("an ordinary failed report retries with its reason and every failed check", () => {
+  const reply = failedReport("API rejects nulls", ["Used the API"], ["proof: exit 1", "lint: 2"])
+  expect(classifyWorkerReply(reply, MISSING)).toEqual({
+    route: "retry",
+    evidence: "API rejects nulls\nproof: exit 1\nlint: 2",
+  })
+})
+
+test("a reported plan blocker escalates with its reason and every failed check", () => {
+  const reply = JSON.stringify({
+    ...JSON.parse(failedReport("Criteria contradict", ["Read the plan"], ["gate A vs gate B"])),
+    blocker: "plan",
+  })
+  expect(classifyWorkerReply(reply, MISSING)).toEqual({
+    route: "escalate",
+    evidence: "Plan contract blocker: Criteria contradict\ngate A vs gate B",
+  })
+})
+
+test("a terminal provider turn failure escalates and any other failure retries, under the caller's prefix", () => {
+  expect(
+    classifyWorkerError(new SessionTurnError("quota exhausted"), "Conflict worker failed"),
+  ).toEqual({ route: "escalate", evidence: "Conflict worker failed: quota exhausted" })
+  expect(classifyWorkerError(new Error("socket closed"), "Implementation session failed")).toEqual({
+    route: "retry",
+    evidence: "Implementation session failed: socket closed",
+  })
+  // Recoverable sessions are the callers' to rethrow; reaching here they only retry, never escalate.
+  expect(classifyWorkerError(new SessionLostError("gone"), "X").route).toBe("retry")
+})

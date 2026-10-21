@@ -388,15 +388,69 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   log(`task ${task.id}: retrying with a fresh budget`)
 }
 
-function createDevelopPacket(context: TaskRunContext): string {
+/**
+ * The implementation brief for the task's current owner: the architect
+ * takeover packet once the architect owns implementation, otherwise the
+ * developer brief, both naming the owner's own makina_verify check catalog.
+ * Ordinary implementation and conflict resolution share this one choice.
+ */
+function implementationBrief(context: TaskRunContext): string {
   const { deps, task, worktree, instructions } = context
-  return developBriefPacket({
+  const role = implementationRole(context)
+  const input = {
     plan: deps.plan,
     task,
     worktree,
     instructions,
-    checks: implementationChecks(context, "developer"),
-  })
+    checks: implementationChecks(context, role),
+  }
+  return role === "architect" ? architectTakeoverPacket(input) : developBriefPacket(input)
+}
+
+/**
+ * Where a failed implementation turn goes: a structural blocker escalates to
+ * one architect owner, an ordinary failure spends a retry.
+ */
+export interface WorkerReroute {
+  route: "escalate" | "retry"
+  evidence: string
+}
+
+/**
+ * Classify an implementation worker's reply. A reported plan blocker
+ * escalates; a FAILED report, or a reply without a valid report, retries.
+ * Both ordinary implementation and conflict resolution route through this one
+ * rule set so the blocker policy cannot drift between them.
+ * @param reply The worker's raw reply text.
+ * @param missingReportEvidence Evidence recorded when the reply has no valid report.
+ * @returns The reroute, or undefined when the report claims success.
+ */
+export function classifyWorkerReply(
+  reply: string,
+  missingReportEvidence: string,
+): WorkerReroute | undefined {
+  const report = parseDeveloperReport(reply)
+  if (!report) return { route: "retry", evidence: missingReportEvidence }
+  const detail = `${report.reason}\n${report.failed.join("\n")}`
+  if (report.blocker === "plan") {
+    return { route: "escalate", evidence: `Plan contract blocker: ${detail}` }
+  }
+  if (report.status === "FAILED") return { route: "retry", evidence: detail }
+  return undefined
+}
+
+/**
+ * Classify an implementation worker's thrown turn failure. Callers rethrow
+ * stops and recoverable sessions first; what remains is a terminal provider
+ * failure, which escalates, or an ordinary failure, which retries.
+ * @param error The non-recoverable error the worker turn threw.
+ * @param prefix The caller's evidence prefix naming the failed worker.
+ */
+export function classifyWorkerError(error: unknown, prefix: string): WorkerReroute {
+  return {
+    route: error instanceof SessionTurnError ? "escalate" : "retry",
+    evidence: `${prefix}: ${errorMessage(error)}`,
+  }
 }
 
 function implementationRole(context: TaskRunContext): "developer" | "architect" {
@@ -723,54 +777,65 @@ async function advanceTaskImplementation(
   instructions: string,
 ): Promise<TaskProgress> {
   const { context } = state
-  const packet =
-    implementationRole(context) === "architect"
-      ? architectTakeoverPacket({
-          plan: context.deps.plan,
-          task: context.task,
-          worktree: context.worktree,
-          instructions: context.instructions,
-          checks: implementationChecks(context, "architect"),
-        })
-      : createDevelopPacket(context)
-  const prompt = focusedPacket(`${packet}\n\n${failureHistoryPacket(context.tstate)}`, instructions)
+  const prompt = focusedPacket(
+    `${implementationBrief(context)}\n\n${failureHistoryPacket(context.tstate)}`,
+    instructions,
+  )
   let reply: string
   try {
     reply = await developTask(context, prompt, instructions)
   } catch (error) {
     await rethrowIfStopping(context.deps, error)
     if (isRecoverableRoleSession(error)) throw error
-    if (error instanceof SessionTurnError)
-      return escalateTaskBlocker(
-        state,
-        "develop",
-        `Implementation session failed: ${errorMessage(error)}`,
-      )
-    return retryTaskImplementation(
-      state,
-      "develop",
-      `Implementation session failed: ${errorMessage(error)}`,
-    )
+    return rerouteTask(state, classifyWorkerError(error, "Implementation session failed"))
   }
-  const report = parseDeveloperReport(reply)
-  if (report?.blocker === "plan") {
-    return escalateTaskBlocker(
-      state,
-      "develop",
-      `Plan contract blocker: ${report.reason}\n${report.failed.join("\n")}`,
-    )
-  }
-  if (!report || report.status === "FAILED") {
-    return retryTaskImplementation(
-      state,
-      "develop",
-      report
-        ? `${report.reason}\n${report.failed.join("\n")}`
-        : "Implementation did not return a valid report with attempted approaches and failure diagnostics.",
-    )
-  }
+  const reroute = classifyWorkerReply(
+    reply,
+    "Implementation did not return a valid report with attempted approaches and failure diagnostics.",
+  )
+  if (reroute) return rerouteTask(state, reroute)
   state.stage = "gate"
   return taskProgress(state, reply)
+}
+
+/** Send a failed implementation turn to its classified escalation or retry path. */
+function rerouteTask(state: TaskDriveState, reroute: WorkerReroute): Promise<TaskProgress> {
+  return reroute.route === "escalate"
+    ? escalateTaskBlocker(state, "develop", reroute.evidence)
+    : retryTaskImplementation(state, "develop", reroute.evidence)
+}
+
+/** Append one failed implementation attempt, with its instructions, report and host evidence, to the task's durable history. */
+function recordDeveloperFailure(
+  tstate: TaskCheckpoint,
+  stage: DeveloperFailure["stage"],
+  evidence: string,
+): void {
+  const failures = tstate.developerFailures ?? []
+  failures.push({
+    stage,
+    instructions: tstate.implementation?.instructions ?? "",
+    report: tstate.implementation?.report || NO_IMPLEMENTATION_REPLY,
+    evidence,
+  })
+  tstate.developerFailures = failures
+}
+
+/**
+ * Move the task to its next implementation stage: persist the stage (and any
+ * state the caller set beforehand) in the checkpoint before retiring the
+ * current developer session, then announce the stage.
+ */
+async function enterTaskStage(
+  state: TaskDriveState,
+  stage: TaskDriveState["stage"],
+): Promise<void> {
+  const { context } = state
+  state.stage = stage
+  context.tstate.stage = stage
+  await saveCheckpoint(context.deps.root, context.checkpoint)
+  await removeDeveloper(context)
+  await taskStage(context.deps, stage)
 }
 
 /** Structural blockers get one editable architect owner, never another developer or implicit plan amendment. */
@@ -780,15 +845,8 @@ async function escalateTaskBlocker(
   evidence: string,
 ): Promise<TaskProgress> {
   const { context } = state
-  const { tstate, deps, checkpoint } = context
-  const failures = tstate.developerFailures ?? []
-  failures.push({
-    stage,
-    instructions: tstate.implementation?.instructions ?? "",
-    report: tstate.implementation?.report || NO_IMPLEMENTATION_REPLY,
-    evidence,
-  })
-  tstate.developerFailures = failures
+  const { tstate } = context
+  recordDeveloperFailure(tstate, stage, evidence)
   if (implementationRole(context) === "architect") {
     return terminalTaskProgress(
       await failTask(
@@ -798,13 +856,9 @@ async function escalateTaskBlocker(
     )
   }
   tstate.architectTakenOver = true
-  tstate.stage = "architect"
-  state.stage = "architect"
   state.accepted = false
   state.acceptedHead = undefined
-  await saveCheckpoint(deps.root, checkpoint)
-  await removeDeveloper(context)
-  await taskStage(deps, "architect")
+  await enterTaskStage(state, "architect")
   return taskProgress(
     state,
     `Architect resolution required: diagnose the blocker and implement a solution within the approved contract; do not amend requirements, waive gates, change pinned models or approve your own work.\n${failureHistoryPacket(tstate)}`,
@@ -841,14 +895,7 @@ async function retryTaskImplementation(
   const { context } = state
   const { deps, tstate, checkpoint } = context
   if (stage !== "develop") await collectFailureDiagnosis(context, evidence)
-  const failures = tstate.developerFailures ?? []
-  failures.push({
-    stage,
-    instructions: tstate.implementation?.instructions ?? "",
-    report: tstate.implementation?.report || NO_IMPLEMENTATION_REPLY,
-    evidence,
-  })
-  tstate.developerFailures = failures
+  recordDeveloperFailure(tstate, stage, evidence)
   if (context.task.role === "architect") {
     return retryAssignedArchitect(state, evidence)
   }
@@ -863,15 +910,11 @@ async function retryTaskImplementation(
   }
   tstate.developerFailureCount = (tstate.developerFailureCount ?? 0) + 1
   tstate.architectTakenOver = developerBudgetExhausted(context)
-  state.stage = tstate.architectTakenOver ? "architect" : "develop"
-  tstate.stage = state.stage
-  await saveCheckpoint(deps.root, checkpoint)
-  await removeDeveloper(context)
   const decision = tstate.architectTakenOver
     ? "Developer retry budget exhausted; advance to let the architect implement this task itself with the entire failure history."
     : `Fresh developer retry ${tstate.developerFailureCount}/${deps.config.developerRetries}; include the failure reason and a corrective direction in your next instructions.`
   deps.log(`task ${context.task.id}: ${decision}`)
-  await taskStage(deps, state.stage)
+  await enterTaskStage(state, tstate.architectTakenOver ? "architect" : "develop")
   return taskProgress(state, `${decision}\n${failureHistoryPacket(tstate)}`)
 }
 
@@ -898,11 +941,7 @@ async function retryAssignedArchitect(
       ),
     )
   }
-  state.stage = "architect"
-  tstate.stage = "architect"
-  await saveCheckpoint(deps.root, checkpoint)
-  await removeDeveloper(context)
-  await taskStage(deps, "architect")
+  await enterTaskStage(state, "architect")
   return taskProgress(
     state,
     `Assigned architect correction ${tstate.developerFailureCount}/${deps.config.developerRetries}; retain architect implementation ownership.\n${failureHistoryPacket(tstate)}`,
@@ -1434,17 +1473,8 @@ async function runConflictImplementation(
   context: TaskRunContext,
   conflicts: string[],
 ): Promise<boolean> {
-  const { deps, task, worktree, instructions, tstate } = context
-  const role = implementationRole(context)
-  const input = {
-    plan: deps.plan,
-    task,
-    worktree,
-    instructions,
-    checks: implementationChecks(context, role),
-  }
-  const brief = role === "architect" ? architectTakeoverPacket(input) : developBriefPacket(input)
-  const packet = `${resolveConflictPacket(conflicts, worktree)}\n\n${brief}\n\n${failureHistoryPacket(tstate)}`
+  const { deps, worktree, tstate } = context
+  const packet = `${resolveConflictPacket(conflicts, worktree)}\n\n${implementationBrief(context)}\n\n${failureHistoryPacket(tstate)}`
   let reply: string
   try {
     reply = await developTask(
@@ -1460,30 +1490,18 @@ async function runConflictImplementation(
       await abortConflictMerge(worktree)
       throw error
     }
-    const evidence = `Conflict worker failed: ${errorMessage(error)}`
-    if (error instanceof SessionTurnError) return escalateConflictBlocker(context, evidence)
-    return retryConflictImplementation(context, evidence)
+    return rerouteConflict(context, classifyWorkerError(error, "Conflict worker failed"))
   }
-  const report = parseDeveloperReport(reply)
-  if (report?.blocker === "plan") {
-    return escalateConflictBlocker(
-      context,
-      `Plan contract blocker: ${report.reason}\n${report.failed.join("\n")}`,
-    )
-  }
-  if (!report || report.status === "FAILED") {
-    return retryConflictImplementation(
-      context,
-      report
-        ? `${report.reason}\n${report.failed.join("\n")}`
-        : "Conflict worker did not return a valid implementation report.",
-    )
-  }
+  const reroute = classifyWorkerReply(
+    reply,
+    "Conflict worker did not return a valid implementation report.",
+  )
+  if (reroute) return rerouteConflict(context, reroute)
   const unresolved = await conflictMarkerPaths(worktree, conflicts)
   if (unresolved.length === 0) return true
   const evidence = `Unresolved conflict markers remain in: ${unresolved.join(", ")}`
   await collectFailureDiagnosis(context, evidence)
-  return retryConflictImplementation(context, evidence)
+  return rerouteConflict(context, { route: "retry", evidence })
 }
 
 /** The conflicted paths whose resolved content still carries a Git conflict marker. */
@@ -1515,27 +1533,15 @@ async function abortConflictMerge(worktree: string): Promise<void> {
   await gitOk(worktree, ["merge", "--abort"])
 }
 
-/** A structural conflict blocker gets one architect owner without spending a developer retry. */
-async function escalateConflictBlocker(context: TaskRunContext, evidence: string): Promise<false> {
+/**
+ * Abandon the replayed merge and send a failed conflict worker to its
+ * classified path: a structural blocker gets one architect owner without
+ * spending a developer retry, an ordinary failure spends one.
+ * @returns False, since the conflict stays unresolved; a terminal task failure throws.
+ */
+async function rerouteConflict(context: TaskRunContext, reroute: WorkerReroute): Promise<false> {
   await abortConflictMerge(context.worktree)
-  throwIfTerminal(
-    await escalateTaskBlocker({ context, stage: "develop", accepted: false }, "develop", evidence),
-  )
-  return false
-}
-
-async function retryConflictImplementation(
-  context: TaskRunContext,
-  evidence: string,
-): Promise<false> {
-  await abortConflictMerge(context.worktree)
-  throwIfTerminal(
-    await retryTaskImplementation(
-      { context, stage: "develop", accepted: false },
-      "develop",
-      evidence,
-    ),
-  )
+  throwIfTerminal(await rerouteTask({ context, stage: "develop", accepted: false }, reroute))
   return false
 }
 
