@@ -238,6 +238,57 @@ test("unreadable plan, draft and planning directories stay visible beside readab
   })
 })
 
+/** A repository with one linked worktree, each keying its own planning directory. */
+async function linkedCheckoutFixture(label: string): Promise<{ bases: string[] }> {
+  root = join(tmpdir(), `makina-dashboard-${label}-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-state-${crypto.randomUUID()}`)
+  process.env.XDG_STATE_HOME = draftsBase
+  process.env.MAKINA_DRAFTS_DIR = join(draftsBase, "drafts")
+  await mkdir(root, { recursive: true })
+  await writeFile(join(root, "README.md"), "# Fixture")
+  await gitOk(root, ["init", "-q", "-b", "main"])
+  await gitOk(root, ["config", "user.email", "test@example.com"])
+  await gitOk(root, ["config", "user.name", "Test"])
+  await gitOk(root, ["add", "README.md"])
+  await gitOk(root, ["commit", "-qm", "test: seed"])
+  const linked = join(draftsBase, "linked")
+  await gitOk(root, ["worktree", "add", "-q", "-b", "feature", linked])
+  const bases = [planningDirectory(root), planningDirectory(linked)]
+  await Promise.all(bases.map((base) => mkdir(dirname(base), { recursive: true })))
+  return { bases }
+}
+
+test("unlistable planning directories in several checkouts name every cause in one entry", async () => {
+  const { bases } = await linkedCheckoutFixture("unlistable-bases")
+  // A regular file where a directory is expected fails with ENOTDIR, never ENOENT.
+  await Promise.all(bases.map((base) => writeFile(base, "not a directory")))
+  const plans = await loadDashboardPlans(root)
+  const unreadable = plans.filter((plan) => plan.slug === "plans/planning-records")
+  expect(unreadable).toHaveLength(1)
+  const causes = unreadable[0]?.checkpointError?.split("; ") ?? []
+  expect(causes).toHaveLength(bases.length)
+  expect(causes).toEqual(causes.toSorted((left, right) => (left < right ? -1 : 1)))
+  for (const base of bases) {
+    expect(causes.some((cause) => cause.includes("ENOTDIR") && cause.includes(base))).toBe(true)
+  }
+  for (const cause of causes) {
+    expect(cause).toStartWith("planning records unreadable: ")
+  }
+})
+
+test("same-named invalid planning records in two checkouts name both causes in one entry", async () => {
+  const { bases } = await linkedCheckoutFixture("same-named-records")
+  await Promise.all(bases.map((base) => mkdir(base, { recursive: true })))
+  await writeFile(join(bases[0] ?? "", "broken.json"), "{not json")
+  await writeFile(join(bases[1] ?? "", "broken.json"), JSON.stringify({ branch: 1 }))
+  const plans = await loadDashboardPlans(root)
+  const broken = plans.filter((plan) => plan.slug === "plans/broken")
+  expect(broken).toHaveLength(1)
+  const causes = broken[0]?.checkpointError?.split("; invalid planning record: ") ?? []
+  expect(causes).toHaveLength(bases.length)
+  expect(broken[0]?.checkpointError).toStartWith("invalid planning record: broken.json: ")
+})
+
 async function writeDashboardFixtures(
   published: string,
   staged: string,

@@ -495,17 +495,40 @@ async function readPendingPlanningRecords(
     (await displayPlanningRecordBases(root)).map((base) => readPendingPlanningBase(root, base)),
   )
   // Bases are distinct, so valid records cannot repeat (each names its own
-  // directory), but same-named invalid files would share one visible slug.
-  const invalid = new Map<string, DashboardPlan>()
-  for (const plan of listings.flatMap((listing) => listing.invalid)) {
-    if (!invalid.has(plan.slug)) {
-      invalid.set(plan.slug, plan)
-    }
-  }
+  // directory), but unlistable bases share the stand-in slug and same-named
+  // invalid files share one visible slug; such entries merge into one whose
+  // cause names every distinct failure, so no checkout's cause is hidden.
   return {
     batches: listings.flatMap((listing) => listing.batches),
-    invalid: [...invalid.values()],
+    invalid: mergeInvalidRecordPlans(listings.flatMap((listing) => listing.invalid)),
   }
+}
+
+/** Separates the distinct causes of invalid entries merged under one slug. */
+const MERGED_CAUSE_SEPARATOR = "; "
+
+/**
+ * Merge invalid entries sharing one slug into the first of them, whose cause
+ * becomes every distinct cause, de-duplicated and sorted by code unit so the
+ * merged text is deterministic whatever order the bases were listed in.
+ */
+function mergeInvalidRecordPlans(plans: readonly DashboardPlan[]): DashboardPlan[] {
+  const bySlug = new Map<string, { plan: DashboardPlan; causes: Set<string> }>()
+  for (const plan of plans) {
+    const kept = bySlug.get(plan.slug) ?? { plan, causes: new Set<string>() }
+    if (plan.checkpointError !== undefined) {
+      kept.causes.add(plan.checkpointError)
+    }
+    bySlug.set(plan.slug, kept)
+  }
+  return [...bySlug.values()].map(({ plan, causes }) =>
+    causes.size <= 1
+      ? plan
+      : {
+          ...plan,
+          checkpointError: [...causes].toSorted(compareCodeUnits).join(MERGED_CAUSE_SEPARATOR),
+        },
+  )
 }
 
 /**
