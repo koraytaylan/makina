@@ -62,6 +62,26 @@ export interface GateExecution {
   basis: string
 }
 
+/**
+ * Fail `execution` with `violations` appended to its output, fingerprinting the
+ * failure from the extended basis exactly like the gate's own.
+ */
+export function failedExecution(
+  { result, basis }: GateExecution,
+  ...violations: string[]
+): GateExecution {
+  const nextBasis = [basis, ...violations].join("\n")
+  return {
+    result: {
+      ...result,
+      passed: false,
+      output: [result.output, ...violations].join("\n"),
+      fingerprint: failureFingerprint(nextBasis),
+    },
+    basis: nextBasis,
+  }
+}
+
 /** Why a proof cannot accept a checkout whose declared inputs changed while its gate ran. */
 const INPUTS_CHANGED_MESSAGE =
   "Declared verification inputs changed during execution; this proof cannot accept the checkout."
@@ -340,7 +360,7 @@ async function executeVerified(
   options: { digest: string; key: string; signal?: AbortSignal },
 ): Promise<GateResult> {
   const { digest, key, signal } = options
-  const { result, basis } = await execute()
+  const execution = await execute()
   signal?.throwIfAborted()
   let change: string | undefined
   try {
@@ -349,16 +369,9 @@ async function executeVerified(
     if (signal?.aborted) throw error
     change = `Declared verification inputs changed during execution: ${errorMessage(error)}; this proof cannot accept the checkout.`
   }
-  if (change !== undefined) {
-    return {
-      ...result,
-      passed: false,
-      output: `${result.output}\n${change}`,
-      fingerprint: failureFingerprint(`${basis}\n${change}`),
-    }
-  }
-  if (result.passed) storeProof(key, result)
-  return result
+  if (change !== undefined) return failedExecution(execution, change).result
+  if (execution.result.passed) storeProof(key, execution.result)
+  return execution.result
 }
 
 /**

@@ -12,6 +12,8 @@ import {
   architectVerificationRules,
   bindVerification,
   clearVerification,
+  failedExecution,
+  failureFingerprint,
   type GateExecution,
   MAX_CACHED_PROOFS,
   reusableProof,
@@ -608,4 +610,26 @@ test("an input swapped while its proof key is computed is named by its declared 
   } finally {
     swapped.mockRestore()
   }
+})
+
+test("failedExecution appends violations to output and identity basis alike", () => {
+  const execution: GateExecution = {
+    result: { passed: true, output: "gate output (bounded)", timedOut: false },
+    basis: "gate header\nfull tail",
+  }
+  const failed = failedExecution(execution, "first violation", "second violation")
+  const basis = "gate header\nfull tail\nfirst violation\nsecond violation"
+  expect(failed).toEqual({
+    result: {
+      passed: false,
+      output: "gate output (bounded)\nfirst violation\nsecond violation",
+      timedOut: false,
+      fingerprint: failureFingerprint(basis),
+    },
+    basis,
+  })
+  // Extending an already extended execution keeps one identity for the same violations.
+  expect(
+    failedExecution(failedExecution(execution, "first violation"), "second violation"),
+  ).toEqual(failed)
 })

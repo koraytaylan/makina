@@ -14,6 +14,7 @@ import { findSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
 import { isUtf8Continuation } from "./utf8.ts"
 import {
+  failedExecution,
   failureFingerprint,
   type GateExecution,
   reusableProof,
@@ -109,20 +110,15 @@ async function preparedGate(
       signal?.throwIfAborted()
       preparationRan = true
       const before = await preparationState(worktree)
-      const { result, basis } = await runGate(setup, worktree, log, signal)
+      const execution = await runGate(setup, worktree, log, signal)
       const violation = preparationViolation(before, await preparationState(worktree))
       if (violation) {
         const message = `Preparation '${setup.name}' changed ${violation}; only ignored dependency/build output is allowed.`
-        return {
-          ...result,
-          passed: false,
-          output: `${result.output}\n${message}`,
-          fingerprint: failureFingerprint(`${basis}\n${message}`),
-        }
+        return failedExecution(execution, message).result
       }
-      if (!result.passed) return result
+      if (!execution.result.passed) return execution.result
       prepared.add(key)
-      preparationEvidence.push(result.output)
+      preparationEvidence.push(execution.result.output)
     },
   )
   if (setupFailure) return setupFailure
@@ -177,7 +173,6 @@ async function checkedGate(
 ): Promise<GateExecution> {
   const before = await gateGuardState(worktree)
   const run = await runGate(gate, worktree, log, signal)
-  const { result, basis } = run
   const after = await gateGuardState(worktree)
   const violations = [
     ...(after.checkout === before.checkout ? [] : [await checkoutViolation(gate, worktree)]),
@@ -189,16 +184,7 @@ async function checkedGate(
   ]
   if (!violations.length) return run
   log(`gate '${gate.name}': changed project files or Git state`)
-  const violationBasis = [basis, ...violations].join("\n")
-  return {
-    result: {
-      ...result,
-      passed: false,
-      output: [result.output, ...violations].join("\n"),
-      fingerprint: failureFingerprint(violationBasis),
-    },
-    basis: violationBasis,
-  }
+  return failedExecution(run, ...violations)
 }
 
 /** Describe a checkout change by gate name with a locale-independent status listing. */
