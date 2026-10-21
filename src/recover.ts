@@ -156,7 +156,7 @@ export async function verifiedExecutionBaseline(
       ref: base,
       approvalRef: base,
       unchanged: async () => {
-        await assertBaselineCheckout(root, config.baseBranch, base)
+        await assertBaselineCheckout(root, config.baseBranch, base, "during readiness proof")
         if (JSON.stringify(await loadCheckpoint(root, plan.slug)) !== JSON.stringify(checkpoint))
           throw new Error("Execution baseline changed during readiness proof")
       },
@@ -184,7 +184,7 @@ export async function verifiedExecutionBaseline(
     approvalRef: base,
     unchanged: async () => {
       // Re-load and re-verify everything: this proves nothing changed after admission.
-      await assertBaselineCheckout(root, config.baseBranch, base)
+      await assertBaselineCheckout(root, config.baseBranch, base, "during readiness proof")
       if (
         (await revParse(checkout.path, "HEAD")) !== integration ||
         JSON.stringify(await loadCheckpoint(root, plan.slug)) !== JSON.stringify(checkpoint)
@@ -261,25 +261,40 @@ async function projectedExecutionRef(
     checkpoint.base,
     context,
   )
-  return (
-    await gitOk(root, [
-      "commit-tree",
-      tree,
-      "-p",
-      head,
-      "-m",
-      "chore: disposable execution-record projection",
-    ])
-  ).trim()
+  return commitTree(root, tree, [head], "chore: disposable execution-record projection")
 }
 
-async function assertBaselineCheckout(root: string, branch: string, head: string): Promise<void> {
+/**
+ * Create a commit object for `tree` without touching any ref, index or working tree.
+ * @param parents Parent commits in order; the first is the first parent.
+ * @returns The new commit's object ID.
+ */
+async function commitTree(
+  cwd: string,
+  tree: string,
+  parents: readonly string[],
+  message: string,
+): Promise<string> {
+  const parentArgs = parents.flatMap((parent) => ["-p", parent])
+  return (await gitOk(cwd, ["commit-tree", tree, ...parentArgs, "-m", message])).trim()
+}
+
+/**
+ * Fail closed unless the base checkout still sits clean on the expected branch and head.
+ * @param when Names the phase being guarded, so a stop reports its actual cause.
+ */
+async function assertBaselineCheckout(
+  root: string,
+  branch: string,
+  head: string,
+  when: string,
+): Promise<void> {
   if (
     (await revParse(root, "HEAD")) !== head ||
     (await currentBranch(root)) !== branch ||
     !(await statusClean(root))
   )
-    throw new Error("Execution baseline checkout changed during readiness proof")
+    throw new Error(`Execution baseline checkout changed ${when}`)
 }
 
 /**
@@ -348,7 +363,12 @@ export async function preserveIntegrationEdits(
   const admission = await verifyFactoryRunAdmission(root, plan, config)
   const { checkpoint } = admission
   if (!checkpoint || checkpoint.phase === "landed") return
-  await assertBaselineCheckout(root, config.baseBranch, checkpoint.base)
+  await assertBaselineCheckout(
+    root,
+    config.baseBranch,
+    checkpoint.base,
+    "before preserving interrupted integration edits",
+  )
   const checkout = admission.checkouts[0]!
   const overlay = await integrationOverlay(root, plan, admission)
   if (!overlay) return
@@ -387,16 +407,12 @@ async function preserveIntegrationIndex(checkout: CheckoutPath, snapshot: string
   const head = await revParse(checkout.path, "HEAD")
   const tree = (await gitOk(checkout.path, ["write-tree"])).trim()
   if (tree === (await revParse(checkout.path, "HEAD^{tree}"))) return
-  const staged = (
-    await gitOk(checkout.path, [
-      "commit-tree",
-      tree,
-      "-p",
-      head,
-      "-m",
-      "chore: preserve unaccepted integration staging",
-    ])
-  ).trim()
+  const staged = await commitTree(
+    checkout.path,
+    tree,
+    [head],
+    "chore: preserve unaccepted integration staging",
+  )
   if ((await integrationEditsSnapshot(checkout.path)) !== snapshot)
     throw new Error("Interrupted integration index changed before preserving")
   await gitOk(checkout.path, ["update-ref", `refs/heads/${checkout.branch}`, staged, head])
@@ -803,16 +819,7 @@ async function recoveryTree(
     recordPath.slice(0, -1),
     new Map([[recordPath.at(-1)!, { type: "tree", oid: context.records }]]),
   )
-  const parent = (
-    await gitOk(root, [
-      "commit-tree",
-      aligned,
-      "-p",
-      head,
-      "-m",
-      "fix(factory): refresh recovery records",
-    ])
-  ).trim()
+  const parent = await commitTree(root, aligned, [head], "fix(factory): refresh recovery records")
   const merged = await mergedRecoveryTree(root, parent, base, label)
   const notes = await runNotesBlob(root, head, context)
   const tree = await editTree(
@@ -976,18 +983,13 @@ async function advanceCheckout(
     (await isAncestor(checkout.path, base, checkout.head))
   )
     return
-  const commit = (
-    await gitOk(checkout.path, [
-      "commit-tree",
-      tree,
-      "-p",
-      checkout.head,
-      "-p",
-      base,
-      "-m",
-      "fix(factory): recover published plan baseline",
-    ])
-  ).trim()
+  // The checkout head stays first parent so the fast-forward keeps its first-parent history.
+  const commit = await commitTree(
+    checkout.path,
+    tree,
+    [checkout.head, base],
+    "fix(factory): recover published plan baseline",
+  )
   await gitOk(checkout.path, ["merge", "--ff-only", commit])
   if (
     (await revParse(checkout.path, "HEAD^{tree}")) !== tree ||

@@ -326,6 +326,21 @@ test.each([
   expect(await revParse(h.root, "HEAD")).toBe(h.published)
 })
 
+test.each(["base-dirty", "base-branch"])(
+  "base checkout drift (%s) names the preservation phase, not a readiness proof",
+  async (kind) => {
+    const h = await completedFixture()
+    await writeFile(join(h.path, "unaccepted.ts"), "preserve this work\n")
+    if (kind === "base-dirty") await writeFile(join(h.root, "user.ts"), "unrelated user work\n")
+    if (kind === "base-branch") await gitOk(h.root, ["checkout", "-b", "other-base"])
+    const failure = preserveIntegrationEdits(h.root, h.plan, h.config)
+    await expect(failure).rejects.toThrow(
+      "Execution baseline checkout changed before preserving interrupted integration edits",
+    )
+    await expect(failure).rejects.not.toThrow("readiness proof")
+  },
+)
+
 test("ordinary pending-task checkouts remain dirty-admission blockers", async () => {
   const h = await fixture()
   await recoverFactoryRun(h.root, "4")
