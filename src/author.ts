@@ -4,7 +4,7 @@ import { assertDraftsOutsideRepository, draftsDir, listDrafts, matchDraftNames }
 import { errorMessage } from "./errorMessage.ts"
 import { git, gitOk, isGitRepo, revParse, shortOid, WITHOUT_HOOKS } from "./git.ts"
 import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
-import { gatedTaskIssue, validatePlan } from "./plan.ts"
+import { validatePlan } from "./plan.ts"
 import { existingPlans, nextPlanNumber, parsePlanNumber } from "./planNumbers.ts"
 import {
   listPlanningRecords,
@@ -120,13 +120,6 @@ export async function preselectLegacyDraft(root: string, arg: string): Promise<s
   return selectDraft(await listDrafts(root), arg, draftsDir(root))
 }
 
-/** The refusal for a draft that breaks the authoring contract; nothing was written. */
-function contractRefusal(name: string, issues: readonly string[]): Error {
-  return new Error(
-    `refused: draft ${name} does not satisfy the authoring contract — nothing was written to the repository:\n${issues.map((issue) => `- ${issue}`).join("\n")}`,
-  )
-}
-
 /**
  * Legacy draft publication for `/makina-plan-approve legacy/<N>`: validate a
  * staged external draft fail-closed, copy it into docs/plans/ (renumbering when
@@ -153,9 +146,12 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
 
   const draftPath = join(staging, name)
   const { plan, issues } = await validatePlan(draftPath)
-  if (!plan) throw contractRefusal(name, issues)
-  const gated = gatedTaskIssue(plan)
-  if (gated) throw contractRefusal(name, [gated])
+  // Authoring validation already refuses gated tasks, so a validated plan has none.
+  if (!plan) {
+    throw new Error(
+      `refused: draft ${name} does not satisfy the authoring contract — nothing was written to the repository:\n${issues.map((issue) => `- ${issue}`).join("\n")}`,
+    )
+  }
 
   const publishAs = await publicationName(root, name, log)
   const rel = planRecordDir(publishAs)
