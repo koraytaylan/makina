@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path"
 import process from "node:process"
 import { buildDirectory } from "../src/execution.ts"
 import {
+  acquireAll,
   branchHead,
   commitAll,
   git,
@@ -417,4 +418,31 @@ test("cleanup steps run in order and each failure is reported without skipping t
     (step, error) => events.push(`${step} failed: ${(error as Error).message}`),
   )
   expect(events).toEqual(["first", "second failed: second broke", "third"])
+})
+
+test("acquireAll releases every acquired resource and rethrows the first failure when any acquisition fails", async () => {
+  const released: string[] = []
+  const first = new Error("first")
+  const release = (value: string) => {
+    released.push(value)
+    return value === "b"
+      ? Promise.reject(new Error("release failure is tolerated"))
+      : Promise.resolve()
+  }
+  await expect(
+    acquireAll(
+      [
+        Promise.resolve("a"),
+        Promise.reject(first),
+        Promise.resolve("b"),
+        Promise.reject(new Error("second")),
+      ],
+      release,
+    ),
+  ).rejects.toBe(first)
+  expect(released).toEqual(["a", "b"])
+  released.length = 0
+  const acquired = await acquireAll([Promise.resolve("x"), Promise.resolve("y")], release)
+  expect(acquired).toEqual(["x", "y"])
+  expect(released).toEqual([])
 })

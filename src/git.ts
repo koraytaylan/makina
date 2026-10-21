@@ -111,7 +111,7 @@ export async function git(
   options: GitOptions = {},
 ): Promise<RunResult> {
   const command = `git ${args.join(" ")}`
-  const files = await Promise.all([outputFile(), outputFile()])
+  const files = await acquireAll([outputFile(), outputFile()], (file) => file.close())
   try {
     const [stdout, stderr] = files
     const code = await runGit({ cwd, args, command, options, stdout: stdout.fd, stderr: stderr.fd })
@@ -120,6 +120,26 @@ export async function git(
   } finally {
     await Promise.allSettled(files.map((file) => file.close()))
   }
+}
+
+/**
+ * Await every concurrent acquisition; when any rejects, release each one that
+ * succeeded (tolerating release failures) and rethrow the first rejection in input
+ * order, so a partial acquisition never leaks a resource until garbage collection.
+ * @throws {unknown} The first rejected acquisition's reason, after releasing the rest.
+ */
+export async function acquireAll<T>(
+  acquisitions: readonly Promise<T>[],
+  release: (value: T) => Promise<unknown>,
+): Promise<T[]> {
+  const settled = await Promise.allSettled(acquisitions)
+  const failure = settled.find((result) => result.status === "rejected")
+  if (failure === undefined)
+    return settled.map((result) => (result as PromiseFulfilledResult<T>).value)
+  await Promise.allSettled(
+    settled.flatMap((result) => (result.status === "fulfilled" ? [release(result.value)] : [])),
+  )
+  throw failure.reason
 }
 
 /**
