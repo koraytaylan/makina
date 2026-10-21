@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
-import { disposeInOrder } from "./dispose.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { disposeInOrder, failAfterCleanup } from "./dispose.ts"
 import { runGates } from "./gates.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { ignoreMessage } from "./noop.ts"
@@ -48,7 +47,7 @@ export async function pluginSessions(context: PluginContext): Promise<{
   try {
     admissions = await registerAdmissions(context, registry)
   } catch (error) {
-    return failRegistration(error, [() => shell.dispose()])
+    return failAfterCleanup(error, [() => shell.dispose()], ADAPTER_CLEANUP_LABEL)
   }
   try {
     const tools = await registerTools(context, registry)
@@ -66,24 +65,12 @@ export async function pluginSessions(context: PluginContext): Promise<{
         ),
     }
   } catch (error) {
-    return failRegistration(error, [() => admissions.dispose(), () => shell.dispose()])
+    return failAfterCleanup(
+      error,
+      [() => admissions.dispose(), () => shell.dispose()],
+      ADAPTER_CLEANUP_LABEL,
+    )
   }
-}
-
-/**
- * Release the hooks registered before a failed registration step, in order,
- * then rethrow the registration failure. When the release also fails, an
- * AggregateError names the registration failure first and keeps the leaked-hook
- * failures, so neither cause is lost.
- * @throws {unknown} Always: the registration failure, or both failures aggregated.
- */
-async function failRegistration(error: unknown, steps: Array<() => Promise<void>>): Promise<never> {
-  try {
-    await disposeInOrder(steps, ADAPTER_CLEANUP_LABEL)
-  } catch (cleanup) {
-    throw new AggregateError([error, cleanup], errorMessage(error), { cause: error })
-  }
-  throw error
 }
 
 /** Register the makina verification tool and the role-scoped shell wrapper. */

@@ -35,7 +35,7 @@ import {
   writeFactoryConfigText,
 } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
-import { disposeInOrder } from "./dispose.ts"
+import { disposeInOrder, failAfterCleanup } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import {
@@ -175,11 +175,11 @@ export async function setupMakina(
   } catch (error) {
     // No disposer reaches the host on failure, so release everything built so far here.
     lifetime.end()
-    return failSetup(error, [
-      () => planning.dispose(),
-      () => repairs.dispose(),
-      () => sessions.dispose(),
-    ])
+    return failAfterCleanup(
+      error,
+      [() => planning.dispose(), () => repairs.dispose(), () => sessions.dispose()],
+      PLUGIN_CLEANUP_LABEL,
+    )
   }
   ignoreRejection(
     lifetime.hold(
@@ -240,23 +240,8 @@ async function registerWorkflows(
   try {
     await registerCommands(context, api, log, { repairs, planning, lifetime })
   } catch (error) {
-    return failSetup(error, [() => tools.dispose()])
+    return failAfterCleanup(error, [() => tools.dispose()], PLUGIN_CLEANUP_LABEL)
   }
-}
-
-/**
- * Release what a failed setup step left installed, in order, then rethrow the
- * failure. When the release also fails, an AggregateError names the setup
- * failure first and keeps the cleanup failures, so neither cause is lost.
- * @throws {unknown} Always: the setup failure, or both failures aggregated.
- */
-async function failSetup(error: unknown, steps: Array<() => Promise<void>>): Promise<never> {
-  try {
-    await disposeInOrder(steps, PLUGIN_CLEANUP_LABEL)
-  } catch (cleanup) {
-    throw new AggregateError([error, cleanup], errorMessage(error), { cause: error })
-  }
-  throw error
 }
 
 /** Bounded backoff an auto-resume spends waiting for an unloaded predecessor's run lock. */

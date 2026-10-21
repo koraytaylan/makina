@@ -27,3 +27,26 @@ export async function disposeInOrder(
       `${label} cleanup failed: ${failures.map(errorMessage).join("; ")}`,
     )
 }
+
+/**
+ * Release what a failed step left installed, in order, then rethrow the
+ * original failure. When the release also fails, an AggregateError names the
+ * original failure first (also as its cause and message) and keeps the cleanup
+ * failures second, so neither cause is lost.
+ * @param error The failure that interrupted setup; it always comes first.
+ * @param steps Teardown steps run through {@link disposeInOrder}.
+ * @param label Names the owner in the aggregated cleanup failure.
+ * @throws {unknown} Always: the original failure, or both failures aggregated.
+ */
+export async function failAfterCleanup(
+  error: unknown,
+  steps: readonly (() => Promise<unknown>)[],
+  label: string,
+): Promise<never> {
+  try {
+    await disposeInOrder(steps, label)
+  } catch (cleanup) {
+    throw new AggregateError([error, cleanup], errorMessage(error), { cause: error })
+  }
+  throw error
+}

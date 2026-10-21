@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { disposeInOrder } from "../src/dispose.ts"
+import { disposeInOrder, failAfterCleanup } from "../src/dispose.ts"
 
 test("ordered cleanup runs every later step after a failing one and still rejects", async () => {
   const order: string[] = []
@@ -51,4 +51,47 @@ test("ordered cleanup names its owner in the aggregated failure", async () => {
   await expect(
     disposeInOrder([() => Promise.reject(failure)], "makina session adapter"),
   ).rejects.toThrow("makina session adapter cleanup failed: hook release failed")
+})
+
+test("cleanup after a failure runs every step and rethrows the original failure unchanged", async () => {
+  const original = new Error("registration failed")
+  const events: string[] = []
+  const step = (name: string) => () => {
+    events.push(name)
+    return Promise.resolve()
+  }
+  const outcome = await failAfterCleanup(original, [step("first"), step("second")], "makina plugin")
+    .then(() => undefined)
+    .catch((error: unknown) => error)
+  expect(outcome).toBe(original)
+  expect(events).toEqual(["first", "second"])
+})
+
+test("a failing cleanup keeps the original failure first beside the cleanup failure", async () => {
+  const original = new Error("setup failed")
+  const leak = new Error("hook release failed")
+  const events: string[] = []
+  const outcome = await failAfterCleanup(
+    original,
+    [
+      () => Promise.reject(leak),
+      () => {
+        events.push("later")
+        return Promise.resolve()
+      },
+    ],
+    "makina session adapter",
+  )
+    .then(() => undefined)
+    .catch((error: unknown) => error)
+  expect(events).toEqual(["later"])
+  expect(outcome).toBeInstanceOf(AggregateError)
+  const aggregate = outcome as AggregateError
+  expect(aggregate.message).toBe("setup failed")
+  expect(aggregate.cause).toBe(original)
+  expect(aggregate.errors[0]).toBe(original)
+  expect(aggregate.errors).toHaveLength(2)
+  const cleanup = aggregate.errors[1] as AggregateError
+  expect(cleanup.message).toBe("makina session adapter cleanup failed: hook release failed")
+  expect(cleanup.errors).toEqual([leak])
 })
