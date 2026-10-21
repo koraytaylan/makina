@@ -541,7 +541,9 @@ async function startResumedRun(
   }
   if (admission.kind === "refused") {
     clearAutoResumeMarker(root, slug)
-    await noticeResumeNotStarted({ api, log, checkpoint, slug }, asRefusal(admission.message))
+    // A kill-switch stop during preflight returns like a refusal but is labelled as the stop it is.
+    const cause = isRefusal(admission.message) ? asRefusal(admission.message) : admission.message
+    await noticeResumeNotStarted({ api, log, checkpoint, slug }, cause)
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.

@@ -893,6 +893,35 @@ test("a factory-returned auto-resume refusal names its cause once", async () => 
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
 })
 
+test("a stop during a resumed run's preflight is reported as the stop, not a refusal", async () => {
+  await repository()
+  // Once armed, the integration witness hangs in preflight under the resumed run's lock.
+  const armed = join(root, ".makina/factory/hang-witness")
+  const started = join(root, ".makina/factory/witness-started")
+  const planPath = join(root, "docs/plans/0001-result/PLAN.md")
+  const hanging = `test ! -e ${armed} || { touch ${started}; sleep 120; }; git diff --check`
+  await writeFile(
+    planPath,
+    (await readFile(planPath, "utf8")).replace(
+      /(integration-whitespace|role: architect), command: "git diff --check"/g,
+      `$1, command: "${hanging}"`,
+    ),
+  )
+  await gitOk(root, ["commit", "-qam", "chore: hang the armed witness"])
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  await writeFile(armed, "")
+  await command(api)
+  expect(await eventually(() => existsSync(started))).toBe(true)
+  await requestStop(root, RESULT_SLUG, "dashboard")
+  expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
+  expect(resumeNotice(api)).toContain(
+    "auto-resume stopped safely before admission: stop requested from the dashboard",
+  )
+  expect(resumeNotice(api)).not.toContain("refused")
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+})
+
 test("an auto-resume whose lock stays held past its budget keeps the marker and tells the conversation", async () => {
   await repository()
   const api = new CommandSessions()
