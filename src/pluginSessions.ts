@@ -7,6 +7,12 @@ import { ignoreMessage } from "./noop.ts"
 import type { SessionApi } from "./sessions.ts"
 import { roleVerification, verificationShellRestricted } from "./verification.ts"
 
+/** The tool namespace shared by every Makina tool registration, so each registrar declares it identically. */
+export const MAKINA_TOOL_NAMESPACE = {
+  name: "makina",
+  description: "Makina plan factory tooling",
+} as const
+
 interface RoleEnvironment {
   owner: symbol
   variables: Record<string, string>
@@ -76,7 +82,7 @@ export async function pluginSessions(context: PluginContext): Promise<{
 /** Register the makina verification tool and the role-scoped shell wrapper. */
 function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
   return context.tool.transform((editor) => {
-    editor.namespace({ name: "makina", description: "Makina plan factory tooling" })
+    editor.namespace(MAKINA_TOOL_NAMESPACE)
     editor.add({
       name: "verify",
       description:

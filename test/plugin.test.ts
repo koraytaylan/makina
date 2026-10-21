@@ -10,6 +10,7 @@ import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "../src/fac
 import { manualResumeAdvice } from "../src/factoryFinalize.ts"
 import { gitOk } from "../src/git.ts"
 import { autoResumePendingNotice, setupMakina } from "../src/plugin.ts"
+import { MAKINA_TOOL_NAMESPACE } from "../src/pluginSessions.ts"
 import { NOTICE_FRAME, sessionLocation } from "../src/sessions.ts"
 import { moveEvents } from "./moveEvents.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
@@ -35,6 +36,9 @@ interface RegisteredTool {
 /** Every server tool the latest {@link fixture} registered, keyed by name. */
 let registeredTools = new Map<string, RegisteredTool>()
 
+/** Every tool namespace the latest {@link fixture} declared, in registration order. */
+let registeredNamespaces: unknown[] = []
+
 /**
  * Git fixture whose sessions are bound to the checkout root, except
  * `nested-session` (a subdirectory) and `outside-session` (a non-Git folder).
@@ -48,6 +52,8 @@ async function fixture(): Promise<ConfigTool> {
   }
   const tools = new Map<string, RegisteredTool>()
   registeredTools = tools
+  const namespaces: unknown[] = []
+  registeredNamespaces = namespaces
   const context = {
     session: {
       get: (input: { sessionID: string }) =>
@@ -56,7 +62,7 @@ async function fixture(): Promise<ConfigTool> {
     tool: {
       transform: async (callback: (editor: unknown) => void) =>
         callback({
-          namespace: () => undefined,
+          namespace: (info: unknown) => namespaces.push(info),
           add: (tool: RegisteredTool & { name: string }) => tools.set(tool.name, tool),
         }),
     },
@@ -176,6 +182,14 @@ test("the planning tool schema accepts every action the planning host implements
     "checkpoint",
   ])
   expect(plan?.description).toContain("packet authors, packet retirements or checkpoints")
+})
+
+test("every server tool registrar declares the shared makina namespace", async () => {
+  await fixture()
+  expect(registeredNamespaces.length).toBeGreaterThan(0)
+  for (const info of registeredNamespaces) expect(info).toBe(MAKINA_TOOL_NAMESPACE)
+  for (const tool of registeredTools.values())
+    expect(tool.options?.namespace).toBe(MAKINA_TOOL_NAMESPACE.name)
 })
 
 test("the config tool declares the makina_config permission that role rule sets deny", async () => {

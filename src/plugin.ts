@@ -69,7 +69,7 @@ import {
   selectPlanningRecord,
 } from "./planningBranch.ts"
 import { isPublishedPlan, PLAN_RECORDS_ROOT, planRecordRelPath } from "./planPaths.ts"
-import { pluginSessions } from "./pluginSessions.ts"
+import { MAKINA_TOOL_NAMESPACE, pluginSessions } from "./pluginSessions.ts"
 import { isPlainRecord } from "./record.ts"
 import { recoverFactoryRun } from "./recover.ts"
 import { RepairAgents } from "./repairAgent.ts"
@@ -846,7 +846,7 @@ function registerServerTools(
 ): Promise<Registration> {
   const { api, lookup, planning, lifetime } = workflows
   return context.tool.transform((editor) => {
-    editor.namespace({ name: "makina", description: "Makina plan factory tooling" })
+    editor.namespace(MAKINA_TOOL_NAMESPACE)
     addValidatePlanTool(editor, api)
     addPlanningTool(editor, api, planning)
     addConfigTool(editor, api, log)

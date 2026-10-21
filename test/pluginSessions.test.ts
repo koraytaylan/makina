@@ -7,7 +7,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory } from "../src/execution.ts"
-import { pluginSessions } from "../src/pluginSessions.ts"
+import { MAKINA_TOOL_NAMESPACE, pluginSessions } from "../src/pluginSessions.ts"
 import { finishRoleSession, promptAndExtract, spawnSession } from "../src/sessions.ts"
 import type { Gate } from "../src/types.ts"
 import { removeFixtures } from "./execution.ts"
@@ -23,11 +23,15 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "makina-native-plugin-"))
   const native = repairSessionHarness(root)
   const tools = new Map<string, Info>()
+  const namespaces: unknown[] = []
   const context = {
     session: native.api,
     tool: {
       transform: (callback: (editor: unknown) => void) => {
-        callback({ namespace: () => undefined, add: (tool: Info) => tools.set(tool.name, tool) })
+        callback({
+          namespace: (info: unknown) => namespaces.push(info),
+          add: (tool: Info) => tools.set(tool.name, tool),
+        })
         return Promise.resolve({ dispose: () => Promise.resolve() })
       },
     },
@@ -46,6 +50,7 @@ async function fixture() {
     hooks,
     isolated,
     tools,
+    namespaces,
     spawn: async (directory = root, verification?: Gate[], unrestrictedVerification = false) => {
       await mkdir(directory, { recursive: true })
       const id = await spawnSession(isolated.api, {
@@ -393,4 +398,15 @@ test("a failed admission-hook cleanup names the registration failure and keeps t
   expect(aggregate.errors).toHaveLength(2)
   expect(aggregate.errors[0]).toBe(registration)
   expect(errorMessage(aggregate.errors[1])).toContain("shell release failed")
+})
+
+test("the verification tool registers under the shared makina namespace", async () => {
+  const { namespaces, tools } = await fixture()
+  expect(namespaces).toEqual([MAKINA_TOOL_NAMESPACE])
+  expect(MAKINA_TOOL_NAMESPACE).toEqual({
+    name: "makina",
+    description: "Makina plan factory tooling",
+  })
+  const options = tools.get("verify")?.options as { namespace?: string } | undefined
+  expect(options?.namespace).toBe(MAKINA_TOOL_NAMESPACE.name)
 })
