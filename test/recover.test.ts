@@ -18,7 +18,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { PERMISSION_MODULUS, parseFactoryConfig } from "../src/config.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
-import { gitOk, gitOkWithInput, revParse } from "../src/git.ts"
+import { commitAll, gitOk, gitOkWithInput, revParse } from "../src/git.ts"
 import { loadPlan, withFrontmatter } from "../src/plan.ts"
 import { setupMakina } from "../src/plugin.ts"
 import {
@@ -76,12 +76,6 @@ merged_as: ""
 - **Done when:** src/${id}.ts exports ${id}. [INV-1]
 `
 
-async function commit(root: string): Promise<string> {
-  await gitOk(root, ["add", "--", "."])
-  await gitOk(root, ["commit", "-qm", "chore: fixture"])
-  return revParse(root, "HEAD")
-}
-
 async function seed() {
   const root = await mkdtemp(join(tmpdir(), "makina-recovery-"))
   roots.push(root)
@@ -96,7 +90,7 @@ async function seed() {
   await writeFile(join(root, REL, "tasks/0101-a.md"), packet("a"))
   await writeFile(join(root, REL, "tasks/0102-b.md"), packet("b"))
   await initTestRepository(root, "develop")
-  const base = await commit(root)
+  const base = await commitAll(root, "chore: fixture")
   return { root, base }
 }
 
@@ -109,7 +103,7 @@ async function fixture() {
   await gitOk(root, ["worktree", "add", "-b", branch, path])
   await gitOk(root, ["worktree", "add", "-b", taskBranch, taskPath])
   await writeFile(join(path, REL, "STATUS.md"), "# Old run notes\n")
-  const oldHead = await commit(path)
+  const oldHead = await commitAll(path, "chore: fixture")
   await writeFile(join(root, REL, "PLAN.md"), "# Published execution manifest\n")
   await writeFile(
     join(root, REL, "tasks/0101-a.md"),
@@ -117,7 +111,7 @@ async function fixture() {
       .replace("status: todo", "status: done")
       .replace('merged_as: ""', `merged_as: "${base}"`),
   )
-  const published = await commit(root)
+  const published = await commitAll(root, "chore: fixture")
   const checkpoint: Checkpoint = {
     slug: SLUG,
     planDir: REL,
@@ -216,7 +210,7 @@ async function completedFixture() {
     path,
     withFrontmatter(await readFile(path, "utf8"), { status: "done", merged_as: landing }),
   )
-  await commit(h.path)
+  await commitAll(h.path, "chore: fixture")
   await saveCheckpoint(h.root, checkpoint)
   const plan = await loadPlan(join(h.root, REL))
   plan.relPath = REL
@@ -366,7 +360,7 @@ test("ordinary pending-task checkouts remain dirty-admission blockers", async ()
 test("recovery preserves unlanded implementation while refreshing records and allowing an idempotent resume", async () => {
   const h = await fixture()
   await writeFile(join(h.taskPath, "implementation.ts"), "export const preserved = true\n")
-  const implementation = await commit(h.taskPath)
+  const implementation = await commitAll(h.taskPath, "chore: fixture")
   await recoverFactoryRun(h.root, "4")
   expect(await readFile(join(h.taskPath, "implementation.ts"), "utf8")).toBe(
     "export const preserved = true\n",
@@ -386,7 +380,7 @@ test("recovery preserves unlanded implementation while refreshing records and al
 test("recovery incorporates unrelated base changes and preserves unrelated user edits", async () => {
   const h = await fixture()
   await writeFile(join(h.root, "base.ts"), "export const base = true\n")
-  const published = await commit(h.root)
+  const published = await commitAll(h.root, "chore: fixture")
   await writeFile(join(h.root, "base.ts"), "user work\n")
   await writeFile(join(h.root, "user.txt"), "unstaged\n")
   const before = await gitOk(h.root, ["status", "--porcelain"])
@@ -401,16 +395,16 @@ test("repair preserves accepted integration work without falsely publishing it a
   const h = await fixture()
   await mkdir(join(h.path, "src"))
   await writeFile(join(h.path, "src/a.ts"), "export const a = true\n")
-  const accepted = await commit(h.path)
+  const accepted = await commitAll(h.path, "chore: fixture")
   await writeFile(
     join(h.path, REL, "tasks/0101-a.md"),
     packet("a")
       .replace("status: todo", "status: done")
       .replace('merged_as: ""', `merged_as: "${accepted}"`),
   )
-  const integration = await commit(h.path)
+  const integration = await commitAll(h.path, "chore: fixture")
   await writeFile(join(h.root, REL, "tasks/0101-a.md"), packet("a"))
-  const published = await commit(h.root)
+  const published = await commitAll(h.root, "chore: fixture")
   h.checkpoint.tasks.a!.landingOid = accepted
   await saveCheckpoint(h.root, h.checkpoint)
   await expect(verifyFactoryRunRecovery(h.root, SLUG)).rejects.toThrow("cannot resume safely")
@@ -453,7 +447,7 @@ test("repair retains owned run history while updating approved status records", 
     join(h.path, REL, "STATUS.md"),
     `---\nstatus: in_progress\n---\n# Old status\n\n${notes}`,
   )
-  await commit(h.path)
+  await commitAll(h.path, "chore: fixture")
   await recoverFactoryRun(h.root, "4")
   expect(await readFile(join(h.path, REL, "STATUS.md"), "utf8")).toContain(notes)
   await verifyFactoryRunRecovery(h.root, SLUG)
@@ -516,7 +510,7 @@ test("repair drives a partial success back to an architect, fixes the run, and o
   const h = await fixture()
   await mkdir(join(h.taskPath, "src"))
   await writeFile(join(h.taskPath, "src/b.ts"), "export const b = true\n")
-  await commit(h.taskPath)
+  await commitAll(h.taskPath, "chore: fixture")
   await repairFeasibilityManifest(h.root)
   const sessions = repairSessionHarness(h.root)
   let passes = 0
@@ -613,7 +607,7 @@ async function repairFeasibilityManifest(root: string): Promise<void> {
       )
     }),
   )
-  await commit(root)
+  await commitAll(root, "chore: fixture")
 }
 
 test.each(["base", "plan", "task", "conflict", "completion", "ownership", "active"])(
@@ -625,9 +619,9 @@ test.each(["base", "plan", "task", "conflict", "completion", "ownership", "activ
     if (kind === "task") await writeFile(join(h.taskPath, "user.txt"), "keep\n")
     if (kind === "conflict") {
       await writeFile(join(h.taskPath, "implementation.ts"), "keep\n")
-      await commit(h.taskPath)
+      await commitAll(h.taskPath, "chore: fixture")
       await writeFile(join(h.root, "implementation.ts"), "different\n")
-      await commit(h.root)
+      await commitAll(h.root, "chore: fixture")
     }
     if (kind === "completion") h.checkpoint.tasks.a!.landingOid = "not-a-commit"
     if (kind === "ownership") h.checkpoint.integrationWorktree = h.root
@@ -687,7 +681,7 @@ const OWNERSHIP_REFUSALS: Array<
         record,
         withFrontmatter(await readFile(record, "utf8"), { merged_as: JSON.stringify(h.oldHead) }),
       )
-      await commit(h.root)
+      await commitAll(h.root, "chore: fixture")
       return `refused: landing ${h.oldHead} of completed task a is not on the base`
     },
   ],
@@ -900,7 +894,7 @@ test("repair acceptance pins resumable integration edits while recovery refuses 
   expect(await readFile(join(h.path, "unaccepted.ts"), "utf8")).toBe("resumable work\n")
   const state = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
   await writeFile(join(h.root, "base.ts"), "advance the base\n")
-  await commit(h.root)
+  await commitAll(h.root, "chore: fixture")
   await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(
     "holds resumable interrupted integration edits; resume implementation to preserve them",
   )
@@ -924,11 +918,11 @@ test("recovery refuses a rewritten saved base with an explicit ancestry reason",
 test("recovery honours an approved amendment made after tasks landed", async () => {
   const h = await completedFixture()
   await writeFile(join(h.path, REL, "SCOPE.md"), "# Amended scope\n")
-  const amendment = await commit(h.path)
+  const amendment = await commitAll(h.path, "chore: fixture")
   h.checkpoint.planApproved = amendment
   await saveCheckpoint(h.root, h.checkpoint)
   await writeFile(join(h.root, "base.ts"), "advance the base\n")
-  const published = await commit(h.root)
+  const published = await commitAll(h.root, "chore: fixture")
   expect(await recoverFactoryRun(h.root, "4")).toContain(`Recovered ${SLUG} at ${published}`)
   expect(await readFile(join(h.path, REL, "SCOPE.md"), "utf8")).toBe("# Amended scope\n")
   expect(await readFile(join(h.path, "base.ts"), "utf8")).toBe("advance the base\n")
@@ -944,11 +938,11 @@ test("recovery honours an approved amendment made after tasks landed", async () 
 test("recovery refuses a published plan record that drifted after the approved amendment", async () => {
   const h = await completedFixture()
   await writeFile(join(h.path, REL, "SCOPE.md"), "# Amended scope\n")
-  const amendment = await commit(h.path)
+  const amendment = await commitAll(h.path, "chore: fixture")
   h.checkpoint.planApproved = amendment
   await saveCheckpoint(h.root, h.checkpoint)
   await writeFile(join(h.root, REL, "SCOPE.md"), "# Unapproved published scope\n")
-  await commit(h.root)
+  await commitAll(h.root, "chore: fixture")
   const state = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
   await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(
     "published plan record changed after the approved amendment",
@@ -976,7 +970,7 @@ test("recovery restores a plan record directory deleted in a preserved checkout"
 test("recovery reattaches a pending task worktree lost in a crash window and keeps its branch work", async () => {
   const h = await fixture()
   await writeFile(join(h.taskPath, "implementation.ts"), "export const preserved = true\n")
-  const implementation = await commit(h.taskPath)
+  const implementation = await commitAll(h.taskPath, "chore: fixture")
   await gitOk(h.root, ["worktree", "remove", "--force", h.taskPath])
   expect(await recoverFactoryRun(h.root, "4")).toContain("Recovered")
   expect(await readFile(join(h.taskPath, "implementation.ts"), "utf8")).toBe(
@@ -1013,7 +1007,7 @@ test.each(["unverified landing", "registered", "registered integration"])(
         record,
         withFrontmatter(await readFile(record, "utf8"), { status: "done", merged_as: h.oldHead }),
       )
-      await commit(h.path)
+      await commitAll(h.path, "chore: fixture")
     }
     if (kind === "registered") await rm(h.taskPath, { recursive: true, force: true })
     if (kind === "registered integration") await rm(h.path, { recursive: true, force: true })
@@ -1026,14 +1020,14 @@ test.each(["unverified landing", "registered", "registered integration"])(
 test("recovery adopts a crash-window landing that names the task branch head", async () => {
   const h = await fixture()
   await writeFile(join(h.taskPath, "b.ts"), "export const b = true\n")
-  const landing = await commit(h.taskPath)
+  const landing = await commitAll(h.taskPath, "chore: fixture")
   await gitOk(h.path, ["merge", "-q", "--no-ff", "-m", "chore: merge b", `makina/${SLUG}/b`])
   const record = join(h.path, REL, "tasks/0102-b.md")
   await writeFile(
     record,
     withFrontmatter(await readFile(record, "utf8"), { status: "done", merged_as: landing }),
   )
-  await commit(h.path)
+  await commitAll(h.path, "chore: fixture")
   expect(await recoverFactoryRun(h.root, "4")).toContain(
     `adopted verified landing(s): b at ${landing}`,
   )
@@ -1121,7 +1115,7 @@ test.each([
   async (_kind, text) => {
     const h = await fixture()
     await writeFile(join(h.path, REL, "tasks/0102-b.md"), text)
-    await commit(h.path)
+    await commitAll(h.path, "chore: fixture")
     await gitOk(h.root, ["worktree", "remove", "--force", h.taskPath])
     await gitOk(h.root, ["branch", "-D", `makina/${SLUG}/b`])
     expect(await recoverFactoryRun(h.root, "4")).toContain("Recovered")

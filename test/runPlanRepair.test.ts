@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { gitOk, revParse } from "../src/git.ts"
+import { commitAll, gitOk, revParse } from "../src/git.ts"
 import { inspectRunPlanRecord, repairRunPlanRecord } from "../src/repair.ts"
 import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
@@ -17,12 +17,6 @@ afterEach(async () => {
   await removeFixtures(roots.splice(0))
 })
 
-async function commit(root: string): Promise<string> {
-  await gitOk(root, ["add", "-A"])
-  await gitOk(root, ["commit", "-qm", "chore: fixture"])
-  return revParse(root, "HEAD")
-}
-
 async function fixture(): Promise<{
   root: string
   checkpoint: Pick<Checkpoint, "base" | "planApproved" | "tasks">
@@ -35,7 +29,7 @@ async function fixture(): Promise<{
   await writeFile(join(root, PLAN.relPath, "ARCHITECTURE.md"), "# Approved architecture\n")
   await writeFile(join(root, PLAN.relPath, "STATUS.md"), "---\nstatus: todo\n---\n# Status\n")
   await initTestRepository(root)
-  return { root, checkpoint: { base: await commit(root), tasks: {} } }
+  return { root, checkpoint: { base: await commitAll(root, "chore: fixture"), tasks: {} } }
 }
 
 const TASK_BRANCH = `makina/${PLAN.slug}/a`
@@ -81,7 +75,7 @@ test("startup and repairs preserve literal names, binary bytes and executable fi
   await writeFile(join(root, path), "corrupt fixture\n")
   await writeFile(join(root, binary), "corrupt binary\n")
   await writeFile(join(root, PLAN.relPath, "ARCHITECTURE.md"), "corrupt architecture\n")
-  await commit(root)
+  await commitAll(root, "chore: fixture")
   expect((await repairRunPlanRecord(root, PLAN, checkpoint)).commit).toBeDefined()
   expect(await readFile(join(root, path), "utf8")).toBe("approved fixture\n")
   expect(await readFile(join(root, binary))).toEqual(bytes)
@@ -92,7 +86,7 @@ test("startup and repairs preserve literal names, binary bytes and executable fi
 test("repairs committed requirements while preserving host progress and run notes", async () => {
   const { root, checkpoint } = await fixture()
   await writeFile(join(root, "implementation.ts"), "export const implemented = true\n")
-  const landingOid = await commit(root)
+  const landingOid = await commitAll(root, "chore: fixture")
   checkpoint.tasks.a = done(landingOid)
   await writeFile(
     join(root, TASK_PATH),
@@ -103,7 +97,7 @@ test("repairs committed requirements while preserving host progress and run note
     join(root, PLAN.relPath, "STATUS.md"),
     "---\nstatus: failed\n---\n# Rewritten status\n\n## Factory runs\n\n- previous run\n",
   )
-  await commit(root)
+  await commitAll(root, "chore: fixture")
   const report = await repairRunPlanRecord(root, PLAN, checkpoint)
   expect(report.commit).toBe(await revParse(root, "HEAD"))
   const repaired = await readFile(join(root, TASK_PATH), "utf8")
@@ -140,7 +134,7 @@ test("recovers a deleted record and removes extra packets without committing unr
   const { root, checkpoint } = await fixture()
   checkpoint.tasks.a = done(checkpoint.base)
   await rm(join(root, PLAN.relPath), { recursive: true })
-  await commit(root)
+  await commitAll(root, "chore: fixture")
   await mkdir(join(root, PLAN.relPath, "tasks"), { recursive: true })
   await writeFile(join(root, PLAN.relPath, "tasks/0102-rogue.md"), "extra packet\n")
   await writeFile(join(root, "implementation.ts"), "keep implementation edits\n")
@@ -181,7 +175,7 @@ test("committed extra packets are removed by the scoped repair commit", async ()
   const { root, checkpoint } = await fixture()
   const extra = `${PLAN.relPath}/tasks/0102-extra.md`
   await writeFile(join(root, extra), "extra\n")
-  await commit(root)
+  await commitAll(root, "chore: fixture")
   const report = await repairRunPlanRecord(root, PLAN, checkpoint)
   expect(report.changes).toContain(`${extra}: added to the plan record`)
   expect(report.changes).not.toContain(extra)
@@ -198,7 +192,7 @@ test("uncommitted drift preserves committed progress without leaving baseline st
     `merged_as: "${checkpoint.base}"`,
   )
   await writeFile(join(root, TASK_PATH), progress)
-  const head = await commit(root)
+  const head = await commitAll(root, "chore: fixture")
   await writeFile(join(root, TASK_PATH), `${progress}\nUncommitted drift.\n`)
   const repair = await repairRunPlanRecord(root, PLAN, checkpoint)
   expect(repair.commit).toBeUndefined()
@@ -211,7 +205,7 @@ test("malformed committed metadata is repaired from approved fields and checkpoi
   const { root, checkpoint } = await fixture()
   checkpoint.tasks.a = done(checkpoint.base)
   await writeFile(join(root, TASK_PATH), "---\nid: [broken\nstatus: invalid\n---\nChanged body.\n")
-  await commit(root)
+  await commitAll(root, "chore: fixture")
   const repair = await repairRunPlanRecord(root, PLAN, checkpoint)
   expect(repair.commit).toBeDefined()
   expect(await readFile(join(root, TASK_PATH), "utf8")).toContain("status: done")
@@ -245,7 +239,7 @@ test("matching done metadata still requires the landing commit to be an actual a
     `merged_as: "${orphan}"`,
   )
   await writeFile(join(root, TASK_PATH), progress)
-  const head = await commit(root)
+  const head = await commitAll(root, "chore: fixture")
   checkpoint.tasks.a = done(orphan)
   await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow(
     `landing ${orphan} is not reachable`,
@@ -259,12 +253,12 @@ test("record repair preserves the latest owner-authorized plan revision", async 
   const authorization = `${PLAN.relPath}/AUTHORIZATION.md`
   await writeFile(join(root, TASK_PATH), TASK.replace("real proof", "amended proof"))
   await writeFile(join(root, authorization), "# Owner authorization\n\nAmended bound.\n")
-  checkpoint.planApproved = await commit(root)
+  checkpoint.planApproved = await commitAll(root, "chore: fixture")
   expect(checkpoint.planApproved).not.toBe(checkpoint.base)
   expect(await gitOk(root, ["show", `${checkpoint.base}:${TASK_PATH}`])).toContain("real proof")
 
   await writeFile(join(root, TASK_PATH), TASK.replace("real proof", "corrupt proof"))
-  await commit(root)
+  await commitAll(root, "chore: fixture")
   const repair = await repairRunPlanRecord(root, PLAN, checkpoint)
   expect(repair.commit).toBeDefined()
   expect(await readFile(join(root, TASK_PATH), "utf8")).toContain("amended proof")
@@ -279,14 +273,14 @@ test("a done task only recovers its own packet, never a hyphenated id sharing it
     join(root, sibling),
     "---\nid: sub-a\nstatus: planned\nmerged_as: ''\n---\n# Requirements\n\nSibling proof.\n",
   )
-  checkpoint.base = await commit(root)
+  checkpoint.base = await commitAll(root, "chore: fixture")
   checkpoint.tasks.a = done(checkpoint.base)
   const progress = TASK.replace("status: todo", "status: done").replace(
     'merged_as: ""',
     `merged_as: "${checkpoint.base}"`,
   )
   await writeFile(join(root, TASK_PATH), progress)
-  await commit(root)
+  await commitAll(root, "chore: fixture")
   const inspection = await inspectRunPlanRecord(root, PLAN, checkpoint)
   expect(inspection.changes).toEqual([])
   expect(inspection.documents.map((doc) => doc.path)).toEqual([TASK_PATH])
@@ -312,7 +306,7 @@ test.each(["orphan", "empty", "symbolic", "abbreviated"] as const)(
       `merged_as: "${mergedAs}"`,
     )
     await writeFile(join(root, TASK_PATH), progress)
-    const head = await commit(root)
+    const head = await commitAll(root, "chore: fixture")
     await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow(
       "committed done record has unverified landing OID",
     )
@@ -330,9 +324,9 @@ test.each([
     const { root, checkpoint } = await fixture()
     const approved = TASK.replace('merged_as: ""', `merged_as: ${raw}`)
     await writeFile(join(root, TASK_PATH), approved)
-    checkpoint.base = await commit(root)
+    checkpoint.base = await commitAll(root, "chore: fixture")
     await writeFile(join(root, TASK_PATH), approved.replace("status: todo", "status: done"))
-    const head = await commit(root)
+    const head = await commitAll(root, "chore: fixture")
     await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow(
       "cannot repair task a: committed done record merged_as must be a quoted string (landing commit OID)",
     )
@@ -344,9 +338,9 @@ test("an approved packet without a task id fails with a named record error", asy
   const { root, checkpoint } = await fixture()
   const packet = `${PLAN.relPath}/tasks/0102-nameless.md`
   await writeFile(join(root, packet), "---\nstatus: planned\n---\n# Requirements\n")
-  checkpoint.base = await commit(root)
+  checkpoint.base = await commitAll(root, "chore: fixture")
   await writeFile(join(root, packet), "---\nstatus: done\n---\n# Requirements\n")
-  await commit(root)
+  await commitAll(root, "chore: fixture")
   await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow(
     `cannot repair task record ${packet}: approved packet has no task id`,
   )
@@ -356,9 +350,9 @@ test("an approved packet with malformed frontmatter fails with a named record er
   const { root, checkpoint } = await fixture()
   const packet = `${PLAN.relPath}/tasks/0102-malformed.md`
   await writeFile(join(root, packet), "---\nid: [unclosed\nstatus: planned\n---\n# Requirements\n")
-  checkpoint.base = await commit(root)
+  checkpoint.base = await commitAll(root, "chore: fixture")
   await writeFile(join(root, packet), "---\nid: malformed\nstatus: done\n---\n# Requirements\n")
-  const head = await commit(root)
+  const head = await commitAll(root, "chore: fixture")
   const refusal = repairRunPlanRecord(root, PLAN, checkpoint)
   await expect(refusal).rejects.toThrow(`cannot repair task record ${packet}: `)
   // The parse failure itself is named, not mistaken for a well-formed packet without an id.
@@ -376,16 +370,16 @@ test("a plan directory under a tasks/ segment repairs PLAN.md and STATUS.md as p
   await writeFile(join(root, plan.relPath, "PLAN.md"), "# Approved plan\n")
   await writeFile(join(root, plan.relPath, "STATUS.md"), "---\nstatus: todo\n---\n# Status\n")
   await initTestRepository(root)
-  const base = await commit(root)
+  const base = await commitAll(root, "chore: fixture")
   await writeFile(join(root, "implementation.ts"), "export const implemented = true\n")
-  const landingOid = await commit(root)
+  const landingOid = await commitAll(root, "chore: fixture")
   const checkpoint = { base, tasks: { a: done(landingOid) } }
   await writeFile(join(root, plan.relPath, "PLAN.md"), "# Rewritten plan\n")
   await writeFile(
     join(root, plan.relPath, "STATUS.md"),
     "---\nstatus: failed\n---\n# Rewritten status\n",
   )
-  await commit(root)
+  await commitAll(root, "chore: fixture")
   const report = await repairRunPlanRecord(root, plan, checkpoint)
   expect(report.commit).toBe(await revParse(root, "HEAD"))
   expect(await readFile(join(root, plan.relPath, "PLAN.md"), "utf8")).toBe("# Approved plan\n")
@@ -401,20 +395,20 @@ test("a plan directory under a tasks/ segment repairs PLAN.md and STATUS.md as p
 test("a crash-window done record verifies only against the task branch head", async () => {
   const { root, checkpoint } = await fixture()
   await writeFile(join(root, "a.ts"), "export const a = 1\n")
-  const taskHead = await commit(root)
+  const taskHead = await commitAll(root, "chore: fixture")
   await gitOk(root, ["branch", TASK_BRANCH, taskHead])
   checkpoint.tasks.a = landing()
   const claim = (oid: string) =>
     TASK.replace("status: todo", "status: done").replace('merged_as: ""', `merged_as: "${oid}"`)
   // A reachable commit that is not the task branch head proves no landing of this task.
   await writeFile(join(root, TASK_PATH), claim(checkpoint.base))
-  const wrong = await commit(root)
+  const wrong = await commitAll(root, "chore: fixture")
   await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow(
     `cannot repair task a: committed done record has unverified landing OID ${checkpoint.base}; it must be the head of the task branch ${TASK_BRANCH}`,
   )
   expect(await revParse(root, "HEAD")).toBe(wrong)
   await writeFile(join(root, TASK_PATH), claim(taskHead))
-  await commit(root)
+  await commitAll(root, "chore: fixture")
   expect(await repairRunPlanRecord(root, PLAN, checkpoint)).toEqual({ changes: [] })
   expect(await readFile(join(root, TASK_PATH), "utf8")).toBe(claim(taskHead))
   // A saved branch that no longer exists proves no landing; the claim gets the same refusal.

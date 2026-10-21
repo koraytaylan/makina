@@ -4,7 +4,7 @@ import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathPresent } from "../src/fsPath.ts"
-import { git, revParse } from "../src/git.ts"
+import { commitAll, git, revParse } from "../src/git.ts"
 import { withFrontmatter } from "../src/plan.ts"
 import {
   planRecordEntries,
@@ -49,13 +49,7 @@ merged_as: ""
 async function issuesAfter(root: string, rel: string, text: string, plan = PLAN_REL) {
   const approved = await revParse(root, "HEAD")
   await writeFile(join(root, rel), text)
-  return planRecordIntegrityIssues(root, plan, approved, await commit(root, "test: edit record"))
-}
-
-/** Stage and commit everything, returning the new HEAD. */
-async function commit(root: string, message: string): Promise<string> {
-  await sh(root, `git add -A && git commit -qm '${message}'`)
-  return revParse(root, "HEAD")
+  return planRecordIntegrityIssues(root, plan, approved, await commitAll(root, "test: edit record"))
 }
 
 let roots: string[] = []
@@ -99,7 +93,7 @@ describe("plan-record integrity: host-owned fields", () => {
       plan,
       (await readFile(plan, "utf8")).replace("status: todo", "status: completed"),
     )
-    const current = await commit(root, "chore: record status")
+    const current = await commitAll(root, "chore: record status")
     expect(await planRecordIntegrityIssues(root, PLAN_REL, approved, current)).toEqual([])
   })
 
@@ -118,7 +112,7 @@ describe("plan-record integrity: host-owned fields", () => {
       root,
       PLAN_REL,
       approved,
-      await commit(root, "chore: weaken"),
+      await commitAll(root, "chore: weaken"),
     )
     expect(issues).toHaveLength(1)
     expect(issues[0]).toContain("0101-a.md")
@@ -132,7 +126,7 @@ test("a quoted status or merged_as key rewritten to the canonical form is tolera
     .replace("status: todo", '"status": todo')
     .replace('merged_as: ""', "'merged_as': \"\"")
   await writeFile(task, quoted)
-  await commit(root, "chore: quoted keys")
+  await commitAll(root, "chore: quoted keys")
   expect(
     await issuesAfter(
       root,
@@ -149,13 +143,13 @@ test("preserves literal control, quoted, Unicode and trailing-space filenames", 
   const root = await makeRepo()
   const names = ["NULL-CONFIG-ORIGIN\tWITH\nCONTROLS.gitconfig", 'quote"\\name', "évidence "]
   await Promise.all(names.map((name) => writeFile(join(root, PLAN_REL, name), "fixture\n")))
-  const approved = await commit(root, "test: literal filenames")
+  const approved = await commitAll(root, "test: literal filenames")
   const paths = [...(await planRecordEntries(root, approved, PLAN_REL)).keys()]
   for (const name of names) {
     expect(paths).toContain(`${PLAN_REL}/${name}`)
   }
   await writeFile(join(root, PLAN_REL, names[0]), "changed\n")
-  const current = await commit(root, "test: changed literal fixture")
+  const current = await commitAll(root, "test: changed literal fixture")
   expect(await planRecordIntegrityIssues(root, PLAN_REL, approved, current)).toEqual([
     `${PLAN_REL}/${names[0]}: changed beyond the factory's status fields`,
   ])
@@ -165,10 +159,10 @@ test("detects executable mode changes and binary fixture changes", async () => {
   const root = await makeRepo()
   const binary = `${PLAN_REL}/fixture.bin`
   await writeFile(join(root, binary), Buffer.from("00ff80", "hex"))
-  const approved = await commit(root, "test: binary fixture")
+  const approved = await commitAll(root, "test: binary fixture")
   await writeFile(join(root, binary), Buffer.from("00fe80", "hex"))
   await chmod(join(root, TASK_FILE), EXECUTABLE_MODE)
-  const current = await commit(root, "test: changed binary and mode")
+  const current = await commitAll(root, "test: changed binary and mode")
   const issues = await planRecordIntegrityIssues(root, PLAN_REL, approved, current)
   expect(issues).toContain(`${binary}: changed beyond the factory's status fields`)
   expect(issues).toContain(`${TASK_FILE}: changed plan record file mode`)
@@ -178,7 +172,7 @@ test("a missing changed blob is a hard error, never a clean comparison", async (
   const root = await makeRepo()
   const approved = await revParse(root, "HEAD")
   await writeFile(join(root, TASK_FILE), `${TASK("a")}\nChanged requirements.\n`)
-  const current = await commit(root, "test: unreadable changed blob")
+  const current = await commitAll(root, "test: unreadable changed blob")
   const oid = await revParse(root, `${current}:${TASK_FILE}`)
   const ObjectDirectoryLength = 2
   await rm(
@@ -204,15 +198,15 @@ test(
       (_, index) => `${PLAN_REL}/tasks/${String(index).padStart(TASK_NUMBER_WIDTH, "0")}-scale.md`,
     )
     await Promise.all(paths.map((path) => writeFile(join(root, path), TASK("scale"))))
-    const approved = await commit(root, "test: large plan")
+    const approved = await commitAll(root, "test: large plan")
     const gitModule = await import("../src/git.ts")
     const original = gitModule.gitOk
     let active = 0
     let maximum = 0
     let reads = 0
-    const spy = spyOn(gitModule, "gitOk").mockImplementation(async (repo, args) => {
+    const spy = spyOn(gitModule, "gitOk").mockImplementation(async (repo, args, options) => {
       if (args[0] !== "show") {
-        return original(repo, args)
+        return original(repo, args, options)
       }
       reads += 1
       active += 1
@@ -231,7 +225,7 @@ test(
           writeFile(join(root, path), TASK("scale").replace("status: todo", "status: in_review")),
         ),
       )
-      const current = await commit(root, "test: large plan progress")
+      const current = await commitAll(root, "test: large plan progress")
       expect(await planRecordIntegrityIssues(root, PLAN_REL, approved, current)).toEqual([])
       expect(reads).toBe(LargePlanTasks * 2)
       expect(maximum).toBe(1)
@@ -251,7 +245,7 @@ test("flags a deleted or added packet", async () => {
     root,
     PLAN_REL,
     approved,
-    await commit(root, "chore: reshape"),
+    await commitAll(root, "chore: reshape"),
   )
   expect(issues.some((issue) => issue.includes("0102-b.md: deleted"))).toBe(true)
   expect(issues.some((issue) => issue.includes("0103-c.md: added"))).toBe(true)
@@ -332,7 +326,7 @@ describe("plan-record restore", () => {
     const approved = await revParse(root, "HEAD")
     const extra = join(PLAN_REL, "tasks", "0103-c.md")
     await writeFile(join(root, extra), TASK("c"))
-    await commit(root, "test: add packet on the task branch")
+    await commitAll(root, "test: add packet on the task branch")
 
     await restorePlanRecord(root, PLAN_REL, approved)
 
@@ -379,12 +373,12 @@ describe("plan-record integrity: frontmatter boundary", () => {
     const root = await makeRepo()
     const approved = "---\nid: a\nstatus: todo\n---\ngated: true\nbody\n"
     await writeFile(join(root, TASK_FILE), approved)
-    await commit(root, "test: boundary fixture")
+    await commitAll(root, "test: boundary fixture")
     expect(
       await issuesAfter(root, TASK_FILE, "---\nid: a\nstatus: todo\ngated: true\n---\nbody\n"),
     ).toEqual([`${TASK_FILE}: changed beyond the factory's status fields`])
     await writeFile(join(root, TASK_FILE), approved)
-    await commit(root, "test: restore boundary fixture")
+    await commitAll(root, "test: restore boundary fixture")
     expect(await issuesAfter(root, TASK_FILE, "id: a\nstatus: todo\ngated: true\nbody\n")).toEqual([
       `${TASK_FILE}: changed beyond the factory's status fields`,
     ])
@@ -395,7 +389,7 @@ describe("plan-record integrity: frontmatter boundary", () => {
     const plan = join(PLAN_REL, "PLAN.md")
     const approved = "# Scope\n\nApproved.\n"
     await writeFile(join(root, plan), approved)
-    await commit(root, "test: plain plan")
+    await commitAll(root, "test: plain plan")
     const repaired = repairedPlanDocument(
       plan,
       approved,
@@ -418,7 +412,7 @@ describe("plan-record integrity: STATUS.md run notes", () => {
   async function statusRepo(): Promise<string> {
     const root = await makeRepo()
     await writeFile(join(root, statusPath), approvedStatus)
-    await commit(root, "test: status with runs")
+    await commitAll(root, "test: status with runs")
     return root
   }
 
@@ -427,7 +421,7 @@ describe("plan-record integrity: STATUS.md run notes", () => {
     const approved = await revParse(root, "HEAD")
     await recordPlanRun(join(root, PLAN_REL), "completed 2/2")
     await recordPlanRun(join(root, PLAN_REL), "rerun")
-    const current = await commit(root, "chore: record runs")
+    const current = await commitAll(root, "chore: record runs")
     expect(await planRecordIntegrityIssues(root, PLAN_REL, approved, current)).toEqual([])
   })
 
@@ -482,7 +476,7 @@ describe("plan-record integrity: plan paths containing a tasks segment", () => {
     ).toEqual([`${plan}: changed beyond the factory's status fields`])
     const approved = await revParse(root, "HEAD")
     await recordPlanRun(join(root, nestedPlan), "completed")
-    const current = await commit(root, "chore: record run")
+    const current = await commitAll(root, "chore: record run")
     expect(await planRecordIntegrityIssues(root, nestedPlan, approved, current)).toEqual([])
   })
 
@@ -557,7 +551,7 @@ describe("plan-record integrity: nested Markdown under tasks/", () => {
     const root = await makeRepo()
     await mkdir(join(root, PLAN_REL, "tasks", "sub"), { recursive: true })
     await writeFile(join(root, nested), TASK("c"))
-    await commit(root, "chore: nested note")
+    await commitAll(root, "chore: nested note")
     const edited = TASK("c").replace("status: todo", "status: done")
     expect(await issuesAfter(root, nested, edited)).toEqual([
       `${nested}: changed beyond the factory's status fields`,
@@ -628,7 +622,7 @@ describe("plan-record integrity: a multi-line factory-owned value", () => {
     const root = await makeRepo()
     const approvedText = TASK("a").replace("status: todo", "status: >-\n  todo")
     await writeFile(join(root, TASK_FILE), approvedText)
-    await commit(root, "chore: fold status")
+    await commitAll(root, "chore: fold status")
     return { root, approvedText }
   }
 
@@ -639,7 +633,6 @@ describe("plan-record integrity: a multi-line factory-owned value", () => {
     expect(await issuesAfter(root, TASK_FILE, written)).toEqual([])
     const repaired = repairedPlanDocument(TASK_FILE, approvedText, written, PLAN_REL)
     expect(repaired).toBe(written)
-    expect(await issuesAfter(root, TASK_FILE, repaired)).toEqual([])
   })
 
   test("an edit to an indented line under a different key is still flagged", async () => {

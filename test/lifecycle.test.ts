@@ -38,7 +38,7 @@ import {
 } from "../src/feasibility.ts"
 import { lstatIfPresent } from "../src/fsPath.ts"
 import { runGates } from "../src/gates.ts"
-import { gitOk, revParse } from "../src/git.ts"
+import { commitAll, gitOk, revParse } from "../src/git.ts"
 import {
   guardSharedGitState,
   isolatedCheckout,
@@ -108,11 +108,6 @@ afterEach(async () => {
   await removeFixtures(roots.splice(0))
 })
 
-async function commit(root: string): Promise<void> {
-  await gitOk(root, ["add", "."])
-  await gitOk(root, ["commit", "-qm", "test: execution contract"])
-}
-
 function packet(id: string, architect: boolean): string {
   return `---\nid: ${id}\ntitle: Prepare ${id}\nworkstream: '0100'\nkind: task\nrole: ${architect ? "architect" : "developer"}\ndepends_on: ${architect ? "[]" : "[bootstrap]"}\ngated: false\ntouches: ${architect ? "[package.json, bun.lock, tests/bootstrap.test.ts]" : "[tests/consumer.test.ts]"}\nstatus: todo\nmerged_as: ''\nchecks: [{name: focused, command: 'bun test ./tests/${id === "bootstrap" ? "bootstrap" : "consumer"}.test.ts'}]\n${architect ? "" : `setup_checks: ${JSON.stringify([FROZEN])}\n`}---\n# Prepare\n\n**Steps:**\n1. Implement and prove the owned outcome.\n\n- **Done when:** the owned dependency-linked Bun proof succeeds.\n`
 }
@@ -157,7 +152,7 @@ async function manifest(root: string, checks: unknown = executionChecks()): Prom
     join(root, REL, "PLAN.md"),
     `---\nobjective: Prove dependency lifecycle\nstatus: todo\npreflight_checks: [{name: baseline, command: 'git diff --check'}]\nsetup_checks: ${JSON.stringify([FROZEN])}\nexecution_checks: ${JSON.stringify(checks)}\nchecks: [{name: integration, command: 'bun test ./.makina/lifecycle/probe.test.ts'}]\n---\n# Plan\n`,
   )
-  await commit(root)
+  await commitAll(root, "test: execution contract")
   const plan = await loadPlan(join(root, REL))
   plan.relPath = REL
   return plan
@@ -569,7 +564,7 @@ test("new-plan feasibility does not require future task or full integration impl
       ]),
     }),
   )
-  await commit(root)
+  await commitAll(root, "test: execution contract")
   const plan = await loadPlan(join(root, REL))
   plan.relPath = REL
   expect((await verifyPlanningExecution(root, plan)).join("\n")).toContain("baseline-sample")
@@ -688,7 +683,7 @@ async function acceptedBaseline() {
       ]),
     }),
   )
-  await commit(root)
+  await commitAll(root, "test: execution contract")
   const path = await acceptBootstrap(root)
   const publishedPlan = await loadPlan(plan.dir)
   publishedPlan.relPath = REL
@@ -703,7 +698,7 @@ async function acceptBootstrap(root: string): Promise<string> {
   await mkdir(join(path, "scripts"), { recursive: true })
   await writeFile(join(path, "scripts/check-integration.ts"), "// Accepted integration runner\n")
   await writeFile(join(path, "accepted-contract.txt"), "accepted prerequisite")
-  await commit(path)
+  await commitAll(path, "test: execution contract")
   const landingOid = await revParse(path, "HEAD")
   const acceptedPacket = join(path, REL, "tasks/0101-bootstrap.md")
   await writeFile(
@@ -713,7 +708,7 @@ async function acceptBootstrap(root: string): Promise<string> {
       merged_as: landingOid,
     }),
   )
-  await commit(path)
+  await commitAll(path, "test: execution contract")
   await saveCheckpoint(root, {
     slug: SLUG,
     planDir: REL,
@@ -917,7 +912,7 @@ async function savedBlocker(root: string): Promise<void> {
     join(taskPath, "tests/bootstrap.test.ts"),
     "throw new Error('original proof still fails')",
   )
-  await commit(taskPath)
+  await commitAll(taskPath, "test: execution contract")
   await saveCheckpoint(root, {
     slug: SLUG,
     planDir: REL,
@@ -1006,7 +1001,7 @@ test("a preserved bootstrap missing dependencies is proved with architect action
   await savedBlocker(root)
   const saved = (await loadCheckpoint(root, SLUG))!
   await writeFile(join(saved.tasks.bootstrap!.worktree, "tests/bootstrap.test.ts"), PROBE)
-  await commit(saved.tasks.bootstrap!.worktree)
+  await commitAll(saved.tasks.bootstrap!.worktree, "test: execution contract")
   const evidence = await verifyRepairFeasibility(root, SLUG)
   expect(evidence.join("\n")).toContain("actual task gates passed against preserved implementation")
   expect(await Bun.file(join(saved.tasks.bootstrap!.worktree, "bun.lock")).exists()).toBe(false)
@@ -1020,7 +1015,7 @@ test("replayed task gates may write only ignored output, like the real task gate
     join(saved.tasks.bootstrap!.worktree, "tests/bootstrap.test.ts"),
     `import { writeFileSync } from 'node:fs'; writeFileSync('generated.txt', 'gate output'); ${PROBE}`,
   )
-  await commit(saved.tasks.bootstrap!.worktree)
+  await commitAll(saved.tasks.bootstrap!.worktree, "test: execution contract")
   await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow(
     "changed project files or Git state; gates may write only ignored output",
   )
@@ -1033,7 +1028,7 @@ async function snapshotRepository(): Promise<string> {
   await mkdir(repository)
   await initTestRepository(repository)
   await writeFile(join(repository, "tracked.txt"), "base\n")
-  await commit(repository)
+  await commitAll(repository, "test: execution contract")
   return repository
 }
 
@@ -1247,7 +1242,7 @@ test("planning validation with a checkout judges fixtures where the plan record 
     manifestPath,
     (await readFile(manifestPath, "utf8")).replaceAll(`${REL}/`, `${custom}/`),
   )
-  await commit(root)
+  await commitAll(root, "test: execution contract")
   const plan = await loadPlan(join(root, custom))
   const located = (await initialPlanningIssues(plan, undefined, root)).join("\n")
   expect(located).not.toContain("fixture must use")
@@ -1710,7 +1705,7 @@ test("a witness that checks out a branch itself cannot create or reset it unnoti
   const { root } = await fixture()
   await gitOk(root, ["branch", "feature"])
   await writeFile(join(root, "extra.txt"), "advance HEAD past feature\n")
-  await commit(root)
+  await commitAll(root, "test: execution contract")
   const feature = await revParse(root, "refs/heads/feature")
   await forEachSequentially(
     [
@@ -1929,7 +1924,7 @@ test("replay and repair witness cleanup failures reach their sinks without chang
   await savedBlocker(root)
   const saved = (await loadCheckpoint(root, SLUG))!
   await writeFile(join(saved.tasks.bootstrap!.worktree, "tests/bootstrap.test.ts"), PROBE)
-  await commit(saved.tasks.bootstrap!.worktree)
+  await commitAll(saved.tasks.bootstrap!.worktree, "test: execution contract")
   const config = parseFactoryConfig('base_branch="main"')
   try {
     const reported: string[] = []
@@ -2161,7 +2156,7 @@ test("baseline audit refuses links and directories as cited sources even in auth
   await writeFile(join(root, executable), "#!/bin/sh\n")
   await chmod(join(root, executable), EXECUTABLE_MODE)
   await symlink("vendor/index.ts", join(root, linked))
-  await commit(root)
+  await commitAll(root, "test: execution contract")
   expect(await gitOk(root, ["ls-tree", "HEAD", "--", directory])).toStartWith("040000 tree ")
   expect(await gitOk(root, ["ls-tree", "HEAD", "--", linked])).toStartWith("120000 blob ")
   expect(await gitOk(root, ["ls-tree", "HEAD", "--", executable])).toStartWith("100755 blob ")
