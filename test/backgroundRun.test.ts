@@ -47,8 +47,7 @@ test("a host unload leaves an incremented resume marker that settlement preserve
   const outcome = new Promise<string>((resolve) => {
     settle = resolve
   })
-  writeAutoResumeMarker(root, SLUG, { at: 1, attempts: 1, reason: "plugin unloaded" })
-  trackBackgroundRun({ root, slug: SLUG }, controller, outcome, { owner: OWNER })
+  trackBackgroundRun({ root, slug: SLUG }, controller, outcome, { owner: OWNER, priorAttempts: 1 })
   expect(backgroundRunActive(key)).toBe(true)
   abortBackgroundRuns(OWNER)
   expect(controller.signal.aborted).toBe(true)

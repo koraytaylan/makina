@@ -222,8 +222,7 @@ export function abortBackgroundRuns(owner: object): void {
 export function abortBackgroundRun(key: string): void {
   const run = active.get(key)
   if (!run || run.reloadAborted) return
-  const existing = readAutoResumeMarker(run.root, run.slug)
-  const attempts = Math.max(existing?.attempts ?? 0, run.priorAttempts) + 1
+  const attempts = run.priorAttempts + 1
   // A marker failure is best effort; the in-process run must still stop.
   const marker = { at: Date.now(), attempts, reason: UNLOAD_REASON }
   if (writeAutoResumeMarker(run.root, run.slug, marker)) {
