@@ -1334,6 +1334,13 @@ function admissionObserved(plan: DashboardPlan, admission: RunAdmission): boolea
   )
 }
 
+/** The dashboard and plan a run press targets, with the reload that observes its admission. */
+interface DashboardRunRequest {
+  props: MakinaDashboardProps
+  plan: DashboardPlan
+  reload: DashboardReload
+}
+
 /**
  * Request a run for `plan` unless it is refused (a proposal, a possibly live
  * run or a landed plan). Each checkout and slug admits one request at a time:
@@ -1344,11 +1351,7 @@ function admissionObserved(plan: DashboardPlan, admission: RunAdmission): boolea
  * at once; a press after the window expires reuses the recorded session when
  * the host still has it.
  */
-async function startDashboardRun(options: {
-  props: MakinaDashboardProps
-  plan: DashboardPlan
-  reload: () => Promise<void>
-}): Promise<void> {
+async function startDashboardRun(options: DashboardRunRequest): Promise<void> {
   const { props, plan } = options
   const key = JSON.stringify([props.root, plan.slug])
   const admission = runAdmissions.get(key)
@@ -1394,11 +1397,7 @@ async function startDashboardRun(options: {
  * request, so the admission guard stays in place.
  */
 async function requestDashboardRun(
-  options: {
-    props: MakinaDashboardProps
-    plan: DashboardPlan
-    reload: () => Promise<void>
-  },
+  options: DashboardRunRequest,
   previousSessionId: string | undefined,
 ): Promise<string | undefined> {
   const { props, plan, reload } = options
