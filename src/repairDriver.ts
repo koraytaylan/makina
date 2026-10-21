@@ -147,10 +147,7 @@ export class RepairDriver implements TaskDriver {
     this.architectPasses += 1
     this.report = await this.worker("architect", instructions, signal)
     const report = parseDeveloperReport(this.report)
-    if (!report)
-      return this.fail(
-        `Invalid repair report: return one JSON object with status, summary, attempted, reason, and failed; no missing or contradictory diagnostics.\n${this.report}`,
-      )
+    if (!report) return this.fail(`${INVALID_REPAIR_REPORT}\n${this.report}`)
     if (report.status !== "COMPLETE")
       return this.reject(`Repair attempt did not complete:\n${this.report}`)
     this.revision = await hostRepairSnapshot(this.options.root)
@@ -397,14 +394,14 @@ Architect output schema: {"status":"COMPLETE"|"FAILED","summary":"targeted plans
 Return only JSON with status (COMPLETE or FAILED), summary (targeted plans, actual changes, commits, original refusal check and proof results), attempted (nonempty list of approaches/commands), reason (empty only for COMPLETE), and failed (nonempty failed proofs/blockers for FAILED, otherwise []); COMPLETE is only a worker claim and must still pass independent review.`
 }
 
+const INVALID_REPAIR_REPORT =
+  "Invalid repair report: return one JSON object with status, summary, attempted, reason, and failed; preserve all diagnostics, with none missing or contradictory."
+
 function reportFormatIssue(
   role: Exclude<RepairRole, "orchestrator">,
   reply: string,
 ): string | undefined {
-  if (role === "architect")
-    return parseDeveloperReport(reply)
-      ? undefined
-      : "Invalid repair report: return one JSON object with status, summary, attempted, reason, and failed; preserve all diagnostics."
+  if (role === "architect") return parseDeveloperReport(reply) ? undefined : INVALID_REPAIR_REPORT
   const parsed = parseReview(reply)
   if (!parsed) return "Invalid review JSON: return one unambiguous verdict object."
   if (parsed.verdict.verdict === "REJECT") return undefined
