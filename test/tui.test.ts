@@ -42,6 +42,7 @@ async function fixture(
   const routes: unknown[] = []
   const selects: unknown[] = []
   const completion = Promise.withResolvers<unknown>()
+  const alerted = Promise.withResolvers<unknown>()
   const context = {
     location: { directory },
     storage: {
@@ -87,13 +88,22 @@ async function fixture(
         },
         alert: (input: unknown) => {
           alerts.push(input)
+          alerted.resolve(input)
           return Promise.resolve()
         },
       },
     },
   } as unknown as TuiContext
   cleanup = (await plugin.setup(context)) ?? undefined
-  return { commands, alerts, created, routes, selects, completion: completion.promise }
+  return {
+    commands,
+    alerts,
+    created,
+    routes,
+    selects,
+    completion: completion.promise,
+    alerted: alerted.promise,
+  }
 }
 
 test("config picker rejects fractional and partially numeric concurrency", async () => {
@@ -135,6 +145,37 @@ test("config picker preserves edits made to factory.toml while its dialogs were 
   expect(config.landStrategy).toBe("merge")
   const text = await readFile(join(root, ".makina", "factory.toml"), "utf8")
   expect(text.endsWith("\n")).toBe(true)
+  expect((await readdir(join(root, ".makina"))).filter((name) => name.endsWith(".tmp"))).toEqual([])
+})
+
+const INVALID_FACTORY_TOML = "concurrency = 0\n"
+
+async function writeInvalidFactoryToml(): Promise<void> {
+  await mkdir(join(root, ".makina"), { recursive: true })
+  await writeFile(join(root, ".makina", "factory.toml"), INVALID_FACTORY_TOML)
+}
+
+test("config picker refuses an invalid factory.toml before any dialog opens", async () => {
+  const answers = ["develop", String(EDITED_CONCURRENCY)]
+  const h = await fixture(answers)
+  await writeInvalidFactoryToml()
+  h.commands.get("makina.config")?.run()
+  expect(await h.alerted).toMatchObject({
+    title: "factory.toml is invalid",
+    message: expect.stringContaining("Fix the file and run /makina-config again."),
+  })
+  expect(h.alerts).toHaveLength(1)
+  expect(h.selects).toEqual([])
+  expect(answers).toEqual(["develop", String(EDITED_CONCURRENCY)])
+  expect(await readFile(join(root, ".makina", "factory.toml"), "utf8")).toBe(INVALID_FACTORY_TOML)
+})
+
+test("config picker refuses to write over a factory.toml broken while its dialogs were open", async () => {
+  const h = await fixture(["develop", String(EDITED_CONCURRENCY)], false, writeInvalidFactoryToml)
+  h.commands.get("makina.config")?.run()
+  expect(await h.alerted).toMatchObject({ title: "Refused" })
+  expect(h.alerts).toHaveLength(1)
+  expect(await readFile(join(root, ".makina", "factory.toml"), "utf8")).toBe(INVALID_FACTORY_TOML)
   expect((await readdir(join(root, ".makina"))).filter((name) => name.endsWith(".tmp"))).toEqual([])
 })
 
