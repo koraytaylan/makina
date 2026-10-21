@@ -106,3 +106,59 @@ test("fixture ownership follows transitive prerequisites and tolerates unknown o
   }
   expect(executionIssue(unrelated, RECORD_PREFIX)).toContain(OWNERSHIP_REFUSAL)
 })
+
+/**
+ * The fixture plan with its pending task witness patched by `witness`; an
+ * architect `role` reassigns the task too, so the role routes still match and
+ * only the patched refusal can fire.
+ */
+function witnessPlan(
+  witness: Partial<NonNullable<Plan["executionChecks"]>[number]>,
+  role: "developer" | "architect" = "developer",
+): Plan {
+  const base = fixturePlan("src/a.ts", "src/a.ts")
+  const [task] = base.tasks
+  const [check, integration] = base.executionChecks!
+  return {
+    ...base,
+    tasks: [{ ...task!, role }],
+    executionChecks: [{ ...check!, role, ...witness }, integration!],
+  }
+}
+
+test("a witness's constraints must name represented tasks with unique identities", () => {
+  const constraint = { task: "owner", name: "api", sources: ["src/b.ts"], checks: [PROOF] }
+  expect(executionIssue(witnessPlan({ constraints: [constraint] }), RECORD_PREFIX)).toBeUndefined()
+  expect(
+    executionIssue(
+      witnessPlan({ constraints: [constraint, { ...constraint, task: "elsewhere" }] }),
+      RECORD_PREFIX,
+    ),
+  ).toContain("execution check 'owner-witness' has a constraint for an unrepresented task")
+  expect(
+    executionIssue(witnessPlan({ constraints: [constraint, constraint] }), RECORD_PREFIX),
+  ).toContain("execution check 'owner-witness' has duplicate constraint identities")
+})
+
+test("architect copy/shell authority comes only from demonstrated shell actions", () => {
+  const action: Gate = { name: "install", command: "bun install", scope: "task" }
+  expect(
+    executionIssue(
+      witnessPlan({ actions: [action], operations: ["copy", "shell"] }, "architect"),
+      RECORD_PREFIX,
+    ),
+  ).toBeUndefined()
+  expect(
+    executionIssue(
+      witnessPlan({ actions: [action], operations: ["edit"] }, "architect"),
+      RECORD_PREFIX,
+    ),
+  ).toContain(
+    "execution check 'owner-witness' must declare shell operations for its architect actions",
+  )
+  expect(
+    executionIssue(witnessPlan({ operations: ["copy"] }, "architect"), RECORD_PREFIX),
+  ).toContain(
+    "execution check 'owner-witness' must demonstrate its copy/shell operations with approved architect actions",
+  )
+})
