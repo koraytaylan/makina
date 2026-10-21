@@ -2,7 +2,15 @@ import { loadCheckpoint } from "./checkpoint.ts"
 import { MODEL_ROLES, type ModelRole, parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { runGates } from "./gates.ts"
-import { currentBranch, git, gitOk, isGitRepo, revParse, statusClean } from "./git.ts"
+import {
+  type CleanupFailure,
+  currentBranch,
+  git,
+  gitOk,
+  isGitRepo,
+  revParse,
+  statusClean,
+} from "./git.ts"
 import {
   guardSharedGitState,
   isolatedCheckout,
@@ -22,9 +30,13 @@ import type { Checkpoint, FactoryConfig, Plan } from "./types.ts"
 
 const FEASIBILITY_SECTION = /^## Feasibility\s*\n([\s\S]*?)(?=^## |$(?![\s\S]))/mu
 const TABLE_COLUMNS = 4
-const TABLE_HEADER_ROWS = 2
 const TABLE_DELIMITER = /(?<!\\)\|/u
 const TABLE_EDGE_PIPES = /^\||(?<!\\)\|$/gu
+const TABLE_ESCAPED_PIPE = /\\\|/gu
+/** A GFM delimiter row: dash cells, optionally aligned, with optional edge pipes. */
+const TABLE_DELIMITER_ROW = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/u
+/** Disposable checkout scope of baseline preflight proofs. */
+const PREFLIGHT_SCOPE = "preflight"
 
 /**
  * Host catalog lookup for a model reference in `root`; an optional `signal`
@@ -99,19 +111,34 @@ function staleRowIssue(plan: Plan, rows: string[][]): string | undefined {
   return `ARCHITECTURE.md ## Feasibility row names unknown task '${stale[0] ?? ""}'; every row must name a task of this plan`
 }
 
-/** Data rows of the feasibility table; GFM allows a row to omit its trailing pipe. */
+/**
+ * Data rows of the section's first GFM table: the delimiter row follows a
+ * header line, both containing an unescaped pipe, and data rows run until the first blank line or line
+ * without an unescaped pipe. Edge pipes are optional, cells split on unescaped
+ * pipes, and each cell is unescaped and stripped of code backticks; later
+ * tables (such as resource limits) are not feasibility rows.
+ */
 function feasibilityRows(section: string): string[][] {
-  return section
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith("|"))
-    .slice(TABLE_HEADER_ROWS)
-    .map((line) =>
-      line
-        .replace(TABLE_EDGE_PIPES, "")
-        .split(TABLE_DELIMITER)
-        .map((cell) => cell.trim().replaceAll("`", "")),
-    )
+  const lines = section.split("\n").map((line) => line.trim())
+  // Both rows need a pipe, so a thematic break or setext underline never starts a table.
+  const delimiter = lines.findIndex(
+    (line, index) =>
+      TABLE_DELIMITER.test(line) &&
+      TABLE_DELIMITER_ROW.test(line) &&
+      TABLE_DELIMITER.test(lines[index - 1] ?? ""),
+  )
+  if (delimiter < 0) return []
+  const body = lines.slice(delimiter + 1)
+  const end = body.findIndex((line) => line === "" || !TABLE_DELIMITER.test(line))
+  return (end < 0 ? body : body.slice(0, end)).map(tableCells)
+}
+
+/** Cells of one GFM table row; see {@link feasibilityRows}. */
+function tableCells(line: string): string[] {
+  return line
+    .replace(TABLE_EDGE_PIPES, "")
+    .split(TABLE_DELIMITER)
+    .map((cell) => cell.replace(TABLE_ESCAPED_PIPE, "|").replaceAll("`", "").trim())
 }
 
 /**
@@ -149,6 +176,11 @@ interface PreflightRequest {
   clean: CleanScope
   log: (message: string) => void
   signal?: AbortSignal
+  /**
+   * Receives each failed proof checkout cleanup step; defaults to reporting it
+   * to `log`, so a caller that silences gate output can still observe a leak.
+   */
+  onCleanupFailure?: CleanupFailure
 }
 
 /**
@@ -161,7 +193,15 @@ interface PreflightRequest {
  * shared repository state; ignored build output is the only permitted artifact.
  */
 async function preflightAt(request: PreflightRequest): Promise<string[]> {
-  const { plan, directory, ref, clean, log, signal } = request
+  const {
+    plan,
+    directory,
+    ref,
+    clean,
+    log,
+    signal,
+    onCleanupFailure = logCheckoutCleanup(PREFLIGHT_SCOPE, log),
+  } = request
   const checks = plan.preflightChecks
   if (!checks) return [] // Legacy plans remain readable and executable with configured task proofs.
   const issue = feasibilityIssue(plan)
@@ -181,13 +221,22 @@ async function preflightAt(request: PreflightRequest): Promise<string[]> {
       guardSharedGitState(
         directory,
         // Each gate and preparation step fails by name when it changes project files or Git state.
-        () => runGates(fresh, checkout, log, { signal, rejectCheckoutChanges: true }),
-        checkout,
+        async () => {
+          const gates = await runGates(fresh, checkout, log, {
+            signal,
+            rejectCheckoutChanges: true,
+          })
+          // Failing inside the checkout keeps the red gate's output ahead of any appended
+          // history, branch or shared-state violation instead of hiding behind it.
+          const failed = gates.find((result) => !result.passed)
+          if (failed)
+            throw new Error(`Plan feasibility failed before implementation:\n${failed.output}`)
+          return gates
+        },
+        { guarded: checkout, scope: PREFLIGHT_SCOPE },
       ),
-    { onCleanupFailure: logCheckoutCleanup("preflight", log), scope: WITNESS_SCOPE },
+    { onCleanupFailure, scope: PREFLIGHT_SCOPE },
   )
-  const failed = results.find((result) => !result.passed)
-  if (failed) throw new Error(`Plan feasibility failed before implementation:\n${failed.output}`)
   const header = `Preflight '${plan.slug}' (${recordPath}): ${results.length} baseline check(s) passed in a fresh checkout`
   return [[header, ...results.map((result) => result.output)].join("\n")]
 }
@@ -245,6 +294,12 @@ export type AdmissionOutcome =
 /** Options shared by both admission entry points. */
 export interface AdmissionOptions {
   log: (message: string) => void
+  /**
+   * Receives every failed proof checkout cleanup message, named by scope;
+   * defaults to `log`. Preflight gate output is never logged, but its leaked
+   * checkouts always reach this sink.
+   */
+  cleanupLog?: (message: string) => void
   signal?: AbortSignal
   modelExists?: ReadinessModelLookup
   /**
@@ -330,7 +385,7 @@ async function witnessAdmission(
   options: AdmissionOptions & { saved: Checkpoint | undefined },
 ): Promise<AdmissionOutcome> {
   const refused = (reason: string): AdmissionOutcome => ({ kind: "refused", reason })
-  const { saved } = options
+  const { saved, cleanupLog = options.log } = options
   await verifyPlanRecordReadiness(root, plan)
   const baseline = await verifiedExecutionBaseline(root, plan, config)
   if (options.requireFeasibilityForSavedRun && saved && saved.phase !== "landed") {
@@ -348,12 +403,14 @@ async function witnessAdmission(
     clean: "checkout",
     log: ignoreMessage,
     signal: options.signal,
+    onCleanupFailure: logCheckoutCleanup(PREFLIGHT_SCOPE, cleanupLog),
   })
   for (const block of preflight) options.log(block)
   const execution = await runExecutionChecks(root, baseline.plan, options.log, {
     signal: options.signal,
     baselineRef: baseline.ref,
     integrationBaselineRef: baseline.approvalRef,
+    onCleanupFailure: logCheckoutCleanup(WITNESS_SCOPE, cleanupLog),
   })
   await baseline.unchanged()
   return { kind: "ready", evidence: [...preflight, ...execution] }
@@ -373,7 +430,11 @@ export async function implementationReadiness(
   return outcome.kind === "ready" ? undefined : outcome.reason
 }
 
-/** Prove admission even when refusal happened before a checkpoint could be created. */
+/**
+ * Prove admission even when refusal happened before a checkpoint could be
+ * created. Gate output stays quiet, but every failed proof checkout cleanup is
+ * appended to the returned host evidence (see {@link cleanupEvidence}).
+ */
 export async function verifyRepairFeasibility(
   root: string,
   slug: string,
@@ -382,16 +443,33 @@ export async function verifyRepairFeasibility(
 ): Promise<string[]> {
   const plan = await loadPlan(planDirPath(root, slug))
   const config = parseFactoryConfig(await readFactoryConfigText(root))
+  const cleanup: string[] = []
+  const note = (message: string) => cleanup.push(message)
   const outcome = await implementationAdmission(root, plan, config, {
     log: ignoreMessage,
+    cleanupLog: note,
     signal,
     modelExists,
     requireFeasibilityForSavedRun: true,
   })
   if (outcome.kind === "refused") throw new Error(outcome.reason)
   const evidence = outcome.kind === "ready" ? [...outcome.evidence] : []
-  evidence.push(...(await replayPlanBlockers(root, plan, config, signal)))
-  return evidence
+  evidence.push(
+    ...(await replayPlanBlockers(root, plan, config, {
+      signal,
+      onCleanupFailure: logCheckoutCleanup(WITNESS_SCOPE, note),
+    })),
+  )
+  return [...evidence, ...cleanupEvidence(cleanup)]
+}
+
+/**
+ * One host evidence block naming every failed proof checkout cleanup step, or
+ * none; cleanup failures never change a proof's outcome but must stay visible.
+ */
+function cleanupEvidence(messages: string[]): string[] {
+  if (messages.length === 0) return []
+  return [`Disposable checkout cleanup failed (proof results unchanged):\n${messages.join("\n")}`]
 }
 
 /**
@@ -412,6 +490,8 @@ export async function verifyPlanningExecution(
   const issue = feasibilityIssue(plan)
   if (issue) throw new Error(issue)
   const oid = await revParse(root, "HEAD")
+  const cleanup: string[] = []
+  const note = (message: string) => cleanup.push(message)
   const evidence = await preflightAt({
     plan,
     directory: root,
@@ -419,13 +499,15 @@ export async function verifyPlanningExecution(
     clean: "planRecord",
     log: ignoreMessage,
     signal,
+    onCleanupFailure: logCheckoutCleanup(PREFLIGHT_SCOPE, note),
   })
   evidence.push(
     ...(await runExecutionChecks(root, plan, ignoreMessage, {
       signal,
       baselineRef: oid,
       integrationBaselineRef: oid,
+      onCleanupFailure: logCheckoutCleanup(WITNESS_SCOPE, note),
     })),
   )
-  return evidence
+  return [...evidence, ...cleanupEvidence(cleanup)]
 }

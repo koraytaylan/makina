@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { SHARED_CONTROL_CHANGE } from "../src/checkoutSnapshot.ts"
@@ -11,6 +11,7 @@ import {
   slugDir,
 } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
+import { buildDirectory } from "../src/execution.ts"
 import { runFactory } from "../src/factory.ts"
 import {
   configuredModelIssue,
@@ -140,6 +141,52 @@ test("feasibility rows may omit the trailing pipe and must name tasks of the pla
   ).toBeUndefined()
 })
 
+test("feasibility reads only the first table, with or without edge pipes", async () => {
+  const { plan } = await fixture()
+  const table =
+    "| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| proof | Preserved sidebar 28 and padding 3 | Detail width is terminal minus sidebar minus padding | budget |\n"
+  expect(plan.architecture).toContain(table)
+  const replaced = (replacement: string) => ({
+    ...plan,
+    architecture: plan.architecture.replace(table, replacement),
+  })
+  // A later table in the section is not a feasibility row, nor is its delimiter row.
+  expect(
+    feasibilityIssue(replaced(`${table}\n| Resource | Limit |\n|---|---|\n| memory | 1 GiB |\n`)),
+  ).toBeUndefined()
+  // GFM headers, delimiters and rows may omit both edge pipes; one-dash delimiter cells are valid.
+  expect(
+    feasibilityIssue(
+      replaced(
+        "task | constraints and sources | compatibility witness | preflight check\n:- | - | -: | :-:\nproof | Union `A \\| B` | Width fits | `budget`\n",
+      ),
+    ),
+  ).toBeUndefined()
+  // Escaped pipes are unescaped, so a check name containing one is matched literally.
+  expect(
+    feasibilityIssue({
+      ...replaced(table.replace("| budget |", "| bud\\|get |")),
+      preflightChecks: [{ name: "bud|get", command: "git diff --check" }],
+    }),
+  ).toBeUndefined()
+  // Rows end at the first non-table line, so a later row cannot cover the task.
+  expect(
+    feasibilityIssue(
+      replaced(
+        `${table.split("\n").slice(0, 2).join("\n")}\nprose ends the table\n| proof | A | B | budget |\n`,
+      ),
+    ),
+  ).toContain("cover task 'proof'")
+  // A thematic break under prose never starts a table.
+  expect(feasibilityIssue(replaced("prose\n---\n| proof | A | B | budget |\n"))).toContain(
+    "cover task 'proof'",
+  )
+  // A duplicate row in the first table still fails closed.
+  expect(feasibilityIssue(replaced(`${table}| proof | Again | Again | budget |\n`))).toContain(
+    "cover task 'proof'",
+  )
+})
+
 test("a source-backed impossible width budget fails execution, not just document review", async () => {
   const { root, plan } = await fixture("test 24 -ge 31")
   await expect(runPlanPreflight(plan, root, () => undefined)).rejects.toThrow(
@@ -221,6 +268,66 @@ test.each([
   await expect(runPlanPreflight(plan, root, () => undefined)).rejects.toThrow(
     `changed shared Git state: ${change}`,
   )
+})
+
+test("preflight violations are named as preflight, not execution witness", async () => {
+  const tagged = await fixture("git tag preflight-tag")
+  await expect(runPlanPreflight(tagged.plan, tagged.root, () => undefined)).rejects.toThrow(
+    "Preflight changed shared Git state: ref refs/tags/preflight-tag",
+  )
+  const committed = await fixture(
+    "git -c user.name=t -c user.email=t@example.invalid commit -q --no-verify --allow-empty -m 'test: preflight history'",
+  )
+  const rejected = await runPlanPreflight(committed.plan, committed.root, () => undefined).then(
+    () => new Error("the history-moving preflight was accepted"),
+    (error: unknown) => error as Error,
+  )
+  // The red gate's own output leads, and the history violation is appended to it.
+  expect(rejected.message).toStartWith("Plan feasibility failed before implementation:")
+  expect(rejected.message).toContain("\nPreflight changed Git history")
+  expect(rejected.message).not.toContain("Execution witness")
+})
+
+/** Owner read and execute only: the directory's entries cannot be deleted. */
+const UNDELETABLE_ENTRIES = 0o500
+/** Owner read, write and execute. */
+const OWNER_ALL = 0o700
+/** Radix of file mode notation. */
+const OCTAL = 8
+/** Preflight command that pins an undeletable entry beside its checkout in the scratch directory. */
+const LOCK_SCRATCH = `mkdir ../locked && touch ../locked/pinned.txt && chmod ${UNDELETABLE_ENTRIES.toString(OCTAL)} ../locked`
+
+/** Make every scratch entry {@link LOCK_SCRATCH} pinned under `root`'s build directory deletable again. */
+async function unlockScratch(root: string): Promise<void> {
+  const build = buildDirectory(root)
+  const entries = await readdir(build).catch(() => [])
+  await Promise.all(
+    entries.map((entry) => chmod(join(build, entry, "locked"), OWNER_ALL).catch(() => undefined)),
+  )
+}
+
+test("preflight cleanup failures reach planning, repair and admission sinks without changing the proof", async () => {
+  const { root, plan } = await fixture(LOCK_SCRATCH)
+  const cleanupLine = "preflight checkout cleanup could not delete scratch: "
+  try {
+    const planning = await verifyPlanningExecution(root, plan)
+    expect(planning[0]).toStartWith(`Preflight '${SLUG}'`)
+    expect(planning.at(-1)).toStartWith(
+      `Disposable checkout cleanup failed (proof results unchanged):\n${cleanupLine}`,
+    )
+    const repair = await verifyRepairFeasibility(root, SLUG)
+    expect(repair[0]).toStartWith(`Preflight '${SLUG}'`)
+    expect(repair.at(-1)).toContain(cleanupLine)
+    const logged: string[] = []
+    const config = parseFactoryConfig('base_branch="main"')
+    const outcome = await implementationAdmission(root, plan, config, {
+      log: (line) => logged.push(line),
+    })
+    expect(outcome.kind).toBe("ready")
+    expect(logged.filter((line) => line.startsWith(cleanupLine))).toHaveLength(1)
+  } finally {
+    await unlockScratch(root)
+  }
 })
 
 test("admission distinguishes refusal from nothing to run by kind, not message text", async () => {

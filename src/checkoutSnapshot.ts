@@ -4,6 +4,7 @@ import { lstat, open, readdir, readlink, realpath } from "node:fs/promises"
 import { join, sep } from "node:path"
 import { PLAN_BRANCH_PREFIX, PLANNING_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
+import { buildDirectory } from "./execution.ts"
 import { isAbsentPathError } from "./fsPath.ts"
 import { git, gitCommonDir, gitOk, revParse, statusClean } from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
@@ -86,7 +87,10 @@ export async function lstatIfPresent(path: string): Promise<Stats | undefined> {
  */
 export async function snapshotEntry(root: string, path: string): Promise<SnapshotEntry> {
   const file = join(root, path)
-  const info = await lstatIfPresent(file)
+  // A parent replaced by a file (`ENOTDIR`) vanished the entry just as `ENOENT` does.
+  const info = await lstat(file).catch((error: unknown) => {
+    if (!isAbsentPathError(error)) throw error
+  })
   if (!info) return { path, kind: "missing" }
   if (info.isSymbolicLink()) {
     const target = await readlink(file)
@@ -105,8 +109,8 @@ async function regularFileEntry(file: string, path: string): Promise<SnapshotEnt
     if (error instanceof RegularFileMismatchError) {
       return { path, kind: "special", mode: error.info.mode }
     }
-    const code = (error as NodeJS.ErrnoException).code
-    if (code === "ENOENT" || code === "ELOOP") return { path, kind: "missing" }
+    if (isAbsentPathError(error) || (error as NodeJS.ErrnoException).code === "ELOOP")
+      return { path, kind: "missing" }
     throw error
   }
 }
@@ -241,7 +245,10 @@ const HOST_REF_PREFIXES = [
  * Git behavior: config, hooks and info, the object alternates that borrow
  * objects from other repositories, and the shallow boundary. Only the exact
  * alternates files are listed, not all of `objects/info`, whose commit-graph
- * and packs files change during routine maintenance.
+ * and packs files change during routine maintenance. The whole `info`
+ * directory is digested so any future behavior-bearing file there fails
+ * closed, except {@link GENERATED_INFO_PATHS}, which routine maintenance also
+ * regenerates.
  */
 const SHARED_CONTROL_PATHS = [
   "config",
@@ -251,6 +258,13 @@ const SHARED_CONTROL_PATHS = [
   "objects/info/http-alternates",
   "shallow",
 ]
+/**
+ * Generated entries skipped inside {@link SHARED_CONTROL_PATHS}: `info/refs` is
+ * `git update-server-info` output, rewritten by every repack (and so by
+ * `git gc --auto` after a concurrent host commit), and only the dumb HTTP
+ * transport reads it; it never changes local Git behavior.
+ */
+const GENERATED_INFO_PATHS = new Set([join("info", "refs")])
 /** Change label for any difference in {@link SHARED_CONTROL_PATHS}. */
 export const SHARED_CONTROL_CHANGE =
   "repository config, hooks, info, object alternates or shallow state"
@@ -260,6 +274,17 @@ const REF_FIELDS = ["objectname", "refname"]
 const REF_FORMAT = `--format=${REF_FIELDS.map((field) => `%(${field})`).join(REF_FIELD_SEPARATOR)}`
 const WORKTREE_PATH_PREFIX = "worktree "
 const WORKTREE_BRANCH_PREFIX = "branch "
+const WORKTREE_PRUNABLE_PREFIX = "prunable"
+/** Directory-name prefix of each per-call scratch directory under a build directory. */
+const HOST_SCRATCH_PREFIX = "scratch-"
+
+/** One registered worktree as a shared-state read observed it. */
+export interface RegisteredWorktree {
+  /** The checked-out branch ref, or undefined when HEAD is detached (or unborn bare). */
+  branch?: string
+  /** Git already listed it prunable, or its path no longer existed. */
+  stale: boolean
+}
 
 /**
  * Repository state that every linked worktree shares with its source
@@ -270,8 +295,8 @@ const WORKTREE_BRANCH_PREFIX = "branch "
 export interface SharedGitState {
   /** Ref name to object ID, including refs/stash and tags. */
   refs: Map<string, string>
-  /** Real path of each registered worktree that had a branch checked out, to that branch's ref. */
-  worktrees: Map<string, string>
+  /** Real path (literal when missing) of every registered worktree, detached ones included. */
+  worktrees: Map<string, RegisteredWorktree>
   /** Length-framed digest of the common config, hooks, info, alternates and shallow entries. */
   control: string
 }
@@ -292,7 +317,7 @@ export async function sharedGitState(directory: string): Promise<SharedGitState>
     const split = line.indexOf(REF_FIELD_SEPARATOR)
     if (split > 0) refs.set(line.slice(split + 1), line.slice(0, split))
   }
-  return { refs, worktrees: await branchWorktrees(worktrees), control }
+  return { refs, worktrees: await registeredWorktrees(worktrees), control }
 }
 
 /**
@@ -305,47 +330,76 @@ export async function sharedControlDigest(directory: string): Promise<string> {
 }
 
 /**
- * Map each branch-holding worktree in a NUL-separated porcelain listing to its
- * branch, keyed by real path so a guarded checkout reached through a linked
- * temporary directory still matches; a missing (prunable) path stays literal.
+ * Map every worktree in a NUL-separated porcelain listing (records start with
+ * a `worktree` field) to its branch and staleness, keyed by real path so a
+ * guarded checkout reached through a linked temporary directory still
+ * matches; a missing (prunable) path stays literal and is stale.
  */
-async function branchWorktrees(listing: string): Promise<Map<string, string>> {
-  const pairs: [string, string][] = []
-  let path = ""
+async function registeredWorktrees(listing: string): Promise<Map<string, RegisteredWorktree>> {
+  const records: { listed: string; branch?: string; prunable: boolean }[] = []
   for (const field of listing.split("\0")) {
-    if (field.startsWith(WORKTREE_PATH_PREFIX)) path = field.slice(WORKTREE_PATH_PREFIX.length)
-    else if (field.startsWith(WORKTREE_BRANCH_PREFIX))
-      pairs.push([path, field.slice(WORKTREE_BRANCH_PREFIX.length)])
+    const record = records.at(-1)
+    if (field.startsWith(WORKTREE_PATH_PREFIX))
+      records.push({ listed: field.slice(WORKTREE_PATH_PREFIX.length), prunable: false })
+    else if (record && field.startsWith(WORKTREE_BRANCH_PREFIX))
+      record.branch = field.slice(WORKTREE_BRANCH_PREFIX.length)
+    else if (
+      record &&
+      (field === WORKTREE_PRUNABLE_PREFIX || field.startsWith(`${WORKTREE_PRUNABLE_PREFIX} `))
+    )
+      record.prunable = true
   }
   return new Map(
     await Promise.all(
-      pairs.map(
-        async ([listed, branch]): Promise<[string, string]> => [
-          await realOrListedPath(listed),
-          branch,
-        ],
-      ),
+      records.map(async ({ listed, branch, prunable }): Promise<[string, RegisteredWorktree]> => {
+        const resolved = await resolvedPath(listed)
+        const entry: RegisteredWorktree = { stale: prunable || resolved.missing }
+        if (branch !== undefined) entry.branch = branch
+        return [resolved.path, entry]
+      }),
     ),
   )
 }
 
 /** Resolve `path` through links, keeping it literal when it no longer exists. */
 export async function realOrListedPath(path: string): Promise<string> {
-  return await realpath(path).catch((error: unknown) => {
-    if (!isAbsentPathError(error)) throw error
-    return path
-  })
+  return (await resolvedPath(path)).path
 }
 
-/** Digest the shared control files in sorted order without following links. */
+async function resolvedPath(path: string): Promise<{ path: string; missing: boolean }> {
+  try {
+    return { path: await realpath(path), missing: false }
+  } catch (error) {
+    if (!isAbsentPathError(error)) throw error
+    return { path, missing: true }
+  }
+}
+
+/**
+ * Real path of the build directory under which every host disposable scratch
+ * checkout of `root` lives (see `withDisposableScratchCheckout`), for
+ * {@link sharedGitStateChanges}; it stays literal until it first exists.
+ */
+export function hostScratchRoot(root: string): Promise<string> {
+  return realOrListedPath(buildDirectory(root))
+}
+
+/**
+ * Digest the shared control files in sorted order without following links. A
+ * control directory holding nothing but generated entries is recorded as
+ * missing, since it changes no behavior and maintenance may create it.
+ */
 async function controlDigest(commonDir: string): Promise<string> {
   const hash = createHash("sha256")
   const nested = await Promise.all(
     SHARED_CONTROL_PATHS.map(async (path) => {
       const entry = await snapshotEntry(commonDir, path)
       if (entry.kind !== "directory") return { path, entry, children: [] }
-      const children = await readdir(join(commonDir, path), { recursive: true })
-      return { path, entry, children: children.map((child) => join(path, child)) }
+      const children = (await readdir(join(commonDir, path), { recursive: true }))
+        .map((child) => join(path, child))
+        .filter((child) => !GENERATED_INFO_PATHS.has(child))
+      const recorded: SnapshotEntry = children.length > 0 ? entry : { path, kind: "missing" }
+      return { path, entry: recorded, children }
     }),
   )
   // Reuse each top-level read so the recorded kind is the one that decided recursion.
@@ -368,20 +422,31 @@ async function controlDigest(commonDir: string): Promise<string> {
  * nothing, so a command there cannot exempt a branch it moved or created
  * merely by checking that branch out itself. Neither can a branch first held
  * between the reads, wherever its worktree lives, so `git worktree add -b
- * <branch> <elsewhere>` cannot exempt the branch it creates; that newly
- * branch-holding worktree is itself reported unless its branch lies in a host
- * namespace or it is `guarded`, whose own checkout guards police it.
+ * <branch> <elsewhere>` cannot exempt the branch it creates.
+ *
+ * Every worktree registered or removed between the reads is reported, as
+ * `worktree <path>` or `removed worktree <path>`, unless its branch lies in a
+ * host namespace, it is `guarded` itself (whose own checkout guards police
+ * it; a worktree registered beneath it is still reported), or it is a detached checkout inside a per-call `scratch-*`
+ * directory of `hostScratch` ({@link hostScratchRoot}), where concurrent host
+ * disposable checkouts live. A removal is also exempt when the first read
+ * already saw the registration stale, since concurrent host disposals prune
+ * those. Without `hostScratch` a caller cannot tell concurrent host disposable
+ * checkouts apart, so detached registrations are not compared at all.
  */
 export function sharedGitStateChanges(
   before: SharedGitState,
   after: SharedGitState,
   guarded?: string,
+  hostScratch?: string,
 ): string[] {
   const foreign = (path: string) =>
     guarded === undefined || !(path === guarded || path.startsWith(`${guarded}${sep}`))
   const hostRef = (name: string) => HOST_REF_PREFIXES.some((prefix) => name.startsWith(prefix))
   const owned = new Set(
-    [...before.worktrees].filter(([path]) => foreign(path)).map(([, branch]) => branch),
+    [...before.worktrees]
+      .filter(([path]) => foreign(path))
+      .flatMap(([, { branch }]) => (branch === undefined ? [] : [branch])),
   )
   const names = [...new Set([...before.refs.keys(), ...after.refs.keys()])].sort()
   const changes = names
@@ -390,13 +455,25 @@ export function sharedGitStateChanges(
         !(owned.has(name) || hostRef(name)) && before.refs.get(name) !== after.refs.get(name),
     )
     .map((name) => `ref ${name}`)
-  const registered = [...after.worktrees]
-    .filter(
-      ([path, branch]) => !(path === guarded || before.worktrees.has(path) || hostRef(branch)),
-    )
-    .map(([path]) => `worktree ${path}`)
-    .sort(compareCodeUnits)
-  changes.push(...registered)
+  const hostDisposable = (path: string) =>
+    hostScratch === undefined || path.startsWith(`${hostScratch}${sep}${HOST_SCRATCH_PREFIX}`)
+  // Only the guarded checkout itself is exempt: a worktree registered beneath it is not its own.
+  const exempt = (path: string, { branch }: RegisteredWorktree) =>
+    path === guarded || (branch === undefined ? hostDisposable(path) : hostRef(branch))
+  const difference = (
+    from: SharedGitState,
+    to: SharedGitState,
+    label: string,
+    keep: (entry: RegisteredWorktree) => boolean,
+  ) =>
+    [...from.worktrees]
+      .filter(([path, entry]) => !(to.worktrees.has(path) || exempt(path, entry)) && keep(entry))
+      .map(([path]) => `${label} ${path}`)
+      .sort(compareCodeUnits)
+  changes.push(
+    ...difference(after, before, "worktree", () => true),
+    ...difference(before, after, "removed worktree", (entry) => !entry.stale),
+  )
   if (before.control !== after.control) changes.push(SHARED_CONTROL_CHANGE)
   return changes
 }

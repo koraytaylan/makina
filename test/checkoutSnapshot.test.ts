@@ -23,6 +23,7 @@ import {
   sameCheckout,
   sharedControlDigest,
   sharedGitState,
+  sharedGitStateChanges,
   snapshotEntry,
 } from "../src/checkoutSnapshot.ts"
 import { gitOk, revParse } from "../src/git.ts"
@@ -131,6 +132,8 @@ test("snapshotEntry maps a vanished file, link and FIFO to their entries", async
   const file = await snapshotEntry(root, "input")
   expect(file).toMatchObject({ kind: "file", bytes: "original\n".length })
   expect(file.digest).toBe(createHash("sha256").update("original\n").digest("hex"))
+  // A parent replaced by a file vanished the entry just as a deleted one did.
+  expect(await snapshotEntry(root, "input/child")).toEqual({ path: "input/child", kind: "missing" })
 })
 
 /** Control paths mirrored from the implementation for an independent digest. */
@@ -143,17 +146,29 @@ const CONTROL_PATHS = [
   "shallow",
 ]
 
+/** Generated maintenance output mirrored from the implementation. */
+const GENERATED_INFO_REFS = join("info", "refs")
+
 /** Reference digest that snapshots every path, top-level ones included, afresh. */
 async function referenceControlDigest(commonDir: string): Promise<string> {
+  // A control directory holding only generated output digests as missing.
+  const emptied = new Set<string>()
   const nested = await Promise.all(
     CONTROL_PATHS.map(async (path) => {
       if ((await snapshotEntry(commonDir, path)).kind !== "directory") return [path]
-      const children = await readdir(join(commonDir, path), { recursive: true })
-      return [path, ...children.map((child) => join(path, child))]
+      const children = (await readdir(join(commonDir, path), { recursive: true }))
+        .map((child) => join(path, child))
+        .filter((child) => child !== GENERATED_INFO_REFS)
+      if (children.length === 0) emptied.add(path)
+      return [path, ...children]
     }),
   )
   const paths = nested.flat().sort((left, right) => (left < right ? -1 : Number(left > right)))
-  const entries = await Promise.all(paths.map((path) => snapshotEntry(commonDir, path)))
+  const entries = await Promise.all(
+    paths.map((path) =>
+      emptied.has(path) ? { path, kind: "missing" } : snapshotEntry(commonDir, path),
+    ),
+  )
   const hash = createHash("sha256")
   frameRecord(hash, String(paths.length))
   for (const entry of entries) frameRecord(hash, JSON.stringify(entry))
@@ -185,6 +200,58 @@ test("the shared control digest stays byte-identical and tracks top-level and ne
   const removed = (await sharedGitState(root)).control
   expect(removed).not.toBe(alternates)
   expect(removed).toBe(await referenceControlDigest(commonDir))
+})
+
+test("routine repack output leaves the control digest unchanged while info edits still count", async () => {
+  const root = await repository()
+  const commonDir = join(root, ".git")
+  // Without a template info directory, repacking creates one holding only generated output.
+  await rm(join(commonDir, "info"), { recursive: true, force: true })
+  const bare = await sharedControlDigest(root)
+  // Repacking runs update-server-info, which (re)writes info/refs and objects/info/packs.
+  await gitOk(root, ["repack", "-d", "-l"])
+  expect(await Bun.file(join(commonDir, "info/refs")).exists()).toBe(true)
+  expect(await Bun.file(join(commonDir, "objects/info/packs")).exists()).toBe(true)
+  expect(await sharedControlDigest(root)).toBe(bare)
+  expect(await sharedControlDigest(root)).toBe(await referenceControlDigest(commonDir))
+  await writeNested(commonDir, "info/exclude", "# local\n")
+  const excluded = await sharedControlDigest(root)
+  expect(excluded).not.toBe(bare)
+  await writeFile(join(root, "input"), "repacked\n")
+  await commitAll(root, "test: add objects to repack")
+  await gitOk(root, ["repack", "-d", "-l"])
+  expect(await sharedControlDigest(root)).toBe(excluded)
+  expect(await sharedControlDigest(root)).toBe(await referenceControlDigest(commonDir))
+  await writeNested(commonDir, "info/exclude", "# changed\n")
+  expect(await sharedControlDigest(root)).not.toBe(excluded)
+})
+
+test("shared Git state records detached and stale worktrees and reports their changes", async () => {
+  const root = await repository()
+  const real = await realOrListedPath(root)
+  const parent = await mkdtemp(join(tmpdir(), "makina-registered-"))
+  roots.push(parent)
+  const [user, detached, stale] = await Promise.all(
+    ["user", "detached", "stale"].map(async (name) => join(await realOrListedPath(parent), name)),
+  )
+  await gitOk(root, ["worktree", "add", "-q", "-b", "userbr", user!])
+  await gitOk(root, ["worktree", "add", "-q", "--detach", stale!])
+  await rm(stale!, { recursive: true, force: true })
+  const before = await sharedGitState(root)
+  expect(before.worktrees.get(real)).toEqual({ branch: "refs/heads/main", stale: false })
+  expect(before.worktrees.get(user!)).toEqual({ branch: "refs/heads/userbr", stale: false })
+  expect(before.worktrees.get(stale!)).toEqual({ stale: true })
+  await gitOk(root, ["worktree", "add", "-q", "--detach", detached!])
+  await gitOk(root, ["worktree", "remove", "--force", user!])
+  // Pruning the registration that was already stale at the first read is routine host cleanup.
+  await gitOk(root, ["worktree", "prune"])
+  const after = await sharedGitState(root)
+  expect(after.worktrees.get(detached!)).toEqual({ stale: false })
+  const scratch = join(parent, "build")
+  expect(sharedGitStateChanges(before, after, undefined, scratch)).toEqual([
+    `worktree ${detached}`,
+    `removed worktree ${user}`,
+  ])
 })
 
 test("sharedControlDigest equals sharedGitState's control from every linked worktree", async () => {
