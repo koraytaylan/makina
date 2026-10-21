@@ -6,6 +6,7 @@ import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, Info as ToolInfo } from "@opencode/plugin/promise/tool"
+import { liveApprovals } from "../src/approvalControl.ts"
 import {
   abortBackgroundRun,
   backgroundRunKey,
@@ -16,7 +17,12 @@ import {
 import { acquireLock, requestStop, stopRequestPath, stopRequestReason } from "../src/checkpoint.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { pathPresent } from "../src/fsPath.ts"
-import { gitOk } from "../src/git.ts"
+import { gitOk, revParse } from "../src/git.ts"
+import {
+  createPlanningBranch,
+  listPlanningRecords,
+  savePlanningRecord,
+} from "../src/planningBranch.ts"
 import { setupMakina } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
@@ -37,6 +43,8 @@ type MakinaSetupOptions = NonNullable<Parameters<typeof setupMakina>[1]>
 const TINY_LOCK_WAIT = { retries: 2, baseDelayMs: 5, maxDelayMs: 10 }
 /** Longer than the plugin's first lock retry delays, so a held lock is observed while waiting. */
 const LOCK_HOLD_MS = 800
+/** Width of the numeric prefix that names a plan's workstream. */
+const PLAN_NUMBER_LENGTH = 4
 /** Global planning owner registry shared by every plugin instance in this process. */
 const PLANNING_REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
 /** The run lock's staleness window in src/checkpoint.ts. */
@@ -1418,6 +1426,101 @@ test("bare command names report usage instead of admitting their name as an argu
     if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
     else process.env.XDG_STATE_HOME = previousStateHome
     await rm(stateHome, { recursive: true, force: true })
+  }
+})
+
+/** Slug of the planning batch a background approval test reviews and approves. */
+const APPROVAL_SLUG = "result-copy"
+
+/**
+ * Author one reviewed planning branch holding a copy of the fixture plan, as the
+ * planning workflow leaves it once independent review marks its commit ready.
+ */
+async function reviewedPlanningBranch(): Promise<void> {
+  const record = await createPlanningBranch(root, APPROVAL_SLUG, "main", [
+    { slug: APPROVAL_SLUG, objective: "Copy the result module", dependsOn: [] },
+  ])
+  const [brief] = record.plans
+  const source = join(root, "docs/plans/0001-result")
+  const target = join(record.directory, "docs/plans", brief.slug)
+  await cp(source, target, { recursive: true })
+  const plan = join(target, "PLAN.md")
+  await writeFile(
+    plan,
+    (await readFile(plan, "utf8")).replace(
+      "status: todo\n",
+      'status: todo\npreflight_checks: [{name: baseline, command: "git diff --check"}]\n',
+    ),
+  )
+  await writeFile(
+    join(target, "ARCHITECTURE.md"),
+    "# Architecture\n\n## Invariants\n\nNone — no shared invariants.\n\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| result | One new module with no shared state | The baseline tree has no whitespace errors | baseline |\n\n## State\n\nNone — no state.\n\n## Untrusted inputs\n\nNone — no input.\n",
+  )
+  const task = join(target, "tasks/0101-result.md")
+  await writeFile(
+    task,
+    (await readFile(task, "utf8")).replace(
+      'workstream: "0001"',
+      `workstream: "${brief.slug.slice(0, PLAN_NUMBER_LENGTH)}"`,
+    ),
+  )
+  await gitOk(record.directory, ["add", "docs/plans"])
+  await gitOk(record.directory, ["commit", "-qm", "docs(plans): author result copy"])
+  await savePlanningRecord({ ...record, readyOid: await revParse(record.directory, "HEAD") })
+}
+
+test("a plugin unload cancels a background plan approval before anything lands", async () => {
+  await repository()
+  const previousStateHome = process.env.XDG_STATE_HOME
+  const stateHome = await mkdtemp(join(tmpdir(), "makina-command-state-"))
+  process.env.XDG_STATE_HOME = stateHome
+  try {
+    await reviewedPlanningBranch()
+    const base = await revParse(root, "HEAD")
+    const api = new CommandSessions()
+    let unloading: Promise<void> | undefined
+    let disposeInstance: (() => Promise<void>) | undefined
+    const { commands, dispose } = await command(api, true, undefined, {
+      setup: {
+        log: (message: string) => {
+          // The host unloads the plugin once the first approval proof starts.
+          if (message.startsWith("approval proof 1/1")) {
+            unloading ??= disposeInstance?.()
+          }
+        },
+      },
+    })
+    disposeInstance = dispose
+    const failure = "Makina plan approval failed: plugin unloaded"
+    const descriptions = () => api.notices.map((notice) => String(notice.description))
+    await runCommand(commands, "makina-plan-approve", {
+      text: `/makina-plan-approve plans/${APPROVAL_SLUG}`,
+    })
+    expect(await eventually(() => unloading !== undefined)).toBe(true)
+    await unloading
+    // The unload waited for the held approval, whose failure report was already delivered.
+    const started = descriptions().findIndex((text) => text.includes("approval started"))
+    expect(started).toBeGreaterThanOrEqual(0)
+    expect(descriptions().indexOf(failure)).toBeGreaterThan(started)
+    expect(descriptions().some((text) => text.includes("squash-merged"))).toBe(false)
+    expect(await revParse(root, "HEAD")).toBe(base)
+    expect((await listPlanningRecords(root))[0].approvedOid).toBeUndefined()
+    expect(await liveApprovals(root)).toEqual([])
+    expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain("approval")
+    // A later command against the unloaded instance is refused before anything starts.
+    const before = api.notices.length
+    await runCommand(commands, "makina-plan-approve", {
+      text: `/makina-plan-approve plans/${APPROVAL_SLUG}`,
+    })
+    expect(descriptions().slice(before)).toEqual([failure])
+    expect(await revParse(root, "HEAD")).toBe(base)
+  } finally {
+    if (previousStateHome === undefined) {
+      delete process.env.XDG_STATE_HOME
+    } else {
+      process.env.XDG_STATE_HOME = previousStateHome
+    }
+    await removeFixtures([stateHome])
   }
 })
 
