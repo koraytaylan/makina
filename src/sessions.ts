@@ -679,15 +679,16 @@ export function extractReplyAfter(
   promptText: string,
   promptId?: string,
 ): AssistantReply | undefined {
-  const following = promptMessages(messages, promptText, promptId)
-  return following
-    ? extractAssistantText(following)
-    : promptId
-      ? undefined
-      : extractAssistantText(messages)
+  const turnMessages = turnWindow(messages, promptText, promptId)
+  return turnMessages && extractAssistantText(turnMessages)
 }
 
-function promptMessages(
+/**
+ * The messages answering `promptText` (see {@link extractReplyAfter}), which both
+ * the failed-turn check and reply selection inspect: all messages when no admission
+ * ID is known and the prompt is not found, undefined when a known ID is not found.
+ */
+function turnWindow(
   messages: readonly unknown[],
   promptText: string,
   promptId?: string,
@@ -700,7 +701,7 @@ function promptMessages(
     )
   })
   if (at === -1) {
-    return undefined
+    return promptId ? undefined : messages
   }
   const following = messages.slice(at + 1)
   const nextUser = following.findIndex((raw) => (raw as Message).type === "user")
@@ -1115,8 +1116,9 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       attempt,
       options.signal ?? new AbortController().signal,
     )
-    assertTurnSucceeded(context, messages)
-    return freshReplyText(extractReplyAfter(messages, text, state.admitted?.id), state)
+    const turnMessages = turnWindow(messages, text, state.admitted?.id)
+    assertTurnSucceeded(context, turnMessages)
+    return freshReplyText(turnMessages && extractAssistantText(turnMessages), state)
   } catch (error) {
     throwIfSessionLost(error, sessionId)
     if (error instanceof SessionTurnError) throw error
@@ -1150,12 +1152,9 @@ function freshReplyText(reply: AssistantReply | undefined, state: TurnContext["s
   throw new SessionNoReplyError("session produced no assistant reply")
 }
 
-function assertTurnSucceeded(context: TurnContext, messages: readonly unknown[]): void {
-  const following = promptMessages(messages, context.text, context.state.admitted?.id)
-  if (!following && context.state.admitted?.id) return
-  const fresh = (following ?? messages).filter(
-    (raw) => !context.state.previousIds.has((raw as Message).id),
-  )
+function assertTurnSucceeded(context: TurnContext, turnMessages?: readonly unknown[]): void {
+  if (!turnMessages) return
+  const fresh = turnMessages.filter((raw) => !context.state.previousIds.has((raw as Message).id))
   for (const raw of fresh.toReversed()) {
     const message = raw as Message
     const outcome = messageOutcome(message)
