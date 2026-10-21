@@ -7,25 +7,17 @@ import { LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { modelReferencePattern } from "./patterns.ts"
 import { isPlainRecord } from "./record.ts"
 import { MAX_GATE_TIMEOUT_MS } from "./runShell.ts"
-import type { FactoryConfig } from "./types.ts"
+import { type FactoryConfig, LAND_STRATEGIES, type LandStrategy } from "./types.ts"
 
 /** Invalid TOML or a known setting that violates the factory configuration contract. */
 class ConfigError extends Error {}
 
-/** How an accepted plan branch lands on the base branch. */
-export type LandStrategy = FactoryConfig["landStrategy"]
+export type { LandStrategy }
+export { LAND_STRATEGIES }
 
-/** Membership table keyed by {@link LandStrategy}, so adding a strategy without listing it fails to compile. */
-const LAND_STRATEGY_MEMBERS: Readonly<Record<LandStrategy, true>> = { squash: true, merge: true }
-
-/** Every accepted land strategy, in documentation order, for schemas and validation. */
-export const LAND_STRATEGIES: readonly LandStrategy[] = Object.freeze(
-  Object.keys(LAND_STRATEGY_MEMBERS) as LandStrategy[],
-)
-
-/** Whether `value` names an accepted land strategy (own keys only, never inherited names). */
+/** Whether `value` names an accepted land strategy (exact members only, never inherited names). */
 export function isLandStrategy(value: unknown): value is LandStrategy {
-  return typeof value === "string" && Object.hasOwn(LAND_STRATEGY_MEMBERS, value)
+  return typeof value === "string" && (LAND_STRATEGIES as readonly string[]).includes(value)
 }
 
 /** Whether `value` is an integer of at least 1 that a JavaScript number represents exactly. */

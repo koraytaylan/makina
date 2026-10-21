@@ -154,10 +154,16 @@ export interface FactoryModels {
   architect?: string
 }
 
+/** Every accepted land strategy, in documentation order, frozen for schemas and validation. */
+export const LAND_STRATEGIES = Object.freeze(["squash", "merge"] as const)
+
+/** How an accepted plan branch lands on the base branch. */
+export type LandStrategy = (typeof LAND_STRATEGIES)[number]
+
 /** Validated factory settings with defaults applied and optional role model overrides. */
 export interface FactoryConfig {
   baseBranch: string
-  landStrategy: "squash" | "merge"
+  landStrategy: LandStrategy
   /** Maximum concurrent task orchestrators; plan-branch landings remain serialized. */
   concurrency: number
   /** Fresh implementation retries; developers transfer to takeover when exhausted, assigned architects retain ownership. */

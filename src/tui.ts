@@ -10,7 +10,13 @@
 
 import { Plugin } from "@opencode/plugin/tui"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { parseFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from "./config.ts"
+import {
+  isLandStrategy,
+  isPositiveSafeInteger,
+  parseFactoryConfig,
+  readFactoryConfigText,
+  writeFactoryConfigText,
+} from "./config.ts"
 import { type ConfigValues, editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
@@ -23,7 +29,7 @@ import { registerMakinaDashboard } from "./tuiDashboard.tsx"
 import { registerRoleModelPickers } from "./tuiModel.ts"
 import { registerFactoryProgress } from "./tuiProgress.ts"
 import { registerStopCommand } from "./tuiStop.ts"
-import type { FactoryConfig } from "./types.ts"
+import type { FactoryConfig, LandStrategy } from "./types.ts"
 
 const MAX_CONCURRENCY_PROMPTS = 3
 
@@ -137,7 +143,7 @@ async function promptSettings(
       },
     ],
   })
-  if (land !== "squash" && land !== "merge") {
+  if (!isLandStrategy(land)) {
     return undefined
   }
   const concurrency = await promptConcurrency(context, config.concurrency)
@@ -170,7 +176,7 @@ async function promptConcurrency(
     return null
   }
   const parsed = Number(trimmed)
-  if (Number.isSafeInteger(parsed) && parsed >= 1) {
+  if (isPositiveSafeInteger(parsed)) {
     return parsed
   }
   const remaining = attemptsLeft - 1
@@ -187,7 +193,7 @@ async function promptConcurrency(
 function changedSettings(
   config: FactoryConfig,
   baseBranch: string,
-  land: "squash" | "merge",
+  land: LandStrategy,
   concurrency: number | null,
 ): ConfigValues {
   const values: ConfigValues = {}

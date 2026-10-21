@@ -12,6 +12,7 @@ import {
   readFactoryConfigText,
   writeFactoryConfigText,
 } from "../src/config.ts"
+import { LAND_STRATEGIES as TYPES_LAND_STRATEGIES } from "../src/types.ts"
 
 const backoffCapRefusal = /caps\.agent_retry_backoff_ms must be an integer >= 1/u
 const emptyBaseBranchRefusal = /base_branch must not be empty/u
@@ -102,6 +103,8 @@ test("legacy task_grain and iteration caps parse without being retained", () => 
 
 test("land strategy and positive integer guards accept exactly the documented values", () => {
   expect(LAND_STRATEGIES).toEqual(["squash", "merge"])
+  // The config module re-exports the single definition beside FactoryConfig.
+  expect(LAND_STRATEGIES).toBe(TYPES_LAND_STRATEGIES)
   expect(Object.isFrozen(LAND_STRATEGIES)).toBe(true)
   for (const strategy of LAND_STRATEGIES) expect(isLandStrategy(strategy)).toBe(true)
   // Inherited object keys and near misses are not strategies.
