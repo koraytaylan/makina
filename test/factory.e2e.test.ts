@@ -5117,7 +5117,7 @@ test("an unavailable inherited model refuses before preflight, naming the inheri
     },
   )
   await expect(h.run()).rejects.toThrow(
-    "refused: orchestrator model test/parent-model#high is unavailable; select an available main-chat model or orchestrator override",
+    "refused: orchestrator/developer/architect model test/parent-model#high is unavailable; select an available main-chat model or orchestrator/developer/architect override",
   )
   expect(preflightStarted(h.api)).toBe(false)
   expect(h.api.created).toEqual([])

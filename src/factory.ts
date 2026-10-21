@@ -52,8 +52,8 @@ import { parentAbortCause, type StopMonitor, startStopMonitor } from "./runContr
 import { createSerializer, forEachSequentially, mapSequentially } from "./sequential.ts"
 import {
   parseModelRef,
+  resolveRoleModels,
   roleMilestone,
-  selectedSessionModel,
   takeActivityWarnings,
 } from "./sessions.ts"
 import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
@@ -363,45 +363,29 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<RoleModelReso
   if (refusal) {
     return { kind: "refused", message: refusal }
   }
-  const inherited = await inheritedRoleModel(deps, configured, available)
-  const models = {
-    ...configured,
-    developer: configured.developer ?? inherited,
-    reviewer: configured.reviewer ?? inherited,
-    architect: configured.architect ?? inherited,
-  }
+  const models = await resolveRoleModels({
+    api: deps.api,
+    sessionId: deps.invokingSessionID,
+    roles: INHERITING_ROLES,
+    overrides: configured,
+    available,
+  })
   return {
     kind: "admitted",
     roleDeps: {
       ...deps,
-      orchestratorModel: configured.orchestrator ?? inherited,
-      config: { ...deps.config, models },
+      orchestratorModel: models.orchestrator,
+      config: {
+        ...deps.config,
+        models: {
+          ...configured,
+          developer: models.developer,
+          reviewer: models.reviewer,
+          architect: models.architect,
+        },
+      },
     },
   }
-}
-
-/**
- * The main-chat selection that unset roles inherit, read only when some role
- * actually inherits it: a fully pinned configuration never consults the
- * invoking session, so a missing selection cannot refuse it, and it never
- * falls back to a catalog default because every role already has its model.
- * @throws {Error} When an inheriting role finds no main-chat selection or an unavailable one.
- */
-async function inheritedRoleModel(
-  deps: FactoryDeps,
-  configured: FactoryDeps["config"]["models"],
-  available: (model: string) => Promise<boolean>,
-): Promise<string | undefined> {
-  const inheriting = INHERITING_ROLES.find((role) => !configured[role])
-  if (!inheriting) return undefined
-  const inherited = await selectedSessionModel(deps.api, deps.invokingSessionID)
-  if (!(await available(inherited))) {
-    const override = inheriting === "orchestrator" ? "orchestrator override" : "role override"
-    throw new Error(
-      `refused: ${inheriting} model ${inherited} is unavailable; select an available main-chat model or ${override}`,
-    )
-  }
-  return inherited
 }
 
 /**

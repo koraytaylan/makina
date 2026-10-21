@@ -609,7 +609,7 @@ test("disabled inherited models refuse without spawning or mutating the reposito
   const report = await executeFactory(tool)
   expect(api.children).toEqual([])
   expect(report).toStartWith(
-    "Makina factory refused to start: orchestrator model test/chosen is unavailable",
+    "Makina factory refused to start: orchestrator/developer/reviewer/architect model test/chosen is unavailable",
   )
   expect(report).not.toContain("refused: refused")
   expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)
@@ -853,7 +853,7 @@ test("a refused auto-resume names its cause to the invoking conversation", async
   expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
   // A thrown refusal is labelled like a returned one, never as a failure.
   expect(resumeNotice(api)).toContain(
-    "auto-resume refused: orchestrator model test/chosen is unavailable",
+    "auto-resume refused: orchestrator/developer/reviewer/architect model test/chosen is unavailable",
   )
   expect(resumeNotice(api)).not.toContain("failed: refused")
   expect(resumeNotice(api)).toContain(
