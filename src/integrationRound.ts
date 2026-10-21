@@ -703,10 +703,16 @@ async function runDeltaReview(
   }
 }
 
-/** Confirm no reviewer mutated the pinned integration checkout before recording its verdict. */
+/**
+ * Confirm no reviewer mutated the pinned integration checkout before recording
+ * its verdict. A changed plan record is repaired first; any other change to the
+ * pinned checkout goes to a blocker fix pass naming the `reviewer` role, while
+ * an unchanged one returns `undefined` so the caller keeps its verdict.
+ */
 async function verifyReadOnlyReview(
   options: IntegrationRoundOptions,
   snapshot: string,
+  reviewer = "integration reviewer",
 ): Promise<CheckedVerdict | undefined> {
   const { deps, checkpoint, integrationWorktree, round } = options
   if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) {
@@ -718,8 +724,7 @@ async function verifyReadOnlyReview(
     round,
     findings: [
       {
-        title:
-          "Read-only integration reviewer changed the checkout; rerun gates and independent review",
+        title: `Read-only ${reviewer} changed the checkout; rerun gates and independent review`,
         severity: "blocker",
       },
     ],
@@ -763,18 +768,14 @@ async function completeIncrementalReview(input: {
   } catch (error) {
     if (await runStopRequested(deps)) return { kind: "stop" }
     if (!(error instanceof IntegrationReviewChangedError)) throw error
-    await integrationFix(deps, {
-      integrationWorktree,
-      round,
-      findings: [
-        {
-          title:
-            "Read-only final integration reviewer changed the checkout; rerun gates and independent review",
-          severity: "blocker",
-        },
-      ],
-    })
-    return { kind: "changed" }
+    // As on the delta path, a dirty disposable per-batch checkout over an unchanged pinned
+    // checkout is an unusable review, retried as a review recovery rather than a fix pass.
+    return (
+      (await verifyReadOnlyReview(options, snapshot, "final integration reviewer")) ?? {
+        kind: "verdict",
+        verdict: null,
+      }
+    )
   }
 }
 

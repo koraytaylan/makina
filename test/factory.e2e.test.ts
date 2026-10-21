@@ -6142,6 +6142,58 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+test(
+  "a final batch reviewer that dirties only its isolated checkout retries the review without a fix pass",
+  async () => {
+    const noteBytes = 1000
+    const minorFindings = Math.ceil(MAX_INTEGRATION_PACKET_BYTES / noteBytes) + 1
+    let reviews = 0
+    let dirtied = false
+    const fixPrompts: string[] = []
+    const h = await harness("dirty-isolated-final-batch", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: async ({ prompt }) => {
+        if (isBoundedReviewPrompt(prompt)) {
+          if (!dirtied) {
+            dirtied = true
+            await writeFile(join(checkoutOf(prompt), "batch-reviewer-edit.md"), "edit\n")
+          }
+          return boundedReceipt(prompt)
+        }
+        reviews++
+        if (reviews === 1)
+          return verdictReply("REJECT", [{ title: "seed a delta round", severity: "major" }])
+        return verdictReply(
+          "REJECT",
+          Array.from({ length: minorFindings }, (_, index) => ({
+            title: `minor observation ${index}`,
+            severity: "minor",
+            note: "N".repeat(noteBytes),
+          })),
+        )
+      },
+      integrationFix: async ({ prompt }) => {
+        fixPrompts.push(prompt)
+        await writeFile(join(checkoutOf(prompt), "docs", "delta.md"), "delta round\n")
+        return "Fix pass finished; the host owns proof and acceptance."
+      },
+    })
+    expect(await h.run()).toStartWith("completed:")
+    expect(dirtied).toBe(true)
+    // Only the seeded delta finding paid for a fix pass; the dirty batch checkout did not.
+    expect(fixPrompts).toHaveLength(1)
+    expect(fixPrompts.join("\n")).not.toContain("Read-only final integration reviewer")
+    expect(
+      h.logs.filter((line) =>
+        line.endsWith("review produced no valid verdict; retrying without a code change"),
+      ),
+    ).toHaveLength(1)
+    expect(await Bun.file(join(h.root, "batch-reviewer-edit.md")).exists()).toBe(false)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 test("unrecoverable landing evidence is refused before admitting a resumed run", async () => {
   const h = await harness("record-repair-error", "true", {
     develop: DEVELOP,
