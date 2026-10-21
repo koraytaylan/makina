@@ -8,6 +8,7 @@ import {
   runStopRequested,
   stopCause,
 } from "./factoryContext.ts"
+import { shortOid } from "./git.ts"
 import { integrationReviewRound } from "./integrationRound.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { isSessionLostError } from "./sessions.ts"
@@ -163,7 +164,8 @@ async function settleAcceptedRound(
   }
   progress.stalled = 0
   progress.pendingFix = undefined
-  progress.lastDetail = result.detail
+  progress.lastDetail =
+    result.detail ?? `round ${round}: independent review accepted ${shortOid(head)}`
   await saveCheckpoint(deps.root, checkpoint)
   return { ok: true, rounds: round, followUps: result.followUps ?? [], plan: deps.plan, head }
 }

@@ -5623,6 +5623,53 @@ test("a leftover plan branch without a checkpoint defers the settings migration 
   ])
 })
 
+test("the local settings migration never commits or rewrites a dirty base checkout", async () => {
+  const h = await harness("settings-dirty-base", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const base = await revParse(h.root, "main")
+  const ignore = await readFile(join(h.root, ".gitignore"), "utf8").catch(() => undefined)
+  await writeFile(join(h.root, "user-staged.txt"), "user work\n")
+  await gitOk(h.root, ["add", "--", "user-staged.txt"])
+  expect(await migrateLocalSettings(h.root)).toBe(false)
+  expect(await revParse(h.root, "main")).toBe(base)
+  expect(await readFile(join(h.root, ".gitignore"), "utf8").catch(() => undefined)).toBe(ignore)
+  expect((await gitOk(h.root, ["diff", "--cached", "--name-only"])).trim()).toBe("user-staged.txt")
+  // A path staged after the clean-tree check is never swept into the migration commit.
+  const gitModule = await import("../src/git.ts")
+  const clean = spyOn(gitModule, "statusClean").mockResolvedValueOnce(true)
+  try {
+    await expect(migrateLocalSettings(h.root)).rejects.toThrow(
+      "refusing to commit the local settings migration: unexpected staged path(s): user-staged.txt",
+    )
+  } finally {
+    clean.mockRestore()
+  }
+  expect(await revParse(h.root, "main")).toBe(base)
+})
+
+test("a failure after a plain integration ACCEPT names the accepted round as the last action", async () => {
+  const h = await harness("accepted-then-dirty-base", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: async () => {
+      // The base checkout gains user work while the integration review runs.
+      await writeFile(join(h.root, "user-work.txt"), "user work\n")
+      return verdictReply("ACCEPT")
+    },
+  })
+  const report = await h.run().catch((error: unknown) => String(error))
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  const head = checkpoint?.integration?.reviewedHead
+  if (!head) throw new Error("missing reviewed integration head")
+  const accepted = `round 1: independent review accepted ${shortOid(head)}`
+  expect(checkpoint?.integration?.lastDetail).toBe(accepted)
+  expect(report).toContain("has uncommitted changes")
+  expect(report).toContain(`; last action: ${accepted}`)
+})
+
 test("a resumed run never moves its base to migrate local settings", async () => {
   const h = await harness("settings-resume", "true", {
     develop: DEVELOP,

@@ -73,17 +73,30 @@ async function untrackFactorySettings(root: string): Promise<boolean> {
 /**
  * Ignore local settings and untrack a committed copy without moving the base of
  * an existing run; callers use it only before a run creates its branch or after
- * landing, so a saved checkpoint never becomes stale.
+ * landing, so a saved checkpoint never becomes stale. A checkout with any user
+ * change is left untouched, so neither a staged file nor an unstaged
+ * `.gitignore` edit is swept into the migration commit; a later call retries.
+ * @returns Whether the settings are migrated; `false` when deferred by a dirty checkout.
+ * @throws {Error} When the index gained a path the migration did not stage.
  */
-export async function migrateLocalSettings(root: string): Promise<void> {
+export async function migrateLocalSettings(root: string): Promise<boolean> {
+  if (!(await statusClean(root))) return false
   const ignoreChanged = await ensureGitignore(root)
   const untracked = await untrackFactorySettings(root)
-  if (!(ignoreChanged || untracked)) return
+  if (!(ignoreChanged || untracked)) return true
+  const owned = new Set([".gitignore", `${MAKINA_DIR}/.gitignore`, LOCAL_FACTORY_SETTINGS])
   await gitOk(root, ["add", "--", ".gitignore"])
   if (await pathPresent(join(root, MAKINA_DIR, ".gitignore"))) {
     await gitOk(root, ["add", "--", `${MAKINA_DIR}/.gitignore`])
   }
+  const unexpected = (await diffPaths(root, ["--cached"])).filter((path) => !owned.has(path))
+  if (unexpected.length > 0) {
+    throw new Error(
+      `refusing to commit the local settings migration: unexpected staged path(s): ${unexpected.join(", ")}`,
+    )
+  }
   await gitOk(root, ["commit", "-m", "chore: ignore makina factory settings"])
+  return true
 }
 
 /**
@@ -394,7 +407,9 @@ async function landCompletedPlan(
     "landed activity",
   )
   try {
-    await migrateLocalSettings(root)
+    if (!(await migrateLocalSettings(root))) {
+      deps.log("local settings migration deferred: the base checkout has uncommitted changes")
+    }
   } catch (error) {
     deps.log(`local settings migration failed: ${errorMessage(error)}`)
   }
