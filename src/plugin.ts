@@ -1514,10 +1514,14 @@ function addStopPlanCommand(editor: CommandEditor, api: SessionApi): void {
 /** Resolve the active plan and write the stop marker observed by the run's kill switch. */
 async function stopPlanCommand(api: SessionApi, input: CommandInvocation): Promise<void> {
   const notify = notifier(api, input.sessionID)
+  const raw = commandArgument(input.prompt.text, stopPlanCommandPrefixPattern)
+  if (raw === "") {
+    // Usage needs no host lookup, so a bare command works outside Git as well.
+    await notify.notice("Usage: /makina-stop-plan <plan> — e.g. /makina-stop-plan 1")
+    return
+  }
   try {
     const root = await sessionDirectory(api, input.sessionID)
-    const raw = commandArgument(input.prompt.text, stopPlanCommandPrefixPattern)
-    if (raw === "") throw new Error("pass a plan: /makina-stop-plan <plan>")
     const slug = basename(await resolvePlanDir(root, raw))
     await requestStop(root, slug, "chat")
     await notify.notice(

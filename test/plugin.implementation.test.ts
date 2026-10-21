@@ -474,6 +474,32 @@ test("makina-stop-plan writes the kill-switch marker for the requested run", asy
   }
 })
 
+test("a bare makina-stop-plan shows its usage without a host lookup or stop marker", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { stop } = await command(api)
+  // Any session-directory lookup would fail and turn the notice into a stop failure.
+  api.failParentLookup = true
+  const release = await acquireLock(root, RESULT_SLUG)
+  try {
+    await stop.execute({
+      sessionID: "parent",
+      prompt: { text: "/makina-stop-plan" },
+      delivery: "steer",
+    } as never)
+    expect(
+      await api.waitForNoticeContaining(
+        "Usage: /makina-stop-plan <plan> — e.g. /makina-stop-plan 1",
+      ),
+    ).toMatchObject({ resume: false })
+    expect(api.notices.some((notice) => JSON.stringify(notice).includes("stop failed"))).toBe(false)
+    expect(api.parentPrompts).toEqual([])
+    expect(await Bun.file(stopRequestPath(root, RESULT_SLUG)).exists()).toBe(false)
+  } finally {
+    await release()
+  }
+})
+
 test("makina-stop-plan refuses when no run is active", async () => {
   await repository()
   const api = new CommandSessions()
