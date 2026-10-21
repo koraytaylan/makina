@@ -211,27 +211,21 @@ function parseConstraint(entry: unknown, at: string): ExecutionConstraint {
   return { task: raw.task, name: raw.name, sources: raw.sources as string[], checks }
 }
 
+/** True when `value` is a nonempty list of distinct items that all pass `valid`. */
+function isUniqueList<T>(value: unknown, valid: (item: unknown) => item is T): value is T[] {
+  const distinct = (items: unknown[]) => new Set(items).size === items.length
+  return Array.isArray(value) && value.length > 0 && value.every(valid) && distinct(value)
+}
+
 function parseOperations(value: unknown): ExecutionCheck["operations"] {
-  if (value === undefined) return undefined
-  if (
-    !(Array.isArray(value) && value.length) ||
-    value.some((operation) => !["edit", "copy", "shell"].includes(operation)) ||
-    new Set(value).size !== value.length
-  ) {
-    throw new Error("execution operations must be a nonempty unique list of edit, copy or shell")
-  }
-  return value as ExecutionCheck["operations"]
+  const isOperation = (op: unknown) => op === "edit" || op === "copy" || op === "shell"
+  if (value === undefined || isUniqueList(value, isOperation)) return value
+  throw new Error("execution operations must be a nonempty unique list of edit, copy or shell")
 }
 
 function executionTasks(value: unknown): string[] {
-  if (
-    !(Array.isArray(value) && value.length) ||
-    value.some((id) => typeof id !== "string" || !id) ||
-    new Set(value).size !== value.length
-  ) {
-    throw new Error("execution check tasks must be a nonempty list of unique task ids")
-  }
-  return value as string[]
+  if (isUniqueList(value, (id): id is string => typeof id === "string" && id !== "")) return value
+  throw new Error("execution check tasks must be a nonempty list of unique task ids")
 }
 
 /** Parse a check's fixtures; each entry's error names `where.fixtures[index]`. */
