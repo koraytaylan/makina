@@ -204,6 +204,26 @@ async function snapshotRepository(hash: Hash, directory: string, depth: number):
     (born ? SNAPSHOT_STREAMS : UNBORN_STREAMS).map((args) => gitOk(directory, args)),
   )
   for (const output of [born ? head.stdout : "unborn", ...streams]) frameRecord(hash, output)
+  await frameUntrackedWith(hash, directory, {
+    // A nested repository's records follow its own entry's record.
+    after: async (path, entry) => {
+      if (entry.kind === "directory") await snapshotNested(hash, join(directory, path), depth + 1)
+    },
+  })
+}
+
+/** Called for one untracked entry while it is framed; a throw aborts the fingerprint. */
+type UntrackedEntryVisitor = (path: string, entry: SnapshotEntry) => Promise<void> | void
+
+/**
+ * Frame the count of `directory`'s untracked, non-ignored paths, then each entry in
+ * sorted order, calling `before` ahead of and `after` behind that entry's record.
+ */
+async function frameUntrackedWith(
+  hash: Hash,
+  directory: string,
+  visitors: { before?: UntrackedEntryVisitor; after?: UntrackedEntryVisitor },
+): Promise<void> {
   const paths = (await gitOk(directory, ["ls-files", "--others", "--exclude-standard", "-z"]))
     .split("\0")
     .filter(Boolean)
@@ -211,10 +231,26 @@ async function snapshotRepository(hash: Hash, directory: string, depth: number):
   frameRecord(hash, String(paths.length))
   // Entries feed one running hash, so they are recorded strictly in sorted order.
   await forEachSequentially(paths, async (path) => {
+    // Never follows links or blocks on a FIFO, and streams file bytes with bounded memory.
     const entry = await snapshotEntry(directory, path)
+    await visitors.before?.(path, entry)
     frameRecord(hash, JSON.stringify(entry))
-    if (entry.kind === "directory") await snapshotNested(hash, join(directory, path), depth + 1)
+    await visitors.after?.(path, entry)
   })
+}
+
+/**
+ * Frame the count of `directory`'s untracked, non-ignored paths and then each path's
+ * entry record in sorted order, exactly as {@link checkoutSnapshot} records them at the
+ * top level. `visit` sees each entry before its record is framed and may throw to
+ * refuse it, which aborts the fingerprint.
+ */
+export function frameUntrackedEntries(
+  hash: Hash,
+  directory: string,
+  visit: UntrackedEntryVisitor,
+): Promise<void> {
+  return frameUntrackedWith(hash, directory, { before: visit })
 }
 
 /** Git lists an untracked nested repository as `dir/`; fold in its full state, not just its name. */

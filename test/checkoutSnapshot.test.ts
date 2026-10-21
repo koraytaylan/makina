@@ -16,6 +16,7 @@ import { dirname, join } from "node:path"
 import {
   checkoutState,
   frameRecord,
+  frameUntrackedEntries,
   hashRegularFile,
   RegularFileMismatchError,
   realOrListedPath,
@@ -282,4 +283,38 @@ test("realOrListedPath resolves links, keeps absent paths literal and rethrows o
   const underFile = join(root, "file", "child")
   expect(await realOrListedPath(underFile)).toBe(underFile)
   await expect(realOrListedPath(join(root, "loop"))).rejects.toMatchObject({ code: "ELOOP" })
+})
+
+test("frameUntrackedEntries frames the sorted count and entries, visiting each before its record", async () => {
+  const root = await repository()
+  await writeFile(join(root, "b.txt"), "second\n")
+  await writeFile(join(root, "a.txt"), "first\n")
+  await symlink("a.txt", join(root, "link"))
+  const visited: string[] = []
+  const hash = createHash("sha256")
+  await frameUntrackedEntries(hash, root, (path, entry) => {
+    visited.push(`${path}:${entry.kind}`)
+  })
+  const expected = createHash("sha256")
+  const paths = ["a.txt", "b.txt", "link"]
+  frameRecord(expected, String(paths.length))
+  for (const path of paths) frameRecord(expected, JSON.stringify(await snapshotEntry(root, path)))
+  expect(hash.digest("hex")).toBe(expected.digest("hex"))
+  expect(visited).toEqual(["a.txt:file", "b.txt:file", "link:symlink"])
+})
+
+test("a refusing visitor aborts frameUntrackedEntries before the refused entry is framed", async () => {
+  const root = await repository()
+  await writeFile(join(root, "a.txt"), "first\n")
+  await writeFile(join(root, "b.txt"), "second\n")
+  const hash = createHash("sha256")
+  await expect(
+    frameUntrackedEntries(hash, root, (path) => {
+      if (path === "b.txt") throw new Error(`refused: ${path}`)
+    }),
+  ).rejects.toThrow("refused: b.txt")
+  const expected = createHash("sha256")
+  frameRecord(expected, "2")
+  frameRecord(expected, JSON.stringify(await snapshotEntry(root, "a.txt")))
+  expect(hash.digest("hex")).toBe(expected.digest("hex"))
 })

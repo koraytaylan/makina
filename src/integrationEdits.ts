@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto"
-import { DIRTY_STREAMS, frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
+import { DIRTY_STREAMS, frameRecord, frameUntrackedEntries } from "./checkoutSnapshot.ts"
 import { gitOk } from "./git.ts"
 import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
-import { forEachSequentially } from "./sequential.ts"
 
 /**
  * Porcelain status of every staged, unstaged, untracked or ignored path under
@@ -52,19 +51,11 @@ export async function integrationEditsFingerprint(directory: string): Promise<st
   )
   // Each stream is length-framed so HEAD, staged and unstaged state cannot collide.
   for (const text of streams) frameRecord(hash, text)
-  const paths = (await gitOk(directory, ["ls-files", "--others", "--exclude-standard", "-z"]))
-    .split("\0")
-    .filter(Boolean)
-    .sort()
-  frameRecord(hash, String(paths.length))
-  await forEachSequentially(paths, async (path) => {
-    // Never follows links or blocks on a FIFO, and streams file bytes with bounded memory.
-    const entry = await snapshotEntry(directory, path)
+  await frameUntrackedEntries(hash, directory, (path, entry) => {
     if (entry.kind === "missing")
       throw new Error(`refused: interrupted integration file disappeared while pinning: ${path}`)
     if (entry.kind === "directory" || entry.kind === "special")
       throw new Error(`refused: unsupported interrupted integration file: ${path}`)
-    frameRecord(hash, JSON.stringify(entry))
   })
   return hash.digest("hex")
 }
