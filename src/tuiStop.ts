@@ -31,9 +31,20 @@ export function registerStopCommand(context: TuiContext): void {
 
 async function runStop(context: TuiContext): Promise<void> {
   const { root, probeError } = await stopRoot(context)
+  const unresolvedRoot =
+    probeError === undefined
+      ? []
+      : [
+          failedMarker(
+            "Makina runs",
+            "repository unresolved",
+            probeError,
+            "Makina repository unresolved",
+          ),
+        ]
   const { plans, markers: listingMarkers } = root
     ? await liveFactoryPlans(root)
-    : { plans: [], markers: probeError === undefined ? [] : [unresolvedRootMarker(probeError)] }
+    : { plans: [], markers: unresolvedRoot }
   const relevant = relevantSessionIDs(context, plans)
   const unresolved = [...unresolvedFamilies(plans), ...relevant.unresolved]
   const runMarkers = [
@@ -322,13 +333,13 @@ async function approvalMarkers(root: string): Promise<StopMarker[]> {
       }
     })
   } catch (error) {
-    const cause = errorMessage(error)
     return [
-      {
-        label: "plan approvals",
-        detail: `plan approvals (registry unreadable: ${cause})`,
-        request: () => Promise.reject(new Error(`approval registry unreadable: ${cause}`)),
-      },
+      failedMarker(
+        "plan approvals",
+        "registry unreadable",
+        errorMessage(error),
+        "approval registry unreadable",
+      ),
     ]
   }
 }
@@ -357,16 +368,21 @@ async function stopRoot(context: TuiContext): Promise<{ root?: string; probeErro
 }
 
 /**
- * The marker standing in for the runs of a repository that could not be
- * resolved: its write always fails with the probe's cause, so the outcome
- * names the runs the kill switch could not stop and never counts them as
- * stopped.
+ * The marker standing in for stop targets that could not be enumerated: its
+ * detail names `label` with the `condition` and `cause`, and its write always
+ * fails with `failure` and the cause, so the outcome names what the kill
+ * switch could not stop and never counts it as stopped or as nothing running.
  */
-function unresolvedRootMarker(cause: string): StopMarker {
+function failedMarker(
+  label: string,
+  condition: string,
+  cause: string,
+  failure: string,
+): StopMarker {
   return {
-    label: "Makina runs",
-    detail: `Makina runs (repository unresolved: ${cause})`,
-    request: () => Promise.reject(new Error(`Makina repository unresolved: ${cause}`)),
+    label,
+    detail: `${label} (${condition}: ${cause})`,
+    request: () => Promise.reject(new Error(`${failure}: ${cause}`)),
   }
 }
 
@@ -400,15 +416,15 @@ async function liveFactoryPlans(
   try {
     slugs = await factoryStateSlugs(root)
   } catch (error) {
-    const cause = errorMessage(error)
     return {
       plans: [],
       markers: [
-        {
-          label: "Makina runs",
-          detail: `Makina runs (state unreadable: ${cause})`,
-          request: () => Promise.reject(new Error(`Makina run state unreadable: ${cause}`)),
-        },
+        failedMarker(
+          "Makina runs",
+          "state unreadable",
+          errorMessage(error),
+          "Makina run state unreadable",
+        ),
       ],
     }
   }

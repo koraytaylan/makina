@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import process from "node:process"
 import type {
   DialogConfirmOptions,
@@ -9,9 +9,15 @@ import type {
   ToastOptions,
 } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { approvalStopPath, liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
+import {
+  approvalControlDir,
+  approvalStopPath,
+  liveApprovals,
+  startApprovalControl,
+} from "../src/approvalControl.ts"
 import { stopRequestPath, stopRequestReason } from "../src/checkpoint.ts"
 import { gitOk, repositoryRoot } from "../src/git.ts"
+import { repositoryIdentity } from "../src/stateHome.ts"
 import { registerStopCommand, stopOutcome, stopTitle } from "../src/tuiStop.ts"
 import type { Checkpoint } from "../src/types.ts"
 
@@ -25,6 +31,9 @@ const STALE_LOCK_AGE_MS = 86_400_000
 const FAILED_MARKER_PATTERN = /stop marker failed for 0002-b: .*EISDIR/u
 const UNREADABLE_STATE_DETAIL = /Makina runs \(state unreadable: .*ENOTDIR/u
 const UNREADABLE_STATE_OUTCOME = /stop marker failed for Makina runs: .*ENOTDIR/u
+const UNREADABLE_REGISTRY_DETAIL = /plan approvals \(registry unreadable: .*ENOTDIR/u
+const UNREADABLE_REGISTRY_OUTCOME =
+  /stop marker failed for plan approvals: .*approval registry unreadable/u
 
 afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
@@ -398,6 +407,32 @@ test("a plan approval proving in the background is named and receives its stop m
     } finally {
       await control.dispose()
     }
+  } finally {
+    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
+    else process.env.XDG_STATE_HOME = previousStateHome
+  }
+})
+
+test("an unreadable approval registry is named as a failed stop instead of nothing running", async () => {
+  const previousStateHome = process.env.XDG_STATE_HOME
+  const stateHome = await mkdtemp(join(tmpdir(), "makina-tui-stop-state-"))
+  dirs.push(stateHome)
+  process.env.XDG_STATE_HOME = stateHome
+  try {
+    const h = await fixture({
+      sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
+      currentSessionID: "ses-b",
+    })
+    // A file where the approval registry belongs makes its listing fail with ENOTDIR.
+    const registry = approvalControlDir(await repositoryIdentity(h.root))
+    await mkdir(dirname(registry), { recursive: true })
+    await writeFile(registry, "not a directory\n")
+    h.commands.get("makina.stop")?.run()
+    const toast = await within(h.completion)
+    expect(h.dialogs[0]?.message).toMatch(UNREADABLE_REGISTRY_DETAIL)
+    expect(h.interrupts).toEqual([])
+    expect(toast.variant).toBe("error")
+    expect(toast.message).toMatch(UNREADABLE_REGISTRY_OUTCOME)
   } finally {
     if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
     else process.env.XDG_STATE_HOME = previousStateHome
