@@ -373,13 +373,32 @@ interface LoadedResume {
  */
 async function noticeResumeHeld(input: ResumeInput, message: string): Promise<void> {
   const { log, root, slug } = input
-  const cause = `deferred because the run lock is still held (${message}); the next host reload retries it`
+  const cause = `deferred because the run lock is still held (${message})`
   const checkpoint = await loadCheckpoint(root, slug).catch(() => undefined)
   if (!checkpoint?.invokingSessionID) {
-    log(`makina auto-resume for ${slug} ${cause}`)
+    log(`makina auto-resume for ${slug} ${cause}; the next host reload retries it`)
     return
   }
-  await noticeResumeNotStarted({ ...input, checkpoint: checkpoint as ResumableCheckpoint }, cause)
+  await noticeResumeNotStarted(
+    { ...input, checkpoint: checkpoint as ResumableCheckpoint },
+    cause,
+    heldResumeAdvice(checkpoint.planDir),
+  )
+}
+
+/**
+ * Advice for a resume deferred by a held run lock: the marker survives, so the
+ * next reload retries automatically, but a reload may never come and the lock
+ * was only observed held during the bounded wait, so the manual route is
+ * offered conditionally on the lock's release rather than as an instruction now.
+ */
+function heldResumeAdvice(planDir: string): string {
+  return `The saved run and its resume marker are preserved; the next host reload retries it, or once the lock is released you can resume it manually with /makina-implement ${planDir}.`
+}
+
+/** Advice for an auto-resume that cleared its marker: only a manual start resumes the run. */
+function clearedResumeAdvice(planDir: string): string {
+  return `The saved run is preserved; resume it manually with /makina-implement ${planDir}.`
 }
 
 /** How one auto-resume attempt settled once no live run lock blocked it. */
@@ -702,16 +721,19 @@ function admitBackgroundRun(options: {
 /**
  * Tell the interrupted run's invoking conversation that the host did not
  * resume it, naming the actual cause; delivery failure never escapes auto-resume.
+ * The advice defaults to the manual route, which is the only one left once the
+ * caller cleared the resume marker.
  */
 async function noticeResumeNotStarted(
   target: { api: SessionApi; log: Log; checkpoint: ResumableCheckpoint; slug: string },
   cause: string,
+  advice = clearedResumeAdvice(target.checkpoint.planDir),
 ): Promise<void> {
   const { api, log, checkpoint, slug } = target
   log(`makina auto-resume for ${slug} ${cause}`)
   await notifier(api, checkpoint.invokingSessionID)
     .report(
-      `Makina did not auto-resume ${checkpoint.planDir} after a host plugin reload; auto-resume ${cause}. The saved run is preserved; resume it manually with /makina-implement ${checkpoint.planDir}.`,
+      `Makina did not auto-resume ${checkpoint.planDir} after a host plugin reload; auto-resume ${cause}. ${advice}`,
     )
     .catch((error) => log(`makina auto-resume notice failed: ${errorMessage(error)}`))
 }

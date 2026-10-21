@@ -831,7 +831,9 @@ test("a refused auto-resume names its cause to the invoking conversation", async
     "auto-resume refused: orchestrator model test/chosen is unavailable",
   )
   expect(resumeNotice(api)).not.toContain("failed: refused")
-  expect(resumeNotice(api)).toContain("/makina-implement docs/plans/0001-result")
+  expect(resumeNotice(api)).toContain(
+    "The saved run is preserved; resume it manually with /makina-implement docs/plans/0001-result.",
+  )
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
 })
 
@@ -860,7 +862,11 @@ test("an auto-resume whose lock stays held past its budget keeps the marker and 
     await command(api, true, undefined, { setup: { autoResumeLockWait: TINY_LOCK_WAIT } })
     expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
     expect(resumeNotice(api)).toContain("deferred because the run lock is still held")
-    expect(resumeNotice(api)).toContain("/makina-implement docs/plans/0001-result")
+    // The kept marker means the next reload retries; manual resume is conditional on release.
+    expect(resumeNotice(api)).toContain(
+      "The saved run and its resume marker are preserved; the next host reload retries it, or once the lock is released you can resume it manually with /makina-implement docs/plans/0001-result.",
+    )
+    expect(resumeNotice(api)).not.toContain("preserved; resume it manually")
     expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
     expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
   } finally {
