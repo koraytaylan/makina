@@ -1,9 +1,12 @@
 /**
- * Ordered asynchronous iteration. Host work that must observe its predecessor
- * (persisted checkpoints, shared hashes, Git state, replacement sessions, stop
- * rechecks) runs through these helpers instead of an `await` inside a loop or
- * a hand-chained `reduce`, so each step starts only after the previous one
- * settled and the first rejection ends the sequence.
+ * Ordered and bounded asynchronous iteration. Host work that must observe its
+ * predecessor (persisted checkpoints, shared hashes, Git state, replacement
+ * sessions, stop rechecks) runs through the sequential helpers instead of an
+ * `await` inside a loop or a hand-chained `reduce`, so each step starts only
+ * after the previous one settled and the first rejection ends the sequence.
+ * Independent work that may overlap runs through {@link mapBounded}, which caps
+ * how many items are in flight, keeps results in input order and lets no item
+ * outlive the returned promise.
  */
 
 import { noop } from "./noop.ts"
@@ -90,6 +93,61 @@ export async function foldSequentially<T, A>(
     accumulator = await step(accumulator, item, index)
   })
   return accumulator
+}
+
+/** Options for {@link mapBounded}. */
+export interface MapBoundedOptions {
+  /** Stops new items and aborts in-flight ones' signal when it aborts. */
+  parent?: AbortSignal
+  /** Called with the running count of items completed successfully, after each one. */
+  onDone?: (completed: number) => void
+}
+
+/**
+ * Run `work` over `items` with at most `limit` (at least one) in flight, pulling
+ * from one shared cursor so a slow item never stalls queued work behind it, and
+ * return the results in input order. `parent` is checked before each item
+ * starts. The first failure stops new items from starting and aborts the signal
+ * handed to every in-flight sibling (which is also linked to `parent`); the
+ * returned promise waits until in-flight work settles, so none outlives it, and
+ * then rethrows that first failure unchanged, ignoring later sibling errors.
+ */
+export async function mapBounded<T, R>(
+  items: readonly T[],
+  limit: number,
+  work: (item: T, index: number, signal: AbortSignal) => Promise<R>,
+  options: MapBoundedOptions = {},
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const results = new Array<R>(items.length)
+  const width = Math.min(Math.max(1, Math.floor(limit)), items.length)
+  const siblings = new AbortController()
+  const signal = options.parent
+    ? AbortSignal.any([options.parent, siblings.signal])
+    : siblings.signal
+  let failure: { error: unknown } | undefined
+  let completed = 0
+  let next = 0
+  const worker = async (): Promise<void> => {
+    if (failure || next >= items.length) return
+    const index = next
+    next += 1
+    try {
+      options.parent?.throwIfAborted()
+      results[index] = await work(items[index] as T, index, signal)
+      completed += 1
+      options.onDone?.(completed)
+    } catch (error) {
+      if (failure) return
+      failure = { error }
+      siblings.abort(new Error("A sibling bounded work item failed", { cause: error }))
+      return
+    }
+    await worker()
+  }
+  await Promise.all(Array.from({ length: width }, worker))
+  if (failure) throw failure.error
+  return results
 }
 
 /**

@@ -7,6 +7,7 @@ import {
 import { lstatIfPresent } from "./fsPath.ts"
 import { git } from "./git.ts"
 import { pendingTasks } from "./planChecks.ts"
+import { mapBounded } from "./sequential.ts"
 import type { ExecutionCheck, Plan } from "./types.ts"
 
 const REGULAR_FILE_MODES = new Set(["100644", "100755"])
@@ -107,39 +108,16 @@ function checkSubjects(
 
 /**
  * Map in input order with at most {@link INSPECTION_CONCURRENCY} calls in
- * flight. Once any call rejects, no further item starts; the rejection is
- * deferred until the calls already in flight (at most one fewer than the
- * bound) settle, so no Git work outlives the returned promise. The first
- * rejection in worker order is rethrown.
+ * flight ({@link mapBounded}). Once any call rejects, no further item starts;
+ * the first rejection is rethrown only after the calls already in flight
+ * settle, so no Git work outlives the returned promise.
  */
-export async function boundedMap<T, R>(
+export function boundedMap<T, R>(
   items: readonly T[],
   signal: AbortSignal | undefined,
   work: (item: T) => Promise<R>,
 ): Promise<R[]> {
-  const results = new Array<R>(items.length)
-  let next = 0
-  let failed = false
-  const worker = async (): Promise<void> => {
-    if (failed) return
-    const index = next
-    if (index >= items.length) return
-    next += 1
-    try {
-      signal?.throwIfAborted()
-      results[index] = await work(items[index] as T)
-    } catch (error) {
-      failed = true
-      throw error
-    }
-    return worker()
-  }
-  const settled = await Promise.allSettled(
-    Array.from({ length: Math.min(INSPECTION_CONCURRENCY, items.length) }, () => worker()),
-  )
-  const rejected = settled.find((outcome) => outcome.status === "rejected")
-  if (rejected) throw rejected.reason
-  return results
+  return mapBounded(items, INSPECTION_CONCURRENCY, (item) => work(item), { parent: signal })
 }
 
 async function baselinePathIssue(

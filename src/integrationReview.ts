@@ -2,7 +2,7 @@ import { lstat, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
-import { forEachSequentially, mapSequentially } from "./sequential.ts"
+import { forEachSequentially, mapBounded, mapSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { Finding, Verdict } from "./types.ts"
 import { isUtf8Continuation } from "./utf8.ts"
@@ -247,51 +247,6 @@ async function receipt(
   return { ...node, evidence, material }
 }
 
-/**
- * Run `work` over `items` with at most `limit` in flight, pulling from one shared
- * cursor so a slow item never stalls queued work behind it. Results keep input order.
- * The first failure is rethrown unchanged: it stops new work and aborts the signal
- * handed to in-flight siblings (also linked to `parent`), whose own errors are ignored.
- */
-async function mapLimit<T, R>(
-  items: readonly T[],
-  limit: number,
-  work: (item: T, index: number, signal: AbortSignal) => Promise<R>,
-  options: { onDone?: (completed: number) => void; parent?: AbortSignal } = {},
-): Promise<R[]> {
-  if (items.length === 0) return []
-  const results = new Array<R>(items.length)
-  const width = Math.min(Math.max(1, Math.floor(limit)), items.length)
-  const siblings = new AbortController()
-  const signal = options.parent
-    ? AbortSignal.any([options.parent, siblings.signal])
-    : siblings.signal
-  let failed = false
-  let failure: unknown
-  let completed = 0
-  let next = 0
-  const worker = async (): Promise<void> => {
-    if (failed || next >= items.length) return
-    const index = next
-    next += 1
-    try {
-      results[index] = await work(items[index]!, index, signal)
-      completed += 1
-      options.onDone?.(completed)
-    } catch (error) {
-      if (failed) return
-      failed = true
-      failure = error
-      siblings.abort(new Error("A sibling integration review scope failed", { cause: error }))
-      return
-    }
-    await worker()
-  }
-  await Promise.all(Array.from({ length: width }, worker))
-  if (failed) throw failure
-  return results
-}
-
 type ScopeOutcome = { node: ReviewNode } | { findings: Finding[]; invalid?: boolean }
 
 /**
@@ -344,7 +299,7 @@ async function reviewLevel(
     node,
     label: `${kind} ${index + 1}/${nodes.length}`,
   }))
-  const decisions = await mapLimit(
+  const decisions = await mapBounded(
     scopes,
     concurrency,
     ({ node, label }, _index, signal) => {
@@ -353,7 +308,7 @@ async function reviewLevel(
     },
     {
       onDone: (completed) => context.progress?.({ completed, total: nodes.length, label: kind }),
-      ...(context.signal ? { parent: context.signal } : {}),
+      parent: context.signal,
     },
   )
   const outcomes = await Promise.all(
