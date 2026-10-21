@@ -23,6 +23,7 @@ import {
   loadCheckpoint,
   requestStop,
   runLockIsLive,
+  stopRequested,
 } from "./checkpoint.ts"
 import {
   factoryConfigPath,
@@ -431,9 +432,10 @@ async function startWhenLockReleases(
 
 /**
  * Judge and start a marked run once no live lock guards its checkpoint: a
- * checkpoint that a host unload did not stop clears the marker, an exhausted
- * reload budget clears it and tells the conversation, and otherwise the run is
- * admitted with the attempts its freshly read marker records.
+ * checkpoint that a host unload did not stop clears the marker, a kill-switch
+ * marker left by a stop requested while the unloaded predecessor drained clears
+ * it and tells the conversation, an exhausted reload budget does the same, and
+ * otherwise the run is admitted with the attempts its freshly read marker records.
  */
 async function resumeReleasedRun(input: ResumeInput, loaded: LoadedResume): Promise<ResumeOutcome> {
   const { root, slug } = input
@@ -442,6 +444,17 @@ async function resumeReleasedRun(input: ResumeInput, loaded: LoadedResume): Prom
   if (!checkpoint) {
     clearAutoResumeMarker(root, slug)
     return "not-resumable"
+  }
+  // The predecessor's acquireLock cleared older markers and its stop monitor was
+  // already stopping for the unload, so a present marker is a user or dashboard
+  // stop that its checkpoint could not record; the next acquireLock clears it.
+  if (await stopRequested(root, slug)) {
+    clearAutoResumeMarker(root, slug)
+    await noticeResumeNotStarted(
+      { ...input, checkpoint },
+      "skipped because a stop was requested while the unloaded run was stopping",
+    )
+    return "skipped"
   }
   const marker = readAutoResumeMarker(root, slug)
   if (!marker) return "abandoned"

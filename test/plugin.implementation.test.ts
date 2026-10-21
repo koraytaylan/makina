@@ -921,6 +921,36 @@ test("auto-resume waits for a predecessor's run lock and starts once it is relea
   }
 })
 
+test("a stop requested while the unloaded predecessor drains cancels its auto-resume", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  const children = api.children.length
+  // The predecessor still holds its live lock while unwinding, so the stop is accepted.
+  const release = await acquireLock(root, RESULT_SLUG)
+  let released = false
+  try {
+    await command(api)
+    await requestStop(root, RESULT_SLUG, "dashboard")
+    await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
+    expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+    await release()
+    released = true
+    expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
+    expect(resumeNotice(api)).toContain(
+      "auto-resume skipped because a stop was requested while the unloaded run was stopping",
+    )
+    expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+    expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
+    const state = await Bun.file(join(root, ".makina/factory", RESULT_SLUG, "state.json")).json()
+    expect(state.phase).toBe("stopped")
+    expect(api.children).toHaveLength(children)
+  } finally {
+    if (!released) await release()
+  }
+})
+
 test("auto-resume retries a stale lock whose owner is unreadable instead of clearing the marker", async () => {
   await repository()
   const api = new CommandSessions()
