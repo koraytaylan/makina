@@ -1,6 +1,7 @@
 import { readdir, realpath } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import process from "node:process"
+import { unlessMissing } from "./fsPath.ts"
 import { isGitRepo } from "./git.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { matchesPlanNumber } from "./planNumbers.ts"
@@ -40,15 +41,10 @@ export async function assertDraftsOutsideRepository(root: string): Promise<strin
  * directory has no drafts; any other read failure throws so callers fail closed.
  */
 export async function listDrafts(root: string): Promise<string[]> {
-  try {
-    return (await readdir(draftsDir(root), { withFileTypes: true }))
-      .filter((entry) => entry.isDirectory() && planDirectoryPattern.test(entry.name))
-      .map((entry) => entry.name)
-      .sort()
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
-    throw error
-  }
+  return (await unlessMissing(readdir(draftsDir(root), { withFileTypes: true }), []))
+    .filter((entry) => entry.isDirectory() && planDirectoryPattern.test(entry.name))
+    .map((entry) => entry.name)
+    .sort()
 }
 
 /**

@@ -12,7 +12,13 @@ import { join } from "node:path"
 import process from "node:process"
 import { parseLockOwner, pidIsLive } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, pathPresent, unlessMissing } from "./fsPath.ts"
+import {
+  isMissingFileError,
+  PRIVATE_DIRECTORY_MODE,
+  PRIVATE_FILE_MODE,
+  pathPresent,
+  unlessMissing,
+} from "./fsPath.ts"
 import { type CleanupFailure, runCleanupSteps } from "./git.ts"
 import { noop } from "./noop.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
@@ -141,8 +147,7 @@ export async function writeApprovalLock(
       { flag: "wx", mode: PRIVATE_FILE_MODE },
     )
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || attempt >= APPROVAL_LOCK_ATTEMPTS)
-      throw error
+    if (!isMissingFileError(error) || attempt >= APPROVAL_LOCK_ATTEMPTS) throw error
     await writeApprovalLock(repository, token, afterDirectory, attempt + 1)
   }
 }
@@ -199,7 +204,7 @@ export async function requestApprovalStop(checkout: string, token: string): Prom
     await writeFile(marker, `${Date.now()}\n`, { mode: PRIVATE_FILE_MODE })
   } catch (error) {
     // The last approval's dispose removed the per-repository directory.
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw finished
+    if (isMissingFileError(error)) throw finished
     throw error
   }
   // Only a provably absent lock is a finished approval; other stat failures propagate.

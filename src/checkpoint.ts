@@ -4,6 +4,7 @@ import { join, posix } from "node:path"
 import process from "node:process"
 import { errorMessage } from "./errorMessage.ts"
 import {
+  isMissingFileError,
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
   unlessMissing,
@@ -212,7 +213,7 @@ export async function requestStop(root: string, slug: string, source: StopSource
 export function stopRequested(root: string, slug: string): Promise<boolean> {
   return stat(stopRequestPath(root, slug)).then(
     () => true,
-    (error: unknown) => (error as NodeJS.ErrnoException).code !== "ENOENT",
+    (error: unknown) => !isMissingFileError(error),
   )
 }
 
@@ -252,7 +253,7 @@ export function isStopRequestReason(reason: string): boolean {
 
 /** A missing marker is no stop; any other read failure is still a stop, just unattributed. */
 function unreadableMarkerReason(error: unknown): string | undefined {
-  return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : stopReasonFor(undefined)
+  return isMissingFileError(error) ? undefined : stopReasonFor(undefined)
 }
 
 function stopReasonFor(source: StopSource | undefined): string {

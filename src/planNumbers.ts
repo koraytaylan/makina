@@ -3,6 +3,7 @@
  * arguments, and allocating the next free number under docs/plans/.
  */
 import { readdir } from "node:fs/promises"
+import { unlessMissing } from "./fsPath.ts"
 import {
   decimalArgumentPattern,
   leadingZerosPattern,
@@ -41,14 +42,9 @@ export function parsePlanNumber(name: string): number | undefined {
  * fail closed instead of treating an unreadable directory as empty.
  */
 export async function existingPlans(root: string): Promise<string[]> {
-  try {
-    return (await readdir(plansDirPath(root)))
-      .filter((entry) => planDirectoryPattern.test(entry))
-      .sort()
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
-    throw error
-  }
+  return (await unlessMissing(readdir(plansDirPath(root)), []))
+    .filter((entry) => planDirectoryPattern.test(entry))
+    .sort()
 }
 
 /**
