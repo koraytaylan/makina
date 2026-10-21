@@ -3,6 +3,7 @@ import { chmod, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
+  DEFAULT_BASE_BRANCH,
   factoryConfigPath,
   isLandStrategy,
   isPositiveSafeInteger,
@@ -42,6 +43,8 @@ const EXPECTED_GATE_TIMEOUT_MS = 3_600_000
 test("absent file is the documented defaults", () => {
   const config = parseFactoryConfig("")
   expect(config.baseBranch).toBe("develop")
+  // /makina-init prepares this same shared default branch.
+  expect(DEFAULT_BASE_BRANCH).toBe("develop")
   expect(config.landStrategy).toBe("squash")
   expect(config.concurrency).toBe(1)
   expect(config.agentRetries).toBe(EXPECTED_DEFAULT_AGENT_RETRIES)

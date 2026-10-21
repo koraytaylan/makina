@@ -1,6 +1,7 @@
 import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
+import { DEFAULT_BASE_BRANCH } from "./config.ts"
 import { currentBranch, git, gitOk, MAKINA_DIR, tryRepositoryRoot } from "./git.ts"
 import { PLAN_GUIDE } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
@@ -31,10 +32,12 @@ export async function initializeMakina(
   if (head.code !== 0) {
     await gitOk(root, ["symbolic-ref", "HEAD", "refs/heads/main"])
     await gitOk(root, ["commit", "--allow-empty", "--only", "-m", "chore: initial commit"])
-    await gitOk(root, ["switch", "-c", "develop"])
+    await gitOk(root, ["switch", "-c", DEFAULT_BASE_BRANCH])
   }
-  if ((await currentBranch(root)) !== "develop") {
-    throw new Error("refused: switch to develop before initializing an existing repository")
+  if ((await currentBranch(root)) !== DEFAULT_BASE_BRANCH) {
+    throw new Error(
+      `refused: switch to ${DEFAULT_BASE_BRANCH} before initializing an existing repository`,
+    )
   }
   await ensureDirectory(join(root, "docs"))
   await ensureDirectory(plansDirPath(root))
@@ -53,7 +56,7 @@ export async function initializeMakina(
   await commitScaffold(root, paths)
   const committed =
     paths.length > 0
-      ? `committed ${paths.join(" and ")} on develop as "${SCAFFOLD_COMMIT_SUBJECT}"`
+      ? `committed ${paths.join(" and ")} on ${DEFAULT_BASE_BRANCH} as "${SCAFFOLD_COMMIT_SUBJECT}"`
       : "nothing new to commit"
   return {
     directory: root,

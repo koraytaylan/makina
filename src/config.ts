@@ -130,9 +130,12 @@ export function parseFactoryConfig(text: string): FactoryConfig {
   return config
 }
 
+/** Base branch the factory lands on by default and `/makina-init` prepares. */
+export const DEFAULT_BASE_BRANCH = "develop"
+
 function initialConfig(): FactoryConfig {
   return {
-    baseBranch: "develop",
+    baseBranch: DEFAULT_BASE_BRANCH,
     landStrategy: "squash",
     concurrency: 1,
     developerRetries: 3,
