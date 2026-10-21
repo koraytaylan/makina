@@ -90,8 +90,7 @@ export function factoryDir(root: string): string {
  * yields none, so each caller applies its own liveness or ownership filter.
  */
 export async function factoryRunSlugs(root: string): Promise<string[]> {
-  const entries = await readdir(factoryDir(root), { withFileTypes: true }).catch(() => [])
-  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+  return await factoryStateSlugs(root).catch(() => [])
 }
 
 /**

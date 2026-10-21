@@ -91,6 +91,7 @@ test("strict state slugs list only directories and fail closed on unreadable sta
   await mkdir(slugDir(root, "0001-a"), { recursive: true })
   await writeFile(join(factoryDir(root), "stray.txt"), "not a run")
   expect(await factoryStateSlugs(root)).toEqual(["0001-a"])
+  expect(await factoryRunSlugs(root)).toEqual(["0001-a"])
   await rm(factoryDir(root), { recursive: true })
   await mkdir(join(root, ".makina"), { recursive: true })
   // A state path that is not a directory cannot be listed: strict callers refuse, best-effort ones see none.
