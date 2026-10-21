@@ -799,7 +799,9 @@ async function judgeIntegrationScope(
       packet: request.packet,
       label: request.label,
       id: request.id,
-      signal: scopeSignal(deps.signal, request.signal),
+      // Every bounded review request already carries the run signal (linked with
+      // its sibling scopes' signal when partitioned); the run signal covers a bare call.
+      signal: request.signal ?? deps.signal,
     })
     if (!(await statusClean(worktree)))
       throw new IntegrationReviewChangedError(
@@ -995,14 +997,6 @@ function runFinalReviewDecision(input: {
     },
     (request) => judgeIntegrationScope(options, snapshot, request),
   )
-}
-
-/**
- * The signal that cancels one review scope's sessions: the run's own signal, the
- * scope's (aborted when a sibling scope of the same level fails), or both linked.
- */
-function scopeSignal(run?: AbortSignal, scope?: AbortSignal): AbortSignal | undefined {
-  return run && scope ? AbortSignal.any([run, scope]) : (run ?? scope)
 }
 
 /**
