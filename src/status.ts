@@ -94,6 +94,23 @@ async function readRecordText(path: string): Promise<string | undefined | { unre
 }
 
 /**
+ * Read a record a writer is about to update, `fallback` only when the path is
+ * provably absent (ENOENT/ENOTDIR, the same policy as `readRecordText`); any
+ * other failure (EACCES, EISDIR, EIO, ...) is rethrown so a writer never
+ * overwrites a record it could not read.
+ */
+async function readRecordOr<T>(path: string, fallback: T): Promise<string | T> {
+  try {
+    return await readFile(path, "utf8")
+  } catch (error) {
+    if (isAbsentPathError(error)) {
+      return fallback
+    }
+    throw error
+  }
+}
+
+/**
  * A STATUS.md document split around its `## Factory runs` section, so that
  * `before + heading + runs + after` reproduces the text exactly. The section
  * runs from the heading line to the next level-one or level-two heading.
@@ -132,15 +149,7 @@ export function factoryRunsSections(text: string): FactoryRunsSections {
  */
 export async function recordPlanRun(planDir: string, line: string): Promise<void> {
   const path = planStatusPath(planDir)
-  let text = ""
-  try {
-    text = await readFile(path, "utf8")
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      throw error
-    }
-    text = "# Plan status\n"
-  }
+  let text = await readRecordOr(path, "# Plan status\n")
   const entry = `- ${stamp()} — ${line.replaceAll(`${homedir()}/`, "~/")}`
   const eol = documentLineEnding(text)
   const sections = factoryRunsSections(text)
@@ -158,11 +167,7 @@ export async function writeStatusMarker(
   path: string,
   status: PlanStatus | TaskStatus,
 ): Promise<void> {
-  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") {
-      throw error
-    }
-  })
+  const text = await readRecordOr(path, undefined)
   if (text === undefined) {
     return
   }
@@ -438,12 +443,7 @@ export async function recordRollupRow(
   const number = slug.split("-")[0]
   // Read once per invocation: appending must see the row a prior plan added.
   await mkdir(plansDirPath(root), { recursive: true })
-  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") {
-      throw error
-    }
-    return `${ROLLUP_TITLE}\n\n${rollupTable("\n")}`
-  })
+  const text = await readRecordOr(path, `${ROLLUP_TITLE}\n\n${rollupTable("\n")}`)
   const lines = text.split("\n")
   const location = locateRollupRow(lines, slug)
   if (location.kind === "ambiguous") {
@@ -481,6 +481,16 @@ export interface PlanStatusAssessment {
 }
 
 /**
+ * Name both disagreeing records, quoting the roll-up cell as written so a
+ * fail-closed classification (an unrecognized cell reads as `todo`) never
+ * misnames what the row says; the reading is added only when it differs.
+ */
+function unalignedDetail(slug: string, own: PlanStatus, cell: string, rollup: PlanStatus): string {
+  const reading = normalizePlanStatus(cell) === rollup ? "" : ` reads as '${rollup}'`
+  return `${slug} is unaligned: ${PLAN_STATUS_DOCUMENT} says '${own}' but the roll-up row status '${cell}'${reading}`
+}
+
+/**
  * Assess whether a plan is complete: the plan's own STATUS.md and the
  * docs/plans/STATUS.md roll-up row must agree, and only then can a dependent
  * plan start. Unaligned records refuse the run rather than guessing.
@@ -502,8 +512,8 @@ export async function assessPlanCompletion(
       detail: `${slug} has ${location.rows} ambiguous rows in ${PLAN_ROLLUP_RECORD}`,
     }
   }
-  const rollup =
-    location.kind === "row" ? rollupCellStatus(location.cells[ROLLUP_STATUS_CELL]) : undefined
+  const cell = location.kind === "row" ? location.cells[ROLLUP_STATUS_CELL].trim() : ""
+  const rollup = location.kind === "row" ? rollupCellStatus(cell) : undefined
   if (own === undefined || rollup === undefined) {
     // Name every absent or unreadable record, so fixing one never meets a second refusal for the other;
     // an existing STATUS.md is never reported missing, only its unrecognized status.
@@ -524,12 +534,7 @@ export async function assessPlanCompletion(
     return { own, rollup, completed: false, detail: problems.join("; ") }
   }
   if (own !== rollup) {
-    return {
-      own,
-      rollup,
-      completed: false,
-      detail: `${slug} is unaligned: ${PLAN_STATUS_DOCUMENT} says '${own}' but the roll-up row says '${rollup}'`,
-    }
+    return { own, rollup, completed: false, detail: unalignedDetail(slug, own, cell, rollup) }
   }
   return { own, rollup, completed: own === "completed", detail: `${slug} is '${own}'` }
 }

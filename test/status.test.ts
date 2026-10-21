@@ -210,6 +210,37 @@ test("writeStatusMarker fills an empty frontmatter block instead of stacking ano
   await writeStatusMarker(join(root, "missing.md"), "done")
 })
 
+test("record writers treat ENOTDIR as absent but rethrow any other read failure", async () => {
+  const root = await scratch()
+  const file = join(root, "file.md")
+  await writeFile(file, "x\n")
+  // A path below a regular file is provably absent, exactly as the record readers classify it.
+  await writeStatusMarker(join(file, "child.md"), "done")
+  await mkdir(join(root, "dir.md"))
+  await expect(writeStatusMarker(join(root, "dir.md"), "done")).rejects.toThrow("EISDIR")
+  const planDir = join(root, "plan")
+  await mkdir(join(planDir, "STATUS.md"), { recursive: true })
+  await expect(recordPlanRun(planDir, "run")).rejects.toThrow("EISDIR")
+  await mkdir(join(root, "docs", "plans", "STATUS.md"), { recursive: true })
+  await expect(recordRollupRow(root, "0001-a", ROLLUP_COMPLETE, "1/1")).rejects.toThrow("EISDIR")
+})
+
+test("an unaligned refusal quotes an unrecognized roll-up cell as written", async () => {
+  const root = await scratch()
+  await publishPlan(root, "0001-a", "---\nstatus: completed\n---\n")
+  await board(root, "| 0001 | A | Completed ✅ | 1/1 | ok | [status](0001-a/STATUS.md) |")
+  const unrecognized = await assessPlanCompletion(root, "0001-a")
+  expect(unrecognized).toMatchObject({ completed: false, rollup: "todo" })
+  expect(unrecognized.detail).toBe(
+    "0001-a is unaligned: STATUS.md says 'completed' but the roll-up row status 'Completed ✅' reads as 'todo'",
+  )
+  // A cell that already names its status needs no separate reading.
+  await board(root, "| 0001 | A | In progress | 0/1 | pending | [status](0001-a/STATUS.md) |")
+  expect((await assessPlanCompletion(root, "0001-a")).detail).toBe(
+    "0001-a is unaligned: STATUS.md says 'completed' but the roll-up row status 'In progress'",
+  )
+})
+
 test("a plan is complete only when STATUS.md and the roll-up row agree", async () => {
   const root = await scratch()
   await publishPlan(root, "0001-a", "---\nstatus: completed\n---\n")
