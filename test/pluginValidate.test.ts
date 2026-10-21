@@ -253,3 +253,21 @@ test("validate_plan refuses a blank path before resolving the session checkout",
   ])
   expect(locationLookups).toBe(0)
 })
+
+test("validate_plan refuses an authored plan that mixes a gated task with normal tasks", async () => {
+  const tool = await fixture()
+  const slug = "0004-gated"
+  await writePlan(root, slug)
+  const gated = TASK.replace("id: a", "id: b")
+    .replace('title: "A"', 'title: "B"')
+    .replace("gated: false", "gated: true")
+    .replace("src/a.ts", "src/b.ts")
+    .replace("# A", "# B")
+  await writeFile(join(root, "docs", "plans", slug, "tasks", "0102-b.md"), gated)
+  const result = JSON.parse(
+    (await tool.execute({ path: `docs/plans/${slug}`, root }, execution("unknown"))).content,
+  ) as { ok: boolean; issues: string[] }
+  expect(result.ok).toBe(false)
+  expect(result.issues.join("\n")).toContain("task 'b' sets gated: true")
+  expect(result.issues.join("\n")).not.toContain("task 'a' sets gated: true")
+})
