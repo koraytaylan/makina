@@ -20,7 +20,7 @@ import { dirname, join } from "node:path"
 import process from "node:process"
 import { approvePlan, replacePlanName, startPlanAuthor } from "../src/author.ts"
 import { assertDraftsOutsideRepository, draftsDir, listDrafts } from "../src/drafts.ts"
-import { gitOk, shortOid } from "../src/git.ts"
+import { commitAll, gitOk, shortOid } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { validatePlan } from "../src/plan.ts"
 import { existingPlans, parsePlanNumber } from "../src/planNumbers.ts"
@@ -206,10 +206,8 @@ async function buildRepo(name: string): Promise<string> {
     join(existing, "tasks", "0101-thing.md"),
     `---\nid: thing\ntitle: "T"\nworkstream: "0001"\nkind: task\ndepends_on: []\ngated: false\ntouches:\n  - src/thing.ts\nstatus: done\nmerged_as: "abc"\n---\n# T\n\n**Steps:**\n1. s\n\n- **Done when:** \`bun run x\` exits 0. [INV-1]\n`,
   )
-  await sh(
-    root,
-    "git init -q -b main && git config user.email t@e.invalid && git config user.name test && git add -A && git commit -qm 'chore: test repo'",
-  )
+  await initTestRepository(root)
+  await commitAll(root, "chore: test repo")
   return root
 }
 
