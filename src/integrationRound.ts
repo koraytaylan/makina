@@ -1039,7 +1039,10 @@ function integrationVerdict(options: {
   assertIntegrationPacket(packet)
   // Each replacement review session continues the same scope.
   return repeatSequentially(async (attempt) => {
+    // A run stop observed before a (replacement) review session exists never
+    // spawns one, even when the marker was persisted between monitor polls.
     options.signal?.throwIfAborted()
+    if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
     const sessionId = await spawnTrackedSession(deps, {
       parentID: invokingSessionID,
       title: `Architect: integration review — round ${round}${options.label ? ` — ${options.label}` : ""}`,

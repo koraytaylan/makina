@@ -1594,6 +1594,38 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+test(
+  "a stop persisted during a silent integration review spawns no replacement review session",
+  async () => {
+    let reviews = 0
+    const h = await harness("silent-review-stop", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: async () => {
+        reviews++
+        // Persisted before the monitor's next poll: the retry must observe it itself.
+        await requestStop(h.root, "0001-add-math-module", "dashboard")
+        return ""
+      },
+    })
+    // No transport retry backoff: the no-reply surfaces before the monitor's next poll.
+    h.config.agentRetries = 0
+    const report = await h.run()
+    expect(reviews).toBe(1)
+    expect(report).toContain("stopped safely")
+    expect(
+      h.logs.some((line) => line.includes("retrying the scope in a fresh review session")),
+    ).toBe(true)
+    expect(
+      h.api.created.filter((entry) =>
+        String(entry.title).startsWith("Architect: integration review"),
+      ),
+    ).toHaveLength(1)
+    expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("stopped")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 test("a vanished integration fixer restarts with the same findings and still converges", async () => {
   let fixers = 0
   const h = await harness("lost-integration-fixer", "true", {
