@@ -783,7 +783,7 @@ const reloadInterruptions = (api: CommandSessions) =>
 
 /** Abort the fixture plan's run exactly as its owning plugin instance's unload would. */
 function unloadFixtureRun(): void {
-  abortBackgroundRun(backgroundRunKey(root, RESULT_SLUG), "plugin unloaded")
+  abortBackgroundRun(backgroundRunKey(root, RESULT_SLUG))
 }
 
 /** Await the next started outcome for the fixture plan after the given one, within the poll budget. */

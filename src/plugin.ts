@@ -197,7 +197,7 @@ export async function setupMakina(
   return async () => {
     lifetime.end()
     // Only this instance's runs; another location's instance keeps owning its own.
-    abortBackgroundRuns(lifetime, UNLOAD_REASON)
+    abortBackgroundRuns(lifetime)
     // A run admitted during unload registers itself already aborted before this settles.
     await lifetime.settled()
     // Session hooks outlive the drain: an aborted run's roles keep the raw-shell
@@ -693,7 +693,7 @@ function admitBackgroundRun(options: {
       start.outcome,
       { owner: lifetime, priorAttempts },
     )
-    if (lifetime.signal.aborted) abortBackgroundRun(key, UNLOAD_REASON)
+    if (lifetime.signal.aborted) abortBackgroundRun(key)
     return cause ? { kind: "cancelled", cause, outcome: start.outcome } : start
   }
   return lifetime.hold(admit())

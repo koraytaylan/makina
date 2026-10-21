@@ -13,6 +13,7 @@ import {
   drainBackgroundRuns,
   readAutoResumeMarker,
   trackBackgroundRun,
+  UNLOAD_REASON,
   writeAutoResumeMarker,
 } from "../src/backgroundRun.ts"
 import { slugDir } from "../src/checkpoint.ts"
@@ -49,7 +50,8 @@ test("a host unload leaves an incremented resume marker that settlement preserve
   expect(backgroundRunActive(key)).toBe(true)
   abortBackgroundRuns(OWNER)
   expect(controller.signal.aborted).toBe(true)
-  expect(readAutoResumeMarker(root, SLUG)?.attempts).toBe(2)
+  expect((controller.signal.reason as Error).message).toBe(UNLOAD_REASON)
+  expect(readAutoResumeMarker(root, SLUG)).toMatchObject({ attempts: 2, reason: UNLOAD_REASON })
   settle("stopped")
   await outcome
   await Promise.resolve()

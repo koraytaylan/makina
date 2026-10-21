@@ -210,8 +210,8 @@ function ownedRuns(registry: Map<string, BackgroundRun>, owner: object): [string
  * untouched. A run already aborted for an unload is skipped, so repeated calls
  * before it settles record one reload attempt rather than inflating the budget.
  */
-export function abortBackgroundRuns(owner: object, reason = UNLOAD_REASON): void {
-  for (const [key] of ownedRuns(active, owner)) abortBackgroundRun(key, reason)
+export function abortBackgroundRuns(owner: object): void {
+  for (const [key] of ownedRuns(active, owner)) abortBackgroundRun(key)
 }
 
 /**
@@ -219,19 +219,21 @@ export function abortBackgroundRuns(owner: object, reason = UNLOAD_REASON): void
  * as {@link abortBackgroundRuns} does for every run; used for a run admitted
  * after the unload began. Unknown keys and runs already aborted for an unload
  * are ignored, and the marker is written even when the run's controller was
- * already aborted, so its settlement keeps the marker.
+ * already aborted, so its settlement keeps the marker. The reason is always
+ * {@link UNLOAD_REASON}, which the next instance's auto-resume recognises.
  */
-export function abortBackgroundRun(key: string, reason = UNLOAD_REASON): void {
+export function abortBackgroundRun(key: string): void {
   const run = active.get(key)
   if (!run || run.reloadAborted) return
   const existing = readAutoResumeMarker(run.root, run.slug)
   const attempts = Math.max(existing?.attempts ?? 0, run.priorAttempts) + 1
   // A marker failure is best effort; the in-process run must still stop.
-  if (writeAutoResumeMarker(run.root, run.slug, { at: Date.now(), attempts, reason })) {
+  const marker = { at: Date.now(), attempts, reason: UNLOAD_REASON }
+  if (writeAutoResumeMarker(run.root, run.slug, marker)) {
     run.resumeAttempts = attempts
   }
   run.reloadAborted = true
-  run.controller.abort(new Error(reason))
+  run.controller.abort(new Error(UNLOAD_REASON))
 }
 
 /**
