@@ -3,6 +3,29 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 
+/** Set `name` to `value`, or delete it when `value` is undefined. */
+function assignEnv(name: string, value: string | undefined): void {
+  if (value === undefined) {
+    delete process.env[name]
+  } else {
+    process.env[name] = value
+  }
+}
+
+/**
+ * Snapshot the named environment variables and return a function that restores
+ * each snapshot value, deleting a variable that was unset; it may run repeatedly,
+ * as from an `afterEach` hook of a suite that sets them per test.
+ */
+export function captureEnv(names: readonly string[]): () => void {
+  const previous = names.map((name) => [name, process.env[name]] as const)
+  return () => {
+    for (const [name, value] of previous) {
+      assignEnv(name, value)
+    }
+  }
+}
+
 /**
  * Run `run` with each named environment variable set, or deleted when its value
  * is undefined, restoring every original value afterwards even when it throws.
@@ -11,23 +34,14 @@ export async function withEnv<T>(
   vars: Record<string, string | undefined>,
   run: () => Promise<T>,
 ): Promise<T> {
-  const previous = Object.entries(vars).map(([name]) => [name, process.env[name]] as const)
-  const assign = (name: string, value: string | undefined): void => {
-    if (value === undefined) {
-      delete process.env[name]
-    } else {
-      process.env[name] = value
-    }
-  }
+  const restore = captureEnv(Object.keys(vars))
   try {
     for (const [name, value] of Object.entries(vars)) {
-      assign(name, value)
+      assignEnv(name, value)
     }
     return await run()
   } finally {
-    for (const [name, value] of previous) {
-      assign(name, value)
-    }
+    restore()
   }
 }
 

@@ -35,6 +35,7 @@ import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
 import { setupMakina } from "../src/plugin.ts"
 import type { KeyedSerializer } from "../src/sequential.ts"
 import type { SessionApi } from "../src/sessions.ts"
+import { captureEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import { MATH_ARCHITECTURE, MATH_TASK_PACKET, mathRepository, taskFixture } from "./planFixture.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
@@ -73,7 +74,7 @@ const briefs: PlanBrief[] = [
   { slug: "math-ui", objective: "Display the addition result", dependsOn: ["math-core"] },
 ]
 
-const originalStateHome = process.env.XDG_STATE_HOME
+const restoreEnv = captureEnv(["XDG_STATE_HOME"])
 let stateHome = ""
 
 // Planning worktrees, records and approval locks live under a private state home, never the user's.
@@ -87,8 +88,7 @@ afterEach(async () => {
   await Promise.all(planners.splice(0).map((planner) => planner.dispose()))
   // Walking the state home also removes its planning worktrees' build directories.
   await removeFixtures([...roots.splice(0), stateHome])
-  if (originalStateHome === undefined) delete process.env.XDG_STATE_HOME
-  else process.env.XDG_STATE_HOME = originalStateHome
+  restoreEnv()
 })
 
 async function fixture(concurrency = 1): Promise<string> {

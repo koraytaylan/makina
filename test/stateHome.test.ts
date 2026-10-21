@@ -9,6 +9,7 @@ import { join } from "node:path"
 import process from "node:process"
 import { gitOk } from "../src/git.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "../src/stateHome.ts"
+import { captureEnv } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 /** The fallback key of a root path whose basename is empty. */
@@ -30,7 +31,7 @@ async function repository(parent: string): Promise<string> {
 
 describe("state home", () => {
   test("makinaStateHome honors XDG_STATE_HOME and otherwise defaults under ~/.local/state", () => {
-    const previous = process.env.XDG_STATE_HOME
+    const restoreEnv = captureEnv(["XDG_STATE_HOME"])
     try {
       process.env.XDG_STATE_HOME = join(tmpdir(), "makina-xdg-check")
       expect(makinaStateHome()).toBe(join(tmpdir(), "makina-xdg-check", "makina"))
@@ -40,8 +41,7 @@ describe("state home", () => {
       delete process.env.XDG_STATE_HOME
       expect(makinaStateHome()).toBe(join(homedir(), ".local", "state", "makina"))
     } finally {
-      if (previous === undefined) delete process.env.XDG_STATE_HOME
-      else process.env.XDG_STATE_HOME = previous
+      restoreEnv()
     }
   })
 

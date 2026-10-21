@@ -31,6 +31,7 @@ import {
   savePlanningRecord,
 } from "../src/planningBranch.ts"
 import type { SessionApi } from "../src/sessions.ts"
+import { captureEnv } from "./env.ts"
 import { initTestRepository, removeFixtures, sh } from "./execution.ts"
 import { retainingSessionApi } from "./sessionApi.ts"
 
@@ -43,7 +44,7 @@ const WRITABLE_DIRECTORY_MODE = 0o755
 
 const roots: string[] = []
 let stagingBases: string[] = []
-const originalStateHome = process.env.XDG_STATE_HOME
+const restoreEnv = captureEnv(["MAKINA_DRAFTS_DIR", "XDG_STATE_HOME"])
 let stateHome = ""
 
 // Planning worktrees and records live under a private state home, never the user's.
@@ -57,9 +58,7 @@ afterEach(async () => {
   await removeFixtures([...roots.splice(0), stateHome])
   await Promise.all(stagingBases.map((base) => rm(base, { recursive: true, force: true })))
   stagingBases = []
-  delete process.env.MAKINA_DRAFTS_DIR
-  if (originalStateHome === undefined) delete process.env.XDG_STATE_HOME
-  else process.env.XDG_STATE_HOME = originalStateHome
+  restoreEnv()
 })
 
 /** The message of an approval refusal, which is thrown rather than reported as success. */

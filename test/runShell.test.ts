@@ -6,6 +6,7 @@ import { join } from "node:path"
 import process from "node:process"
 import { buildDirectory } from "../src/execution.ts"
 import { GATE_TIMEOUT_RULE, isGateTimeout, runShell } from "../src/runShell.ts"
+import { withEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 
 const TIMEOUT_MS = 100
@@ -171,24 +172,20 @@ test("a deadline after Bash exits never relabels its status while an escaped des
 
 test("inherited Git repository and index overrides never redirect Git inside a gate", async () => {
   const root = await mkdtemp(join(tmpdir(), "makina-gate-git-"))
-  const saved = { dir: process.env.GIT_DIR, index: process.env.GIT_INDEX_FILE }
   try {
     const checkout = join(root, "checkout")
     const foreign = join(root, "foreign")
     for (const directory of [checkout, foreign])
       spawnSync("git", ["init", "-q", directory], { stdio: "ignore" })
-    process.env.GIT_DIR = join(foreign, ".git")
-    process.env.GIT_INDEX_FILE = join(foreign, ".git", "index")
-    const result = await runShell(checkout, "git rev-parse --absolute-git-dir")
+    const redirect = {
+      GIT_DIR: join(foreign, ".git"),
+      GIT_INDEX_FILE: join(foreign, ".git", "index"),
+    }
+    const result = await withEnv(redirect, () =>
+      runShell(checkout, "git rev-parse --absolute-git-dir"),
+    )
     expect(result).toEqual({ code: 0, output: await realpath(join(checkout, ".git")) })
   } finally {
-    for (const [name, value] of [
-      ["GIT_DIR", saved.dir],
-      ["GIT_INDEX_FILE", saved.index],
-    ] as const) {
-      if (value === undefined) delete process.env[name]
-      else process.env[name] = value
-    }
     await removeFixtures([root])
   }
 })
@@ -208,9 +205,7 @@ test("a gate deadline kills descendants and reports its millisecond bound", asyn
 })
 
 test("gate environments override shared Cargo targets and clean private scratch", async () => {
-  const original = process.env.CARGO_TARGET_DIR
-  process.env.CARGO_TARGET_DIR = "/shared-target"
-  try {
+  await withEnv({ CARGO_TARGET_DIR: "/shared-target" }, async () => {
     const first = await runShell(process.cwd(), 'printf "%s\\n%s" "$CARGO_TARGET_DIR" "$TMPDIR"')
     const second = await runShell(process.cwd(), 'printf "%s\\n%s" "$CARGO_TARGET_DIR" "$TMPDIR"')
     const [target, scratch] = first.output.split("\n")
@@ -219,10 +214,7 @@ test("gate environments override shared Cargo targets and clean private scratch"
     expect(second.output.split("\n")[1]).not.toBe(scratch)
     await expect(access(scratch ?? "")).rejects.toThrow()
     expect(buildDirectory(`${process.cwd()}/sibling`)).not.toBe(buildDirectory(process.cwd()))
-  } finally {
-    if (original === undefined) delete process.env.CARGO_TARGET_DIR
-    else process.env.CARGO_TARGET_DIR = original
-  }
+  })
 })
 
 test("a command Node refuses to spawn synchronously settles as exit 127 instead of rejecting", async () => {

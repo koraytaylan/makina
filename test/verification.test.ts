@@ -1,7 +1,6 @@
 import { expect, spyOn, test } from "bun:test"
 import { chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import process from "node:process"
 import { type GateResult, runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
@@ -21,6 +20,7 @@ import {
   verificationShellRestricted,
   verifiedGate,
 } from "../src/verification.ts"
+import { withEnv } from "./env.ts"
 import { EXECUTABLE_MODE, initTestRepository, scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-proof-")
@@ -113,17 +113,9 @@ test("undeclared closures and failed gates always execute rather than reuse evid
 
 test("host environment changes invalidate proofs and timeouts never enter the cache", async () => {
   const h = await fixture()
-  const original = process.env.MAKINA_VERIFICATION_TEST_ENV
-  try {
-    process.env.MAKINA_VERIFICATION_TEST_ENV = "first"
-    await h.run()
-    process.env.MAKINA_VERIFICATION_TEST_ENV = "second"
-    await h.run()
-    expect(await h.count()).toBe("xx")
-  } finally {
-    if (original === undefined) delete process.env.MAKINA_VERIFICATION_TEST_ENV
-    else process.env.MAKINA_VERIFICATION_TEST_ENV = original
-  }
+  await withEnv({ MAKINA_VERIFICATION_TEST_ENV: "first" }, () => h.run())
+  await withEnv({ MAKINA_VERIFICATION_TEST_ENV: "second" }, () => h.run())
+  expect(await h.count()).toBe("xx")
   h.gate.command = "printf x >> runs; sleep 60"
   h.gate.timeoutMs = SHORT_PROOF_TIMEOUT_MS
   expect((await h.run())[0]?.timedOut).toBe(true)

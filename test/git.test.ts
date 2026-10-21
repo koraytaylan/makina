@@ -2,7 +2,6 @@ import { expect, test } from "bun:test"
 import { chmod, lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
-import process from "node:process"
 import { compareCodeUnits } from "../src/compare.ts"
 import { buildDirectory } from "../src/execution.ts"
 import {
@@ -33,6 +32,7 @@ import {
   withDisposableWorktree,
   writeBlob,
 } from "../src/git.ts"
+import { withEnv } from "./env.ts"
 import {
   EXECUTABLE_MODE,
   initTestRepository,
@@ -416,20 +416,13 @@ test("only the exact root local settings file is ignored by the cleanliness chec
 test("inherited repository-locating variables cannot redirect host Git operations", async () => {
   const { root } = await repository()
   const { root: other } = await repository()
-  const saved = { dir: process.env.GIT_DIR, index: process.env.GIT_INDEX_FILE }
-  process.env.GIT_DIR = join(other, ".git")
-  process.env.GIT_INDEX_FILE = join(other, ".git", "index")
-  try {
+  const redirect = { GIT_DIR: join(other, ".git"), GIT_INDEX_FILE: join(other, ".git", "index") }
+  await withEnv(redirect, async () => {
     expect((await gitOk(root, ["rev-parse", "--absolute-git-dir"])).trim()).toBe(join(root, ".git"))
     await writeFile(join(root, "b.txt"), "new\n")
     await gitOk(root, ["add", "b.txt"])
     expect(await gitOk(other, ["diff", "--cached", "--name-only"])).toBe("")
-  } finally {
-    if (saved.dir === undefined) delete process.env.GIT_DIR
-    else process.env.GIT_DIR = saved.dir
-    if (saved.index === undefined) delete process.env.GIT_INDEX_FILE
-    else process.env.GIT_INDEX_FILE = saved.index
-  }
+  })
   expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("b.txt\n")
 })
 

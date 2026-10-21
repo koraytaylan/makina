@@ -10,11 +10,13 @@ import process from "node:process"
 import { draftsBase, draftsDir, listDrafts, matchDraftNames } from "../src/drafts.ts"
 import { PLAN_DOCUMENTS } from "../src/planPaths.ts"
 import { makinaStateHome, repoKey } from "../src/stateHome.ts"
+import { captureEnv, withEnv } from "./env.ts"
 
 let base = ""
+const restoreEnv = captureEnv(["MAKINA_DRAFTS_DIR"])
 
 afterEach(async () => {
-  delete process.env.MAKINA_DRAFTS_DIR
+  restoreEnv()
   if (base) {
     await rm(base, { recursive: true, force: true })
   }
@@ -27,18 +29,12 @@ describe("draft staging layout", () => {
     expect(draftsBase()).toBe(join(tmpdir(), "makina-base-check"))
   })
 
-  test("drafts default beneath the Makina state home", () => {
-    const previous = process.env.XDG_STATE_HOME
-    try {
-      process.env.XDG_STATE_HOME = join(tmpdir(), "makina-xdg-check")
+  test("drafts default beneath the Makina state home", async () => {
+    const env = { XDG_STATE_HOME: join(tmpdir(), "makina-xdg-check"), MAKINA_DRAFTS_DIR: undefined }
+    await withEnv(env, () => {
       expect(draftsBase()).toBe(join(makinaStateHome(), "drafts"))
-    } finally {
-      if (previous === undefined) {
-        delete process.env.XDG_STATE_HOME
-      } else {
-        process.env.XDG_STATE_HOME = previous
-      }
-    }
+      return Promise.resolve()
+    })
     expect(PLAN_DOCUMENTS).toEqual(["PLAN.md", "ARCHITECTURE.md", "STATUS.md"])
   })
 

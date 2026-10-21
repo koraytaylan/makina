@@ -13,6 +13,7 @@ import {
   writeApprovalLock,
 } from "../src/approvalControl.ts"
 import { gitOk } from "../src/git.ts"
+import { captureEnv } from "./env.ts"
 import { initTestRepository } from "./execution.ts"
 import { pollUntil } from "./timing.ts"
 
@@ -27,7 +28,7 @@ const ABORT_WAIT = { attempts: 200, intervalMs: POLL_INTERVAL_MS }
 const UNUSED_PID = 4_194_305
 /** Mirrors the module's bound on recreating a concurrently removed directory. */
 const LOCK_ATTEMPTS = 3
-const originalStateHome = process.env.XDG_STATE_HOME
+const restoreEnv = captureEnv(["XDG_STATE_HOME"])
 let stateHome = ""
 const root = "/checkout/approval-control"
 
@@ -37,8 +38,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  if (originalStateHome === undefined) delete process.env.XDG_STATE_HOME
-  else process.env.XDG_STATE_HOME = originalStateHome
+  restoreEnv()
   await rm(stateHome, { recursive: true, force: true })
 })
 

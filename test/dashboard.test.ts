@@ -22,6 +22,7 @@ import {
   savePlanningRecord,
 } from "../src/planningBranch.ts"
 import { repoKey } from "../src/stateHome.ts"
+import { captureEnv } from "./env.ts"
 import { initTestRepository } from "./execution.ts"
 
 /** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */
@@ -35,8 +36,7 @@ const DEAD_PID = 2_147_483_647
 
 let root = ""
 let draftsBase = ""
-const oldDraftsDir = process.env.MAKINA_DRAFTS_DIR
-const oldStateHome = process.env.XDG_STATE_HOME
+const restoreEnv = captureEnv(["MAKINA_DRAFTS_DIR", "XDG_STATE_HOME"])
 
 afterEach(async () => {
   mock.restore()
@@ -48,23 +48,30 @@ afterEach(async () => {
   }
   root = ""
   draftsBase = ""
-  if (oldDraftsDir === undefined) {
-    delete process.env.MAKINA_DRAFTS_DIR
-  } else {
-    process.env.MAKINA_DRAFTS_DIR = oldDraftsDir
-  }
-  if (oldStateHome === undefined) {
-    delete process.env.XDG_STATE_HOME
-  } else {
-    process.env.XDG_STATE_HOME = oldStateHome
-  }
+  restoreEnv()
 })
+
+/** Stage drafts directly under a fresh per-test base, which the `afterEach` removes. */
+function stageDraftsBase(): void {
+  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
+  process.env.MAKINA_DRAFTS_DIR = draftsBase
+}
+
+/**
+ * Make a fresh per-test base, which the `afterEach` removes, the Makina state home,
+ * and return the `drafts` directory inside it where drafts are staged.
+ */
+function isolateStateHome(): string {
+  draftsBase = join(tmpdir(), `makina-dashboard-state-${crypto.randomUUID()}`)
+  const drafts = join(draftsBase, "drafts")
+  process.env.XDG_STATE_HOME = draftsBase
+  process.env.MAKINA_DRAFTS_DIR = drafts
+  return drafts
+}
 
 test("dashboard reviews only pending batch plans and hides approved branch copies", async () => {
   root = join(tmpdir(), `makina-dashboard-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-state-${crypto.randomUUID()}`)
-  process.env.XDG_STATE_HOME = draftsBase
-  process.env.MAKINA_DRAFTS_DIR = join(draftsBase, "drafts")
+  isolateStateHome()
   const inherited = join(root, "docs", "plans", "0001-inherited")
   await mkdir(inherited, { recursive: true })
   await writeFile(join(inherited, "PLAN.md"), "# Inherited plan")
@@ -101,9 +108,7 @@ test("dashboard reviews only pending batch plans and hides approved branch copie
 
 test("isolates invalid planning records and never probes Git for approved batches", async () => {
   root = join(tmpdir(), `makina-dashboard-records-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-state-${crypto.randomUUID()}`)
-  process.env.XDG_STATE_HOME = draftsBase
-  process.env.MAKINA_DRAFTS_DIR = join(draftsBase, "drafts")
+  isolateStateHome()
   const inherited = join(root, "docs", "plans", "0001-inherited")
   await mkdir(inherited, { recursive: true })
   await writeFile(join(inherited, "PLAN.md"), "# Inherited plan")
@@ -152,9 +157,7 @@ test("isolates invalid planning records and never probes Git for approved batche
 
 test("shows pending batches from every checkout key, including legacy linked-checkout records", async () => {
   root = join(tmpdir(), `makina-dashboard-linked-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-state-${crypto.randomUUID()}`)
-  process.env.XDG_STATE_HOME = draftsBase
-  process.env.MAKINA_DRAFTS_DIR = join(draftsBase, "drafts")
+  isolateStateHome()
   await mkdir(root, { recursive: true })
   await writeFile(join(root, "README.md"), "# Fixture")
   await initTestRepository(root)
@@ -193,10 +196,7 @@ test("shows pending batches from every checkout key, including legacy linked-che
 
 test("unreadable plan, draft and planning directories stay visible beside readable plans", async () => {
   root = join(tmpdir(), `makina-dashboard-unreadable-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-state-${crypto.randomUUID()}`)
-  process.env.XDG_STATE_HOME = draftsBase
-  const drafts = join(draftsBase, "drafts")
-  process.env.MAKINA_DRAFTS_DIR = drafts
+  const drafts = isolateStateHome()
   await mkdir(join(root, "docs"), { recursive: true })
   // A regular file where a directory is expected fails with ENOTDIR, never ENOENT.
   await writeFile(join(root, "docs", "plans"), "not a directory")
@@ -238,9 +238,7 @@ test("unreadable plan, draft and planning directories stay visible beside readab
 /** A repository with one linked worktree, each keying its own planning directory. */
 async function linkedCheckoutFixture(label: string): Promise<{ bases: string[] }> {
   root = join(tmpdir(), `makina-dashboard-${label}-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-state-${crypto.randomUUID()}`)
-  process.env.XDG_STATE_HOME = draftsBase
-  process.env.MAKINA_DRAFTS_DIR = join(draftsBase, "drafts")
+  isolateStateHome()
   await mkdir(root, { recursive: true })
   await writeFile(join(root, "README.md"), "# Fixture")
   await initTestRepository(root)
@@ -346,8 +344,7 @@ async function writeDashboardFixtures(
 
 test("plan status follows the frontmatter the dependency gate reads, not a stale bullet", async () => {
   root = join(tmpdir(), `makina-dashboard-status-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
-  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  stageDraftsBase()
   const statuses = {
     "0001-authored": "---\nstatus: todo\n---\n# Plan 0001 — Authored\n",
     "0002-landed": "---\nstatus: completed\n---\n# Plan 0002 — Landed\n- **Status:** Todo.\n",
@@ -375,8 +372,7 @@ test("plan status follows the frontmatter the dependency gate reads, not a stale
 
 test("lists published and staged plans with task and execution status", async () => {
   root = join(tmpdir(), `makina-dashboard-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
-  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  stageDraftsBase()
   const published = join(root, "docs", "plans", "0001-add-widget")
   const staged = join(draftsBase, repoKey(root), "0011-new-widget")
   await writeDashboardFixtures(published, staged, root)
@@ -440,8 +436,7 @@ test.each(stageCases)(
   "projects checkpoint stage %s over published task status",
   async (stage, status) => {
     root = join(tmpdir(), `makina-dashboard-stage-${crypto.randomUUID()}`)
-    draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
-    process.env.MAKINA_DRAFTS_DIR = draftsBase
+    stageDraftsBase()
     const published = join(root, "docs", "plans", "0001-add-widget")
     await writeDashboardFixtures(
       published,
@@ -476,8 +471,7 @@ test.each(["{broken", '{"tasks":{"widget":{"stage":"unknown"}}}'])(
   "isolates malformed checkpoint %s without hiding other plans",
   async (state) => {
     root = join(tmpdir(), `makina-dashboard-invalid-${crypto.randomUUID()}`)
-    draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
-    process.env.MAKINA_DRAFTS_DIR = draftsBase
+    stageDraftsBase()
     await writeDashboardFixtures(
       join(root, "docs", "plans", "0001-add-widget"),
       join(draftsBase, repoKey(root), "0011-new-widget"),
@@ -506,8 +500,7 @@ test.each(["{broken", '{"tasks":{"widget":{"stage":"unknown"}}}'])(
 
 async function useDashboardFixtures(label: string): Promise<string> {
   root = join(tmpdir(), `makina-dashboard-${label}-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
-  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  stageDraftsBase()
   await writeDashboardFixtures(
     join(root, "docs", "plans", "0001-add-widget"),
     join(draftsBase, repoKey(root), "0011-new-widget"),
@@ -600,9 +593,7 @@ const RUNS_AS_ROOT = process.getuid?.() === 0
 /** Seed a published plan with readable and soon-unreadable documents, a nested directory and a packet. */
 async function seedPermissionPlan(): Promise<string> {
   root = join(tmpdir(), `makina-dashboard-eacces-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-state-${crypto.randomUUID()}`)
-  process.env.XDG_STATE_HOME = draftsBase
-  process.env.MAKINA_DRAFTS_DIR = join(draftsBase, "drafts")
+  isolateStateHome()
   const partial = join(root, "docs", "plans", "0001-partial")
   await mkdir(join(partial, "tasks"), { recursive: true })
   await mkdir(join(partial, "notes"))
@@ -704,8 +695,7 @@ test("compares polled snapshots structurally", async () => {
 
 test("shows a stopping checkpoint as stop requested while its lock is live", async () => {
   root = join(tmpdir(), `makina-dashboard-stopping-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
-  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  stageDraftsBase()
   await writeDashboardFixtures(
     join(root, "docs", "plans", "0001-add-widget"),
     join(draftsBase, repoKey(root), "0011-new-widget"),
@@ -720,8 +710,7 @@ test("shows a stopping checkpoint as stop requested while its lock is live", asy
 
 test("preserves previously published completion when a checkpoint task is only registered", async () => {
   root = join(tmpdir(), `makina-dashboard-completed-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
-  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  stageDraftsBase()
   const published = join(root, "docs", "plans", "0001-add-widget")
   await writeDashboardFixtures(published, join(draftsBase, repoKey(root), "0011-new-widget"), root)
   await writeFile(
@@ -785,8 +774,7 @@ const projectionCases: Array<{
 
 test.each(projectionCases)("tolerantly projects $name", async ({ metadata, expected }) => {
   root = join(tmpdir(), `makina-dashboard-metadata-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
-  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  stageDraftsBase()
   const tasks = join(root, "docs", "plans", "0001-metadata", "tasks")
   await mkdir(tasks, { recursive: true })
   await writeFile(
@@ -842,8 +830,7 @@ const packets: [string, string][] = [
 
 test("keeps malformed, historical, and duplicate-id packets in filename order", async () => {
   root = join(tmpdir(), `makina-dashboard-packets-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
-  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  stageDraftsBase()
   const tasks = join(root, "docs", "plans", "0001-packets", "tasks")
   await mkdir(tasks, { recursive: true })
   await Promise.all(packets.map(([file, content]) => writeFile(join(tasks, file), content)))
@@ -905,8 +892,7 @@ test("keeps malformed, historical, and duplicate-id packets in filename order", 
 
 test("an empty frontmatter block falls back to the packet filename", async () => {
   root = join(tmpdir(), `makina-dashboard-empty-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
-  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  stageDraftsBase()
   const tasks = join(root, "docs", "plans", "0001-empty", "tasks")
   await mkdir(tasks, { recursive: true })
   await writeFile(join(tasks, "0101-empty.md"), "---\n---\n# Requirements\n\n---\nid: ruled\n")
@@ -937,8 +923,7 @@ test("orders task packets by code units, independently of the host locale", asyn
 
 test("the dashboard, footer and tree agree that a bare `tasks/.md` is a task packet", async () => {
   root = join(tmpdir(), `makina-dashboard-bare-${crypto.randomUUID()}`)
-  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
-  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  stageDraftsBase()
   const planDir = join(root, "docs", "plans", "0001-bare")
   await mkdir(join(planDir, "tasks", "notes"), { recursive: true })
   await writeFile(join(planDir, "tasks", ".md"), "---\nid: bare\n---\n")

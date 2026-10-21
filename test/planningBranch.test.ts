@@ -34,6 +34,7 @@ import {
   selectPlanningRecord,
 } from "../src/planningBranch.ts"
 import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
+import { captureEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import { MATH_ARCHITECTURE, MATH_TASK_PACKET, mathRepository } from "./planFixture.ts"
 
@@ -44,7 +45,7 @@ const mathCore: PlanBrief = {
   objective: "Provide integer addition",
   dependsOn: [],
 }
-const originalStateHome = process.env.XDG_STATE_HOME
+const restoreEnv = captureEnv(["XDG_STATE_HOME"])
 const cleanup: string[] = []
 
 beforeEach(async () => {
@@ -54,8 +55,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  if (originalStateHome === undefined) delete process.env.XDG_STATE_HOME
-  else process.env.XDG_STATE_HOME = originalStateHome
+  restoreEnv()
   await removeFixtures(cleanup.splice(0))
 })
 
