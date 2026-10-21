@@ -10,7 +10,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
 import { approvePlan, replacePlanName, startPlanAuthor } from "../src/author.ts"
-import { draftsDir, ensureDraftsDir, listDrafts } from "../src/drafts.ts"
+import { assertDraftsOutsideRepository, draftsDir, listDrafts } from "../src/drafts.ts"
 import { gitOk, shortOid } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { validatePlan } from "../src/plan.ts"
@@ -243,7 +243,9 @@ describe("plan name rewriting", () => {
 test("draft staging inside a repository is refused without writing", async () => {
   const root = await buildRepo("unsafe-staging")
   process.env.MAKINA_DRAFTS_DIR = join(root, "drafts")
-  await expect(ensureDraftsDir(root)).rejects.toThrow("outside every repository")
+  // Empty untracked directories never appear in `git status --porcelain`.
+  await mkdir(draftsDir(root), { recursive: true })
+  await expect(assertDraftsOutsideRepository(root)).rejects.toThrow("outside every repository")
   expect((await sh(root, "git status --porcelain")).output.trim()).toBe("")
 })
 

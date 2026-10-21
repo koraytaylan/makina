@@ -1,6 +1,6 @@
 import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
-import { draftsDir, ensureDraftsDir, listDrafts, matchDraftNames } from "./drafts.ts"
+import { assertDraftsOutsideRepository, draftsDir, listDrafts, matchDraftNames } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { git, gitOk, isGitRepo, revParse, shortOid, WITHOUT_HOOKS } from "./git.ts"
 import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
@@ -142,9 +142,9 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
       `refused: ${root} is not a git repository — /makina-plan-approve publishes drafts into docs/plans/ and commits them; run it inside a git repository`,
     )
   }
-  // Selection only reads, so a refused selection never creates the staging directory.
+  // Selection only reads; a listed draft proves staging exists before its location is checked.
   const name = await preselectLegacyDraft(root, arg)
-  const staging = await ensureDraftsDir(root)
+  const staging = await assertDraftsOutsideRepository(root)
 
   const draftPath = join(staging, name)
   const { plan, issues } = await validatePlan(draftPath)

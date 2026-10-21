@@ -1,4 +1,4 @@
-import { mkdir, readdir, realpath } from "node:fs/promises"
+import { readdir, realpath } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { isGitRepo } from "./git.ts"
@@ -23,24 +23,16 @@ export function draftsDir(root: string): string {
   return join(draftsBase(), repoKey(root))
 }
 
-/** Create staging only after its real existing ancestor is proven outside a Git checkout. */
-export async function ensureDraftsDir(root: string): Promise<string> {
+/**
+ * The staging directory, after its real path is proven outside every Git checkout.
+ * @throws {Error} When staging resolves inside a repository, or is missing.
+ */
+export async function assertDraftsOutsideRepository(root: string): Promise<string> {
   const dir = draftsDir(root)
-  const ancestor = await existingAncestor(dir)
-  if (await isGitRepo(ancestor)) {
+  if (await isGitRepo(await realpath(dir))) {
     throw new Error(`refused: draft staging must be outside every repository: ${dir}`)
   }
-  await mkdir(dir, { recursive: true })
   return dir
-}
-
-function existingAncestor(path: string): Promise<string> {
-  return realpath(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT" || dirname(path) === path) {
-      throw error
-    }
-    return existingAncestor(dirname(path))
-  })
 }
 
 /**
