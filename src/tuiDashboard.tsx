@@ -25,6 +25,7 @@ import {
 import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
+  DASHBOARD_TIMELINE_SELECTED_ID,
   dashboardLabelLimit,
   dashboardSidebarWidth,
   detailContentWidth,
@@ -58,12 +59,11 @@ import {
 } from "./dashboardWaves.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { ignoreRejection } from "./noop.ts"
-import { invokingLocation, makinaCommand } from "./tuiCommand.ts"
+import { invokingLocation, makinaCommand, READABLE_TOAST_DURATION_MS } from "./tuiCommand.ts"
 import type { ModelRef } from "./types.ts"
 
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
 /** How long the model-required refusal toast stays visible; longer than default so its explanation can be read. */
-const MODEL_REQUIRED_TOAST_DURATION_MS = 8000
 const PLAN_ENTRY_PENDING_SUFFIX = " · pending"
 const PLAN_ENTRY_DRAFT_SUFFIX = " · draft"
 const PLAN_ENTRY_INVALID_SUFFIX = " · invalid"
@@ -104,7 +104,7 @@ function workstreamCollapsed(
 
 /** Position-independent identity of a timeline row: its group plus its packet source. */
 function timelineItemKey(item: TimelineItem): string {
-  return JSON.stringify([item.groupKey, item.row?.task.filePath ?? item.row?.task.id ?? null])
+  return JSON.stringify([item.groupKey, item.row?.task.filePath ?? null])
 }
 
 /** Markdown for one plan document or task packet; a failed read is never shown as empty. */
@@ -137,8 +137,7 @@ function dashboardTimelineNavigation(options: {
     const item = selected()
     if (!item) return
     if (!item.row) return setCollapsed(item.groupKey, false)
-    const path = item.row.task.filePath
-    if (path) state.setTimelineFile(path)
+    state.setTimelineFile(item.row.task.filePath)
   }
   const left = () => {
     if (state.timelineFile()) return state.setTimelineFile(undefined)
@@ -259,8 +258,11 @@ function dashboardTheme(context: TuiContext): DashboardTheme {
 /**
  * One plan's execution state with its cause. A live run names its phase and
  * every in-flight task (concurrent runs have several, and naming only one would
- * hide the rest), plus an unreadable checkpoint so a corrupt record of a live
- * run never reads as a healthy one; callers bound the label to their width.
+ * hide the rest), plus an unreadable checkpoint or plan record so a corrupt
+ * record of a live run never reads as a healthy one. Any other state names its
+ * primary cause and still flags an unreadable plan record that cause would
+ * hide, since its counts come from that partial record; callers bound the
+ * label to their width.
  */
 function executionLabel(plan: DashboardPlan): string {
   const phase = plan.checkpoint?.phase
@@ -275,12 +277,35 @@ function executionLabel(plan: DashboardPlan): string {
       ...(plan.checkpointError
         ? [`checkpoint unreadable: ${truncateReason(plan.checkpointError)}`]
         : []),
+      ...unreadableRecordPart(plan.readError),
     ]
     return parts.join(" · ")
   }
-  const reason = runReason(plan.lockError, plan.checkpoint, plan.checkpointError ?? plan.readError)
-  if (reason) return `${plan.execution} · ${truncateReason(reason)}`
-  return plan.execution
+  const primary = runReason(plan.lockError, plan.checkpoint, plan.checkpointError)
+  const reason = primary ?? plan.readError
+  return [
+    plan.execution,
+    ...(reason ? [truncateReason(reason)] : []),
+    ...(primary === undefined ? [] : unreadableRecordPart(plan.readError)),
+  ].join(" · ")
+}
+
+/** The execution-label part flagging an unreadable plan record, if any. */
+function unreadableRecordPart(readError: string | undefined): string[] {
+  return readError ? [`unreadable: ${truncateReason(readError)}`] : []
+}
+
+/**
+ * Refuse a session creation that has no selected model, for long enough to
+ * read the reason; every refusal of the same kind stays on screen alike.
+ */
+function showModelRequiredToast(context: TuiContext, message: string): void {
+  context.ui.toast.show({
+    title: "Select a model first",
+    message,
+    variant: "error",
+    duration: READABLE_TOAST_DURATION_MS,
+  })
 }
 
 /**
@@ -991,7 +1016,7 @@ function useTimelineSelection(
 }
 
 function revealTimelineSelection(scroll?: ScrollBoxRenderable): void {
-  const row = scroll?.findDescendantById("makina.timeline.selected")
+  const row = scroll?.findDescendantById(DASHBOARD_TIMELINE_SELECTED_ID)
   if (!(scroll && row)) return
   const offset = row.y - scroll.viewport.y
   if (offset < 0) scroll.scrollBy(offset)
@@ -1039,7 +1064,7 @@ function DashboardTimeline(props: {
           <>
             <Show when={view().grouped}>
               <text
-                id={props.selected(group.key) ? "makina.timeline.selected" : undefined}
+                id={props.selected(group.key) ? DASHBOARD_TIMELINE_SELECTED_ID : undefined}
                 fg={props.theme.accent}
                 bg={props.selected(group.key) ? props.theme.selected : undefined}
               >
@@ -1053,7 +1078,11 @@ function DashboardTimeline(props: {
                     when={view().mode === "chart"}
                     fallback={
                       <text
-                        id={props.selected(group.key, row) ? "makina.timeline.selected" : undefined}
+                        id={
+                          props.selected(group.key, row)
+                            ? DASHBOARD_TIMELINE_SELECTED_ID
+                            : undefined
+                        }
                         fg={colors[row.task.status]}
                         bg={props.selected(group.key, row) ? props.theme.selected : undefined}
                       >
@@ -1062,7 +1091,9 @@ function DashboardTimeline(props: {
                     }
                   >
                     <text
-                      id={props.selected(group.key, row) ? "makina.timeline.selected" : undefined}
+                      id={
+                        props.selected(group.key, row) ? DASHBOARD_TIMELINE_SELECTED_ID : undefined
+                      }
                       bg={props.selected(group.key, row) ? props.theme.selected : undefined}
                     >
                       <span {...spanFg(colors[row.task.status])}>{chartTaskStatus(row.task)}</span>
@@ -1078,7 +1109,9 @@ function DashboardTimeline(props: {
                 <For each={group.rows.filter((row) => row.reasons.length > 0)}>
                   {(row) => (
                     <text
-                      id={props.selected(group.key, row) ? "makina.timeline.selected" : undefined}
+                      id={
+                        props.selected(group.key, row) ? DASHBOARD_TIMELINE_SELECTED_ID : undefined
+                      }
                       fg={props.theme.warning}
                       bg={props.selected(group.key, row) ? props.theme.selected : undefined}
                     >
@@ -1475,13 +1508,10 @@ async function runSessionId(
   }
   const model = selectedModelRef(props.context)
   if (!model) {
-    props.context.ui.toast.show({
-      title: "Select a model first",
-      message:
-        "Makina refuses to create a run session without a selected model — the run session is where the factory's turns evolve, and a model-less session runs on an arbitrary catalog default.",
-      variant: "error",
-      duration: MODEL_REQUIRED_TOAST_DURATION_MS,
-    })
+    showModelRequiredToast(
+      props.context,
+      "Makina refuses to create a run session without a selected model — the run session is where the factory's turns evolve, and a model-less session runs on an arbitrary catalog default.",
+    )
     return undefined
   }
   const created = await props.context.client.session.create({
@@ -1689,11 +1719,10 @@ async function findStoredDashboardSession(
 function createDashboardSession(context: TuiContext, location: { directory: string }) {
   const model = selectedModelRef(context)
   if (!model) {
-    context.ui.toast.show({
-      title: "Select a model first",
-      message: "Makina refuses to create a dashboard session without a selected model.",
-      variant: "error",
-    })
+    showModelRequiredToast(
+      context,
+      "Makina refuses to create a dashboard session without a selected model.",
+    )
     return Promise.resolve(undefined)
   }
   return context.client.session.create({

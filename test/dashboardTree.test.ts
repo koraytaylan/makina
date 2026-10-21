@@ -31,7 +31,7 @@ function plan(slug: string, tasks: DashboardTask[]): DashboardPlan {
     execution: "not started",
     files: [
       { path: "PLAN.md", content: "Scope" },
-      ...tasks.map((entry) => ({ path: entry.filePath!, content: entry.title })),
+      ...tasks.map((entry) => ({ path: entry.filePath, content: entry.title })),
     ],
   }
 }

@@ -134,7 +134,11 @@ test("config picker preserves edits made to factory.toml while its dialogs were 
 test("dashboard creation refuses to silently use the catalog default model", async () => {
   const h = await fixture()
   h.commands.get("makina.dashboard.open")?.run()
-  expect(await h.completion).toMatchObject({ title: "Select a model first", variant: "error" })
+  expect(await h.completion).toMatchObject({
+    title: "Select a model first",
+    variant: "error",
+    duration: READABLE_TOAST_DURATION_MS,
+  })
   expect(h.created).toEqual([])
 })
 

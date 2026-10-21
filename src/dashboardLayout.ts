@@ -15,6 +15,8 @@ const DETAIL_PADDING = 4
 export const DASHBOARD_SIDEBAR_ID = "makina.dashboard.sidebar"
 /** Renderable id of the scrolling detail pane beside the sidebar. */
 export const DASHBOARD_DETAIL_ID = "makina.dashboard.detail"
+/** Renderable id of the selected timeline row, used to reveal it when scrolling. */
+export const DASHBOARD_TIMELINE_SELECTED_ID = "makina.timeline.selected"
 
 /**
  * The sidebar's exact rendered width: a clamped share of the panel that never

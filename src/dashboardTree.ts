@@ -144,7 +144,7 @@ function taskTree(
         header,
         ...group.rows.flatMap(({ task }): TreeItem[] => {
           const taskIndex = tasks.get(task)
-          const fileIndex = files.get(task.filePath ?? "")
+          const fileIndex = files.get(task.filePath)
           return taskIndex === undefined || fileIndex === undefined
             ? []
             : [{ kind: "task", planIndex, fileIndex, taskIndex, groupKey: group.key }]

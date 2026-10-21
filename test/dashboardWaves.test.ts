@@ -731,6 +731,7 @@ describe("timelineView", () => {
   test("accepts existing WaveTask and DashboardTask shapes without casts", () => {
     const existing: WaveTask = task("existing")
     const loaded: DashboardTask = {
+      filePath: "tasks/0101-loaded.md",
       id: "loaded",
       title: "Loaded task",
       status: "unknown",

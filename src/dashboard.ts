@@ -34,7 +34,7 @@ import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
 /** Tolerant task display record; unknown status keeps malformed or historical packets visible. */
 export interface DashboardTask {
   /** Exact plan-relative packet path, including for duplicate or malformed IDs. */
-  filePath?: string
+  filePath: string
   id: string
   title: string
   status: TaskStatus | "unknown"

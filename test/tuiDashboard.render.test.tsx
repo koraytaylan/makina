@@ -12,11 +12,13 @@ import { acquireLock, stopRequestPath, stopRequestReason } from "../src/checkpoi
 import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
+  DASHBOARD_TIMELINE_SELECTED_ID,
   dashboardSidebarWidth,
   detailContentWidth,
 } from "../src/dashboardLayout.ts"
 import { truncateLabel } from "../src/dashboardWaves.ts"
 import { noop } from "../src/noop.ts"
+import { READABLE_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
 import {
   MakinaDashboard,
   RUN_ADMISSION_GRACE_MS,
@@ -278,7 +280,7 @@ function selectTimeline(harness: ReturnType<typeof dashboardHarness>) {
 }
 
 function selectedTimelineText(): string | undefined {
-  const row = setup?.renderer.root.findDescendantById("makina.timeline.selected")
+  const row = setup?.renderer.root.findDescendantById(DASHBOARD_TIMELINE_SELECTED_ID)
   return row instanceof TextRenderable ? row.plainText : undefined
 }
 
@@ -965,6 +967,37 @@ test("a live run with an unreadable checkpoint names the unreadable record, neve
   expect(frame).toContain("running · checkpoint unreadable")
 })
 
+test("a live run with an unreadable packet names the unreadable record in its sidebar entry", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) =>
+    plans.map((plan) => ({
+      ...plan,
+      status: "S",
+      execution: "running",
+      readError: "task packets unreadable: tasks/0002-b.md: EACCES",
+    })),
+  )
+  await renderDashboard()
+  // The sidebar entry is "<status> · <execution>"; the detail repeats the full label.
+  const frame = await waitFrame("S · running · unreadable: task packets")
+  expect(frame).toContain("Execution: running · unreadable: task packets unreadable")
+})
+
+test("a stopped plan's reason never hides an unreadable plan record", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) =>
+    plans.map((plan) => ({
+      ...plan,
+      execution: "stopped",
+      checkpoint: ownedCheckpoint("ses-old"),
+      checkpointError: "checkpoint gone",
+      readError: "task packets unreadable: tasks/0002-b.md: EACCES",
+    })),
+  )
+  await renderDashboard()
+  await waitFrame("Execution: stopped · checkpoint gone · unreadable: task packets unreadable")
+})
+
 test("a live run names every in-flight task, not only the first", async () => {
   await fixture([packet("a", "Ash"), packet("b", "Birch"), packet("c", "Cedar")])
   const directory = join(root, ".makina/factory", SLUG)
@@ -1623,7 +1656,12 @@ test("a run without a selected model is refused rather than using a catalog defa
   await settle()
   expect(services.created).not.toHaveBeenCalled()
   expect(services.sent).toEqual([])
-  expect(services.toasts).toEqual([expect.objectContaining({ title: "Select a model first" })])
+  expect(services.toasts).toEqual([
+    expect.objectContaining({
+      title: "Select a model first",
+      duration: READABLE_TOAST_DURATION_MS,
+    }),
+  ])
 })
 
 interface StoredSession {
