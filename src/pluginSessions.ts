@@ -4,6 +4,7 @@ import { disposeInOrder, failAfterCleanup } from "./dispose.ts"
 import { runGates } from "./gates.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { noop } from "./noop.ts"
+import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import type { SessionApi } from "./sessions.ts"
 import { roleVerification, verificationShellRestricted } from "./verification.ts"
 
@@ -92,7 +93,7 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
         properties: { name: { type: "string" } },
         additionalProperties: false,
       },
-      options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_verify" },
+      options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: MAKINA_PERMISSIONS.verify },
       execute: async (raw, execution) => {
         const { name } = (raw ?? {}) as { name?: unknown }
         if (name !== undefined && typeof name !== "string") throw new Error("name must be a string")

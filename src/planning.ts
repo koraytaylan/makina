@@ -18,6 +18,7 @@ import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { jsonSpans } from "./jsonSpans.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
 import { packetFilenamePattern } from "./patterns.ts"
+import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { validatePlan } from "./plan.ts"
 import {
   createPlanningBranch,
@@ -1204,7 +1205,9 @@ function planningPermissions(root: string, paths: string[], delegate: boolean): 
         (resource): PermissionRule => ({ action: "edit", resource, effect: "allow" }),
       ),
     ),
-    ...(delegate ? [{ action: "makina_plan", resource: "*", effect: "allow" } as const] : []),
+    ...(delegate
+      ? [{ action: MAKINA_PERMISSIONS.plan, resource: "*", effect: "allow" } as const]
+      : []),
   ]
 }
 

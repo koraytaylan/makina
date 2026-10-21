@@ -64,6 +64,7 @@ import {
   planCommandPrefixPattern,
   stopPlanCommandPrefixPattern,
 } from "./patterns.ts"
+import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { PLANNING_ACTIONS, Planning, type PlanningAction } from "./planning.ts"
 import {
@@ -885,7 +886,7 @@ function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning
       required: ["action"],
       additionalProperties: false,
     },
-    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_plan" },
+    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: MAKINA_PERMISSIONS.plan },
     execute: (input, execution) => {
       const action = (input as { action?: unknown }).action
       const text = planningActivity(action)
@@ -927,7 +928,10 @@ function addRepairFeedbackTool(editor: ToolEditor, api: SessionApi, repairs: Rep
     description:
       "Drive this conversation's repair orchestrator and its nested repair architect and independent review architect loop, returning success only after independent targeted-plan validation; cancels all roles on interruption and retains transcripts, without starting implementation.",
     input: { type: "object", properties: {}, additionalProperties: false },
-    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_repair_feedback" },
+    options: {
+      namespace: MAKINA_TOOL_NAMESPACE.name,
+      permission: MAKINA_PERMISSIONS.repairFeedback,
+    },
     execute: (_input, execution) =>
       guardedToolResult("feedback", () =>
         withActivity({
@@ -952,7 +956,7 @@ function addRepairTool(editor: ToolEditor, api: SessionApi): void {
       required: ["plan"],
       additionalProperties: false,
     },
-    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_repair" },
+    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: MAKINA_PERMISSIONS.repair },
     execute: (rawInput, execution) =>
       // Validation and the session lookup run inside the guard, before the heartbeat starts.
       guardedToolResult("report", async () => {
@@ -1091,7 +1095,7 @@ function addConfigTool(editor: ToolEditor, api: SessionApi, log: Log): void {
       required: ["action"],
       additionalProperties: false,
     },
-    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_config" },
+    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: MAKINA_PERMISSIONS.config },
     execute: (input, execution) => configTool({ api, log }, input, execution),
   })
 }
@@ -1249,7 +1253,7 @@ function addImplementTool(editor: ToolEditor, dependencies: ImplementDependencie
       required: ["plan"],
       additionalProperties: false,
     },
-    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_implement" },
+    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: MAKINA_PERMISSIONS.implement },
     execute: (input, execution) => implementTool(dependencies, input, execution),
   })
 }
@@ -1272,7 +1276,7 @@ function addTaskTool(editor: ToolEditor, api: SessionApi): void {
       required: ["action"],
       additionalProperties: false,
     },
-    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_task" },
+    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: MAKINA_PERMISSIONS.task },
     execute: async (input, execution) =>
       toolResult(
         await withActivity({

@@ -17,6 +17,7 @@ import { finishAfterTurn, implementingArchitectRules, settled } from "./factoryC
 import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
 import { FACTORY_STATE_PATH, gitOk, LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
+import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
 import { isPlainRecord } from "./record.ts"
 import { verifyFactoryRunRecovery } from "./recover.ts"
@@ -353,7 +354,7 @@ export class RepairDriver implements TaskDriver {
 export function repairPermissions(role: RepairRole): PermissionRule[] {
   if (role === "architect")
     return implementingArchitectRules().filter(
-      (rule) => !(rule.action === "makina_repair" && rule.effect === "deny"),
+      (rule) => !(rule.action === MAKINA_PERMISSIONS.repair && rule.effect === "deny"),
     )
   if (role === "reviewer") return readOnlyArchitectRules()
   return [
@@ -365,10 +366,10 @@ export function repairPermissions(role: RepairRole): PermissionRule[] {
     // Shares the read-only architect deny list so the two cannot drift; makina_task is the
     // coordinator's one delegation channel and shell is additionally denied here.
     ...[
-      ...READ_ONLY_ARCHITECT_DENIED_ACTIONS.filter((action) => action !== "makina_task"),
+      ...READ_ONLY_ARCHITECT_DENIED_ACTIONS.filter((action) => action !== MAKINA_PERMISSIONS.task),
       "shell",
     ].map((action): PermissionRule => ({ action, resource: "*", effect: "deny" })),
-    { action: "makina_task", resource: "*", effect: "allow" },
+    { action: MAKINA_PERMISSIONS.task, resource: "*", effect: "allow" },
   ]
 }
 

@@ -8,6 +8,7 @@ import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { GateResult } from "./gates.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { Gate, PermissionRule } from "./types.ts"
@@ -137,12 +138,12 @@ export function architectVerificationRules(): PermissionRule[] {
 export const READ_ONLY_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
   "edit",
   "subagent",
-  "makina_implement",
-  "makina_repair",
-  "makina_repair_feedback",
-  "makina_task",
-  "makina_plan",
-  "makina_config",
+  MAKINA_PERMISSIONS.implement,
+  MAKINA_PERMISSIONS.repair,
+  MAKINA_PERMISSIONS.repairFeedback,
+  MAKINA_PERMISSIONS.task,
+  MAKINA_PERMISSIONS.plan,
+  MAKINA_PERMISSIONS.config,
 ]
 
 /**

@@ -10,6 +10,7 @@ import {
 import { errorMessage } from "./errorMessage.ts"
 import { codePointPrefix } from "./excerpt.ts"
 import { currentBranch, isAncestor, revParse, shortOid } from "./git.ts"
+import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { withFrontmatter } from "./plan.ts"
 import { integrationChecks } from "./planChecks.ts"
 import { taskPacketRelPath } from "./planPaths.ts"
@@ -135,10 +136,10 @@ export function roleSessionLossLabel(error: unknown): string {
  */
 const ROLE_TOOL_RULES: readonly PermissionRule[] = [
   { action: "shell", resource: "*", effect: "deny" },
-  { action: "makina_verify", resource: "*", effect: "allow" },
+  { action: MAKINA_PERMISSIONS.verify, resource: "*", effect: "allow" },
   { action: "subagent", resource: "*", effect: "deny" },
-  { action: "makina_implement", resource: "*", effect: "deny" },
-  { action: "makina_task", resource: "*", effect: "deny" },
+  { action: MAKINA_PERMISSIONS.implement, resource: "*", effect: "deny" },
+  { action: MAKINA_PERMISSIONS.task, resource: "*", effect: "deny" },
 ]
 
 /**
@@ -180,10 +181,10 @@ export function reviewerRules(plan: Plan): PermissionRule[] {
  * planning run would mutate host-owned Git and run state from inside a role.
  */
 const IMPLEMENTING_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
-  "makina_implement",
-  "makina_repair",
-  "makina_repair_feedback",
-  "makina_plan",
+  MAKINA_PERMISSIONS.implement,
+  MAKINA_PERMISSIONS.repair,
+  MAKINA_PERMISSIONS.repairFeedback,
+  MAKINA_PERMISSIONS.plan,
 ]
 
 /**

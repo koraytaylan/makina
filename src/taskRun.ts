@@ -55,6 +55,7 @@ import {
 } from "./git.ts"
 import { planRecordsStatus } from "./integrationEdits.ts"
 import { noop } from "./noop.ts"
+import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { landedTaskUpdates } from "./plan.ts"
 import { architectTaskChecks, taskChecks } from "./planChecks.ts"
 import { PLAN_ARCHITECTURE_DOCUMENT, PLAN_SCOPE_DOCUMENT } from "./planPaths.ts"
@@ -255,7 +256,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     agent: "build",
     permissions: [
       ...reviewerRules(deps.plan),
-      { action: "makina_task", resource: "*", effect: "allow" },
+      { action: MAKINA_PERMISSIONS.task, resource: "*", effect: "allow" },
     ],
     model,
     verification: [],
