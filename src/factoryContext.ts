@@ -519,6 +519,17 @@ export function runStopRequested(deps: FactoryDeps): Promise<boolean> {
   return stopRequested(deps.root, deps.plan.slug)
 }
 
+/** Prefix of a stop cause recorded for an abort reason that is not a stop request. */
+const INTERRUPTED_CAUSE_PREFIX = "interrupted: "
+
+/**
+ * The exact stop cause recorded for a host abort whose reason is not a stop
+ * request; the single source for matching such a cause later.
+ */
+export function interruptedCause(reason: string): string {
+  return `${INTERRUPTED_CAUSE_PREFIX}${reason}`
+}
+
 /** Name the actual stop source so a report never says only that the run stopped. */
 export function stopCause(deps: FactoryDeps): string {
   if (deps.signal?.aborted) {
@@ -526,8 +537,8 @@ export function stopCause(deps: FactoryDeps): string {
     if (reason instanceof Error && isStopRequestReason(reason.message)) {
       return reason.message
     }
-    if (reason instanceof Error && reason.message) return `interrupted: ${reason.message}`
-    if (typeof reason === "string" && reason.trim() !== "") return `interrupted: ${reason}`
+    if (reason instanceof Error && reason.message) return interruptedCause(reason.message)
+    if (typeof reason === "string" && reason.trim() !== "") return interruptedCause(reason)
     return "interrupted by the host or tool"
   }
   // The marker was seen before the stop monitor's next poll aborted the signal.

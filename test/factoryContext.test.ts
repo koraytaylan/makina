@@ -11,6 +11,7 @@ import {
   finishAfterTurn,
   IntegrationReviewStoppedError,
   implementingArchitectRules,
+  interruptedCause,
   isRecoverableRoleSession,
   PRIOR_FINDING_NOTE_LIMIT,
   persistStop,
@@ -26,6 +27,10 @@ import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
 import { type SessionApi, SessionLostError, SessionNoReplyError } from "../src/sessions.ts"
 import type { Checkpoint, FactoryConfig } from "../src/types.ts"
 import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
+
+test("an interrupted stop cause is the exact prefixed abort reason", () => {
+  expect(interruptedCause("plugin unloaded")).toBe("interrupted: plugin unloaded")
+})
 
 test("the pinned orchestrator model is returned unchanged", () => {
   expect(resolvedOrchestratorModel({ orchestratorModel: "test/orchestrator-model#high" })).toBe(
@@ -111,6 +116,7 @@ test("a persisted stop names its actual cause with the suffix and saves the stop
     }
     const cause = await persistStop(deps, checkpoint, "; concurrent failure: boom")
     expect(cause).toBe("interrupted: tool call cancelled; concurrent failure: boom")
+    expect(cause).toStartWith(interruptedCause("tool call cancelled"))
     expect(checkpoint.phase).toBe("stopped")
     expect(checkpoint.stopReason).toBe(cause)
     const saved = await loadCheckpoint(root, "persist-stop")

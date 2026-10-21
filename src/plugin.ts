@@ -45,8 +45,10 @@ import {
   type FactoryStart,
   INTERRUPTED_BEFORE_START,
   LOCK_RELEASE_FAILED_PREFIX,
+  STOP_CAUSE_SUFFIX_SEPARATOR,
   startFactory,
 } from "./factory.ts"
+import { interruptedCause } from "./factoryContext.ts"
 import { manualResumeAdvice } from "./factoryFinalize.ts"
 import type { ReadinessModelLookup } from "./feasibility.ts"
 import { repositoryRoot, tryRepositoryRoot } from "./git.ts"
@@ -101,11 +103,9 @@ const AUTO_RESUME_LOCK_RETRY_MS = 250
 const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5000
 /**
  * Exact checkpoint stop cause the factory records for a host unload (an abort
- * reason that is not a stop request is saved as `interrupted: <reason>`).
+ * reason that is not a stop request is saved through {@link interruptedCause}).
  */
-const UNLOAD_STOP_CAUSE = `interrupted: ${UNLOAD_REASON}`
-/** Separator the factory places between a stop cause and a concurrent failure. */
-const STOP_CAUSE_SUFFIX_SEPARATOR = "; "
+const UNLOAD_STOP_CAUSE = interruptedCause(UNLOAD_REASON)
 /** Punctuation joining a stop report to its trailing manual-resume advice ("; " or " — "). */
 const trailingAdviceSeparatorPattern = /[\s;,\u2014]+$/u
 /** Implementation tool answer when this plugin instance is unloading and admits no run. */

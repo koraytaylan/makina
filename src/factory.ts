@@ -476,13 +476,18 @@ function isStopFallout(
   return fallout
 }
 
+/** Separator the factory places between a stop cause and a concurrent-failure suffix. */
+export const STOP_CAUSE_SUFFIX_SEPARATOR = "; "
+
 /**
  * Suffix naming a real failure that coincided with a stop, or nothing when the
  * error is the stop's own fallout ({@link isStopFallout}); a single real
  * failure inside a mixed aggregate is still reported.
  */
 function concurrentFailure(error: unknown, signal: AbortSignal | undefined): string {
-  return isStopFallout(error, signal) ? "" : `; concurrent failure: ${errorMessage(error)}`
+  return isStopFallout(error, signal)
+    ? ""
+    : `${STOP_CAUSE_SUFFIX_SEPARATOR}concurrent failure: ${errorMessage(error)}`
 }
 
 /** Name the stop cause, landed tasks and last integration action after an interrupted run. */
