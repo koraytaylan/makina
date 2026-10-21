@@ -117,9 +117,7 @@ async function rewritePlanName(dir: string, from: string, to: string): Promise<v
  * no staged draft matches `arg`.
  */
 export async function preselectLegacyDraft(root: string, arg: string): Promise<string> {
-  const selection = selectDraft(await listDrafts(root), arg, draftsDir(root))
-  if (typeof selection !== "string") throw new Error(selection.message)
-  return selection
+  return selectDraft(await listDrafts(root), arg, draftsDir(root))
 }
 
 /**
@@ -251,12 +249,10 @@ async function publishDraft(
     await copyDraft(root, draftPath, dest, () => {
       created = true
     })
-    const collision = await numberCollision(root, publishAs)
-    if (collision) throw new Error(collision)
+    await assertNumberFree(root, publishAs)
     if (publishAs !== name) await rewritePlanName(dest, name, publishAs)
     // Validate only the final content: the commit below publishes exactly this copy.
-    const copiedIssue = await copiedDraftIssue(dest, publishAs)
-    if (copiedIssue) throw new Error(copiedIssue)
+    await assertCopiedDraftValid(dest, publishAs)
     await gitOk(root, ["add", "--", rel])
     const staged = (await gitOk(root, ["write-tree", `--prefix=${rel}/`])).trim()
     if (proof && staged !== proof.tree)
@@ -302,8 +298,10 @@ async function publishedCommitIssue(
     git(root, ["rev-parse", "--verify", "--quiet", `${oid}:${rel}`]),
     gitOk(root, ["diff-tree", "-r", "-z", "--no-commit-id", "--name-only", "--root", oid]),
   ])
+  // A root commit is on the baseline exactly when the branch was unborn.
+  const parentIds = parents.trim().split(" ").slice(1)
   const onBaseline =
-    baseline !== undefined && parents.trim().split(" ").slice(1).join(" ") === baseline
+    baseline === undefined ? parentIds.length === 0 : parentIds.join(" ") === baseline
   const exact =
     onBaseline &&
     published.code === 0 &&
@@ -357,8 +355,8 @@ function batchHolder(taken: TakenPlanName): string {
   return `${taken.approved ? "approved" : "pending"} planning batch ${taken.branch}`
 }
 
-/** A refusal when a published plan or any listed planning batch (pending or approved) already holds `publishAs`'s number. */
-async function numberCollision(root: string, publishAs: string): Promise<string | undefined> {
+/** @throws {Error} When a published plan or any listed planning batch (pending or approved) already holds `publishAs`'s number. */
+async function assertNumberFree(root: string, publishAs: string): Promise<void> {
   const number = parsePlanNumber(publishAs)
   // Only the directory this publication just created is exempt: a batch's plan with the
   // identical name still reserves the number (copyDraft created this directory exclusively).
@@ -367,11 +365,13 @@ async function numberCollision(root: string, publishAs: string): Promise<string 
       parsePlanNumber(taken.name) === number &&
       (taken.branch !== undefined || taken.name !== publishAs),
   )
-  if (!rival) return undefined
+  if (!rival) return
   const holder = rival.branch
     ? `${batchHolder(rival)} plan ${rival.name}`
     : `concurrently published plan ${rival.name}`
-  return `refused: plan number ${publishAs.slice(0, PLAN_NUMBER_WIDTH)} was taken by ${holder} while proofs ran — nothing was committed; retry approval to renumber`
+  throw new Error(
+    `refused: plan number ${publishAs.slice(0, PLAN_NUMBER_WIDTH)} was taken by ${holder} while proofs ran — nothing was committed; retry approval to renumber`,
+  )
 }
 
 /** Best-effort unstage of only the plan path, then removal of its directory. */
@@ -398,7 +398,10 @@ async function verifyDraftPublication(
     await copyDraft(directory, draftPath, dest)
     if (publishAs !== name) await rewritePlanName(dest, name, publishAs)
     const { plan, issues } = await validatePlan(dest)
-    if (!plan) throw new Error(`invalid approval baseline: ${issues.join("; ")}`)
+    if (!plan)
+      throw new Error(
+        `refused: draft ${name} published as ${publishAs} failed validation — nothing was committed: ${issues.join("; ")}`,
+      )
     await gitOk(directory, ["add", "--", relPath])
     // Hooks are disabled, as for the checkout itself, so nothing rewrites the proved copy.
     await gitOk(directory, [
@@ -414,11 +417,13 @@ async function verifyDraftPublication(
   })
 }
 
-/** A refusal when the copied draft at `dest` fails validation; the caller discards it. */
-async function copiedDraftIssue(dest: string, name: string): Promise<string | undefined> {
+/** @throws {Error} With the refusal when the copied draft at `dest` fails validation; the caller discards it. */
+async function assertCopiedDraftValid(dest: string, name: string): Promise<void> {
   const { plan, issues } = await validatePlan(dest)
-  if (plan) return undefined
-  return `refused: copied draft ${name} failed validation — nothing was committed: ${issues.join("; ")}`
+  if (!plan)
+    throw new Error(
+      `refused: copied draft ${name} failed validation — nothing was committed: ${issues.join("; ")}`,
+    )
 }
 
 /**
@@ -450,31 +455,29 @@ async function copyDraft(
   )
 }
 
-function selectDraft(drafts: string[], arg: string, staging: string): string | { message: string } {
-  if (drafts.length === 0) {
-    return {
-      message: `nothing to approve: no legacy plan drafts are staged for this repository (${staging}) — approve a planning batch with /makina-plan-approve <branch | N>`,
-    }
-  }
+/** @throws {Error} With the refusal text {@link preselectLegacyDraft} documents. */
+function selectDraft(drafts: string[], arg: string, staging: string): string {
+  if (drafts.length === 0)
+    throw new Error(
+      `nothing to approve: no legacy plan drafts are staged for this repository (${staging}) — approve a planning batch with /makina-plan-approve <branch | N>`,
+    )
   if (arg === "") {
-    if (drafts.length > 1) {
-      return {
-        message: `several drafts are staged — approve one by number or name:\n${drafts.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-plan-approve legacy/<N | name>`,
-      }
-    }
+    if (drafts.length > 1)
+      throw new Error(
+        `several drafts are staged — approve one by number or name:\n${drafts.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-plan-approve legacy/<N | name>`,
+      )
     return drafts[0]
   }
   const matches = matchDraftNames(drafts, arg, staging)
-  if (matches.length > 1) {
-    return {
-      message: `several staged drafts match '${arg}' — approve one by name:\n${matches.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-plan-approve legacy/<N | name>`,
-    }
-  }
-  return (
-    matches[0] ?? {
-      message: `no staged draft matches '${arg}'. Staged drafts:\n${drafts.map((draft) => `- ${draft}`).join("\n")}`,
-    }
-  )
+  if (matches.length > 1)
+    throw new Error(
+      `several staged drafts match '${arg}' — approve one by name:\n${matches.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-plan-approve legacy/<N | name>`,
+    )
+  if (matches[0] === undefined)
+    throw new Error(
+      `no staged draft matches '${arg}'. Staged drafts:\n${drafts.map((draft) => `- ${draft}`).join("\n")}`,
+    )
+  return matches[0]
 }
 
 async function publicationName(

@@ -3,8 +3,18 @@
  * branch-based worker and approval lifecycles are exercised in planning.test.ts.
  * No model calls, no OpenCode server.
  */
-import { afterEach, describe, expect, test } from "bun:test"
-import { appendFile, chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
@@ -21,7 +31,7 @@ import {
   savePlanningRecord,
 } from "../src/planningBranch.ts"
 import type { SessionApi } from "../src/sessions.ts"
-import { removeFixtures, sh } from "./execution.ts"
+import { initTestRepository, removeFixtures, sh } from "./execution.ts"
 
 const AUTHORING_TEST_TIMEOUT_MS = 60_000
 const EXECUTABLE_HOOK_MODE = 0o755
@@ -32,12 +42,23 @@ const WRITABLE_DIRECTORY_MODE = 0o755
 
 const roots: string[] = []
 let stagingBases: string[] = []
+const originalStateHome = process.env.XDG_STATE_HOME
+let stateHome = ""
+
+// Planning worktrees and records live under a private state home, never the user's.
+// Resolved so worktree path checks hold behind a symlinked tmpdir.
+beforeEach(async () => {
+  stateHome = await realpath(await mkdtemp(join(tmpdir(), "author-state-")))
+  process.env.XDG_STATE_HOME = stateHome
+})
 
 afterEach(async () => {
-  await removeFixtures(roots.splice(0))
+  await removeFixtures([...roots.splice(0), stateHome])
   await Promise.all(stagingBases.map((base) => rm(base, { recursive: true, force: true })))
   stagingBases = []
   delete process.env.MAKINA_DRAFTS_DIR
+  if (originalStateHome === undefined) delete process.env.XDG_STATE_HOME
+  else process.env.XDG_STATE_HOME = originalStateHome
 })
 
 /** The message of an approval refusal, which is thrown rather than reported as success. */
@@ -584,37 +605,33 @@ test(
   async () => {
     stagingFor()
     const root = await buildRepo("approve-pending-batch")
-    try {
-      // The pending batch reserves 0004 above the published 0003.
-      const record = await createPlanningBranch(root, "math-batch", "main", [
-        { slug: "math-core", objective: "Provide integer addition", dependsOn: [] },
-      ])
-      expect(record.plans.map((plan) => plan.slug)).toEqual(["0004-math-core"])
-      await stageDraft(root, "0004-add-math-functions")
-      const logged: string[] = []
+    // The pending batch reserves 0004 above the published 0003.
+    const record = await createPlanningBranch(root, "math-batch", "main", [
+      { slug: "math-core", objective: "Provide integer addition", dependsOn: [] },
+    ])
+    expect(record.plans.map((plan) => plan.slug)).toEqual(["0004-math-core"])
+    await stageDraft(root, "0004-add-math-functions")
+    const logged: string[] = []
 
-      const report = await approvePlan({
-        root,
-        arg: "0004",
-        log: (message) => logged.push(message),
-      })
-      expect(report).toContain(
-        "approved: plan 0005-add-math-functions published at docs/plans/0005-add-math-functions",
-      )
-      expect(report).toContain("renumbered from draft 0004-add-math-functions")
-      expect(logged).toContain(
-        `draft 0004-add-math-functions's number is taken by pending planning batch ${record.branch} (0004-math-core) — publishing as 0005-add-math-functions`,
-      )
-      // The batch's reserved numbers stay free in the base, so it remains approvable.
-      const published = await existingPlans(root)
-      expect(published).toEqual(["0003-existing-thing", "0005-add-math-functions"])
-      const [pending] = await listPlanningRecords(root)
-      expect(pending.approvedOid).toBeUndefined()
-      const numbers = new Set(published.map(parsePlanNumber))
-      expect(pending.plans.filter((plan) => numbers.has(parsePlanNumber(plan.slug)))).toEqual([])
-    } finally {
-      await rm(planningDirectory(root), { recursive: true, force: true })
-    }
+    const report = await approvePlan({
+      root,
+      arg: "0004",
+      log: (message) => logged.push(message),
+    })
+    expect(report).toContain(
+      "approved: plan 0005-add-math-functions published at docs/plans/0005-add-math-functions",
+    )
+    expect(report).toContain("renumbered from draft 0004-add-math-functions")
+    expect(logged).toContain(
+      `draft 0004-add-math-functions's number is taken by pending planning batch ${record.branch} (0004-math-core) — publishing as 0005-add-math-functions`,
+    )
+    // The batch's reserved numbers stay free in the base, so it remains approvable.
+    const published = await existingPlans(root)
+    expect(published).toEqual(["0003-existing-thing", "0005-add-math-functions"])
+    const [pending] = await listPlanningRecords(root)
+    expect(pending.approvedOid).toBeUndefined()
+    const numbers = new Set(published.map(parsePlanNumber))
+    expect(pending.plans.filter((plan) => numbers.has(parsePlanNumber(plan.slug)))).toEqual([])
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )
@@ -781,41 +798,37 @@ test(
     const root = await buildRepo("legacy-batch-race")
     const name = "0004-add-math-functions"
     const draft = await stageDraft(root, name)
-    try {
-      // The proof window is where a planning batch reserves exactly this plan name.
-      const base = planningDirectory(root)
-      const head = (await gitOk(root, ["rev-parse", "HEAD"])).trim()
-      const record = {
-        branch: "plans/rival",
-        root,
-        directory: join(base, "rival"),
-        baseBranch: "main",
-        baseOid: head,
-        plans: [{ slug: name, objective: "Rival math", dependsOn: [] }],
-      }
-      const staged = join(root, "..", `rival-record-${crypto.randomUUID()}.json`)
-      roots.push(staged)
-      await writeFile(staged, JSON.stringify(record))
-      const command = `git -C ${JSON.stringify(root)} branch plans/rival ${head} && mkdir -p ${JSON.stringify(base)} && cp ${JSON.stringify(staged)} ${JSON.stringify(join(base, "rival.json"))}`
-      await writeFile(
-        join(draft, "PLAN.md"),
-        `---\nobjective: Add math functions\npreflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
-      )
-      await writeFile(
-        join(draft, "ARCHITECTURE.md"),
-        `${ARCHITECTURE}\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| add-math-functions | Existing baseline | Baseline is readable | baseline |\n`,
-      )
-      const report = await refusal(approvePlan({ root, arg: "0004", log: noop }))
-      expect(report).toStartWith(
-        `refused: plan number 0004 was taken by pending planning batch plans/rival plan ${name}`,
-      )
-      expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(`${head}\n`)
-      expect(await existingPlans(root)).toEqual(["0003-existing-thing"])
-      expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
-      expect(await listDrafts(root)).toEqual([name])
-    } finally {
-      await rm(planningDirectory(root), { recursive: true, force: true })
+    // The proof window is where a planning batch reserves exactly this plan name.
+    const base = planningDirectory(root)
+    const head = (await gitOk(root, ["rev-parse", "HEAD"])).trim()
+    const record = {
+      branch: "plans/rival",
+      root,
+      directory: join(base, "rival"),
+      baseBranch: "main",
+      baseOid: head,
+      plans: [{ slug: name, objective: "Rival math", dependsOn: [] }],
     }
+    const staged = join(root, "..", `rival-record-${crypto.randomUUID()}.json`)
+    roots.push(staged)
+    await writeFile(staged, JSON.stringify(record))
+    const command = `git -C ${JSON.stringify(root)} branch plans/rival ${head} && mkdir -p ${JSON.stringify(base)} && cp ${JSON.stringify(staged)} ${JSON.stringify(join(base, "rival.json"))}`
+    await writeFile(
+      join(draft, "PLAN.md"),
+      `---\nobjective: Add math functions\npreflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
+    )
+    await writeFile(
+      join(draft, "ARCHITECTURE.md"),
+      `${ARCHITECTURE}\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| add-math-functions | Existing baseline | Baseline is readable | baseline |\n`,
+    )
+    const report = await refusal(approvePlan({ root, arg: "0004", log: noop }))
+    expect(report).toStartWith(
+      `refused: plan number 0004 was taken by pending planning batch plans/rival plan ${name}`,
+    )
+    expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(`${head}\n`)
+    expect(await existingPlans(root)).toEqual(["0003-existing-thing"])
+    expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+    expect(await listDrafts(root)).toEqual([name])
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )
@@ -850,11 +863,61 @@ test(
   AUTHORING_TEST_TIMEOUT_MS,
 )
 
-/** Declare one baseline preflight check, run in the proof window, on a staged draft. */
-async function declarePreflight(draft: string, command: string): Promise<void> {
+test(
+  "a renumbered copy that fails validation in the proof checkout is refused before anything is committed",
+  async () => {
+    stagingFor()
+    const root = await buildRepo("approve-proved-invalid")
+    await mkdir(join(root, "docs", "plans", "0004-taken"), { recursive: true })
+    await sh(root, "git add -A && git commit -qm 'chore: land 0004-taken'")
+    const draft = await stageDraft(root, "0004-add-math-functions")
+    await declarePreflight(draft, "test -f README.md", 'depends_on: ["0005-add-math-functions"]\n')
+    expect((await validatePlan(draft)).issues).toEqual([])
+    const head = await gitOk(root, ["rev-parse", "HEAD"])
+
+    const report = await refusal(approvePlan({ root, arg: "0004", log: noop }))
+    expect(report).toStartWith(
+      "refused: draft 0004-add-math-functions published as 0005-add-math-functions failed validation — nothing was committed",
+    )
+    expect(report).toContain("a plan cannot depend on itself")
+    expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
+    expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+    expect(await listDrafts(root)).toEqual(["0004-add-math-functions"])
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a proof-less draft approved on an unborn branch is published as its root commit",
+  async () => {
+    stagingFor()
+    const root = join(tmpdir(), `makina-author-unborn-${crypto.randomUUID()}`)
+    roots.push(root)
+    await mkdir(root)
+    await initTestRepository(root)
+    await stageDraft(root, "0001-add-math-functions")
+
+    const report = await approvePlan({ root, arg: "0001", log: noop })
+    const oid = (await gitOk(root, ["rev-parse", "HEAD"])).trim()
+    expect(report).toStartWith(
+      `approved: plan 0001-add-math-functions published at docs/plans/0001-add-math-functions and committed as ${shortOid(oid)}`,
+    )
+    expect(await gitOk(root, ["rev-list", "--parents", "HEAD"])).toBe(`${oid}\n`)
+    expect(await existingPlans(root)).toEqual(["0001-add-math-functions"])
+    expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+    expect(await listDrafts(root)).toEqual([])
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)
+
+/**
+ * Declare one baseline preflight check, run in the proof window, on a staged draft;
+ * `frontMatter` lines are added to its plan front matter.
+ */
+async function declarePreflight(draft: string, command: string, frontMatter = ""): Promise<void> {
   await writeFile(
     join(draft, "PLAN.md"),
-    `---\nobjective: Add math functions\npreflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
+    `---\nobjective: Add math functions\n${frontMatter}preflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
   )
   await writeFile(
     join(draft, "ARCHITECTURE.md"),
@@ -894,26 +957,22 @@ test(
   async () => {
     stagingFor()
     const root = await buildRepo("approve-approved-batch")
-    try {
-      const record = await createPlanningBranch(root, "math-batch", "main", [
-        { slug: "math-core", objective: "Provide integer addition", dependsOn: [] },
-      ])
-      expect(record.plans.map((plan) => plan.slug)).toEqual(["0004-math-core"])
-      // The batch landed on main; the user now publishes from a branch that lacks it.
-      record.approvedOid = (await gitOk(root, ["rev-parse", "HEAD"])).trim()
-      await savePlanningRecord(record)
-      await gitOk(root, ["switch", "-q", "-c", "feature"])
-      await stageDraft(root, "0004-add-math-functions")
-      const logged: string[] = []
-      const report = await approvePlan({ root, arg: "0004", log: (line) => logged.push(line) })
-      expect(report).toContain("approved: plan 0005-add-math-functions")
-      expect(logged).toContain(
-        `draft 0004-add-math-functions's number is taken by approved planning batch ${record.branch} (0004-math-core) — publishing as 0005-add-math-functions`,
-      )
-      expect(await existingPlans(root)).toEqual(["0003-existing-thing", "0005-add-math-functions"])
-    } finally {
-      await rm(planningDirectory(root), { recursive: true, force: true })
-    }
+    const record = await createPlanningBranch(root, "math-batch", "main", [
+      { slug: "math-core", objective: "Provide integer addition", dependsOn: [] },
+    ])
+    expect(record.plans.map((plan) => plan.slug)).toEqual(["0004-math-core"])
+    // The batch landed on main; the user now publishes from a branch that lacks it.
+    record.approvedOid = (await gitOk(root, ["rev-parse", "HEAD"])).trim()
+    await savePlanningRecord(record)
+    await gitOk(root, ["switch", "-q", "-c", "feature"])
+    await stageDraft(root, "0004-add-math-functions")
+    const logged: string[] = []
+    const report = await approvePlan({ root, arg: "0004", log: (line) => logged.push(line) })
+    expect(report).toContain("approved: plan 0005-add-math-functions")
+    expect(logged).toContain(
+      `draft 0004-add-math-functions's number is taken by approved planning batch ${record.branch} (0004-math-core) — publishing as 0005-add-math-functions`,
+    )
+    expect(await existingPlans(root)).toEqual(["0003-existing-thing", "0005-add-math-functions"])
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )
