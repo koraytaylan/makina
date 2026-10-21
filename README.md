@@ -820,8 +820,11 @@ and may not even be callable).
   `squash`/`merge` onto the base branch; the integration worktree and plan
   branch are purged.
 - **Lock**: a run lock under `.makina/factory/<slug>/` refuses concurrent
-  runs; after 30 minutes a dead owner's lock can be reclaimed, but a live
-  owner's lock never expires solely because the run is long.
+  runs. A lock whose recorded owner process no longer exists is reclaimed
+  immediately, and a live owner's lock (including another user's process)
+  never expires, however long the run takes. A lock with no readable owner
+  counts as live for 30 minutes; after that the run is refused with an
+  instruction to remove the lock by hand if no run is active.
 
 ## Development
 
