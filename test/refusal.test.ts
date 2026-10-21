@@ -8,7 +8,6 @@ import { existsSync } from "node:fs"
 import { mkdir, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import process from "node:process"
 import { approvePlan, startPlanAuthor } from "../src/author.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
@@ -18,6 +17,7 @@ import { noop } from "../src/noop.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Plan } from "../src/types.ts"
+import { withEnv } from "./env.ts"
 
 const missingPlanFilesPattern = /missing|not found/u
 
@@ -45,13 +45,9 @@ async function treeSnapshot(root: string): Promise<string[]> {
 
 /** Run `body` with plan drafts staged under `base`, restoring the setting and removing `base` after. */
 async function withDraftsBase(base: string, body: (base: string) => Promise<void>): Promise<void> {
-  const previous = process.env.MAKINA_DRAFTS_DIR
-  process.env.MAKINA_DRAFTS_DIR = base
   try {
-    await body(base)
+    await withEnv({ MAKINA_DRAFTS_DIR: base }, () => body(base))
   } finally {
-    if (previous === undefined) delete process.env.MAKINA_DRAFTS_DIR
-    else process.env.MAKINA_DRAFTS_DIR = previous
     await rm(base, { recursive: true, force: true })
   }
 }
