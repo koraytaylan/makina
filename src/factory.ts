@@ -95,8 +95,13 @@ function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): void {
   )
 }
 
-/** Announce preflight work and return any refusal before the run is admitted. */
-function beginPreflight(deps: FactoryDeps): Promise<string | undefined> {
+/**
+ * Announce preflight work, then refuse a plan whose plan, saved-baseline or
+ * witness readiness check fails. Role models were already resolved by
+ * {@link resolveRoleDependencies}; the ignore-rule commit belongs to the later
+ * `migrateLocalSettings`.
+ */
+function preflightRefusal(deps: FactoryDeps): Promise<string | undefined> {
   ignoreRejection(
     roleMilestone(
       deps.api,
@@ -105,7 +110,17 @@ function beginPreflight(deps: FactoryDeps): Promise<string | undefined> {
       { stage: "preflight" },
     ),
   )
-  return preflightFactory(deps)
+  const { root, plan, config, log, signal } = deps
+  return refusalOf(() => implementationReadiness(root, plan, config, { log, signal }))
+}
+
+/** The refusal `work` returns, or a refusal naming the error it throws. */
+async function refusalOf(work: () => Promise<string | undefined>): Promise<string | undefined> {
+  try {
+    return await work()
+  } catch (error) {
+    return asRefusal(errorMessage(error))
+  }
 }
 
 /**
@@ -223,7 +238,7 @@ async function admissionDecision(
   if (structural !== undefined) return { kind: "refused", message: structural }
   const resolution = await resolveRoleDependencies(deps)
   if (resolution.kind === "refused") return resolution
-  const refusal = await beginPreflight({ ...deps, signal })
+  const refusal = await preflightRefusal({ ...deps, signal })
   if (signal.aborted) {
     return {
       kind: "refused",
@@ -235,13 +250,11 @@ async function admissionDecision(
 }
 
 /** The cheap structural admission refusal or "nothing to run" message; a failed read refuses too. */
-async function structuralRefusal(deps: FactoryDeps): Promise<string | undefined> {
-  try {
+function structuralRefusal(deps: FactoryDeps): Promise<string | undefined> {
+  return refusalOf(async () => {
     const precheck = await implementationPrecheck(deps.root, deps.plan, deps.config)
     return precheck.kind === "proceed" ? undefined : precheck.reason
-  } catch (error) {
-    return asRefusal(errorMessage(error))
-  }
+  })
 }
 
 /**
@@ -390,22 +403,6 @@ async function inheritedRoleModel(
     )
   }
   return inherited
-}
-
-/**
- * Run the plan, saved-baseline and witness readiness checks; any failure becomes
- * a refusal before dispatch. Role models were already resolved against the
- * catalog by {@link resolveRoleDependencies}, so admission does not look them up
- * again. The state ignore-rule commit belongs to `migrateLocalSettings`, which
- * runs later and only for fresh runs.
- */
-async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> {
-  const { root, plan, config, log } = deps
-  try {
-    return await implementationReadiness(root, plan, config, { log, signal: deps.signal })
-  } catch (error) {
-    return asRefusal(errorMessage(error))
-  }
 }
 
 /**
