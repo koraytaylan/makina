@@ -498,11 +498,17 @@ the dashboard.
 
 ## Use
 
-Except for `/makina-init`, commands require the session's directory to be a git repository: they
-refuse with `refused: <dir> is not a git repository` before any work or model
-spend. `/makina-config`, the role model pickers and the
-`makina_config` tool all refuse outside a git repository; settings live at the
-checkout root.
+The server commands `/makina-plan`, `/makina-plan-approve` and `/makina-implement`
+and the `makina_config` tool require the session's directory to be a git
+repository: outside one they refuse with a message starting
+`refused: <dir> is not a git repository` before any work or model spend.
+`/makina-config` and the role model pickers refuse outside a git repository with
+an error toast instead, worded
+`<dir> is not a git repository — the factory works inside git repositories only`;
+settings live at the checkout root. `/makina-init` works outside Git, since it creates the repository.
+`/makina` still opens its dashboard on the raw directory, and `/makina-stop` also
+works outside Git but then only interrupts the running sessions, since there are
+no repository runs to stop.
 
 ```text
 /makina-plan add a retry budget to the HTTP client   # main-chat preflight → discovery → branch-based plan batch
