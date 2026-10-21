@@ -35,7 +35,7 @@ import {
 } from "../src/checkpoint.ts"
 import { PERMISSION_MODULUS } from "../src/config.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
-import { commitAll, gitOk } from "../src/git.ts"
+import { commitAll } from "../src/git.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import {
   CHECKPOINT_PHASES,
