@@ -45,8 +45,8 @@ test("an aborted run's stop cause uses the shared abort-reason wording", () => {
   expect(causeFor(marker)).toBe(marker)
   expect(causeFor(new Error("plugin unloaded"))).toBe("interrupted: plugin unloaded")
   expect(causeFor("plugin unloaded")).toBe("interrupted: plugin unloaded")
-  // A reason-less abort is worded exactly as an abort before admission is.
-  expect(causeFor(new Error(""))).toBe(interruptedCause(parentAbortCause(undefined)))
+  // An unusable reason is worded exactly as an abort before admission is.
+  expect(causeFor({})).toBe(interruptedCause(parentAbortCause({})))
 })
 
 test("the pinned orchestrator model is returned unchanged", () => {
