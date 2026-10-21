@@ -13,6 +13,7 @@ import {
 } from "./git.ts"
 import { trailingNewlinesPattern } from "./patterns.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./plan.ts"
+import { isPlainRecord } from "./record.ts"
 import { createKeyedSerializer } from "./sequential.ts"
 import {
   CHECKPOINT_PHASES,
@@ -400,8 +401,8 @@ export async function loadCheckpoint(root: string, slug: string): Promise<Checkp
 }
 
 function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
-  const record = value as Record<string, unknown>
+  if (!isPlainRecord(value)) return false
+  const record = value
   const strings = ["planDir", "baseBranch", "planBranch", "integrationWorktree"]
   return (
     record.slug === slug &&
@@ -415,9 +416,7 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     Number.isFinite(record.startedAt) &&
     typeof record.updatedAt === "number" &&
     Number.isFinite(record.updatedAt) &&
-    typeof record.tasks === "object" &&
-    record.tasks !== null &&
-    !Array.isArray(record.tasks) &&
+    isPlainRecord(record.tasks) &&
     (record.stopReason === undefined || typeof record.stopReason === "string") &&
     (record.failureReason === undefined || typeof record.failureReason === "string") &&
     optionalOid(record.planApproved) &&
@@ -429,8 +428,8 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
 
 function validIntegrationProgress(value: unknown): boolean {
   if (value === undefined) return true
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
-  const record = value as Record<string, unknown>
+  if (!isPlainRecord(value)) return false
+  const record = value
   return (
     ["rounds", "stalled"].every((key) => validCount(record[key])) &&
     ["lastFindings", "sessionRecoveries", "reviewRecoveries", "amendmentAttempts"].every((key) =>
@@ -445,8 +444,8 @@ function validIntegrationProgress(value: unknown): boolean {
 }
 
 function validFinding(value: unknown): boolean {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
-  const record = value as Record<string, unknown>
+  if (!isPlainRecord(value)) return false
+  const record = value
   return (
     typeof record.title === "string" &&
     record.title.trim() !== "" &&
@@ -458,8 +457,8 @@ function validFinding(value: unknown): boolean {
 }
 
 function validTaskCheckpoint(value: unknown): boolean {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
-  const record = value as Record<string, unknown>
+  if (!isPlainRecord(value)) return false
+  const record = value
   const counters = ["transientRetries", "gateAttempts", "reviewAttempts", "mergeAttempts"]
   return (
     memberOf(TASK_STAGE_SET, record.stage) &&
@@ -489,8 +488,8 @@ function validDeveloperState(record: Record<string, unknown>): boolean {
 }
 
 function validImplementation(value: unknown): boolean {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false
-  const record = value as Record<string, unknown>
+  if (!isPlainRecord(value)) return false
+  const record = value
   return (
     isImplementationRole(record.role) &&
     typeof record.instructions === "string" &&
@@ -499,8 +498,8 @@ function validImplementation(value: unknown): boolean {
 }
 
 function validDeveloperFailure(value: unknown): boolean {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false
-  const record = value as Record<string, unknown>
+  if (!isPlainRecord(value)) return false
+  const record = value
   return (
     (record.stage === "develop" || record.stage === "gate" || record.stage === "review") &&
     ["instructions", "report", "evidence"].every((key) => typeof record[key] === "string")

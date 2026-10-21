@@ -2,6 +2,7 @@ import { mkdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { slugDir } from "./checkpoint.ts"
 import { PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
+import { isPlainRecord } from "./record.ts"
 
 /** Host-owned activity stages, in run order; the single source for the type and its validator. */
 const ACTIVITY_STAGES = ["gates", "review", "fix", "landing"] as const
@@ -67,8 +68,8 @@ export async function readFactoryActivity(
 }
 
 function validActivity(value: unknown): value is FactoryActivity {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
-  const record = value as Record<string, unknown>
+  if (!isPlainRecord(value)) return false
+  const record = value
   return (
     STAGES.has(String(record.stage)) &&
     typeof record.label === "string" &&

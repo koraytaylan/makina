@@ -43,6 +43,7 @@ import {
   planRecordDir,
   TASK_PACKETS_DIRECTORY,
 } from "./planPaths.ts"
+import { isPlainRecord } from "./record.ts"
 import { createKeyedSerializer, foldSequentially, forEachSequentially } from "./sequential.ts"
 import {
   finishRoleSession,
@@ -265,12 +266,11 @@ function validFinding(raw: unknown, plans: PlanBrief[]): boolean {
  * blocking) and an assigned plan. A bare string finding becomes the message.
  */
 function faithfulRepair(raw: unknown, corrected: unknown, plans: PlanBrief[]): boolean {
-  if (!(corrected && typeof corrected === "object") || Array.isArray(corrected)) return false
-  const after = corrected as Record<string, unknown>
+  if (!isPlainRecord(corrected)) return false
+  const after = corrected
   let before: Record<string, unknown>
   if (typeof raw === "string") before = { message: raw }
-  else if (raw && typeof raw === "object" && !Array.isArray(raw))
-    before = raw as Record<string, unknown>
+  else if (isPlainRecord(raw)) before = raw
   else return false
   const keys = new Set([...Object.keys(before), ...Object.keys(after)])
   const preserved = [...keys].every(

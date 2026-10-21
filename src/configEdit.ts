@@ -3,6 +3,7 @@ import { parse } from "smol-toml"
 import { baseBranchProblem, parseFactoryConfig } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { tomlTableHeaderPattern } from "./patterns.ts"
+import { isPlainRecord } from "./record.ts"
 import type { FactoryConfig } from "./types.ts"
 
 /** Refusal to persist settings whose resulting configuration fails validation. */
@@ -43,10 +44,10 @@ function validatedBaseBranch(value: unknown): string {
  * @throws {ConfigEditError} When the input is not an object of known, well-typed settings.
  */
 export function validatedConfigValues(values: unknown): ConfigValues {
-  if (typeof values !== "object" || values === null || Array.isArray(values)) {
+  if (!isPlainRecord(values)) {
     throw new ConfigEditError("settings must be an object")
   }
-  const input = values as Record<string, unknown>
+  const input = values
   const unknown = Object.keys(input).find(
     (key) => !(CONFIG_EDIT_KEYS as readonly string[]).includes(key),
   )

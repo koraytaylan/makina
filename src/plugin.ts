@@ -68,6 +68,7 @@ import {
 } from "./planningBranch.ts"
 import { isPublishedPlan, PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { pluginSessions } from "./pluginSessions.ts"
+import { isPlainRecord } from "./record.ts"
 import { recoverFactoryRun } from "./recover.ts"
 import { RepairAgents } from "./repairAgent.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
@@ -1202,10 +1203,7 @@ function validateConfigInput(input: {
   if (input.root !== undefined && (typeof input.root !== "string" || !isAbsolute(input.root))) {
     return "root must be an absolute repository path"
   }
-  if (
-    input.values !== undefined &&
-    (typeof input.values !== "object" || input.values === null || Array.isArray(input.values))
-  ) {
+  if (input.values !== undefined && !isPlainRecord(input.values)) {
     return "values must be an object"
   }
 }

@@ -5,6 +5,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { writeFileAtomic } from "./fsPath.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { modelReferencePattern } from "./patterns.ts"
+import { isPlainRecord } from "./record.ts"
 import { MAX_GATE_TIMEOUT_MS } from "./runShell.ts"
 import type { FactoryConfig } from "./types.ts"
 
@@ -219,10 +220,10 @@ function applyCaps(value: unknown, config: FactoryConfig): void {
   if (value === undefined) {
     return
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isPlainRecord(value)) {
     throw new ConfigError("factory.toml: caps must be a table")
   }
-  const caps = value as Record<string, unknown>
+  const caps = value
   for (const tomlKey of LEGACY_CAP_KEYS) {
     capValue(caps, tomlKey)
   }
@@ -338,10 +339,10 @@ function applyModels(value: unknown, config: FactoryConfig): void {
   if (value === undefined) {
     return
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isPlainRecord(value)) {
     throw new ConfigError("factory.toml: models must be a table")
   }
-  const models = value as Record<string, unknown>
+  const models = value
   // Legacy key: validated so a malformed value still fails closed, but implementation
   // roles always delegate, so its value is not retained.
   const spawn = models.spawn

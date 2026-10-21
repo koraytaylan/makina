@@ -34,6 +34,7 @@ import {
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir } from "./planPaths.ts"
 import { verifyPlanRecordReadiness } from "./planRecord.ts"
+import { isPlainRecord } from "./record.ts"
 import { foldSequentially, forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 import { readPlanStatusMarker } from "./status.ts"
@@ -74,9 +75,9 @@ export function validatePlanningSlug(slug: string): void {
  * malformed request fails with a correctable message before any branch or model spend.
  */
 function planBrief(raw: unknown, index: number): PlanBrief {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+  if (!isPlainRecord(raw))
     throw new Error(`plan brief ${index + 1} must be an object with slug, objective and dependsOn`)
-  const { slug, objective, dependsOn } = raw as Record<string, unknown>
+  const { slug, objective, dependsOn } = raw
   if (typeof slug !== "string" || !slugPattern.test(slug))
     throw new Error(`plan brief ${index + 1}: plan slugs must be lowercase hyphen-separated words`)
   if (typeof objective !== "string" || !objective.trim())
@@ -347,9 +348,8 @@ function optionalString(value: unknown): boolean {
 
 /** The shape defect of one parsed plan brief in a record, if any. */
 function recordBriefIssue(raw: unknown, index: number): string | undefined {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw))
-    return `plan ${index + 1} is not an object`
-  const { slug, objective, dependsOn } = raw as Record<string, unknown>
+  if (!isPlainRecord(raw)) return `plan ${index + 1} is not an object`
+  const { slug, objective, dependsOn } = raw
   if (typeof slug !== "string" || !planDirectoryPattern.test(slug))
     return `plan ${index + 1} is not a numbered plan slug`
   if (typeof objective !== "string") return `plan ${slug} has no objective`
@@ -386,9 +386,8 @@ export async function readPlanningRecord(
   const text = await readFile(join(base, file), "utf8")
   try {
     const parsed: unknown = JSON.parse(text)
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-      throw new Error("record is not an object")
-    const record = parsed as Record<string, unknown>
+    if (!isPlainRecord(parsed)) throw new Error("record is not an object")
+    const record = parsed
     const shape = recordShapeIssue(record)
     if (shape) throw new Error(shape)
     const expected = repository ?? String(record.repository ?? record.root)

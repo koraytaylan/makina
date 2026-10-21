@@ -19,6 +19,7 @@ import {
   PLAN_SCOPE_DOCUMENT,
   TASK_PACKETS_DIRECTORY,
 } from "./planPaths.ts"
+import { isPlainRecord } from "./record.ts"
 import { dependencyAncestors } from "./taskGraph.ts"
 import { canonicalTouch, REPOSITORY_ROOT, touchesOverlap } from "./touchClaims.ts"
 import {
@@ -301,10 +302,8 @@ function gateEntryKeyIssues(value: unknown, field: string): string[] {
     return []
   }
   return value.flatMap((entry, index) =>
-    typeof entry === "object" && entry !== null && !Array.isArray(entry)
-      ? unknownKeyIssues(entry as Record<string, unknown>, GATE_KEYS, "key").map(
-          (issue) => `${field}[${index}]: ${issue}`,
-        )
+    isPlainRecord(entry)
+      ? unknownKeyIssues(entry, GATE_KEYS, "key").map((issue) => `${field}[${index}]: ${issue}`)
       : [],
   )
 }
@@ -444,10 +443,10 @@ function materializePlan(source: {
 
 function parseMetadata(text: string): Record<string, unknown> {
   const value: unknown = parseYaml(text)
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isPlainRecord(value)) {
     throw new PlanError("frontmatter must be a mapping")
   }
-  return value as Record<string, unknown>
+  return value
 }
 
 /**

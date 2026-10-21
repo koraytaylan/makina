@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 import { parsePlanChecks, pendingTasks } from "./planChecks.ts"
 import { canonicalCheckoutChild, PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
+import { isPlainRecord } from "./record.ts"
 import { dependencyAncestors } from "./taskGraph.ts"
 import { touchCovers } from "./touchClaims.ts"
 import {
@@ -105,7 +106,7 @@ function located<T>(where: string, parse: () => T): T {
 }
 
 function undeclaredFields(value: unknown, allowed: ReadonlySet<string>, where: string): string[] {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return []
+  if (!isPlainRecord(value)) return []
   return Object.keys(value)
     .filter((key) => !allowed.has(key))
     .map((key) => `${where}.${key}`)
@@ -191,9 +192,8 @@ function parseConstraints(value: unknown, where: string): ExecutionConstraint[] 
 
 /** Parse one constraint entry; `at` locates its nested proof errors. */
 function parseConstraint(entry: unknown, at: string): ExecutionConstraint {
-  if (!entry || typeof entry !== "object" || Array.isArray(entry))
-    throw new Error("execution constraint must be an object")
-  const raw = entry as Record<string, unknown>
+  if (!isPlainRecord(entry)) throw new Error("execution constraint must be an object")
+  const raw = entry
   const checks = parsePlanChecks(raw.checks, "task", `${at}.checks`)
   if (
     typeof raw.task !== "string" ||
@@ -247,8 +247,7 @@ function parseFixtures(value: unknown, where: string): ExecutionCheck["fixtures"
 }
 
 function parseFixture(value: unknown): { source: string; target: string } {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new Error("execution fixture must be a source/target object")
+  if (!isPlainRecord(value)) throw new Error("execution fixture must be a source/target object")
   const { source, target } = value as { source?: unknown; target?: unknown }
   if (
     !(executionPath(source) && executionPath(target)) ||

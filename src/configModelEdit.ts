@@ -13,6 +13,7 @@ import {
   trailingComment,
 } from "./configEdit.ts"
 import { tomlTableHeaderPattern } from "./patterns.ts"
+import { isPlainRecord } from "./record.ts"
 
 const modelsHeaderPattern = /^\s*\[\s*(?:models|"models"|'models')\s*\]\s*(?:#.*)?$/u
 
@@ -57,7 +58,7 @@ function editedRoleModel(text: string, role: ModelRole, model: string | null): s
 /** Parsed settings without one role override: everything an edit of it must keep. */
 function withoutRoleModel(text: string, role: ModelRole): Record<string, unknown> {
   const { models, ...settings } = parse(text) as Record<string, unknown>
-  if (typeof models !== "object" || models === null || Array.isArray(models)) {
+  if (!isPlainRecord(models)) {
     return models === undefined ? settings : { ...settings, models }
   }
   const kept = Object.fromEntries(Object.entries(models).filter(([key]) => key !== role))

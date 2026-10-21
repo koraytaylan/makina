@@ -11,6 +11,7 @@ import { slugDir } from "./checkpoint.ts"
 import { PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { noop } from "./noop.ts"
+import { isPlainRecord } from "./record.ts"
 
 interface BackgroundRun {
   /** Repository root whose plan this run executes; locates its resume marker. */
@@ -90,8 +91,8 @@ function autoResumePath(root: string, slug: string): string {
 export function readAutoResumeMarker(root: string, slug: string): AutoResumeMarker | undefined {
   try {
     const value = JSON.parse(readFileSync(autoResumePath(root, slug), "utf8")) as unknown
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
-    const record = value as Record<string, unknown>
+    if (!isPlainRecord(value)) return undefined
+    const record = value
     if (
       typeof record.at !== "number" ||
       !Number.isFinite(record.at) ||
