@@ -921,19 +921,54 @@ async function reloadInterruptedAgain(
   return { report, attempts: readAutoResumeMarker(root, RESULT_SLUG)?.attempts }
 }
 
-test("a run interrupted by every host reload stops auto-resuming after the attempt budget", async () => {
-  await repository()
-  const api = new CommandSessions()
+/** Unload two auto-resumed runs in turn, leaving the reload budget one attempt short of spent. */
+async function spendAllButOneReload(api: CommandSessions): Promise<void> {
   await interruptedRun(api)
   // Each resumed run is unloaded again; the factory clears the marker on admission every time.
   api.onDevelop = unloadFixtureRun
   const second = await reloadInterruptedAgain(api)
-  expect(second.report).toContain("reason: interrupted: plugin unloaded")
-  expect(second.attempts).toBe(MAX_AUTO_RESUME_ATTEMPTS - 1)
+  if (
+    !second.report?.includes("reason: interrupted: plugin unloaded") ||
+    second.attempts !== MAX_AUTO_RESUME_ATTEMPTS - 1
+  ) {
+    throw new Error(`expected a second unload interruption, got: ${JSON.stringify(second)}`)
+  }
+}
+
+test("a run interrupted by every host reload delivers one final report once the attempt budget is spent", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await spendAllButOneReload(api)
   const third = await reloadInterruptedAgain(api)
-  expect(third.report).toContain("reason: interrupted: plugin unloaded")
-  expect(third.attempts).toBe(MAX_AUTO_RESUME_ATTEMPTS)
   api.onDevelop = undefined
+  expect(third.report).toContain("reason: interrupted: plugin unloaded")
+  // The delivered final report carries the manual resume, so no skipped notice follows it.
+  expect(await eventually(() => readAutoResumeMarker(root, RESULT_SLUG) === undefined)).toBe(true)
+  expect(factoryReports(api)).toHaveLength(1)
+  expect(factoryReports(api)[0]).toContain(`resume with /makina-implement ${RESULT_SLUG}`)
+  const exhausted = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  await command(api)
+  await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
+  expect(resumeNotice(api)).toBeUndefined()
+  expect(api.reports.filter((text) => text.includes("[makina final report"))).toHaveLength(1)
+  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(exhausted)
+})
+
+test("a failed final report after the last reload keeps the marker so the next instance reports the skip", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await spendAllButOneReload(api)
+  // The host is unloading, so the exhausted run's final report cannot be admitted.
+  api.onDevelop = () => {
+    api.failAdmission = true
+    unloadFixtureRun()
+  }
+  const third = await reloadInterruptedAgain(api)
+  api.onDevelop = undefined
+  expect(third.report).toContain("reason: interrupted: plugin unloaded")
+  expect(await eventually(() => factoryReports(api).length === 1)).toBe(true)
+  expect(readAutoResumeMarker(root, RESULT_SLUG)?.attempts).toBe(MAX_AUTO_RESUME_ATTEMPTS)
+  api.failAdmission = false
   const exhausted = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   await command(api)
   expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
@@ -1362,6 +1397,61 @@ test("an unload during auto-resume admission keeps the marker without starting t
   expect(resumeNotice(api)).toBeUndefined()
 })
 
+/**
+ * Auto-resume an interrupted run whose admission the plugin's unload overtakes,
+ * returning once that unload has drained (and so forgotten) the resumed run.
+ */
+async function unloadDuringResumedAdmission(
+  api: AnnouncingSessions,
+  beforeUnload: () => void = () => undefined,
+): Promise<void> {
+  await interruptedRun(api)
+  let plugin: Awaited<ReturnType<typeof command>> | undefined
+  let disposing: Promise<void> | undefined
+  // The resumed run announces its models once admitted, before startFactory returns.
+  api.onModelsAnnounced = () => {
+    beforeUnload()
+    disposing = plugin?.dispose()
+  }
+  plugin = await command(api)
+  if (!(await eventually(() => disposing !== undefined))) {
+    throw new Error("the resumed run never announced its models")
+  }
+  await disposing
+}
+
+test("a resumed run admitted while the plugin unloads tells the conversation it will resume", async () => {
+  await repository()
+  const api = new AnnouncingSessions()
+  await unloadDuringResumedAdmission(api)
+  // The first interruption plus the overtaken admission's own notice.
+  expect(await eventually(() => reloadInterruptions(api).length === 2)).toBe(true)
+  expect(String(reloadInterruptions(api)[1]?.description)).toContain(
+    "stopped safely before starting: interrupted: plugin unloaded",
+  )
+  expect(factoryReports(api)).toEqual([])
+  expect(readAutoResumeMarker(root, RESULT_SLUG)?.attempts).toBe(2)
+  // Let the next plugin instance finish the resumed run so no work outlives the test.
+  await command(api)
+  const finished = await resumedOutcome(undefined)
+  expect(await finished).toContain("completed: plan 0001-result")
+})
+
+test("a resumed run admitted while the plugin unloads reports finally when it cannot resume", async () => {
+  await repository()
+  const api = new AnnouncingSessions()
+  // A stop that leaves no resumable checkpoint (here: none at all) gets its final report.
+  const statePath = join(root, ".makina/factory", RESULT_SLUG, "state.json")
+  await unloadDuringResumedAdmission(api, () => rmSync(statePath, { force: true }))
+  expect(await eventually(() => factoryReports(api).length === 1)).toBe(true)
+  expect(factoryReports(api)[0]).toContain("stopped safely before starting")
+  expect(reloadInterruptions(api)).toHaveLength(1)
+  // The next instance finds nothing to resume and drops the marker without a notice.
+  await command(api)
+  expect(await eventually(() => readAutoResumeMarker(root, RESULT_SLUG) === undefined)).toBe(true)
+  expect(resumeNotice(api)).toBeUndefined()
+})
+
 test("the implementation command refuses an unknown plan before admitting a model turn", async () => {
   await repository()
   const api = new CommandSessions()
@@ -1373,6 +1463,33 @@ test("the implementation command refuses an unknown plan before admitting a mode
   } as never)
   expect(api.parentPrompts).toEqual([])
   expect(api.lastNotice()).toContain("Makina implementation refused:")
+  expect(api.children).toEqual([])
+})
+
+test("the implementation command refuses an invalid config or plan before admitting a model turn", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { command: implement } = await command(api)
+  const run = () =>
+    implement.execute({
+      sessionID: "parent",
+      prompt: { text: "/makina-implement 1" },
+      delivery: "steer",
+    } as never)
+  const configPath = join(root, ".makina/factory.toml")
+  const config = await readFile(configPath, "utf8")
+  await writeFile(configPath, "concurrency = = 2\n")
+  await run()
+  expect(api.lastNotice()).toContain("Makina implementation refused:")
+  expect(api.lastNotice()).toContain("is not valid TOML")
+  await writeFile(configPath, config)
+  // A published plan whose only task packet lost its frontmatter cannot be loaded.
+  await writeFile(join(root, "docs/plans/0001-result/tasks/0101-result.md"), "# no frontmatter\n")
+  await run()
+  expect(api.lastNotice()).toContain("Makina implementation refused:")
+  expect(api.lastNotice()).toContain("missing YAML frontmatter")
+  expect(api.notices).toHaveLength(2)
+  expect(api.parentPrompts).toEqual([])
   expect(api.children).toEqual([])
 })
 

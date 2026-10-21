@@ -335,8 +335,6 @@ type ResumeInput = AutoResumeScope & { root: string; slug: string }
  */
 async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
   const { log, root, slug } = input
-  if (!readAutoResumeMarker(root, slug)) return
-  if (backgroundRunActive(backgroundRunKey(root, slug))) return
   const loaded: LoadedResume = {}
   try {
     const result = await startWhenLockReleases(input, loaded)
@@ -529,7 +527,26 @@ async function startResumedRun(
     },
   })
   if (admission.kind === "failed") throw admission.error
-  if (admission.kind === "cancelled") return "abandoned"
+  if (admission.kind === "cancelled") {
+    // A run admitted as the unload landed is tracked and aborted with a fresh
+    // marker; its interruption notice, or its final report when no resume is
+    // pending, still reaches the conversation. Without an outcome nothing ran.
+    if (admission.outcome) {
+      deliverRunReport(
+        {
+          api,
+          log,
+          sessionID: checkpoint.invokingSessionID,
+          planPath: target.plan.relPath,
+          root,
+          slug,
+        },
+        admission.outcome,
+        "makina auto-resume report failed",
+      )
+    }
+    return "abandoned"
+  }
   if (admission.kind === "refused") {
     clearAutoResumeMarker(root, slug)
     await noticeResumeNotStarted({ api, log, checkpoint, slug }, refusedCause(admission.message))
@@ -583,6 +600,12 @@ function deliverRunReport(
       return
     }
     await notify.report(`Makina factory report for ${planPath}:\n\n${text}`)
+    // This final report already carries the manual-resume advice, so the next
+    // instance's exhausted-budget notice would repeat it; a failed delivery
+    // above keeps the marker so that notice remains the fallback.
+    if (attempts !== undefined && attempts >= MAX_AUTO_RESUME_ATTEMPTS) {
+      clearAutoResumeMarker(root, slug)
+    }
   }
   ignoreRejection(
     outcome
@@ -747,10 +770,12 @@ function isUnloadStopCause(stopReason: string | undefined): boolean {
 }
 
 /**
- * Load the approved plan and local factory settings for a fresh or resumed run.
+ * Load the approved plan and local factory settings for a fresh or resumed run;
+ * the `/makina-implement` command runs the same read-only load as its pre-check.
  * The config is parsed before the plan so a run with both invalid reports the
- * config error first, and the plan's path is checkout-relative rather than the
- * raw argument, so a resumed run matches its saved checkpoint exactly.
+ * config error first, publication is checked before the plan is parsed, and
+ * the plan's path is checkout-relative rather than the raw argument, so a
+ * resumed run matches its saved checkpoint exactly.
  * @throws {Error} A `refused:` error when the directory is not a published plan
  *   under {@link PLAN_RECORDS_ROOT}, before any lock, branch or model spend.
  */
@@ -760,16 +785,17 @@ async function loadRunTarget(
 ): Promise<{ plan: Plan; config: FactoryConfig }> {
   const directory = await resolvePlanDir(root, planArg)
   const config = parseFactoryConfig(await readFactoryConfigText(root))
+  await requirePublishedPlan(root, directory)
   const plan = await loadPlan(directory)
-  await requirePublishedPlan(root, plan.dir)
   plan.relPath = (await planRecordPrefix(root, plan)).slice(0, -1)
   return { plan, config }
 }
 
 /**
  * Refuse a resolved plan directory that is not the published record its name
- * identifies. The command pre-check and the tool's run loading share this one
- * test, so a directory the tool would refuse never costs a model turn first.
+ * identifies. {@link loadRunTarget} applies it for both the command pre-check
+ * and the tool's run loading, so a directory the tool would refuse never costs
+ * a model turn first.
  * `directory` must be canonical, as {@link resolvePlanDir} returns it; the slug
  * is its basename, exactly as {@link loadPlan} derives it.
  * @throws {Error} A `refused:` error when the directory is not a published plan
@@ -1531,9 +1557,9 @@ async function implementCommand(api: SessionApi, input: CommandInvocation): Prom
     return
   }
   try {
-    // Cheap fail-closed checks before any model spend; the tool re-resolves authoritatively.
-    const root = await sessionDirectory(api, input.sessionID)
-    await requirePublishedPlan(root, await resolvePlanDir(root, raw))
+    // The command and the tool share one read-only pre-check (path, config, plan
+    // and publication), so a target the tool would refuse never costs a model turn.
+    await loadRunTarget(await sessionDirectory(api, input.sessionID), raw)
   } catch (error) {
     await notify.notice(
       `Makina implementation refused: ${errorMessage(error).replace(refusalPrefixPattern, "")}`,
