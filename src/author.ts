@@ -357,7 +357,7 @@ function batchHolder(taken: TakenPlanName): string {
   return `${taken.approved ? "approved" : "pending"} planning batch ${taken.branch}`
 }
 
-/** A refusal when a published plan or a pending planning batch already holds `publishAs`'s number. */
+/** A refusal when a published plan or any listed planning batch (pending or approved) already holds `publishAs`'s number. */
 async function numberCollision(root: string, publishAs: string): Promise<string | undefined> {
   const number = parsePlanNumber(publishAs)
   // Only the directory this publication just created is exempt: a batch's plan with the
