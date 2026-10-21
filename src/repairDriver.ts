@@ -26,7 +26,7 @@ import {
 import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { PLAN_RECORDS_ROOT, planRecordDir, relativeInside } from "./planPaths.ts"
-import { isPlainRecord } from "./record.ts"
+import { isOptionalString, isPlainRecord } from "./record.ts"
 import { verifyFactoryRunRecovery } from "./recover.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { forEachSequentially } from "./sequential.ts"
@@ -521,7 +521,7 @@ function reviewProofs(value: Record<string, unknown>): boolean {
         Number.isInteger(proof.exitCode) &&
         proof.exitCode === (proof.expectedExitCode ?? 0) &&
         typeof proof.output === "string" &&
-        (proof.note === undefined || typeof proof.note === "string")
+        isOptionalString(proof.note)
       )
     })
   )

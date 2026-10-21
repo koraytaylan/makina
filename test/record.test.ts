@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import {
   isFiniteNumber,
   isNonNegativeSafeInteger,
+  isOptionalString,
   isPlainRecord,
   isPositiveSafeInteger,
 } from "../src/record.ts"
@@ -56,4 +57,17 @@ test.each([
   { value: null, expected: false },
 ])("accepts %j as a timestamp only when it is a finite number", ({ value, expected }) => {
   expect(isFiniteNumber(value)).toBe(expected)
+})
+
+test.each([
+  { value: undefined, expected: true },
+  { value: "", expected: true },
+  { value: "reason", expected: true },
+  { value: null, expected: false },
+  { value: 0, expected: false },
+  { value: false, expected: false },
+  { value: ["reason"], expected: false },
+  { value: {}, expected: false },
+])("accepts %j as an optional field only when it is absent or a string", ({ value, expected }) => {
+  expect(isOptionalString(value)).toBe(expected)
 })

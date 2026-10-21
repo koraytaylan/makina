@@ -22,6 +22,7 @@ import { INTEGRATION_CHECKOUT_NAME } from "./plan.ts"
 import {
   isFiniteNumber,
   isNonNegativeSafeInteger,
+  isOptionalString,
   isPlainRecord,
   isPositiveSafeInteger,
 } from "./record.ts"
@@ -406,8 +407,8 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     isFiniteNumber(record.startedAt) &&
     isFiniteNumber(record.updatedAt) &&
     isPlainRecord(record.tasks) &&
-    (record.stopReason === undefined || typeof record.stopReason === "string") &&
-    (record.failureReason === undefined || typeof record.failureReason === "string") &&
+    isOptionalString(record.stopReason) &&
+    isOptionalString(record.failureReason) &&
     optionalOid(record.planApproved) &&
     optionalSessionId(record.invokingSessionID) &&
     validIntegrationProgress(record.integration) &&
@@ -427,7 +428,7 @@ function validIntegrationProgress(value: unknown): boolean {
     optionalOid(record.reviewedHead) &&
     (record.openFindings === undefined ||
       (Array.isArray(record.openFindings) && record.openFindings.every(validFinding))) &&
-    (record.lastDetail === undefined || typeof record.lastDetail === "string") &&
+    isOptionalString(record.lastDetail) &&
     (record.pendingFix === undefined || typeof record.pendingFix === "boolean")
   )
 }
@@ -439,9 +440,7 @@ function validFinding(value: unknown): boolean {
     typeof record.title === "string" &&
     record.title.trim() !== "" &&
     (record.severity === undefined || memberOf(SEVERITY_SET, record.severity)) &&
-    ["file", "note", "fix"].every(
-      (key) => record[key] === undefined || typeof record[key] === "string",
-    )
+    ["file", "note", "fix"].every((key) => isOptionalString(record[key]))
   )
 }
 
@@ -454,9 +453,8 @@ function validTaskCheckpoint(value: unknown): boolean {
     typeof record.worktree === "string" &&
     typeof record.branch === "string" &&
     validDeveloperState(record) &&
-    (record.gateFailureFingerprint === undefined ||
-      typeof record.gateFailureFingerprint === "string") &&
-    (record.failureReason === undefined || typeof record.failureReason === "string") &&
+    isOptionalString(record.gateFailureFingerprint) &&
+    isOptionalString(record.failureReason) &&
     optionalOid(record.landingOid) &&
     optionalSessionId(record.reviewerSessionID) &&
     optionalSessionId(record.orchestratorSessionID) &&

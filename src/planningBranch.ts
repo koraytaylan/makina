@@ -36,7 +36,7 @@ import {
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir, relativeInside } from "./planPaths.ts"
 import { verifyPlanRecordReadiness } from "./planRecord.ts"
-import { isPlainRecord } from "./record.ts"
+import { isOptionalString, isPlainRecord } from "./record.ts"
 import { foldSequentially, forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 import { readPlanStatusMarker } from "./status.ts"
@@ -360,11 +360,6 @@ export function planningRecordAtLocation(
   )
 }
 
-/** Whether `value` is absent or a string, the shape of an optional record field. */
-function optionalString(value: unknown): boolean {
-  return value === undefined || typeof value === "string"
-}
-
 /** The shape defect of one parsed plan brief in a record, if any. */
 function recordBriefIssue(raw: unknown, index: number): string | undefined {
   if (!isPlainRecord(raw)) return `plan ${index + 1} is not an object`
@@ -383,7 +378,7 @@ function recordShapeIssue(record: Record<string, unknown>): string | undefined {
   const missing = required.find((field) => typeof record[field] !== "string")
   if (missing) return `${missing} is not a string`
   const optional = ["repository", "readyOid", "approvedOid"]
-  const malformed = optional.find((field) => !optionalString(record[field]))
+  const malformed = optional.find((field) => !isOptionalString(record[field]))
   if (malformed) return `${malformed} is not a string`
   if (!Array.isArray(record.plans)) return "plans is not an array"
   return record.plans.map(recordBriefIssue).find((issue) => issue !== undefined)

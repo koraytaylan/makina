@@ -13,6 +13,11 @@ export function isPositiveSafeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1
 }
 
+/** Whether a value is absent or a string, the shape of an optional record field. */
+export function isOptionalString(value: unknown): value is string | undefined {
+  return value === undefined || typeof value === "string"
+}
+
 /** Whether a value is a finite number, as every persisted timestamp must be. */
 export function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value)
