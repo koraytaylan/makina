@@ -5,6 +5,7 @@ import {
   parseExecutionChecks,
 } from "../src/executionContract.ts"
 import type { Gate, Plan, Task } from "../src/types.ts"
+import { taskFixture } from "./planFixture.ts"
 
 const SLUG = "0001-fixture-ownership"
 const RECORD_PREFIX = `docs/plans/${SLUG}/`
@@ -13,21 +14,14 @@ const OWNERSHIP_REFUSAL = "task/prerequisite-owned targets"
 
 /** A one-task plan whose developer witness seeds one fixture onto `target`. */
 function fixturePlan(touch: string, target: string): Plan {
-  const task: Task = {
+  const task = taskFixture({
     file: "0101-owner.md",
     id: "owner",
     title: "Owner",
     workstream: "01",
-    kind: "task",
-    dependsOn: [],
-    gated: false,
     touches: [touch],
-    status: "todo",
-    mergedAs: "",
-    body: "",
-    doneWhen: "",
     checks: [PROOF],
-  }
+  })
   return {
     dir: `/repo/${RECORD_PREFIX}`,
     relPath: RECORD_PREFIX,

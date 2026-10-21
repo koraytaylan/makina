@@ -11,23 +11,19 @@ import {
   taskChecks,
   verificationIssue,
 } from "../src/planChecks.ts"
-import type { Plan, Task } from "../src/types.ts"
+import type { Plan } from "../src/types.ts"
 import { removeFixtures } from "./execution.ts"
+import { taskFixture } from "./planFixture.ts"
 
-const task: Task = {
+const task = taskFixture({
   file: "0101-proof",
   id: "proof",
   title: "Add proof",
   workstream: "0100",
-  kind: "task",
-  dependsOn: [],
-  gated: false,
   touches: ["src/proof.ts"],
-  status: "todo",
-  mergedAs: "",
   body: "Implement and prove",
   doneWhen: "bun test test/proof.test.ts exits 0",
-}
+})
 const plan: Plan = {
   dir: "/repo/docs/plans/0001-proof",
   relPath: "docs/plans/0001-proof",

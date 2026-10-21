@@ -1,22 +1,17 @@
 import { expect, test } from "bun:test"
 import { createTaskPool } from "../src/taskPool.ts"
 import type { Checkpoint, Plan, Task, TaskCheckpoint, TaskStatus } from "../src/types.ts"
+import { taskFixture } from "./planFixture.ts"
 
 function task(id: string, status: TaskStatus, gated = false): Task {
-  return {
+  return taskFixture({
     file: `0101-${id}`,
     id,
     title: id,
-    workstream: "0001",
-    kind: "task",
-    dependsOn: [],
     gated,
-    touches: [],
     status,
-    mergedAs: "",
-    body: "",
     doneWhen: "the task is done",
-  }
+  })
 }
 
 function pool(tasks: Task[], stages: Record<string, TaskCheckpoint["stage"]>) {

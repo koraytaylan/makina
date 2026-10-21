@@ -36,7 +36,7 @@ import { setupMakina } from "../src/plugin.ts"
 import type { KeyedSerializer } from "../src/sequential.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { removeFixtures } from "./execution.ts"
-import { MATH_ARCHITECTURE, MATH_TASK_PACKET, mathRepository } from "./planFixture.ts"
+import { MATH_ARCHITECTURE, MATH_TASK_PACKET, mathRepository, taskFixture } from "./planFixture.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { pollUntil } from "./timing.ts"
 
@@ -677,21 +677,14 @@ test("new plans refuse a gated task even when another task is runnable", async (
   const dir = join(root, "docs", "plans", "0001-math-core")
   await mkdir(dir, { recursive: true })
   await writeFile(join(dir, "STATUS.md"), "---\nstatus: todo\n---\n")
-  const task = {
+  const task = taskFixture({
     file: "0101-addition",
     id: "addition",
     title: "Add integer addition",
-    workstream: "0001",
-    kind: "task" as const,
-    dependsOn: [],
-    gated: false,
     touches: ["src/math.ts"],
-    status: "todo" as const,
-    mergedAs: "",
-    body: "",
     doneWhen: "`bun run checks/math.ts` passes [INV-1]",
-    checks: [{ name: "addition", command: "bun run checks/math.ts", scope: "task" as const }],
-  }
+    checks: [{ name: "addition", command: "bun run checks/math.ts", scope: "task" }],
+  })
   const plan = {
     dir,
     relPath: dir,

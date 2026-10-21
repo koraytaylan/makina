@@ -16,27 +16,22 @@ import {
   reviewBriefPacket,
   verdictRetryPacket,
 } from "../src/prompts.ts"
-import type { Finding, Plan, Task } from "../src/types.ts"
+import type { Finding, Plan } from "../src/types.ts"
 import { parseVerdict } from "../src/verdict.ts"
+import { taskFixture } from "./planFixture.ts"
 
 /** The generic frozen-record reference, rooted at the review root or the task worktree. */
 const FROZEN_RECORDS_LINE =
   /- Frozen records: any other records under \/repo(?:\/task)?\/docs\/plans\/0001-add-proof that this task's packet cites \(read when present\)/u
 const VERDICT_EXAMPLE = /```json\n([\s\S]*?)\n```/gu
-const task: Task = {
+const task = taskFixture({
   file: "0101-add-proof",
   id: "add-proof",
   title: "Add proof",
-  workstream: "0001",
-  kind: "task",
-  dependsOn: [],
-  gated: false,
   touches: ["src/proof.ts"],
-  status: "todo",
-  mergedAs: "",
   body: "Add the proof without changing the approved requirements.",
   doneWhen: "bun test src/proof.test.ts exits 0. [INV-1]",
-}
+})
 const plan: Plan = {
   dir: "/repo/docs/plans/0001-add-proof",
   relPath: "docs/plans/0001-add-proof",

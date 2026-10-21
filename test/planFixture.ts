@@ -4,8 +4,27 @@ import { parseFactoryConfig } from "../src/config.ts"
 import type { FactoryDeps } from "../src/factoryContext.ts"
 import { gitOk } from "../src/git.ts"
 import type { SessionApi } from "../src/sessions.ts"
-import type { Plan } from "../src/types.ts"
+import type { Plan, Task } from "../src/types.ts"
 import { initTestRepository } from "./execution.ts"
+
+/** A todo developer task `a` with no dependencies, touches or text, then `overrides`. */
+export function taskFixture(overrides: Partial<Task> = {}): Task {
+  return {
+    file: "0101-a",
+    id: "a",
+    title: "A",
+    workstream: "0001",
+    kind: "task",
+    dependsOn: [],
+    gated: false,
+    touches: [],
+    status: "todo",
+    mergedAs: "",
+    body: "",
+    doneWhen: "",
+    ...overrides,
+  }
+}
 
 /** ARCHITECTURE.md of the one-task integer-addition plan the planning tests author. */
 export const MATH_ARCHITECTURE =
