@@ -1,14 +1,15 @@
 import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
-import { draftsDir, ensureDraftsDir, listDrafts, matchDraftName } from "./drafts.ts"
+import { draftsDir, ensureDraftsDir, listDrafts, matchDraftNames } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { gitOk, isGitRepo, revParse, shortOid, WITHOUT_HOOKS } from "./git.ts"
+import { git, gitOk, isGitRepo, revParse, shortOid, WITHOUT_HOOKS } from "./git.ts"
 import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
 import { gatedTaskIssue, validatePlan } from "./plan.ts"
 import { existingPlans, nextPlanNumber, parsePlanNumber } from "./planNumbers.ts"
 import {
   listPlanningRecords,
   proveApprovalReadiness,
+  reservedPlanNames,
   withApprovalCheckout,
 } from "./planningBranch.ts"
 import { planningAttachments, planningCoordinator } from "./planningPrompts.ts"
@@ -74,10 +75,21 @@ export function replacePlanName(text: string, from: string, to: string): string 
   return text.replace(token, () => to)
 }
 
-/** Replace whole-token occurrences of the old plan name in the plan's markdown files. */
+/**
+ * Replace whole-token occurrences of the old plan name in the plan's markdown files.
+ * Directory entries carry their own (unfollowed) type, so a symbolic link or special
+ * file copied in from staging is refused before anything is read or written through it.
+ * @throws {Error} Naming the first entry that is neither a regular file nor a directory.
+ */
 async function rewritePlanName(dir: string, from: string, to: string): Promise<void> {
+  const entries = await readdir(dir, { withFileTypes: true })
+  const special = entries.find((entry) => !(entry.isFile() || entry.isDirectory()))
+  if (special)
+    throw new Error(
+      `refused: plan entry ${join(dir, special.name)} is a symbolic link or special file — nothing was committed`,
+    )
   await Promise.all(
-    (await readdir(dir, { withFileTypes: true })).map(async (entry) => {
+    entries.map(async (entry) => {
       const path = join(dir, entry.name)
       if (entry.isDirectory()) {
         await rewritePlanName(path, from, to)
@@ -101,7 +113,8 @@ async function rewritePlanName(dir: string, from: string, to: string): Promise<v
  * any background work. It never writes: staging is named, not created.
  * @returns The selected draft's directory name inside the staging area.
  * @throws {Error} With the refusal text when nothing is staged, several drafts
- * are staged and `arg` is empty, or no staged draft matches `arg`.
+ * are staged and `arg` is empty, several drafts share the number `arg` names, or
+ * no staged draft matches `arg`.
  */
 export async function preselectLegacyDraft(root: string, arg: string): Promise<string> {
   const selection = selectDraft(await listDrafts(root), arg, draftsDir(root))
@@ -117,7 +130,9 @@ export async function preselectLegacyDraft(root: string, arg: string): Promise<s
  * Returns the human-readable report of a successful approval.
  * @throws {Error} With the refusal text, unchanged, when nothing is staged, the
  * selection matches no single draft, the draft or its copy breaks the authoring
- * contract, or its number was taken while proofs ran; nothing is committed then.
+ * contract, its number was taken while proofs ran, or HEAD or the staged draft moved
+ * away from what the proofs ran on; nothing is committed then. A commit a user hook
+ * changed is undone when it sits directly on the baseline, and reported otherwise.
  */
 export async function approvePlan(deps: ApproveDeps): Promise<string> {
   const { root, arg, log, signal } = deps
@@ -127,8 +142,9 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
       `refused: ${root} is not a git repository — /makina-plan-approve publishes drafts into docs/plans/ and commits them; run it inside a git repository`,
     )
   }
-  const staging = await ensureDraftsDir(root)
+  // Selection only reads, so a refused selection never creates the staging directory.
   const name = await preselectLegacyDraft(root, arg)
+  const staging = await ensureDraftsDir(root)
 
   const draftPath = join(staging, name)
   const { plan, issues } = await validatePlan(draftPath)
@@ -148,10 +164,12 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   const rel = planRecordDir(publishAs)
   const publication = { root, name, draftPath, publishAs, rel, dest: join(root, rel) }
   // Any declared proof is run: preflight feasibility or fresh-checkout execution witnesses.
-  if (plan.preflightChecks || plan.executionChecks)
-    await verifyDraftPublication(publication, log, signal)
+  const proof =
+    plan.preflightChecks || plan.executionChecks
+      ? await verifyDraftPublication(publication, log, signal)
+      : undefined
   signal?.throwIfAborted()
-  const oid = await publishDraft(publication)
+  const oid = await publishDraft(publication, proof)
   const leftover = await removeApprovedDraft(draftPath, log)
   log(`approved: ${name} published as ${rel} (${shortOid(oid)})`)
 
@@ -160,7 +178,7 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
     ...(publishAs === name
       ? []
       : [
-          `(renumbered from draft ${name} — the number was taken by a published plan or a pending planning batch)`,
+          `(renumbered from draft ${name} — the number was taken by a published plan or a planning batch)`,
         ]),
     "",
     ...plan.tasks.map((task) => `- ${task.id}: ${task.title}`),
@@ -199,6 +217,12 @@ interface DraftPublication {
   dest: string
 }
 
+/** What the publication proofs ran on: the baseline commit and the committed plan tree. */
+interface PublicationProof {
+  baseline: string
+  tree: string
+}
+
 /**
  * Copy, rename and commit a validated draft; returns the commit OID and throws a refusal.
  * Only the plan path is committed, so unrelated staged work stays intact. On any
@@ -207,9 +231,20 @@ interface DraftPublication {
  * approvals would count as a taken number. The number, chosen before the proofs
  * ran, is rechecked once this exclusive directory exists: every racing publisher
  * then sees the others' directories, so at most one of them can commit it.
+ * When proofs ran, only their exact plan tree is published, and only on their baseline.
+ * @throws {Error} When HEAD moved off the proved baseline, the staged copy differs
+ * from the proved tree, or the (hooked) commit does not carry exactly the plan.
  */
-async function publishDraft(publication: DraftPublication): Promise<string> {
+async function publishDraft(
+  publication: DraftPublication,
+  proof?: PublicationProof,
+): Promise<string> {
   const { root, name, draftPath, publishAs, rel, dest } = publication
+  const baseline = await headOid(root)
+  if (proof && baseline !== proof.baseline)
+    throw new Error(
+      `refused: HEAD moved from the proved baseline ${shortOid(proof.baseline)} while proofs ran — nothing was committed; retry approval to prove the draft on the current HEAD`,
+    )
   let created = false
   let committed = false
   try {
@@ -223,44 +258,110 @@ async function publishDraft(publication: DraftPublication): Promise<string> {
     const copiedIssue = await copiedDraftIssue(dest, publishAs)
     if (copiedIssue) throw new Error(copiedIssue)
     await gitOk(root, ["add", "--", rel])
+    const staged = (await gitOk(root, ["write-tree", `--prefix=${rel}/`])).trim()
+    if (proof && staged !== proof.tree)
+      throw new Error(
+        `refused: the staged copy of ${publishAs} differs from the copy its proofs ran on — nothing was committed; retry approval`,
+      )
+    // User hooks run on this commit, so its result is checked against the staged tree.
     await gitOk(root, ["commit", "-m", `docs(plans): publish legacy ${publishAs}`, "--", rel])
     committed = true
-    return await revParse(root, "HEAD")
+    const issue = await publishedCommitIssue(root, rel, baseline, staged)
+    if (issue === undefined) return await revParse(root, "HEAD")
+    if (issue.rolledBack) committed = false
+    throw new Error(issue.message)
   } finally {
     // Once committed, the plan is published history and must not be deleted from the checkout.
     if (created && !committed) await discardPublication(root, rel, dest)
   }
 }
 
-/** A plan name that holds its number; `branch` names the pending planning batch reserving it. */
+/** The commit HEAD names, or undefined on an unborn branch. */
+async function headOid(root: string): Promise<string | undefined> {
+  const head = await git(root, ["rev-parse", "--verify", "--quiet", "HEAD"])
+  return head.code === 0 ? head.stdout.trim() : undefined
+}
+
+/**
+ * Check that the publication commit at HEAD is a single commit on `baseline` that
+ * changes only `rel`, to exactly `tree`. A mismatching commit directly on the
+ * baseline is undone with a compare-and-swap of the branch back to the baseline
+ * (its staged index is then restored by the caller's discard); any other history
+ * is left untouched and reported, so nothing beyond this commit is rewritten.
+ * @returns Undefined when the commit is exact, else the refusal and whether it was undone.
+ */
+async function publishedCommitIssue(
+  root: string,
+  rel: string,
+  baseline: string | undefined,
+  tree: string,
+): Promise<{ message: string; rolledBack: boolean } | undefined> {
+  const oid = await revParse(root, "HEAD")
+  const [parents, published, paths] = await Promise.all([
+    gitOk(root, ["rev-list", "--parents", "--max-count=1", oid]),
+    git(root, ["rev-parse", "--verify", "--quiet", `${oid}:${rel}`]),
+    gitOk(root, ["diff-tree", "-r", "-z", "--no-commit-id", "--name-only", "--root", oid]),
+  ])
+  const onBaseline =
+    baseline !== undefined && parents.trim().split(" ").slice(1).join(" ") === baseline
+  const exact =
+    onBaseline &&
+    published.code === 0 &&
+    published.stdout.trim() === tree &&
+    paths
+      .split("\0")
+      .filter(Boolean)
+      .every((path) => path.startsWith(`${rel}/`))
+  if (exact) return undefined
+  const differs = `refused: the publication commit ${shortOid(oid)} does not carry exactly the validated plan at ${rel} (a commit hook changed it)`
+  if (!onBaseline || baseline === undefined)
+    return {
+      message: `${differs}, and it does not sit directly on ${baseline ? shortOid(baseline) : "the unborn branch"}; HEAD was left as is — inspect and revert that commit by hand`,
+      rolledBack: false,
+    }
+  await gitOk(root, [
+    "update-ref",
+    "-m",
+    "makina: undo refused legacy publication",
+    "HEAD",
+    baseline,
+    oid,
+  ])
+  return {
+    message: `${differs} — the commit was undone and nothing was published`,
+    rolledBack: true,
+  }
+}
+
+/** A plan name that holds its number; `branch` names the planning batch reserving it. */
 interface TakenPlanName {
   name: string
   branch?: string
+  approved?: boolean
 }
 
 /**
  * Every plan name whose number is unavailable to a legacy draft: the plans published in
- * the checkout plus those reserved by unapproved planning batches, the same reservation
- * rule planning branches number against. Publishing over a pending batch's number would
- * leave that reviewed batch permanently unapprovable.
+ * the checkout plus every listed planning batch's reservations, approved and pending,
+ * the same reservation rule planning branches number against. Publishing over a pending
+ * batch's number would leave that reviewed batch permanently unapprovable, and an
+ * approved batch's number may be absent from a checkout that is not its base branch.
  */
 async function takenPlanNames(root: string): Promise<TakenPlanName[]> {
   const [published, records] = await Promise.all([existingPlans(root), listPlanningRecords(root)])
-  return [
-    ...published.map((name): TakenPlanName => ({ name })),
-    ...records
-      .filter((record) => !record.approvedOid)
-      .flatMap((record) =>
-        record.plans.map((plan): TakenPlanName => ({ name: plan.slug, branch: record.branch })),
-      ),
-  ]
+  return [...published.map((name): TakenPlanName => ({ name })), ...reservedPlanNames(records)]
+}
+
+/** How a refusal or log line names the planning batch that holds a number. */
+function batchHolder(taken: TakenPlanName): string {
+  return `${taken.approved ? "approved" : "pending"} planning batch ${taken.branch}`
 }
 
 /** A refusal when a published plan or a pending planning batch already holds `publishAs`'s number. */
 async function numberCollision(root: string, publishAs: string): Promise<string | undefined> {
   const number = parsePlanNumber(publishAs)
-  // Only the directory this publication just created is exempt: a pending batch's plan with
-  // the identical name still reserves the number.
+  // Only the directory this publication just created is exempt: a batch's plan with the
+  // identical name still reserves the number (copyDraft created this directory exclusively).
   const rival = (await takenPlanNames(root)).find(
     (taken) =>
       parsePlanNumber(taken.name) === number &&
@@ -268,7 +369,7 @@ async function numberCollision(root: string, publishAs: string): Promise<string 
   )
   if (!rival) return undefined
   const holder = rival.branch
-    ? `pending planning batch ${rival.branch} plan ${rival.name}`
+    ? `${batchHolder(rival)} plan ${rival.name}`
     : `concurrently published plan ${rival.name}`
   return `refused: plan number ${publishAs.slice(0, PLAN_NUMBER_WIDTH)} was taken by ${holder} while proofs ran — nothing was committed; retry approval to renumber`
 }
@@ -280,14 +381,19 @@ async function discardPublication(root: string, rel: string, dest: string): Prom
   await rm(dest, { recursive: true, force: true })
 }
 
-/** Prove a legacy draft at its final path on a clean committed baseline, without publishing first. */
+/**
+ * Prove a legacy draft at its final path on a clean committed baseline, without publishing first.
+ * @returns The baseline commit the proofs ran on and the plan tree they proved, which
+ * publication must reproduce exactly.
+ */
 async function verifyDraftPublication(
   publication: DraftPublication,
   log: (message: string) => void,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<PublicationProof> {
   const { root, name, draftPath, publishAs, rel: relPath } = publication
-  await withApprovalCheckout(root, "HEAD", log, async (directory) => {
+  return await withApprovalCheckout(root, "HEAD", log, async (directory) => {
+    const baseline = await revParse(directory, "HEAD")
     const dest = join(directory, relPath)
     await copyDraft(directory, draftPath, dest)
     if (publishAs !== name) await rewritePlanName(dest, name, publishAs)
@@ -301,8 +407,10 @@ async function verifyDraftPublication(
       "-m",
       `docs(plans): verify legacy ${publishAs}`,
     ])
+    const tree = await revParse(directory, `HEAD:${relPath}`)
     // Legacy drafts predate execution checks; only declared witnesses are run.
     await proveApprovalReadiness(directory, plan, log, { requireExecutionChecks: false, signal })
+    return { baseline, tree }
   })
 }
 
@@ -357,9 +465,14 @@ function selectDraft(drafts: string[], arg: string, staging: string): string | {
     }
     return drafts[0]
   }
-  const match = matchDraftName(drafts, arg, staging)
+  const matches = matchDraftNames(drafts, arg, staging)
+  if (matches.length > 1) {
+    return {
+      message: `several staged drafts match '${arg}' — approve one by name:\n${matches.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-plan-approve legacy/<N | name>`,
+    }
+  }
   return (
-    match ?? {
+    matches[0] ?? {
       message: `no staged draft matches '${arg}'. Staged drafts:\n${drafts.map((draft) => `- ${draft}`).join("\n")}`,
     }
   )
@@ -377,7 +490,7 @@ async function publicationName(
     return name
   }
   const publishAs = `${nextPlanNumber(taken.map((existing) => existing.name))}-${name.slice(PLAN_SLUG_OFFSET)}`
-  const by = holder.branch ? `pending planning batch ${holder.branch}` : "a published plan"
+  const by = holder.branch ? batchHolder(holder) : "a published plan"
   log(`draft ${name}'s number is taken by ${by} (${holder.name}) — publishing as ${publishAs}`)
   return publishAs
 }

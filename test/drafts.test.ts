@@ -7,7 +7,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
-import { draftsBase, draftsDir, listDrafts, matchDraftName, planDocOrder } from "../src/drafts.ts"
+import { draftsBase, draftsDir, listDrafts, matchDraftNames, planDocOrder } from "../src/drafts.ts"
 import { PLAN_DOCUMENTS } from "../src/planPaths.ts"
 import { makinaStateHome, repoKey } from "../src/stateHome.ts"
 
@@ -82,28 +82,36 @@ describe("draft argument matching", () => {
   const staging = "/staging/repo-abc12345"
 
   test("matches by full name", () => {
-    expect(matchDraftName(drafts, "0004-add-math", staging)).toBe("0004-add-math")
+    expect(matchDraftNames(drafts, "0004-add-math", staging)).toEqual(["0004-add-math"])
   })
 
   test("matches by number, padded or not", () => {
-    expect(matchDraftName(drafts, "4", staging)).toBe("0004-add-math")
-    expect(matchDraftName(drafts, "0005", staging)).toBe("0005-other")
-    expect(matchDraftName(drafts, "04", staging)).toBe("0004-add-math")
+    expect(matchDraftNames(drafts, "4", staging)).toEqual(["0004-add-math"])
+    expect(matchDraftNames(drafts, "0005", staging)).toEqual(["0005-other"])
+    expect(matchDraftNames(drafts, "04", staging)).toEqual(["0004-add-math"])
   })
 
   test("matches by a path inside the staging area", () => {
-    expect(matchDraftName(drafts, join(staging, "0005-other"), staging)).toBe("0005-other")
-    expect(matchDraftName(drafts, "0005-other/", staging)).toBe("0005-other")
+    expect(matchDraftNames(drafts, join(staging, "0005-other"), staging)).toEqual(["0005-other"])
+    expect(matchDraftNames(drafts, "0005-other/", staging)).toEqual(["0005-other"])
+  })
+
+  test("a number shared by several drafts matches each of them, while full names stay exact", () => {
+    const shared = ["0004-alpha", "0004-beta", "0005-other"]
+    expect(matchDraftNames(shared, "4", staging)).toEqual(["0004-alpha", "0004-beta"])
+    expect(matchDraftNames(shared, "0004", staging)).toEqual(["0004-alpha", "0004-beta"])
+    expect(matchDraftNames(shared, "0004-beta", staging)).toEqual(["0004-beta"])
+    expect(matchDraftNames(shared, join(staging, "0004-alpha"), staging)).toEqual(["0004-alpha"])
   })
 
   test("unknown arguments match nothing", () => {
-    expect(matchDraftName(drafts, "9999", staging)).toBeUndefined()
+    expect(matchDraftNames(drafts, "9999", staging)).toEqual([])
     // Longer than the plan-number width: no four-digit draft can carry it as its prefix.
-    expect(matchDraftName(drafts, "00004", staging)).toBeUndefined()
-    expect(matchDraftName(drafts, "nope", staging)).toBeUndefined()
+    expect(matchDraftNames(drafts, "00004", staging)).toEqual([])
+    expect(matchDraftNames(drafts, "nope", staging)).toEqual([])
     // A non-numeric argument never selects by number prefix.
-    expect(matchDraftName(drafts, "0004-add", staging)).toBeUndefined()
-    expect(matchDraftName(drafts, "/elsewhere/0004-add-math", staging)).toBeUndefined()
+    expect(matchDraftNames(drafts, "0004-add", staging)).toEqual([])
+    expect(matchDraftNames(drafts, "/elsewhere/0004-add-math", staging)).toEqual([])
   })
 })
 

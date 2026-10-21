@@ -64,18 +64,22 @@ export async function listDrafts(root: string): Promise<string[]> {
   }
 }
 
-/** Match a draft argument (number, name, or path) to a staged draft name. */
-export function matchDraftName(drafts: string[], arg: string, staging: string): string | undefined {
+/**
+ * Every staged draft a draft argument names: an exact name or a path inside the
+ * staging area names one draft; a number names each draft carrying it, so drafts
+ * staged independently under one number all match and the caller can refuse.
+ */
+export function matchDraftNames(drafts: string[], arg: string, staging: string): string[] {
   if (drafts.includes(arg)) {
-    return arg
+    return [arg]
   }
   // A path argument pointing inside the staging area.
   for (const base of [resolve(staging, arg), resolve(arg)]) {
     if (dirname(base) === staging && drafts.includes(basename(base))) {
-      return basename(base)
+      return [basename(base)]
     }
   }
-  return drafts.find((name) => matchesPlanNumber(name, arg))
+  return drafts.filter((name) => matchesPlanNumber(name, arg))
 }
 
 /** Return a sorted copy with plan documents before task packets and other files. */
