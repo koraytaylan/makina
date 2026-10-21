@@ -36,6 +36,7 @@ import { gitOk, revParse, shortOid } from "../src/git.ts"
 import { MAX_INTEGRATION_PACKET_BYTES } from "../src/integrationReview.ts"
 import { noop } from "../src/noop.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan, withFrontmatter } from "../src/plan.ts"
+import { architectTaskChecks, taskChecks } from "../src/planChecks.ts"
 import { type SessionApi, SessionInterruptedError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
@@ -676,6 +677,8 @@ interface Harness {
   root: string
   api: FakeApi
   config: FactoryConfig
+  /** The loaded plan the run executes; tests derive host catalogs from it. */
+  plan: Plan
   logs: string[]
   run: () => Promise<string>
 }
@@ -715,6 +718,7 @@ async function harness(
     root,
     api,
     config,
+    plan,
     logs,
     run: () =>
       runFactory({
@@ -727,6 +731,23 @@ async function harness(
         modelExists: options.modelExists,
       }),
   }
+}
+
+/**
+ * The catalog line the architect packet `prompt` must carry for the task it
+ * names: exactly the gates its makina_verify session is bound to, never the
+ * narrower developer task checks.
+ * @throws {Error} When the packet names no fixture task, or the fixture cannot tell the two catalogs apart.
+ */
+function architectCatalogLine(prompt: string, plan: Plan, config: FactoryConfig): string {
+  const task = plan.tasks.find((candidate) => prompt.includes(`# Task ${candidate.file} `))
+  if (!task) throw new Error("architect packet names no fixture task")
+  const catalog = JSON.stringify(architectTaskChecks(plan, task, config))
+  if (catalog === JSON.stringify(taskChecks(task, config)))
+    throw new Error(
+      `fixture task ${task.file} does not distinguish architect gates from task checks`,
+    )
+  return `Configured gates available through makina_verify: ${catalog}.`
 }
 
 /** The checkout a packet names — the conversation's worker needs it in text. */
@@ -2620,6 +2641,7 @@ test(
         takeover: ({ prompt }) => {
           for (const prior of history) expect(prompt).toContain(prior)
           expect(prompt).toContain("Address this task yourself")
+          expect(prompt).toContain(architectCatalogLine(prompt, h.plan, h.config))
           expect(prompt).toContain("do not merely advise")
           expect(prompt).toContain("implement a different approach")
           return devWork(prompt)
@@ -5245,6 +5267,7 @@ async function dependencyHarness(name: string, dependency: string | undefined): 
     root,
     api,
     config,
+    plan,
     logs: [],
     run: () => runFactory({ api, root, plan, config, invokingSessionID: "fake-parent", log: noop }),
   }
@@ -6582,6 +6605,7 @@ test.each(["report", "markers"])(
                 )
               : "Claimed to fix it but left the markers."
           expect(prompt).toContain("Address this task yourself")
+          expect(prompt).toContain(architectCatalogLine(prompt, h.plan, h.config))
           expect(prompt).toContain(
             failureKind === "report"
               ? "Cannot reconcile the headings"

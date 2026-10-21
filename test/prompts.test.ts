@@ -47,7 +47,7 @@ const plan: Plan = {
   tasks: [task],
 }
 const instructions = { agreements: [], readmes: [] }
-const input = { plan, task, instructions, worktree: "/repo/task" }
+const input = { plan, task, instructions, worktree: "/repo/task", checks: [] }
 const packets = {
   task: reviewBriefPacket({ plan, task, diff: "", instructions, root: "/repo" }),
   integration: integrationBriefPacket({

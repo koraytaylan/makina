@@ -87,7 +87,7 @@ import {
   TaskOrchestratorFailure,
   type TaskProgress,
 } from "./taskOrchestrator.ts"
-import type { DeveloperFailure, Task, TaskCheckpoint, Verdict } from "./types.ts"
+import type { DeveloperFailure, Gate, Task, TaskCheckpoint, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
 import { failureFingerprint } from "./verification.ts"
 
@@ -391,7 +391,7 @@ function createDevelopPacket(context: TaskRunContext): string {
     task,
     worktree,
     instructions,
-    checks: taskChecks(task, deps.config),
+    checks: implementationChecks(context, "developer"),
   })
 }
 
@@ -399,6 +399,17 @@ function implementationRole(context: TaskRunContext): "developer" | "architect" 
   return context.task.role === "architect" || context.tstate.architectTakenOver
     ? "architect"
     : "developer"
+}
+
+/**
+ * The checks an implementation role's makina_verify session is bound to; its
+ * packet names this same catalog, so the prompt never advertises a different one.
+ */
+function implementationChecks(context: TaskRunContext, role: "developer" | "architect"): Gate[] {
+  const { deps, task } = context
+  return role === "architect"
+    ? architectTaskChecks(deps.plan, task, deps.config)
+    : taskChecks(task, deps.config)
 }
 
 /** Persist implementation context; failed workers are retired before a fresh retry or architect takeover. */
@@ -428,8 +439,7 @@ async function developTask(
       directory: worktree,
       agent: "build",
       permissions: role === "architect" ? implementingArchitectRules() : developerRules(plan),
-      verification:
-        role === "architect" ? architectTaskChecks(plan, task, config) : taskChecks(task, config),
+      verification: implementationChecks(context, role),
       unrestrictedVerification: role === "architect",
       model,
     })
@@ -719,6 +729,7 @@ async function advanceTaskImplementation(
           task: context.task,
           worktree: context.worktree,
           instructions: context.instructions,
+          checks: implementationChecks(context, "architect"),
         })
       : createDevelopPacket(context)
   const prompt = focusedPacket(`${packet}\n\n${failureHistoryPacket(context.tstate)}`, instructions)
@@ -1423,11 +1434,15 @@ async function runConflictImplementation(
   conflicts: string[],
 ): Promise<boolean> {
   const { deps, task, worktree, instructions, tstate } = context
-  const input = { plan: deps.plan, task, worktree, instructions }
-  const brief =
-    implementationRole(context) === "architect"
-      ? architectTakeoverPacket(input)
-      : developBriefPacket(input)
+  const role = implementationRole(context)
+  const input = {
+    plan: deps.plan,
+    task,
+    worktree,
+    instructions,
+    checks: implementationChecks(context, role),
+  }
+  const brief = role === "architect" ? architectTakeoverPacket(input) : developBriefPacket(input)
   const packet = `${resolveConflictPacket(conflicts, worktree)}\n\n${brief}\n\n${failureHistoryPacket(tstate)}`
   let reply: string
   try {
