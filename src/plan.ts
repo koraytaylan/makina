@@ -401,7 +401,7 @@ function planDirectoryIssue(planDir: string, error: NodeJS.ErrnoException): stri
   if (error.code === "ENOENT") {
     return `plan directory not found: ${planDir}`
   }
-  return `plan directory is unreadable: ${planDir} (${errorCode(error)})`
+  return `plan directory at ${planDir} is unreadable (${errorCode(error)})`
 }
 
 /** Read one plan document once, turning filesystem failures into an authoring issue. */
@@ -413,7 +413,7 @@ async function readPlanFile(
   try {
     return await readFile(join(planDir, name), "utf8")
   } catch (error) {
-    issues.push(`${name} is unreadable: ${errorCode(error)}`)
+    issues.push(`${name} is unreadable (${errorCode(error)})`)
     return undefined
   }
 }
@@ -479,7 +479,7 @@ async function entryLayoutIssues(path: string, info: Stats): Promise<string[]> {
   }
   const children = await readdir(path).catch((error: unknown) => errorCode(error))
   if (!Array.isArray(children)) {
-    return [`plan directory is unreadable: ${path} (${children})`]
+    return [`plan directory at ${path} is unreadable (${children})`]
   }
   return (await Promise.all(children.map((child) => unsafeLayoutIssues(join(path, child))))).flat()
 }
@@ -501,7 +501,7 @@ async function loadPlanTasks(
   const taskDir = join(planDir, TASK_PACKETS_DIRECTORY)
   const entries = await readdir(taskDir).catch((error: unknown) => errorCode(error))
   if (!Array.isArray(entries)) {
-    return { tasks: [], issues: [`${TASK_PACKETS_DIRECTORY}/ is unreadable: ${entries}`] }
+    return { tasks: [], issues: [`${TASK_PACKETS_DIRECTORY}/ is unreadable (${entries})`] }
   }
   const files = entries
     .filter((name) => name.endsWith(".md"))
@@ -840,7 +840,7 @@ async function parseTask(path: string, name: string, authoring: boolean): Promis
   try {
     text = await readFile(path, "utf8")
   } catch (error) {
-    return { issues: [where(`unreadable task document (${errorCode(error)})`)] }
+    return { issues: [where(`task document is unreadable (${errorCode(error)})`)] }
   }
   let document: Frontmatter | undefined
   try {

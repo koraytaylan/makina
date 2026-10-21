@@ -109,6 +109,31 @@ test("a plan child that cannot be inspected is named with its error code", async
   }
 })
 
+/** A directory whose entries can be reached but not listed (search without read). */
+const SEARCH_ONLY_MODE = 0o300
+
+test("an unlistable plan directory, top-level or nested, shares the unreadable message shape", async () => {
+  const planDir = await makePlan([TASK("0101-a.md", "a")])
+  const notes = join(planDir, "notes")
+  await mkdir(notes)
+  await chmod(notes, SEARCH_ONLY_MODE)
+  try {
+    expect((await validatePlan(planDir)).issues).toEqual([
+      `plan directory at ${notes} is unreadable (EACCES)`,
+    ])
+  } finally {
+    await chmod(notes, DIRECTORY_MODE)
+  }
+  await chmod(planDir, SEARCH_ONLY_MODE)
+  try {
+    expect((await validatePlan(planDir)).issues).toEqual([
+      `plan directory at ${planDir} is unreadable (EACCES)`,
+    ])
+  } finally {
+    await chmod(planDir, DIRECTORY_MODE)
+  }
+})
+
 test("loads a valid plan and validates the DAG", async () => {
   const planDir = await makePlan([
     TASK("0101-a.md", "a"),
@@ -507,7 +532,7 @@ describe("unreadable plan inputs are issues, not exceptions", () => {
     await mkdir(join(planDir, "PLAN.md"))
     const { plan, issues } = await validatePlan(planDir)
     expect(plan).toBeUndefined()
-    expect(issues).toEqual(["PLAN.md is unreadable: EISDIR"])
+    expect(issues).toEqual(["PLAN.md is unreadable (EISDIR)"])
   })
 
   test("a task document that is a directory", async () => {
@@ -515,14 +540,14 @@ describe("unreadable plan inputs are issues, not exceptions", () => {
     await mkdir(join(planDir, "tasks", "0102-b.md"))
     const { plan, issues } = await validatePlan(planDir)
     expect(plan).toBeUndefined()
-    expect(issues).toEqual(["0102-b.md: unreadable task document (EISDIR)"])
+    expect(issues).toEqual(["0102-b.md: task document is unreadable (EISDIR)"])
   })
 
   test("a tasks entry that is a file", async () => {
     const planDir = await makePlan([])
     await rm(join(planDir, "tasks"), { recursive: true })
     await writeFile(join(planDir, "tasks"), "")
-    expect((await validatePlan(planDir)).issues).toContain("tasks/ is unreadable: ENOTDIR")
+    expect((await validatePlan(planDir)).issues).toContain("tasks/ is unreadable (ENOTDIR)")
   })
 
   test("scope is the same PLAN.md text that supplied the metadata", async () => {
