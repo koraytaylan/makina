@@ -26,7 +26,7 @@ import {
   withDisposableScratchCheckout,
   withDisposableWorktree,
 } from "../src/git.ts"
-import { removeFixtures } from "./execution.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 
 /** Larger than a pipe buffer, so Git exiting without reading stdin raises EPIPE. */
 const LARGE_INPUT_BYTES = 1_048_576
@@ -55,9 +55,7 @@ async function repository(): Promise<{ root: string; scratch: string }> {
   roots.push(parent)
   const root = join(parent, "repository")
   await mkdir(join(root, ".git-hooks"), { recursive: true })
-  await gitOk(root, ["init", "-q", "-b", "main"])
-  await gitOk(root, ["config", "user.name", "test"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
+  await initTestRepository(root)
   await writeFile(join(root, "tracked.txt"), "base\n")
   await gitOk(root, ["add", "tracked.txt"])
   await gitOk(root, ["commit", "-qm", "test: base"])

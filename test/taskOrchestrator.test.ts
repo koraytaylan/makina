@@ -17,7 +17,7 @@ import {
   type TaskProgress,
 } from "../src/taskOrchestrator.ts"
 import { roleVerification, verificationShellRestricted } from "../src/verification.ts"
-import { removeFixtures } from "./execution.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 
 const OVERSIZED_INSTRUCTIONS = 4001
 /** An unconfirmed interrupt over an unrestorable mutation names both causes, in order. */
@@ -42,10 +42,7 @@ afterAll(async () => {
 async function repository(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "makina-task-orchestrator-"))
   repositories.push(root)
-  await gitOk(root, ["init", "--quiet", "--initial-branch=task"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
-  await gitOk(root, ["config", "user.name", "Test"])
-  await gitOk(root, ["config", "commit.gpgsign", "false"])
+  await initTestRepository(root, "task")
   await writeFile(join(root, "README.md"), "# task\n")
   await gitOk(root, ["add", "README.md"])
   await gitOk(root, ["commit", "--quiet", "-m", "chore: seed task checkout"])

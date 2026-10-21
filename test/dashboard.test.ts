@@ -21,6 +21,7 @@ import {
   savePlanningRecord,
 } from "../src/planningBranch.ts"
 import { repoKey } from "../src/stateHome.ts"
+import { initTestRepository } from "./execution.ts"
 
 /** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */
 const SHA1_OID_LENGTH = 40
@@ -66,9 +67,7 @@ test("dashboard reviews only pending batch plans and hides approved branch copie
   const inherited = join(root, "docs", "plans", "0001-inherited")
   await mkdir(inherited, { recursive: true })
   await writeFile(join(inherited, "PLAN.md"), "# Inherited plan")
-  await gitOk(root, ["init", "-q", "-b", "main"])
-  await gitOk(root, ["config", "user.email", "test@example.com"])
-  await gitOk(root, ["config", "user.name", "Test"])
+  await initTestRepository(root)
   await gitOk(root, ["add", "docs/plans"])
   await gitOk(root, ["commit", "-qm", "test: seed plan"])
   const batch = await createPlanningBranch(root, "dashboard", "main", [
@@ -106,9 +105,7 @@ test("isolates invalid planning records and never probes Git for approved batche
   const inherited = join(root, "docs", "plans", "0001-inherited")
   await mkdir(inherited, { recursive: true })
   await writeFile(join(inherited, "PLAN.md"), "# Inherited plan")
-  await gitOk(root, ["init", "-q", "-b", "main"])
-  await gitOk(root, ["config", "user.email", "test@example.com"])
-  await gitOk(root, ["config", "user.name", "Test"])
+  await initTestRepository(root)
   await gitOk(root, ["add", "docs/plans"])
   await gitOk(root, ["commit", "-qm", "test: seed plan"])
   const batch = await createPlanningBranch(root, "pending", "main", [
@@ -158,9 +155,7 @@ test("shows pending batches from every checkout key, including legacy linked-che
   process.env.MAKINA_DRAFTS_DIR = join(draftsBase, "drafts")
   await mkdir(root, { recursive: true })
   await writeFile(join(root, "README.md"), "# Fixture")
-  await gitOk(root, ["init", "-q", "-b", "main"])
-  await gitOk(root, ["config", "user.email", "test@example.com"])
-  await gitOk(root, ["config", "user.name", "Test"])
+  await initTestRepository(root)
   await gitOk(root, ["add", "README.md"])
   await gitOk(root, ["commit", "-qm", "test: seed"])
   const linked = join(draftsBase, "linked")
@@ -246,9 +241,7 @@ async function linkedCheckoutFixture(label: string): Promise<{ bases: string[] }
   process.env.MAKINA_DRAFTS_DIR = join(draftsBase, "drafts")
   await mkdir(root, { recursive: true })
   await writeFile(join(root, "README.md"), "# Fixture")
-  await gitOk(root, ["init", "-q", "-b", "main"])
-  await gitOk(root, ["config", "user.email", "test@example.com"])
-  await gitOk(root, ["config", "user.name", "Test"])
+  await initTestRepository(root)
   await gitOk(root, ["add", "README.md"])
   await gitOk(root, ["commit", "-qm", "test: seed"])
   const linked = join(draftsBase, "linked")

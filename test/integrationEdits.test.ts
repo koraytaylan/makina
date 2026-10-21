@@ -8,6 +8,7 @@ import {
   integrationEditsSnapshot,
   protectedPlanRecordsDirty,
 } from "../src/integrationEdits.ts"
+import { initTestRepository } from "./execution.ts"
 
 const roots: string[] = []
 const EXECUTABLE_MODE = 0o755
@@ -20,9 +21,7 @@ afterEach(async () => {
 test("interrupted edit snapshots cover staged/unstaged binary bytes, deletions, modes, symlinks and unusual untracked paths without changing Git state", async () => {
   const root = await mkdtemp(join(tmpdir(), "makina-integration-edits-"))
   roots.push(root)
-  await gitOk(root, ["init", "-q", "-b", "develop"])
-  await gitOk(root, ["config", "user.name", "test"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
+  await initTestRepository(root, "develop")
   await writeFile(join(root, "tracked.bin"), Buffer.from([0, 1]))
   await writeFile(join(root, "deleted.ts"), "will be removed\n")
   await commitAll(root, "test: initial integration baseline")
@@ -66,9 +65,7 @@ test("interrupted edit snapshots cover staged/unstaged binary bytes, deletions, 
 async function repository(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "makina-integration-edits-"))
   roots.push(root)
-  await gitOk(root, ["init", "-q", "-b", "develop"])
-  await gitOk(root, ["config", "user.name", "test"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
+  await initTestRepository(root, "develop")
   await mkdir(join(root, "docs/plans/0001-plan"), { recursive: true })
   await writeFile(join(root, "docs/plans/0001-plan/PLAN.md"), "# Plan\n")
   await writeFile(join(root, "tracked.ts"), "export {}\n")

@@ -5,6 +5,7 @@ import { join } from "node:path"
 import process from "node:process"
 import { commitAll, diffOmittingLockfiles, git, gitOk, revParse } from "../src/git.ts"
 import { taskReviewDiff } from "../src/reviewDiff.ts"
+import { initTestRepository } from "./execution.ts"
 
 const PLAN_PATH = "docs/plans/0001-review"
 const PAYLOAD_LINES = 6000
@@ -34,9 +35,7 @@ async function mergeInherited(
 async function fixture(options: { thirdBase?: boolean; conflictingSource?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), "makina-review-diff-"))
   roots.push(root)
-  await gitOk(root, ["init", "-q", "-b", "main"])
-  await gitOk(root, ["config", "user.name", "test"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
+  await initTestRepository(root)
   await mkdir(join(root, PLAN_PATH), { recursive: true })
   await write(root, `${PLAN_PATH}/STATUS.md`, "initial record\n")
   await write(root, "shared.ts", "original source\n")
@@ -154,9 +153,7 @@ test("a missing plan branch fails closed even when a same-named tag exists", asy
 async function repository(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "makina-git-"))
   roots.push(root)
-  await gitOk(root, ["init", "-q", "-b", "main"])
-  await gitOk(root, ["config", "user.name", "test"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
+  await initTestRepository(root)
   await write(root, "a.ts", "source\n")
   await commitAll(root, "test: initial baseline")
   return root

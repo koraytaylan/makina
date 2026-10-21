@@ -9,7 +9,7 @@ import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import type { Gate } from "../src/types.ts"
 import { failureFingerprint } from "../src/verification.ts"
-import { removeFixtures } from "./execution.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 
 const SHORT_GATE_TIMEOUT_MS = 30
 const ABORT_AFTER_MS = 100
@@ -25,7 +25,7 @@ afterEach(async () => {
 async function checkout(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "makina-gates-"))
   roots.push(root)
-  await gitOk(root, ["init", "-q", "-b", "main"])
+  await initTestRepository(root)
   await writeFile(join(root, ".gitignore"), "out/\n")
   await writeFile(join(root, "input"), "original\n")
   await gitOk(root, ["add", ".gitignore"])

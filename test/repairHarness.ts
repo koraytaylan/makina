@@ -9,7 +9,7 @@ import { setupMakina } from "../src/plugin.ts"
 import type { RepairRole } from "../src/repairDriver.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { completeReport } from "./developerReport.ts"
-import { removeFixtures } from "./execution.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
 
@@ -213,9 +213,7 @@ function repairRegistry(api: SessionApi) {
 export async function repairHarness(options: { git?: boolean; nested?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), "makina-repair-command-"))
   if (options.git !== false) {
-    await gitOk(root, ["init", "-q", "-b", "main"])
-    await gitOk(root, ["config", "user.email", "test@example.invalid"])
-    await gitOk(root, ["config", "user.name", "Test"])
+    await initTestRepository(root)
     await gitOk(root, ["commit", "--allow-empty", "-qm", "chore: seed repository"])
     await seedRepairPlan(root)
   }

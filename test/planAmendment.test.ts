@@ -12,7 +12,7 @@ import {
 } from "../src/planAmendment.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Checkpoint, IntegrationProgress, Plan } from "../src/types.ts"
-import { removeFixtures } from "./execution.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 
 const PLAN = "docs/plans/01-x"
 const CHECKOUT = "/runs/01-x/wt/plan"
@@ -85,10 +85,7 @@ async function authorizedCheckout(): Promise<string> {
   await writeFile(join(root, ".gitignore"), ".makina/\n")
   await writeFile(join(root, PLAN, "PLAN.md"), "# Plan\n")
   await writeFile(join(root, PLAN, "AUTHORIZATION.md"), "The owner authorizes amendments.\n")
-  await gitOk(root, ["init", "--quiet", "--initial-branch=plan/01-x"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
-  await gitOk(root, ["config", "user.name", "Test"])
-  await gitOk(root, ["config", "commit.gpgsign", "false"])
+  await initTestRepository(root, "plan/01-x")
   await gitOk(root, ["add", "-A"])
   await gitOk(root, ["commit", "--quiet", "-m", "chore: approved plan"])
   return root

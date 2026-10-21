@@ -9,7 +9,7 @@ import { currentBranch, gitOk, revParse } from "../src/git.ts"
 import { integrationFix } from "../src/integrationFix.ts"
 import { isSessionLostError, type SessionApi, SessionLostError } from "../src/sessions.ts"
 import type { Plan } from "../src/types.ts"
-import { removeFixtures } from "./execution.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 
 const SLUG = "01-fix"
 const PLAN = "docs/plans/01-fix"
@@ -29,10 +29,7 @@ async function integrationCheckout(): Promise<string> {
   await mkdir(join(root, PLAN), { recursive: true })
   await writeFile(join(root, ".gitignore"), ".makina/\n")
   await writeFile(join(root, PLAN, "PLAN.md"), "# Plan\n")
-  await gitOk(root, ["init", "--quiet", `--initial-branch=${planBranchName(SLUG)}`])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
-  await gitOk(root, ["config", "user.name", "Test"])
-  await gitOk(root, ["config", "commit.gpgsign", "false"])
+  await initTestRepository(root, planBranchName(SLUG))
   await gitOk(root, ["add", "-A"])
   await gitOk(root, ["commit", "--quiet", "-m", "chore: plan branch"])
   return root
