@@ -144,9 +144,10 @@ when a proof fails.
   invocation: a repeated `discover` returns the host-cached decomposition without
   spending another architect, and the host publishes discovery and authoring
   outcomes as activity milestones so a dropped Code Mode return cannot be mistaken
-  for a failed factory. Long plan, task, repair and feedback calls also publish
-  periodic progress heartbeats, keeping the invoking location active beyond
-  OpenCode's 60-minute inactivity eviction instead of being reported interrupted.
+  for a failed factory. Long plan, task, repair and feedback calls, and background
+  implementation runs until they settle, also publish periodic progress
+  heartbeats, keeping the invoking location active beyond OpenCode's 60-minute
+  inactivity eviction instead of being reported interrupted.
 - `models.architect` selects discovery, plan owners and independent architect reviews;
   `models.reviewer` selects task-packet authors; unset roles inherit the main chat's
   selected model and variant, while the main chat keeps its own model.

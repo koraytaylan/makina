@@ -165,6 +165,7 @@ export async function setupMakina(
 ): Promise<() => Promise<void>> {
   const sessions = await pluginSessions(context)
   const api = sessions.api
+  const { activityIntervalMs, autoResumeLockWait = DEFAULT_LOCK_WAIT } = options
   const log: Log = options.log ?? noop
   // One stateless catalog lookup shared by planning, repair and every factory admission.
   const lookup = modelLookup(context)
@@ -174,8 +175,9 @@ export async function setupMakina(
   const planning = new Planning(api, modelExists, log)
   // Unload aborts pending admissions and deferred auto-resume waits, then waits for them.
   const lifetime = new PluginLifetime()
+  const workflows = { api, log, lookup, repairs, planning, lifetime, activityIntervalMs }
   try {
-    await registerWorkflows(context, { api, log, lookup, repairs, planning, lifetime })
+    await registerWorkflows(context, workflows)
   } catch (error) {
     // No disposer reaches the host on failure, so release everything built so far here.
     lifetime.end()
@@ -187,14 +189,9 @@ export async function setupMakina(
   }
   ignoreRejection(
     lifetime.hold(
-      autoResumeInterruptedRuns({
-        context,
-        api,
-        lookup,
-        log,
-        lifetime,
-        lockWait: options.autoResumeLockWait ?? DEFAULT_LOCK_WAIT,
-      }).catch((error) => log(`makina auto-resume failed: ${errorMessage(error)}`)),
+      autoResumeInterruptedRuns({ context, ...workflows, lockWait: autoResumeLockWait }).catch(
+        (error) => log(`makina auto-resume failed: ${errorMessage(error)}`),
+      ),
     ),
   )
   return async () => {
@@ -245,6 +242,8 @@ interface PluginWorkflows {
   planning: Planning
   /** Plugin lifetime; unloading aborts admissions, runs and approval proofs before anything lands. */
   lifetime: PluginLifetime
+  /** Heartbeat interval for background runs; the host default applies when omitted. */
+  activityIntervalMs?: number
 }
 
 /** Bounded backoff an auto-resume spends waiting for an unloaded predecessor's run lock. */
@@ -269,6 +268,8 @@ interface MakinaSetupOptions {
   autoResumeLockWait?: LockWaitBudget
   /** Test seam observing plugin log lines; the host offers plugins no log API, so it defaults to a no-op. */
   log?: Log
+  /** Test seam replacing the background run's activity heartbeat interval. */
+  activityIntervalMs?: number
 }
 
 interface AutoResumeScope {
@@ -282,6 +283,8 @@ interface AutoResumeScope {
   lifetime: PluginLifetime
   /** Backoff budget for a predecessor's still-held run lock. */
   lockWait: LockWaitBudget
+  /** Heartbeat interval for resumed runs; the host default applies when omitted. */
+  activityIntervalMs?: number
 }
 
 /**
@@ -543,7 +546,9 @@ async function startResumedRun(
     // A run admitted as the unload landed is tracked and aborted with a fresh
     // marker; its interruption notice, or its final report when no resume is
     // pending, still reaches the conversation. Without an outcome nothing ran.
-    if (admission.outcome) deliverRunReport(dependencies, admission.outcome)
+    if (admission.outcome) {
+      deliverRunReport(dependencies, admission.outcome, input.activityIntervalMs)
+    }
     return "abandoned"
   }
   if (admission.kind === "refused") {
@@ -554,7 +559,7 @@ async function startResumedRun(
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
-  deliverRunReport(dependencies, admission.outcome)
+  deliverRunReport(dependencies, admission.outcome, input.activityIntervalMs)
   return "started"
 }
 
@@ -566,11 +571,27 @@ async function startResumedRun(
  * the stop cause and progress, and the auto-resumed run delivers the final
  * report. A delivery failure goes to the plugin's no-op log sink, leaving no
  * trace because the host offers plugins no log API, and never escapes into the run.
+ * While the run is unsettled its invoking location is kept active with activity
+ * heartbeats, because OpenCode evicts an idle location after 60 minutes and a
+ * background run has no tool call keeping it active; the heartbeat stops at settlement.
  */
-function deliverRunReport(deps: RunDependencies, outcome: Promise<string>): void {
+function deliverRunReport(
+  deps: RunDependencies,
+  outcome: Promise<string>,
+  activityIntervalMs?: number,
+): void {
   const { api, log, root } = deps
   const { relPath: planPath, slug } = deps.plan
   const notify = notifier(api, deps.invokingSessionID)
+  const stopActivity = startActivityHeartbeat(
+    api,
+    deps.invokingSessionID,
+    IMPLEMENTATION_ACTIVITY,
+    {
+      notify: true,
+      intervalMs: activityIntervalMs,
+    },
+  )
   const settled = async (text: string): Promise<void> => {
     // Read before awaiting: the owning instance's drain forgets the run once it settles.
     const attempts = backgroundRunResumeAttempts(backgroundRunKey(root, slug), outcome)
@@ -588,8 +609,15 @@ function deliverRunReport(deps: RunDependencies, outcome: Promise<string>): void
   }
   ignoreRejection(
     outcome
-      .then(settled, (error) =>
-        notify.report(`Makina factory failed for ${planPath}: ${errorMessage(error)}`),
+      .then(
+        (text) => {
+          stopActivity()
+          return settled(text)
+        },
+        (error) => {
+          stopActivity()
+          return notify.report(`Makina factory failed for ${planPath}: ${errorMessage(error)}`)
+        },
       )
       .catch((error) => log(`makina background report delivery failed: ${errorMessage(error)}`)),
   )
@@ -893,6 +921,10 @@ function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning
     },
   })
 }
+
+/** Heartbeat text for a background implementation run, shown while the host works on it. */
+export const IMPLEMENTATION_ACTIVITY =
+  "Implementation is still active; the host is running the plan's tasks in the background."
 
 /** Heartbeat text for each `makina_plan` action shown while the host works on it. */
 const PLANNING_ACTIVITY: Readonly<Record<PlanningAction, string>> = {
@@ -1288,7 +1320,10 @@ function addTaskTool(editor: ToolEditor, api: SessionApi): void {
 const UNFRAMED_INTERRUPTION = `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}`
 
 /** Host capabilities the implementation tool binds to each run. */
-type ImplementDependencies = Pick<PluginWorkflows, "lookup" | "log" | "api" | "lifetime">
+type ImplementDependencies = Pick<
+  PluginWorkflows,
+  "lookup" | "log" | "api" | "lifetime" | "activityIntervalMs"
+>
 
 /**
  * Execute inside the host's model/tool lifecycle, not inside the command's HTTP
@@ -1302,7 +1337,7 @@ async function implementTool(
   rawInput: unknown,
   execution: ToolContext,
 ): Promise<{ content: string }> {
-  const { lookup, log, api, lifetime } = dependencies
+  const { lookup, log, api, lifetime, activityIntervalMs } = dependencies
   const input = (rawInput ?? {}) as { plan?: unknown }
   if (typeof input.plan !== "string" || input.plan.trim() === "") {
     return { content: "Makina factory refused to start: plan is required" }
@@ -1337,7 +1372,7 @@ async function implementTool(
       default:
         break
     }
-    deliverRunReport(deps, admission.outcome)
+    deliverRunReport(deps, admission.outcome, activityIntervalMs)
     return {
       content: `Makina implementation started in the background for ${planPath}; progress stays visible in the Makina dashboard, where the run can be stopped immediately. The verified final report will arrive in this conversation when the run settles.`,
     }

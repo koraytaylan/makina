@@ -29,7 +29,7 @@ import {
   listPlanningRecords,
   savePlanningRecord,
 } from "../src/planningBranch.ts"
-import { MAX_AUTO_RESUME_ATTEMPTS, setupMakina } from "../src/plugin.ts"
+import { IMPLEMENTATION_ACTIVITY, MAX_AUTO_RESUME_ATTEMPTS, setupMakina } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
@@ -56,6 +56,10 @@ const LONG_LOCK_WAIT = { retries: 2, baseDelayMs: 600_000, maxDelayMs: 600_000 }
 const LOCK_WAIT_ENTRY_MS = 250
 /** Longer than the plugin's first lock retry delays, so a held lock is observed while waiting. */
 const LOCK_HOLD_MS = 800
+/** Heartbeat interval the implementation activity test injects through the setup seam. */
+const ACTIVITY_TICK_MS = 5
+/** Longest the activity test holds a run waiting for a heartbeat before failing on the missing one. */
+const ACTIVITY_HOLD_LIMIT_MS = 5_000
 /** Width of the numeric prefix that names a plan's workstream. */
 const PLAN_NUMBER_LENGTH = 4
 /** Global planning owner registry shared by every plugin instance in this process. */
@@ -701,6 +705,27 @@ test("a tool-call interruption does not abort the background run or discard its 
   const state = await Bun.file(join(root, ".makina/factory/0001-result/state.json")).json()
   expect(state.phase).toBe("landed")
   expect(state.tasks.result.stage).toBe("done")
+})
+
+test("a background implementation run keeps its invoking location active until it settles", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { tool } = await command(api, true, undefined, {
+    setup: { activityIntervalMs: ACTIVITY_TICK_MS },
+  })
+  // Hold the run until a heartbeat reaches the conversation; the bound stops the test from hanging without one.
+  api.onDevelop = async () => {
+    await Promise.race([
+      api.waitForNoticeContaining(IMPLEMENTATION_ACTIVITY),
+      Bun.sleep(ACTIVITY_HOLD_LIMIT_MS),
+    ])
+  }
+  expect(await executeFactory(tool)).toContain("completed: plan 0001-result")
+  expect(
+    api.notices.some(
+      (notice) => notice.sessionID === "parent" && notice.description === IMPLEMENTATION_ACTIVITY,
+    ),
+  ).toBe(true)
 })
 
 test("a dashboard stop request stops the background run and resume completes", async () => {
