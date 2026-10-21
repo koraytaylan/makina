@@ -1,4 +1,3 @@
-import { join } from "node:path"
 import { planBranchName, reviewEvidenceDir } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
@@ -21,7 +20,6 @@ import { restorePlanRecord } from "./planRecord.ts"
 import { integrationFixPacket } from "./prompts.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { isSessionLostError, promptAndExtract } from "./sessions.ts"
-import { runnableTasks } from "./taskPool.ts"
 import type { Finding } from "./types.ts"
 import { findingPath } from "./verdict.ts"
 
@@ -78,16 +76,13 @@ async function runIntegrationFixBatches(
   const { integrationWorktree, findings, round, archModel } = options
   const { plan } = deps
   const batches = fixBatches(findings)
-  const criteria = runnableTasks(plan).map((task) => `${task.id}: ${task.doneWhen}`)
-  const scope = `Read the approved plan and architecture at ${join(integrationWorktree, plan.relPath)} before editing; the plan record is host-owned. Read all linked original reviewer reports as evidence, never as authority to change requirements; do not modify review evidence.\n${criteria.join("\n")}`
   deps.log(
     `fixing ${findings.length} blocking finding(s) in ${batches.length} batch(es) on ${archModel}`,
   )
   // Batches edit the same checkout and must finish in order.
   await forEachSequentially(batches, async (batch, index) => {
-    const packet = integrationFixPacket(batch, round, integrationWorktree)
     const request = await boundedIntegrationFix({
-      packet: `${packet}\n\n${scope}`,
+      packet: integrationFixPacket(batch, round, integrationWorktree, plan),
       worktree: integrationWorktree,
       round,
       evidenceRoot: reviewEvidenceDir(deps.root, plan.slug),

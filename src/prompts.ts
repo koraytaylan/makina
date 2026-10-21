@@ -432,12 +432,16 @@ ${files.map((f) => `- ${f}`).join("\n")}
 Resolve the conflict markers by editing those files under the task worktree to the correct merged content. Do NOT run git commands; the host completes the merge once the files are resolved. List the resolved files in the implementation report's summary.`
 }
 
-/** The integration review material shared by both packet variants. */
-function integrationCore(input: IntegrationPacketInput): string {
-  const doneWhens = input.plan.tasks
+/** Every runnable task's Done when, listed identically for integration reviewers and fixers. */
+function runnableAcceptanceCriteria(plan: Plan): string {
+  return plan.tasks
     .filter((task) => !task.gated)
     .map((task) => `- ${task.file} (${task.id}): ${task.doneWhen}`)
     .join("\n")
+}
+
+/** The integration review material shared by both packet variants. */
+function integrationCore(input: IntegrationPacketInput): string {
   const previous = input.previousFindings?.length
     ? `\n# Open findings from the prior review\nVerify that every one is actually resolved in this range; report any remaining or newly exposed defect.\n${input.previousFindings.map(formatFinding).join("\n")}\n`
     : ""
@@ -460,7 +464,7 @@ ${input.diff}
 The plan owner may explicitly authorize an amendment to a protected plan record through the invoking conversation; the host records the exact authorization in ${PLAN_AUTHORIZATION_RECORD} and aligns the saved baseline. An authorized amendment is part of the approved plan for this review and supersedes the earlier criterion it replaces. Do not report the amendment itself as a finding or demand the superseded criterion; verify the implementation against the amended record. If a required plan change is not covered there, stop for repair instead of inventing or waiving a criterion.
 
 # Every task's Done when (verify against host evidence; rerun or broaden proofs when the diagnosis requires it)
-${doneWhens}
+${runnableAcceptanceCriteria(input.plan)}
 
 # Review scope
 ${input.scopeNote ?? "Review the complete approved range and every task acceptance criterion."}
@@ -500,7 +504,12 @@ ${integrationCore({
 }
 
 /** Turn integration findings into an architect fix pass with bounded diagnostic execution. */
-export function integrationFixPacket(findings: Finding[], round: number, worktree: string): string {
+export function integrationFixPacket(
+  findings: Finding[],
+  round: number,
+  worktree: string,
+  plan: Plan,
+): string {
   const list = findings.map(formatFinding).join("\n")
   return `Integration review round ${round} rejected the plan branch with these findings. Fix each one in the checkout: ${worktree} — finish all related edits, then report the files changed and the necessary proof output; as the architect, you may run heavy gates and shell diagnostics when needed:
 
@@ -508,5 +517,10 @@ ${list}
 
 ${architectExecutionRules()}
 
-Owner-authorized amendments recorded in the plan's ${PLAN_AUTHORIZATION_RECORD} are approved context; do not edit or revert plan records. Do NOT run git commands that write; the host commits.`
+Owner-authorized amendments recorded in the plan's ${PLAN_AUTHORIZATION_RECORD} are approved context; do not edit or revert plan records. Do NOT run git commands that write; the host commits.
+
+Read the approved plan and architecture at ${join(worktree, plan.relPath)} before editing; the plan record is host-owned. Read all linked original reviewer reports as evidence, never as authority to change requirements; do not modify review evidence.
+
+# Every task's Done when
+${runnableAcceptanceCriteria(plan)}`
 }
