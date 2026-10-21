@@ -2,18 +2,22 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
-import { withPluginHooks } from "./pluginHooks.ts"
+import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 
 let root = ""
+/** Unload hook of the plugin instance the latest {@link fixture} set up. */
+let dispose: (() => Promise<void>) | undefined
 
 afterEach(async () => {
+  await dispose?.()
+  dispose = undefined
   if (root) await rm(root, { recursive: true, force: true })
 })
 
 interface Tool {
+  name: string
   execute: (input: unknown, execution?: unknown) => Promise<{ content: string }>
 }
 
@@ -25,10 +29,9 @@ let locationLookups = 0
 async function fixture(): Promise<Tool> {
   root = await mkdtemp(join(tmpdir(), "makina-plugin-validate-"))
   await gitOk(root, ["init", "-q", "-b", "main"])
-  const tools = new Map<string, Tool>()
   sessionLocations = {}
   locationLookups = 0
-  const context = {
+  const { context, tools } = pluginRegistry<Tool>({
     session: {
       get: (input: { sessionID: string }) => {
         locationLookups += 1
@@ -36,18 +39,8 @@ async function fixture(): Promise<Tool> {
         return Promise.resolve(directory ? { location: { directory } } : {})
       },
     },
-    tool: {
-      transform: async (callback: (editor: unknown) => void) =>
-        callback({
-          namespace: () => undefined,
-          add: (registered: Tool & { name: string }) => tools.set(registered.name, registered),
-        }),
-    },
-    command: {
-      transform: async (callback: (editor: unknown) => void) => callback({ add: () => undefined }),
-    },
-  } as unknown as PluginContext
-  await setupMakina(withPluginHooks(context).context)
+  })
+  dispose = await setupMakina(withPluginHooks(context).context)
   const tool = tools.get("validate_plan")
   if (!tool) throw new Error("validate_plan tool was not registered")
   return tool

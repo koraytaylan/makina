@@ -4,8 +4,6 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import type { CommandDefinition } from "@opencode/plugin/promise/command"
-import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { liveApprovals } from "../src/approvalControl.ts"
 import { buildDirectory, executionEnvironment } from "../src/execution.ts"
@@ -38,7 +36,7 @@ import type { KeyedSerializer } from "../src/sequential.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { removeFixtures } from "./execution.ts"
 import { MATH_ARCHITECTURE, MATH_TASK_PACKET, mathRepository } from "./planFixture.ts"
-import { withPluginHooks } from "./pluginHooks.ts"
+import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 
 const TEST_TIMEOUT_MS = 30_000
 /** A well-formed object id that no fixture repository contains. */
@@ -1677,9 +1675,7 @@ async function waitFor(condition: () => boolean, attempts = WAIT_ATTEMPTS): Prom
 }
 
 async function pluginFixture(root: string, api = new PlanningApi(root)) {
-  const tools = new Map<string, Info>()
-  const commands = new Map<string, CommandDefinition>()
-  const context = {
+  const { context, tools, commands } = pluginRegistry({
     session: api,
     model: {
       list: () =>
@@ -1690,19 +1686,7 @@ async function pluginFixture(root: string, api = new PlanningApi(root)) {
           ],
         }),
     },
-    tool: {
-      transform: (callback: (editor: unknown) => void) => {
-        callback({ namespace: () => undefined, add: (tool: Info) => tools.set(tool.name, tool) })
-        return Promise.resolve()
-      },
-    },
-    command: {
-      transform: (callback: (editor: unknown) => void) => {
-        callback({ add: (command: CommandDefinition) => commands.set(command.name, command) })
-        return Promise.resolve()
-      },
-    },
-  } as unknown as PluginContext
+  })
   const dispose = await setupMakina(withPluginHooks(context).context)
   api.planner = {
     execute: (sessionId, input, requestSignal) =>

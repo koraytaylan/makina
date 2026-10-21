@@ -2,8 +2,6 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
-import process from "node:process"
-import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { LAND_STRATEGIES, parseFactoryConfig } from "../src/config.ts"
 import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "../src/factory.ts"
@@ -12,14 +10,19 @@ import { gitOk } from "../src/git.ts"
 import { autoResumePendingNotice, setupMakina } from "../src/plugin.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/pluginSessions.ts"
 import { NOTICE_FRAME, sessionLocation } from "../src/sessions.ts"
+import { withEnv } from "./env.ts"
 import { moveEvents } from "./moveEvents.ts"
-import { withPluginHooks } from "./pluginHooks.ts"
+import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 
 let root = ""
 const EDITED_CONCURRENCY = 3
 /** Short lookup bound so a hung host session request settles inside the test window. */
 const HUNG_LOOKUP_TIMEOUT_MS = 50
+/** Unload hook of the plugin instance the latest {@link fixture} set up. */
+let unload: (() => Promise<void>) | undefined
 afterEach(async () => {
+  await unload?.()
+  unload = undefined
   if (root) await rm(root, { recursive: true, force: true })
 })
 
@@ -27,6 +30,7 @@ type ConfigTool = (input: unknown, sessionID?: string) => Promise<{ content: str
 
 /** A registered server tool as the fixture's editor captured it. */
 interface RegisteredTool {
+  name: string
   description?: string
   input?: { properties?: Record<string, { enum?: string[] }> }
   options?: { namespace?: string; permission?: string }
@@ -50,27 +54,15 @@ async function fixture(): Promise<ConfigTool> {
     "nested-session": join(root, "src"),
     "outside-session": join(root, "..", `${basename(root)}-outside`),
   }
-  const tools = new Map<string, RegisteredTool>()
-  registeredTools = tools
-  const namespaces: unknown[] = []
-  registeredNamespaces = namespaces
-  const context = {
+  const { context, tools, namespaces } = pluginRegistry<RegisteredTool>({
     session: {
       get: (input: { sessionID: string }) =>
         Promise.resolve({ location: { directory: locations[input.sessionID] ?? root } }),
     },
-    tool: {
-      transform: async (callback: (editor: unknown) => void) =>
-        callback({
-          namespace: (info: unknown) => namespaces.push(info),
-          add: (tool: RegisteredTool & { name: string }) => tools.set(tool.name, tool),
-        }),
-    },
-    command: {
-      transform: async (callback: (editor: unknown) => void) => callback({ add: () => undefined }),
-    },
-  } as unknown as PluginContext
-  await setupMakina(withPluginHooks(context).context)
+  })
+  registeredTools = tools
+  registeredNamespaces = namespaces
+  unload = await setupMakina(withPluginHooks(context).context)
   const config = tools.get("config")!
   return (input, sessionID = "config-session") =>
     config.execute(input, { sessionID, signal: new AbortController().signal })
@@ -80,10 +72,9 @@ test("commands invoked from a subdirectory resolve the repository root", async (
   await fixture()
   const nested = join(root, "src")
   await mkdir(nested)
-  const commands = new Map<string, CommandDefinition>()
   const prompts: Record<string, unknown>[] = []
   let childDirectory = nested
-  const context = {
+  const { context, commands } = pluginRegistry({
     session: {
       get: (input: Record<string, unknown>) =>
         Promise.resolve({
@@ -105,40 +96,32 @@ test("commands invoked from a subdirectory resolve the repository root", async (
         return Promise.resolve({})
       },
     },
-    tool: {
-      transform: (callback: (editor: unknown) => void) => {
-        callback({ namespace: () => undefined, add: () => undefined })
-        return Promise.resolve()
-      },
-    },
-    command: {
-      transform: (callback: (editor: unknown) => void) => {
-        callback({ add: (command: CommandDefinition) => commands.set(command.name, command) })
-        return Promise.resolve()
-      },
-    },
-  } as unknown as PluginContext
-  const original = process.env.MAKINA_DRAFTS_DIR
-  process.env.MAKINA_DRAFTS_DIR = join(root, "../", `makina-plugin-drafts-${crypto.randomUUID()}`)
-  const staging = process.env.MAKINA_DRAFTS_DIR
+  })
+  const staging = join(root, "../", `makina-plugin-drafts-${crypto.randomUUID()}`)
   try {
-    await setupMakina(withPluginHooks(context).context)
-    await commands.get("makina-plan")!.execute({
-      sessionID: "test-session",
-      prompt: {
-        text: "review the client",
-        files: [{ uri: "file:///project/goal.md", mention: { start: 0, end: 6, text: "review" } }],
-      },
-      delivery: "queue",
-    } as never)
+    await withEnv({ MAKINA_DRAFTS_DIR: staging }, async () => {
+      const dispose = await setupMakina(withPluginHooks(context).context)
+      try {
+        await commands.get("makina-plan")!.execute({
+          sessionID: "test-session",
+          prompt: {
+            text: "review the client",
+            files: [
+              { uri: "file:///project/goal.md", mention: { start: 0, end: 6, text: "review" } },
+            ],
+          },
+          delivery: "queue",
+        } as never)
+      } finally {
+        await dispose()
+      }
+    })
     expect(prompts[0]?.sessionID).toBe("test-session")
     expect(String(prompts[0]?.text)).toContain("planning orchestrator IN THIS MAIN CONVERSATION")
     expect(String(prompts[0]?.text)).toContain("perform preflight YOURSELF")
     expect(prompts[0]?.delivery).toBe("queue")
     expect(prompts[0]?.files).toEqual([{ uri: "file:///project/goal.md", mention: undefined }])
   } finally {
-    if (original === undefined) delete process.env.MAKINA_DRAFTS_DIR
-    else process.env.MAKINA_DRAFTS_DIR = original
     await rm(staging, { recursive: true, force: true })
   }
 })
@@ -291,13 +274,12 @@ test("config tool refuses untyped values that would inject TOML tables", async (
 async function initCommandFixture(mode = "success") {
   root = await mkdtemp(join(tmpdir(), "makina-init-command-"))
   let directory = root
-  const commands = new Map<string, CommandDefinition>()
   const prompts: Record<string, unknown>[] = []
   const notices: Record<string, unknown>[] = []
   const moves: Record<string, unknown>[] = []
   const events = moveEvents()
   let pending = ""
-  const context = {
+  const { context, commands } = pluginRegistry({
     event: events.event,
     session: {
       get: () => {
@@ -333,15 +315,7 @@ async function initCommandFixture(mode = "success") {
         return Promise.resolve({})
       },
     },
-    tool: {
-      transform: async (callback: (editor: unknown) => void) =>
-        callback({ namespace: () => undefined, add: () => undefined }),
-    },
-    command: {
-      transform: async (callback: (editor: unknown) => void) =>
-        callback({ add: (command: CommandDefinition) => commands.set(command.name, command) }),
-    },
-  } as unknown as PluginContext
+  })
   const dispose = await setupMakina(withPluginHooks(context).context)
   return { command: commands.get("makina-init")!, prompts, notices, moves, dispose, events }
 }

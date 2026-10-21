@@ -2,15 +2,14 @@ import { mock } from "bun:test"
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { CommandDefinition, CommandInvocation } from "@opencode/plugin/promise/command"
-import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
 import type { RepairRole } from "../src/repairDriver.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { completeReport } from "./developerReport.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
-import { withPluginHooks } from "./pluginHooks.ts"
+import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
 
 interface Tool {
@@ -178,8 +177,6 @@ export function repairSessionHarness(root: string) {
 }
 
 function repairRegistry(api: SessionApi) {
-  const commands = new Map<string, CommandDefinition>()
-  const tools = new Map<string, Tool>()
   const models = mock(() =>
     Promise.resolve({
       data: ["main", "orchestrator", "developer", "reviewer", "architect"].map((id) => ({
@@ -190,24 +187,7 @@ function repairRegistry(api: SessionApi) {
       })),
     }),
   )
-  const context = {
-    session: api,
-    model: { list: models },
-    tool: {
-      transform: async (callback: (editor: unknown) => void) =>
-        callback({
-          namespace: () => undefined,
-          add: (definition: Tool) => tools.set(definition.name, definition),
-        }),
-    },
-    command: {
-      transform: async (callback: (editor: unknown) => void) =>
-        callback({
-          add: (definition: CommandDefinition) => commands.set(definition.name, definition),
-        }),
-    },
-  } as unknown as PluginContext
-  return { context, models, commands, tools }
+  return { ...pluginRegistry<Tool>({ session: api, model: { list: models } }), models }
 }
 
 export async function repairHarness(options: { git?: boolean; nested?: boolean } = {}) {

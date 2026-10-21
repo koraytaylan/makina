@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
 import process from "node:process"
+import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { SessionPrompt } from "@opencode/plugin/promise/session"
 import type { ShellCreateBefore } from "@opencode/plugin/promise/shell"
@@ -76,6 +77,36 @@ function nativeAdmissions(native: PluginContext["session"]) {
     },
   })
   return { session, admit }
+}
+
+/**
+ * A fake plugin context over the caller's own members (`session`, `model`, `location`)
+ * whose tool and command editors capture every registration by name and record each
+ * declared tool namespace in order; wrap it in {@link withPluginHooks} before setup.
+ */
+export function pluginRegistry<T extends { name: string } = Info>(base: Record<string, unknown>) {
+  const tools = new Map<string, T>()
+  const commands = new Map<string, CommandDefinition>()
+  const namespaces: unknown[] = []
+  const context = {
+    ...base,
+    tool: {
+      transform: async (callback: (editor: unknown) => void) =>
+        callback({
+          namespace: (info: unknown) => {
+            namespaces.push(info)
+          },
+          add: (definition: T) => tools.set(definition.name, definition),
+        }),
+    },
+    command: {
+      transform: async (callback: (editor: unknown) => void) =>
+        callback({
+          add: (definition: CommandDefinition) => commands.set(definition.name, definition),
+        }),
+    },
+  } as unknown as PluginContext
+  return { context, tools, commands, namespaces }
 }
 
 /** A native-shaped plugin host: environment changes must flow through public hooks and a real shell. */

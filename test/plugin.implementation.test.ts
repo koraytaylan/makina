@@ -5,7 +5,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
-import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, Info as ToolInfo } from "@opencode/plugin/promise/tool"
 import { approvalControlDir, liveApprovals } from "../src/approvalControl.ts"
 import {
@@ -31,7 +30,7 @@ import type { TaskProgress } from "../src/taskOrchestrator.ts"
 import { bindVerification, clearVerification } from "../src/verification.ts"
 import { withEnv, withStateHome } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
-import { withPluginHooks } from "./pluginHooks.ts"
+import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
 
 const EXPECTED_ROLE_CHILDREN = 4
@@ -379,26 +378,11 @@ async function command(
   host: { directory?: string; setup?: MakinaSetupOptions } = {},
 ) {
   const { directory = root, setup = {} } = host
-  const commands = new Map<string, CommandDefinition>()
-  const tools = new Map<string, ToolInfo>()
-  const context = {
+  const { context, commands, tools } = pluginRegistry({
     session: api,
     location: { directory },
     model: { list: catalog },
-    tool: {
-      transform: async (callback: (editor: unknown) => void) =>
-        callback({
-          namespace: () => undefined,
-          add: (definition: ToolInfo) => tools.set(definition.name, definition),
-        }),
-    },
-    command: {
-      transform: async (callback: (editor: unknown) => void) =>
-        callback({
-          add: (definition: CommandDefinition) => commands.set(definition.name, definition),
-        }),
-    },
-  } as unknown as PluginContext
+  })
   const hooks = withPluginHooks(context)
   const unload = await setupMakina(hooks.context, setup)
   let unloading: Promise<void> | undefined

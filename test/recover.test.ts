@@ -14,7 +14,6 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { PERMISSION_MODULUS, parseFactoryConfig } from "../src/config.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
@@ -33,7 +32,7 @@ import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { completeReport } from "./developerReport.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
-import { withPluginHooks } from "./pluginHooks.ts"
+import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
 const SLUG = "0004-recovery"
@@ -832,35 +831,28 @@ test("a clean checkout with an unresolved Git operation is not mutated", async (
 
 test("the repair tool recovers the invoking session repository and returns explicit failures", async () => {
   const h = await fixture()
-  const tools = new Map<string, RepairTool>()
-  const context = {
+  const { context, tools } = pluginRegistry<RepairTool>({
     session: { get: () => Promise.resolve({ location: { directory: h.root } }) },
-    tool: {
-      transform: async (callback: (editor: unknown) => void) =>
-        callback({
-          namespace: () => undefined,
-          add: (definition: RepairTool) => tools.set(definition.name, definition),
-        }),
-    },
-    command: {
-      transform: async (callback: (editor: unknown) => void) => callback({ add: () => undefined }),
-    },
-  } as unknown as PluginContext
-  await setupMakina(withPluginHooks(context).context)
-  const tool = tools.get("repair")
-  if (!tool) throw new Error("repair tool not registered")
-  const execution = { sessionID: "invoking-session" }
-  expect(JSON.parse((await tool.execute({ plan: "4" }, execution)).content)).toMatchObject({
-    ok: true,
   })
-  expect((await loadCheckpoint(h.root, SLUG))?.base).toBe(h.published)
-  expect(JSON.parse((await tool.execute({}, execution)).content)).toMatchObject({
-    ok: false,
-    error: "plan is required",
-  })
-  expect(JSON.parse((await tool.execute({ plan: "missing" }, execution)).content)).toMatchObject({
-    ok: false,
-  })
+  const dispose = await setupMakina(withPluginHooks(context).context)
+  try {
+    const tool = tools.get("repair")
+    if (!tool) throw new Error("repair tool not registered")
+    const execution = { sessionID: "invoking-session" }
+    expect(JSON.parse((await tool.execute({ plan: "4" }, execution)).content)).toMatchObject({
+      ok: true,
+    })
+    expect((await loadCheckpoint(h.root, SLUG))?.base).toBe(h.published)
+    expect(JSON.parse((await tool.execute({}, execution)).content)).toMatchObject({
+      ok: false,
+      error: "plan is required",
+    })
+    expect(JSON.parse((await tool.execute({ plan: "missing" }, execution)).content)).toMatchObject({
+      ok: false,
+    })
+  } finally {
+    await dispose()
+  }
 })
 
 test("staged-only interrupted edits are preserved in one staging commit without a failing empty commit", async () => {
