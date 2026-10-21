@@ -1,6 +1,5 @@
-import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { mkdir, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { slugDir } from "../src/checkpoint.ts"
 import { PERMISSION_MODULUS } from "../src/config.ts"
@@ -14,8 +13,8 @@ import {
   readFactoryActivity,
   writeFactoryActivity,
 } from "../src/progress.ts"
+import { scratchDirectories } from "./execution.ts"
 
-const roots: string[] = []
 const SLUG = "0001-progress"
 /** Where the host keeps the activity snapshot, as the TUI reads it. */
 const activityPath = (root: string) => join(slugDir(root, SLUG), "activity.json")
@@ -38,9 +37,7 @@ const NEARLY_DONE_OBSERVED_MS = 414_000
 /** Idle time past the last unit's six-second estimate but inside the stall grace. */
 const OVERDUE_IDLE_MS = 30_000
 
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
-})
+const scratch = scratchDirectories("makina-activity-")
 
 function activity(overrides: Partial<FactoryActivity> = {}): FactoryActivity {
   return {
@@ -113,8 +110,7 @@ test("completed work reports no remaining time", () => {
 })
 
 test("activity snapshots survive a round trip and clear on demand", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-activity-"))
-  roots.push(root)
+  const root = await scratch()
   const value = activity({ stage: "gates", label: "integration gates", completed: 304, total: 352 })
   await writeFactoryActivity(root, SLUG, value)
   expect(await readFactoryActivity(root, SLUG)).toEqual(value)
@@ -157,16 +153,14 @@ test.each([
   ["JSON null", "null", undefined],
   ["invalid JSON", "{broken", undefined],
 ])("reading an activity snapshot with %s", async (_case, raw, expected) => {
-  const root = await mkdtemp(join(tmpdir(), "makina-activity-"))
-  roots.push(root)
+  const root = await scratch()
   await mkdir(slugDir(root, SLUG), { recursive: true })
   await writeFile(activityPath(root), raw)
   expect(await readFactoryActivity(root, SLUG)).toEqual(expected)
 })
 
 test("writing activity creates a private run directory and activity file", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-activity-"))
-  roots.push(root)
+  const root = await scratch()
   await writeFactoryActivity(root, SLUG, activity())
   expect((await stat(slugDir(root, SLUG))).mode % PERMISSION_MODULUS).toBe(PRIVATE_DIRECTORY_MODE)
   expect((await stat(activityPath(root))).mode % PERMISSION_MODULUS).toBe(PRIVATE_FILE_MODE)

@@ -1,6 +1,5 @@
-import { afterEach, expect, mock, test } from "bun:test"
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, mock, test } from "bun:test"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { DialogSelectOptions, KeymapCommand, ToastOptions } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
@@ -8,8 +7,8 @@ import { MODEL_ROLES, type ModelRole, parseFactoryConfig } from "../src/config.t
 import { gitOk } from "../src/git.ts"
 import { READABLE_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
 import { registerRoleModelPickers } from "../src/tuiModel.ts"
+import { scratchDirectories } from "./execution.ts"
 
-const dirs: string[] = []
 /** The capitalized role name every picker title and toast shows. */
 const roleLabel = (role: ModelRole) => role.charAt(0).toUpperCase() + role.slice(1)
 const CHAT_MODEL = { providerID: "example", modelID: "chat", variant: "high" }
@@ -41,9 +40,7 @@ spawn = true
 gate_iterations = 4
 `
 
-afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
-})
+const scratch = scratchDirectories("makina-model-picker-")
 
 interface FixtureOptions {
   text?: string
@@ -54,8 +51,7 @@ interface FixtureOptions {
 }
 
 async function fixtureLocation(options: FixtureOptions) {
-  const root = await mkdtemp(join(tmpdir(), "makina-model-picker-"))
-  dirs.push(root)
+  const root = await scratch()
   if (options.git !== false) await gitOk(root, ["init", "-q", "-b", "main"])
   const path = join(root, ".makina", "factory.toml")
   if (options.text !== undefined) {

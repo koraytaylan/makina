@@ -1,19 +1,15 @@
-import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { commitAll, diffOmittingLockfiles, git, gitOk, revParse } from "../src/git.ts"
 import { taskReviewDiff } from "../src/reviewDiff.ts"
-import { initTestRepository } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 const PLAN_PATH = "docs/plans/0001-review"
 const PAYLOAD_LINES = 6000
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
-})
+const scratch = scratchDirectories("makina-review-diff-")
+const repositoryScratch = scratchDirectories("makina-git-")
 
 async function write(root: string, path: string, text: string): Promise<void> {
   await writeFile(join(root, path), text)
@@ -33,8 +29,7 @@ async function mergeInherited(
 }
 
 async function fixture(options: { thirdBase?: boolean; conflictingSource?: boolean } = {}) {
-  const root = await mkdtemp(join(tmpdir(), "makina-review-diff-"))
-  roots.push(root)
+  const root = await scratch()
   await initTestRepository(root)
   await mkdir(join(root, PLAN_PATH), { recursive: true })
   await write(root, `${PLAN_PATH}/STATUS.md`, "initial record\n")
@@ -151,8 +146,7 @@ test("a missing plan branch fails closed even when a same-named tag exists", asy
 })
 
 async function repository(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "makina-git-"))
-  roots.push(root)
+  const root = await repositoryScratch()
   await initTestRepository(root)
   await write(root, "a.ts", "source\n")
   await commitAll(root, "test: initial baseline")

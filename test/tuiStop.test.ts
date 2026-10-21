@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
+import { expect, test } from "bun:test"
+import { mkdir, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
@@ -21,13 +21,13 @@ import { repositoryIdentity } from "../src/stateHome.ts"
 import { registerStopCommand, stopOutcome, stopTitle } from "../src/tuiStop.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { withStateHome } from "./env.ts"
+import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
 /** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */
 const SHA1_OID_LENGTH = 40
 /** A full object ID for on-disk checkpoint fixtures, which refuse abbreviated or symbolic bases. */
 const FIXTURE_BASE_OID = "c".repeat(SHA1_OID_LENGTH)
-const dirs: string[] = []
 /** The outcome each test awaits through {@link within}: the stop command settling. */
 const STOP_COMMAND = "the stop command"
 /** Directory prefix of each stop test's private `XDG_STATE_HOME`. */
@@ -41,9 +41,7 @@ const UNREADABLE_REGISTRY_DETAIL = /plan approvals \(registry unreadable: .*ENOT
 const UNREADABLE_REGISTRY_OUTCOME =
   /stop marker failed for plan approvals: registry unreadable: .*ENOTDIR/u
 
-afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
-})
+const scratch = scratchDirectories("makina-tui-stop-")
 
 interface Session {
   id: string
@@ -72,8 +70,7 @@ async function fixture(options: {
   dialogs: DialogConfirmOptions[]
   completion: Promise<ToastOptions>
 }> {
-  const root = await mkdtemp(join(tmpdir(), "makina-tui-stop-"))
-  dirs.push(root)
+  const root = await scratch()
   if (options.git !== false) await gitOk(root, ["init", "-q", "-b", "main"])
   const commands = new Map<string, KeymapCommand>()
   const interrupts: string[] = []

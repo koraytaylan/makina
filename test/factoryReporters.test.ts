@@ -1,13 +1,11 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import type { FactoryDeps } from "../src/factoryContext.ts"
 import { integrationGateReporter, integrationReviewReporter } from "../src/factoryReporters.ts"
 import type { GateProgress } from "../src/gates.ts"
 import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Plan } from "../src/types.ts"
+import { scratchDirectories } from "./execution.ts"
 
 /** The reporters' documented milestone interval. */
 const MILESTONE_INTERVAL_MS = 30_000
@@ -34,19 +32,18 @@ interface Recorder {
 
 const factoryContext = await import("../src/factoryContext.ts")
 const sessions = await import("../src/sessions.ts")
-const roots: string[] = []
 const restores: (() => void)[] = []
 let clock = START_MS
 
-afterEach(async () => {
+afterEach(() => {
   for (const restore of restores.splice(0)) restore()
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
+
+const scratch = scratchDirectories("makina-reporters-")
 
 /** A run whose activity snapshot lives in a fresh fixture directory and whose milestones a fake host records. */
 async function fixture(): Promise<{ deps: FactoryDeps; posts: string[] }> {
-  const root = await mkdtemp(join(tmpdir(), "makina-reporters-"))
-  roots.push(root)
+  const root = await scratch()
   const posts: string[] = []
   const api = {
     synthetic: (input: { description?: string }) => {

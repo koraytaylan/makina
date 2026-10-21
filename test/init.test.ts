@@ -1,23 +1,15 @@
-import { afterEach, expect, test } from "bun:test"
-import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { homedir, tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { homedir } from "node:os"
 import { join, relative } from "node:path"
 import { currentBranch, git, gitOk, revParse } from "../src/git.ts"
 import { expandInitializationPath, initializeMakina } from "../src/init.ts"
-import { initTestRepository } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { pinHermeticGitIdentity } from "./init.ts"
 
-const roots: string[] = []
 pinHermeticGitIdentity()
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
-})
 
-async function fixture(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "makina-init-"))
-  roots.push(root)
-  return root
-}
+const fixture = scratchDirectories("makina-init-")
 
 test("initializes a plain folder with an empty conventional commit and develop from main", async () => {
   const root = await fixture()

@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readdir, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   abortBackgroundRun,
@@ -19,25 +18,19 @@ import {
 import { slugDir } from "../src/checkpoint.ts"
 import { PERMISSION_MODULUS } from "../src/config.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
+import { scratchDirectories } from "./execution.ts"
 
 const SLUG = "0001-background"
 const PRIOR_RELOAD_ATTEMPTS = 2
 /** Owner tokens standing in for two coexisting plugin instances in one process. */
 const OWNER = { instance: "first" }
 const OTHER_OWNER = { instance: "second" }
-const roots: string[] = []
-
 afterEach(async () => {
   await drainBackgroundRuns(OWNER)
   await drainBackgroundRuns(OTHER_OWNER)
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
-async function fixture(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "makina-background-"))
-  roots.push(root)
-  return root
-}
+const fixture = scratchDirectories("makina-background-")
 
 test("a host unload leaves an incremented resume marker that settlement preserves", async () => {
   const root = await fixture()

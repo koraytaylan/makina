@@ -2,27 +2,22 @@
  * Unit tests for the per-user state home and the repository keys that name
  * per-repository state beneath it.
  */
-import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises"
+import { describe, expect, test } from "bun:test"
+import { mkdir, realpath, symlink } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { gitOk } from "../src/git.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "../src/stateHome.ts"
-import { initTestRepository } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 /** The fallback key of a root path whose basename is empty. */
 const ROOT_PATH_KEY = /^repo-[0-9a-f]{8}$/u
-const roots: string[] = []
+const scratchDirectory = scratchDirectories("makina-state-home-")
 
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
-})
-
+/** A fresh scratch directory by its canonical path, as the repository resolvers report it. */
 async function scratch(): Promise<string> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "makina-state-home-")))
-  roots.push(root)
-  return root
+  return realpath(await scratchDirectory())
 }
 
 async function repository(parent: string): Promise<string> {

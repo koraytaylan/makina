@@ -2,9 +2,8 @@
  * Unit tests for canonical plan numbering: formatting, parsing, numeric argument
  * matching, and allocation of the next free number under docs/plans/.
  */
-import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { describe, expect, test } from "bun:test"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   existingPlans,
@@ -13,6 +12,7 @@ import {
   nextPlanNumber,
   parsePlanNumber,
 } from "../src/planNumbers.ts"
+import { scratchDirectories } from "./execution.ts"
 
 /** Largest number a four-digit plan prefix can carry. */
 const MAX_PLAN_NUMBER = 9999
@@ -20,11 +20,7 @@ const MAX_PLAN_NUMBER = 9999
 const ANSWER_PLAN_NUMBER = 42
 /** A fractional value no plan number can take. */
 const FRACTIONAL = 1.5
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
-})
+const scratch = scratchDirectories("makina-plan-numbers-")
 
 describe("plan number formatting and matching", () => {
   test("next number is max+1, zero-padded", () => {
@@ -74,8 +70,7 @@ describe("plan number formatting and matching", () => {
 
 describe("plan directory listing", () => {
   test("a missing plans directory has no plans, but an unreadable one fails closed", async () => {
-    const root = await mkdtemp(join(tmpdir(), "makina-plan-numbers-"))
-    roots.push(root)
+    const root = await scratch()
     expect(await existingPlans(root)).toEqual([])
     await mkdir(join(root, "docs"))
     await writeFile(join(root, "docs", "plans"), "not a directory")
@@ -83,8 +78,7 @@ describe("plan directory listing", () => {
   })
 
   test("existingPlans lists only canonical plan directories, sorted", async () => {
-    const root = await mkdtemp(join(tmpdir(), "makina-plan-numbers-"))
-    roots.push(root)
+    const root = await scratch()
     await Promise.all(
       ["0002-second", "0001-first", "notes", "README.md"].map((name) =>
         mkdir(join(root, "docs", "plans", name), { recursive: true }),

@@ -1,6 +1,5 @@
-import { afterEach, expect, test } from "bun:test"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { CHECKPOINT_FILE, slugDir } from "../src/checkpoint.ts"
 import type { FactoryDeps, FactoryExecutionState } from "../src/factoryContext.ts"
@@ -11,17 +10,13 @@ import {
 } from "../src/factoryFinalize.ts"
 import { noop } from "../src/noop.ts"
 import type { Checkpoint, Plan, Task } from "../src/types.ts"
+import { scratchDirectories } from "./execution.ts"
 
 const SLUG = "0001-blocked-plan"
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
-})
+const scratch = scratchDirectories("makina-finalize-")
 
 test("blocked unfinished tasks report the same cause in the checkpoint and the run report", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-finalize-"))
-  roots.push(root)
+  const root = await scratch()
   const deps = { root, plan: { slug: SLUG } as Plan, log: noop } as unknown as FactoryDeps
   const checkpoint = { slug: SLUG, phase: "running", tasks: {} } as unknown as Checkpoint
   const blocked = { id: "add-negate" } as Task
@@ -43,8 +38,7 @@ test("blocked unfinished tasks report the same cause in the checkpoint and the r
 })
 
 test("a stop at task-pool settlement keeps only landed tasks in the shared stopped-report wording", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-finalize-"))
-  roots.push(root)
+  const root = await scratch()
   const cause = "stop requested from /makina-stop-plan"
   const signal = { aborted: true, reason: new Error(cause) } as unknown as AbortSignal
   const deps = { root, plan: { slug: SLUG } as Plan, log: noop, signal } as unknown as FactoryDeps
@@ -68,8 +62,7 @@ test("a stop at task-pool settlement keeps only landed tasks in the shared stopp
 })
 
 test("failed tasks save the chat report's cause, blocked dependents and reasons in the checkpoint", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-finalize-"))
-  roots.push(root)
+  const root = await scratch()
   const deps = { root, plan: { slug: SLUG } as Plan, log: noop } as unknown as FactoryDeps
   const checkpoint = {
     slug: SLUG,
@@ -108,8 +101,7 @@ test("failed tasks save the chat report's cause, blocked dependents and reasons 
 })
 
 test("a stop observed after every task landed stops before integration and persists its cause", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-finalize-"))
-  roots.push(root)
+  const root = await scratch()
   const cause = "stop requested from the dashboard"
   // The task-pool settlement sees no stop; it arrives just before integration starts.
   let reads = 0

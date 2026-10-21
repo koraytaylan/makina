@@ -1,6 +1,5 @@
-import { afterEach, expect, test } from "bun:test"
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   boundedIntegrationFix,
@@ -13,8 +12,8 @@ import {
   parseIntegrationDecision,
   splitIntegrationMaterial,
 } from "../src/integrationReview.ts"
+import { scratchDirectories } from "./execution.ts"
 
-const roots: string[] = []
 const LARGE_TEST_TIMEOUT_MS = 60_000
 const MULTILEVEL_MATERIAL_BYTES = 26_000_000
 const LONG_SUMMARY_CHARS = 1800
@@ -31,13 +30,10 @@ const MANIFEST_PATH = /Read the host manifest at (.+?);/u
 const REPORT_PATH = /complete reviewer report and evidence: (.+)$/u
 const FIX_MANIFEST_PATH = /preserved losslessly in (.+?manifest\.json)/u
 
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
-})
+const scratch = scratchDirectories("makina-bounded-review-")
 
 async function fixture(packet = "source\n".repeat(MAX_INTEGRATION_PACKET_BYTES)) {
-  const root = await mkdtemp(join(tmpdir(), "makina-bounded-review-"))
-  roots.push(root)
+  const root = await scratch()
   return {
     packet,
     base: "published-oid",
