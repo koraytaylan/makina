@@ -69,12 +69,6 @@ const FINAL_REVIEW_LABEL = "final delta-closure review"
 const DISCARDED_BYPRODUCTS =
   "The host discarded these byproducts; make the gate write only ignored output (or stop it modifying the checkout) without weakening the gate."
 
-interface IntegrationGateSweep {
-  gates: Gate[]
-  results: GateResult[]
-  outcome?: IntegrationRound
-}
-
 /** Announce the gate count before the sweep and seed its activity snapshot. */
 async function beginIntegrationGates(
   deps: FactoryDeps,
@@ -97,10 +91,13 @@ async function beginIntegrationGates(
   )
 }
 
-/** Run one round's gates while keeping the invoking chat informed of real progress. */
+/**
+ * Run one round's gates while keeping the invoking chat informed of real progress.
+ * @returns The round's outcome when the sweep ends it, otherwise the passing gate results.
+ */
 async function runIntegrationGateSweep(
   options: Omit<IntegrationRoundOptions, "progress">,
-): Promise<IntegrationGateSweep> {
+): Promise<IntegrationRound | GateResult[]> {
   const { deps, checkpoint, integrationWorktree, round, failures } = options
   const gates = integrationChecks(deps.plan, deps.config)
   const started = Date.now()
@@ -121,9 +118,7 @@ async function runIntegrationGateSweep(
     return repairedGateRecord({ integrationWorktree, round, before, gateHead, gates, gateResults })
   }
   const mutation = await gateCheckoutMutation(integrationWorktree, before, gates, gateResults)
-  if (mutation && "blocked" in mutation) {
-    return { gates, results: gateResults, outcome: { kind: "blocked", detail: mutation.blocked } }
-  }
+  if (mutation && "blocked" in mutation) return { kind: "blocked", detail: mutation.blocked }
   const results = mutation ? withGateMutation(gateResults, mutation.result) : gateResults
   const failedGate = gateResults.every((result) => result.passed)
     ? "checkout cleanliness"
@@ -136,14 +131,14 @@ async function runIntegrationGateSweep(
     failures,
     announce: (kind) => announceGateStop(deps, { round, failedGate, started }, kind),
   })
-  if (outcome) return { gates, results, outcome }
+  if (outcome) return outcome
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
     `Integration gates passed: ${gates.length}/${gates.length} in ${formatDuration(Date.now() - started)}; starting independent review.`,
     { stage: "gate", round, passed: true },
   )
-  return { gates, results }
+  return results
 }
 
 /**
@@ -249,8 +244,9 @@ async function restoredGateMutation(input: {
  * its dedicated repair route; every other path the gates changed is still
  * judged and restored, so byproducts never stay dirty into the next round
  * where they could be neither restored nor attributed. A restore failure
- * blocks; otherwise the round is the record repair, carrying the restored
- * byproducts as a failed gate result so a repeat stays terminal.
+ * blocks; otherwise the round is the record repair, whose detail names the
+ * restored byproducts. Their fingerprint never reaches the gate-failure
+ * history, so repeats are bounded only by the stalled and ceiling round budget.
  */
 async function repairedGateRecord(input: {
   integrationWorktree: string
@@ -260,7 +256,7 @@ async function repairedGateRecord(input: {
   gateHead: string
   gates: Gate[]
   gateResults: GateResult[]
-}): Promise<IntegrationGateSweep> {
+}): Promise<IntegrationRound> {
   const { integrationWorktree, round, before, gateHead, gates, gateResults } = input
   const repaired = `round ${round}: repaired an unauthorized plan-record edit`
   const mutation = await gateByproductsAfterRepair(
@@ -269,24 +265,12 @@ async function repairedGateRecord(input: {
     gates,
     gateResults,
   )
-  if (!mutation) {
-    return {
-      gates,
-      results: gateResults,
-      outcome: { kind: "fix", changed: false, detail: repaired },
-    }
-  }
-  if ("blocked" in mutation) {
-    return { gates, results: gateResults, outcome: { kind: "blocked", detail: mutation.blocked } }
-  }
+  if (!mutation) return { kind: "fix", changed: false, detail: repaired }
+  if ("blocked" in mutation) return { kind: "blocked", detail: mutation.blocked }
   return {
-    gates,
-    results: withGateMutation(gateResults, mutation.result),
-    outcome: {
-      kind: "fix",
-      changed: false,
-      detail: `${repaired}; the host also restored the gates' other checkout changes:\n${mutation.result.output}`,
-    },
+    kind: "fix",
+    changed: false,
+    detail: `${repaired}; the host also restored the gates' other checkout changes:\n${mutation.result.output}`,
   }
 }
 
@@ -370,8 +354,8 @@ export async function integrationReviewRound(
   }
   await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
   const sweep = await runIntegrationGateSweep(options)
-  if (sweep.outcome) return sweep.outcome
-  const gatesOutput = sweep.results.map((result) => result.output).join("\n")
+  if (!Array.isArray(sweep)) return sweep
+  const gatesOutput = sweep.map((result) => result.output).join("\n")
   const reviewed = await checkedIntegrationVerdict(options, gatesOutput)
   // Gates and the review already ran, so this round counts toward the budget.
   if (reviewed.kind === "stop") return { kind: "stop", started: true }
