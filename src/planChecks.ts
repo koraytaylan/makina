@@ -103,8 +103,17 @@ export function architectTaskChecks(plan: Plan, task: Task, config: FactoryConfi
 }
 
 /**
+ * The part of a check two same-named declarations must share: everything except
+ * setup, with an unscoped legacy gate read as the integration gate it runs as.
+ */
+function comparableCheck(gate: Gate): Gate {
+  return { ...gate, setup: undefined, scope: gate.scope ?? "integration" }
+}
+
+/**
  * Add approved checks to a base set; a same-named check must be identical apart
- * from setup, so no declaration silently replaces another command.
+ * from setup (an unscoped gate equals its integration-scoped twin), so no
+ * declaration silently replaces another command; the approved declaration wins.
  * @param baseSource Names where the base set came from, for the conflict message.
  * @throws {Error} When an approved check conflicts with a base check of the same name.
  */
@@ -112,10 +121,7 @@ function mergeChecks(base: Gate[], approved: Gate[], baseSource: string): Gate[]
   const gates = new Map(base.map((gate) => [gate.name, gate]))
   for (const gate of approved) {
     const existing = gates.get(gate.name)
-    if (
-      existing &&
-      !isDeepStrictEqual({ ...existing, setup: undefined }, { ...gate, setup: undefined })
-    ) {
+    if (existing && !isDeepStrictEqual(comparableCheck(existing), comparableCheck(gate))) {
       throw new Error(`check '${gate.name}' conflicts with ${baseSource}`)
     }
     gates.set(gate.name, gate)
