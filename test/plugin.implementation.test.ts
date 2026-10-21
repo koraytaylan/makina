@@ -39,10 +39,14 @@ const AUTO_RESUME_POLLS = 200
 const AUTO_RESUME_POLL_MS = 25
 /** Must match the plugin's host-reload budget for auto-resume. */
 const MAX_AUTO_RESUME_ATTEMPTS = 3
-/** A lock-wait budget that a still-held lock exhausts within a few milliseconds. */
 /** The plugin's internal setup options, reached only through its signature. */
 type MakinaSetupOptions = NonNullable<Parameters<typeof setupMakina>[1]>
+/** A lock-wait budget that a still-held lock exhausts within a few milliseconds. */
 const TINY_LOCK_WAIT = { retries: 2, baseDelayMs: 5, maxDelayMs: 10 }
+/** A lock-wait budget whose first retry delay far outlasts the test timeout unless an unload cuts it short. */
+const LONG_LOCK_WAIT = { retries: 2, baseDelayMs: 600_000, maxDelayMs: 600_000 }
+/** Time for an auto-resume to probe its held lock and enter the first retry delay. */
+const LOCK_WAIT_ENTRY_MS = 250
 /** Longer than the plugin's first lock retry delays, so a held lock is observed while waiting. */
 const LOCK_HOLD_MS = 800
 /** Width of the numeric prefix that names a plan's workstream. */
@@ -859,6 +863,26 @@ test("an auto-resume whose lock stays held past its budget keeps the marker and 
     expect(resumeNotice(api)).toContain("/makina-implement docs/plans/0001-result")
     expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
     expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
+  } finally {
+    await release()
+  }
+})
+
+test("an unload during an auto-resume lock retry delay ends the wait at once and keeps the marker", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  const release = await acquireLock(root, RESULT_SLUG)
+  try {
+    const { dispose } = await command(api, true, undefined, {
+      setup: { autoResumeLockWait: LONG_LOCK_WAIT },
+    })
+    await new Promise((resolve) => setTimeout(resolve, LOCK_WAIT_ENTRY_MS))
+    // The unload settles only after the held resume ends, so a delay that ignored
+    // the abort would hold it for the whole retry delay and time the test out.
+    await dispose()
+    expect(resumeNotice(api)).toBeUndefined()
+    expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
   } finally {
     await release()
   }

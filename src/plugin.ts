@@ -1,5 +1,6 @@
 import { realpath } from "node:fs/promises"
 import { basename, isAbsolute, resolve } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Registration } from "@opencode/plugin/promise/registration"
@@ -470,18 +471,12 @@ function lockRetryDelay(budget: LockWaitBudget, attempt: number): number {
   return Math.min(budget.baseDelayMs * 2 ** (attempt - 1), budget.maxDelayMs)
 }
 
-/** Sleep that resolves early, without throwing, when the signal aborts. */
+/**
+ * Sleep that resolves early, without throwing, when the signal aborts or has
+ * already aborted; node:timers/promises clears the timer and its abort listener.
+ */
 function abortableDelay(milliseconds: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve()
-  return new Promise((resolveDelay) => {
-    const finish = (): void => {
-      clearTimeout(timer)
-      signal.removeEventListener("abort", finish)
-      resolveDelay()
-    }
-    const timer = setTimeout(finish, milliseconds)
-    signal.addEventListener("abort", finish, { once: true })
-  })
+  return delay(milliseconds, undefined, { signal }).catch(() => undefined)
 }
 
 type ResumableCheckpoint = Checkpoint & { invokingSessionID: string }
