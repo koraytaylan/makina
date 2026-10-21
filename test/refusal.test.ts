@@ -17,6 +17,7 @@ import { runFactory } from "../src/factory.ts"
 import { noop } from "../src/noop.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
+import type { Plan } from "../src/types.ts"
 
 const missingPlanFilesPattern = /missing|not found/u
 
@@ -74,29 +75,35 @@ function guardApi(): SessionApi & { touched: string[] } {
   return api
 }
 
+/** A task-free plan rooted at `root`; refusal must happen before its contents matter. */
+function emptyPlan(root: string): Plan {
+  return {
+    dir: root,
+    relPath: "docs/plans/0001-x",
+    slug: "0001-x",
+    dependsOn: [],
+    status: "todo",
+    scope: "",
+    architecture: "",
+    tasks: [],
+  }
+}
+
 describe("non-repository refusals", () => {
   test("runFactory refuses a non-repository root before touching anything", async () => {
     const root = await plainDir()
-    const config = parseFactoryConfig("")
+    const api = guardApi()
     const report = await runFactory({
-      api: guardApi(),
+      api,
       root,
-      plan: {
-        dir: root,
-        relPath: "docs/plans/0001-x",
-        slug: "0001-x",
-        dependsOn: [],
-        status: "todo",
-        scope: "",
-        architecture: "",
-        tasks: [],
-      },
-      config,
+      plan: emptyPlan(root),
+      config: parseFactoryConfig(""),
       invokingSessionID: "parent",
       log: noop,
     })
     expect(report).toStartWith(`refused: ${root} is not a git repository`)
     expect(report).toContain("git repositories only")
+    expect(api.touched).toEqual([])
   })
 
   test("startPlanAuthor refuses before prompting the invoking session", async () => {
