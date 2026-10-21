@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { gitOk, revParse } from "../src/git.ts"
 import { inspectRunPlanRecord, repairRunPlanRecord } from "../src/repair.ts"
 import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 
 const PLAN = { slug: "0001-test", relPath: "docs/plans/0001-test" }
 const TASK_PATH = `${PLAN.relPath}/tasks/0101-a.md`
@@ -13,7 +14,7 @@ const roots: string[] = []
 const EXECUTABLE_MODE = 0o755
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await removeFixtures(roots.splice(0))
 })
 
 async function commit(root: string): Promise<string> {
@@ -33,9 +34,7 @@ async function fixture(): Promise<{
   await writeFile(join(root, PLAN.relPath, "PLAN.md"), "# Approved plan\n")
   await writeFile(join(root, PLAN.relPath, "ARCHITECTURE.md"), "# Approved architecture\n")
   await writeFile(join(root, PLAN.relPath, "STATUS.md"), "---\nstatus: todo\n---\n# Status\n")
-  await gitOk(root, ["init", "-q", "-b", "main"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
-  await gitOk(root, ["config", "user.name", "test"])
+  await initTestRepository(root)
   return { root, checkpoint: { base: await commit(root), tasks: {} } }
 }
 
@@ -376,9 +375,7 @@ test("a plan directory under a tasks/ segment repairs PLAN.md and STATUS.md as p
   await writeFile(join(root, packet), TASK)
   await writeFile(join(root, plan.relPath, "PLAN.md"), "# Approved plan\n")
   await writeFile(join(root, plan.relPath, "STATUS.md"), "---\nstatus: todo\n---\n# Status\n")
-  await gitOk(root, ["init", "-q", "-b", "main"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
-  await gitOk(root, ["config", "user.name", "test"])
+  await initTestRepository(root)
   const base = await commit(root)
   await writeFile(join(root, "implementation.ts"), "export const implemented = true\n")
   const landingOid = await commit(root)

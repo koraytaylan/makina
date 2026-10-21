@@ -8,14 +8,14 @@ import {
   integrationEditsSnapshot,
   protectedPlanRecordsDirty,
 } from "../src/integrationEdits.ts"
-import { initTestRepository } from "./execution.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 
 const roots: string[] = []
 const EXECUTABLE_MODE = 0o755
 const SHA256_HEX = /^[0-9a-f]{64}$/u
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await removeFixtures(roots.splice(0))
 })
 
 test("interrupted edit snapshots cover staged/unstaged binary bytes, deletions, modes, symlinks and unusual untracked paths without changing Git state", async () => {

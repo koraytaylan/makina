@@ -32,7 +32,7 @@ import { repairRunPlanRecord } from "../src/repair.ts"
 import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { completeReport } from "./developerReport.ts"
-import { removeFixtures } from "./execution.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
@@ -95,9 +95,7 @@ async function seed() {
   )
   await writeFile(join(root, REL, "tasks/0101-a.md"), packet("a"))
   await writeFile(join(root, REL, "tasks/0102-b.md"), packet("b"))
-  await gitOk(root, ["init", "-q", "-b", "develop"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
-  await gitOk(root, ["config", "user.name", "test"])
+  await initTestRepository(root, "develop")
   const base = await commit(root)
   return { root, base }
 }

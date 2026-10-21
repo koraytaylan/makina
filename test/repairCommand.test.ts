@@ -13,6 +13,7 @@ import {
   verificationShellRestricted,
 } from "../src/verification.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
+import { initTestRepository } from "./execution.ts"
 import { ACCEPT_REPAIR, repairHarness } from "./repairHarness.ts"
 
 /** Side effects a repair review architect is denied up front rather than only detected afterwards. */
@@ -1261,9 +1262,7 @@ test.each(["nested commit", "nested tracked edit"])(
     await h.configure(FAST_RETRIES)
     const nested = join(h.root, "vendor/nested")
     await mkdir(nested, { recursive: true })
-    await gitOk(nested, ["init", "-q", "-b", "main"])
-    await gitOk(nested, ["config", "user.email", "test@example.invalid"])
-    await gitOk(nested, ["config", "user.name", "Test"])
+    await initTestRepository(nested)
     await writeFile(join(nested, "lib.txt"), "before\n")
     await gitOk(nested, ["add", "lib.txt"])
     await gitOk(nested, ["commit", "-qm", "chore: nested baseline"])
