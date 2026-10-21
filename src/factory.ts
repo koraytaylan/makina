@@ -160,7 +160,14 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
       (async () => {
         // Loaded once under the lock: nothing before initializeCheckpoint writes it.
         const saved = await loadCheckpoint(deps.root, deps.plan.slug)
-        if (await freshRunWithoutBranch(deps, saved)) await migrateLocalSettings(deps.root)
+        if (
+          (await freshRunWithoutBranch(deps, saved)) &&
+          !(await migrateLocalSettings(deps.root))
+        ) {
+          deps.log(
+            "local settings migration deferred until after landing: the base checkout has uncommitted changes",
+          )
+        }
         return runLockedFactory(runDeps, saved)
       })(),
     )

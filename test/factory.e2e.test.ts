@@ -51,9 +51,9 @@ import { runTaskModel } from "./taskModel.ts"
 /** The checkpoint module itself, so a test can wrap the run lock it hands out. */
 const checkpointModule = await import("../src/checkpoint.ts")
 
-const regexPattern1 = /# Task (010\d-\S+)/u
-const regexPattern2 = /checkout: (\S+)/u
-const regexPattern4 = /task worktree: (\S+)/u
+const TASK_HEADING_PATTERN = /# Task (010\d-\S+)/u
+const CHECKOUT_PATTERN = /checkout: (\S+)/u
+const TASK_WORKTREE_PATTERN = /task worktree: (\S+)/u
 const CHECKOUT_PUNCTUATION = /\.$/u
 const REVIEW_CHECKOUT = /review checkout pinned to the reviewed plan branch: (\S+)/u
 const ORCHESTRATOR_WORKTREE = /^Task worktree: (.+)$/mu
@@ -529,7 +529,7 @@ class FakeApi implements SessionApi {
       session.prompts.push(text)
       session.turns.push({ role: "user", text })
       const { kind, handler } = this.dispatch(session, text)
-      const task = regexPattern1.exec(text)?.[1] ?? session.lastTask
+      const task = TASK_HEADING_PATTERN.exec(text)?.[1] ?? session.lastTask
       if (!text.startsWith("Your reply was not a valid verdict")) {
         session.lastKind = kind
         session.lastTask = task
@@ -584,7 +584,7 @@ class FakeApi implements SessionApi {
   }
 
   private actorDecision(session: FakeSession, packet: string): Promise<string> | string {
-    const task = regexPattern1.exec(packet)?.[1] ?? session.lastTask
+    const task = TASK_HEADING_PATTERN.exec(packet)?.[1] ?? session.lastTask
     const key = `orchestrate:${task}`
     const ordinal = (this.counts.get(key) ?? 0) + 1
     this.counts.set(key, ordinal)
@@ -759,8 +759,8 @@ function architectCatalogLine(prompt: string, plan: Plan, config: FactoryConfig)
 function checkoutOf(prompt: string): string {
   const checkout = (
     REVIEW_CHECKOUT.exec(prompt)?.[1] ??
-    regexPattern4.exec(prompt)?.[1] ??
-    regexPattern2.exec(prompt)?.[1] ??
+    TASK_WORKTREE_PATTERN.exec(prompt)?.[1] ??
+    CHECKOUT_PATTERN.exec(prompt)?.[1] ??
     ""
   ).replace(CHECKOUT_PUNCTUATION, "")
   if (!checkout)
@@ -4983,6 +4983,31 @@ test("a dashboard stop written after admission but before the run begins names i
   expect(report).toContain("dashboard")
   expect(report).not.toContain("implementation was interrupted")
   expect(h.api.created.some((entry) => String(entry.title).startsWith("Developer:"))).toBe(false)
+})
+
+test("a fresh run whose base checkout turns dirty after admission logs the deferred migration", async () => {
+  const h = await harness("migration-deferred", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  // The admitted run announces its role models before the migration; a user
+  // edit landing then must defer the migration, never be swept into it.
+  h.api.synthetic = (input) => {
+    if (String(input.text).includes("Models: orchestrator ")) {
+      writeFileSync(join(h.root, "untracked.txt"), "user data\n")
+    }
+    h.api.activity.push(input)
+    return Promise.resolve({})
+  }
+  // Landing later refuses the same dirty base instead of sweeping the edit in.
+  await expect(h.run()).rejects.toThrow("has uncommitted changes; preserving user work")
+  expect(h.logs).toContain(
+    "local settings migration deferred until after landing: the base checkout has uncommitted changes",
+  )
+  expect(await gitOk(h.root, ["log", "--format=%s"])).not.toContain(
+    "chore: ignore makina factory settings",
+  )
 })
 
 test("an unavailable inherited model refuses before preflight, naming the inheriting role", async () => {
