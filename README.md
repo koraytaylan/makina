@@ -397,7 +397,7 @@ reload cap is reached — the invoking session receives a report naming the
 actual cause and the manual `/makina-implement` command; a malformed saved
 checkpoint clears its marker instead of being retried on every load. A user
 or dashboard stop never auto-resumes, even when an unload also leaves a marker:
-only a checkpoint stopped exactly as `interrupted: plugin unloaded` qualifies; repeated host reloads are capped at three
+only a checkpoint whose stop cause is exactly `interrupted: plugin unloaded`, optionally followed by a `; concurrent failure: …` suffix, qualifies; repeated host reloads are capped at three
 attempts so a broken location cannot loop forever. Reload freely between runs
 or during one: the run resumes instead of being silently lost.
 
