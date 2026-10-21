@@ -3,7 +3,7 @@ import { liveApprovals, requestApprovalStop } from "./approvalControl.ts"
 import { factoryStateSlugs, loadCheckpoint, requestStop, runLockIsLive } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { tryRepositoryRoot } from "./git.ts"
-import { invokingLocation, makinaCommand } from "./tuiCommand.ts"
+import { invokingLocation, registerMakinaCommands } from "./tuiCommand.ts"
 
 const MAX_LISTED_SESSIONS = 20
 
@@ -15,18 +15,15 @@ const MAX_LISTED_SESSIONS = 20
  * never interrupted.
  */
 export function registerStopCommand(context: TuiContext): void {
-  context.keymap.layer(() => ({
-    mode: "global",
-    commands: [
-      makinaCommand(context, {
-        id: "makina.stop",
-        title: "Makina stop relevant sessions and runs",
-        slash: "makina-stop",
-        failureTitle: "Makina stop failed",
-        run: runStop,
-      }),
-    ],
-  }))
+  registerMakinaCommands(context, [
+    {
+      id: "makina.stop",
+      title: "Makina stop relevant sessions and runs",
+      slash: "makina-stop",
+      failureTitle: "Makina stop failed",
+      run: runStop,
+    },
+  ])
 }
 
 async function runStop(context: TuiContext): Promise<void> {

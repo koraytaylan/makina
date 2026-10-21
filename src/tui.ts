@@ -21,8 +21,8 @@ import {
 import { type ConfigValues, editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
-  makinaCommand,
   READABLE_TOAST_DURATION_MS,
+  registerMakinaCommands,
   requireRepositoryRoot,
   showCancelledToast,
 } from "./tuiCommand.ts"
@@ -49,18 +49,15 @@ export default Plugin.define({
     registerStopCommand(context)
     const unregisterDashboard = registerMakinaDashboard(context)
     const unregisterProgress = registerFactoryProgress(context)
-    context.keymap.layer(() => ({
-      mode: "global",
-      commands: [
-        makinaCommand(context, {
-          id: "makina.config",
-          title: "Makina factory settings",
-          slash: "makina-config",
-          failureTitle: "Makina config failed",
-          run: runConfig,
-        }),
-      ],
-    }))
+    registerMakinaCommands(context, [
+      {
+        id: "makina.config",
+        title: "Makina factory settings",
+        slash: "makina-config",
+        failureTitle: "Makina config failed",
+        run: runConfig,
+      },
+    ])
     return () => {
       unregisterDashboard()
       unregisterProgress()

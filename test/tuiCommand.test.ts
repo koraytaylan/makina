@@ -2,13 +2,14 @@ import { expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { ToastOptions } from "@opencode/plugin/tui/context"
+import type { KeymapCommand, ToastOptions } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { gitOk } from "../src/git.ts"
 import {
   invokingLocation,
   makinaCommand,
   READABLE_TOAST_DURATION_MS,
+  registerMakinaCommands,
   requireRepositoryRoot,
 } from "../src/tuiCommand.ts"
 
@@ -64,6 +65,40 @@ test("a Makina command passes its context to the body", async () => {
     },
   }).run()
   expect(await received.promise).toBe(context)
+})
+
+test("Makina commands register as one global layer of grouped commands that toast failures", async () => {
+  const { context, toasts } = toastContext()
+  const layers: (() => { mode?: string; commands: KeymapCommand[] })[] = []
+  const keyed = {
+    ...context,
+    keymap: { layer: (registered: (typeof layers)[number]) => layers.push(registered) },
+  } as unknown as TuiContext
+  registerMakinaCommands(keyed, [
+    {
+      id: "makina.one",
+      title: "One",
+      slash: "makina-one",
+      failureTitle: "unused",
+      run: () => Promise.resolve(),
+    },
+    {
+      id: "makina.two",
+      title: "Two",
+      slash: "makina-two",
+      failureTitle: "Two failed",
+      run: () => Promise.reject(new Error("bust")),
+    },
+  ])
+  expect(layers).toHaveLength(1)
+  const layer = layers[0]!()
+  expect(layer.mode).toBe("global")
+  expect(layer.commands.map((command) => [command.id, command.slash, command.group])).toEqual([
+    ["makina.one", { name: "makina-one" }, "Makina"],
+    ["makina.two", { name: "makina-two" }, "Makina"],
+  ])
+  layer.commands[1]!.run()
+  expect(await toasts).toEqual({ title: "Two failed", message: "bust", variant: "error" })
 })
 
 test("the invoking location prefers the attached location over the host default", () => {

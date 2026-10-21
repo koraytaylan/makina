@@ -17,7 +17,6 @@ import {
   type DashboardPlan,
   type DashboardTask,
   executionMayBeLive,
-  isTaskPacketPath,
   loadDashboardPlans,
   runReason,
   sameDashboardPlans,
@@ -59,11 +58,15 @@ import {
 } from "./dashboardWaves.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { ignoreRejection } from "./noop.ts"
-import { invokingLocation, makinaCommand, READABLE_TOAST_DURATION_MS } from "./tuiCommand.ts"
+import {
+  invokingLocation,
+  READABLE_TOAST_DURATION_MS,
+  registerMakinaCommands,
+} from "./tuiCommand.ts"
 import type { ModelRef } from "./types.ts"
 
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
-/** How long the model-required refusal toast stays visible; longer than default so its explanation can be read. */
+/** Sidebar suffix for a plan still on an unapproved planning branch. */
 const PLAN_ENTRY_PENDING_SUFFIX = " · pending"
 const PLAN_ENTRY_DRAFT_SUFFIX = " · draft"
 const PLAN_ENTRY_INVALID_SUFFIX = " · invalid"
@@ -264,6 +267,23 @@ function dashboardTheme(context: TuiContext): DashboardTheme {
  * hide, since its counts come from that partial record; callers bound the
  * label to their width.
  */
+/**
+ * Whether a live run's checkpoint phase only repeats the word its execution
+ * label was derived from (`running · running`, `stop requested · stopping`).
+ * Any other phase adds information and is kept: `integrating` or `registered`
+ * under `running`, and `running` under `stop requested` while a stop marker
+ * exists but the checkpoint has not yet moved to stopping.
+ */
+function phaseRepeatsExecution(
+  execution: DashboardPlan["execution"],
+  phase: NonNullable<DashboardPlan["checkpoint"]>["phase"],
+): boolean {
+  return (
+    (execution === "running" && phase === "running") ||
+    (execution === "stop requested" && phase === "stopping")
+  )
+}
+
 function executionLabel(plan: DashboardPlan): string {
   const phase = plan.checkpoint?.phase
   if (plan.execution === "running" || plan.execution === "stop requested") {
@@ -272,7 +292,7 @@ function executionLabel(plan: DashboardPlan): string {
       .map(([id, state]) => `${id} (${state.stage})`)
     const parts = [
       plan.execution,
-      ...(phase ? [phase] : []),
+      ...(phase && !phaseRepeatsExecution(plan.execution, phase) ? [phase] : []),
       ...(active.length > 0 ? [active.join(", ")] : []),
       ...(plan.checkpointError
         ? [`checkpoint unreadable: ${truncateReason(plan.checkpointError)}`]
@@ -915,7 +935,7 @@ function fileTreeOption(
   const file = plan?.files[fileIndex]
   return {
     name: truncateLabel(`  ${file?.path ?? "unknown file"}`, labelLimit),
-    description: file && isTaskPacketPath(file.path) ? "Task packet" : "Plan document",
+    description: "Plan document",
   }
 }
 
@@ -1624,19 +1644,16 @@ export function registerMakinaDashboard(context: TuiContext): () => void {
       </Show>
     ),
   })
-  context.keymap.layer(() => ({
-    mode: "global",
-    commands: [
-      makinaCommand(context, {
-        id: "makina.dashboard.open",
-        title: "Open Makina dashboard",
-        slash: "makina",
-        failureTitle: "Could not open Makina",
-        run: (current) =>
-          openDashboardTab(current, panelName, dashboardSessions, saveDashboardSessions),
-      }),
-    ],
-  }))
+  registerMakinaCommands(context, [
+    {
+      id: "makina.dashboard.open",
+      title: "Open Makina dashboard",
+      slash: "makina",
+      failureTitle: "Could not open Makina",
+      run: (current) =>
+        openDashboardTab(current, panelName, dashboardSessions, saveDashboardSessions),
+    },
+  ])
   return unregister
 }
 

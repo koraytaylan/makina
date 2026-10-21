@@ -47,6 +47,21 @@ export function makinaCommand(context: TuiContext, spec: MakinaCommandSpec): Key
   }
 }
 
+/**
+ * Register Makina commands as one global keymap layer, each built with
+ * {@link makinaCommand} so every entry shares the group, palette and slash
+ * shape and reports a rejected body as an error toast.
+ */
+export function registerMakinaCommands(
+  context: TuiContext,
+  specs: readonly MakinaCommandSpec[],
+): void {
+  context.keymap.layer(() => ({
+    mode: "global",
+    commands: specs.map((spec) => makinaCommand(context, spec)),
+  }))
+}
+
 /** Tell the user a settings dialog was cancelled before anything was written. */
 export function showCancelledToast(context: TuiContext): void {
   context.ui.toast.show({ message: "Cancelled — nothing written", variant: "info" })

@@ -1023,8 +1023,64 @@ test("a live run names every in-flight task, not only the first", async () => {
   )
   await writeFile(join(directory, "run.lock"), "running-session")
   await renderDashboard()
-  const frame = await waitFrame("Execution: running · running · b (develop), c (review)")
+  const frame = await waitFrame("Execution: running · b (develop), c (review)")
   expect(frame).not.toContain("a (done)")
+  expect(frame).not.toContain("running · running")
+})
+
+test("a live run keeps a checkpoint phase that differs from its execution label", async () => {
+  await fixture([packet("a", "Ash"), packet("b", "Birch")])
+  const directory = join(root, ".makina/factory", SLUG)
+  await mkdir(directory, { recursive: true })
+  await writeFile(
+    join(directory, "state.json"),
+    JSON.stringify({
+      slug: SLUG,
+      phase: "integrating",
+      planDir: join(root, "docs/plans", SLUG),
+      baseBranch: "develop",
+      base: FIXTURE_BASE_OID,
+      planBranch: "plan/widget",
+      integrationWorktree: root,
+      startedAt: 0,
+      updatedAt: 0,
+      tasks: {
+        a: checkpointTask("done", "a"),
+        b: checkpointTask("done", "b"),
+      },
+    } satisfies Checkpoint),
+  )
+  await writeFile(join(directory, "run.lock"), "running-session")
+  await renderDashboard()
+  await waitFrame("Execution: running · integrating")
+})
+
+test("a stopping run does not repeat its stop phase after the stop label", async () => {
+  await fixture([packet("a", "Ash"), packet("b", "Birch")])
+  const directory = join(root, ".makina/factory", SLUG)
+  await mkdir(directory, { recursive: true })
+  await writeFile(
+    join(directory, "state.json"),
+    JSON.stringify({
+      slug: SLUG,
+      phase: "stopping",
+      planDir: join(root, "docs/plans", SLUG),
+      baseBranch: "develop",
+      base: FIXTURE_BASE_OID,
+      planBranch: "plan/widget",
+      integrationWorktree: root,
+      startedAt: 0,
+      updatedAt: 0,
+      tasks: {
+        a: checkpointTask("done", "a"),
+        b: checkpointTask("develop", "b"),
+      },
+    } satisfies Checkpoint),
+  )
+  await writeFile(join(directory, "run.lock"), "running-session")
+  await renderDashboard()
+  const frame = await waitFrame("Execution: stop requested · b (develop)")
+  expect(frame).not.toContain("stopping")
 })
 
 /** Let pending promise callbacks and a few render frames run. */

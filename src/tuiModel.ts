@@ -1,4 +1,4 @@
-import type { DialogSelectOption, KeymapCommand } from "@opencode/plugin/tui/context"
+import type { DialogSelectOption } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { compareCodeUnits } from "./compare.ts"
 import {
@@ -11,7 +11,8 @@ import {
 import { editedAllRoleModels, editedRoleModel } from "./configModelEdit.ts"
 import {
   invokingLocation,
-  makinaCommand,
+  type MakinaCommandSpec,
+  registerMakinaCommands,
   requireRepositoryRoot,
   showCancelledToast,
 } from "./tuiCommand.ts"
@@ -35,33 +36,27 @@ interface CatalogModel {
 
 /** Register matching per-role pickers plus an all-roles reset using documented CLI plugin APIs. */
 function registerRoleModelPickers(context: TuiContext): void {
-  context.keymap.layer(() => ({
-    mode: "global",
-    commands: [
-      ...MODEL_ROLES.map((role) => roleModelCommand(context, role)),
-      modelResetCommand(context),
-    ],
-  }))
+  registerMakinaCommands(context, [...MODEL_ROLES.map(roleModelCommand), modelResetCommand()])
 }
 
-function roleModelCommand(context: TuiContext, role: ModelRole): KeymapCommand {
-  return makinaCommand(context, {
+function roleModelCommand(role: ModelRole): MakinaCommandSpec {
+  return {
     id: `makina.${role}-model`,
     title: `Makina ${ROLE_LABELS[role]} model`,
     slash: `makina-${role}-model`,
     failureTitle: `${ROLE_LABELS[role]} model failed`,
     run: (current) => runRoleModelPicker(current, role),
-  })
+  }
 }
 
-function modelResetCommand(context: TuiContext): KeymapCommand {
-  return makinaCommand(context, {
+function modelResetCommand(): MakinaCommandSpec {
+  return {
     id: "makina.model-reset",
     title: "Makina model reset",
     slash: "makina-model-reset",
     failureTitle: "Makina model reset failed",
     run: resetRoleModels,
-  })
+  }
 }
 
 /** Remove every role override in one edit so all roles inherit the main chat model. */
