@@ -8,6 +8,7 @@ import {
   checkoutRoot,
   type DashboardPlan,
   type DashboardTask,
+  isTaskPacketPath,
   loadDashboardPlans,
   readPlanTasks,
   runReason,
@@ -932,6 +933,23 @@ test("orders task packets by code units, independently of the host locale", asyn
     "tasks/Task-B.md",
     "tasks/task-a.md",
   ])
+})
+
+test("the dashboard, footer and tree agree that a bare `tasks/.md` is a task packet", async () => {
+  root = join(tmpdir(), `makina-dashboard-bare-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
+  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  const planDir = join(root, "docs", "plans", "0001-bare")
+  await mkdir(join(planDir, "tasks", "notes"), { recursive: true })
+  await writeFile(join(planDir, "tasks", ".md"), "---\nid: bare\n---\n")
+  await writeFile(join(planDir, "tasks", "notes", "nested.md"), "---\nid: nested\n---\n")
+  const [plan] = await loadDashboardPlans(root)
+  expect(plan?.tasks.map((task) => task.filePath)).toEqual(["tasks/.md"])
+  expect((await readPlanTasks(planDir)).tasks.map((task) => task.filePath)).toEqual(["tasks/.md"])
+  expect(isTaskPacketPath("tasks/.md")).toBe(true)
+  expect(isTaskPacketPath("tasks/notes/nested.md")).toBe(false)
+  expect(isTaskPacketPath("Tasks/a.md")).toBe(false)
+  expect(plan?.files.map((file) => file.path)).toEqual(["tasks/.md", "tasks/notes/nested.md"])
 })
 
 test("requests a safe stop only when a run lock exists", async () => {

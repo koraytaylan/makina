@@ -159,15 +159,26 @@ export interface ObservedRunState {
   lockError?: string
 }
 
-/** Exact lowercase `tasks/` directory, like every tree and footer reader; any extension case. */
-const TASK_PACKET_PATTERN = new RegExp(`^${TASK_PACKETS_DIRECTORY}/(?<file>[^/]+\\.[Mm][Dd])$`, "u")
+/**
+ * The packet file name of a direct `tasks/<file>.md` path, matched exactly as the
+ * strict loader lists packets: the lowercase `tasks/` directory and any extension case.
+ */
+function taskPacketFile(path: string): string | undefined {
+  const [directory, file, nested] = path.split("/")
+  return directory === TASK_PACKETS_DIRECTORY &&
+    nested === undefined &&
+    file !== undefined &&
+    markdownFileCandidatePattern.test(file)
+    ? file
+    : undefined
+}
 
 /**
  * True only for a direct `tasks/<file>.md` packet; markdown nested deeper under
  * `tasks/` is an ordinary plan document, never a task, so it stays listed.
  */
 export function isTaskPacketPath(path: string): boolean {
-  return TASK_PACKET_PATTERN.test(path)
+  return taskPacketFile(path) !== undefined
 }
 
 /** Entry identity and labels for a directory whose listing failed for a reason other than absence. */
@@ -240,12 +251,13 @@ function displayTask(file: string, text: string, checkpoint?: Checkpoint): Dashb
   }
 }
 
-/** Parse direct `tasks/*.md` packets (any extension case) in filename order. */
-function packetTasks(
-  packets: { file: string; content: string }[],
-  checkpoint?: Checkpoint,
-): DashboardTask[] {
-  return packets
+/** Parse the direct `tasks/*.md` packets among a plan's documents in filename order. */
+function packetTasks(files: readonly DashboardFile[], checkpoint?: Checkpoint): DashboardTask[] {
+  return files
+    .flatMap((document) => {
+      const file = taskPacketFile(document.path)
+      return file === undefined ? [] : [{ file, content: document.content }]
+    })
     .toSorted((left, right) => compareCodeUnits(left.file, right.file))
     .map(({ file, content }) => displayTask(file, content, checkpoint))
 }
@@ -264,33 +276,8 @@ export interface PlanTaskRead {
  * reported in `readError`, and an unreadable packet stays listed with unknown status.
  */
 export async function readPlanTasks(planDir: string): Promise<PlanTaskRead> {
-  const tasksDir = join(planDir, TASK_PACKETS_DIRECTORY)
-  const failures: string[] = []
-  let entries: Dirent[]
-  try {
-    entries = await readdir(tasksDir, { withFileTypes: true })
-  } catch (error) {
-    if (!isMissingFileError(error)) {
-      failures.push(`${TASK_PACKETS_DIRECTORY}: ${errorMessage(error)}`)
-    }
-    entries = []
-  }
-  const packets = await Promise.all(
-    entries
-      .filter((entry) => entry.isFile() && markdownFileCandidatePattern.test(entry.name))
-      .map(async (entry) => {
-        const read = await readDocument(join(tasksDir, entry.name))
-        if (read === undefined) {
-          return []
-        }
-        if (read.unreadable !== undefined) {
-          failures.push(`${TASK_PACKETS_DIRECTORY}/${entry.name}: ${read.unreadable}`)
-        }
-        return [{ file: entry.name, content: read.content }]
-      }),
-  )
-  const readError = planReadError(failures)
-  return { tasks: packetTasks(packets.flat()), ...(readError ? { readError } : {}) }
+  const { files, readError } = await readPlanFiles(planDir, TASK_PACKETS_DIRECTORY)
+  return { tasks: packetTasks(files), ...(readError ? { readError } : {}) }
 }
 
 /** Count runnable tasks complete, including landed work from an earlier run. */
@@ -370,11 +357,7 @@ async function readPlan(
   const statusFile = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)
   const statusText = statusFile?.content ?? ""
   const heading = statusText.match(planTitlePattern)
-  const packets = files.flatMap((file) => {
-    const packet = TASK_PACKET_PATTERN.exec(file.path)?.groups?.file
-    return packet ? [{ file: packet, content: file.content }] : []
-  })
-  const tasks = packetTasks(packets, checkpoint)
+  const tasks = packetTasks(files, checkpoint)
   const observed = staged ? undefined : await observeRunState(root, slug, checkpoint)
   return {
     slug,
@@ -468,9 +451,12 @@ function planReadError(failures: readonly string[]): string | undefined {
  * directory and file fails in isolation: absence (a plan removed between
  * listing and reading) is silent, while any other failure keeps the readable
  * documents, marks an unreadable file instead of showing it as empty, and is
- * named in `readError`.
+ * named in `readError`. A `subdirectory` limits the read to its direct documents.
  */
-async function readPlanFiles(dir: string): Promise<{ files: DashboardFile[]; readError?: string }> {
+async function readPlanFiles(
+  dir: string,
+  subdirectory = "",
+): Promise<{ files: DashboardFile[]; readError?: string }> {
   const failures: string[] = []
   const paths: string[] = []
   const walk = async (absolute: string, prefix: string): Promise<void> => {
@@ -486,7 +472,7 @@ async function readPlanFiles(dir: string): Promise<{ files: DashboardFile[]; rea
     await Promise.all(
       entries.map(async (entry) => {
         const path = prefix ? `${prefix}/${entry.name}` : entry.name
-        if (entry.isDirectory()) {
+        if (entry.isDirectory() && subdirectory === "") {
           await walk(join(absolute, entry.name), path)
         } else if (entry.isFile() && markdownFileCandidatePattern.test(entry.name)) {
           paths.push(path)
@@ -494,7 +480,7 @@ async function readPlanFiles(dir: string): Promise<{ files: DashboardFile[]; rea
       }),
     )
   }
-  await walk(dir, "")
+  await walk(join(dir, subdirectory), subdirectory)
   const files = await Promise.all(
     planDocOrder(paths).map(async (path): Promise<DashboardFile[]> => {
       const read = await readDocument(join(dir, path))
