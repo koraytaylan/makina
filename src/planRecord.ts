@@ -300,7 +300,11 @@ export function repairedPlanDocument(
     return text
   }
   const base = factoryRunsSections(text)
-  const runs = appendsTo(notes.runs, base.runs) ? notes.runs : base.runs
+  // Without appended run notes the approved record is already the repaired one, kept byte for byte.
+  if (notes.runs.trimEnd() === base.runs.trimEnd() || !appendsTo(notes.runs, base.runs)) {
+    return text
+  }
+  const runs = notes.runs
   const after = base.after === "" ? "" : `${eol}${base.after}`
   return `${base.before.trimEnd()}${eol}${eol}${base.heading ?? notes.heading}${runs.trimEnd()}${eol}${after}`
 }

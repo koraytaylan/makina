@@ -25,6 +25,8 @@ const NEW_RUNS_SECTION = /^\n## Factory runs\n\n- \S+ \S+ — completed\n$/u
 /** A CRLF runs section with a stamped entry appended before the following section. */
 const CRLF_RUN_BEFORE_SECTION =
   /^# Status\r\n\r\n## Factory runs\r\n\r\n- old\r\n- \S+ \S+ — new\r\n\r\n## Notes\r\n$/u
+/** A stamped CRLF entry filling a runs section that was empty before the following section. */
+const CRLF_RUN_INTO_EMPTY_SECTION = /^# S\r\n\r\n## Factory runs\r\n- \S+ \S+ — run\r\n\r\n## Notes\r\nx\r\n$/u
 /** A CRLF runs section created at the end of a document ending in a blank line. */
 const CRLF_NEW_RUNS_SECTION = /^# Status\r\n\r\n## Factory runs\r\n\r\n- \S+ \S+ — first\r\n$/u
 
@@ -551,6 +553,17 @@ describe("status writers keep a CRLF record's line endings", () => {
     await writeFile(path, crlf("# Status\n\n"))
     await recordPlanRun(planDir, "first")
     expect(await readFile(path, "utf8")).toMatch(CRLF_NEW_RUNS_SECTION)
+  })
+
+  test("recordPlanRun fills an empty CRLF runs section without doubling its carriage return", async () => {
+    const planDir = await scratch()
+    const path = join(planDir, "STATUS.md")
+    await writeFile(path, "# S\r\n\r\n## Factory runs\r\n## Notes\r\nx\r\n")
+    await recordPlanRun(planDir, "run")
+    const text = await readFile(path, "utf8")
+    expect(text).not.toContain("\r\r\n")
+    expect(text.replaceAll("\r\n", "")).not.toMatch(/[\r\n]/u)
+    expect(text).toMatch(CRLF_RUN_INTO_EMPTY_SECTION)
   })
 
   test("writeStatusMarker adds a CRLF header to a CRLF document", async () => {

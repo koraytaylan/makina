@@ -65,7 +65,8 @@ const tableDelimiterCellPattern = /^:?-+:?$/u
 // A GFM table cell separator: a pipe not escaped, so it follows an even number (possibly zero) of backslashes.
 const tableCellSeparatorPattern = /(?<=(?:^|[^\\])(?:\\\\)*)\|/u
 // The host-owned STATUS.md run log heading, anchored to a whole line rather than any mention of it.
-const factoryRunsHeadingPattern = /^## Factory runs[ \t]*\r?$/mu
+// The line's CR stays out of the match, so the section body begins with the complete CRLF break.
+const factoryRunsHeadingPattern = /^## Factory runs[ \t]*(?=\r?$)/mu
 // A level-one or level-two Markdown heading closes the section above it; deeper headings nest inside.
 const sectionHeadingPattern = /^#{1,2}[ \t]/mu
 

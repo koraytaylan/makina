@@ -625,6 +625,14 @@ test("repairing a CRLF STATUS.md runs section never mixes in bare LF lines", () 
   expect(repaired).not.toMatch(BARE_LINE_FEED)
 })
 
+test("repairing an unchanged CRLF STATUS.md with an empty runs section returns it byte-identical", () => {
+  const statusPath = join(PLAN_REL, "STATUS.md")
+  const record = "# S\r\n\r\n## Factory runs\r\n## Notes\r\nx\r\n"
+  const repaired = repairedPlanDocument(statusPath, record, record, PLAN_REL)
+  expect(repaired).not.toContain("\r\r\n")
+  expect(repaired).toBe(record)
+})
+
 /** Convert LF text to CRLF. */
 function crlf(text: string): string {
   return text.replaceAll("\n", "\r\n")
