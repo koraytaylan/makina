@@ -100,8 +100,11 @@ never project files, index or HEAD; initial lockfile generation belongs to the
 architect implementation, not read-only preparation in later fresh worktrees.
 PLAN.md execution_checks must cover every pending task exactly once and include
 a separate architect tasks: ["$integration"] witness without shell actions.
-Its command must exactly equal one of the commands declared in PLAN.md checks;
-a probe script or generic environment check is not an approved integration witness.
+With source-specific constraints covering $integration, its command may be a
+narrow probe whose named constraint checks exercise the real joint baseline
+sources; without constraints (legacy), its command must exactly equal one of the
+commands declared in PLAN.md checks. A generic environment check is never an
+approved integration witness.
 Each entry uses name, tasks, role, command, optional fixtures [{source, target}]
 and optional actions (named task-scoped commands, architect-owned tasks only).
 Fixture sources are committed plan artifacts; targets must be owned by every
