@@ -19,7 +19,12 @@ import {
 } from "./git.ts"
 import { trailingNewlinesPattern } from "./patterns.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./plan.ts"
-import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
+import {
+  isFiniteNumber,
+  isNonNegativeSafeInteger,
+  isPlainRecord,
+  isPositiveSafeInteger,
+} from "./record.ts"
 import { createKeyedSerializer } from "./sequential.ts"
 import {
   CHECKPOINT_PHASES,
@@ -398,10 +403,8 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     typeof record.base === "string" &&
     OBJECT_ID_PATTERN.test(record.base) &&
     memberOf(CHECKPOINT_PHASE_SET, record.phase) &&
-    typeof record.startedAt === "number" &&
-    Number.isFinite(record.startedAt) &&
-    typeof record.updatedAt === "number" &&
-    Number.isFinite(record.updatedAt) &&
+    isFiniteNumber(record.startedAt) &&
+    isFiniteNumber(record.updatedAt) &&
     isPlainRecord(record.tasks) &&
     (record.stopReason === undefined || typeof record.stopReason === "string") &&
     (record.failureReason === undefined || typeof record.failureReason === "string") &&
@@ -607,7 +610,7 @@ export function parseLockOwner(text: string): LockOwner {
     return { parseError: error }
   }
   const pid = isPlainRecord(owner) ? owner.pid : undefined
-  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return { ownerless: true }
+  if (!isPositiveSafeInteger(pid)) return { ownerless: true }
   return { pid }
 }
 

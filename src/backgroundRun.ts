@@ -11,7 +11,7 @@ import { slugDir } from "./checkpoint.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { noop } from "./noop.ts"
-import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
+import { isFiniteNumber, isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 
 interface BackgroundRun {
   /** Repository root whose plan this run executes; locates its resume marker. */
@@ -93,13 +93,12 @@ export function readAutoResumeMarker(root: string, slug: string): AutoResumeMark
     const record = JSON.parse(readFileSync(autoResumePath(root, slug), "utf8")) as unknown
     if (!isPlainRecord(record)) return undefined
     if (
-      typeof record.at !== "number" ||
-      !Number.isFinite(record.at) ||
-      !isNonNegativeSafeInteger(record.attempts) ||
-      typeof record.reason !== "string"
+      isFiniteNumber(record.at) &&
+      isNonNegativeSafeInteger(record.attempts) &&
+      typeof record.reason === "string"
     )
-      return undefined
-    return { at: record.at, attempts: record.attempts, reason: record.reason }
+      return { at: record.at, attempts: record.attempts, reason: record.reason }
+    return undefined
   } catch {
     return undefined
   }

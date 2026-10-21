@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { isNonNegativeSafeInteger, isPlainRecord } from "../src/record.ts"
+import { isFiniteNumber, isNonNegativeSafeInteger, isPlainRecord } from "../src/record.ts"
 
 test.each([
   { value: {}, expected: true },
@@ -28,4 +28,17 @@ test.each([
   { value: undefined, expected: false },
 ])("accepts %j as a counter only when it is a safe non-negative integer", ({ value, expected }) => {
   expect(isNonNegativeSafeInteger(value)).toBe(expected)
+})
+
+test.each([
+  { value: 0, expected: true },
+  { value: -1.5, expected: true },
+  { value: Number.MAX_VALUE, expected: true },
+  { value: Number.NaN, expected: false },
+  { value: Number.POSITIVE_INFINITY, expected: false },
+  { value: Number.NEGATIVE_INFINITY, expected: false },
+  { value: "1", expected: false },
+  { value: null, expected: false },
+])("accepts %j as a timestamp only when it is a finite number", ({ value, expected }) => {
+  expect(isFiniteNumber(value)).toBe(expected)
 })

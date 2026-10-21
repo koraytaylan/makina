@@ -5,12 +5,12 @@ import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing, writeFileAtomic } from "./fsPath.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { modelReferencePattern } from "./patterns.ts"
-import { isPlainRecord } from "./record.ts"
+import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { MAX_GATE_TIMEOUT_MS } from "./runShell.ts"
 import { type FactoryConfig, LAND_STRATEGIES, type LandStrategy } from "./types.ts"
 
 export type { LandStrategy }
-export { LAND_STRATEGIES }
+export { isPositiveSafeInteger, LAND_STRATEGIES }
 
 /** Refusal text naming every accepted `land_strategy`, shared by parsing and editing. */
 export const LAND_STRATEGY_REQUIREMENT = `land_strategy must be ${LAND_STRATEGIES.map((s) => `'${s}'`).join(" or ")}`
@@ -18,11 +18,6 @@ export const LAND_STRATEGY_REQUIREMENT = `land_strategy must be ${LAND_STRATEGIE
 /** Whether `value` names an accepted land strategy (exact members only, never inherited names). */
 export function isLandStrategy(value: unknown): value is LandStrategy {
   return typeof value === "string" && (LAND_STRATEGIES as readonly string[]).includes(value)
-}
-
-/** Whether `value` is an integer of at least 1 that a JavaScript number represents exactly. */
-export function isPositiveSafeInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1
 }
 
 /**

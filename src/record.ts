@@ -7,3 +7,13 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
 export function isNonNegativeSafeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 }
+
+/** Whether a value is an integer of at least 1 that a JavaScript number represents exactly. */
+export function isPositiveSafeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1
+}
+
+/** Whether a value is a finite number, as every persisted timestamp must be. */
+export function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value)
+}
