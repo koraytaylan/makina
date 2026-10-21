@@ -537,8 +537,9 @@ The plan directory follows the Makina authoring contract
 (`PLAN.md` with frontmatter `objective`, `depends_on`, `status`, the plan-level
 scope below it, `ARCHITECTURE.md` with `## Invariants` / `## State` /
 `## Untrusted inputs`, `STATUS.md`, and `tasks/WWSS-*.md` with frontmatter
-`id`, `title`, `workstream`, `kind`, `depends_on`, `gated: false`, `touches`,
-`status`, `merged_as`, ordered `**Steps:**`, and exactly one falsifiable
+`id`, `title`, `workstream` (a quoted four-digit string such as `"0100"`), `kind`,
+`depends_on`, `gated: false`, `touches`, `status`, `merged_as`, ordered
+`**Steps:**`, and exactly one falsifiable
 `- **Done when:**`). Historical monolithic task-list plans are refused, not
 executed. Authored plans must contain only unattended factory implementation:
 the contract forbids gated tasks, work assigned to an external owner, human
