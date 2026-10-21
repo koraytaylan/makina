@@ -37,6 +37,11 @@ const tomlTableHeaderPattern = /^\s*\[/u
 // later Markdown horizontal rule can never be mistaken for the closing delimiter of an empty block.
 const frontmatterHeaderPattern = /^---\r?\n(?:---|(?<frontmatter>[\s\S]*?)\r?\n---)(?:\r?\n|$)/u
 const markdownExtensionPattern = /\.md$/u
+// The case-insensitive Markdown candidate contract plan loading and the dashboard share: a
+// mis-cased `.MD` packet reaches the filename contract and fails loudly, never silently dropped.
+const markdownFileCandidatePattern = /\.md$/iu
+// One line break, LF or CRLF.
+const lineBreakPattern = /\r?\n/u
 const planTitlePattern = new RegExp(
   `^# Plan \\d{${PLAN_NUMBER_WIDTH}} — (?<title>.*?)(?: — [^\\n]*)?$`,
   "mu",
@@ -92,7 +97,9 @@ export {
   initCommandPrefixPattern,
   leadingZerosPattern,
   legacyPacketFilenamePattern,
+  lineBreakPattern,
   markdownExtensionPattern,
+  markdownFileCandidatePattern,
   modelReferencePattern,
   numericSlugWordPattern,
   PLAN_NUMBER_WIDTH,

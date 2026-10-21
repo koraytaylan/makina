@@ -13,7 +13,12 @@ import { draftsDir } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { isMissingFileError } from "./fsPath.ts"
 import { branchExists, tryRepositoryRoot } from "./git.ts"
-import { planDirectoryPattern, planTitlePattern, trailingPeriodPattern } from "./patterns.ts"
+import {
+  markdownFileCandidatePattern,
+  planDirectoryPattern,
+  planTitlePattern,
+  trailingPeriodPattern,
+} from "./patterns.ts"
 import { normalizeTaskStatus, readFrontmatter } from "./plan.ts"
 import {
   PLANNING_RECORD_EXTENSION,
@@ -149,7 +154,6 @@ export interface ObservedRunState {
   lockError?: string
 }
 
-const MARKDOWN_FILE_PATTERN = /\.md$/iu
 /** Exact lowercase `tasks/` directory, like every tree and footer reader; any extension case. */
 const TASK_PACKET_PATTERN = new RegExp(`^${TASK_PACKETS_DIRECTORY}/(?<file>[^/]+\\.[Mm][Dd])$`, "u")
 
@@ -212,7 +216,9 @@ function displayTask(file: string, text: string, checkpoint?: Checkpoint): Dashb
     // Keep malformed/historical packets visible in the dashboard.
   }
   const id =
-    typeof frontmatter.id === "string" ? frontmatter.id : file.replace(MARKDOWN_FILE_PATTERN, "")
+    typeof frontmatter.id === "string"
+      ? frontmatter.id
+      : file.replace(markdownFileCandidatePattern, "")
   const runStage = checkpoint?.tasks[id]?.stage
   const publishedStatus = taskStatus(frontmatter.status)
   return {
@@ -266,7 +272,7 @@ export async function readPlanTasks(planDir: string): Promise<PlanTaskRead> {
   }
   const packets = await Promise.all(
     entries
-      .filter((entry) => entry.isFile() && MARKDOWN_FILE_PATTERN.test(entry.name))
+      .filter((entry) => entry.isFile() && markdownFileCandidatePattern.test(entry.name))
       .map(async (entry) => {
         const read = await readDocument(join(tasksDir, entry.name))
         if (read === undefined) {
@@ -451,7 +457,7 @@ async function readPlanFiles(dir: string): Promise<{ files: DashboardFile[]; rea
         const path = prefix ? `${prefix}/${entry.name}` : entry.name
         if (entry.isDirectory()) {
           await walk(join(absolute, entry.name), path)
-        } else if (entry.isFile() && MARKDOWN_FILE_PATTERN.test(entry.name)) {
+        } else if (entry.isFile() && markdownFileCandidatePattern.test(entry.name)) {
           paths.push(path)
         }
       }),

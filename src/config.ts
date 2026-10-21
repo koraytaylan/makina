@@ -268,6 +268,9 @@ function capValue(caps: Record<string, unknown>, tomlKey: string): number | unde
   return cap
 }
 
+/** Every field {@link parseGate} reads from a gate entry; any other key is ignored by it. */
+export const GATE_KEYS = ["name", "command", "scope", "inputs", "timeout_ms"] as const
+
 /** Validate a shell gate before binding it to host-owned execution. */
 export function parseGate(
   gate: unknown,

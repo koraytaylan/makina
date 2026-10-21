@@ -2,13 +2,16 @@ import type { Stats } from "node:fs"
 import { lstat, readdir, readFile } from "node:fs/promises"
 import { basename, isAbsolute, join } from "node:path"
 import { parse as parseYaml } from "yaml"
+import { GATE_KEYS } from "./config.ts"
 import { errorCode, errorMessage } from "./errorMessage.ts"
 import { parseExecutionChecks } from "./executionContract.ts"
 import { isLockfile } from "./git.ts"
 import {
   frontmatterHeaderPattern,
   legacyPacketFilenamePattern,
+  lineBreakPattern,
   markdownExtensionPattern,
+  markdownFileCandidatePattern,
   packetFilenamePattern,
   planDirectoryPattern,
   workstreamNumberPattern,
@@ -71,7 +74,7 @@ const PLAN_KEYS = new Set([
   "execution_checks",
 ])
 /** Every key a proof entry (`checks`, `setup_checks`, `preflight_checks`) defines. */
-const GATE_KEYS = new Set(["name", "command", "scope", "inputs", "timeout_ms"])
+const GATE_KEY_SET = new Set<string>(GATE_KEYS)
 /** PLAN.md proof lists parsed as plain gates; `execution_checks` names its own undeclared fields. */
 const PLAN_GATE_FIELDS = ["checks", "preflight_checks", "setup_checks"] as const
 /** Task-packet proof lists parsed as plain gates. */
@@ -84,7 +87,6 @@ const INVARIANT_CITATION_PATTERN = /\[INV-\d+(?:, ?INV-\d+)*\]/gu
 const FENCE_OPEN_PATTERN = /^[ \t]*(?<marker>`{3,}|~{3,})/u
 /** A fence closer: a bare marker run with nothing but trailing blanks. */
 const FENCE_CLOSE_PATTERN = /^[ \t]*(?<marker>`{3,}|~{3,})[ \t]*$/u
-const LINE_BREAK_PATTERN = /\r?\n/u
 const H2_HEADING_PATTERN = /^##(?!#)/u
 const STEPS_HEADING_PATTERN = /^(?:[-*][ \t]+)?\*\*Steps:\*\*/mu
 const SECTION_BOUNDARY_PATTERN = /^(?:#|(?:[-*][ \t]+)?\*\*[^*\n]+:\*\*)/mu
@@ -97,12 +99,6 @@ const PACKAGE_PROOF_PATTERN =
   /\b(?:cargo (?:test|check) -p|go test \.\/|bun test |pytest |(?:npm|pnpm|yarn)\b[^`\n]*?\s(?:--filter|--workspace|-w)\b)/gu
 const WORD_CHARACTER_PATTERN = /[\p{L}\p{N}_]/u
 const REQUIRED_ARCHITECTURE_SECTIONS = ["Invariants", "State", "Untrusted inputs"]
-/**
- * Packet candidates under `tasks/`, matched case-insensitively so a mis-cased
- * extension (`.MD`) reaches the filename contract and fails loudly instead of
- * silently dropping a task the dashboard still lists.
- */
-const TASK_PACKET_CANDIDATE_PATTERN = /\.md$/iu
 
 /**
  * The task id a packet filename carries under the exact `WWSS-task-id.md`
@@ -314,7 +310,7 @@ function gateEntryKeyIssues(value: unknown, field: string): string[] {
   }
   return value.flatMap((entry, index) =>
     isPlainRecord(entry)
-      ? unknownKeyIssues(entry, GATE_KEYS, "key").map((issue) => `${field}[${index}]: ${issue}`)
+      ? unknownKeyIssues(entry, GATE_KEY_SET, "key").map((issue) => `${field}[${index}]: ${issue}`)
       : [],
   )
 }
@@ -519,7 +515,7 @@ async function loadPlanTasks(
     return { tasks: [], issues: [`${TASK_PACKETS_DIRECTORY}/ is unreadable (${entries})`] }
   }
   const files = entries
-    .filter((name) => TASK_PACKET_CANDIDATE_PATTERN.test(name))
+    .filter((name) => markdownFileCandidatePattern.test(name))
     // Code-unit order, never locale collation: plan.tasks drives scheduling and listings on every host.
     .sort()
   const results = await Promise.all(
@@ -615,7 +611,7 @@ function dependencyCycleIssues(tasks: Task[], byId: Map<string, Task>): string[]
  */
 function proseLines(markdown: string): string[] {
   let opener: string | undefined
-  return markdown.split(LINE_BREAK_PATTERN).filter((line) => {
+  return markdown.split(lineBreakPattern).filter((line) => {
     if (opener === undefined) {
       opener = FENCE_OPEN_PATTERN.exec(line)?.groups?.marker
       return opener === undefined

@@ -1,6 +1,6 @@
 /** Host-owned plan-record guard: restore and verify the plan documents a run must not rewrite. */
 import { gitOk, revParse } from "./git.ts"
-import { frontmatterHeaderPattern } from "./patterns.ts"
+import { frontmatterHeaderPattern, lineBreakPattern } from "./patterns.ts"
 import {
   type Frontmatter,
   frontmatterKeyPattern,
@@ -35,7 +35,6 @@ const PLAN_FACTORY_ENTRIES = [STATUS_ENTRY]
  * record, and each entry spans whole lines, so the stand-in is a line of its own.
  */
 const DROPPED_ENTRY = "\u0000"
-const LINE_BREAK = /\r?\n/u
 const BLANK_LINE = /^\s*$/u
 // Text appended after existing content: nothing, or new lines rather than an extended last line.
 const APPENDED_LINES = /^(?:$|\r?\n)/u
@@ -184,7 +183,7 @@ function withoutFrontmatterKeys(text: string, entries: readonly RegExp[]): strin
     (rest, entry) => rest.replace(entry, () => DROPPED_ENTRY),
     match.groups?.frontmatter ?? "",
   )
-  const kept = block.split(LINE_BREAK).filter((line) => line !== DROPPED_ENTRY)
+  const kept = block.split(lineBreakPattern).filter((line) => line !== DROPPED_ENTRY)
   const body = text.slice(match[0].length)
   // Lines are kept verbatim: blank lines inside a YAML block scalar are content.
   return kept.every((line) => BLANK_LINE.test(line))

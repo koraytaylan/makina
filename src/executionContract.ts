@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
+import { GATE_KEYS } from "./config.ts"
 import { parsePlanChecks, pendingTasks } from "./planChecks.ts"
 import { PLAN_RECORDS_ROOT, planRecordDir, planRecordRelPath } from "./planPaths.ts"
 import { isPlainRecord } from "./record.ts"
@@ -27,9 +28,8 @@ export const EXECUTION_FIXTURE_DIRECTORY = `${EXECUTION_DIRECTORY}/`
  */
 export const EXECUTION_SCRATCH_DIRECTORY = ".makina/lifecycle/"
 
-const GATE_FIELDS = ["name", "command", "timeout_ms", "scope", "inputs"]
-const CHECK_FIELDS = new Set([
-  ...GATE_FIELDS,
+const CHECK_FIELDS = new Set<string>([
+  ...GATE_KEYS,
   "role",
   "tasks",
   "actions",
@@ -39,7 +39,7 @@ const CHECK_FIELDS = new Set([
 ])
 const CONSTRAINT_FIELDS = new Set(["task", "name", "sources", "checks"])
 const FIXTURE_FIELDS = new Set(["source", "target"])
-const PROOF_FIELDS = new Set(GATE_FIELDS)
+const PROOF_FIELDS = new Set<string>(GATE_KEYS)
 const LOCATED = /^execution_checks/u
 /** Undeclared authored keys survive object spreads but never serialization. */
 const UNDECLARED_FIELDS = Symbol("undeclared execution fields")
