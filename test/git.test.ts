@@ -9,6 +9,7 @@ import {
   acquireAll,
   branchHead,
   commitAll,
+  commitTree,
   diffNameOnly,
   git,
   gitCommonDir,
@@ -288,6 +289,24 @@ test("commitAll commits the exact message streamed on standard input", async () 
   expect(await gitOk(root, ["hash-object", "--stdin"], { input: "changed\n" })).toBe(
     await gitOk(root, ["hash-object", "tracked.txt"]),
   )
+})
+
+test("commitTree creates a detached commit with ordered parents and moves no ref, index or file", async () => {
+  const { root } = await repository()
+  const base = await branchHead(root, "main")
+  await writeFile(join(root, "tracked.txt"), "side\n")
+  const side = await commitAll(root, "test: side")
+  const tree = (await gitOk(root, ["rev-parse", `${side}^{tree}`])).trim()
+  const merge = await commitTree(root, tree, [side, base], "test: virtual merge")
+  expect(await gitOk(root, ["rev-list", "--parents", "-n", "1", merge])).toBe(
+    `${merge} ${side} ${base}\n`,
+  )
+  expect((await gitOk(root, ["rev-parse", `${merge}^{tree}`])).trim()).toBe(tree)
+  expect(await gitOk(root, ["log", "-1", "--format=%B", merge])).toBe("test: virtual merge\n\n")
+  expect(await branchHead(root, "main")).toBe(side)
+  expect(await statusClean(root)).toBe(true)
+  const orphan = await commitTree(root, tree, [], "test: parentless")
+  expect((await gitOk(root, ["rev-list", "--parents", "-n", "1", orphan])).trim()).toBe(orphan)
 })
 
 test("only the exact root local settings file is ignored by the cleanliness check", async () => {

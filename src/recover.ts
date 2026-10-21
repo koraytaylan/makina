@@ -13,6 +13,7 @@ import { pathPresent } from "./fsPath.ts"
 import {
   branchExists,
   commitAll,
+  commitTree,
   currentBranch,
   git,
   gitCommonDir,
@@ -262,21 +263,6 @@ async function projectedExecutionRef(
     context,
   )
   return commitTree(root, tree, [head], "chore: disposable execution-record projection")
-}
-
-/**
- * Create a commit object for `tree` without touching any ref, index or working tree.
- * @param parents Parent commits in order; the first is the first parent.
- * @returns The new commit's object ID.
- */
-async function commitTree(
-  cwd: string,
-  tree: string,
-  parents: readonly string[],
-  message: string,
-): Promise<string> {
-  const parentArgs = parents.flatMap((parent) => ["-p", parent])
-  return (await gitOk(cwd, ["commit-tree", tree, ...parentArgs, "-m", message])).trim()
 }
 
 /**

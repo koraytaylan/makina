@@ -351,6 +351,21 @@ export async function gitOk(
 }
 
 /**
+ * Create a commit object for `tree` without touching any ref, index or working tree.
+ * @param parents Parent commits in order; the first is the first parent.
+ * @returns The new commit's object ID.
+ */
+export async function commitTree(
+  cwd: string,
+  tree: string,
+  parents: readonly string[],
+  message: string,
+): Promise<string> {
+  const parentArgs = parents.flatMap((parent) => ["-p", parent])
+  return (await gitOk(cwd, ["commit-tree", tree, ...parentArgs, "-m", message])).trim()
+}
+
+/**
  * Resolve the absolute shared (common) Git directory of the repository containing `cwd`,
  * which every linked worktree of one repository reports identically; throws outside one.
  */

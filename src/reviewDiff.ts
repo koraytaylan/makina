@@ -1,6 +1,7 @@
 import { executionPath } from "./executionContract.ts"
 import {
   branchHead,
+  commitTree,
   diffOmittingLockfiles,
   exitFailure,
   git,
@@ -88,18 +89,7 @@ async function mergeReviewBases(
   }
   if (!(tree && OBJECT_ID_PATTERN.test(tree)))
     throw new Error("Git returned an invalid virtual review tree")
-  return (
-    await gitOk(worktree, [
-      "commit-tree",
-      tree,
-      "-p",
-      left,
-      "-p",
-      right,
-      "-m",
-      "chore: disposable virtual review base",
-    ])
-  ).trim()
+  return await commitTree(worktree, tree, [left, right], "chore: disposable virtual review base")
 }
 
 function omittedReviewPath(path: string, planPath: string): boolean {
