@@ -54,10 +54,14 @@ export async function executionBaselineIssues(
     checkSubjects(check, pending, baselineRef, integrationRef),
   )
   const refs = [...new Set(subjects.map((subject) => subject.ref))]
-  const refIssues = await boundedMap(refs, options.signal, async (ref) =>
-    (await git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{tree}`])).code === 0
-      ? undefined
-      : `execution baseline '${ref}' cannot be inspected; no cited source or fixture can be verified`,
+  const refIssues = await mapBounded(
+    refs,
+    INSPECTION_CONCURRENCY,
+    async (ref) =>
+      (await git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{tree}`])).code === 0
+        ? undefined
+        : `execution baseline '${ref}' cannot be inspected; no cited source or fixture can be verified`,
+    { parent: options.signal },
   )
   const invalid = new Set(refs.filter((_, index) => refIssues[index] !== undefined))
   const recordPrefix = options.allowPlanWorkingTree ? await planRecordPrefix(root, plan) : undefined
@@ -66,8 +70,11 @@ export async function executionBaselineIssues(
     if (!invalid.has(subject.ref)) unique.set(inspectionKey(subject.ref, subject.path), subject)
   }
   const inspected = [...unique.values()]
-  const outcomes = await boundedMap(inspected, options.signal, (subject) =>
-    baselinePathIssue(root, subject, recordPrefix),
+  const outcomes = await mapBounded(
+    inspected,
+    INSPECTION_CONCURRENCY,
+    (subject) => baselinePathIssue(root, subject, recordPrefix),
+    { parent: options.signal },
   )
   const outcome = new Map(
     inspected.map((subject, index) => [inspectionKey(subject.ref, subject.path), outcomes[index]]),
@@ -104,20 +111,6 @@ function checkSubjects(
     label: `execution check '${check.name}' fixture source '${fixture.source}'`,
   }))
   return [...sources, ...fixtures]
-}
-
-/**
- * Map in input order with at most {@link INSPECTION_CONCURRENCY} calls in
- * flight ({@link mapBounded}). Once any call rejects, no further item starts;
- * the first rejection is rethrown only after the calls already in flight
- * settle, so no Git work outlives the returned promise.
- */
-export function boundedMap<T, R>(
-  items: readonly T[],
-  signal: AbortSignal | undefined,
-  work: (item: T) => Promise<R>,
-): Promise<R[]> {
-  return mapBounded(items, INSPECTION_CONCURRENCY, (item) => work(item), { parent: signal })
 }
 
 async function baselinePathIssue(
