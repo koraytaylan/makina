@@ -20,7 +20,6 @@ import {
   resolvedOrchestratorModel,
   resolvedRoleModel,
   runStopRequested,
-  STOP_CAUSE_SUFFIX_SEPARATOR,
   settled,
   stopCause,
 } from "./factoryContext.ts"
@@ -60,9 +59,6 @@ import {
 import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
 import { cleanUpLandedTask } from "./taskRun.ts"
 import type { Checkpoint, Plan } from "./types.ts"
-
-/** Re-exported for the plugin's unload-stop classification. */
-export { STOP_CAUSE_SUFFIX_SEPARATOR }
 
 /** Refusal for a run whose caller was interrupted before the run was admitted. */
 export const INTERRUPTED_BEFORE_START =

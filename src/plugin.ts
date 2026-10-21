@@ -44,10 +44,9 @@ import {
   type FactoryStart,
   INTERRUPTED_BEFORE_START,
   LOCK_RELEASE_FAILED_PREFIX,
-  STOP_CAUSE_SUFFIX_SEPARATOR,
   startFactory,
 } from "./factory.ts"
-import { interruptedCause } from "./factoryContext.ts"
+import { interruptedCause, STOP_CAUSE_SUFFIX_SEPARATOR } from "./factoryContext.ts"
 import { manualResumeAdvice, STOPPED_REPORT_SEPARATOR } from "./factoryFinalize.ts"
 import type { ReadinessModelLookup } from "./feasibility.ts"
 import { repositoryRoot, tryRepositoryRoot } from "./git.ts"
