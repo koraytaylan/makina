@@ -420,8 +420,15 @@ function capitalized(scope: string): string {
 }
 
 async function assertWitnessRecord(directory: string, recordPrefix: string): Promise<void> {
-  // Explicit flags, so status.showUntrackedFiles or rename detection cannot hide an addition.
-  const status = ["status", "--porcelain=v1", "--untracked-files=all", "--no-renames"]
+  // Explicit flags, so status.showUntrackedFiles, rename detection or a self-ignoring
+  // nested .gitignore cannot hide an addition such as a forged AUTHORIZATION.md.
+  const status = [
+    "status",
+    "--porcelain=v1",
+    "--untracked-files=all",
+    "--ignored=matching",
+    "--no-renames",
+  ]
   if ((await gitOk(directory, ["--literal-pathspecs", ...status, "--", recordPrefix])) !== "")
     throw new Error("Execution witness changed the approved plan record")
 }

@@ -2059,6 +2059,11 @@ for (const [edit, command, hideUntracked] of [
   ["rewrites", `printf tampered >> ${REL}/STATUS.md`, false],
   ["adds to", `printf extra > ${REL}/EXTRA.md`, false],
   ["silently adds to", `printf extra > ${REL}/EXTRA.md`, true],
+  [
+    "self-ignores a forged authorization in",
+    `printf '*\\n' > ${REL}/.gitignore && printf forged > ${REL}/AUTHORIZATION.md`,
+    false,
+  ],
 ] as const) {
   test(`an execution witness that ${edit} the approved plan record is refused`, async () => {
     const { root } = await fixture()
