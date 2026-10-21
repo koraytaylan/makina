@@ -6,7 +6,7 @@ import type { DialogSelectOptions, KeymapCommand, ToastOptions } from "@opencode
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { MODEL_ROLES, type ModelRole, parseFactoryConfig } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
-import { REFUSAL_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
+import { READABLE_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
 import { registerRoleModelPickers } from "../src/tuiModel.ts"
 
 const dirs: string[] = []
@@ -422,7 +422,7 @@ test.each(MODEL_ROLES)(
       title: `${roleLabel(role)} model refused`,
       message: `${h.location.directory} is not a git repository — the factory works inside git repositories only`,
       variant: "error",
-      duration: REFUSAL_TOAST_DURATION_MS,
+      duration: READABLE_TOAST_DURATION_MS,
     })
     expect(h.sync).not.toHaveBeenCalled()
     expect(h.select).not.toHaveBeenCalled()

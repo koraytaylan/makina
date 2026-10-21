@@ -7,7 +7,7 @@ import { parseFactoryConfig, readFactoryConfigText } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import plugin from "../src/tui.ts"
-import { REFUSAL_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
+import { READABLE_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
 
 const EXPECTED_CONCURRENCY = 3
 const EDITED_CONCURRENCY = 5
@@ -191,7 +191,7 @@ test("config picker refuses a directory outside a git repository before any dial
     title: "Makina config refused",
     message: expect.stringContaining("is not a git repository"),
     variant: "error",
-    duration: REFUSAL_TOAST_DURATION_MS,
+    duration: READABLE_TOAST_DURATION_MS,
   })
   expect(h.alerts).toEqual([])
   expect(await readFactoryConfigText(root)).toBe("")

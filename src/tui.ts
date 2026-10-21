@@ -13,7 +13,12 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { parseFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from "./config.ts"
 import { type ConfigValues, editedConfig } from "./configEdit.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { makinaCommand, requireRepositoryRoot, showCancelledToast } from "./tuiCommand.ts"
+import {
+  makinaCommand,
+  READABLE_TOAST_DURATION_MS,
+  requireRepositoryRoot,
+  showCancelledToast,
+} from "./tuiCommand.ts"
 import { registerMakinaDashboard } from "./tuiDashboard.tsx"
 import { registerRoleModelPickers } from "./tuiModel.ts"
 import { registerFactoryProgress } from "./tuiProgress.ts"
@@ -21,8 +26,6 @@ import { registerStopCommand } from "./tuiStop.ts"
 import type { FactoryConfig } from "./types.ts"
 
 const MAX_CONCURRENCY_PROMPTS = 3
-/** How long the written-summary toast stays visible. */
-const TOAST_DURATION_MS = 6000
 
 /** TUI entrypoint for guided settings and the plan/factory dashboard. */
 export default Plugin.define({
@@ -246,7 +249,7 @@ function showWrittenToast(context: TuiContext, before: FactoryConfig, after: Fac
     title: "Factory settings written",
     message: summary,
     variant: "success",
-    duration: TOAST_DURATION_MS,
+    duration: READABLE_TOAST_DURATION_MS,
   })
 }
 

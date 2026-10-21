@@ -57,8 +57,11 @@ export function invokingLocation(context: TuiContext): TuiLocation {
   return context.location ?? context.data.location.default()
 }
 
-/** How long a non-repository refusal stays visible, long enough to read the reason. */
-export const REFUSAL_TOAST_DURATION_MS = 6000
+/**
+ * How long a toast stays visible so its message can be read, shared by the
+ * Makina TUI toasts that carry a reason or summary (refusals, written settings).
+ */
+export const READABLE_TOAST_DURATION_MS = 6000
 
 /**
  * The checkout root a settings command acts on, or undefined after one refusal
@@ -76,7 +79,7 @@ export async function requireRepositoryRoot(
       title: refusalTitle,
       message: `${directory} is not a git repository — the factory works inside git repositories only`,
       variant: "error",
-      duration: REFUSAL_TOAST_DURATION_MS,
+      duration: READABLE_TOAST_DURATION_MS,
     })
   }
   return root

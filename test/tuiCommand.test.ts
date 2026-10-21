@@ -8,7 +8,7 @@ import { gitOk } from "../src/git.ts"
 import {
   invokingLocation,
   makinaCommand,
-  REFUSAL_TOAST_DURATION_MS,
+  READABLE_TOAST_DURATION_MS,
   requireRepositoryRoot,
 } from "../src/tuiCommand.ts"
 
@@ -88,7 +88,7 @@ test("the repository requirement resolves a checkout root and refuses anything e
         title: "Example refused",
         message: `${directory} is not a git repository — the factory works inside git repositories only`,
         variant: "error",
-        duration: REFUSAL_TOAST_DURATION_MS,
+        duration: READABLE_TOAST_DURATION_MS,
       },
     ])
     await gitOk(directory, ["init", "-q", "-b", "main"])
