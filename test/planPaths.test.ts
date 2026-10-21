@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -9,6 +9,7 @@ import {
   PLAN_STATUS_DOCUMENT,
   planAuthorizationPath,
   planAuthorizationRelPath,
+  planDocOrder,
   planRecordRelPath,
   planStatusPath,
   rollupPath,
@@ -103,4 +104,26 @@ test("a plan record's relative path is its canonical child path, and an outside 
   await expect(planRecordRelPath(repo, { dir: outside })).rejects.toThrow(
     `plan record must be inside the checkout: ${outside}`,
   )
+})
+
+describe("review ordering", () => {
+  test("planDocOrder puts plan documents first, then task packets, then the rest", () => {
+    expect(
+      planDocOrder([
+        "tasks/0102-b.md",
+        "notes.md",
+        "STATUS.md",
+        "tasks/0101-a.md",
+        "PLAN.md",
+        "ARCHITECTURE.md",
+      ]),
+    ).toEqual([
+      "PLAN.md",
+      "ARCHITECTURE.md",
+      "STATUS.md",
+      "tasks/0101-a.md",
+      "tasks/0102-b.md",
+      "notes.md",
+    ])
+  })
 })

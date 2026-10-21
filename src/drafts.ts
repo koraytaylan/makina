@@ -1,15 +1,10 @@
 import { mkdir, readdir, realpath } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import process from "node:process"
-import { compareCodeUnits } from "./compare.ts"
 import { isGitRepo } from "./git.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { matchesPlanNumber } from "./planNumbers.ts"
-import { PLAN_DOCUMENTS, TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 import { makinaStateHome, repoKey } from "./stateHome.ts"
-
-const TASK_PACKET_SORT_ORDER = 10
-const OTHER_FILE_SORT_ORDER = 20
 
 /**
  * Legacy external draft staging, outside every repository: drafts staged here
@@ -80,19 +75,4 @@ export function matchDraftNames(drafts: string[], arg: string, staging: string):
     }
   }
   return drafts.filter((name) => matchesPlanNumber(name, arg))
-}
-
-/** Return a sorted copy with plan documents before task packets and other files. */
-export function planDocOrder(paths: string[]): string[] {
-  const rank = (path: string): number => {
-    const doc = PLAN_DOCUMENTS.indexOf(path.slice(path.lastIndexOf("/") + 1))
-    if (doc >= 0) {
-      return doc
-    }
-    return path.startsWith(`${TASK_PACKETS_DIRECTORY}/`) ||
-      path.includes(`/${TASK_PACKETS_DIRECTORY}/`)
-      ? TASK_PACKET_SORT_ORDER
-      : OTHER_FILE_SORT_ORDER
-  }
-  return [...paths].sort((a, b) => rank(a) - rank(b) || compareCodeUnits(a, b))
 }

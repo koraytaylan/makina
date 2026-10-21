@@ -1,13 +1,13 @@
 /**
- * Unit tests for the draft staging helpers: per-repository staging keys,
- * argument matching and review ordering.
+ * Unit tests for the draft staging helpers: per-repository staging keys
+ * and argument matching.
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
-import { draftsBase, draftsDir, listDrafts, matchDraftNames, planDocOrder } from "../src/drafts.ts"
+import { draftsBase, draftsDir, listDrafts, matchDraftNames } from "../src/drafts.ts"
 import { PLAN_DOCUMENTS } from "../src/planPaths.ts"
 import { makinaStateHome, repoKey } from "../src/stateHome.ts"
 
@@ -112,27 +112,5 @@ describe("draft argument matching", () => {
     // A non-numeric argument never selects by number prefix.
     expect(matchDraftNames(drafts, "0004-add", staging)).toEqual([])
     expect(matchDraftNames(drafts, "/elsewhere/0004-add-math", staging)).toEqual([])
-  })
-})
-
-describe("review ordering", () => {
-  test("planDocOrder puts plan documents first, then task packets, then the rest", () => {
-    expect(
-      planDocOrder([
-        "tasks/0102-b.md",
-        "notes.md",
-        "STATUS.md",
-        "tasks/0101-a.md",
-        "PLAN.md",
-        "ARCHITECTURE.md",
-      ]),
-    ).toEqual([
-      "PLAN.md",
-      "ARCHITECTURE.md",
-      "STATUS.md",
-      "tasks/0101-a.md",
-      "tasks/0102-b.md",
-      "notes.md",
-    ])
   })
 })

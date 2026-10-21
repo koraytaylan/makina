@@ -5,6 +5,7 @@
  */
 import { realpath } from "node:fs/promises"
 import { isAbsolute, join, relative, sep } from "node:path"
+import { compareCodeUnits } from "./compare.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import type { Plan } from "./types.ts"
 
@@ -36,6 +37,24 @@ export const PLAN_DOCUMENTS: readonly string[] = [
 ]
 /** Directory, relative to a plan's record directory, that holds its task packets. */
 export const TASK_PACKETS_DIRECTORY = "tasks"
+/** Review rank of a task packet, after every {@link PLAN_DOCUMENTS} entry. */
+const TASK_PACKET_SORT_ORDER = 10
+/** Review rank of any other file, after every task packet. */
+const OTHER_FILE_SORT_ORDER = 20
+/** Return a sorted copy with plan documents before task packets and other files. */
+export function planDocOrder(paths: string[]): string[] {
+  const rank = (path: string): number => {
+    const doc = PLAN_DOCUMENTS.indexOf(path.slice(path.lastIndexOf("/") + 1))
+    if (doc >= 0) {
+      return doc
+    }
+    return path.startsWith(`${TASK_PACKETS_DIRECTORY}/`) ||
+      path.includes(`/${TASK_PACKETS_DIRECTORY}/`)
+      ? TASK_PACKET_SORT_ORDER
+      : OTHER_FILE_SORT_ORDER
+  }
+  return [...paths].sort((a, b) => rank(a) - rank(b) || compareCodeUnits(a, b))
+}
 /** File name of one task packet, from the extension-free `file` a task carries. */
 export function taskPacketName(file: string): string {
   return `${file}.md`

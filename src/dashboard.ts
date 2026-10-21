@@ -8,7 +8,7 @@ import {
   stopRequested,
 } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
-import { draftsDir, planDocOrder } from "./drafts.ts"
+import { draftsDir } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { branchExists, tryRepositoryRoot } from "./git.ts"
 import { planDirectoryPattern, planTitlePattern, trailingPeriodPattern } from "./patterns.ts"
@@ -25,6 +25,7 @@ import {
   PLAN_SCOPE_DOCUMENT,
   PLAN_STATUS_DOCUMENT,
   planDirPath,
+  planDocOrder,
   plansDirPath,
   TASK_PACKETS_DIRECTORY,
 } from "./planPaths.ts"
