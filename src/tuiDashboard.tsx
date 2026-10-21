@@ -358,7 +358,9 @@ type DashboardReload = (options?: { poll?: boolean }) => Promise<void>
  * Build the dashboard reload: every explicit reload runs (so one issued right
  * after a run or stop action observes that mutation), results publish in call
  * order (an older load finishing late never replaces a newer snapshot), nothing
- * publishes after disposal, and the selection follows its row's identity.
+ * publishes after disposal, and the selection follows its row's identity. The
+ * returned promise always fulfills: a load failure is published as the header
+ * error through `state.setError`, so callers need no refresh-failure handling.
  */
 function dashboardReloader(options: {
   props: MakinaDashboardProps
@@ -1494,7 +1496,7 @@ async function runSessionId(
 async function requestDashboardStop(options: {
   props: MakinaDashboardProps
   plan: DashboardPlan
-  reload: () => Promise<void>
+  reload: DashboardReload
 }): Promise<void> {
   const { props, plan, reload } = options
   if (!canRequestStop(plan)) {
@@ -1527,7 +1529,7 @@ async function requestDashboardStop(options: {
       message: `${plan.slug} already finished; nothing to stop.`,
       variant: "info",
     })
-    await reloadAfterStop(props, reload)
+    await reload()
     return
   }
   props.context.ui.toast.show({
@@ -1535,26 +1537,7 @@ async function requestDashboardStop(options: {
     message: `${plan.slug} interrupts active role turns and gates, then stops.`,
     variant: "info",
   })
-  await reloadAfterStop(props, reload)
-}
-
-/**
- * Refresh after a settled stop request, reporting a refresh failure on its own
- * so it never rewrites the stop outcome already shown.
- */
-async function reloadAfterStop(
-  props: MakinaDashboardProps,
-  reload: () => Promise<void>,
-): Promise<void> {
-  try {
-    await reload()
-  } catch (cause) {
-    props.context.ui.toast.show({
-      title: "Could not refresh the dashboard",
-      message: errorMessage(cause),
-      variant: "error",
-    })
-  }
+  await reload()
 }
 
 /**
