@@ -34,6 +34,7 @@ import type { TaskOrchestrator } from "./taskOrchestrator.ts"
 import {
   type Checkpoint,
   type FactoryConfig,
+  type FactoryModels,
   type Finding,
   type IntegrationProgress,
   type ModelRef,
@@ -279,8 +280,6 @@ export interface FactoryDeps {
   plan: Plan
   config: FactoryConfig
   invokingSessionID: string
-  /** Resolved main-chat model; task coordinators never inherit a role override. */
-  orchestratorModel?: string
   /** Present only in the host-owned execution context of one task. */
   taskOrchestrator?: TaskOrchestrator
   /** Cancellation of the currently executing task-orchestrator tool. */
@@ -648,30 +647,11 @@ export async function persistFailure(
  * that fails closed rather than letting the catalog default substitute one.
  * @throws {Error} When the role model was never resolved.
  */
-export function resolvedRoleModel(
-  config: FactoryConfig,
-  role: "developer" | "reviewer" | "architect",
-): string {
+export function resolvedRoleModel(config: FactoryConfig, role: keyof FactoryModels): string {
   const model = config.models[role]
   if (!model) {
     throw new Error(
       `refused: the ${role} model was not resolved before dispatch; a role never falls back to a catalog default`,
-    )
-  }
-  return model
-}
-
-/**
- * The run's pinned task-coordinator model. Like {@link resolvedRoleModel}, an
- * absent model is a host invariant breach that refuses before any coordinator
- * session exists, never an empty reference the catalog could resolve to a default.
- * @throws {Error} When the orchestrator model was never resolved.
- */
-export function resolvedOrchestratorModel(deps: Pick<FactoryDeps, "orchestratorModel">): string {
-  const model = deps.orchestratorModel
-  if (!model) {
-    throw new Error(
-      "refused: the orchestrator model was not resolved before dispatch; a role never falls back to a catalog default",
     )
   }
   return model

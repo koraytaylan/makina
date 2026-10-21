@@ -18,7 +18,7 @@ import {
   persistStop,
   promptVerdictWithFormatRetry,
   repairFactoryPlanRecord,
-  resolvedOrchestratorModel,
+  resolvedRoleModel,
   roleSessionLossLabel,
   roleTurnOptions,
   runArchitectScope,
@@ -56,16 +56,17 @@ test("an aborted run's stop cause uses the shared abort-reason wording", () => {
 })
 
 test("the pinned orchestrator model is returned unchanged", () => {
-  expect(resolvedOrchestratorModel({ orchestratorModel: "test/orchestrator-model#high" })).toBe(
-    "test/orchestrator-model#high",
-  )
+  const config = { models: { orchestrator: "test/orchestrator-model#high" } } as FactoryConfig
+  expect(resolvedRoleModel(config, "orchestrator")).toBe("test/orchestrator-model#high")
 })
 
 test("an unresolved orchestrator model refuses instead of passing an empty reference", () => {
   const refusal =
     "refused: the orchestrator model was not resolved before dispatch; a role never falls back to a catalog default"
-  expect(() => resolvedOrchestratorModel({})).toThrow(refusal)
-  expect(() => resolvedOrchestratorModel({ orchestratorModel: "" })).toThrow(refusal)
+  expect(() => resolvedRoleModel({ models: {} } as FactoryConfig, "orchestrator")).toThrow(refusal)
+  expect(() =>
+    resolvedRoleModel({ models: { orchestrator: "" } } as FactoryConfig, "orchestrator"),
+  ).toThrow(refusal)
 })
 
 test("role turn options carry the configured retry policy and exactly the given signal", () => {

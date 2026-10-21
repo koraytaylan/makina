@@ -17,7 +17,6 @@ import {
   persistFailure,
   persistStop,
   repairFactoryPlanRecord,
-  resolvedOrchestratorModel,
   resolvedRoleModel,
   runStopRequested,
   settled,
@@ -79,7 +78,7 @@ export type FactoryStart =
 
 /** Make the resolved role models and a shared-reviewer blind spot visible before work starts. */
 function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): void {
-  const orchestrator = resolvedOrchestratorModel(roleDeps)
+  const orchestrator = resolvedRoleModel(roleDeps.config, "orchestrator")
   const developer = resolvedRoleModel(roleDeps.config, "developer")
   const reviewer = resolvedRoleModel(roleDeps.config, "reviewer")
   const architect = resolvedRoleModel(roleDeps.config, "architect")
@@ -374,11 +373,11 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<RoleModelReso
     kind: "admitted",
     roleDeps: {
       ...deps,
-      orchestratorModel: models.orchestrator,
       config: {
         ...deps.config,
         models: {
           ...configured,
+          orchestrator: models.orchestrator,
           developer: models.developer,
           reviewer: models.reviewer,
           architect: models.architect,

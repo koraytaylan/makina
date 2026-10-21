@@ -23,7 +23,6 @@ import {
   isRecoverableRoleSession,
   MAX_ROLE_SESSION_RECOVERIES,
   promptVerdictWithFormatRetry,
-  resolvedOrchestratorModel,
   resolvedRoleModel,
   reviewerRules,
   roleSessionLossLabel,
@@ -260,7 +259,7 @@ function confirmedDriveError(deps: FactoryDeps, orchestratorId: string, caught: 
 /** Nest task workers under an explicitly titled coordinator, leaving plan-level work in the main chat. */
 async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
   const { deps, task, worktree, tstate, checkpoint } = context
-  const model = resolvedOrchestratorModel(deps)
+  const model = resolvedRoleModel(deps.config, "orchestrator")
   const spawn: SpawnOptions = {
     parentID: deps.invokingSessionID,
     title: `Task orchestrator: ${task.file}`,
