@@ -41,15 +41,20 @@ export const TASK_PACKETS_DIRECTORY = "tasks"
 const TASK_PACKET_SORT_ORDER = 10
 /** Review rank of any other file, after every task packet. */
 const OTHER_FILE_SORT_ORDER = 20
-/** Return a sorted copy with plan documents before task packets and other files. */
+/**
+ * Return a sorted copy of plan-directory-relative, `/`-joined `paths` with the
+ * plan's own documents before its task packets and every other file. Ranking
+ * uses the exact relative path, so a nested fixture named like a plan document
+ * or a file under some other `tasks/` directory is not promoted.
+ */
 export function planDocOrder(paths: string[]): string[] {
+  const packetPrefix = `${TASK_PACKETS_DIRECTORY}/`
   const rank = (path: string): number => {
-    const doc = PLAN_DOCUMENTS.indexOf(path.slice(path.lastIndexOf("/") + 1))
+    const doc = PLAN_DOCUMENTS.indexOf(path)
     if (doc >= 0) {
       return doc
     }
-    return path.startsWith(`${TASK_PACKETS_DIRECTORY}/`) ||
-      path.includes(`/${TASK_PACKETS_DIRECTORY}/`)
+    return path.startsWith(packetPrefix) && !path.slice(packetPrefix.length).includes("/")
       ? TASK_PACKET_SORT_ORDER
       : OTHER_FILE_SORT_ORDER
   }
@@ -142,7 +147,9 @@ export async function canonicalCheckoutChild(
  */
 export async function planRecordRelPath(root: string, plan: Pick<Plan, "dir">): Promise<string> {
   const child = await canonicalCheckoutChild(root, plan.dir)
-  if (child === undefined) throw new Error(`plan record must be inside the checkout: ${plan.dir}`)
+  if (child === undefined) {
+    throw new Error(`plan record must be inside the checkout: ${plan.dir}`)
+  }
   return child.rel
 }
 
@@ -158,7 +165,9 @@ export async function isPublishedPlan(
   root: string,
   plan: { dir: string; slug: string },
 ): Promise<boolean> {
-  if (!planDirectoryPattern.test(plan.slug)) return false
+  if (!planDirectoryPattern.test(plan.slug)) {
+    return false
+  }
   const published = await realpath(planDirPath(root, plan.slug)).catch(() => undefined)
   return published === plan.dir
 }

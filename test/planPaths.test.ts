@@ -126,4 +126,26 @@ describe("review ordering", () => {
       "notes.md",
     ])
   })
+
+  test("planDocOrder ranks by the exact relative path, not a nested basename or tasks dir", () => {
+    expect(
+      planDocOrder([
+        "execution/fixtures/PLAN.md",
+        "notes/tasks/x.md",
+        "tasks/nested/y.md",
+        "tasks/0101-a.md",
+        "STATUS.md",
+        "PLAN.md",
+        "ARCHITECTURE.md",
+      ]),
+    ).toEqual([
+      "PLAN.md",
+      "ARCHITECTURE.md",
+      "STATUS.md",
+      "tasks/0101-a.md",
+      "execution/fixtures/PLAN.md",
+      "notes/tasks/x.md",
+      "tasks/nested/y.md",
+    ])
+  })
 })
