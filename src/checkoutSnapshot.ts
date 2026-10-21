@@ -1,11 +1,11 @@
 import { createHash, type Hash } from "node:crypto"
 import { constants, type Stats } from "node:fs"
-import { lstat, open, readdir, readlink, realpath } from "node:fs/promises"
+import { open, readdir, readlink, realpath } from "node:fs/promises"
 import { join, sep } from "node:path"
 import { PLAN_BRANCH_PREFIX, PLANNING_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { buildDirectory } from "./execution.ts"
-import { isAbsentPathError } from "./fsPath.ts"
+import { isAbsentPathError, lstatIfPresent } from "./fsPath.ts"
 import { git, gitCommonDir, gitOk, revParse, statusClean } from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
@@ -63,20 +63,6 @@ export function frameRecord(hash: Hash, value: string | Uint8Array): void {
   const bytes = typeof value === "string" ? Buffer.from(value) : value
   hash.update(`${bytes.byteLength}:`)
   hash.update(bytes)
-}
-
-/**
- * Status of `path` without following a final link, or undefined only when an
- * error proves it absent (`ENOENT`, or `ENOTDIR` for a non-directory parent
- * component); every other failure, such as `EACCES` or `EIO`, is rethrown.
- */
-export async function lstatIfPresent(path: string): Promise<Stats | undefined> {
-  try {
-    return await lstat(path)
-  } catch (error) {
-    if (isAbsentPathError(error)) return undefined
-    throw error
-  }
 }
 
 /**

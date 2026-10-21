@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { chmod, type FileHandle, open, rename, rm, stat, writeFile } from "node:fs/promises"
+import type { Stats } from "node:fs"
+import { chmod, type FileHandle, lstat, open, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 
 /** Owner read/write only, for host state that other local users must not read. */
@@ -24,6 +25,20 @@ const ABSENT_PATH_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"])
 export function isAbsentPathError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code
   return code !== undefined && ABSENT_PATH_CODES.has(code)
+}
+
+/**
+ * Status of `path` without following a final link, or undefined only when an
+ * error proves it absent (`ENOENT`, or `ENOTDIR` for a non-directory parent
+ * component); every other failure, such as `EACCES` or `EIO`, is rethrown.
+ */
+export async function lstatIfPresent(path: string): Promise<Stats | undefined> {
+  try {
+    return await lstat(path)
+  } catch (error) {
+    if (isAbsentPathError(error)) return undefined
+    throw error
+  }
 }
 
 /**

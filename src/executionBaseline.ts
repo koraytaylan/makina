@@ -1,10 +1,10 @@
 import { join } from "node:path"
-import { lstatIfPresent } from "./checkoutSnapshot.ts"
 import {
   applicableConstraints,
   INTEGRATION_EXECUTION,
   planRecordPrefix,
 } from "./executionContract.ts"
+import { lstatIfPresent } from "./fsPath.ts"
 import { git } from "./git.ts"
 import { pendingTasks } from "./planChecks.ts"
 import type { ExecutionCheck, Plan } from "./types.ts"

@@ -2,7 +2,6 @@ import { copyFile, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
   hostScratchRoot,
-  lstatIfPresent,
   realOrListedPath,
   type SharedGitState,
   SNAPSHOT_DIFF,
@@ -20,6 +19,7 @@ import {
   INTEGRATION_EXECUTION,
   planRecordPrefix,
 } from "./executionContract.ts"
+import { lstatIfPresent } from "./fsPath.ts"
 import { runGates } from "./gates.ts"
 import { type CleanupFailure, git, gitOk, revParse, withDisposableScratchCheckout } from "./git.ts"
 import { ignoreMessage } from "./noop.ts"
