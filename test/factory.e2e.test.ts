@@ -5197,11 +5197,11 @@ test("a base that moves after the run pins it refuses plan-branch creation befor
     integration: ACCEPT,
   })
   const gitModule = await import("../src/git.ts")
-  const original = gitModule.revParse
+  const original = gitModule.branchHead
   const checkpointFile = join(h.root, ".makina", "factory", "0001-add-math-module", "state.json")
   let advanced = false
   // Once the fresh checkpoint has pinned the base, a concurrent commit moves the branch.
-  const stub = spyOn(gitModule, "revParse").mockImplementation(async (cwd, ref) => {
+  const stub = spyOn(gitModule, "branchHead").mockImplementation(async (cwd, ref) => {
     if (!advanced && cwd === h.root && ref === "main" && (await pathExists(checkpointFile))) {
       advanced = true
       await writeFile(join(h.root, "docs", "base-advance.md"), "unrelated base work\n")
@@ -5227,6 +5227,35 @@ test("a base that moves after the run pins it refuses plan-branch creation befor
   expect(await gitOk(h.root, ["branch", "--list", "plan/0001-add-math-module"])).toBe("")
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("failed")
 })
+
+test(
+  "a same-named annotated tag never stands in for the base branch the run pins and rechecks",
+  async () => {
+    const h = await harness("tag-shadowed-base", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    // Settle the local-settings migration first so the run adds no base commit.
+    await migrateLocalSettings(h.root)
+    await writeFile(join(h.root, "docs", "base-advance.md"), "base work after the tag\n")
+    await gitOk(h.root, ["add", "docs/base-advance.md"])
+    await gitOk(h.root, ["commit", "-qm", "docs: advance the base past the tag"])
+    await gitOk(h.root, ["tag", "-a", "main", "-m", "shadowing tag", "HEAD~1"])
+    const branchCommit = await revParse(h.root, "refs/heads/main")
+    const tagObject = await revParse(h.root, "refs/tags/main")
+    const taggedCommit = await revParse(h.root, "refs/tags/main^{commit}")
+    expect(new Set([branchCommit, tagObject, taggedCommit]).size).toBe(3)
+    // The fresh run pins the branch and its pre-fork recheck compares against
+    // the branch too, so neither resolves to the tag or its commit.
+    expect(await h.run()).toStartWith("completed:")
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    expect(checkpoint?.base).toBe(branchCommit)
+    expect(checkpoint?.phase).toBe("landed")
+    expect(await revParse(h.root, "refs/tags/main")).toBe(tagObject)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 test("a plan branch forks from the pinned base even if the base branch moves as it is created", async () => {
   const h = await harness("pinned-plan-fork", "true", {

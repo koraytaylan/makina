@@ -32,10 +32,10 @@ import {
 import { pathPresent } from "./fsPath.ts"
 import {
   branchExists,
+  branchHead,
   currentBranch,
   git,
   gitOk,
-  revParse,
   serializedWorktree,
   shortOid,
 } from "./git.ts"
@@ -502,7 +502,7 @@ async function initializeCheckpoint(
     slug: plan.slug,
     planDir: plan.relPath,
     baseBranch: config.baseBranch,
-    base: await revParse(root, config.baseBranch),
+    base: await branchHead(root, config.baseBranch),
     phase: "registered",
     planBranch,
     integrationWorktree,
@@ -601,7 +601,7 @@ async function registerIntegrationWorktree(
     log(`resumed: attached integration worktree to existing ${planBranch}`)
     return
   }
-  const current = await revParse(root, config.baseBranch)
+  const current = await branchHead(root, config.baseBranch)
   if (current !== base) {
     throw new Error(
       `refused: ${config.baseBranch} moved from the run's saved base ${shortOid(base)} to ${shortOid(current)} before its plan branch ${planBranch} was created; the saved base moved, so stopped-run recovery is required before the run can continue`,
