@@ -1473,11 +1473,12 @@ function addInitCommand(editor: CommandEditor, context: PluginContext, api: Sess
       const folder = commandArgument(input.prompt.text, initCommandPrefixPattern)
       const notify = notifier(api, input.sessionID)
       try {
-        if (!api.move)
+        const move = api.move?.bind(api)
+        if (!move)
           throw new Error("refused: host cannot move this session to the initialized directory")
         const directory = await sessionLocation(api, input.sessionID)
         const initialized = await initializeMakina(directory, folder)
-        await moveInitializedSession(api, context.event, {
+        await moveInitializedSession({ api, move }, context.event, {
           sessionId: input.sessionID,
           directory: initialized.directory,
         })

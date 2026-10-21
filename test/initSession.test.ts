@@ -1,10 +1,16 @@
 import { expect, test } from "bun:test"
-import { moveInitializedSession } from "../src/initSession.ts"
+import { type InitHost, moveInitializedSession } from "../src/initSession.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { moveEvents } from "./moveEvents.ts"
 
 const TEST_TIMEOUT_MS = 20
 const TARGET = "/target"
+
+/** The fake host with its move capability bound, as the plugin binds the real one. */
+function initHost(api: SessionApi): InitHost {
+  if (!api.move) throw new Error("fake host lacks move")
+  return { api, move: api.move.bind(api) }
+}
 
 test("a matching durable move confirms admission despite stale metadata and unrelated events", async () => {
   const events = moveEvents()
@@ -28,7 +34,10 @@ test("a matching durable move confirms admission despite stale metadata and unre
       return Promise.resolve({ location: { directory: "/old" } })
     },
   } as unknown as SessionApi
-  await moveInitializedSession(api, events.event, { sessionId: "test", directory: TARGET })
+  await moveInitializedSession(initHost(api), events.event, {
+    sessionId: "test",
+    directory: TARGET,
+  })
   expect(events.active()).toBe(0)
 })
 
@@ -38,7 +47,10 @@ test("an already visible move succeeds without requiring another move event", as
     move: () => Promise.resolve(),
     get: () => Promise.resolve({ location: TARGET }),
   } as unknown as SessionApi
-  await moveInitializedSession(api, events.event, { sessionId: "test", directory: TARGET })
+  await moveInitializedSession(initHost(api), events.event, {
+    sessionId: "test",
+    directory: TARGET,
+  })
   expect(events.active()).toBe(0)
 })
 
@@ -60,7 +72,7 @@ test("unrelated move events cannot confirm a move and its timeout disposes the s
   } as unknown as SessionApi
   await expect(
     moveInitializedSession(
-      api,
+      initHost(api),
       events.event,
       { sessionId: "test", directory: TARGET },
       TEST_TIMEOUT_MS,
@@ -87,7 +99,7 @@ test("the confirmation deadline also aborts a stalled host request", async () =>
   } as unknown as SessionApi
   await expect(
     moveInitializedSession(
-      api,
+      initHost(api),
       events.event,
       { sessionId: "test", directory: TARGET },
       TEST_TIMEOUT_MS,
@@ -103,7 +115,7 @@ test("host request failures preserve the repository diagnostic and dispose the s
     move: () => Promise.reject(new Error("host rejected move")),
   } as unknown as SessionApi
   await expect(
-    moveInitializedSession(api, events.event, { sessionId: "test", directory: TARGET }),
+    moveInitializedSession(initHost(api), events.event, { sessionId: "test", directory: TARGET }),
   ).rejects.toThrow(
     "repository initialized in /target, but session move failed: host rejected move",
   )
@@ -122,6 +134,9 @@ test("a matching event is retained when emitted before move admission returns", 
     },
     get: () => Promise.resolve({ location: { directory: "/old" } }),
   } as unknown as SessionApi
-  await moveInitializedSession(api, events.event, { sessionId: "test", directory: TARGET })
+  await moveInitializedSession(initHost(api), events.event, {
+    sessionId: "test",
+    directory: TARGET,
+  })
   expect(events.active()).toBe(0)
 })

@@ -7,9 +7,19 @@ import {
   sessionDirectoryOf,
 } from "./sessions.ts"
 
-/** Await actual host movement, not just admission, without waiting for the invoking conversation to become idle. */
+/** The host session API with its `move` capability, bound and known present. */
+export interface InitHost {
+  api: SessionApi
+  move: NonNullable<SessionApi["move"]>
+}
+
+/**
+ * Await actual host movement, not just admission, without waiting for the
+ * invoking conversation to become idle. The caller supplies the host's bound
+ * `move` capability, having refused already when the host lacks one.
+ */
 export async function moveInitializedSession(
-  api: SessionApi,
+  host: InitHost,
   events: PluginContext["event"],
   target: { sessionId: string; directory: string },
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
@@ -22,7 +32,7 @@ export async function moveInitializedSession(
   )
   try {
     await boundedHostRequest(
-      (signal) => applyMove(api, target, signal, confirmation),
+      (signal) => applyMove(host, target, signal, confirmation),
       timeoutMs,
       "timed out awaiting host confirmation of session movement",
     )
@@ -39,14 +49,14 @@ export async function moveInitializedSession(
 }
 
 async function applyMove(
-  api: SessionApi,
+  host: InitHost,
   target: { sessionId: string; directory: string },
   signal: AbortSignal,
   confirmation: Promise<Error | undefined>,
 ): Promise<void> {
+  const { api, move } = host
   const { sessionId, directory } = target
-  if (!api.move) throw new Error("host cannot move this session")
-  await api.move({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
+  await move({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
   const info = await api.get({ sessionID: sessionId }, { signal })
   if (sessionDirectoryOf(info.location) === directory) return
   // Admission can return before the inbox move reaches its execution boundary;
