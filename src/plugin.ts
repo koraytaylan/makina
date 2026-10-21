@@ -497,8 +497,23 @@ function abortableDelay(milliseconds: number, signal: AbortSignal): Promise<void
 
 type ResumableCheckpoint = Checkpoint & { invokingSessionID: string }
 
-/** Log label for an auto-resumed run whose report could not reach the invoking conversation. */
-const AUTO_RESUME_REPORT_FAILED = "makina auto-resume report failed"
+/** A run's validated inputs; admission adds the run signal and the fail-closed model lookup. */
+type RunDependencies = Omit<FactoryDeps, "signal" | "modelExists">
+
+/**
+ * Bind the validated plan and settings to the invoking repository and
+ * conversation. Role turns carry no delivery mode: each prompts its own fresh
+ * role session.
+ * @throws {Error} A `refused:` error for every {@link loadRunTarget} failure.
+ */
+async function runDependencies(
+  context: Pick<RunDependencies, "api" | "log" | "root" | "invokingSessionID">,
+  planArg: string,
+): Promise<RunDependencies> {
+  const { api, log, root, invokingSessionID } = context
+  const { plan, config } = await loadRunTarget(root, planArg)
+  return { api, root, plan, config, invokingSessionID, log }
+}
 
 /**
  * Admit a resumed factory run and deliver its final report to the invoking
@@ -512,34 +527,23 @@ async function startResumedRun(
   priorAttempts: number,
 ): Promise<Extract<ResumeOutcome, "started" | "refused" | "abandoned">> {
   const { api, log, root, slug } = input
-  const target = await loadRunTarget(root, checkpoint.planDir)
+  const { invokingSessionID } = checkpoint
+  const dependencies = await runDependencies(
+    { api, log, root, invokingSessionID },
+    checkpoint.planDir,
+  )
   const admission = await admitBackgroundRun({
     lifetime: input.lifetime,
     lookup: input.lookup,
     priorAttempts,
-    dependencies: {
-      api,
-      root,
-      plan: target.plan,
-      config: target.config,
-      invokingSessionID: checkpoint.invokingSessionID,
-      log,
-    },
+    dependencies,
   })
   if (admission.kind === "failed") throw admission.error
-  const report = {
-    api,
-    log,
-    sessionID: checkpoint.invokingSessionID,
-    planPath: target.plan.relPath,
-    root,
-    slug,
-  }
   if (admission.kind === "cancelled") {
     // A run admitted as the unload landed is tracked and aborted with a fresh
     // marker; its interruption notice, or its final report when no resume is
     // pending, still reaches the conversation. Without an outcome nothing ran.
-    if (admission.outcome) deliverRunReport(report, admission.outcome, AUTO_RESUME_REPORT_FAILED)
+    if (admission.outcome) deliverRunReport(dependencies, admission.outcome)
     return "abandoned"
   }
   if (admission.kind === "refused") {
@@ -550,7 +554,7 @@ async function startResumedRun(
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
-  deliverRunReport(report, admission.outcome, AUTO_RESUME_REPORT_FAILED)
+  deliverRunReport(dependencies, admission.outcome)
   return "started"
 }
 
@@ -560,24 +564,13 @@ async function startResumedRun(
  * marker, a remaining reload budget and an auto-resumable checkpoint is not
  * final: the conversation gets one informational interruption notice keeping
  * the stop cause and progress, and the auto-resumed run delivers the final
- * report. A delivery failure goes, labelled `failureLabel`, to the plugin's
- * no-op log sink, leaving no trace because the host offers plugins no log API,
- * and never escapes into the run.
+ * report. A delivery failure goes to the plugin's no-op log sink, leaving no
+ * trace because the host offers plugins no log API, and never escapes into the run.
  */
-function deliverRunReport(
-  target: {
-    api: SessionApi
-    log: Log
-    sessionID: string
-    planPath: string
-    root: string
-    slug: string
-  },
-  outcome: Promise<string>,
-  failureLabel: string,
-): void {
-  const { api, log, sessionID, planPath, root, slug } = target
-  const notify = notifier(api, sessionID)
+function deliverRunReport(deps: RunDependencies, outcome: Promise<string>): void {
+  const { api, log, root } = deps
+  const { relPath: planPath, slug } = deps.plan
+  const notify = notifier(api, deps.invokingSessionID)
   const settled = async (text: string): Promise<void> => {
     // Read before awaiting: the owning instance's drain forgets the run once it settles.
     const attempts = backgroundRunResumeAttempts(backgroundRunKey(root, slug), outcome)
@@ -598,7 +591,7 @@ function deliverRunReport(
       .then(settled, (error) =>
         notify.report(`Makina factory failed for ${planPath}: ${errorMessage(error)}`),
       )
-      .catch((error) => log(`${failureLabel}: ${errorMessage(error)}`)),
+      .catch((error) => log(`makina background report delivery failed: ${errorMessage(error)}`)),
   )
 }
 
@@ -669,7 +662,7 @@ type Admission =
 function admitBackgroundRun(options: {
   lifetime: PluginLifetime
   lookup: ModelLookup
-  dependencies: Omit<FactoryDeps, "signal" | "modelExists">
+  dependencies: RunDependencies
   caller?: AbortSignal
   priorAttempts?: number
 }): Promise<Admission> {
@@ -1318,22 +1311,20 @@ async function implementTool(
   if (execution.signal.aborted) return { content: UNFRAMED_INTERRUPTION }
   if (lifetime.signal.aborted) return { content: UNLOADING_REFUSAL }
   try {
-    const run = await prepareFactoryRun({
-      api,
-      log,
-      sessionId: execution.sessionID,
-      raw: input.plan.trim(),
-      signal: execution.signal,
-    })
+    // The tool signal abandons the bounded host session lookup at once.
+    const root = await sessionCheckoutRoot(api, execution.sessionID, execution.signal)
+    const invokingSessionID = execution.sessionID
+    const deps = await runDependencies({ api, log, root, invokingSessionID }, input.plan.trim())
+    const planPath = deps.plan.relPath
     const framed = (text: string) => ({
-      content: `Makina factory report for ${run.planPath}:\n\n${text}`,
+      content: `Makina factory report for ${planPath}:\n\n${text}`,
     })
     if (execution.signal.aborted) return framed(INTERRUPTED_BEFORE_START)
-    await execution.progress({ status: "running", plan: run.planPath })
+    await execution.progress({ status: "running", plan: planPath })
     const admission = await admitBackgroundRun({
       lifetime,
       lookup,
-      dependencies: run.dependencies,
+      dependencies: deps,
       caller: execution.signal,
     })
     switch (admission.kind) {
@@ -1346,20 +1337,9 @@ async function implementTool(
       default:
         break
     }
-    deliverRunReport(
-      {
-        api,
-        log,
-        sessionID: execution.sessionID,
-        planPath: run.planPath,
-        root: run.dependencies.root,
-        slug: run.dependencies.plan.slug,
-      },
-      admission.outcome,
-      "makina background report delivery failed",
-    )
+    deliverRunReport(deps, admission.outcome)
     return {
-      content: `Makina implementation started in the background for ${run.planPath}; progress stays visible in the Makina dashboard, where the run can be stopped immediately. The verified final report will arrive in this conversation when the run settles.`,
+      content: `Makina implementation started in the background for ${planPath}; progress stays visible in the Makina dashboard, where the run can be stopped immediately. The verified final report will arrive in this conversation when the run settles.`,
     }
   } catch (error) {
     // A cancelled session lookup throws; it is an interruption, not a failed start.
@@ -1563,41 +1543,6 @@ async function implementCommand(api: SessionApi, input: CommandInvocation): Prom
   } catch (error) {
     // Like plan and repair, a failed handoff is a notice, never a rejection to the host.
     await notify.notice(`Makina implementation handoff failed: ${errorMessage(error)}`)
-  }
-}
-
-/**
- * Bind validated plan/config inputs to the invoking repository; the admission
- * adds the run signal and the fail-closed model lookup. Role turns carry no
- * delivery mode: each prompts its own fresh role session.
- */
-async function prepareFactoryRun(options: {
-  api: SessionApi
-  log: Log
-  sessionId: string
-  raw: string
-  /** Tool cancellation; it abandons the bounded host session lookup at once. */
-  signal?: AbortSignal
-}): Promise<{
-  planPath: string
-  dependencies: Omit<FactoryDeps, "signal" | "modelExists">
-}> {
-  const { api, log, sessionId, raw, signal } = options
-  const root = await sessionCheckoutRoot(api, sessionId, signal)
-  const { plan, config } = await loadRunTarget(root, raw)
-  log(
-    `run: plan ${plan.relPath} in ${root} (base ${config.baseBranch}, concurrency ${config.concurrency}, ${config.gates.length} gate(s))`,
-  )
-  return {
-    planPath: plan.relPath,
-    dependencies: {
-      api,
-      root,
-      plan,
-      config,
-      invokingSessionID: sessionId,
-      log,
-    },
   }
 }
 
