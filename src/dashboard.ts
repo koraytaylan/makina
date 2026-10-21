@@ -375,7 +375,8 @@ async function readPlan(
     tasks,
     files,
     staged,
-    ...(source ? { planningBranch: source.branch } : {}),
+    // A planning-branch proposal awaits approval rather than sitting as a legacy staged draft.
+    ...(source ? { planningBranch: source.branch, status: "Pending approval" } : {}),
     checkpoint,
     ...(checkpointError ? { checkpointError } : {}),
     ...(observed?.lockError ? { lockError: observed.lockError } : {}),

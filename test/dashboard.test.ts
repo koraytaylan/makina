@@ -85,6 +85,7 @@ test("dashboard reviews only pending batch plans and hides approved branch copie
   expect(plans[0]).toMatchObject({
     staged: true,
     planningBranch: batch.branch,
+    status: "Pending approval",
     execution: "not started",
     scope: "# Pending scope",
     files: [
@@ -343,7 +344,7 @@ test("lists published and staged plans with task and execution status", async ()
 
   const plans = await loadDashboardPlans(root)
   expect(plans.map((plan) => plan.slug)).toEqual(["0011-new-widget", "0001-add-widget"])
-  expect(plans[0]?.staged).toBe(true)
+  expect(plans[0]).toMatchObject({ staged: true, status: "Draft — staged" })
   expect(plans[0]?.tasks).toEqual([
     {
       id: "new-widget",
