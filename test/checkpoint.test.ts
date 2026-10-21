@@ -123,6 +123,33 @@ test("old locks owned by live processes do not expire, dead owners can be reclai
   await release()
 })
 
+test("a young lock whose owner pid is dead is released immediately", async () => {
+  await fixture()
+  const dir = slugDir(root, "0001-a")
+  await mkdir(dir, { recursive: true })
+  const path = join(dir, "run.lock")
+  await writeFile(path, JSON.stringify({ pid: NONEXISTENT_PID }))
+  expect(await runLockIsLive(root, "0001-a")).toBe(false)
+  await expect(requestStop(root, "0001-a", "dashboard")).rejects.toThrow(
+    "no active Makina run for 0001-a",
+  )
+  expect(await Bun.file(stopRequestPath(root, "0001-a")).exists()).toBe(false)
+  const release = await acquireLock(root, "0001-a")
+  await release()
+})
+
+test.each([
+  ["placeholder", "active\n"],
+  ["ownerless", JSON.stringify({ pid: "none" })],
+])("a young %s lock without a parsable owner is still live", async (_label, owner) => {
+  await fixture()
+  const dir = slugDir(root, "0001-a")
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, "run.lock"), owner)
+  expect(await runLockIsLive(root, "0001-a")).toBe(true)
+  await expect(acquireLock(root, "0001-a")).rejects.toThrow("appears active")
+})
+
 test("a release cannot delete a replacement lock", async () => {
   await fixture()
   const release = await acquireLock(root, "0001-a")

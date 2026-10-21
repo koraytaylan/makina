@@ -359,9 +359,10 @@ async function trackedIgnoreCoverage(root: string): Promise<Set<string>> {
     .split("\n")
     .map((line) => CHECK_IGNORE_LINE_PATTERN.exec(line)?.groups)
     .filter(
-      (match) =>
-        match?.source &&
-        match.pattern &&
+      (match): match is Record<string, string> =>
+        match !== undefined &&
+        match.source !== "" &&
+        match.pattern !== "" &&
         !match.pattern.startsWith("!") &&
         !(posix.isAbsolute(match.source) || match.source.startsWith(".git/")) &&
         posix.basename(match.source) === ".gitignore",
@@ -369,10 +370,10 @@ async function trackedIgnoreCoverage(root: string): Promise<Set<string>> {
   const tracked = await Promise.all(
     matches.map(
       async (match) =>
-        (await git(root, ["ls-files", "--error-unmatch", "--", String(match?.source)])).code === 0,
+        (await git(root, ["ls-files", "--error-unmatch", "--", match.source])).code === 0,
     ),
   )
-  return new Set(matches.filter((_, index) => tracked[index]).map((match) => String(match?.path)))
+  return new Set(matches.filter((_, index) => tracked[index]).map((match) => match.path))
 }
 
 /**
@@ -602,6 +603,19 @@ export async function acquireLock(root: string, slug: string): Promise<() => Pro
   }
 }
 
+/** Parse a run lock's owner pid, or undefined when the content names no valid owner. */
+function parseLockOwnerPid(text: string): number | undefined {
+  let owner: unknown
+  try {
+    owner = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  const pid = (owner as { pid?: unknown } | null)?.pid
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return undefined
+  return pid
+}
+
 /** Parse a run lock's owner pid, failing closed on unreadable or malformed content. */
 function lockOwnerPid(path: string, text: string): number {
   let owner: unknown
@@ -623,9 +637,11 @@ function lockOwnerPid(path: string, text: string): number {
 }
 
 /**
- * A lock acquired less than the stale age ago is live; an older lock is live while its
- * owner pid exists, including a process owned by another user (`EPERM`).
- * A live owner never expires solely because a long-running task exceeded the stale age.
+ * A lock naming a valid owner pid is live exactly while that process exists, including
+ * a process owned by another user (`EPERM`), whatever the lock's age: a crashed owner
+ * releases it immediately and a live owner never expires because a long task exceeded
+ * the stale age. A lock without a parsable owner is live while younger than the stale
+ * age, because its owner may still be writing it.
  * @throws {LockHeldError} When an old lock's owner cannot be parsed, so callers fail closed.
  */
 export async function runLockIsLive(root: string, slug: string): Promise<boolean> {
@@ -634,12 +650,14 @@ export async function runLockIsLive(root: string, slug: string): Promise<boolean
     if (error.code !== "ENOENT") throw error
   })
   if (!info) return false
-  if (Date.now() - info.mtimeMs < LOCK_STALE_MS) return true
   const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
   })
   // The owner may release the lock between the stat and the read.
   if (text === undefined) return false
+  const pid = parseLockOwnerPid(text)
+  if (pid !== undefined) return pidIsLive(pid)
+  if (Date.now() - info.mtimeMs < LOCK_STALE_MS) return true
   return pidIsLive(lockOwnerPid(path, text))
 }
 
