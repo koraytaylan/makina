@@ -45,6 +45,9 @@ const MISSING_OBJECT_ID = "ffffffffffffffffffffffffffffffffffffffff"
 const SERIALIZATION_OBSERVATION_MS = 200
 const WAIT_ATTEMPTS = 400
 const WAIT_INTERVAL_MS = 50
+/** The complete refusal for a planning role model the host catalog does not offer. */
+const UNAVAILABLE_PLANNING_MODEL =
+  /^refused: planning model \S+ is unavailable; select an available main-chat model or architect\/reviewer override$/u
 const SHA1_HEX_LENGTH = 40
 const EMPTY_PLANNING_REVIEW = JSON.stringify({ findings: [] })
 const packetPathPattern = /ONLY docs\/plans\/([^/]+)\/tasks\/([^\s.]+\.md)/u
@@ -1010,7 +1013,7 @@ test("discovery rejection, cached duplicate and model unavailability create no b
   planners.push(unavailable)
   await expect(
     unavailable.execute("main", { action: "discover", objective: "math" }, signal()),
-  ).rejects.toThrow("model unavailable")
+  ).rejects.toThrow(UNAVAILABLE_PLANNING_MODEL)
   expect(await listPlanningRecords(root)).toEqual([])
   const first = await planner.execute("main", { action: "discover", objective: "math" }, signal())
   await expect(

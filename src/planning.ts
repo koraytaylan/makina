@@ -514,7 +514,9 @@ export class Planning {
           parseModelRef(selected)
           // The injected lookup owns its host-request bound and honours cancellation.
           if (!(await this.modelExists(selected, root, signal)))
-            throw new Error(`planning model unavailable: ${selected}`)
+            throw new Error(
+              `refused: planning model ${selected} is unavailable; select an available main-chat model or architect/reviewer override`,
+            )
         },
       ),
     )
