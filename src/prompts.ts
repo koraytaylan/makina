@@ -272,7 +272,7 @@ function planContext(plan: Plan, root: string): string {
 - Plan: ${join(directory, PLAN_SCOPE_DOCUMENT)}
 - Architecture: ${join(directory, PLAN_ARCHITECTURE_DOCUMENT)}
 - Frozen records: any other records under ${directory} that this task's packet cites (read when present)
-- Owner authorizations: ${join(directory, PLAN_AUTHORIZATION_RECORD)} (read when present; authorized amendments are approved context and supersede the criterion they replace)
+- Owner authorizations: ${planAuthorizationPath(root, plan.relPath)} (read when present; authorized amendments are approved context and supersede the criterion they replace)
 Read the records this task's packet depends on; they are authoritative contract, not advisory. A task-scoped proof does not excuse contradicting a frozen contract, boundary or documented behavior. Do not edit any plan record.`
 }
 
