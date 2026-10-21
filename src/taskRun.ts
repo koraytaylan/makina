@@ -135,7 +135,7 @@ const GATE_MUTATION_RESULT: GateResult = {
   fingerprint: failureFingerprint(GATE_MUTATION_OUTPUT),
 }
 
-/** One task through develop → gates → review → land, honoring the caps. */
+/** One task through develop → gates → review → land within its retry and merge budgets. */
 export async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promise<TaskOutcome> {
   const context = await prepareTask(deps, options)
   let outcome: TaskOutcome = {
@@ -671,8 +671,8 @@ function initialTaskStage(context: TaskRunContext): TaskDriveState["stage"] {
 /**
  * Retry one stage after its role session disappeared or never replied. Session
  * recovery draws from the task-level {@link MAX_ROLE_SESSION_RECOVERIES} budget,
- * shared with coordinator replacement, and never consumes developer, gate or
- * review caps; cancellation (the stage signal or a run stop) is never recovered.
+ * shared with coordinator replacement, and never consumes the developer-retry
+ * or merge budget; cancellation (the stage signal or a run stop) is never recovered.
  */
 function advanceTaskWithSessionRecovery(
   state: TaskDriveState,
