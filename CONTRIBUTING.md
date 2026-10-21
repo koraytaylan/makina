@@ -1,22 +1,45 @@
 # Contributing
 
-Thanks for helping improve opencode-makina. Keep changes focused, preserve the
-plugin's host-owned safety boundaries (see `AGENTS.md`), and add or update tests
-for behavior changes.
+Thanks for helping improve opencode-makina. This file is the project's complete,
+standalone constitution: it binds every human and agent contributor, and each
+article below is a citable body of law.
 
-## Development setup
+## Scope and authority
 
-Use Bun, then install the project dependencies:
+- Every article binds every change; every Safety article preserves the plugin's
+  host-owned safety boundaries and applies to all code, prompts, tests and docs.
+- The Safety articles are implementation contracts to preserve, not substitutes
+  for actual host permission enforcement.
+- Resolve stale or contradictory descriptive documentation (`README.md`, JSDoc,
+  the agent guide's maps) from the implementation and tests; a conflict between
+  an article of this constitution and the code is a defect to fix, never a
+  waiver of the article.
 
-```sh
-bun install
-```
+## Project and toolchain
 
-The project uses TypeScript and Bun's test runner.
+- This is a Bun-hosted, strict TypeScript ESM plugin for OpenCode V2, not the
+  OpenCode server itself; it uses Bun's test runner and has no separate build
+  script.
+- OpenTUI and Solid render the TUI pages and footer, not React or browser DOM
+  components.
+- `package.json` exports the TypeScript entrypoints directly; `tsconfig.json`,
+  `bunfig.toml`, and `biome.json` define the supported toolchain.
+- Use documented OpenCode V2 APIs and installed package types; never guess
+  private APIs or patch OpenCode itself to make this plugin work.
 
-## Checks
+## Dependencies and repository hygiene
 
-Run these before submitting a change:
+- Use Bun, and install the project dependencies with `bun install`.
+- `@opencode/plugin` is intentionally unpinned (`latest`); do not pin or change
+  any dependency version or range without explicit user authorization.
+- `.makina/`, `node_modules/`, `coverage/`, and `bun.lock` are currently ignored;
+  do not force-add local runtime state, caches, dependencies, or secrets.
+- Do not create repository-local `.claude/` or `CLAUDE.md`; user-level tooling
+  configuration remains outside this checkout.
+
+## Required checks
+
+Run these before submitting a code change:
 
 ```sh
 bun run check
@@ -24,41 +47,47 @@ bun run test
 bunx --no-install tsc --noEmit
 ```
 
-`bun run check` runs Biome's formatter and linter with the full rule preset. The
-a11y, complexity, performance, security and suspicious groups and
-`style/noMagicNumbers` are forced to error; correctness, nursery and the remaining
-style rules run at each rule's default severity (for example
-`correctness/noUnreachable` is an error, `correctness/noUnusedVariables` a
-warning), and any error fails the check. Do not add new warnings or infos in code
-you touch. Only the two runtime-target rules prohibiting Node.js and Bun built-ins
-(inapplicable to this Bun-hosted plugin and its Bun tests) and the Qwik domain
-(irrelevant to this Solid/OpenTUI project) are scoped out. Never add inline
-suppressions or broaden or reconfigure a rule to pass.
+- A documentation-only change instead requires checking the diff and verifying
+  every referenced path and command; run the full behavioral suite only when the
+  change warrants it.
+- `bun run check` runs Biome's formatter, linter and assist actions (import
+  organization) with the full rule preset.
+  The a11y, complexity, performance, security and suspicious groups and
+  `style/noMagicNumbers` are forced to error; correctness, nursery and the
+  remaining style rules run at each rule's default severity (for example
+  `correctness/noUnreachable` is an error, `correctness/noUnusedVariables` a
+  warning). Any error fails the check.
+- Only the two runtime-target rules prohibiting Node.js and Bun built-ins
+  (inapplicable to this Bun-hosted plugin and its Bun tests) and the Qwik domain
+  (irrelevant to this Solid/OpenTUI project) are scoped out.
+- Do not add new warnings or infos in code you touch.
+- Never add inline suppressions or broaden or reconfigure a rule to pass.
+- `bun run test` runs the complete Bun test suite and requires at least 80%
+  aggregate line and function coverage.
+- `bun run format` applies formatting.
+- Report the actual checks run and concrete blockers; never claim completion
+  from inspection alone or silently defer a failing proof.
 
-`bun run test` runs the complete Bun test suite and requires at least 80%
-aggregate line and function coverage. `bun run format` applies formatting.
-
-## Code conventions
+## Code style
 
 - Match surrounding style: explicit `.ts` imports, two-space indentation and
-  semicolons only as needed. Use Biome only; do not introduce ESLint, Prettier,
-  or a parallel style tool without first discussing the need.
+  semicolons only as needed.
+- Use Biome only; do not introduce ESLint, Prettier, or a parallel style tool
+  without first discussing the need.
 - Prefer small functions with straightforward control flow; keep cognitive
-  complexity within Biome's limit. Put a helper in its only consumer's module or
-  a named shared module; never add unrelated helpers to the catch-all
-  `src/factoryContext.ts` or the legacy `src/drafts.ts`; when splitting a module,
-  move each symbol to its user.
-- Name unexplained numeric literals, and give every request, backoff, buffer,
-  read and excerpt a named cap; before declaring a constant, import the
-  existing one rather than re-declaring or re-aliasing it.
-- Give each concept one name and one type: import existing types (for example
-  from `src/types.ts`), never reuse a name for an unrelated function or type, name
-  functions for what they do including side effects, and use SCREAMING_CASE for
-  module constants and camelCase for locals.
-- Keep validation fail-closed for untrusted input. Reject unknown or misspelled
-  keys in frontmatter, proof and check entries, task records and factory settings
-  through the shared validators, and keep `makina_validate_plan` exactly as strict
-  as approval.
+  complexity within Biome's limit.
+- Name unexplained numeric literals.
+- Never reuse a name for an unrelated function or type.
+- Name functions for what they do, including side effects.
+- Use SCREAMING_CASE for module constants and camelCase for locals.
+
+## Robust code
+
+- Give every request, backoff, buffer, read and excerpt a named cap.
+- Keep validation fail-closed for untrusted input.
+- Reject unknown or misspelled keys in frontmatter, proof and check entries, task
+  records and factory settings through the shared validators.
+- Keep `makina_validate_plan` exactly as strict as approval.
 - Never pass a computed string as the replacement argument of `String.replace`
   or `replaceAll` (`$&`, `` $` ``, `$'`, `$$` expand); use a replacer function,
   slicing, or a template literal.
@@ -69,35 +98,89 @@ aggregate line and function coverage. `bun run format` applies formatting.
 - Build integrity fingerprints from length-framed fields and NUL-separated Git
   output; keep structural delimiters such as frontmatter `---` inside masks.
 - Teardown must never let a cleanup failure replace the original error, skip
-  later steps or post-condition checks, or vanish into a no-op sink. Once a lock,
-  session, hook, worktree or branch is acquired, release it on any later failure;
-  validate input before mutating a registry.
-- Use `src/sequential.ts` for ordered or bounded async work; bounded concurrency
-  stops new items, aborts in-flight siblings and surfaces the first failure
-  promptly.
-- Subprocess code kills and reaps the whole process group on every exit path,
-  settles deadlines independently of pipe EOF, and reads untrusted files with
-  `O_NOFOLLOW|O_NONBLOCK` and a byte bound.
-- Never act on a check made before a concurrent writer could finish; interrupt a
-  session before judging its checkout. In
-  TUI code, discard stale reloads, scope keys to the focused panel, and hold an
-  action's dedupe until its effect is observable.
-- User-facing errors and notices name the failed entity (plan, task, file, field
-  or checkout) and the actual outcome, translate raw Git, YAML or ENOENT errors,
-  and never contradict each other or call an admitted run "refused" or "failed".
+  later steps or post-condition checks, or vanish into a no-op sink.
+- Once a lock, session, hook, worktree or branch is acquired, release it on any
+  later failure.
+- Validate input before mutating a registry.
+- Bounded concurrency stops new items, aborts in-flight siblings and surfaces the
+  first failure promptly.
+- Subprocess code kills and reaps the whole process group on every exit path and
+  settles deadlines independently of pipe EOF.
+- Read untrusted files with `O_NOFOLLOW|O_NONBLOCK` and a byte bound.
+- Never act on a check made before a concurrent writer could finish.
+- Interrupt a session before judging its checkout.
+- In TUI code, discard stale reloads, scope keys to the focused panel, and hold
+  an action's dedupe until its effect is observable.
+
+## Shared helpers and single sources of truth
+
+- The shared helper modules are `src/git.ts`, `src/lifecycle.ts`,
+  `src/runShell.ts`, `src/execution.ts`, `src/fsPath.ts`, `src/sequential.ts`,
+  `src/taskPool.ts`, `src/planningPool.ts`, `src/dispose.ts`,
+  `src/checkoutSnapshot.ts`, `src/checkpoint.ts`, `src/planPaths.ts`,
+  `src/planNumbers.ts`, `src/patterns.ts`, `src/plan.ts`, `src/planRecord.ts`,
+  `src/integrationEdits.ts`, `src/touchClaims.ts`,
+  `src/taskGraph.ts`, `src/structuredReply.ts`, `src/jsonSpans.ts`,
+  `src/verdict.ts`, `src/developerReport.ts`, `src/record.ts`,
+  `src/errorMessage.ts`, `src/excerpt.ts`, `src/utf8.ts`, `src/compare.ts`,
+  `src/sha256.ts`, `src/noop.ts`, `src/hostRegistry.ts`, `src/stateHome.ts`,
+  `src/permissions.ts`, `src/sessions.ts`, `src/factoryContext.ts`,
+  `src/verification.ts`, and the TUI helpers in `src/tuiCommand.ts`,
+  `src/dashboard.ts`, `src/dashboardWaves.ts`, `src/dashboardLayout.ts` and
+  `src/config.ts`.
+- Search the shared helper modules listed in this article before writing any
+  helper, and import them; never add a module-local copy, and extend a shared
+  helper in place when it lacks a case.
+- Put a helper in its only consumer's module or a named shared module; never add
+  unrelated helpers to the catch-all `src/factoryContext.ts` or the legacy
+  `src/drafts.ts`; when splitting a module, move each symbol to its user.
+- Before declaring a constant, import the existing one rather than re-declaring
+  or re-aliasing it.
+- Give each concept one name and one type: import existing types (for example
+  from `src/types.ts`).
+- Run any Git process through `src/git.ts` only.
+- Spawn every non-Git subprocess through `src/runShell.ts`; add no other spawn
+  site.
+- Create scratch and build directories through `src/execution.ts`; never
+  `os.tmpdir()`.
+- Use `writeFileAtomic` with `PRIVATE_FILE_MODE`/`PRIVATE_DIRECTORY_MODE`
+  (`src/fsPath.ts`) for every state, marker, lock, record and `factory.toml`
+  write.
+- Classify absence with `src/fsPath.ts`: `unlessMissing` (ENOENT only) for host
+  state, `unlessAbsent`/`isAbsentPathError` (ENOENT or ENOTDIR) otherwise.
+- Use `src/sequential.ts` for ordered, bounded or serialized async work and
+  `createTaskPool` (`src/taskPool.ts`)/`PlanningPool` (`src/planningPool.ts`)
+  for worker pools.
+- Never spell a run path or branch prefix; derive it from `src/checkpoint.ts`.
+- Never spell `docs/plans`, record names or number widths; derive them from
+  `src/planPaths.ts`, `src/planNumbers.ts`, `src/patterns.ts`.
+- Never concatenate or slice `refused: `; use the `src/errorMessage.ts` refusal
+  helpers.
+- Bound text with `src/excerpt.ts`/`src/utf8.ts`, never a raw `slice()` cut.
+- Order strings with `compareCodeUnits` (`src/compare.ts`), never
+  `localeCompare`.
+- Keep process-wide state in `reloadSafeRegistry` (`src/hostRegistry.ts`), never
+  a module singleton.
+- Name tool permissions through `MAKINA_PERMISSIONS` (`src/permissions.ts`),
+  never a `makina_*` literal.
 
 ## Change discipline
 
-- Reuse the shared helpers listed in `AGENTS.md`; judge other duplication by
-  literal clones, not conceptual similarity. Consolidate only when the copies
-  already diverged into a bug or the merge is net-negative in lines; never add a
-  shared module, alias, re-export or pass-through wrapper for two trivially
-  identical lines.
-- Fix a defect at its source and prefer deleting or collapsing code over adding a
-  defensive layer: no second timeout around a bounded request, repeated abort
-  checks, catch handlers for promises that cannot reject, unreachable re-checks,
-  write-only fields, unused parameters, exports used only in their own module, or
-  production code that exists only for tests.
+- Keep changes focused.
+- Judge duplication not covered by the shared helpers by literal clones, not
+  conceptual similarity.
+- Consolidate only when the copies already diverged into a bug or the merge is
+  net-negative in lines; never add a shared module, alias, re-export or
+  pass-through wrapper for two trivially identical lines.
+- Fix a defect at its source.
+- Prefer deleting or collapsing code over adding a defensive layer: no second
+  timeout around a bounded request, repeated abort checks, catch handlers for
+  promises that cannot reject, unreachable re-checks, write-only fields, unused
+  parameters, exports used only in their own module, or production code that
+  exists only for tests.
+- When a `src` module is added, split or renamed, update the agent guide's
+  concern-to-module table (`AGENTS.md`, "Project map") and any shared-helper
+  listing that names it in the same commit.
 
 ## Documentation comments
 
@@ -112,26 +195,35 @@ reviewers must check these manually:
 - Keep each JSDoc block directly above its symbol; move or delete it with the
   declaration, and re-read neighbouring comments when inserting a declaration.
 - Update every JSDoc and test title describing a behavior in the same change;
-  search for the symbol and delete sentences stating old behavior. Prefer
-  deleting an unverifiable claim to writing a longer comment.
-- Link only to exported symbols. A fix's net change in comment lines stays
-  proportionate to its code change; do not grow comments to justify defenses.
+  search for the symbol and delete sentences stating old behavior.
+- Prefer deleting an unverifiable claim to writing a longer comment.
+- Link only to exported symbols.
+- A fix's net change in comment lines stays proportionate to its code change; do
+  not grow comments to justify defenses.
+
+## User-facing behavior
+
+- User-facing errors and notices name the failed entity (plan, task, file, field
+  or checkout) and the actual outcome, and translate raw Git, YAML or ENOENT
+  errors.
+- User-facing errors and notices never contradict each other or call an admitted
+  run "refused" or "failed".
+- Any change to user-visible command behavior (refusals, outside-Git behavior,
+  dashboard/footer keys and states, locks, budgets, auto-resume, role limits,
+  approval selection) updates `README.md` in the same commit, backed by a test.
 
 ## Tests
 
+- Add or update tests for behavior changes.
 - Keep tests deterministic, offline and fast: fake `SessionApi` and model
   responses, never call live models or require a running server, and exercise
-  real Git, worktree, gate and filesystem behavior in isolated fixtures, and
-  remove every fixture after each test (`removeFixtures`).
-- Build fixtures only from the shared helpers and extend them in place:
-  `test/execution.ts` (`initTestRepository`, `scratchDirectories`,
-  `removeFixtures`, `removeFixtureBuildDirectories`, `sh`), `test/env.ts`
-  (`captureEnv`, `withEnv`, `withStateHome`), `test/init.ts`
-  (`pinHermeticGitIdentity`), `test/timing.ts` (`within`, `pollUntil`),
-  `test/sessionApi.ts`, `test/pluginHooks.ts` (`pluginRegistry`,
-  `withPluginHooks`), `test/planFixture.ts`, `test/repairHarness.ts`,
-  `test/developerReport.ts`, `test/taskModel.ts` (`runTaskModel`),
-  `test/moveEvents.ts` (`moveEvents`), and `commitAll` from `src/git.ts`.
+  real Git, worktree, gate and filesystem behavior in isolated fixtures.
+- Remove every fixture after each test (`removeFixtures`).
+- Build fixtures only from the shared test helpers (`test/execution.ts`,
+  `test/env.ts`, `test/init.ts`, `test/timing.ts`, `test/sessionApi.ts`,
+  `test/pluginHooks.ts`, `test/planFixture.ts`, `test/repairHarness.ts`,
+  `test/developerReport.ts`, `test/taskModel.ts`, `test/moveEvents.ts`, and
+  `commitAll` from `src/git.ts`) and extend them in place.
 - Stay independent of the developer's machine: never assign `process.env`
   directly or `mkdtemp` ad hoc, isolate `XDG_STATE_HOME` with `withStateHome`,
   create repositories with a pinned identity and `commit.gpgsign=false`, remove
@@ -140,15 +232,276 @@ reviewers must check these manually:
 - Import production constants, bounds, registry keys and parsers from `src`
   (export them if needed); never re-spell a value or re-implement a parser.
 - Assert exactly what the title promises against shipped code: no expectations
-  derived from `docs/plans`, no tautologies, no scraping source files, and no title
-  contradicting an invariant.
+  derived from `docs/plans`, no tautologies, no scraping source files, and no
+  title contradicting an invariant.
 - Every new or changed fail-closed branch (refusal, drift rejection, budget
   exhaustion, unreadable record, stop, lock contention, cleanup failure) gets a
   test in the same commit that injects the failure and asserts both the message
   and that nothing was mutated; aggregate coverage does not substitute.
+- TUI render tests use OpenTUI's headless renderer; keep the
+  `@opentui/solid/preload` setup in `bunfig.toml` so tests use Solid's reactive
+  runtime rather than its server stub.
 
-## Changes and commits
+## Safety: planning, readiness and repair
 
-Use focused commits with Conventional Commit subjects, such as
-`fix(factory): refuse invalid task transitions` or
-`test(plan): cover dependency validation`.
+- Do not publish an implementation contract with unresolved contradictory
+  constraints, assumed APIs, unavailable proof authority, or unexplained resource
+  bounds; establish feasibility against actual sources before approval, with
+  explicit units/scopes and executable baseline witnesses covering every
+  runnable task.
+- Repair must repair the plan's ability to be implemented, not merely make its
+  records internally consistent: audit all pending tasks, including unstarted
+  tasks, resolve the actual failed acceptance condition, and independently rerun
+  baseline witnesses; no known implementation blocker may be deferred behind a
+  successful repair report.
+- Correct an erroneous derived acceptance requirement only in a stopped-run
+  repair authorized by the user, preserving the objective and safety constraints
+  and recording the original contradiction, source-backed correction and
+  executable evidence; material scope or user-visible behavior changes still
+  require explicit approval.
+- Readiness is an evidence-backed decision, never a claim that arbitrary future
+  code or environments are infallible; fail closed when required evidence is
+  absent or red.
+- Baseline compatibility alone cannot establish readiness: audit every pending
+  task's role, prerequisites, setup, proof, review and joint acceptance route.
+- Planning and repair require execution witnesses for every pending task plus
+  integration, using approved fixtures and actual preparation in fresh
+  checkouts; repair must replay saved structural blockers against the preserved
+  implementation's real gates.
+- Assign architect-owned implementation directly for bootstrap/install/native
+  work that requires shell authority; do not spend developer retries to acquire
+  privileges.
+- Approved setup commands prepare ignored dependency/build output for each
+  checkout but cannot change project files or Git state; initial lockfile
+  creation is architect implementation, not read-only preparation or a manual
+  prerequisite for the user.
+- Audit packet steps against explicit execution operations: frozen/large/binary
+  exact copies require architect authority and demonstrated actions, never host
+  fixture seeding presented as proof a developer can copy; exercise real packet
+  gates and frozen policy/AST constraints, not generic environment probes or
+  stubs.
+- Keep structural loading/recovery separate from execution readiness so older
+  contracts remain repairable; scope saved-run proofs to pending tasks only after
+  verifying owned integration history, landing OIDs and matching completion
+  records, using a pinned integration baseline without publishing premature base
+  completion.
+- Feasibility proves source-specific API/policy/bounds/setup/proof-runner
+  constraints on baseline code or narrow samples, not completion of future
+  task/full-product acceptance gates; never require reimplementation of the
+  unfinished product to make a stopped run repairable, and never hide a known
+  saved blocker behind a probe.
+- Failed tasks must remain covered by repair replay regardless of their final
+  failure-label prefix.
+- Refuse at authoring time any task id that collides with a host-owned name (the
+  reserved integration-checkout id `INTEGRATION_CHECKOUT_NAME` from
+  `src/plan.ts`).
+- Planning stays in the invoking chat, with its own preflight; discovery owns
+  decomposition, per-plan architects own architecture, reviewer-role children
+  author individual packets, and independent architects review only their
+  assigned plan or high-level integration scope, blocking medium-or-higher
+  findings.
+- Planning writes and incrementally commits only assigned plan files on an
+  isolated `plans/<one-to-three-word-slug>` branch; the host serializes commits
+  on workers' behalf.
+- One total active-worker cap includes nested authors without counting suspended
+  parents.
+- Explicit approval validates the exact reviewed commit and squash-merges into
+  the configured base branch, retaining the planning branch and legacy external
+  drafts.
+- Invalid planning input fails before repository mutation or model spend.
+
+## Safety: host authority and plan records
+
+- The host owns Git branches/worktrees, commits, task transitions, landing OIDs,
+  checkpoint state, and completion records; do not move authority into prompts
+  or let model reports directly mark work accepted or complete.
+- No role authors the evidence that judges it: the host pins the plans a repair
+  must fix, and an amendment's owner authorization must already exist outside
+  the amending role's write scope.
+- Persist an irreversible outcome (landing OID, landed phase, completion record,
+  approval) right after the Git action that makes it true, before any cleanup; a
+  later cleanup error is a warning, never a failed/stopped rewrite or a retry.
+- Approved plan requirements are immutable during execution except an explicit
+  plan-owner authorization recorded in the plan's `AUTHORIZATION.md` and applied
+  either through one host-committed in-run amendment escalation for a
+  protected-record review finding or through host-owned stopped-run repair and
+  baseline recovery.
+- The recorded amendment is approved context for independent review, which must
+  not demand the superseded criterion.
+- Absent authorization fails closed, and implementation workers never edit a
+  plan record directly.
+- Plan-record cleanliness checks and restores include ignored and untracked
+  files, so a self-ignoring `.gitignore` cannot hide a forged record.
+- Host commits, merges, squash landings and `worktree add` use `WITHOUT_HOOKS`
+  and land exactly the reviewed tree.
+- Gates get `withoutGitOverrides`, and evidence diffs use `SNAPSHOT_DIFF`
+  (`--no-ext-diff --no-textconv`) with `-z` listings.
+- `makina_*` arguments are untrusted: narrow them to typed scalars, resolve paths
+  against the invoking checkout root (never the server cwd, a raw session or TUI
+  directory, or a model path), and refuse with `ok: false`, never by throwing.
+- Command refusals and stop acknowledgements are host notices, never model
+  prompts.
+- Completion must agree in the plan's own `STATUS.md` and the published roll-up;
+  disagreement or unverified landing evidence fails closed.
+- A record is `done` only when the checkpoint shows completion and `merged_as`
+  equals the exact recorded landing OID; an ancestor or uncheckpointed progress
+  is not evidence.
+
+## Safety: reviews and model replies
+
+- Reviews are fresh, independent, and read-only.
+- Task acceptance requires a valid ACCEPT verdict with zero findings plus host
+  evidence; integration acceptance requires zero blocker or major findings,
+  recording all-minor findings as follow-ups in `STATUS.md` and the landing
+  commit; a worker's `COMPLETE` is not acceptance.
+- Parse model replies only through the shared parsers: one complete JSON object,
+  the final verdict wins, a malformed or competing final payload fails closed
+  (never an earlier ACCEPT), and off-schema values are refused, not coerced.
+- A format-correction turn may only re-serialize the original payload, never add
+  keys, flip REJECT to ACCEPT or excuse a failure.
+- Large integration reviews must partition the complete pinned packet
+  losslessly, require exact scope receipts from every fresh batch, and close a
+  fresh bounded cross-cutting review.
+- Hash-check evidence and checkout state between review sessions; never truncate
+  logs/diffs, omit collateral edits, reuse partial acceptance or treat batch
+  acceptance as whole-plan acceptance; synthesis must also be bounded.
+- Collect every valid rejection across an unchanged review level before fixing,
+  preserving original reports and all findings; invalid/incomplete delivery
+  never establishes coverage, aggregated fix requests remain bounded/lossless,
+  and no accepted old scope may substitute for fresh review after an
+  implementation edit.
+- Review batches may run concurrently only within the configured worker cap and
+  in disposable per-batch checkouts; serialize worktree registration/removal and
+  force-remove/prune every isolated checkout in `finally` on success or failure,
+  with deterministic result ordering and no shared diagnostic writes.
+- Review diffs must combine all best common ancestors after recovery, never pick
+  the smallest diff or hide collateral edits by filtering to touches; protected
+  plan records are checked separately, and conflicting inherited source fails
+  closed.
+
+## Safety: roles, sessions and budgets
+
+- Reported plan/authority blockers and exhausted review delivery must reach one
+  bounded architect resolution attempt.
+- Architects cannot silently amend plans, substitute models, waive gates or
+  approve their own work.
+- Role and planning prompts stay generic and match the receiving role's tool
+  authority: no commands for shell-less roles, no project-specific remarks.
+- Enforce read-only roles up front with `readOnlyArchitectRules()` (the
+  architect allow followed by denies for every
+  `READ_ONLY_ARCHITECT_DENIED_ACTIONS` entry), never a bare `*` allow, and key
+  every mutating tool in `MAKINA_PERMISSIONS`; a snapshot only detects
+  violations, whose edits are restored and fail the step, never committed.
+- Preserve native terminal provider diagnostics and prompt alignment; do not
+  retry permanent request failures as missing assistant text, leak raw response
+  bodies, resubmit admitted work (including merely because waiting or extraction
+  failed) or silently change role models/context limits.
+- A provider failure or interrupt after a turn's own baseline is permanent or a
+  stop.
+- Compaction recovery requires host-observed exclusive admission evidence and a
+  fresh completed compaction, never a summary's claims or merely the latest
+  reply; intervening admissions invalidate fallback and retries preserve their
+  evidence.
+- Developer/reviewer factory roles request only configured lightweight task
+  checks through `makina_verify`, not raw shell; host-authorized architects may
+  diagnose with shell/full checks but never bypass Git, plan-record, read-only,
+  or acceptance boundaries.
+- Role models are explicitly pinned to the corresponding override or invoking
+  chat's selected model, including variant; never silently use a catalog
+  default.
+- Bind role sessions to the correct checkout before prompting; preserve bounded
+  host requests, idempotent admission, cancellation, cleanup, and transcripts.
+- Retry, merge, amendment and integration-round budgets are validated checkpoint
+  fields that survive intermediate successes and resumes.
+- Charge a retry only once the attempt is judged, never for a requested stop.
+- A role session lost other than to a stop spends no retry or merge budget, only
+  the bounded `MAX_ROLE_SESSION_RECOVERIES` budget (`src/factoryContext.ts`).
+- A fresh invocation resets only the no-progress (`stalled`), session-recovery
+  and review-recovery counters; cumulative rounds keep counting toward the
+  ceiling.
+- Exhausted development transfers actual ownership to the architect rather than
+  starting an unbounded retry loop.
+- Integration progress (total rounds, best blocking-finding count, consecutive
+  non-converging rounds) is checkpointed.
+- A round is productive only when its fix commits and the next complete review
+  reports strictly fewer blocking findings than any earlier complete review's
+  best; a no-change fix, incomplete review, or gate or record repair round counts
+  as stalled.
+- A resume continues at the next round; repeated non-converging rounds or the
+  ceiling fails closed.
+
+## Safety: runs, stops and resume
+
+- An implementation run is host-owned background work: the tool returns after
+  admission, a tool-call or session interruption must not abort the run or
+  discard landed work, the verified final report is delivered through the
+  invoking conversation when it settles, and only the plan's stop marker
+  (written by the dashboard, interactive `/makina-stop` or `/makina-stop-plan`)
+  or a plugin unload aborts active role work.
+- The interactive `/makina-stop` kill switch confirms the relevant named running
+  sessions (current family plus live run families, resolved before the
+  confirmation dialog), writes their stop markers, then interrupts every session
+  immediately through the host cancellation API.
+- On any stop marker the host aborts the run signal before awaiting any
+  interrupt, interrupts every tracked session immediately through the host
+  cancellation API, cancels gates and aborts prompts.
+- The dashboard confirms the targeted plan and writes its stop marker;
+  `/makina-stop-plan` targets only one run.
+- Never defer a stop to a scheduler boundary.
+- When a stop or abort route is added, update the stop-marker writers and
+  kill-switch surfaces in the bullets beginning "An implementation run is
+  host-owned background work", "The interactive `/makina-stop` kill switch", "On
+  any stop marker" and "The dashboard confirms the targeted plan" in the same
+  commit.
+- Track every spawned role session (consultations and replacements included) via
+  `spawnTrackedSession` until its finish is confirmed, recheck `runStopRequested`
+  before a replacement, and pass the active signal to every host lookup.
+- Classify a stop, unload or interrupt (marker or signal;
+  `SessionInterruptedError` survives a failed interrupt confirmation) before
+  failure handling: it never fails a task, spends a budget, escalates or rewrites
+  a landed run, while `concurrentFailure` still reports a coinciding real
+  failure.
+- Stop, dashboard and footer paths work per target and fail closed: an
+  unreadable lock, checkpoint, registry or state directory is a visible
+  possibly-live error that never aborts other targets; multi-target commands
+  report each target's settled result.
+- Lock liveness comes only from `runLockIsLive`; an indeterminate lock is
+  unknown, so callers defer and keep the resume marker.
+- Unload aborts and drains only this instance's runs, sessions and hooks, keeps
+  the raw-shell restriction until they drain, and decides auto-resume only after
+  the predecessor saves its checkpoint, so a stop during the drain wins.
+- A stopped or failed run must name its actual cause and the last integration
+  action in the report and checkpoint; never report only that the run stopped.
+- Local `.makina/factory.toml` settings are ignored by Git by default: a run adds
+  the ignore rules and untracks a previously committed copy without changing its
+  content, but only before a fresh run's branch exists or after landing, never on
+  a resume where it would move the saved base.
+- Interrupted integration edits may resume only in an owned failed/stopped run
+  whose runnable tasks all have verified landings; pin the dirty overlay during
+  read-only admission, preserve staging and working versions under the host
+  lock, and rerun integration gates and independent review without publishing
+  acceptance.
+- Polls recompute only on mtime/OID change; admission runs cheap lock, landed
+  and model checks before witness preflight.
+
+## Safety: proofs and caching
+
+- Keep resumed proof baselines distinct: pending-task witnesses use verified
+  accepted prerequisites, integration feasibility uses the published approval
+  baseline, and final integration acceptance uses the actual saved
+  implementation.
+- Cache only successful, unchanged proofs with a declared complete input closure
+  (keyed on gate strictness and directory contents, never task `touches`); never
+  reuse failures, cancellations, or results from another checkout or caller.
+
+## Commits
+
+- Use focused commits with Conventional Commit subjects, such as
+  `fix(factory): refuse invalid task transitions` or
+  `test(plan): cover dependency validation`.
+- For direct maintenance, commit each meaningful unit on the active branch with
+  only its files.
+- Preserve unrelated changes and never rewrite unrelated user work; stage only
+  your own work, never the whole checkout indiscriminately.
+- Factory role workers instead leave committing to the host under their enforced
+  role contract.
