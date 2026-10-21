@@ -62,6 +62,8 @@ const trailingNewlinesPattern = /\n*$/u
 const trailingLineBreaksPattern = /(?:\r?\n)*$/u
 // One GFM table delimiter cell such as `---`, `:--` or `:-:`.
 const tableDelimiterCellPattern = /^:?-+:?$/u
+// A GFM table cell separator: a pipe not escaped, so it follows an even number (possibly zero) of backslashes.
+const tableCellSeparatorPattern = /(?<=(?:^|[^\\])(?:\\\\)*)\|/u
 // The host-owned STATUS.md run log heading, anchored to a whole line rather than any mention of it.
 const factoryRunsHeadingPattern = /^## Factory runs[ \t]*\r?$/mu
 // A level-one or level-two Markdown heading closes the section above it; deeper headings nest inside.
@@ -102,6 +104,7 @@ export {
   rollupStatusLinkPattern,
   sectionHeadingPattern,
   stopPlanCommandPrefixPattern,
+  tableCellSeparatorPattern,
   tableDelimiterCellPattern,
   timestampMillisecondsPattern,
   tomlTableHeaderPattern,

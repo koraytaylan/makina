@@ -534,9 +534,9 @@ describe("status writers keep a CRLF record's line endings", () => {
     expect(await boardAfterAppend(crlf(`${tableBoard}${LEGEND}`))).toBe(
       crlf(`${tableBoard}${NEW_ROW}\n${LEGEND}`),
     )
-    // Without a table header the row is appended at the end, with no blank line before it.
+    // Without a table header the row starts a new CRLF table after a blank line.
     expect(await boardAfterAppend(crlf(`# board\n\n${OTHER_ROW}\n\n`))).toBe(
-      crlf(`# board\n\n${OTHER_ROW}\n${NEW_ROW}\n`),
+      crlf(`# board\n\n${OTHER_ROW}\n\n${BOARD_HEADER}${NEW_ROW}\n`),
     )
   })
 
@@ -618,11 +618,105 @@ describe("an unreadable or malformed completion record is named as such", () => 
     await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
     expect(await readPlanStatusRecord(join(root, "docs/plans/0001-a"))).toEqual({
       kind: "unrecognized",
-      invalid: "frontmatter",
+      invalid: expect.stringContaining("frontmatter is not valid YAML: "),
     })
     expect(await assessPlanCompletion(root, "0001-a")).toMatchObject({
       completed: false,
-      detail: "0001-a/STATUS.md frontmatter is not valid YAML",
+      detail: expect.stringContaining("0001-a/STATUS.md frontmatter is not valid YAML: "),
+    })
+  })
+
+  test.each([
+    ["an empty", "---\n---\n"],
+    ["a comment-only", "---\n# note\n---\n"],
+  ])("%s frontmatter block is named as not a mapping, like the plan loader", async (_, text) => {
+    const root = await scratch()
+    await publishPlan(root, "0001-a", text)
+    await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
+    expect(await readPlanStatusRecord(join(root, "docs/plans/0001-a"))).toEqual({
+      kind: "unrecognized",
+      invalid: "frontmatter must be a mapping",
+    })
+    expect(await assessPlanCompletion(root, "0001-a")).toMatchObject({
+      completed: false,
+      detail: "0001-a/STATUS.md frontmatter must be a mapping",
+    })
+  })
+})
+
+describe("a board without a roll-up table gains one", () => {
+  const SECOND_ROW = "| 0002 | 0002-b | ✅ Complete | 1/1 | — | [status](0002-b/STATUS.md) |"
+
+  test("the first row starts a table after a blank line, and the next row joins it", async () => {
+    const root = await scratch()
+    const path = join(root, "docs", "plans", "STATUS.md")
+    await mkdir(join(root, "docs", "plans"), { recursive: true })
+    await writeFile(path, "# Plans\n\nNo plans yet.\n")
+    await recordRollupRow(root, "0001-a", ROLLUP_COMPLETE, "1/1")
+    await recordRollupRow(root, "0002-b", ROLLUP_COMPLETE, "1/1")
+    expect(await readFile(path, "utf8")).toBe(
+      `# Plans\n\nNo plans yet.\n\n${BOARD_HEADER}${NEW_ROW}\n${SECOND_ROW}\n`,
+    )
+  })
+
+  test("a CRLF board gains a CRLF table, and an empty board a bare table", async () => {
+    expect(await boardAfterAppend(crlf("# Plans\n\nNo plans yet.\n\n\n"))).toBe(
+      crlf(`# Plans\n\nNo plans yet.\n\n${BOARD_HEADER}${NEW_ROW}\n`),
+    )
+    expect(await boardAfterAppend("")).toBe(`${BOARD_HEADER}${NEW_ROW}\n`)
+  })
+})
+
+describe("roll-up table detection counts only inner cells", () => {
+  const NARROW_TABLE =
+    "| Icon | Meaning | Since | Owner |\n|---|---|---|---|\n| ✅ | done | v1 | host |\n"
+
+  test("a four-column legend above the roll-up table neither receives nor supplies rows", async () => {
+    const root = await scratch()
+    const path = join(root, "docs", "plans", "STATUS.md")
+    await mkdir(join(root, "docs", "plans"), { recursive: true })
+    const legend = `${NARROW_TABLE}| 0003 | x | ✅ Complete | y |\n`
+    await writeFile(path, `# Plans\n\n${legend}\n${BOARD_HEADER}${OTHER_ROW}\n`)
+    await publishPlan(root, "0003-c", "---\nstatus: completed\n---\n")
+    // The narrow row numbered 0003 is not a roll-up row, so the plan has none yet.
+    expect(await assessPlanCompletion(root, "0003-c")).toMatchObject({ completed: false })
+    await recordRollupRow(root, "0003-c", ROLLUP_COMPLETE, "1/1")
+    expect(await readFile(path, "utf8")).toBe(
+      `# Plans\n\n${legend}\n${BOARD_HEADER}${OTHER_ROW}\n| 0003 | 0003-c | ✅ Complete | 1/1 | — | [status](0003-c/STATUS.md) |\n`,
+    )
+    expect(await assessPlanCompletion(root, "0003-c")).toMatchObject({ completed: true })
+  })
+})
+
+describe("an escaped pipe stays inside its roll-up cell", () => {
+  const ESCAPED_ROW = "| 0004 | A \\| B | todo | 0/1 | — | [status](0004-d/STATUS.md) |"
+
+  test("the row is rewritten with its title intact and read by its Status cell", async () => {
+    const root = await scratch()
+    await publishPlan(root, "0004-d", "---\nstatus: completed\n---\n")
+    await board(root, ESCAPED_ROW)
+    expect(await assessPlanCompletion(root, "0004-d")).toMatchObject({
+      rollup: "todo",
+      completed: false,
+    })
+    await recordRollupRow(root, "0004-d", ROLLUP_COMPLETE, "1/1")
+    expect(await readFile(join(root, "docs/plans/STATUS.md"), "utf8")).toBe(
+      `# Plans — roll-up board\n\n${BOARD_HEADER}| 0004 | A \\| B | ✅ Complete | 1/1 | — | [status](0004-d/STATUS.md) |\n`,
+    )
+    expect(await assessPlanCompletion(root, "0004-d")).toMatchObject({
+      rollup: "completed",
+      completed: true,
+    })
+  })
+
+  test("a pipe after an escaped backslash still separates cells", async () => {
+    const root = await scratch()
+    await publishPlan(root, "0004-d", "---\nstatus: completed\n---\n")
+    // `A \\` ends in an escaped backslash, so the following pipe closes the Title cell.
+    await board(root, "| 0004 | A \\\\| ✅ Complete | 1/1 | — | [status](0004-d/STATUS.md) |")
+    expect(await assessPlanCompletion(root, "0004-d")).toMatchObject({
+      rollup: "completed",
+      completed: true,
     })
   })
 })

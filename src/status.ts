@@ -11,12 +11,18 @@ import {
   planStatusBulletPattern,
   rollupStatusLinkPattern,
   sectionHeadingPattern,
+  tableCellSeparatorPattern,
   tableDelimiterCellPattern,
   timestampMillisecondsPattern,
   trailingLineBreaksPattern,
   trailingPeriodPattern,
 } from "./patterns.ts"
-import { normalizePlanStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
+import {
+  frontmatterFailure,
+  normalizePlanStatus,
+  readFrontmatter,
+  withFrontmatter,
+} from "./plan.ts"
 import {
   PLAN_ROLLUP_RECORD,
   PLAN_STATUS_DOCUMENT,
@@ -28,8 +34,15 @@ import {
 } from "./planPaths.ts"
 import type { PlanStatus, TaskStatus } from "./types.ts"
 
-const MINIMUM_PLAN_STATUS_COLUMNS = 6
-/** Roll-up cell indices after splitting a row on `|` (cell 0 precedes the leading pipe). */
+/** Columns of the roll-up table: Plan, Title, Status, Tasks, Outcome and Status doc. */
+const ROLLUP_COLUMNS = 6
+/** The roll-up table's header row, written when a board has no roll-up table yet. */
+const ROLLUP_HEADER = "| Plan | Title | Status | Tasks | Outcome | Status doc |"
+/** The GFM delimiter row under {@link ROLLUP_HEADER}, one cell per roll-up column. */
+const ROLLUP_DELIMITER = `|${"---|".repeat(ROLLUP_COLUMNS)}`
+/** Title of a roll-up board the host creates. */
+const ROLLUP_TITLE = "# Plans"
+/** Roll-up cell indices from {@link rollupCells} (cell 0 is the empty edge before the leading pipe). */
 const ROLLUP_NUMBER_CELL = 1
 const ROLLUP_TITLE_CELL = 2
 const ROLLUP_STATUS_CELL = 3
@@ -50,21 +63,21 @@ export function documentLineEnding(text: string): "\r\n" | "\n" {
 /** The roll-up board cell for a completed plan. */
 export const ROLLUP_COMPLETE = "✅ Complete"
 
-/** Marker for a present STATUS.md frontmatter block that does not parse as a YAML mapping. */
-const INVALID_FRONTMATTER = Symbol("invalid frontmatter")
-
 /**
- * Lenient STATUS.md frontmatter: a present but broken block reads as
- * `INVALID_FRONTMATTER` so a damaged record is reported as such without
- * breaking the roll-up; `undefined` means no block.
+ * Lenient STATUS.md frontmatter: a present block that is not a YAML mapping
+ * reads as `{ invalid }`, the same account the plan loader gives (invalid YAML
+ * with its parser detail, or valid YAML that is not a mapping), so a damaged
+ * record is reported as such without breaking the roll-up; `undefined` means
+ * no block.
  */
 function frontmatter(
   text: string,
-): Record<string, unknown> | typeof INVALID_FRONTMATTER | undefined {
+): { meta: Record<string, unknown> } | { invalid: string } | undefined {
   try {
-    return readFrontmatter(text)?.meta
-  } catch {
-    return INVALID_FRONTMATTER
+    const document = readFrontmatter(text)
+    return document === undefined ? undefined : { meta: document.meta }
+  } catch (error) {
+    return { invalid: frontmatterFailure(error) }
   }
 }
 
@@ -165,13 +178,14 @@ export async function writeStatusMarker(
  * What a plan's own STATUS.md records: no file, a file that cannot be read
  * (`code` is its errno code), a file whose status is empty, missing or
  * unrecognized (`raw` is the authored value, absent when there is none;
- * `invalid` is set when its frontmatter is not valid YAML), or a recognized
- * status. Only `status` can release work.
+ * `invalid` describes a frontmatter block that is not a YAML mapping, such as
+ * `frontmatter must be a mapping` or `frontmatter is not valid YAML: ...`), or
+ * a recognized status. Only `status` can release work.
  */
 export type PlanStatusRecord =
   | { kind: "absent" }
   | { kind: "unreadable"; code: string }
-  | { kind: "unrecognized"; raw?: string; invalid?: "frontmatter" }
+  | { kind: "unrecognized"; raw?: string; invalid?: string }
   | { kind: "status"; status: PlanStatus }
 
 /** The authored text of a status value, `undefined` when it is missing or blank. */
@@ -202,12 +216,12 @@ export async function readPlanStatusRecord(planDir: string): Promise<PlanStatusR
   if (typeof text !== "string") {
     return { kind: "unreadable", code: text.unreadable }
   }
-  const meta = frontmatter(text)
-  if (meta === INVALID_FRONTMATTER) {
-    return { kind: "unrecognized", invalid: "frontmatter" }
+  const block = frontmatter(text)
+  if (block !== undefined && "invalid" in block) {
+    return { kind: "unrecognized", invalid: block.invalid }
   }
-  if (meta !== undefined) {
-    return statusRecord(rawStatus(meta.status), normalizePlanStatus(meta.status))
+  if (block !== undefined) {
+    return statusRecord(rawStatus(block.meta.status), normalizePlanStatus(block.meta.status))
   }
   const bullet = planStatusBulletPattern.exec(text)?.groups?.status
   // normalizePlanStatus lowercases; trimming first lets a trailing period strip before trailing spaces.
@@ -232,8 +246,8 @@ function planStatusRecordProblem(slug: string, record: PlanStatusRecord): string
   if (record.kind !== "unrecognized") {
     return undefined
   }
-  if (record.invalid === "frontmatter") {
-    return `${slug}/${PLAN_STATUS_DOCUMENT} frontmatter is not valid YAML`
+  if (record.invalid !== undefined) {
+    return `${slug}/${PLAN_STATUS_DOCUMENT} ${record.invalid}`
   }
   return record.raw === undefined
     ? `${slug}/${PLAN_STATUS_DOCUMENT} has no status`
@@ -241,17 +255,26 @@ function planStatusRecordProblem(slug: string, record: PlanStatusRecord): string
 }
 
 /**
- * The cells of one roll-up table line, including the empty cell before the
- * leading pipe; a GFM row written without a leading pipe gains that empty cell,
- * so every row shares the same cell indices.
+ * The trimmed inner cells of one GFM table line: split only on unescaped pipes,
+ * so a cell's `\|` stays inside it with its escape intact, and without the
+ * empty edges outside a leading and a closing pipe.
+ */
+function tableLineCells(line: string): string[] {
+  const cells = line.trim().split(tableCellSeparatorPattern)
+  return cells
+    .slice(cells[0] === "" ? 1 : 0, cells.length > 1 && cells.at(-1) === "" ? -1 : undefined)
+    .map((cell) => cell.trim())
+}
+
+/**
+ * The cells of one roll-up table line, led by an empty cell standing for the
+ * edge before the leading pipe, so every row — with or without a leading or a
+ * closing pipe — shares the same cell indices; `undefined` for a line with
+ * fewer than {@link ROLLUP_COLUMNS} inner cells, such as a narrower legend table.
  */
 function rollupCells(line: string): string[] | undefined {
-  const trimmed = line.trim()
-  const cells = trimmed.split("|").map((cell) => cell.trim())
-  if (!trimmed.startsWith("|")) {
-    cells.unshift("")
-  }
-  return cells.length >= MINIMUM_PLAN_STATUS_COLUMNS ? cells : undefined
+  const inner = tableLineCells(line)
+  return inner.length >= ROLLUP_COLUMNS ? ["", ...inner] : undefined
 }
 
 /**
@@ -320,10 +343,8 @@ function locateRollupRow(lines: string[], slug: string): BoardRowLocation {
 
 /** Whether a table line is a GFM delimiter row: every cell is dashes with optional alignment colons. */
 function tableDelimiterRow(line: string): boolean {
-  const cells = line.trim().split("|")
-  // The cells outside a leading and a closing pipe are empty and not part of the row.
-  const inner = cells.slice(cells[0] === "" ? 1 : 0, cells.at(-1) === "" ? -1 : undefined)
-  return inner.length > 0 && inner.every((cell) => tableDelimiterCellPattern.test(cell.trim()))
+  const inner = tableLineCells(line)
+  return inner.length > 0 && inner.every((cell) => tableDelimiterCellPattern.test(cell))
 }
 
 /**
@@ -348,17 +369,25 @@ function rollupTableEnd(lines: string[]): number | undefined {
   return end
 }
 
+/** A new roll-up table holding `rows`, its lines joined and terminated with `eol`. */
+function rollupTable(eol: string, ...rows: string[]): string {
+  return [ROLLUP_HEADER, ROLLUP_DELIMITER, ...rows].map((line) => `${line}${eol}`).join("")
+}
+
 /**
  * The board text with a new row inside its roll-up table, directly after the
  * table's last line, so a later section such as a legend stays below it;
- * without a table the row is appended at the end. The board's line ending is kept.
+ * without a table, a new table holding the row is appended at the end after a
+ * blank line, so it never runs on as part of the preceding paragraph. The
+ * board's line ending is kept.
  */
 function boardWithRow(text: string, row: string): string {
   const eol = documentLineEnding(text)
   const lines = text.split("\n")
   const end = rollupTableEnd(lines)
   if (end === undefined) {
-    return `${text.replace(trailingLineBreaksPattern, eol)}${row}${eol}`
+    const body = text.replace(trailingLineBreaksPattern, "")
+    return `${body === "" ? "" : `${body}${eol}${eol}`}${rollupTable(eol, row)}`
   }
   const carriageReturn = eol === "\r\n" ? "\r" : ""
   if (end === lines.length - 1) {
@@ -418,7 +447,7 @@ export async function recordRollupRow(
     if (error.code !== "ENOENT") {
       throw error
     }
-    return "# Plans\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n"
+    return `${ROLLUP_TITLE}\n\n${rollupTable("\n")}`
   })
   const lines = text.split("\n")
   const location = locateRollupRow(lines, slug)
@@ -431,13 +460,10 @@ export async function recordRollupRow(
     const { cells } = location
     cells[ROLLUP_STATUS_CELL] = status
     cells[ROLLUP_TASKS_CELL] = tasks
-    // Rebuild from the inner cells (rollupCells supplies the leading empty cell even for a
-    // row written without a leading pipe), closing with one pipe and keeping a CRLF board's
-    // carriage return.
-    const original = lines[location.index]
-    const inner = cells.slice(1, original.trimEnd().endsWith("|") ? -1 : undefined)
-    const carriageReturn = original.endsWith("\r") ? "\r" : ""
-    lines[location.index] = `| ${inner.join(" | ")} |${carriageReturn}`
+    // Rebuild from the inner cells, each with its escapes unchanged, closing with one pipe
+    // even for a row written without one and keeping a CRLF board's carriage return.
+    const carriageReturn = lines[location.index].endsWith("\r") ? "\r" : ""
+    lines[location.index] = `| ${cells.slice(1).join(" | ")} |${carriageReturn}`
     await writeFile(path, lines.join("\n"))
     return
   }
