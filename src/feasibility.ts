@@ -1,5 +1,6 @@
 import { loadCheckpoint } from "./checkpoint.ts"
 import { loadFactoryConfig, MODEL_ROLES, type ModelRole } from "./config.ts"
+import { errorMessage } from "./errorMessage.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import {
   type CleanupFailure,
@@ -11,8 +12,7 @@ import {
   statusClean,
 } from "./git.ts"
 import {
-  guardSharedGitState,
-  isolatedCheckout,
+  guardedCheckout,
   logCheckoutCleanup,
   prove,
   replayPlanBlockers,
@@ -212,23 +212,18 @@ async function preflightAt(request: PreflightRequest): Promise<string[]> {
       throw new Error("feasibility checks require a clean checkout")
   } else await assertRecordPinned(directory, recordPrefix, ref)
   const recordPath = recordPrefix.slice(0, -1)
-  const results = await isolatedCheckout(
+  const results = await guardedCheckout(
     directory,
     ref,
+    // Each gate and preparation step fails by name when it changes project files or Git state.
+    // Failing inside the checkout keeps the red gate's output ahead of any appended
+    // history, branch or shared-state violation instead of hiding behind it.
     (checkout) =>
-      guardSharedGitState(
-        directory,
-        // Each gate and preparation step fails by name when it changes project files or Git state.
-        // Failing inside the checkout keeps the red gate's output ahead of any appended
-        // history, branch or shared-state violation instead of hiding behind it.
-        () =>
-          prove(checks, checkout, log, {
-            signal,
-            rejectCheckoutChanges: true,
-            failure: "Plan feasibility failed before implementation",
-          }),
-        { guarded: checkout, scope: PREFLIGHT_SCOPE },
-      ),
+      prove(checks, checkout, log, {
+        signal,
+        rejectCheckoutChanges: true,
+        failure: "Plan feasibility failed before implementation",
+      }),
     { onCleanupFailure, scope: PREFLIGHT_SCOPE },
   )
   const header = `Preflight '${plan.slug}' (${recordPath}): ${results.length} baseline check(s) passed in a fresh checkout`
@@ -426,8 +421,9 @@ export async function implementationReadiness(
 
 /**
  * Prove admission even when refusal happened before a checkpoint could be
- * created. Gate output stays quiet, but every failed proof checkout cleanup is
- * appended to the returned host evidence (see {@link cleanupEvidence}).
+ * created. Gate output stays quiet, but every failed proof checkout cleanup
+ * reaches the returned host evidence or the thrown proof error (see
+ * {@link withCleanupEvidence}).
  */
 export async function verifyRepairFeasibility(
   root: string,
@@ -437,33 +433,47 @@ export async function verifyRepairFeasibility(
 ): Promise<string[]> {
   const plan = await loadPlan(planDirPath(root, slug))
   const config = await loadFactoryConfig(root)
-  const cleanup: string[] = []
-  const note = (message: string) => cleanup.push(message)
-  const outcome = await implementationAdmission(root, plan, config, {
-    log: noop,
-    cleanupLog: note,
-    signal,
-    modelExists,
-    requireFeasibilityForSavedRun: true,
-  })
-  if (outcome.kind === "refused") throw new Error(outcome.reason)
-  const evidence = outcome.kind === "ready" ? [...outcome.evidence] : []
-  evidence.push(
-    ...(await replayPlanBlockers(root, plan, config, {
+  return await withCleanupEvidence(async (note) => {
+    const outcome = await implementationAdmission(root, plan, config, {
+      log: noop,
+      cleanupLog: note,
       signal,
-      onCleanupFailure: logCheckoutCleanup(WITNESS_SCOPE, note),
-    })),
-  )
-  return [...evidence, ...cleanupEvidence(cleanup)]
+      modelExists,
+      requireFeasibilityForSavedRun: true,
+    })
+    if (outcome.kind === "refused") throw new Error(outcome.reason)
+    const evidence = outcome.kind === "ready" ? [...outcome.evidence] : []
+    evidence.push(
+      ...(await replayPlanBlockers(root, plan, config, {
+        signal,
+        onCleanupFailure: logCheckoutCleanup(WITNESS_SCOPE, note),
+      })),
+    )
+    return evidence
+  })
 }
 
 /**
- * One host evidence block naming every failed proof checkout cleanup step, or
- * none; cleanup failures never change a proof's outcome but must stay visible.
+ * Run a quiet proof whose only cleanup sink is `note`, then name every failed
+ * proof checkout cleanup step in one host evidence block: appended to the
+ * returned evidence, or to a thrown proof error after its own message. Cleanup
+ * failures never change a proof's outcome but must stay visible, and a proof
+ * error with no cleanup failure is rethrown unchanged.
  */
-function cleanupEvidence(messages: string[]): string[] {
-  if (messages.length === 0) return []
-  return [`Disposable checkout cleanup failed (proof results unchanged):\n${messages.join("\n")}`]
+async function withCleanupEvidence(
+  run: (note: (message: string) => void) => Promise<string[]>,
+): Promise<string[]> {
+  const cleanup: string[] = []
+  const block = () =>
+    `Disposable checkout cleanup failed (proof results unchanged):\n${cleanup.join("\n")}`
+  let evidence: string[]
+  try {
+    evidence = await run((message) => cleanup.push(message))
+  } catch (error) {
+    if (cleanup.length === 0) throw error
+    throw new Error(`${errorMessage(error)}\n${block()}`, { cause: error })
+  }
+  return cleanup.length === 0 ? evidence : [...evidence, block()]
 }
 
 /**
@@ -484,24 +494,24 @@ export async function verifyPlanningExecution(
   const issue = feasibilityIssue(plan)
   if (issue) throw new Error(issue)
   const oid = await revParse(root, "HEAD")
-  const cleanup: string[] = []
-  const note = (message: string) => cleanup.push(message)
-  const evidence = await preflightAt({
-    plan,
-    directory: root,
-    ref: oid,
-    clean: "planRecord",
-    log: noop,
-    signal,
-    onCleanupFailure: logCheckoutCleanup(PREFLIGHT_SCOPE, note),
-  })
-  evidence.push(
-    ...(await runExecutionChecks(root, plan, noop, {
+  return await withCleanupEvidence(async (note) => {
+    const evidence = await preflightAt({
+      plan,
+      directory: root,
+      ref: oid,
+      clean: "planRecord",
+      log: noop,
       signal,
-      baselineRef: oid,
-      integrationBaselineRef: oid,
-      onCleanupFailure: logCheckoutCleanup(WITNESS_SCOPE, note),
-    })),
-  )
-  return [...evidence, ...cleanupEvidence(cleanup)]
+      onCleanupFailure: logCheckoutCleanup(PREFLIGHT_SCOPE, note),
+    })
+    evidence.push(
+      ...(await runExecutionChecks(root, plan, noop, {
+        signal,
+        baselineRef: oid,
+        integrationBaselineRef: oid,
+        onCleanupFailure: logCheckoutCleanup(WITNESS_SCOPE, note),
+      })),
+    )
+    return evidence
+  })
 }

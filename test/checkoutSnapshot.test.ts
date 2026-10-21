@@ -258,7 +258,7 @@ test("shared Git state records detached and stale worktrees and reports their ch
   const after = await sharedGitState(root)
   expect(after.worktrees.get(detached!)).toEqual({ stale: false })
   const scratch = join(parent, "build")
-  expect(sharedGitStateChanges(before, after, undefined, scratch)).toEqual([
+  expect(sharedGitStateChanges(before, after, real, scratch)).toEqual([
     `worktree ${detached}`,
     `removed worktree ${user}`,
   ])
@@ -294,7 +294,7 @@ test("realOrListedPath resolves links, keeps absent paths literal and rethrows o
   await expect(realOrListedPath(join(root, "loop"))).rejects.toMatchObject({ code: "ELOOP" })
 })
 
-test("frameUntrackedEntries frames the sorted count and entries, visiting each before its record", async () => {
+test("frameUntrackedEntries frames the sorted count and entries, visiting each after its record", async () => {
   const root = await repository()
   await writeFile(join(root, "b.txt"), "second\n")
   await writeFile(join(root, "a.txt"), "first\n")
@@ -313,7 +313,7 @@ test("frameUntrackedEntries frames the sorted count and entries, visiting each b
   expect(visited).toEqual(["a.txt:file", "b.txt:file", "link:symlink"])
 })
 
-test("a refusing visitor aborts frameUntrackedEntries before the refused entry is framed", async () => {
+test("a refusing visitor aborts frameUntrackedEntries after framing the refused entry", async () => {
   const root = await repository()
   await writeFile(join(root, "a.txt"), "first\n")
   await writeFile(join(root, "b.txt"), "second\n")
@@ -325,6 +325,7 @@ test("a refusing visitor aborts frameUntrackedEntries before the refused entry i
   ).rejects.toThrow("refused: b.txt")
   const expected = createHash("sha256")
   frameRecord(expected, "2")
-  frameRecord(expected, JSON.stringify(await snapshotEntry(root, "a.txt")))
+  const entries = await Promise.all(["a.txt", "b.txt"].map((path) => snapshotEntry(root, path)))
+  for (const entry of entries) frameRecord(expected, JSON.stringify(entry))
   expect(hash.digest("hex")).toBe(expected.digest("hex"))
 })

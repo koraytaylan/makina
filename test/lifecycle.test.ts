@@ -40,13 +40,14 @@ import { lstatIfPresent } from "../src/fsPath.ts"
 import { runGates } from "../src/gates.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
 import {
-  guardSharedGitState,
+  guardedCheckout,
   isolatedCheckout,
   logCheckoutCleanup,
   replayPlanBlockers,
   runExecutionChecks,
   WITNESS_SCOPE,
 } from "../src/lifecycle.ts"
+import { noop } from "../src/noop.ts"
 import { loadPlan, validatePlan, withFrontmatter } from "../src/plan.ts"
 import { pendingTasks, taskChecks } from "../src/planChecks.ts"
 import { initialPlanningIssues } from "../src/planningBranch.ts"
@@ -1391,9 +1392,13 @@ test("shared Git state comparison ignores only host-owned and checked-out branch
     },
     ["refs/heads/main"],
   )
-  expect(sharedGitStateChanges(before, hostOnly)).toEqual([])
+  // The guarded checkout is unrelated to every listed worktree.
+  const guarded = "/witness"
+  expect(sharedGitStateChanges(before, hostOnly, guarded, SCRATCH_BUILD)).toEqual([])
   const witness = state({ "refs/heads/main": "a", "refs/heads/feature": "b", "refs/stash": "s" })
-  expect(sharedGitStateChanges(before, { ...witness, control: "edited" })).toEqual([
+  expect(
+    sharedGitStateChanges(before, { ...witness, control: "edited" }, guarded, SCRATCH_BUILD),
+  ).toEqual([
     "ref refs/heads/feature",
     "ref refs/stash",
     "ref refs/tags/v",
@@ -1424,7 +1429,7 @@ test("shared Git state comparison never exempts branches first held between the 
     control: "control",
   }
   const quiet = state({ "refs/heads/main": "a", "refs/heads/feature": "a" }, ["refs/heads/main"])
-  expect(sharedGitStateChanges(quiet, moved, guarded)).toEqual([
+  expect(sharedGitStateChanges(quiet, moved, guarded, SCRATCH_BUILD)).toEqual([
     "ref refs/heads/created",
     "ref refs/heads/feature",
     `worktree ${guarded}/nested`,
@@ -1436,21 +1441,30 @@ test("shared Git state comparison never exempts branches first held between the 
     `worktree ${guarded}`,
     `worktree ${guarded}/nested`,
   ]
-  expect(sharedGitStateChanges(quiet, moved, "/worktrees/witness-sibling")).toEqual(unowned)
-  expect(sharedGitStateChanges(quiet, moved)).toEqual(unowned)
+  expect(sharedGitStateChanges(quiet, moved, "/worktrees/witness-sibling", SCRATCH_BUILD)).toEqual(
+    unowned,
+  )
   // A host-namespace worktree registered concurrently stays exempt.
   const hostTask = new Map([
     ...quiet.worktrees,
     ["/worktrees/task", held("refs/heads/makina/x/task")],
   ])
   expect(
-    sharedGitStateChanges(quiet, {
-      ...quiet,
-      refs: new Map([...quiet.refs, ["refs/heads/makina/x/task", "t"]]),
-      worktrees: hostTask,
-    }),
+    sharedGitStateChanges(
+      quiet,
+      {
+        ...quiet,
+        refs: new Map([...quiet.refs, ["refs/heads/makina/x/task", "t"]]),
+        worktrees: hostTask,
+      },
+      guarded,
+      SCRATCH_BUILD,
+    ),
   ).toEqual([])
 })
+
+/** Guarded witness checkout options whose cleanup reporting a test does not inspect. */
+const quietWitness = { onCleanupFailure: noop, scope: WITNESS_SCOPE }
 
 test("a witness cannot exempt a branch by creating it in a new worktree outside its checkout", async () => {
   const { root } = await fixture()
@@ -1459,12 +1473,11 @@ test("a witness cannot exempt a branch by creating it in a new worktree outside 
   const elsewhere = join(outside, "evil")
   try {
     await expect(
-      isolatedCheckout(root, "HEAD", (checkout) =>
-        guardSharedGitState(
-          root,
-          () => gitOk(checkout, ["worktree", "add", "-q", "-b", "evil", elsewhere]),
-          { guarded: checkout },
-        ),
+      guardedCheckout(
+        root,
+        "HEAD",
+        (checkout) => gitOk(checkout, ["worktree", "add", "-q", "-b", "evil", elsewhere]),
+        quietWitness,
       ),
     ).rejects.toThrow(
       `Execution witness changed shared Git state: ref refs/heads/evil; worktree ${elsewhere}`,
@@ -1546,11 +1559,6 @@ test("shared Git state comparison reports detached and removed worktrees outside
   expect(sharedGitStateChanges(before, after, "/witness", SCRATCH_BUILD)).toEqual(
     worktreeReport([...SCRATCH_REPORTED], [...SCRATCH_REMOVED]),
   )
-  // Without a host scratch root, detached registrations cannot be told apart and are not compared.
-  expect(sharedGitStateChanges(before, after, "/witness")).toEqual([
-    `worktree ${SCRATCH_DIR}/scratch-c/branch`,
-    "removed worktree /user",
-  ])
 })
 
 test("a witness cannot leak a detached worktree or remove a foreign one unnoticed", async () => {
@@ -1561,15 +1569,14 @@ test("a witness cannot leak a detached worktree or remove a foreign one unnotice
   try {
     await gitOk(root, ["worktree", "add", "-q", "-b", "userbr", user])
     await expect(
-      isolatedCheckout(root, "HEAD", (checkout) =>
-        guardSharedGitState(
-          root,
-          async () => {
-            await gitOk(checkout, ["worktree", "add", "-q", "--detach", detached])
-            await gitOk(checkout, ["worktree", "remove", "--force", user])
-          },
-          { guarded: checkout },
-        ),
+      guardedCheckout(
+        root,
+        "HEAD",
+        async (checkout) => {
+          await gitOk(checkout, ["worktree", "add", "-q", "--detach", detached])
+          await gitOk(checkout, ["worktree", "remove", "--force", user])
+        },
+        quietWitness,
       ),
     ).rejects.toThrow(
       `Execution witness changed shared Git state: worktree ${detached}; removed worktree ${user}`,
@@ -1592,28 +1599,32 @@ test("concurrent host disposable checkouts and prunes of stale registrations sta
   const hostDisposable = async () => {
     const hold = Promise.withResolvers<void>()
     const registered = Promise.withResolvers<void>()
-    const done = isolatedCheckout(root, "HEAD", async () => {
-      registered.resolve()
-      await hold.promise
-    })
+    const done = isolatedCheckout(
+      root,
+      "HEAD",
+      async () => {
+        registered.resolve()
+        await hold.promise
+      },
+      { scope: WITNESS_SCOPE },
+    )
     await registered.promise
     return { release: () => hold.resolve(), done }
   }
   // Registered before the guard and disposed (with a prune of the stale entry) during it.
   const early = await hostDisposable()
   let late: Awaited<ReturnType<typeof hostDisposable>> | undefined
-  const result = await isolatedCheckout(root, "HEAD", (checkout) =>
-    guardSharedGitState(
-      root,
-      async () => {
-        early.release()
-        await early.done
-        // Registered during the guard and still registered at its final read.
-        late = await hostDisposable()
-        return "quiet"
-      },
-      { guarded: checkout },
-    ),
+  const result = await guardedCheckout(
+    root,
+    "HEAD",
+    async () => {
+      early.release()
+      await early.done
+      // Registered during the guard and still registered at its final read.
+      late = await hostDisposable()
+      return "quiet"
+    },
+    quietWitness,
   )
   late?.release()
   await late?.done
@@ -1633,10 +1644,15 @@ test("a host scratch checkout rooted at another worktree of the repository is no
   const rootDisposable = async () => {
     const hold = Promise.withResolvers<void>()
     const registered = Promise.withResolvers<void>()
-    const done = isolatedCheckout(root, "HEAD", async () => {
-      registered.resolve()
-      await hold.promise
-    })
+    const done = isolatedCheckout(
+      root,
+      "HEAD",
+      async () => {
+        registered.resolve()
+        await hold.promise
+      },
+      { scope: WITNESS_SCOPE },
+    )
     await registered.promise
     return { release: () => hold.resolve(), done }
   }
@@ -1644,18 +1660,17 @@ test("a host scratch checkout rooted at another worktree of the repository is no
   try {
     // Registered before the guard and removed during it.
     const early = await rootDisposable()
-    const result = await isolatedCheckout(sibling, "HEAD", (checkout) =>
-      guardSharedGitState(
-        sibling,
-        async () => {
-          early.release()
-          await early.done
-          // Registered during the guard and still registered at its final read.
-          late = await rootDisposable()
-          return "quiet"
-        },
-        { guarded: checkout },
-      ),
+    const result = await guardedCheckout(
+      sibling,
+      "HEAD",
+      async () => {
+        early.release()
+        await early.done
+        // Registered during the guard and still registered at its final read.
+        late = await rootDisposable()
+        return "quiet"
+      },
+      quietWitness,
     )
     expect(result).toBe("quiet")
   } finally {
@@ -1674,12 +1689,11 @@ test("a witness's detached worktree beside host scratch under the shared build r
   const reported = join(await realpath(directory), "not-scratch", "leak")
   try {
     await expect(
-      isolatedCheckout(root, "HEAD", (checkout) =>
-        guardSharedGitState(
-          root,
-          () => gitOk(checkout, ["worktree", "add", "-q", "--detach", leaked]),
-          { guarded: checkout },
-        ),
+      guardedCheckout(
+        root,
+        "HEAD",
+        (checkout) => gitOk(checkout, ["worktree", "add", "-q", "--detach", leaked]),
+        quietWitness,
       ),
     ).rejects.toThrow(`Execution witness changed shared Git state: worktree ${reported}`)
   } finally {
@@ -1763,11 +1777,16 @@ test("disposable witness checkouts refuse new history and are removed even when 
   const failure = new Error("witness failed")
   let thrown = ""
   await expect(
-    isolatedCheckout(root, "HEAD", async (directory) => {
-      thrown = directory
-      await writeFile(join(directory, "scratch.txt"), "partial witness output\n")
-      throw failure
-    }),
+    isolatedCheckout(
+      root,
+      "HEAD",
+      async (directory) => {
+        thrown = directory
+        await writeFile(join(directory, "scratch.txt"), "partial witness output\n")
+        throw failure
+      },
+      { scope: WITNESS_SCOPE },
+    ),
   ).rejects.toBe(failure)
   await settled(thrown)
 })
@@ -1847,7 +1866,9 @@ test("a failing witness that also changed shared Git state reports both causes",
   )
   expect(await Bun.file(join(root, ".git/hooks/x")).exists()).toBe(true)
   const failure = new Error("unchanged")
-  await expect(guardSharedGitState(root, () => Promise.reject(failure))).rejects.toBe(failure)
+  await expect(
+    guardedCheckout(root, "HEAD", () => Promise.reject(failure), quietWitness),
+  ).rejects.toBe(failure)
 })
 
 test("failed witness scratch cleanup never replaces the witness's result or error", async () => {
@@ -1872,7 +1893,7 @@ test("failed witness scratch cleanup never replaces the witness's result or erro
         await lockScratch(checkout)
         return await work()
       },
-      { onCleanupFailure },
+      { onCleanupFailure, scope: WITNESS_SCOPE },
     )
   try {
     expect(await lockedRun(() => Promise.resolve("witness result"))).toBe("witness result")
@@ -2072,7 +2093,12 @@ test("replay refuses a failed task whose execution route is missing", async () =
   await savedBlocker(root)
   const config = parseFactoryConfig('base_branch="main"')
   await expect(
-    replayPlanBlockers(root, { ...plan, executionChecks: plan.executionChecks!.slice(1) }, config),
+    replayPlanBlockers(
+      root,
+      { ...plan, executionChecks: plan.executionChecks!.slice(1) },
+      config,
+      quietWitness,
+    ),
   ).rejects.toThrow("Missing execution route for original plan blocker 'bootstrap'")
 })
 

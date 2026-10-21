@@ -196,25 +196,25 @@ async function snapshotRepository(hash: Hash, directory: string, depth: number):
     (born ? SNAPSHOT_STREAMS : UNBORN_STREAMS).map((args) => gitOk(directory, args)),
   )
   for (const output of [born ? head.stdout : "unborn", ...streams]) frameRecord(hash, output)
-  await frameUntrackedWith(hash, directory, {
-    // A nested repository's records follow its own entry's record.
-    after: async (path, entry) => {
-      if (entry.kind === "directory") await snapshotNested(hash, join(directory, path), depth + 1)
-    },
+  // A nested repository's records follow its own entry's record.
+  await frameUntrackedEntries(hash, directory, async (path, entry) => {
+    if (entry.kind === "directory") await snapshotNested(hash, join(directory, path), depth + 1)
   })
 }
 
-/** Called for one untracked entry while it is framed; a throw aborts the fingerprint. */
+/** Called for one untracked entry after it is framed; a throw aborts the fingerprint. */
 type UntrackedEntryVisitor = (path: string, entry: SnapshotEntry) => Promise<void> | void
 
 /**
- * Frame the count of `directory`'s untracked, non-ignored paths, then each entry in
- * sorted order, calling `before` ahead of and `after` behind that entry's record.
+ * Frame the count of `directory`'s untracked, non-ignored paths and then each path's
+ * entry record in sorted order, exactly as {@link checkoutSnapshot} records them at the
+ * top level. `visit` sees each entry after its record is framed and may throw to
+ * refuse it, which aborts the fingerprint.
  */
-async function frameUntrackedWith(
+export async function frameUntrackedEntries(
   hash: Hash,
   directory: string,
-  visitors: { before?: UntrackedEntryVisitor; after?: UntrackedEntryVisitor },
+  visit: UntrackedEntryVisitor,
 ): Promise<void> {
   const paths = (await gitOk(directory, ["ls-files", "--others", "--exclude-standard", "-z"]))
     .split("\0")
@@ -225,24 +225,9 @@ async function frameUntrackedWith(
   await forEachSequentially(paths, async (path) => {
     // Never follows links or blocks on a FIFO, and streams file bytes with bounded memory.
     const entry = await snapshotEntry(directory, path)
-    await visitors.before?.(path, entry)
     frameRecord(hash, JSON.stringify(entry))
-    await visitors.after?.(path, entry)
+    await visit(path, entry)
   })
-}
-
-/**
- * Frame the count of `directory`'s untracked, non-ignored paths and then each path's
- * entry record in sorted order, exactly as {@link checkoutSnapshot} records them at the
- * top level. `visit` sees each entry before its record is framed and may throw to
- * refuse it, which aborts the fingerprint.
- */
-export function frameUntrackedEntries(
-  hash: Hash,
-  directory: string,
-  visit: UntrackedEntryVisitor,
-): Promise<void> {
-  return frameUntrackedWith(hash, directory, { before: visit })
 }
 
 /** Git lists an untracked nested repository as `dir/`; fold in its full state, not just its name. */
@@ -464,17 +449,15 @@ async function controlDigest(commonDir: string): Promise<string> {
  * ({@link sharedHostScratchRoot}), where concurrent host disposable checkouts
  * live. A removal is also exempt when the first read
  * already saw the registration stale, since concurrent host disposals prune
- * those. Without `hostScratch` a caller cannot tell concurrent host disposable
- * checkouts apart, so detached registrations are not compared at all.
+ * those.
  */
 export function sharedGitStateChanges(
   before: SharedGitState,
   after: SharedGitState,
-  guarded?: string,
-  hostScratch?: string,
+  guarded: string,
+  hostScratch: string,
 ): string[] {
-  const foreign = (path: string) =>
-    guarded === undefined || !(path === guarded || path.startsWith(`${guarded}${sep}`))
+  const foreign = (path: string) => !(path === guarded || path.startsWith(`${guarded}${sep}`))
   const hostRef = (name: string) => HOST_REF_PREFIXES.some((prefix) => name.startsWith(prefix))
   const owned = new Set(
     [...before.worktrees]
@@ -488,11 +471,10 @@ export function sharedGitStateChanges(
         !(owned.has(name) || hostRef(name)) && before.refs.get(name) !== after.refs.get(name),
     )
     .map((name) => `ref ${name}`)
-  const hostDisposable = (path: string) =>
-    hostScratch === undefined || hostScratchCheckout(hostScratch, path)
   // Only the guarded checkout itself is exempt: a worktree registered beneath it is not its own.
   const exempt = (path: string, { branch }: RegisteredWorktree) =>
-    path === guarded || (branch === undefined ? hostDisposable(path) : hostRef(branch))
+    path === guarded ||
+    (branch === undefined ? hostScratchCheckout(hostScratch, path) : hostRef(branch))
   const difference = (
     from: SharedGitState,
     to: SharedGitState,

@@ -75,13 +75,10 @@ export async function runExecutionChecks(
     }
     // Integration feasibility was approved before the product existed; final acceptance
     // separately runs the real integration gates on the preserved implementation.
-    const commandEvidence = await isolatedCheckout(
+    const commandEvidence = await guardedCheckout(
       root,
       witnessRef,
-      (directory) =>
-        guardSharedGitState(root, () => proveWitnessRoute(directory, route), {
-          guarded: directory,
-        }),
+      (directory) => proveWitnessRoute(directory, route),
       { onCleanupFailure, scope: WITNESS_SCOPE },
     )
     const evidence = `Execution '${check.name}': ${check.role}; ${integration ? "integration" : `${tasks.length} pending task(s)`}; approved setup + execution witness passed in a fresh checkout\n${commandEvidence.join("\n")}`
@@ -147,7 +144,7 @@ async function proveWitnessRoute(directory: string, route: WitnessRoute): Promis
 export interface ReplayOptions {
   signal?: AbortSignal
   /** Receives each failed replay checkout cleanup step; see {@link logCheckoutCleanup}. */
-  onCleanupFailure?: CleanupFailure
+  onCleanupFailure: CleanupFailure
 }
 
 /**
@@ -160,7 +157,7 @@ export async function replayPlanBlockers(
   root: string,
   plan: Plan,
   config: FactoryConfig,
-  options: ReplayOptions = {},
+  options: ReplayOptions,
 ): Promise<string[]> {
   const { signal, onCleanupFailure } = options
   const checkpoint = await loadCheckpoint(root, plan.slug)
@@ -176,35 +173,28 @@ export async function replayPlanBlockers(
     if (!check) throw new Error(`Missing execution route for original plan blocker '${id}'`)
     const commandEvidence: string[] = []
     try {
-      await isolatedCheckout(
+      await guardedCheckout(
         root,
         progress.branch,
-        (directory) =>
-          guardSharedGitState(
-            root,
-            async () => {
-              // No prototype fixtures here: this is the exact preserved implementation.
-              // Approved actions may add what the architect itself would create (such as an
-              // initial lockfile) but never rewrite, delete or stage its tracked bytes.
-              commandEvidence.push(
-                ...(await prove(check.actions ?? [], directory, noop, { signal })),
-              )
-              const rewritten = await changedTrackedPaths(directory)
-              if (rewritten.length > 0)
-                throw new Error(
-                  `Replay action changed the preserved implementation: ${rewritten.join(", ")}`,
-                )
-              // Like the real task gate sweep, a replayed gate may write only ignored output.
-              commandEvidence.push(
-                ...(await prove(taskChecks(task, config), directory, noop, {
-                  signal,
-                  rejectCheckoutChanges: true,
-                })),
-              )
-              await assertWitnessRecord(directory, recordPrefix)
-            },
-            { guarded: directory },
-          ),
+        async (directory) => {
+          // No prototype fixtures here: this is the exact preserved implementation.
+          // Approved actions may add what the architect itself would create (such as an
+          // initial lockfile) but never rewrite, delete or stage its tracked bytes.
+          commandEvidence.push(...(await prove(check.actions ?? [], directory, noop, { signal })))
+          const rewritten = await changedTrackedPaths(directory)
+          if (rewritten.length > 0)
+            throw new Error(
+              `Replay action changed the preserved implementation: ${rewritten.join(", ")}`,
+            )
+          // Like the real task gate sweep, a replayed gate may write only ignored output.
+          commandEvidence.push(
+            ...(await prove(taskChecks(task, config), directory, noop, {
+              signal,
+              rejectCheckoutChanges: true,
+            })),
+          )
+          await assertWitnessRecord(directory, recordPrefix)
+        },
         { onCleanupFailure, scope: WITNESS_SCOPE },
       )
     } catch (error) {
@@ -367,51 +357,49 @@ async function changedTrackedPaths(directory: string, paths: string[] = []): Pro
   ].sort()
 }
 
-/** What {@link guardSharedGitState} guards and how it names a violation. */
-export interface SharedGitGuardOptions {
-  /** The checkout whose commands run; a branch it checks out is never exempt as owned elsewhere. */
-  guarded?: string
-  /** Who ran the commands, naming the cause of a violation; defaults to {@link WITNESS_SCOPE}. */
-  scope?: string
-}
-
 /**
- * Run witness, preflight or replay commands while the source repository's
- * shared refs, worktree registrations, config, hooks and info stay fixed: a
- * linked worktree writes those into the common Git directory, where no
- * checkout snapshot can see them. Concurrent detached host disposable
- * checkouts rooted at any worktree of the repository (see
- * {@link sharedHostScratchRoot}) are never attributed to `work`.
+ * Run witness, preflight or replay `work` in an {@link isolatedCheckout} of
+ * `ref` while the source repository's shared refs, worktree registrations,
+ * config, hooks and info stay fixed: a linked worktree writes those into the
+ * common Git directory, where no checkout snapshot can see them. The checkout
+ * is registered before the first read and removed after the last; a branch it
+ * holds is never exempt as owned elsewhere, concurrent detached host
+ * disposable checkouts rooted at any worktree of the repository (see
+ * {@link sharedHostScratchRoot}) are never attributed to `work`, and the
+ * options' `scope` names who ran it in a violation.
  */
-export async function guardSharedGitState<T>(
+export function guardedCheckout<T>(
   root: string,
-  work: () => Promise<T>,
-  options: SharedGitGuardOptions = {},
+  ref: string,
+  work: (directory: string) => Promise<T>,
+  options: Required<IsolatedCheckoutOptions>,
 ): Promise<T> {
-  const { guarded, scope = WITNESS_SCOPE } = options
-  const label = capitalized(scope)
-  const [before, guardedPath, hostScratch] = await Promise.all([
-    sharedGitState(root),
-    guarded === undefined ? undefined : realOrListedPath(guarded),
-    sharedHostScratchRoot(),
-  ])
-  const changesSince = (after: SharedGitState) =>
-    sharedGitStateChanges(before, after, guardedPath, hostScratch)
-  let result: T
-  try {
-    result = await work()
-  } catch (error) {
-    // A failing command may still have mutated the source repository; report both.
-    const changes = await sharedGitState(root).then(changesSince, () => [])
-    if (changes.length === 0) throw error
-    throw new Error(
-      `${errorMessage(error)}\n${label} also changed shared Git state: ${changes.join("; ")}`,
-      { cause: error },
-    )
+  const label = capitalized(options.scope)
+  const guarded = async (directory: string) => {
+    const [before, guardedPath, hostScratch] = await Promise.all([
+      sharedGitState(root),
+      realOrListedPath(directory),
+      sharedHostScratchRoot(),
+    ])
+    const changesSince = (after: SharedGitState) =>
+      sharedGitStateChanges(before, after, guardedPath, hostScratch)
+    let result: T
+    try {
+      result = await work(directory)
+    } catch (error) {
+      // A failing command may still have mutated the source repository; report both.
+      const changes = await sharedGitState(root).then(changesSince, () => [])
+      if (changes.length === 0) throw error
+      throw new Error(
+        `${errorMessage(error)}\n${label} also changed shared Git state: ${changes.join("; ")}`,
+        { cause: error },
+      )
+    }
+    const changes = changesSince(await sharedGitState(root))
+    if (changes.length) throw new Error(`${label} changed shared Git state: ${changes.join("; ")}`)
+    return result
   }
-  const changes = changesSince(await sharedGitState(root))
-  if (changes.length) throw new Error(`${label} changed shared Git state: ${changes.join("; ")}`)
-  return result
+  return isolatedCheckout(root, ref, guarded, options)
 }
 
 /** A scope name with its first letter upper-cased, opening a violation message. */
@@ -445,15 +433,12 @@ export function logCheckoutCleanup(scope: string, log: (message: string) => void
   return (step, error) => log(`${scope} checkout cleanup could not ${step}: ${errorMessage(error)}`)
 }
 
-/** Label of a disposable checkout whose caller names no scope. */
-const DEFAULT_CHECKOUT_SCOPE = "disposable checkout"
-
 /** Reporting options of {@link isolatedCheckout}. */
 export interface IsolatedCheckoutOptions {
   /** Receives each failed cleanup step; see {@link logCheckoutCleanup}. */
   onCleanupFailure?: CleanupFailure
   /** Who used the checkout, naming the cause of a history or branch violation. */
-  scope?: string
+  scope: string
 }
 
 /**
@@ -470,9 +455,9 @@ export async function isolatedCheckout<T>(
   root: string,
   ref: string,
   work: (directory: string) => Promise<T>,
-  options: IsolatedCheckoutOptions = {},
+  options: IsolatedCheckoutOptions,
 ): Promise<T> {
-  const { onCleanupFailure, scope = DEFAULT_CHECKOUT_SCOPE } = options
+  const { onCleanupFailure, scope } = options
   const base = await revParse(root, ref)
   const label = capitalized(scope)
   // Hidden checkout hooks must not provision dependencies and conceal a missing approved setup route.

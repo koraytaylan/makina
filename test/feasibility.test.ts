@@ -27,6 +27,7 @@ import { gitOk } from "../src/git.ts"
 import { loadPlan } from "../src/plan.ts"
 import { verifyFactoryRunRecovery } from "../src/recover.ts"
 import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
+import { forEachSequentially } from "../src/sequential.ts"
 import {
   initTestRepository,
   LOCK_SCRATCH_COMMAND,
@@ -309,6 +310,32 @@ test("preflight cleanup failures reach planning, repair and admission sinks with
     })
     expect(outcome.kind).toBe("ready")
     expect(logged.filter((line) => line.startsWith(cleanupLine))).toHaveLength(1)
+  } finally {
+    await unlockScratch(root)
+  }
+})
+
+test("a failed planning or repair proof also names its failed checkout cleanup", async () => {
+  const { root, plan } = await fixture(`${LOCK_SCRATCH_COMMAND} && exit 1`)
+  const cleanupBlock =
+    "\nDisposable checkout cleanup failed (proof results unchanged):\npreflight checkout cleanup could not delete scratch: "
+  try {
+    const proofs = [
+      () => verifyPlanningExecution(root, plan),
+      () => verifyRepairFeasibility(root, SLUG),
+    ]
+    await forEachSequentially(proofs, async (proof) => {
+      const rejected = await proof().then(
+        () => new Error("the failing preflight was accepted"),
+        (error: unknown) => error as Error,
+      )
+      // The proof's own failure leads, so callers keep their rejection prefix.
+      expect(rejected.message).toStartWith("Plan feasibility failed before implementation:")
+      expect(rejected.message).toContain(cleanupBlock)
+      expect(rejected.cause).toBeInstanceOf(Error)
+      expect((rejected.cause as Error).message).not.toContain(cleanupBlock)
+      await unlockScratch(root)
+    })
   } finally {
     await unlockScratch(root)
   }
