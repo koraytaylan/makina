@@ -248,9 +248,9 @@ async function recoverLostIntegrationSession(options: {
   progress.lastDetail = exhausted
     ? `round ${round}: a role session disappeared again; session recovery exhausted after ${recoveries} attempts`
     : `round ${round}: a role session disappeared; restarting the round in fresh sessions`
-  deps.log(
-    `integration ${progress.lastDetail} (${recoveries}/${MAX_ROLE_SESSION_RECOVERIES}): ${errorMessage(error)}`,
-  )
+  // The exhausted detail already names the attempt count; an over-budget counter would only mislead.
+  const counter = exhausted ? "" : ` (${recoveries}/${MAX_ROLE_SESSION_RECOVERIES})`
+  deps.log(`integration ${progress.lastDetail}${counter}: ${errorMessage(error)}`)
   await saveCheckpoint(deps.root, checkpoint)
   if (!exhausted) return undefined
   return {

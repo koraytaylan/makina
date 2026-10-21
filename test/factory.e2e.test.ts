@@ -5931,6 +5931,16 @@ test(
       phase: "failed",
       integration: { rounds: 0, sessionRecoveries: attempts, lastDetail: lastAction },
     })
+    // Restarts log their in-budget counter; the exhausted attempt logs no over-budget count.
+    const recoveryLogs = h.logs.filter((line) => line.includes("a role session disappeared"))
+    expect(recoveryLogs).toHaveLength(attempts)
+    for (let attempt = 1; attempt <= ROLE_SESSION_RECOVERY_BUDGET; attempt++) {
+      expect(recoveryLogs[attempt - 1]).toContain(`(${attempt}/${ROLE_SESSION_RECOVERY_BUDGET}): `)
+    }
+    expect(recoveryLogs.at(-1)).toStartWith(`integration ${lastAction}: `)
+    expect(
+      h.logs.some((line) => line.includes(`(${attempts}/${ROLE_SESSION_RECOVERY_BUDGET})`)),
+    ).toBe(false)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
