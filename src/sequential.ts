@@ -100,7 +100,8 @@ export async function foldSequentially<T, A>(
 export function createSerializer(): <T>(fn: () => Promise<T>) => Promise<T> {
   let chain: Promise<unknown> = Promise.resolve()
   return <T>(fn: () => Promise<T>): Promise<T> => {
-    const run = chain.then(fn, fn)
+    // `chain` never rejects (`catch(noop)` isolates each failure), so no rejection handler.
+    const run = chain.then(fn)
     chain = run.catch(noop)
     return run
   }
