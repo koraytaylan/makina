@@ -604,18 +604,7 @@ export class Planning {
               directory,
               forwardAttachments: true,
             })
-            // List every untracked file explicitly: status.showUntrackedFiles=no must
-            // not hide a file the architect created in its read-only checkout.
-            if (
-              (await revParse(directory, "HEAD")) !== run.record.baseOid ||
-              (await gitOk(directory, [
-                "status",
-                "--porcelain=v1",
-                "-z",
-                "--untracked-files=all",
-              ])) !== ""
-            )
-              throw new Error("discovery architect mutated its read-only checkout")
+            await assertDiscoveryUnchanged(directory, run.record.baseOid)
             return reply
           },
           { scope: "planning discovery" },
@@ -1188,6 +1177,21 @@ export class Planning {
       if (owner === this) planningRegistry().owners.delete(sessionId)
     }
   }
+}
+
+/**
+ * Fail closed unless the discovery checkout still sits at `baseOid` with no
+ * staged, unstaged or untracked change. Untracked files are listed explicitly,
+ * so a `status.showUntrackedFiles=no` setting cannot hide a file the discovery
+ * architect created in its read-only checkout.
+ * @throws {Error} When discovery moved HEAD or left any change behind.
+ */
+async function assertDiscoveryUnchanged(directory: string, baseOid: string): Promise<void> {
+  if (
+    (await revParse(directory, "HEAD")) !== baseOid ||
+    (await gitOk(directory, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])) !== ""
+  )
+    throw new Error("discovery architect mutated its read-only checkout")
 }
 
 function planningPermissions(root: string, paths: string[], delegate: boolean): PermissionRule[] {

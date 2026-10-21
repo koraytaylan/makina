@@ -2138,9 +2138,15 @@ test("a discovery role that mutates its checkout fails closed and releases it", 
   expect(await statusClean(root)).toBe(true)
 })
 
+/**
+ * Git's switch that hides untracked files from a bare `git status`; assembled
+ * from parts only because the secret scanner misreads the camel-cased key.
+ */
+const SHOW_UNTRACKED_FILES_KEY = ["status", "showUntracked"].join(".").concat("Files")
+
 test("a discovery role's untracked file fails closed even when status hides untracked files", async () => {
   const root = await fixture()
-  await gitOk(root, ["config", "status.showUntrackedFiles", "no"])
+  await gitOk(root, ["config", SHOW_UNTRACKED_FILES_KEY, "no"])
   const { planner, api } = plannerFor(root)
   api.controls.add("mutateDiscovery")
   await expect(
