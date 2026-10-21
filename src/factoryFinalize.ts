@@ -117,7 +117,7 @@ async function taskPoolResult(
     const cause = await persistStop(deps, checkpoint)
     const landed = runnable.filter((task) => statuses.get(task.id) === "done").length
     log(
-      `Factory ${plan.slug}: stopped before integration (${landed}/${runnable.length} landed); in-flight role work was interrupted; reason: ${cause}`,
+      `stopped before integration (${landed}/${runnable.length} landed); in-flight role work was interrupted; reason: ${cause}`,
     )
     return `stopped safely: ${landed}/${runnable.length} task(s) landed; reason: ${cause}; in-flight role work was interrupted and only landed tasks are kept on the plan branch ${planBranch}, which is preserved — ${manualResumeAdvice(plan.slug)}`
   }
@@ -178,7 +178,7 @@ async function integrateAndLand(
   const deps = { ...runDeps, plan: integration.plan }
   const { plan } = deps
   log(
-    `Factory ${plan.slug}: integration review accepted; landing the plan on ${config.baseBranch}.`,
+    `integration review accepted; landing the plan on ${config.baseBranch}.`,
   )
   const recordIssue = await planRecordIssue(plan, checkpoint, integrationWorktree)
   if (recordIssue) {
@@ -239,7 +239,7 @@ async function stopBeforeIntegration(
       { stage: "integrating" },
     )
     deps.log(
-      `Factory ${plan.slug}: all runnable tasks landed; starting integration gates and review.`,
+      `all runnable tasks landed; starting integration gates and review.`,
     )
     return undefined
   }
@@ -394,7 +394,7 @@ async function landCompletedPlan(
   try {
     await migrateLocalSettings(root)
   } catch (error) {
-    deps.log(`Factory ${plan.slug}: local settings migration failed: ${errorMessage(error)}`)
+    deps.log(`local settings migration failed: ${errorMessage(error)}`)
   }
   return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${skipped.length > 0 ? `, ${skipped.length} gated task(s) skipped` : ""}, integration review closed after ${integration.rounds} round(s), landed on ${config.baseBranch} as ${shortOid(landed)} (${config.landStrategy})${followUpReport(integration.followUps, plan)}`
 }
@@ -425,7 +425,7 @@ async function cleanUpLandedPlan(
   ]
   // Branch deletion and worktree metadata pruning must follow the removal in order.
   await runCleanupSteps(steps, (label, error) =>
-    deps.log(`Factory ${plan.slug}: ${label} failed: ${errorMessage(error)}`),
+    deps.log(`${label} failed: ${errorMessage(error)}`),
   )
 }
 

@@ -83,7 +83,7 @@ async function runIntegrationFixBatches(
     .map((task) => `${task.id}: ${task.doneWhen}`)
     .join("\n")}`
   deps.log(
-    `Factory ${plan.slug}: fixing ${findings.length} blocking finding(s) in ${batches.length} batch(es) on ${archModel}`,
+    `fixing ${findings.length} blocking finding(s) in ${batches.length} batch(es) on ${archModel}`,
   )
   // Batches edit the same checkout and must finish in order.
   await forEachSequentially(batches, async (batch, index) => {
@@ -128,7 +128,7 @@ export async function integrationFix(
   const archModel = resolvedRoleModel(config, "architect")
   const fixStarted = Date.now()
   await beginIntegrationFix(deps, fixStarted)
-  log(`Factory ${plan.slug}: integration fix pass (round ${round}) in a subagent on ${archModel}`)
+  log(`integration fix pass (round ${round}) in a subagent on ${archModel}`)
   let failure: unknown
   try {
     await runIntegrationFixBatches(deps, { integrationWorktree, findings, round })
@@ -238,7 +238,7 @@ async function runIntegrationFixer(
     restartable: isRecoverableRoleSession,
     onTerminal: (failure) => withEvidenceFailure(failure, verify),
     restartLog: (failure, attempt) =>
-      `Factory ${deps.plan.slug}: integration fixer session ${roleSessionLossLabel(failure)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh fixer with the same findings`,
+      `integration fixer session ${roleSessionLossLabel(failure)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh fixer with the same findings`,
     beforeRestart: verify,
   })
 }

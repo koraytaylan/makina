@@ -289,7 +289,7 @@ function amendApprovedPlan(options: {
       settlePlanAmendment({ deps, checkpoint, integrationWorktree, round }, before, report),
     restartable: isRecoverableRoleSession,
     restartLog: (error, attempt) =>
-      `Factory ${plan.slug}: plan amendment architect session ${roleSessionLossLabel(error)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh architect with the same findings`,
+      `plan amendment architect session ${roleSessionLossLabel(error)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh architect with the same findings`,
   })
 }
 

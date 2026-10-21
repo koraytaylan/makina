@@ -92,8 +92,10 @@ const FIX_EVIDENCE_MANIFEST = /preserved losslessly in (.+?manifest\.json)/u
 const AUTHORIZATION_PATH = /Read the owner authorization record at (\S+)/u
 /** A host "Task <id> failed" milestone, after any activity banner line. */
 const TASK_FAILED_MILESTONE = /(?:^|\n)Task \S+ failed: /u
-/** The host's task failure log line. */
-const TASK_FAILED_LOG = /^task \S+: failed — /u
+/** The host's task failure log line, after the admitted run's plan prefix. */
+const TASK_FAILED_LOG = /^Factory \S+: task \S+: failed — /u
+/** The prefix the admitted fixture run's log puts on every line it writes. */
+const RUN_LOG = "Factory 0001-add-math-module: "
 
 const roots: string[] = []
 
@@ -1024,7 +1026,7 @@ test("a failure record that cannot be committed is logged while the task still f
   expect(refused).toBe(1)
   expect(result).toStartWith("failed:")
   expect(h.logs).toContain(
-    "task add-math-functions: failure record not committed: simulated failure-record commit refusal",
+    `${RUN_LOG}task add-math-functions: failure record not committed: simulated failure-record commit refusal`,
   )
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
   expect(checkpoint?.tasks["add-math-functions"].stage).toBe("failed")
@@ -1070,7 +1072,7 @@ test("an unconfirmed coordinator finish keeps the verified task failure's record
   expect(
     h.logs.some((line) =>
       line.startsWith(
-        "task add-math-functions: coordinator finish unconfirmed: cannot confirm interruption",
+        `${RUN_LOG}task add-math-functions: coordinator finish unconfirmed: cannot confirm interruption`,
       ),
     ),
   ).toBe(true)
@@ -1202,7 +1204,7 @@ test("a vanished integration review session restarts the same round in a fresh s
   expect(recovery).toHaveLength(1)
   // The persisted detail already carries the round prefix; the log must not repeat it.
   expect(recovery[0]).toStartWith(
-    "integration round 1: a role session disappeared; restarting the round in fresh sessions (1/",
+    `${RUN_LOG}integration round 1: a role session disappeared; restarting the round in fresh sessions (1/`,
   )
   expect(recovery[0]).not.toContain("round 1: round 1:")
   expect(await loadCheckpoint(h.root, "0001-add-math-module")).toMatchObject({
@@ -2475,7 +2477,7 @@ test(
     ).toHaveLength(2)
     expect(h.api.maxInFlight).toBe(1)
     expect(h.logs).toContain(
-      "task add-math-functions: developing in a developer subagent on test/parent-model#high — Add math functions to mathmod",
+      `${RUN_LOG}task add-math-functions: developing in a developer subagent on test/parent-model#high — Add math functions to mathmod`,
     )
     expect(
       h.logs.some((line) =>
@@ -3436,7 +3438,9 @@ test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
       if (mode === "invalid-scope") expect(result).toContain("no valid independent verdict")
     }
     expect(await danglingReviewWorktrees(h.root)).toEqual([])
-    expect(h.logs.some((line) => line.startsWith("Integration review evidence:"))).toBe(true)
+    expect(h.logs.some((line) => line.startsWith(`${RUN_LOG}Integration review evidence:`))).toBe(
+      true,
+    )
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -5463,9 +5467,9 @@ test("a run attaches its integration checkout to an existing plan branch built o
   await gitOk(h.root, ["branch", "plan/0001-add-math-module", "main"])
   expect(await h.run()).toStartWith("completed: plan 0001-add-math-module")
   expect(h.logs).toContain(
-    "resumed: attached integration worktree to existing plan/0001-add-math-module",
+    `${RUN_LOG}resumed: attached integration worktree to existing plan/0001-add-math-module`,
   )
-  expect(h.logs.some((line) => line.startsWith("registered: "))).toBe(false)
+  expect(h.logs.some((line) => line.startsWith(`${RUN_LOG}registered: `))).toBe(false)
 })
 
 test("an existing plan branch that is not built on the pinned base is refused before any spend", async () => {
@@ -5528,7 +5532,7 @@ test("a leftover plan branch without a checkpoint defers the settings migration 
   await gitOk(h.root, ["branch", "plan/0001-add-math-module", "main"])
   expect(await h.run()).toStartWith("completed: plan 0001-add-math-module")
   expect(h.logs).toContain(
-    "resumed: attached integration worktree to existing plan/0001-add-math-module",
+    `${RUN_LOG}resumed: attached integration worktree to existing plan/0001-add-math-module`,
   )
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.base).toBe(base)
   const subjects = (await gitOk(h.root, ["log", "--format=%s", `${base}..main`]))
@@ -6309,7 +6313,7 @@ test(
     for (let attempt = 1; attempt <= ROLE_SESSION_RECOVERY_BUDGET; attempt++) {
       expect(recoveryLogs[attempt - 1]).toContain(`(${attempt}/${ROLE_SESSION_RECOVERY_BUDGET}): `)
     }
-    expect(recoveryLogs.at(-1)).toStartWith(`integration ${lastAction}: `)
+    expect(recoveryLogs.at(-1)).toStartWith(`${RUN_LOG}integration ${lastAction}: `)
     expect(
       h.logs.some((line) => line.includes(`(${attempts}/${ROLE_SESSION_RECOVERY_BUDGET})`)),
     ).toBe(false)
@@ -6403,7 +6407,9 @@ test(
     })
     expect(await h.run()).toStartWith("completed:")
     expect(reviews).toBe(2)
-    const evidence = h.logs.filter((line) => line.startsWith("Integration review evidence:"))
+    const evidence = h.logs.filter((line) =>
+      line.startsWith(`${RUN_LOG}Integration review evidence:`),
+    )
     expect(evidence).toHaveLength(1)
     const batches = Number(EXHAUSTIVE_BATCHES.exec(evidence[0] ?? "")?.[1])
     expect(batches).toBeGreaterThan(1)

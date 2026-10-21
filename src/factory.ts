@@ -251,7 +251,12 @@ async function abandonAdmission(
   )
 }
 
-/** Announce the resolved role models and clear stale run activity once preflight has admitted the run. */
+/**
+ * Announce the resolved role models and clear stale run activity once
+ * preflight has admitted the run. The admitted run's log prefixes every line
+ * with `Factory <slug>: ` exactly once, so interleaved concurrent runs stay
+ * attributable; run-scoped callers therefore never add that prefix themselves.
+ */
 async function admitLockedRun(
   deps: FactoryDeps,
   roleDeps: FactoryDeps,
@@ -261,8 +266,10 @@ async function admitLockedRun(
   announceRoleModels(deps, roleDeps)
   await clearRunActivity(deps)
   clearAutoResumeMarker(deps.root, deps.plan.slug)
+  const { slug } = deps.plan
   return {
     ...roleDeps,
+    log: (message) => roleDeps.log(`Factory ${slug}: ${message}`),
     signal: monitor.controller.signal,
     trackSession: (sessionId) => sessions.add(sessionId),
     untrackSession: (sessionId) => sessions.delete(sessionId),

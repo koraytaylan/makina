@@ -844,7 +844,7 @@ async function integrationReviewPacket(options: {
   const instructions = await collectReviewInstructions(worktree, plan, base, head)
   const model = resolvedRoleModel(config, "architect")
   log(
-    `Factory ${plan.slug}: integration review round ${round} — a fresh read-only subagent on ${model} judges ${shortOid(base)}..${shortOid(head)}`,
+    `integration review round ${round} — a fresh read-only subagent on ${model} judges ${shortOid(base)}..${shortOid(head)}`,
   )
   const packet = integrationBriefPacket({
     plan,

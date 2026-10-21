@@ -102,7 +102,7 @@ async function executeQueuedTask(
   deps: FactoryDeps,
   context: TaskPoolContext & { task: Task },
 ): Promise<void> {
-  const { log, plan } = deps
+  const { log } = deps
   const { pool, checkpoint, serialized, task } = context
   const retryTask =
     task.status === "failed" || checkpoint.tasks[task.id]?.stage === "failed"
@@ -118,7 +118,5 @@ async function executeQueuedTask(
     pool.failed.push(task.id)
   }
   const landedCount = pool.runnable.filter((item) => pool.statuses.get(item.id) === "done").length
-  log(
-    `Factory ${plan.slug}: ${landedCount}/${pool.runnable.length} landed — ${task.id} ${taskOutcomeLabel(outcome)}`,
-  )
+  log(`${landedCount}/${pool.runnable.length} landed — ${task.id} ${taskOutcomeLabel(outcome)}`)
 }

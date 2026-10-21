@@ -547,7 +547,7 @@ export async function publishProgress(
   try {
     await writeRunActivity(deps, factoryActivity(input))
   } catch (error) {
-    deps.log(`Factory ${deps.plan.slug}: ${what} update failed: ${errorMessage(error)}`)
+    deps.log(`${what} update failed: ${errorMessage(error)}`)
   }
 }
 
@@ -670,7 +670,7 @@ export async function repairFactoryPlanRecord(
     const repair = await repairRunPlanRecord(worktree, deps.plan, checkpoint)
     if (repair.changes.length === 0) return false
     deps.log(
-      `Factory ${deps.plan.slug}: repaired plan record (${repair.changes.join("; ")})${repair.commit ? ` as ${shortOid(repair.commit)}` : ""}; continuing with fresh verification.`,
+      `repaired plan record (${repair.changes.join("; ")})${repair.commit ? ` as ${shortOid(repair.commit)}` : ""}; continuing with fresh verification.`,
     )
     return true
   } catch (error) {
