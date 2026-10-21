@@ -43,6 +43,7 @@ import {
   startFactory,
 } from "./factory.ts"
 import { repositoryRoot, tryRepositoryRoot } from "./git.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { initializeMakina } from "./init.ts"
 import { moveInitializedSession } from "./initSession.ts"
 import { ignoreMessage, ignoreRejection } from "./noop.ts"
@@ -90,7 +91,6 @@ const AUTO_RESUME_LOCK_RETRIES = 24
 const AUTO_RESUME_LOCK_RETRY_MS = 250
 /** Upper bound for one lock retry delay. */
 const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5000
-const AUTO_RESUME_REGISTRY_KEY = Symbol.for("opencode-makina.auto-resumes")
 /** Abort reason for a host unload; saved checkpoints stopped by it are auto-resumable. */
 const UNLOAD_REASON = "plugin unloaded"
 /**
@@ -146,10 +146,7 @@ class PluginLifetime {
 
 /** One in-process guard shared by every reloaded plugin instance. */
 function autoResumeGuard(): Set<string> {
-  const host = globalThis as typeof globalThis & Record<symbol, Set<string> | undefined>
-  const guard = host[AUTO_RESUME_REGISTRY_KEY] ?? new Set<string>()
-  host[AUTO_RESUME_REGISTRY_KEY] = guard
-  return guard
+  return reloadSafeRegistry("auto-resumes", () => new Set<string>())
 }
 
 /** Install the server-side tools and commands exposed by the Makina plugin. */

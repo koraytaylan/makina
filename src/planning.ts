@@ -12,6 +12,7 @@ import {
 } from "./executionContract.ts"
 import { type ReadinessModelLookup, verifyPlanningExecution } from "./feasibility.ts"
 import { gitCommonDir, gitOk, repositoryRoot, revParse, statusClean } from "./git.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { jsonSpans } from "./jsonSpans.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
 import { noop } from "./noop.ts"
@@ -57,7 +58,6 @@ import {
 import { structuredReply } from "./structuredReply.ts"
 import type { PermissionRule, Plan } from "./types.ts"
 
-const REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
 // Checkpointable plan record paths, as listed to an architect: "A, B, C or D".
 const CHECKPOINT_PATHS = `${PLAN_DOCUMENTS.join(", ")} or ${EXECUTION_FIXTURE_DIRECTORY}`
 // Case-insensitive prefix: reject, rejects, rejected and rejection all record a rejection.
@@ -105,13 +105,10 @@ interface PlanningRegistry {
 // Location-scoped plugin instances must dispatch to the host that admitted the session.
 // Keep ownership across module reloads, but never transfer a disposed owner's authority.
 function planningRegistry(): PlanningRegistry {
-  const host = globalThis as typeof globalThis & Record<symbol, PlanningRegistry | undefined>
-  const registry = host[REGISTRY_KEY] ?? {
+  return reloadSafeRegistry<PlanningRegistry>("planning-owners", () => ({
     owners: new Map<string, Planning>(),
     activeRepositories: new Set<string>(),
-  }
-  host[REGISTRY_KEY] = registry
-  return registry
+  }))
 }
 
 interface PlanningBinding {

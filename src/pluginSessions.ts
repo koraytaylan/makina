@@ -3,6 +3,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { disposeInOrder } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { runGates } from "./gates.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { ignoreMessage } from "./noop.ts"
 import type { SessionApi } from "./sessions.ts"
 import { roleVerification, verificationShellRestricted } from "./verification.ts"
@@ -18,19 +19,17 @@ interface EnvironmentRegistry {
   prompts: Map<string, { requestID?: string; observed: Set<string> }>
 }
 
-const REGISTRY_KEY = Symbol.for("opencode-makina.role-shell-environments")
 /** Owner named in the aggregated failure of session adapter teardown. */
 const ADAPTER_CLEANUP_LABEL = "makina session adapter"
 
 function environmentRegistry(): EnvironmentRegistry {
-  const host = globalThis as typeof globalThis & Record<symbol, EnvironmentRegistry | undefined>
-  const registry = host[REGISTRY_KEY] ?? {
+  const registry = reloadSafeRegistry<EnvironmentRegistry>("role-shell-environments", () => ({
     sessions: new Map(),
     execution: new AsyncLocalStorage(),
     prompts: new Map(),
-  }
+  }))
+  // A registry created by an older module version may predate prompt tracking.
   registry.prompts ??= new Map()
-  host[REGISTRY_KEY] = registry
   return registry
 }
 

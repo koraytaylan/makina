@@ -6,6 +6,7 @@ import process from "node:process"
 import { hashRegularFile, RegularFileMismatchError } from "./checkoutSnapshot.ts"
 import { compareCodeUnits } from "./compare.ts"
 import type { GateResult } from "./gates.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { Gate, PermissionRule } from "./types.ts"
@@ -22,7 +23,6 @@ interface VerificationRegistry {
   pending: Map<string, Promise<GateResult>>
 }
 
-const REGISTRY_KEY = Symbol.for("opencode-makina.verification")
 /** Bound on cached successful proofs; the least recently used proof is evicted first. */
 export const MAX_CACHED_PROOFS = 256
 
@@ -64,10 +64,11 @@ function acceptableKeys(digest: string, checked: boolean): string[] {
 }
 
 function registry(): VerificationRegistry {
-  const host = globalThis as typeof globalThis & Record<symbol, VerificationRegistry | undefined>
-  const value = host[REGISTRY_KEY] ?? { sessions: new Map(), cache: new Map(), pending: new Map() }
-  host[REGISTRY_KEY] = value
-  return value
+  return reloadSafeRegistry<VerificationRegistry>("verification", () => ({
+    sessions: new Map(),
+    cache: new Map(),
+    pending: new Map(),
+  }))
 }
 
 /** Bind role checks to host-selected commands, with an explicit host-authorized architect exemption. */

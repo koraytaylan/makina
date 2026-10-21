@@ -7,6 +7,7 @@ import {
 import { errorMessage } from "./errorMessage.ts"
 import { finishTrackedSession, spawnTrackedSession } from "./factoryContext.ts"
 import { shortOid } from "./git.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 import {
   finishRoleSession,
   forwardActivityWarnings,
@@ -25,7 +26,6 @@ import { readOnlyArchitectRules } from "./verification.ts"
 export const TASK_INSTRUCTIONS_LIMIT = 4000
 /** Role summaries share the task coordinator's instruction bound. */
 export const MAX_ROLE_SUMMARY_CHARACTERS = TASK_INSTRUCTIONS_LIMIT
-const REGISTRY_KEY = Symbol.for("opencode-makina.active-task-orchestrators")
 
 /** An active task conversation that drives its own scoped tools and owns its role children. */
 export interface TaskOrchestrator {
@@ -87,10 +87,7 @@ interface ActiveTask {
 
 // Root-location plugin instances and hot reloads must share the same live task bindings.
 function activeTasks(): Map<string, ActiveTask> {
-  const host = globalThis as typeof globalThis & Record<symbol, Map<string, ActiveTask> | undefined>
-  const entries = host[REGISTRY_KEY] ?? new Map<string, ActiveTask>()
-  host[REGISTRY_KEY] = entries
-  return entries
+  return reloadSafeRegistry("active-task-orchestrators", () => new Map<string, ActiveTask>())
 }
 
 /**

@@ -9,6 +9,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { join } from "node:path"
 import { slugDir } from "./checkpoint.ts"
 import { PRIVATE_FILE_MODE } from "./fsPath.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { noop } from "./noop.ts"
 
 interface BackgroundRun {
@@ -55,21 +56,16 @@ interface BackgroundRunRegistry {
   readonly outcomes: Map<string, BackgroundRun>
 }
 
-const REGISTRY_KEY = Symbol.for("opencode-makina.background-runs")
-
 /**
  * Keep the run registry across module reloads, as the auto-resume guard does,
  * so a reloaded instance sees a predecessor's draining run instead of relying
  * on the run lock alone; owner checks still scope every abort and drain.
  */
 function backgroundRunRegistry(): BackgroundRunRegistry {
-  const host = globalThis as typeof globalThis & Record<symbol, BackgroundRunRegistry | undefined>
-  const registry = host[REGISTRY_KEY] ?? {
+  return reloadSafeRegistry<BackgroundRunRegistry>("background-runs", () => ({
     active: new Map<string, BackgroundRun>(),
     outcomes: new Map<string, BackgroundRun>(),
-  }
-  host[REGISTRY_KEY] = registry
-  return registry
+  }))
 }
 
 const { active, outcomes } = backgroundRunRegistry()
