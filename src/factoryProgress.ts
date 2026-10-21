@@ -1,5 +1,5 @@
 import { join } from "node:path"
-import { factoryRunSlugs, loadCheckpoint } from "./checkpoint.ts"
+import { factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import {
   observeRunState,
@@ -40,7 +40,9 @@ export async function loadFactoryProgress(
   sessionId: string,
 ): Promise<FactoryProgressSnapshot | undefined> {
   const checkpoints = await Promise.all(
-    (await factoryRunSlugs(root)).map((slug) => loadCheckpoint(root, slug).catch(() => undefined)),
+    (await factoryStateSlugs(root).catch(() => [])).map((slug) =>
+      loadCheckpoint(root, slug).catch(() => undefined),
+    ),
   )
   const checkpoint = checkpoints
     .filter((value): value is Checkpoint => value?.invokingSessionID === sessionId)

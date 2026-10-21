@@ -20,7 +20,7 @@ import {
   UNLOAD_REASON,
 } from "./backgroundRun.ts"
 import {
-  factoryRunSlugs,
+  factoryStateSlugs,
   LockHeldError,
   loadCheckpoint,
   requestStop,
@@ -298,7 +298,7 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
   const root = await repositoryRoot(directory).catch(() => undefined)
   if (!root) return
   await Promise.allSettled(
-    (await factoryRunSlugs(root)).map(async (slug) => {
+    (await factoryStateSlugs(root).catch(() => [])).map(async (slug) => {
       const key = backgroundRunKey(root, slug)
       const guard = autoResumeGuard()
       if (guard.has(key)) return

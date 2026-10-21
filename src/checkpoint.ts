@@ -85,18 +85,9 @@ export function factoryDir(root: string): string {
 }
 
 /**
- * Plan slugs that have local run state: the directory names under
- * `.makina/factory`, in listing order. A missing or unreadable state directory
- * yields none, so each caller applies its own liveness or ownership filter.
- */
-export async function factoryRunSlugs(root: string): Promise<string[]> {
-  return await factoryStateSlugs(root).catch(() => [])
-}
-
-/**
- * Directory names under the factory state directory, in listing order. Unlike the
- * best-effort factoryRunSlugs, only a missing state directory yields none; any other
- * listing failure is rethrown so repair scoping and record snapshots fail closed.
+ * Directory names under the factory state directory, in listing order. Only a
+ * missing state directory yields none; any other listing failure is rethrown so
+ * repair scoping and record snapshots fail closed.
  * @throws {Error} When the state directory exists but cannot be listed.
  */
 export async function factoryStateSlugs(root: string): Promise<string[]> {
