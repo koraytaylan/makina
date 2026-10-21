@@ -604,9 +604,16 @@ export class Planning {
               directory,
               forwardAttachments: true,
             })
+            // List every untracked file explicitly: status.showUntrackedFiles=no must
+            // not hide a file the architect created in its read-only checkout.
             if (
               (await revParse(directory, "HEAD")) !== run.record.baseOid ||
-              (await gitOk(directory, ["status", "--porcelain"])).trim() !== ""
+              (await gitOk(directory, [
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=all",
+              ])) !== ""
             )
               throw new Error("discovery architect mutated its read-only checkout")
             return reply

@@ -2138,6 +2138,18 @@ test("a discovery role that mutates its checkout fails closed and releases it", 
   expect(await statusClean(root)).toBe(true)
 })
 
+test("a discovery role's untracked file fails closed even when status hides untracked files", async () => {
+  const root = await fixture()
+  await gitOk(root, ["config", "status.showUntrackedFiles", "no"])
+  const { planner, api } = plannerFor(root)
+  api.controls.add("mutateDiscovery")
+  await expect(
+    planner.execute("main", { action: "discover", objective: "math" }, signal()),
+  ).rejects.toThrow("discovery architect mutated its read-only checkout")
+  const worktrees = await gitOk(root, ["worktree", "list", "--porcelain"])
+  expect(worktrees.match(worktreeEntryPattern)).toHaveLength(1)
+})
+
 test("a failed discovery keeps routing a begin-admitted retry to the instance holding its files", async () => {
   const root = await fixture()
   const { planner, api } = plannerFor(root)
