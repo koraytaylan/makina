@@ -1427,30 +1427,37 @@ test("finishing an already-deleted role session does not mask its outcome", asyn
   await finishRoleSession(api, "parent", "deleted-child")
 })
 
+/** Spawn options shared by the setup-failure tests. */
+const spawnOptions = {
+  parentID: "parent",
+  title: "developer",
+  directory: "/wt",
+  agent: "build",
+  permissions: [],
+  model: "test/model",
+}
+/** A fake host whose child never reaches `/wt`, with per-test capability overrides. */
+const setupApi = (overrides: Record<string, unknown>): SessionApi =>
+  ({
+    create: () => Promise.resolve({ id: "child" }),
+    move: () => Promise.resolve(),
+    wait: () => Promise.resolve(),
+    get: () => Promise.resolve({ location: { directory: "/parent" } }),
+    interrupt: () => Promise.resolve(),
+    environment: () => Promise.resolve(),
+    remove: () => Promise.resolve(),
+    ...overrides,
+  }) as unknown as SessionApi
+
 test("refuses a child whose host did not apply its worktree move", async () => {
   const removed: string[] = []
-  const api = {
-    create: () => Promise.resolve({ id: "child" }),
-    move: () => Promise.resolve(undefined),
-    wait: () => Promise.resolve(undefined),
-    get: () => Promise.resolve({ location: { directory: "/parent" } }),
-    interrupt: () => Promise.resolve(undefined),
-    environment: () => Promise.resolve(),
+  const api = setupApi({
     remove: ({ sessionID }: { sessionID: string }) => {
       removed.push(sessionID)
-      return Promise.resolve(undefined)
+      return Promise.resolve()
     },
-  } as unknown as SessionApi
-  await expect(
-    spawnSession(api, {
-      parentID: "parent",
-      title: "dev",
-      directory: "/wt",
-      agent: "build",
-      permissions: [],
-      model: "test/m",
-    }),
-  ).rejects.toThrow("did not move")
+  })
+  await expect(spawnSession(api, spawnOptions)).rejects.toThrow("did not move")
   expect(removed).toEqual(["child"])
 })
 
@@ -1470,47 +1477,29 @@ test("refuses to spawn a model-less child session", async () => {
 
 test("refuses a host without environment support before creating a worker", async () => {
   let created = false
-  const api = {
+  const api = setupApi({
+    environment: undefined,
     create: () => {
       created = true
       return Promise.resolve({ id: "child" })
     },
-    move: () => Promise.resolve(),
-    interrupt: () => Promise.resolve(),
-  } as unknown as SessionApi
-  await expect(
-    spawnSession(api, {
-      parentID: "parent",
-      title: "developer",
-      directory: "/wt",
-      agent: "build",
-      permissions: [],
-      model: "test/model",
-    }),
-  ).rejects.toThrow("cannot isolate")
+  })
+  await expect(spawnSession(api, spawnOptions)).rejects.toThrow("cannot isolate")
   expect(created).toBe(false)
 })
 
 test("refuses a host without move support before creating a worker", async () => {
   let created = false
-  const api = {
+  const api = setupApi({
+    move: undefined,
     create: () => {
       created = true
       return Promise.resolve({ id: "child" })
     },
-    interrupt: () => Promise.resolve(),
-    environment: () => Promise.resolve(),
-  } as unknown as SessionApi
-  await expect(
-    spawnSession(api, {
-      parentID: "parent",
-      title: "developer",
-      directory: "/wt",
-      agent: "build",
-      permissions: [],
-      model: "test/model",
-    }),
-  ).rejects.toThrow("refused: host cannot move role children into their worktrees")
+  })
+  await expect(spawnSession(api, spawnOptions)).rejects.toThrow(
+    "refused: host cannot move role children into their worktrees",
+  )
   expect(created).toBe(false)
 })
 
@@ -1535,12 +1524,8 @@ test("optional host capabilities keep their receiver when invoked", async () => 
 test("environment admission failure removes the child and its private scratch", async () => {
   let scratch = ""
   let removed = false
-  const api = {
-    create: () => Promise.resolve({ id: "child" }),
-    move: () => Promise.resolve(),
-    wait: () => Promise.resolve(),
+  const api = setupApi({
     get: () => Promise.resolve({ location: { directory: "/wt" } }),
-    interrupt: () => Promise.resolve(),
     environment: (input: { variables: Record<string, string> }) => {
       scratch = input.variables.TMPDIR
       return Promise.reject(new Error("environment unavailable"))
@@ -1549,17 +1534,8 @@ test("environment admission failure removes the child and its private scratch", 
       removed = true
       return Promise.resolve()
     },
-  } as unknown as SessionApi
-  await expect(
-    spawnSession(api, {
-      parentID: "parent",
-      title: "developer",
-      directory: "/wt",
-      agent: "build",
-      permissions: [],
-      model: "test/model",
-    }),
-  ).rejects.toThrow("environment unavailable")
+  })
+  await expect(spawnSession(api, spawnOptions)).rejects.toThrow("environment unavailable")
   expect(removed).toBe(true)
   expect(scratch).not.toBe("")
   await expect(access(scratch)).rejects.toThrow()
@@ -1668,37 +1644,17 @@ describe("prompt retry backoff", () => {
   })
 })
 
-const failedSetupOptions = {
-  parentID: "parent",
-  title: "developer",
-  directory: "/wt",
-  agent: "build",
-  permissions: [],
-  model: "test/model",
-}
-const failedSetupApi = (overrides: Record<string, unknown>): SessionApi =>
-  ({
-    create: () => Promise.resolve({ id: "child" }),
-    move: () => Promise.resolve(),
-    wait: () => Promise.resolve(),
-    get: () => Promise.resolve({ location: { directory: "/parent" } }),
-    interrupt: () => Promise.resolve(),
-    environment: () => Promise.resolve(),
-    remove: () => Promise.resolve(),
-    ...overrides,
-  }) as unknown as SessionApi
-
 test("a failed removal is reported alongside, never instead of, the setup error", async () => {
   const cleared: string[] = []
   const failure = (await spawnSession(
-    failedSetupApi({
+    setupApi({
       remove: () => Promise.reject(new Error("remove timed out")),
       clearEnvironment: ({ sessionID }: { sessionID: string }) => {
         cleared.push(sessionID)
         return Promise.resolve()
       },
     }),
-    failedSetupOptions,
+    spawnOptions,
   ).catch((error: unknown) => error)) as AggregateError
   // The environment is still disposed after the removal failure.
   expect(cleared).toEqual(["child"])
@@ -1713,8 +1669,8 @@ test("a failed removal is reported alongside, never instead of, the setup error"
 
 test("an environment disposal failure cannot mask the setup error", async () => {
   const failure = (await spawnSession(
-    failedSetupApi({ clearEnvironment: () => Promise.reject(new Error("clear failed")) }),
-    failedSetupOptions,
+    setupApi({ clearEnvironment: () => Promise.reject(new Error("clear failed")) }),
+    spawnOptions,
   ).catch((error: unknown) => error)) as AggregateError
   expect(failure.message).toContain("did not move to /wt")
   expect(failure.errors.at(-1)).toMatchObject({ message: "clear failed" })
@@ -1722,14 +1678,14 @@ test("an environment disposal failure cannot mask the setup error", async () => 
 
 test("setup session loss stays detectable when removal also fails", async () => {
   const failure = await spawnSession(
-    failedSetupApi({
+    setupApi({
       get: (input: { sessionID: string }) =>
         input.sessionID === "child"
           ? Promise.reject(new Error("Session.NotFoundError: child deleted"))
           : Promise.resolve({}),
       remove: () => Promise.reject(new Error("remove timed out")),
     }),
-    failedSetupOptions,
+    spawnOptions,
   ).catch((error: unknown) => error)
   expect(failure).toBeInstanceOf(AggregateError)
   expect(isSessionLostError(failure)).toBe(true)
@@ -1737,14 +1693,14 @@ test("setup session loss stays detectable when removal also fails", async () => 
 
 test("a clean cleanup rethrows the setup session loss unchanged", async () => {
   const failure = await spawnSession(
-    failedSetupApi({
+    setupApi({
       get: (input: { sessionID: string }) =>
         input.sessionID === "child"
           ? Promise.reject(new Error("Session.NotFoundError: child deleted"))
           : Promise.resolve({}),
       remove: () => Promise.reject(new Error("Session.NotFoundError: already gone")),
     }),
-    failedSetupOptions,
+    spawnOptions,
   ).catch((error: unknown) => error)
   expect(failure).toBeInstanceOf(SessionLostError)
   // The move step's host loss is wrapped once, by spawnSession, keeping the host diagnostic as cause.
