@@ -33,15 +33,6 @@ interface RepairRun {
   cancellation: AbortController
   root: string
   prompt: CommandInvocation["prompt"]
-  /**
-   * The raw request (so attachment mention offsets stay valid) followed by `packet` and the
-   * host-required repair targets.
-   */
-  brief: string
-  /** The worker repair protocol, sent once per prompt after the raw request. */
-  packet: string
-  /** The host-required repair targets notice, built once at admission for every role. */
-  targetsNotice: string
   config?: FactoryConfig
   models?: Record<RepairModelRole, string>
   /** Plans the host verifies after review regardless of reviewer targets, fixed at admission. */
@@ -87,9 +78,6 @@ export class RepairAgents {
     const run: RepairRun = {
       root,
       prompt: input.prompt,
-      brief: "",
-      packet: "",
-      targetsNotice: "",
       busy: false,
       cancellation: new AbortController(),
     }
@@ -125,9 +113,6 @@ export class RepairAgents {
     run.models = models
     const instructions = commandArgument(run.prompt.text, repairCommandPrefixPattern)
     run.targets = await repairRequiredTargets(run.root, instructions)
-    run.packet = repairPacket({ root: run.root, instructions })
-    run.targetsNotice = requiredTargetsNotice(run.targets)
-    run.brief = `${run.prompt.text ?? ""}\n\n${run.packet}\n\n${run.targetsNotice}`
     run.spawn = {
       parentID: parentId,
       title: "Repair orchestrator: Makina repair",
@@ -194,6 +179,13 @@ export class RepairAgents {
     child: string,
     signal: AbortSignal,
   ): { driver: RepairDriver; task: TaskOrchestrator } {
+    const packet = repairPacket({
+      root: run.root,
+      instructions: commandArgument(run.prompt.text, repairCommandPrefixPattern),
+    })
+    const notice = requiredTargetsNotice(run.targets)
+    // The raw request leads so attachment mention offsets stay valid.
+    const brief = `${run.prompt.text ?? ""}\n\n${packet}\n\n${notice}`
     const turns = {
       retries: run.config.agentRetries,
       backoffMs: run.config.agentRetryBackoffMs,
@@ -208,7 +200,7 @@ export class RepairAgents {
       api: this.api,
       root: run.root,
       parentId: child,
-      brief: run.brief,
+      brief,
       config: run.config,
       models: run.models,
       turns,
@@ -221,17 +213,12 @@ export class RepairAgents {
       id: child,
       parentId,
       slug: "Makina repair",
-      brief: run.brief,
+      brief,
       worktree: run.root,
       spawn: run.spawn,
       architectModel: run.models.architect,
       turns,
-      protocol: repairOrchestration(
-        run.prompt.text ?? "",
-        run.packet,
-        run.targetsNotice,
-        driver.initial,
-      ),
+      protocol: repairOrchestration(run.prompt.text ?? "", packet, notice, driver.initial),
     }
     return { driver, task }
   }

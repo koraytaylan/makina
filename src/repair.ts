@@ -126,7 +126,7 @@ export type LandingJudge = "repair" | "recover"
  * @returns The verified landing OID, or `undefined` when the record makes no new done claim.
  * @throws {Error} When the committed completion has no verifiable landing.
  */
-export async function verifiedCommittedLanding(options: {
+async function verifiedCommittedLanding(options: {
   worktree: string
   id: string
   approved: string
