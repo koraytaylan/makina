@@ -1,7 +1,13 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { basename, join, relative } from "node:path"
 import { git, gitOk, isAncestor, revParse } from "./git.ts"
-import { normalizeTaskStatus, packetFilenameId, readFrontmatter, withFrontmatter } from "./plan.ts"
+import {
+  landedTaskUpdates,
+  normalizeTaskStatus,
+  packetFilenameId,
+  readFrontmatter,
+  withFrontmatter,
+} from "./plan.ts"
 import { PLAN_DOCUMENTS, taskPacketRelPath } from "./planPaths.ts"
 import {
   approvedPlanRef,
@@ -189,10 +195,7 @@ async function recoveredTaskProgress(options: {
   if (!progress.landingOid) {
     throw new Error(`cannot repair task ${id}: missing landing OID`)
   }
-  const recovered = withFrontmatter(text, {
-    status: "done",
-    merged_as: JSON.stringify(progress.landingOid),
-  })
+  const recovered = withFrontmatter(text, landedTaskUpdates(progress.landingOid))
   if (!(await isAncestor(worktree, progress.landingOid, head)))
     throw new Error(
       `cannot repair task ${id}: landing ${progress.landingOid} is not reachable from ${head}`,

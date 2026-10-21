@@ -11,6 +11,7 @@ import {
   repairCommandPrefixPattern,
 } from "../src/patterns.ts"
 import {
+  landedTaskUpdates,
   loadPlan,
   packetFilenameId,
   readFrontmatter,
@@ -18,6 +19,8 @@ import {
   withFrontmatter,
 } from "../src/plan.ts"
 
+/** Bytes in a SHA-1 object id, each spelled as two hex digits. */
+const SHA1_HEX_BYTES = 20
 const STATE_SECTION = /## State/u
 const MISSING_PLAN_FILE = /PLAN\.md/u
 const MISSING_STATUS_FILE = /STATUS\.md/u
@@ -283,6 +286,15 @@ test("done tasks must carry merged_as; missing or doubled Done when refused", as
     },
   ])
   await expect(loadPlan(planDir3)).rejects.toThrow(MULTIPLE_DONE_WHEN_ISSUE)
+})
+
+test("landed task updates record done and a quoted landing commit that reads back exactly", () => {
+  const oid = "ab".repeat(SHA1_HEX_BYTES)
+  expect(landedTaskUpdates(oid)).toEqual({ status: "done", merged_as: `"${oid}"` })
+  const text = `---\nid: a\nstatus: todo\nmerged_as: ""\n---\n# body\n`
+  const next = withFrontmatter(text, landedTaskUpdates(oid))
+  expect(next).toBe(`---\nid: a\nstatus: done\nmerged_as: "${oid}"\n---\n# body\n`)
+  expect(readFrontmatter(next)?.meta).toMatchObject({ status: "done", merged_as: oid })
 })
 
 describe("frontmatter updates", () => {

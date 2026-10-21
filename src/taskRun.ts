@@ -49,6 +49,7 @@ import {
   statusClean,
 } from "./git.ts"
 import { noop } from "./noop.ts"
+import { landedTaskUpdates } from "./plan.ts"
 import { architectTaskChecks, taskChecks } from "./planChecks.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import {
@@ -1264,10 +1265,7 @@ async function finishTaskLanding(deps: FactoryDeps, options: TaskLandingOptions)
   const integrationWorktree = checkpoint.integrationWorktree
   const tstate = checkpoint.tasks[task.id]
   const taskOid = await revParse(tstate.worktree, "HEAD")
-  await writeTaskStatus(integrationWorktree, plan, task, {
-    status: "done",
-    merged_as: `"${taskOid}"`,
-  })
+  await writeTaskStatus(integrationWorktree, plan, task, landedTaskUpdates(taskOid))
   await commitAll(integrationWorktree, `chore: record landing of ${task.id}`)
   tstate.stage = "done"
   tstate.landingOid = taskOid

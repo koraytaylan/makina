@@ -1146,3 +1146,11 @@ export function withFrontmatter(text: string, updates: Record<string, string>): 
   // Splice by position: String.replace would expand `$&`, `$'` or `$$` inside the block.
   return `---${eol}${frontmatter}${eol}---${eol}${text.slice(match[0].length)}`
 }
+
+/**
+ * The frontmatter updates recording a task as landed, for {@link withFrontmatter}:
+ * `status: done` and its landing commit as a quoted `merged_as` scalar.
+ */
+export function landedTaskUpdates(landingOid: string): Record<string, string> {
+  return { status: "done", merged_as: JSON.stringify(landingOid) }
+}

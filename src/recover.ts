@@ -31,7 +31,13 @@ import {
 } from "./integrationEdits.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
 import { planDirectoryPattern } from "./patterns.ts"
-import { loadPlan, normalizeTaskStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
+import {
+  landedTaskUpdates,
+  loadPlan,
+  normalizeTaskStatus,
+  readFrontmatter,
+  withFrontmatter,
+} from "./plan.ts"
 import {
   isPublishedPlan,
   PLAN_RECORDS_ROOT,
@@ -743,10 +749,10 @@ async function recoveryContext(
       "show",
       `${approved}:${directory}/${TASK_PACKETS_DIRECTORY}/${name}`,
     ])
-    const document = withFrontmatter(text, {
-      status: "done",
-      merged_as: JSON.stringify(checkpoint.tasks[task.id]!.landingOid),
-    })
+    const landingOid = checkpoint.tasks[task.id]?.landingOid
+    // A done task without its landing commit cannot be recorded as landed; never write a guessed OID.
+    if (!landingOid) throw new Error(`cannot recover task ${task.id}: missing landing OID`)
+    const document = withFrontmatter(text, landedTaskUpdates(landingOid))
     completed.set(name, await gitOkWithInput(root, ["hash-object", "-w", "--stdin"], document))
   })
   return {
