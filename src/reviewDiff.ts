@@ -1,4 +1,3 @@
-import { basename } from "node:path"
 import { executionPath } from "./executionContract.ts"
 import {
   branchHead,
@@ -6,7 +5,7 @@ import {
   exitFailure,
   git,
   gitOk,
-  LOCKFILES,
+  isLockfile,
   NO_MERGE_BASE_EXIT_CODE,
   OBJECT_ID_PATTERN,
   revParse,
@@ -104,5 +103,5 @@ async function mergeReviewBases(
 }
 
 function omittedReviewPath(path: string, planPath: string): boolean {
-  return path === planPath || path.startsWith(`${planPath}/`) || LOCKFILES.includes(basename(path))
+  return path === planPath || path.startsWith(`${planPath}/`) || isLockfile(path)
 }

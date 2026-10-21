@@ -1,10 +1,10 @@
 import type { Stats } from "node:fs"
 import { lstat, readdir, readFile } from "node:fs/promises"
-import { basename, isAbsolute, join, posix } from "node:path"
+import { basename, isAbsolute, join } from "node:path"
 import { parse as parseYaml } from "yaml"
 import { errorCode, errorMessage } from "./errorMessage.ts"
 import { parseExecutionChecks } from "./executionContract.ts"
-import { LOCKFILES } from "./git.ts"
+import { isLockfile } from "./git.ts"
 import {
   frontmatterHeaderPattern,
   legacyPacketFilenamePattern,
@@ -752,11 +752,6 @@ function taskGrainIssues(task: Task, authoring: boolean): string[] {
     )
   }
   return issues
-}
-
-/** Lockfile identity shares the review-diff omission list, so grain validation and review agree. */
-function isLockfile(path: string): boolean {
-  return LOCKFILES.includes(posix.basename(path))
 }
 
 /** The first conflicting claim pair, compared exactly (structural) or canonically (authoring). */

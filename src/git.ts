@@ -2,7 +2,7 @@ import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { type FileHandle, open, rm, unlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, posix } from "node:path"
 import process from "node:process"
 import type { Writable } from "node:stream"
 import { executionEnvironment, removeBuildDirectory } from "./execution.ts"
@@ -530,6 +530,11 @@ export const LOCKFILES: readonly string[] = [
   "yarn.lock",
   "pnpm-lock.yaml",
 ]
+
+/** Whether a repository path names a lockfile the review diff omits. */
+export function isLockfile(path: string): boolean {
+  return LOCKFILES.includes(posix.basename(path))
+}
 
 /** Host-collected diff with tool lockfile hunks omitted. */
 export async function diffOmittingLockfiles(
