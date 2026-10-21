@@ -166,10 +166,12 @@ export class RepairAgents {
     let late = ""
     try {
       result = await driveTaskOrchestrator(task, driver)
-      // An unconfirmed finish is a coordinator failure after the terminal outcome, handled below.
-      if (result.cleanupError !== undefined) throw result.cleanupError
-      // A confirmed finish means cancelRun must not finish the coordinator again.
-      run.child = undefined
+      // An unconfirmed finish after the host's terminal outcome keeps the orchestrator's real
+      // summary and the coordinator set so cancelRun retries the finish; a confirmed finish
+      // releases the coordinator so cancelRun never finishes it again.
+      if (result.cleanupError !== undefined)
+        late = `\nRepair coordinator failed after the host's terminal outcome: ${errorMessage(result.cleanupError)}`
+      else run.child = undefined
     } catch (caught) {
       // A driver failure whose coordinator finish was confirmed is reported as itself, and
       // the coordinator is released so cancelRun never finishes it twice; only an
@@ -179,8 +181,8 @@ export class RepairAgents {
       if (finished) run.child = undefined
       const terminal = driver.verifiedOutcome
       if (!terminal) throw await this.cleanupFailure(parentId, run, error)
-      // A coordinator failure after the host's terminal outcome, such as its session finish
-      // failing, can neither retract nor replace that outcome; it is reported alongside it.
+      // A driver failure after the host's terminal outcome can neither retract nor replace
+      // that outcome; no orchestrator summary exists, so the failure is reported alongside it.
       result = { outcome: terminal, summary: "Orchestrator summary unavailable." }
       late = `\nRepair coordinator failed after the host's terminal outcome: ${errorMessage(error)}`
     }

@@ -1339,6 +1339,9 @@ test("a coordinator finish failure after host-verified acceptance keeps the veri
   expect(result.feedback).toContain("independently verified")
   expect(result.feedback).toContain("Repair coordinator failed after the host's terminal outcome")
   expect(result.feedback).toContain("host interrupt rejected")
+  // The orchestrator's own report survives a failure that only happened while closing it.
+  expect(result.feedback).toContain("Verified task ")
+  expect(result.feedback).not.toContain("Orchestrator summary unavailable")
   expect(result.feedback).not.toContain("cleanup could not be confirmed")
   expect(coordinatorFinishes(h)).toBe(RETRIED_FINISH)
 })
