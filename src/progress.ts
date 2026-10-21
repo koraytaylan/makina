@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { slugDir } from "./checkpoint.ts"
-import { PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
+import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 import { isPlainRecord } from "./record.ts"
 
 /** Host-owned activity stages, in run order; the single source for the type and its validator. */
@@ -45,7 +45,7 @@ export async function writeFactoryActivity(
   activity: FactoryActivity,
 ): Promise<void> {
   const path = factoryActivityPath(root, slug)
-  await mkdir(slugDir(root, slug), { recursive: true })
+  await mkdir(slugDir(root, slug), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   await writeFileAtomic(path, JSON.stringify(activity), { mode: PRIVATE_FILE_MODE })
 }
 

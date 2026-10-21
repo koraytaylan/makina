@@ -20,6 +20,7 @@ import {
   LAND_STRATEGIES,
   LAND_STRATEGY_REQUIREMENT,
   loadFactoryConfig,
+  PERMISSION_MODULUS,
   parseFactoryConfig,
   parseGate,
   readFactoryConfigText,
@@ -320,8 +321,6 @@ architect = "ollama-cloud/deepseek-v4.1-flash:1017#max"
 
 /** A private permission mode distinct from any default creation mode. */
 const PRIVATE_CONFIG_MODE = 0o600
-/** Remainder of a stat mode by this is its permission part. */
-const PERMISSION_MODULUS = 0o1_0000
 
 /** Run `body` in a fresh directory that is removed afterwards. */
 async function inTemporaryRoot(body: (root: string) => Promise<void>): Promise<void> {

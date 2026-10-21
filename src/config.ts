@@ -29,7 +29,7 @@ export function isPositiveSafeInteger(value: unknown): value is number {
  * One past the largest permission value (including setuid/setgid/sticky): the
  * remainder of a stat mode by it is the permission part preserved on replace.
  */
-const PERMISSION_MODULUS = 0o1_0000
+export const PERMISSION_MODULUS = 0o1_0000
 
 /**
  * Read the local factory settings and whether the file exists, so a present

@@ -1,8 +1,10 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { slugDir } from "../src/checkpoint.ts"
+import { PERMISSION_MODULUS } from "../src/config.ts"
+import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import {
   clearFactoryActivity,
   estimateRemainingMs,
@@ -162,11 +164,13 @@ test.each([
   expect(await readFactoryActivity(root, SLUG)).toEqual(expected)
 })
 
-test("a successful write leaves no temporary file behind", async () => {
+test("a successful write leaves no temporary file behind in a private run directory", async () => {
   const root = await mkdtemp(join(tmpdir(), "makina-activity-"))
   roots.push(root)
   await writeFactoryActivity(root, SLUG, activity())
   expect(await readdir(join(root, ".makina", "factory", SLUG))).toEqual(["activity.json"])
+  expect((await stat(slugDir(root, SLUG))).mode % PERMISSION_MODULUS).toBe(PRIVATE_DIRECTORY_MODE)
+  expect((await stat(activityPath(root))).mode % PERMISSION_MODULUS).toBe(PRIVATE_FILE_MODE)
 })
 
 test("a failed rename removes its temporary file and rethrows the cause", async () => {
