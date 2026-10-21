@@ -32,6 +32,7 @@ import {
 } from "../src/planningBranch.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { initTestRepository, removeFixtures, sh } from "./execution.ts"
+import { retainingSessionApi } from "./sessionApi.ts"
 
 const AUTHORING_TEST_TIMEOUT_MS = 60_000
 const EXECUTABLE_HOOK_MODE = 0o755
@@ -115,72 +116,23 @@ merged_as: ""
 - **Done when:** \`bun run checks/verify-mathmod.ts\` exits 0 proving \`add(2, 3) === 5\`. [INV-1]
 `
 
-class FakeApi implements SessionApi {
-  private lastPrompt = ""
-  private lastSessionID = "main-1"
-  private lastDelivery: unknown
-  private root = ""
-  created: Record<string, unknown> | undefined
-  private location = ""
-
-  constructor(private readonly onPrompt?: (root: string, prompt: string) => Promise<void>) {}
-
-  bindRoot(root: string) {
-    this.root = root
-    this.location = root
-  }
-
-  create(input?: Record<string, unknown>): Promise<{ id: string }> {
-    if (input?.agent !== "build") {
-      return Promise.reject(new Error(`Agent not found: ${String(input?.agent)}`))
-    }
-    this.created = input ?? {}
-    return Promise.resolve({ id: "child-1" })
-  }
-  get(): Promise<Record<string, unknown>> {
-    return Promise.resolve({
-      id: this.lastSessionID,
-      model: { providerID: "test", id: "model" },
-      location: { directory: this.location },
-    })
-  }
-  remove(): Promise<void> {
-    return Promise.resolve()
-  }
-  update(): Promise<void> {
-    return Promise.resolve()
-  }
-  move(input: { directory: string }): Promise<void> {
-    this.location = input.directory
-    return Promise.resolve()
-  }
-  environment(): Promise<void> {
-    return Promise.resolve()
-  }
-  interrupt(): Promise<void> {
-    return Promise.resolve()
-  }
-  async prompt(input: Record<string, unknown>): Promise<unknown> {
-    this.lastPrompt = String(input.text ?? "")
-    this.lastSessionID = String(input.sessionID ?? "")
-    this.lastDelivery = input.delivery
-    await this.onPrompt?.(this.root, this.lastPrompt)
-    return {}
-  }
-  wait(): Promise<unknown> {
-    return Promise.resolve(undefined)
-  }
-  context(): Promise<readonly unknown[]> {
-    return Promise.resolve([] as const)
-  }
-  get saw() {
-    return {
-      created: this.created,
-      prompt: this.lastPrompt,
-      sessionID: this.lastSessionID,
-      delivery: this.lastDelivery,
-    }
-  }
+/**
+ * A session fake for the main-chat handoff: `create` rejects because planning never
+ * spawns a session, and `seen` records the last admitted prompt.
+ */
+function fakeAuthorApi(root: string, onPrompt?: (prompt: string) => Promise<void>) {
+  const seen = { prompt: "", sessionID: "", delivery: undefined as unknown }
+  const api = retainingSessionApi(root, {
+    create: () => Promise.reject(new Error("must not spawn a session")),
+    prompt: async (input) => {
+      seen.prompt = String(input.text ?? "")
+      seen.sessionID = String(input.sessionID ?? "")
+      seen.delivery = input.delivery
+      await onPrompt?.(seen.prompt)
+      return {}
+    },
+  })
+  return { api, seen }
 }
 
 async function buildRepo(name: string): Promise<string> {
@@ -273,19 +225,17 @@ test(
   async () => {
     stagingFor()
     const root = await buildRepo("handoff")
-    const api = new FakeApi()
-    api.bindRoot(root)
+    const { api, seen } = fakeAuthorApi(root)
     await startPlanAuthor({
       api,
       root,
       invokingSessionID: "main-1",
       objective: "add integer math functions with a unit suite",
     })
-    expect(api.saw.sessionID).toBe("main-1")
-    expect(api.saw.delivery).toBe("steer")
-    expect(api.saw.created).toBeUndefined()
-    for (const instruction of AUTHORING_INSTRUCTIONS) expect(api.saw.prompt).toContain(instruction)
-    expect(api.saw.prompt).not.toContain("git commit")
+    expect(seen.sessionID).toBe("main-1")
+    expect(seen.delivery).toBe("steer")
+    for (const instruction of AUTHORING_INSTRUCTIONS) expect(seen.prompt).toContain(instruction)
+    expect(seen.prompt).not.toContain("git commit")
     expect(await existingPlans(root)).toEqual(["0003-existing-thing"])
     const status = await sh(root, "git status --porcelain")
     expect(status.output.trim()).toBe("")
@@ -300,22 +250,12 @@ test("authoring uses the built-in agent without stranding activity in the idle p
   stagingFor()
   const root = await buildRepo("startup")
   const events: string[] = []
-  const api = new FakeApi(() => {
+  const { api } = fakeAuthorApi(root, () => {
     events.push("admitted")
     return Promise.resolve()
   })
-  api.bindRoot(root)
   const observed: SessionApi = {
     ...api,
-    create: api.create.bind(api),
-    get: api.get.bind(api),
-    move: api.move.bind(api),
-    environment: api.environment.bind(api),
-    interrupt: api.interrupt.bind(api),
-    remove: api.remove.bind(api),
-    prompt: api.prompt.bind(api),
-    wait: api.wait.bind(api),
-    context: api.context.bind(api),
     synthetic: (input) => {
       events.push(String(input.metadata?.stage))
       return Promise.resolve()
@@ -333,24 +273,19 @@ test("authoring uses the built-in agent without stranding activity in the idle p
 test("rejected main-chat admission creates no child or startup notice", async () => {
   stagingFor()
   const root = await buildRepo("rejected-admission")
-  const api = new FakeApi(() => Promise.reject(new Error("admission failed")))
-  api.bindRoot(root)
+  const { api } = fakeAuthorApi(root, () => Promise.reject(new Error("admission failed")))
   const events: string[] = []
-  api.interrupt = () => {
-    events.push("interrupted")
-    return Promise.resolve()
-  }
-  const observed = new Proxy(api, {
-    get(target, key) {
-      if (key === "synthetic")
-        return (input: Parameters<NonNullable<SessionApi["synthetic"]>>[0]) => {
-          events.push(String(input.metadata?.stage))
-          return Promise.resolve()
-        }
-      const value: unknown = Reflect.get(target, key, target)
-      return typeof value === "function" ? value.bind(target) : value
+  const observed: SessionApi = {
+    ...api,
+    interrupt: () => {
+      events.push("interrupted")
+      return Promise.resolve()
     },
-  })
+    synthetic: (input) => {
+      events.push(String(input.metadata?.stage))
+      return Promise.resolve()
+    },
+  }
   await expect(
     startPlanAuthor({
       api: observed,
@@ -369,11 +304,10 @@ test(
     stagingFor()
     const root = await buildRepo("numbering")
     await stageDraft(root, "0004-add-math-functions")
-    const api = new FakeApi((_repoRoot, prompt) => {
+    const { api } = fakeAuthorApi(root, (prompt) => {
       expect(prompt).toContain("Existing external drafts remain untouched")
       return Promise.resolve()
     })
-    api.bindRoot(root)
     await startPlanAuthor({
       api,
       root,
@@ -381,7 +315,6 @@ test(
       objective: "a second plan",
     })
     expect(await listDrafts(root)).toEqual(["0004-add-math-functions"])
-    expect(api.saw.created).toBeUndefined()
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )
@@ -391,8 +324,7 @@ test(
   async () => {
     stagingFor()
     const root = await buildRepo("delivery")
-    const api = new FakeApi()
-    api.bindRoot(root)
+    const { api, seen } = fakeAuthorApi(root)
     await startPlanAuthor({
       api,
       root,
@@ -400,7 +332,7 @@ test(
       objective: "a queued plan",
       delivery: "queue",
     })
-    expect(api.saw.delivery).toBe("queue")
+    expect(seen.delivery).toBe("queue")
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )
