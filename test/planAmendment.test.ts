@@ -13,6 +13,7 @@ import {
 import type { SessionApi } from "../src/sessions.ts"
 import type { Checkpoint, IntegrationProgress, Plan } from "../src/types.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
+import { recordTurn, retainingSessionApi } from "./sessionApi.ts"
 
 const PLAN = "docs/plans/01-x"
 const CHECKOUT = "/runs/01-x/wt/plan"
@@ -94,28 +95,15 @@ async function authorizedCheckout(): Promise<string> {
 /** A host session API whose one architect turn runs `edit` in the checkout before replying. */
 function architectApi(worktree: string, edit: () => Promise<void>): SessionApi {
   const turns: unknown[] = []
-  return {
+  return retainingSessionApi(worktree, {
     create: () => Promise.resolve({ id: "architect" }),
-    get: () => Promise.resolve({ location: { directory: worktree } }),
-    move: () => Promise.resolve(),
-    environment: () => Promise.resolve(),
-    remove: () => Promise.reject(new Error("must retain transcripts")),
     prompt: async (input) => {
-      turns.push({ id: input.id, type: "user", content: [{ type: "text", text: input.text }] })
       await edit()
-      turns.push({
-        id: `${input.id}-reply`,
-        type: "assistant",
-        content: [{ type: "text", text: "Amended." }],
-      })
+      recordTurn(turns, input, "Amended.")
       return { id: input.id }
     },
-    wait: () => Promise.resolve(),
     context: () => Promise.resolve(turns),
-    synthetic: () => Promise.resolve(),
-    update: () => Promise.resolve(),
-    interrupt: () => Promise.resolve(),
-  }
+  })
 }
 
 test("an architect edit outside the record over a dirty pre-escalation checkout fails closed untouched", async () => {

@@ -10,6 +10,7 @@ import { integrationFix } from "../src/integrationFix.ts"
 import { isSessionLostError, type SessionApi, SessionLostError } from "../src/sessions.ts"
 import type { Plan } from "../src/types.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
+import { retainingSessionApi } from "./sessionApi.ts"
 
 const SLUG = "01-fix"
 const PLAN = "docs/plans/01-fix"
@@ -40,23 +41,14 @@ async function integrationCheckout(): Promise<string> {
  * whose every session is then lost, so the in-call restarts are exhausted.
  */
 function strayLostFixerApi(worktree: string, prompts: string[]): SessionApi {
-  return {
+  return retainingSessionApi(worktree, {
     create: () => Promise.resolve({ id: `fixer-${prompts.length}` }),
-    get: () => Promise.resolve({ location: { directory: worktree } }),
-    move: () => Promise.resolve(),
-    environment: () => Promise.resolve(),
-    remove: () => Promise.reject(new Error("must retain transcripts")),
     prompt: async (input) => {
       prompts.push(input.sessionID)
       if (prompts.length === 1) await gitOk(worktree, ["checkout", "--quiet", "-b", STRAY_BRANCH])
       throw new SessionLostError(`role session ${input.sessionID} no longer exists`)
     },
-    wait: () => Promise.resolve(),
-    context: () => Promise.resolve([]),
-    synthetic: () => Promise.resolve(),
-    update: () => Promise.resolve(),
-    interrupt: () => Promise.resolve(),
-  }
+  })
 }
 
 test("a lost fixer that also left the plan branch fails as a boundary violation, never a restartable loss", async () => {

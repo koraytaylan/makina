@@ -32,6 +32,7 @@ import { parentAbortCause } from "../src/runControl.ts"
 import { type SessionApi, SessionLostError, SessionNoReplyError } from "../src/sessions.ts"
 import type { Checkpoint, FactoryConfig } from "../src/types.ts"
 import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
+import { retainingSessionApi } from "./sessionApi.ts"
 
 test("an interrupted stop cause is the exact prefixed abort reason", () => {
   expect(interruptedCause("plugin unloaded")).toBe("interrupted: plugin unloaded")
@@ -402,26 +403,18 @@ test("an unconfirmed finish after a failed turn names both causes without a reco
 /** A session host that records spawns and interrupts in one ordered event list. */
 function scopeApi(directory: string, events: string[]): SessionApi {
   let spawned = 0
-  return {
+  return retainingSessionApi(directory, {
     create: () => {
       spawned += 1
       events.push(`spawn ${spawned}`)
       return Promise.resolve({ id: `architect-${spawned}` })
     },
-    get: () => Promise.resolve({ location: { directory } }),
-    move: () => Promise.resolve(),
-    environment: () => Promise.resolve(),
-    remove: () => Promise.reject(new Error("must retain transcripts")),
     prompt: () => Promise.reject(new Error("the scope's turn is caller-supplied")),
-    wait: () => Promise.resolve(),
-    context: () => Promise.resolve([]),
-    synthetic: () => Promise.resolve(),
-    update: () => Promise.resolve(),
-    interrupt: (input: { sessionID: string }) => {
+    interrupt: (input) => {
       events.push(`finish ${input.sessionID}`)
       return Promise.resolve({})
     },
-  } as unknown as SessionApi
+  })
 }
 
 /** Run-scoped dependencies for an architect scope in a fresh, marker-free plan root. */

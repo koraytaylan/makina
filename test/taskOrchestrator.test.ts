@@ -18,6 +18,7 @@ import {
 } from "../src/taskOrchestrator.ts"
 import { roleVerification, verificationShellRestricted } from "../src/verification.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
+import { recordTurn, retainingSessionApi } from "./sessionApi.ts"
 
 const OVERSIZED_INSTRUCTIONS = 4001
 /** An unconfirmed interrupt over an unrestorable mutation names both causes, in order. */
@@ -59,29 +60,19 @@ function fixture(
   const titles: Array<{ sessionID: string; title: string }> = []
   const interrupted: string[] = []
   const messages = new Map<string, unknown[]>()
-  const api: SessionApi = {
+  const api = retainingSessionApi(worktree, {
     create: (input) => {
       created.push(input ?? {})
       return Promise.resolve({ id: "architect" })
     },
-    get: () => Promise.resolve({ location: { directory: worktree } }),
-    move: () => Promise.resolve(),
-    environment: () => Promise.resolve(),
-    remove: () => Promise.reject(new Error("must retain transcripts")),
     prompt: async (input) => {
       prompts.push(input)
-      const turns = messages.get(input.sessionID) ?? []
-      turns.push({ id: input.id, type: "user", content: [{ type: "text", text: input.text }] })
       const reply = await model(input.text, input.sessionID)
-      turns.push({
-        id: `${input.id}-reply`,
-        type: "assistant",
-        content: [{ type: "text", text: reply }],
-      })
+      const turns = messages.get(input.sessionID) ?? []
+      recordTurn(turns, input, reply)
       messages.set(input.sessionID, turns)
       return { id: input.id }
     },
-    wait: () => Promise.resolve(),
     context: ({ sessionID }) => Promise.resolve(messages.get(sessionID) ?? []),
     synthetic: (input) => {
       notices.push(input)
@@ -95,7 +86,7 @@ function fixture(
       interrupted.push(sessionID)
       return Promise.resolve()
     },
-  }
+  })
   const task = { ...taskFor(api), worktree }
   return { task, api, prompts, created, notices, titles, interrupted }
 }

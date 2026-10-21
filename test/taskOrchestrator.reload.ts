@@ -13,6 +13,7 @@ import {
   type TaskOrchestrator,
   type TaskProgress,
 } from "../src/taskOrchestrator.ts"
+import { recordTurn, retainingSessionApi } from "./sessionApi.ts"
 
 type ExecuteTaskAction = typeof executeTaskAction
 
@@ -27,26 +28,17 @@ const COMPLETE = {
 /** A host whose orchestrator turn calls the task tool through the reloaded instance. */
 function reloadedToolApi(execute: ExecuteTaskAction): SessionApi {
   const messages = new Map<string, unknown[]>()
-  return {
+  return retainingSessionApi("/owned/worktree", {
     create: () => Promise.resolve({ id: "unused" }),
-    get: () => Promise.resolve({ location: { directory: "/owned/worktree" } }),
-    move: () => Promise.resolve(),
-    environment: () => Promise.resolve(),
-    remove: () => Promise.reject(new Error("must retain transcripts")),
     prompt: async (input) => {
       await execute(input.sessionID, { action: "advance" }, new AbortController().signal)
-      messages.set(input.sessionID, [
-        { id: input.id, type: "user", content: [{ type: "text", text: input.text }] },
-        { id: `${input.id}-reply`, type: "assistant", content: [{ type: "text", text: "done" }] },
-      ])
+      const turns: unknown[] = []
+      recordTurn(turns, input, "done")
+      messages.set(input.sessionID, turns)
       return { id: input.id }
     },
-    wait: () => Promise.resolve(),
     context: ({ sessionID }) => Promise.resolve(messages.get(sessionID) ?? []),
-    synthetic: () => Promise.resolve(),
-    update: () => Promise.resolve(),
-    interrupt: () => Promise.resolve(),
-  }
+  })
 }
 
 function boundTask(api: SessionApi): TaskOrchestrator {
