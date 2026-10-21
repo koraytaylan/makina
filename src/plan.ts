@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, posix } from "node:path"
 import { parse as parseYaml } from "yaml"
 import { errorCode, errorMessage } from "./errorMessage.ts"
 import { parseExecutionChecks } from "./executionContract.ts"
+import { LOCKFILES } from "./git.ts"
 import {
   frontmatterHeaderPattern,
   legacyPacketFilenamePattern,
@@ -44,14 +45,6 @@ export const INTEGRATION_CHECKOUT_NAME = "plan"
 
 const MAX_TASK_STEPS = 6
 const MINIMUM_DONE_WHEN_LENGTH = 8
-const LOCKFILE_PATHS = new Set([
-  "Cargo.lock",
-  "package-lock.json",
-  "bun.lock",
-  "bun.lockb",
-  "yarn.lock",
-  "pnpm-lock.yaml",
-])
 /** Every frontmatter key the task packet contract defines; anything else is an authoring typo. */
 const TASK_KEYS = new Set([
   "id",
@@ -761,8 +754,9 @@ function taskGrainIssues(task: Task, authoring: boolean): string[] {
   return issues
 }
 
+/** Lockfile identity shares the review-diff omission list, so grain validation and review agree. */
 function isLockfile(path: string): boolean {
-  return LOCKFILE_PATHS.has(posix.basename(path))
+  return LOCKFILES.includes(posix.basename(path))
 }
 
 /** The first conflicting claim pair, compared exactly (structural) or canonically (authoring). */
