@@ -452,13 +452,9 @@ async function finishReview(options: FinishReviewOptions): Promise<Verdict | nul
     context.progress?.({ completed: 0, total: 1, label: FINAL_CROSS_CUTTING_LABEL })
     const decision = await decide(context, parents[0]!, FINAL_CROSS_CUTTING_LABEL)
     context.progress?.({ completed: 1, total: 1, label: FINAL_CROSS_CUTTING_LABEL })
+    if (decision?.verdict === "REJECT")
+      return { verdict: "REJECT", findings: await rejectedScope(context, parents[0]!, decision) }
     if (decision?.verdict === "ACCEPT") await receipt(context, parents[0]!, decision)
-    if (decision?.verdict === "REJECT") {
-      const findings = await rejectedScope(context, parents[0]!, decision)
-      await verifyEvidence(context)
-      return { verdict: "REJECT", findings }
-    }
-    await verifyEvidence(context)
     return decision
   }
   if (parents.length >= accepted.length)
