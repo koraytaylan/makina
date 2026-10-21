@@ -8,27 +8,22 @@ import {
 } from "./planPaths.ts"
 import { canonicalTouch, GLOB_CHARACTER_PATTERN, REPOSITORY_ROOT } from "./touchClaims.ts"
 import {
+  DEFAULT_FINDING_SEVERITY,
   type Finding,
   type Gate,
+  NON_BLOCKING_SEVERITY,
   type Plan,
   SEVERITIES,
-  type Severity,
   type Task,
 } from "./types.ts"
 
 const PLAN_PATH_GUIDANCE =
   "In plan documents and status updates, prefer repository-relative paths; when a home-directory path is needed, abbreviate the home directory as ~ instead of recording the local username; keep actual filesystem/tool paths unchanged."
 
-/** Severity a reviewer may use for a non-blocking, pre-existing observation. */
-const NON_BLOCKING_SEVERITY: Severity = "minor"
-
 /** The blocking severities as reviewer-facing prose, derived from the single source. */
 const BLOCKING_SEVERITY_LABEL = SEVERITIES.filter(
   (severity) => severity !== NON_BLOCKING_SEVERITY,
 ).join("/")
-
-/** Severity assumed for a finding whose reviewer omitted one, matching the verdict contract example. */
-const DEFAULT_FINDING_SEVERITY: Severity = "major"
 
 /** The severity vocabulary as reviewer-facing prose, derived from the single source. */
 const SEVERITY_CHOICES = `${SEVERITIES.slice(0, -1).join(", ")}, or ${SEVERITIES.at(-1)}`

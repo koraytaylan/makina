@@ -40,7 +40,14 @@ import {
 import { approvedPlanRef, planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
 import { roleMilestone } from "./sessions.ts"
 import { ROLLUP_COMPLETE, recordPlanRun, recordRollupRow, writeStatusMarker } from "./status.ts"
-import type { Checkpoint, FactoryConfig, Finding, Plan, Task } from "./types.ts"
+import {
+  type Checkpoint,
+  type FactoryConfig,
+  type Finding,
+  NON_BLOCKING_SEVERITY,
+  type Plan,
+  type Task,
+} from "./types.ts"
 
 const WHITESPACE_RUN_PATTERN = /\s+/gu
 
@@ -426,7 +433,7 @@ async function cleanUpLandedPlan(
 function followUpEntries(findings: readonly Finding[]): string[] {
   return findings.map(
     (finding) =>
-      `[${finding.severity ?? "minor"}] ${singleLine(finding.title)}${finding.file ? ` (${singleLine(finding.file)})` : ""}`,
+      `[${finding.severity ?? NON_BLOCKING_SEVERITY}] ${singleLine(finding.title)}${finding.file ? ` (${singleLine(finding.file)})` : ""}`,
   )
 }
 

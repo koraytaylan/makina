@@ -308,6 +308,12 @@ export const SEVERITIES = ["blocker", "major", "minor"] as const
 
 export type Severity = (typeof SEVERITIES)[number]
 
+/** Severity a reviewer may use for a non-blocking, pre-existing observation; every other severity blocks acceptance. */
+export const NON_BLOCKING_SEVERITY: Severity = "minor"
+
+/** Severity assumed for a finding whose reviewer omitted one, matching the verdict contract example. */
+export const DEFAULT_FINDING_SEVERITY: Severity = "major"
+
 /** Actionable review defect; optional context describes evidence and how to close it. */
 export interface Finding {
   title: string

@@ -26,17 +26,18 @@ import {
   spawnSession,
 } from "./sessions.ts"
 import type { TaskOrchestrator } from "./taskOrchestrator.ts"
-import type {
-  Checkpoint,
-  FactoryConfig,
-  Finding,
-  IntegrationProgress,
-  ModelRef,
-  PermissionRule,
-  Plan,
-  Task,
-  TaskCheckpoint,
-  TaskStatus,
+import {
+  type Checkpoint,
+  type FactoryConfig,
+  type Finding,
+  type IntegrationProgress,
+  type ModelRef,
+  NON_BLOCKING_SEVERITY,
+  type PermissionRule,
+  type Plan,
+  type Task,
+  type TaskCheckpoint,
+  type TaskStatus,
 } from "./types.ts"
 import { architectVerificationRules } from "./verification.ts"
 
@@ -487,7 +488,7 @@ export async function publishProgress(
 
 /** Minor observations are recorded follow-ups; blockers and majors must be fixed. */
 export function blockingFindings(findings: Finding[]): Finding[] {
-  return findings.filter((finding) => finding.severity !== "minor")
+  return findings.filter((finding) => finding.severity !== NON_BLOCKING_SEVERITY)
 }
 
 /**

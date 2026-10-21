@@ -89,7 +89,14 @@ import {
   TaskOrchestratorFailure,
   type TaskProgress,
 } from "./taskOrchestrator.ts"
-import type { DeveloperFailure, Gate, Task, TaskCheckpoint, Verdict } from "./types.ts"
+import {
+  DEFAULT_FINDING_SEVERITY,
+  type DeveloperFailure,
+  type Gate,
+  type Task,
+  type TaskCheckpoint,
+  type Verdict,
+} from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
 import { failureFingerprint } from "./verification.ts"
 
@@ -1254,7 +1261,7 @@ function rejectionChecklist(verdict: Verdict): string {
     "Reviewer notes:",
     ...findings.map(
       (finding) =>
-        `- [${finding.severity ?? "major"}] ${finding.title}${finding.note ? `\n  ${finding.note}` : ""}`,
+        `- [${finding.severity ?? DEFAULT_FINDING_SEVERITY}] ${finding.title}${finding.note ? `\n  ${finding.note}` : ""}`,
     ),
   ].join("\n")
 }
