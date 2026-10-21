@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, test } from "bun:test"
-import { rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { describe, expect, test } from "bun:test"
+import { symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadPlan, validatePlan } from "../src/plan.ts"
+import { scratchDirectories } from "./execution.ts"
 import {
   type PacketFile,
   packetBody,
@@ -10,14 +10,7 @@ import {
   writePlanDirectory,
 } from "./planFixture.ts"
 
-let dir = ""
-
-afterEach(async () => {
-  if (dir) {
-    await rm(dir, { recursive: true, force: true })
-  }
-  dir = ""
-})
+const scratch = scratchDirectories("makina-validate-")
 
 const BODY = packetBody()
 
@@ -25,8 +18,7 @@ async function planFixture(
   tasks: readonly PacketFile[],
   layout?: { docs?: string[]; architecture?: string },
 ): Promise<string> {
-  dir = join(tmpdir(), `makina-validate-${crypto.randomUUID()}`)
-  const planDir = join(dir, "docs", "plans", "0001-x")
+  const planDir = join(await scratch(), "docs", "plans", "0001-x")
   await writePlanDirectory(planDir, tasks, layout)
   return planDir
 }
@@ -126,25 +118,24 @@ test("two non-chore tasks may not claim the same non-lockfile path", async () =>
 
 test("chore exemption and lockfile exemption for shared paths", async () => {
   const Chore = packetFrontmatter({ kind: "chore", id: "sweep" })
-  const Lock = (id: string) =>
-    `id: ${id}\ntitle: "T"\nworkstream: "0001"\nkind: task\ndepends_on: []\ngated: false\ntouches:\n  - Cargo.lock\nstatus: todo\nmerged_as: ""\n`
+  const Lock = (id: string) => packetFrontmatter({ id }, ["Cargo.lock"])
   const { issues } = await validatePlan(
     await planFixture([
       { name: "0101-a.md", frontmatter: packetFrontmatter(), body: BODY },
       {
         name: "0102-sweep.md",
         frontmatter: Chore,
-        body: "# t\n\n**Steps:**\n1. s\n\n- **Done when:** the sweep is done. [INV-1]\n",
+        body: packetBody("the sweep is done. [INV-1]"),
       },
       {
         name: "0103-l1.md",
         frontmatter: Lock("l1"),
-        body: "# t\n\n**Steps:**\n1. s\n\n- **Done when:** lockfile updated. [INV-1]\n",
+        body: packetBody("lockfile updated. [INV-1]"),
       },
       {
         name: "0104-l2.md",
         frontmatter: Lock("l2"),
-        body: "# t\n\n**Steps:**\n1. s\n\n- **Done when:** lockfile updated again. [INV-1]\n",
+        body: packetBody("lockfile updated again. [INV-1]"),
       },
     ]),
   )

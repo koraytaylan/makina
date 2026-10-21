@@ -1,5 +1,7 @@
+import { afterEach } from "bun:test"
 import { execFile } from "node:child_process"
-import { chmod, readdir, rm } from "node:fs/promises"
+import { chmod, mkdtemp, readdir, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import { buildDirectory, removeBuildDirectory } from "../src/execution.ts"
 import { gitOk } from "../src/git.ts"
@@ -40,6 +42,25 @@ export async function removeFixtures(roots: readonly string[]): Promise<void> {
       await rm(root, { recursive: true, force: true })
     }),
   )
+}
+
+/**
+ * Register an `afterEach` that deletes every directory the returned factory made during
+ * the test, and return that factory: each call creates a fresh `prefix`-named directory
+ * under the system temporary directory. Call it once at a test file's top level.
+ */
+export function scratchDirectories(prefix: string): () => Promise<string> {
+  const directories: string[] = []
+  afterEach(() =>
+    Promise.all(
+      directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
+    ),
+  )
+  return async () => {
+    const directory = await mkdtemp(join(tmpdir(), prefix))
+    directories.push(directory)
+    return directory
+  }
 }
 
 /** Make every scratch entry {@link LOCK_SCRATCH_COMMAND} pinned under `root`'s build directory deletable again. */

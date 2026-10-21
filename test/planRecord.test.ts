@@ -1,7 +1,5 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { randomUUID } from "node:crypto"
+import { describe, expect, spyOn, test } from "bun:test"
 import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathPresent } from "../src/fsPath.ts"
 import { commitAll, git, revParse } from "../src/git.ts"
@@ -15,7 +13,7 @@ import {
   verifyPlanRecordReadiness,
 } from "../src/planRecord.ts"
 import { recordPlanRun } from "../src/status.ts"
-import { initTestRepository } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 const PLAN_REL = join("docs", "plans", "0001-test")
 const TASK_FILE = join(PLAN_REL, "tasks", "0101-a.md")
@@ -52,17 +50,11 @@ async function issuesAfter(root: string, rel: string, text: string, plan = PLAN_
   return planRecordIntegrityIssues(root, plan, approved, await commitAll(root, "test: edit record"))
 }
 
-let roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })))
-  roots = []
-})
+const scratch = scratchDirectories("makina-plan-record-")
 
 /** A git repository carrying the approved plan record, committed on main. */
 async function makeRepo(planRel = PLAN_REL): Promise<string> {
-  const root = join(tmpdir(), `makina-plan-record-${randomUUID()}`)
-  roots.push(root)
+  const root = await scratch()
   const planDir = join(root, planRel)
   await mkdir(join(planDir, "tasks"), { recursive: true })
   await writeFile(join(planDir, "PLAN.md"), "---\nobjective: test\nstatus: todo\n---\n# Scope\n")
@@ -282,8 +274,7 @@ describe("plan-record readiness", () => {
 
   test("accepts a symlinked spelling of the checkout root", async () => {
     const root = await makeRepo()
-    const link = `${root}-link`
-    roots.push(link)
+    const link = join(await scratch(), "link")
     await symlink(root, link)
     await expect(verifyPlanRecordReadiness(link, fixturePlan(root))).resolves.toBeUndefined()
     await expect(verifyPlanRecordReadiness(root, fixturePlan(link))).resolves.toBeUndefined()

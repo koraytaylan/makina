@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { homedir, tmpdir } from "node:os"
+import { homedir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
@@ -15,6 +15,7 @@ import {
   recordRollupRow,
   writeStatusMarker,
 } from "../src/status.ts"
+import { scratchDirectories } from "./execution.ts"
 
 /** The runs section after a second entry joins the approved first one. */
 const RUNS_AFTER_SECOND = /^\n\n- 2026-01-01 00:00:00Z — first\n- \S+ \S+ — second\n\n$/u
@@ -31,19 +32,7 @@ const LONE_LINE_BREAK_CHARACTER = /[\r\n]/u
 /** A CRLF runs section created at the end of a document ending in a blank line. */
 const CRLF_NEW_RUNS_SECTION = /^# Status\r\n\r\n## Factory runs\r\n\r\n- \S+ \S+ — first\r\n$/u
 
-let bases: string[] = []
-
-afterEach(async () => {
-  await Promise.all(bases.map((base) => rm(base, { recursive: true, force: true })))
-  bases = []
-})
-
-async function scratch(): Promise<string> {
-  const base = join(tmpdir(), `makina-status-test-${crypto.randomUUID()}`)
-  bases.push(base)
-  await mkdir(base, { recursive: true })
-  return base
-}
+const scratch = scratchDirectories("makina-status-test-")
 
 describe("plan STATUS.md run records", () => {
   test("abbreviates home paths without changing sibling or unrelated paths", async () => {

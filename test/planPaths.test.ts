@@ -1,6 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { describe, expect, test } from "bun:test"
+import { mkdir, realpath, symlink } from "node:fs/promises"
 import { join } from "node:path"
 import {
   canonicalCheckoutChild,
@@ -20,17 +19,13 @@ import {
   taskPacketName,
   taskPacketRelPath,
 } from "../src/planPaths.ts"
+import { scratchDirectories } from "./execution.ts"
 
-const dirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
-})
+const scratchBase = scratchDirectories("makina-plan-paths-")
 
 /** A scratch directory holding a `repo` checkout and an `outside` sibling. */
 async function scratch(): Promise<{ repo: string; outside: string }> {
-  const base = await mkdtemp(join(tmpdir(), "makina-plan-paths-"))
-  dirs.push(base)
+  const base = await scratchBase()
   const repo = join(base, "repo")
   const outside = join(base, "outside")
   await mkdir(join(repo, "docs", "plans", "0001-a"), { recursive: true })

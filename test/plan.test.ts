@@ -1,6 +1,5 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   approveCommandPrefixPattern,
@@ -21,6 +20,7 @@ import {
   withFrontmatterBlock,
 } from "../src/plan.ts"
 import type { PlanStatus } from "../src/types.ts"
+import { scratchDirectories } from "./execution.ts"
 import {
   DONE_WHEN,
   type PacketFile,
@@ -46,11 +46,7 @@ const MULTIPLE_DONE_WHEN_ISSUE = /more than one/u
 const STATUS_ENUM_ISSUE = /status must be one of/u
 const UNKNOWN_DEPENDENCY_ISSUE = /unknown task 'nope'/u
 
-const dirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
-})
+const scratch = scratchDirectories("makina-plan-test-")
 
 const TASK = (name: string, id: string, overrides: Record<string, string> = {}) => ({
   name,
@@ -66,9 +62,7 @@ async function makePlan(
   tasks: readonly PacketFile[],
   extra?: { architecture?: string; plan?: string },
 ): Promise<string> {
-  const dir = join(tmpdir(), `makina-plan-test-${crypto.randomUUID()}`)
-  dirs.push(dir)
-  const planDir = join(dir, "docs", "plans", "0001-test")
+  const planDir = join(await scratch(), "docs", "plans", "0001-test")
   await writePlanDirectory(
     planDir,
     tasks.map((task) => ({ ...task, body: packetBody(task.body) })),

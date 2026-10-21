@@ -1,19 +1,14 @@
-import { afterEach, expect, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { chmod, mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { resolvePlanDir } from "../src/resolvePlanDir.ts"
+import { scratchDirectories } from "./execution.ts"
 
-let base = ""
-afterEach(async () => {
-  if (base) {
-    await rm(base, { recursive: true, force: true })
-  }
-})
+const scratch = scratchDirectories("makina-resolution-")
 
 test("plan resolution refuses external paths and symlink escapes", async () => {
-  base = await mkdtemp(join(tmpdir(), "makina-resolution-"))
+  const base = await scratch()
   const root = join(base, "repo")
   const outside = join(base, "outside")
   const plan = join(root, "docs/plans/0001-a")
@@ -27,7 +22,7 @@ test("plan resolution refuses external paths and symlink escapes", async () => {
 })
 
 test("numbered resolution matches only plan directories by numeric value", async () => {
-  base = await mkdtemp(join(tmpdir(), "makina-resolution-"))
+  const base = await scratch()
   const root = join(base, "repo")
   const plans = join(root, "docs/plans")
   await mkdir(join(plans, "0002-real"), { recursive: true })
@@ -46,7 +41,7 @@ test("numbered resolution matches only plan directories by numeric value", async
 })
 
 test("a plan number shared by several plans is refused rather than guessed", async () => {
-  base = await mkdtemp(join(tmpdir(), "makina-resolution-"))
+  const base = await scratch()
   const root = join(base, "repo")
   const plans = join(root, "docs/plans")
   await mkdir(join(plans, "0004-b"), { recursive: true })
@@ -66,7 +61,7 @@ const OWNER_ACCESS_MODE = 0o700
 const OVERLONG_ARGUMENT_LENGTH = 5000
 
 test("free text too long for a path or holding a NUL byte is still a clear not-found refusal", async () => {
-  base = await mkdtemp(join(tmpdir(), "makina-resolution-"))
+  const base = await scratch()
   const root = join(base, "repo")
   await mkdir(join(root, "docs/plans"), { recursive: true })
   await expect(resolvePlanDir(root, "x".repeat(OVERLONG_ARGUMENT_LENGTH))).rejects.toThrow(
@@ -79,7 +74,7 @@ test("free text too long for a path or holding a NUL byte is still a clear not-f
 })
 
 test("an unreadable docs/plans fails closed with its error instead of 'not found'", async () => {
-  base = await mkdtemp(join(tmpdir(), "makina-resolution-"))
+  const base = await scratch()
   const root = join(base, "repo")
   const plans = join(root, "docs/plans")
   await mkdir(join(plans, "0001-a"), { recursive: true })
