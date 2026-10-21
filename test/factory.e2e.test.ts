@@ -68,6 +68,8 @@ const REVIEWS_WITH_ONE_LOST_SESSION = 3
 const AMENDMENT_SESSIONS_BEFORE_ROUND_RESTART = 4
 /** Task-level lost-session restarts shared by stages and coordinators. */
 const ROLE_SESSION_RECOVERY_BUDGET = 3
+/** In-call replacements of one integration-scope session (`MAX_SCOPE_SESSION_RESTARTS`). */
+const SCOPE_SESSION_RESTARTS = 3
 const LONG_FAILURE_DETAILS = 4500
 const HOURS_LONG_PROOF_MS = 28_800_000
 /** Directory modes that make a checkpoint save fail, then restore it. */
@@ -1144,6 +1146,32 @@ test("a vanished integration review session restarts the same round in a fresh s
     phase: "landed",
     integration: { rounds: 1, sessionRecoveries: 0 },
   })
+})
+
+test("an integration session lost to a requested stop reports the stop instead of a recovery", async () => {
+  let fixers = 0
+  const h = await harness("stopped-integration-session-loss", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: () =>
+      verdictReply("REJECT", [{ title: "correct the contract", severity: "major" }]),
+    integrationFix: async () => {
+      fixers++
+      // The last in-call replacement is lost to a kill switch whose marker is not yet an abort.
+      if (fixers > SCOPE_SESSION_RESTARTS)
+        await writeFile(stopRequestPath(h.root, "0001-add-math-module"), '{"source":"dashboard"}')
+      throw new Error("Session.NotFoundError: fixer deleted")
+    },
+  })
+  const report = await h.run()
+  expect(fixers).toBe(SCOPE_SESSION_RESTARTS + 1)
+  expect(report).toStartWith("stopped safely")
+  expect(report).toContain("reason: stop requested from the dashboard")
+  expect(report).not.toContain("a role session disappeared")
+  expect(h.logs.some((line) => line.includes("restarting the round in fresh sessions"))).toBe(false)
+  const integration = (await loadCheckpoint(h.root, "0001-add-math-module"))?.integration
+  expect(integration?.sessionRecoveries ?? 0).toBe(0)
+  expect(integration?.lastDetail ?? "").not.toContain("a role session disappeared")
 })
 
 test("a vanished reviewer session restarts review without spending a review or developer retry", async () => {

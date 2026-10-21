@@ -5,6 +5,7 @@ import {
   type IntegrationOutcome,
   type IntegrationRound,
   MAX_ROLE_SESSION_RECOVERIES,
+  runStopRequested,
   stopCause,
 } from "./factoryContext.ts"
 import { integrationReviewRound } from "./integrationRound.ts"
@@ -239,8 +240,10 @@ async function recoverLostIntegrationSession(options: {
   error: unknown
 }): Promise<IntegrationOutcome | undefined> {
   const { deps, checkpoint, progress, round, error } = options
-  if (deps.signal?.aborted) throw error
   if (!isSessionLostError(error)) throw error
+  // A kill switch interrupts role turns before its marker becomes an abort; a session lost
+  // to a requested stop goes to the stop report, never counted as a recovery or restart.
+  if (await runStopRequested(deps)) throw error
   const recoveries = (progress.sessionRecoveries ?? 0) + 1
   progress.sessionRecoveries = recoveries
   const exhausted = recoveries > MAX_ROLE_SESSION_RECOVERIES
