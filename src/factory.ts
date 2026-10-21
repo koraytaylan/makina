@@ -56,7 +56,9 @@ export const INTERRUPTED_BEFORE_START =
 
 /**
  * Separator placed before the activity delivery warnings appended to a settled
- * run's report or failure; everything from it on is the warnings block.
+ * run's report or failure; a {@link LOCK_RELEASE_FAILED_PREFIX} note may follow
+ * the warnings, so a consumer splitting off trailing notes must split at
+ * whichever of the two prefixes comes first.
  */
 export const ACTIVITY_WARNINGS_PREFIX = "\nActivity delivery warning(s): "
 
