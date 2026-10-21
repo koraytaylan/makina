@@ -38,10 +38,10 @@ import {
 } from "./dashboardTaskStatus.ts"
 import {
   flattenTree,
+  planChildTreeOption,
   planIdentity,
   relocateTreeSelection,
   type TreeItem,
-  taskTreeOption,
   treeBranchKey,
   treeMarker,
   treeParentIndex,
@@ -70,8 +70,6 @@ const DASHBOARD_REFRESH_INTERVAL_MS = 2000
 const PLAN_ENTRY_PENDING_SUFFIX = " · pending"
 const PLAN_ENTRY_DRAFT_SUFFIX = " · draft"
 const PLAN_ENTRY_INVALID_SUFFIX = " · invalid"
-const TIMELINE_ROW_INDENT = "  "
-const TIMELINE_ROW_NAME = "Timeline"
 const DASHBOARD_FOOTER_HINT =
   "↑↓ navigate · →/enter expand/open · ← collapse/back/close · tab pane · i run/resume · s stop · r refresh · esc/q close"
 
@@ -903,39 +901,13 @@ function dashboardTreeOptions(options: {
   const { items, plans, expanded, labelLimit } = options
   return items.map((item) => {
     const limit = labelLimit()
-    const taskOption = taskTreeOption({
-      item,
-      plan: plans[item.planIndex]!,
-      view: options.views[item.planIndex],
-      branches: options.branches,
-      limit,
-    })
-    if (taskOption) return taskOption
-    if (item.kind === "timeline") {
-      const owner = plans[item.planIndex]!
-      return {
-        name: truncateLabel(`${TIMELINE_ROW_INDENT}${TIMELINE_ROW_NAME}`, limit),
-        description: taskCountWithGated(owner.tasks),
-      }
-    }
-    if (item.kind === "file") {
-      return fileTreeOption(plans[item.planIndex], item.fileIndex, limit)
-    }
     const plan = plans[item.planIndex]!
-    return planTreeOption(plan, expanded.includes(planIdentity(plan)), limit)
+    const view = options.views[item.planIndex]
+    return (
+      planChildTreeOption({ item, plan, view, branches: options.branches, limit }) ??
+      planTreeOption(plan, expanded.includes(planIdentity(plan)), limit)
+    )
   })
-}
-
-function fileTreeOption(
-  plan: DashboardPlan | undefined,
-  fileIndex: number,
-  labelLimit: number,
-): DashboardTreeOption {
-  const file = plan?.files[fileIndex]
-  return {
-    name: truncateLabel(`  ${file?.path ?? "unknown file"}`, labelLimit),
-    description: "Plan document",
-  }
 }
 
 function planTreeOption(

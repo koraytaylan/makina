@@ -164,8 +164,16 @@ export function treeParentIndex(items: TreeItem[], item: TreeItem): number {
   })
 }
 
-/** Present task roots, workstreams, and leaves with explicit monochrome status labels. */
-export function taskTreeOption(options: {
+/** Indentation below a plan entry: sections (tasks, timeline, files), then workstreams, then tasks. */
+const SECTION_INDENT = "  "
+const WORKSTREAM_INDENT = `${SECTION_INDENT}${SECTION_INDENT}`
+const TASK_INDENT = `${WORKSTREAM_INDENT}${SECTION_INDENT}`
+
+/**
+ * Present every row below a plan entry, with explicit monochrome status labels
+ * for task roots, workstreams and leaves; undefined only for the plan row itself.
+ */
+export function planChildTreeOption(options: {
   item: TreeItem
   plan: DashboardPlan
   view: TimelineView<DashboardTask> | undefined
@@ -173,20 +181,36 @@ export function taskTreeOption(options: {
   limit: number
 }): { name: string; description: string } | undefined {
   const { item, plan, view, branches, limit } = options
+  if (item.kind === "timeline")
+    return {
+      name: truncateLabel(`${SECTION_INDENT}Timeline`, limit),
+      description: taskCountWithGated(plan.tasks),
+    }
+  if (item.kind === "file")
+    return {
+      name: truncateLabel(
+        `${SECTION_INDENT}${plan.files[item.fileIndex]?.path ?? "unknown file"}`,
+        limit,
+      ),
+      description: "Plan document",
+    }
   const marker = treeMarker(branches.includes(treeBranchKey(planIdentity(plan), item) ?? ""))
   if (item.kind === "tasks")
-    return { name: `  ${marker} Tasks`, description: taskCountWithGated(plan.tasks) }
+    return { name: `${SECTION_INDENT}${marker} Tasks`, description: taskCountWithGated(plan.tasks) }
   if (item.kind === "workstream") {
     const group = view?.groups[item.groupIndex]
     return {
-      name: truncateLabel(`    ${marker} ${group?.label ?? TIMELINE_UNGROUPED_LABEL}`, limit),
+      name: truncateLabel(
+        `${WORKSTREAM_INDENT}${marker} ${group?.label ?? TIMELINE_UNGROUPED_LABEL}`,
+        limit,
+      ),
       description: taskCountWithGated(group?.rows.map((row) => row.task) ?? []),
     }
   }
   if (item.kind !== "task") return undefined
   const task = plan.tasks[item.taskIndex]!
   return {
-    name: truncateLabel(`      ${taskTitleLabel(task)}`, limit),
+    name: truncateLabel(`${TASK_INDENT}${taskTitleLabel(task)}`, limit),
     description: dashboardTaskStatus(task),
   }
 }

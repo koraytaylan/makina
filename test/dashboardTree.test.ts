@@ -2,10 +2,10 @@ import { expect, test } from "bun:test"
 import type { DashboardPlan, DashboardTask } from "../src/dashboard.ts"
 import {
   flattenTree,
+  planChildTreeOption,
   planIdentity,
   relocateTreeSelection,
   type TreeItem,
-  taskTreeOption,
   treeBranchKey,
   treeItemKey,
   treeMarker,
@@ -84,7 +84,13 @@ test("task hierarchy preserves duplicate occurrences, fallback groups, and sourc
     expect(parent && "groupKey" in parent ? parent.groupKey : undefined).toBe(leaf.groupKey)
   }
   const view = timelineView(owner.tasks, WIDTH)
-  const option = taskTreeOption({ item: headers[1]!, plan: owner, view, branches, limit: WIDTH })
+  const option = planChildTreeOption({
+    item: headers[1]!,
+    plan: owner,
+    view,
+    branches,
+    limit: WIDTH,
+  })
   expect(option?.name).toBe("    ▾ No workstream")
   expect(items.filter((item) => item.kind === "file")).toHaveLength(1)
 })
@@ -122,7 +128,7 @@ test("empty and entirely ungrouped plans retain an expandable Tasks root", () =>
   ])
   const root = items.find((item) => item.kind === "tasks" && item.planIndex === 0)!
   expect(
-    taskTreeOption({
+    planChildTreeOption({
       item: root,
       plan: plans[0]!,
       view: timelineView([], WIDTH),
@@ -137,7 +143,8 @@ test("empty and entirely ungrouped plans retain an expandable Tasks root", () =>
       .filter((item) => item.kind === "tasks" || item.kind === "workstream")
       .map(
         (item) =>
-          taskTreeOption({ item, plan: flat, view: flatView, branches, limit: WIDTH })?.description,
+          planChildTreeOption({ item, plan: flat, view: flatView, branches, limit: WIDTH })
+            ?.description,
       ),
   ).toEqual(["1 task", "1 task"])
 })
@@ -222,7 +229,7 @@ test("a published plan and a staged copy sharing its slug keep separate expansio
   ])
   const stagedRoot = items.find((item) => item.kind === "tasks" && item.planIndex === 1)!
   const option = (owner: DashboardPlan, item: TreeItem, index: number) =>
-    taskTreeOption({ item, plan: owner, view: views[index], branches, limit: WIDTH })?.name
+    planChildTreeOption({ item, plan: owner, view: views[index], branches, limit: WIDTH })?.name
   expect(option(published, root, 0)).toBe("  ▾ Tasks")
   expect(option(staged, stagedRoot, 1)).toBe("  ▸ Tasks")
 })
@@ -243,7 +250,7 @@ test("gated packets stay listed, read as gated and are named in every task count
   const items = tree([owner], branches)
   const view = timelineView(owner.tasks, WIDTH)
   const option = (item: TreeItem) =>
-    taskTreeOption({ item, plan: owner, view, branches, limit: WIDTH })
+    planChildTreeOption({ item, plan: owner, view, branches, limit: WIDTH })
   expect(option(root)?.description).toBe("2 tasks (1 gated)")
   expect(option(header)?.description).toBe("2 tasks (1 gated)")
   const leaves = items.filter((item) => item.kind === "task").map(option)
@@ -271,4 +278,24 @@ test("only direct task packets leave the document list; nested tasks/ markdown s
   ])
   const leaves = items.filter((item) => item.kind === "task")
   expect(leaves.map((item) => owner.files[item.fileIndex]?.path)).toEqual(["tasks/a.md"])
+})
+
+test("every row below a plan entry indents by its depth, and only the plan row is left out", () => {
+  const owner = plan("depths", [task("Work", "Build")])
+  const root: TreeItem = { kind: "tasks", planIndex: 0 }
+  const branches = [expand(owner, root)]
+  const header = tree([owner], branches).find((item) => item.kind === "workstream")!
+  branches.push(expand(owner, header))
+  const view = timelineView(owner.tasks, WIDTH)
+  const names = tree([owner], branches).map(
+    (item) => planChildTreeOption({ item, plan: owner, view, branches, limit: WIDTH })?.name,
+  )
+  expect(names).toEqual([
+    undefined,
+    "  Timeline",
+    "  ▾ Tasks",
+    "    ▾ Build",
+    "      duplicate: Work",
+    "  PLAN.md",
+  ])
 })
