@@ -1,13 +1,12 @@
 import { errorMessage } from "./errorMessage.ts"
 import {
   type FactoryDeps,
-  type LandingSerializer,
   runStopRequested,
   type TaskOutcome,
   type TaskPoolContext,
   type TaskPoolState,
 } from "./factoryContext.ts"
-import { createSerializer, REPEAT, repeatSequentially } from "./sequential.ts"
+import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { runTask } from "./taskRun.ts"
 import type { Checkpoint, Plan, Task, TaskStatus } from "./types.ts"
 
@@ -25,11 +24,6 @@ export function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolStat
   const skipped = plan.tasks.filter((task) => task.gated).map((task) => task.id)
   const queue = runnable.filter((task) => statuses.get(task.id) !== "done")
   return { statuses, runnable, skipped, failed: [], queue, active: 0, wakeups: [] }
-}
-
-/** Serialize only host-owned plan-branch mutations; role children have independent turns. */
-export function createLandingScheduler(): LandingSerializer {
-  return createSerializer()
 }
 
 /**

@@ -13,11 +13,13 @@ import {
   clearRunActivity,
   type FactoryDeps,
   IntegrationReviewStoppedError,
+  type LandingSerializer,
   persistStop,
   repairFactoryPlanRecord,
   resolvedOrchestratorModel,
   resolvedRoleModel,
   runStopRequested,
+  settled,
   stopCause,
 } from "./factoryContext.ts"
 import {
@@ -37,6 +39,7 @@ import { ignoreRejection } from "./noop.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan } from "./plan.ts"
 import { preserveIntegrationEdits } from "./recover.ts"
 import { parentAbortCause, type StopMonitor, startStopMonitor } from "./runControl.ts"
+import { createSerializer } from "./sequential.ts"
 import {
   parseModelRef,
   roleMilestone,
@@ -44,7 +47,7 @@ import {
   selectedSessionModel,
   takeActivityWarnings,
 } from "./sessions.ts"
-import { createLandingScheduler, createTaskPool, runTaskWorkers } from "./taskPool.ts"
+import { createTaskPool, runTaskWorkers } from "./taskPool.ts"
 import type { Checkpoint, Plan } from "./types.ts"
 
 /** Refusal for a run whose caller was interrupted before the run was admitted. */
@@ -139,22 +142,21 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     throw error
   }
   const outcome = (async () => {
-    let settled: { result: string } | { error: unknown }
-    try {
-      // Loaded once under the lock: nothing before initializeCheckpoint writes it.
-      const saved = await loadCheckpoint(deps.root, deps.plan.slug)
-      if (await freshRunWithoutBranch(deps, saved)) await migrateLocalSettings(deps.root)
-      settled = { result: await runLockedFactory(runDeps, saved) }
-    } catch (error) {
-      settled = { error }
-    }
+    const run = await settled(
+      (async () => {
+        // Loaded once under the lock: nothing before initializeCheckpoint writes it.
+        const saved = await loadCheckpoint(deps.root, deps.plan.slug)
+        if (await freshRunWithoutBranch(deps, saved)) await migrateLocalSettings(deps.root)
+        return runLockedFactory(runDeps, saved)
+      })(),
+    )
     const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
     monitor.dispose()
     const releaseNote = await releaseSettledRun(deps, release)
     const suffix = `${warnings.length > 0 ? `${ACTIVITY_WARNINGS_PREFIX}${warnings.join("; ")}` : ""}${releaseNote}`
-    if ("result" in settled) return `${settled.result}${suffix}`
-    if (suffix === "") throw settled.error
-    throw new Error(`${errorMessage(settled.error)}${suffix}`, { cause: settled.error })
+    if (!("error" in run)) return `${run.value}${suffix}`
+    if (suffix === "") throw run.error
+    throw new Error(`${errorMessage(run.error)}${suffix}`, { cause: run.error })
   })()
   return { kind: "started", outcome }
 }
@@ -572,7 +574,8 @@ async function runActiveFactory(
   activePlan.relPath = plan.relPath
   deps = { ...deps, plan: activePlan }
   const pool = createTaskPool(activePlan, checkpoint)
-  const serialized = createLandingScheduler()
+  // Serialize only host-owned plan-branch mutations; role children have independent turns.
+  const serialized: LandingSerializer = createSerializer()
   await runTaskWorkers(deps, { pool, checkpoint, serialized })
   return finalizeFactoryRun(deps, {
     ...pool,

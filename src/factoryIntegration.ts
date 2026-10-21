@@ -175,7 +175,7 @@ async function settleAcceptedRound(
  * the amended plan, never the caller's superseded copy, and an acceptance
  * returns the plan it was accepted against for completion and landing.
  */
-export function integrationReview(
+export function runIntegrationRounds(
   runDeps: FactoryDeps,
   checkpoint: Checkpoint,
   integrationWorktree: string,

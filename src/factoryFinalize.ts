@@ -12,7 +12,7 @@ import {
   publishProgress,
   runStopRequested,
 } from "./factoryContext.ts"
-import { integrationReview } from "./factoryIntegration.ts"
+import { runIntegrationRounds } from "./factoryIntegration.ts"
 import { pathPresent } from "./fsPath.ts"
 import {
   branchHead,
@@ -156,7 +156,7 @@ async function integrateAndLand(
   if (stopBeforeReview) {
     return stopBeforeReview
   }
-  const integration = await integrationReview(runDeps, checkpoint, integrationWorktree)
+  const integration = await runIntegrationRounds(runDeps, checkpoint, integrationWorktree)
   const stopAfterReview = await stopAfterIntegration(runDeps, checkpoint, planBranch)
   if (stopAfterReview) {
     return stopAfterReview
