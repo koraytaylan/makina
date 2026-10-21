@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing } from "./fsPath.ts"
-import { branchHead, gitOk, hasStagedChanges, isAncestor, revParse } from "./git.ts"
+import { branchHead, gitOk, hasStagedChanges, isAncestor, revParse, showIfPresent } from "./git.ts"
 import { planRecordsStatus } from "./integrationEdits.ts"
 import {
   landedTaskUpdates,
@@ -11,6 +11,7 @@ import {
   readFrontmatter,
   withFrontmatter,
 } from "./plan.ts"
+import { taskPacketRelPath } from "./planPaths.ts"
 import {
   approvedPlanRef,
   planRecordEntries,
@@ -21,7 +22,7 @@ import {
   taskPacketDocument,
 } from "./planRecord.ts"
 import { forEachSequentially } from "./sequential.ts"
-import type { Checkpoint, Plan } from "./types.ts"
+import type { Checkpoint, Plan, Task } from "./types.ts"
 
 /** A scoped factory repair; no completion roll-up is written before integration acceptance. */
 export interface RunPlanRepair {
@@ -153,6 +154,42 @@ export async function verifiedCommittedLanding(options: {
       `cannot ${judge} task ${id}: committed done record has unverified landing OID ${oid === "" ? "(empty)" : oid}; it must be the head of the task branch ${branch || "(none saved)"} and reachable from ${head}`,
     )
   return oid
+}
+
+/**
+ * The verified landing a task's committed packet at `head` claims beyond its
+ * approved revision, as {@link verifiedCommittedLanding} judges the host's
+ * projection of that packet; shared by factory resume and stopped-run recovery
+ * so both judge the crash window identically.
+ * @param options.planDir The plan directory the packet lives under at `head`.
+ * @returns The verified landing OID, or `undefined` when the packet is absent at
+ * `head` or makes no new done claim.
+ * @throws {Error} When the claimed landing cannot be verified.
+ */
+export async function committedTaskLanding(
+  options: {
+    worktree: string
+    checkpoint: Pick<Checkpoint, "base" | "planApproved" | "tasks">
+    planDir: string
+    head: string
+    judge: LandingJudge
+  },
+  task: Pick<Task, "id" | "file">,
+): Promise<string | undefined> {
+  const { worktree, checkpoint, planDir, head, judge } = options
+  const path = `${planDir}/${taskPacketRelPath(task.file)}`
+  const current = await showIfPresent(worktree, head, path)
+  if (current === undefined) return undefined
+  const approved = await gitOk(worktree, ["show", `${approvedPlanRef(checkpoint)}:${path}`])
+  return verifiedCommittedLanding({
+    worktree,
+    id: task.id,
+    approved,
+    text: repairedPlanDocument(path, approved, current, planDir),
+    head,
+    branch: checkpoint.tasks[task.id]?.branch,
+    judge,
+  })
 }
 
 async function recoveredTaskProgress(options: {

@@ -46,10 +46,8 @@ import {
 } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan } from "./plan.ts"
-import { taskPacketRelPath } from "./planPaths.ts"
-import { approvedPlanRef, repairedPlanDocument } from "./planRecord.ts"
 import { preserveIntegrationEdits } from "./recover.ts"
-import { verifiedCommittedLanding } from "./repair.ts"
+import { committedTaskLanding } from "./repair.ts"
 import { parentAbortCause, type StopMonitor, startStopMonitor } from "./runControl.ts"
 import { createSerializer, forEachSequentially, mapSequentially } from "./sequential.ts"
 import {
@@ -61,7 +59,7 @@ import {
 } from "./sessions.ts"
 import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
 import { cleanUpLandedTask } from "./taskRun.ts"
-import type { Checkpoint, Plan, Task } from "./types.ts"
+import type { Checkpoint, Plan } from "./types.ts"
 
 /** Refusal for a run whose caller was interrupted before the run was admitted. */
 export const INTERRUPTED_BEFORE_START =
@@ -632,7 +630,7 @@ async function runActiveFactory(
  * checkpoint completion, so a crash between them leaves a landing the
  * checkpoint lacks. Under the run lock, before the task pool is built, every
  * task the checkpoint does not mark done is judged as in-run record repair
- * judges it ({@link verifiedCommittedLanding}): a verified landing is adopted
+ * judges it ({@link committedTaskLanding}): a verified landing is adopted
  * into the checkpoint, saved once, and its checkout cleaned up as a normal
  * landing would, so the pool, the plan record and the checkpoint agree.
  * @throws {Error} When a committed done record names a landing that cannot be verified.
@@ -649,7 +647,7 @@ async function adoptCommittedLandings(
   const landings = await mapSequentially(pending, async (task) => ({
     task,
     oid: await committedTaskLanding(
-      { worktree: integrationWorktree, checkpoint, plan, head },
+      { worktree: integrationWorktree, checkpoint, planDir: plan.relPath, head, judge: "repair" },
       task,
     ),
   }))
@@ -667,31 +665,6 @@ async function adoptCommittedLandings(
       `task ${task.id}: adopted landing ${shortOid(oid)} recorded on ${checkpoint.planBranch} before its checkpoint save`,
     )
     await cleanUpLandedTask(deps, { checkpoint, task })
-  })
-}
-
-/**
- * The verified landing a task's committed packet at `head` claims beyond its
- * approved revision, or `undefined` when it makes no new done claim.
- * @throws {Error} When the claimed landing cannot be verified.
- */
-async function committedTaskLanding(
-  context: { worktree: string; checkpoint: Checkpoint; plan: Plan; head: string },
-  task: Task,
-): Promise<string | undefined> {
-  const { worktree, checkpoint, plan, head } = context
-  const path = `${plan.relPath}/${taskPacketRelPath(task.file)}`
-  if (!(await gitOk(worktree, ["ls-tree", head, "--", path])).trim()) return
-  const approved = await gitOk(worktree, ["show", `${approvedPlanRef(checkpoint)}:${path}`])
-  const current = await gitOk(worktree, ["show", `${head}:${path}`])
-  return verifiedCommittedLanding({
-    worktree,
-    id: task.id,
-    approved,
-    text: repairedPlanDocument(path, approved, current, plan.relPath),
-    head,
-    branch: checkpoint.tasks[task.id]?.branch,
-    judge: "repair",
   })
 }
 

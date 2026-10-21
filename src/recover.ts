@@ -54,7 +54,7 @@ import {
   repairedPlanDocument,
   restorePlanRecord,
 } from "./planRecord.ts"
-import { verifiedCommittedLanding } from "./repair.ts"
+import { committedTaskLanding } from "./repair.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { forEachSequentially, mapSequentially } from "./sequential.ts"
 import type { Checkpoint, FactoryConfig, Plan, Task } from "./types.ts"
@@ -632,7 +632,18 @@ async function recoveryCheckouts(
   const heads = [{ ...integration, head: integrationHead }]
   const adopted = new Map<string, string>()
   await forEachSequentially(pending, async ({ task, checkout }) => {
-    const landing = await committedLanding(root, checkpoint, task, integrationHead)
+    // A done record committed before its checkpoint save (the landing crash window) is
+    // adopted when verified rather than restarted or skipped; an unverifiable one fails closed.
+    const landing = await committedTaskLanding(
+      {
+        worktree: root,
+        checkpoint,
+        planDir: checkpoint.planDir,
+        head: integrationHead,
+        judge: "recover",
+      },
+      task,
+    )
     if (landing !== undefined) {
       adopted.set(task.id, landing)
       return
@@ -726,38 +737,6 @@ async function assertWorktreeUnregistered(root: string, checkout: CheckoutPath):
     throw new Error(
       `refused: owned branch ${checkout.branch} is checked out outside its factory checkout`,
     )
-}
-
-/**
- * Landing records a task done on the integration branch before saving its
- * completion, so a crash between them leaves a done record the checkpoint
- * lacks. The record is judged exactly as in-run record repair judges it: the
- * host's projection of the approved packet, where unreadable progress carries
- * no claim, and a new done claim must name the task branch head reachable from
- * the integration head. A verified landing is adopted rather than restarted or
- * skipped; an unverifiable one fails closed.
- * @returns The verified landing OID, or `undefined` when the record makes no new done claim.
- * @throws {Error} When the record claims a landing that cannot be verified.
- */
-async function committedLanding(
-  root: string,
-  checkpoint: Checkpoint,
-  task: Task,
-  integrationHead: string,
-): Promise<string | undefined> {
-  const file = `${checkpoint.planDir}/${taskPacketRelPath(task.file)}`
-  if (!(await gitOk(root, ["ls-tree", integrationHead, "--", file])).trim()) return
-  const approved = await gitOk(root, ["show", `${approvedPlanRef(checkpoint)}:${file}`])
-  const current = await gitOk(root, ["show", `${integrationHead}:${file}`])
-  return verifiedCommittedLanding({
-    worktree: root,
-    id: task.id,
-    approved,
-    text: repairedPlanDocument(file, approved, current, checkpoint.planDir),
-    head: integrationHead,
-    branch: checkpoint.tasks[task.id]?.branch,
-    judge: "recover",
-  })
 }
 
 /**
