@@ -22,6 +22,7 @@ import {
 import {
   finalizeFactoryRun,
   lastIntegrationAction,
+  manualResumeAdvice,
   migrateLocalSettings,
 } from "./factoryFinalize.ts"
 import {
@@ -470,7 +471,7 @@ function stoppedCheckpointReport(deps: FactoryDeps, checkpoint: Checkpoint): str
   const attempted = progress
     ? `; ${progress.rounds} integration round(s) attempted${lastIntegrationAction(checkpoint)}`
     : ""
-  return `stopped safely: ${landed}/${runnable.length} task(s) landed${attempted}; reason: ${checkpoint.stopReason}; the plan is not landed — the plan branch ${checkpoint.planBranch} is preserved; resume with /makina-implement ${deps.plan.slug}`
+  return `stopped safely: ${landed}/${runnable.length} task(s) landed${attempted}; reason: ${checkpoint.stopReason}; the plan is not landed — the plan branch ${checkpoint.planBranch} is preserved; ${manualResumeAdvice(deps.plan.slug)}`
 }
 
 /**

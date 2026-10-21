@@ -3,7 +3,11 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { FactoryDeps, FactoryExecutionState } from "../src/factoryContext.ts"
-import { finalizeFactoryRun, lastIntegrationAction } from "../src/factoryFinalize.ts"
+import {
+  finalizeFactoryRun,
+  lastIntegrationAction,
+  manualResumeAdvice,
+} from "../src/factoryFinalize.ts"
 import { noop } from "../src/noop.ts"
 import type { Checkpoint, Plan, Task } from "../src/types.ts"
 
@@ -49,4 +53,10 @@ test("the last integration action is omitted only when the reported detail alrea
     "; last action: round 2: gate failed",
   )
   expect(lastIntegrationAction({ tasks: {} } as unknown as Checkpoint, "anything")).toBe("")
+})
+
+test("manual resume advice names the exact implement command the plugin strips", () => {
+  expect(manualResumeAdvice("0001-add-math-module")).toBe(
+    "resume with /makina-implement 0001-add-math-module",
+  )
 })

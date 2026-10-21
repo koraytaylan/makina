@@ -37,6 +37,15 @@ import type { Checkpoint, FactoryConfig, Finding, Plan, Task } from "./types.ts"
 
 const WHITESPACE_RUN_PATTERN = /\s+/gu
 
+/**
+ * The manual resume advice every stopped-run report ends with. The plugin
+ * strips this exact text when it schedules an automatic resume, so reports and
+ * that notice must share this one wording.
+ */
+export function manualResumeAdvice(slug: string): string {
+  return `resume with /makina-implement ${slug}`
+}
+
 /** Stop tracking local factory settings while preserving the user's working copy. */
 async function untrackFactorySettings(root: string): Promise<boolean> {
   const tracked = await git(root, ["ls-files", "--error-unmatch", "--", LOCAL_FACTORY_SETTINGS])
@@ -96,7 +105,7 @@ async function taskPoolResult(
     log(
       `Factory ${plan.slug}: stopped before integration (${landed}/${runnable.length} landed); in-flight role work was interrupted; reason: ${cause}`,
     )
-    return `stopped safely: ${landed}/${runnable.length} task(s) landed; reason: ${cause}; in-flight role work was interrupted and only landed tasks are kept on the plan branch ${planBranch}, which is preserved — resume with /makina-implement ${plan.slug}`
+    return `stopped safely: ${landed}/${runnable.length} task(s) landed; reason: ${cause}; in-flight role work was interrupted and only landed tasks are kept on the plan branch ${planBranch}, which is preserved — ${manualResumeAdvice(plan.slug)}`
   }
   const unfinished = runnable.filter((task) => statuses.get(task.id) !== "done")
   if (failed.length === 0 && unfinished.length === 0) {
@@ -218,7 +227,7 @@ async function stopBeforeIntegration(
     return undefined
   }
   const cause = await persistStop(deps, checkpoint)
-  return `stopped safely before integration review; reason: ${cause}; the plan is not landed and every task stays landed — the plan branch ${planBranch} is preserved; resume with /makina-implement ${plan.slug}`
+  return `stopped safely before integration review; reason: ${cause}; the plan is not landed and every task stays landed — the plan branch ${planBranch} is preserved; ${manualResumeAdvice(plan.slug)}`
 }
 
 async function stopAfterIntegration(
@@ -232,7 +241,7 @@ async function stopAfterIntegration(
   }
   const cause = await persistStop(deps, checkpoint)
   const attempted = `${checkpoint.integration?.rounds ?? 0} round(s) attempted`
-  return `stopped safely after integration review (${attempted}${lastIntegrationAction(checkpoint)}); reason: ${cause}; the plan is not landed and every task stays landed — the plan branch ${planBranch} is preserved; resume with /makina-implement ${plan.slug}`
+  return `stopped safely after integration review (${attempted}${lastIntegrationAction(checkpoint)}); reason: ${cause}; the plan is not landed and every task stays landed — the plan branch ${planBranch} is preserved; ${manualResumeAdvice(plan.slug)}`
 }
 
 /** Describe plan-record drift since approval as a bare cause; callers add the failure prefix. */
