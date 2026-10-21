@@ -3,9 +3,11 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { loadCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { errorMessage } from "../src/errorMessage.ts"
 import {
   clearRunActivity,
   type FactoryDeps,
+  IntegrationReviewStoppedError,
   implementingArchitectRules,
   persistStop,
   repairFactoryPlanRecord,
@@ -192,4 +194,12 @@ test("overlapping activity updates apply in issue order, so a slow earlier snaps
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test("an integration stop names itself in logs and persisted failure reasons", () => {
+  const stopped = new IntegrationReviewStoppedError()
+  expect(stopped).toBeInstanceOf(Error)
+  expect(stopped.name).toBe("IntegrationReviewStoppedError")
+  expect(errorMessage(stopped)).toBe("integration work stopped: a run stop was requested")
+  expect(new IntegrationReviewStoppedError("custom stop").message).toBe("custom stop")
 })

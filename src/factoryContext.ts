@@ -551,4 +551,9 @@ export interface IntegrationRoundOptions {
 }
 
 /** A run stop observed during integration review or fix work; it names no concurrent failure. */
-export class IntegrationReviewStoppedError extends Error {}
+export class IntegrationReviewStoppedError extends Error {
+  constructor(message = "integration work stopped: a run stop was requested") {
+    super(message)
+    this.name = "IntegrationReviewStoppedError"
+  }
+}

@@ -143,7 +143,12 @@ async function recordAmendmentEscalation(
  * A host boundary violation by the amendment architect that the host could not
  * undo; it always keeps the run's one escalation spent.
  */
-class PlanAmendmentBoundaryError extends Error {}
+class PlanAmendmentBoundaryError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "PlanAmendmentBoundaryError"
+  }
+}
 
 /**
  * Refund the run's escalation when the amendment was never judged: the

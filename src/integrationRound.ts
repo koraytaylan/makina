@@ -779,7 +779,13 @@ async function completeIncrementalReview(input: {
   }
 }
 
-class IntegrationReviewChangedError extends Error {}
+/** A read-only integration reviewer changed its isolated review checkout or the pinned checkout. */
+class IntegrationReviewChangedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "IntegrationReviewChangedError"
+  }
+}
 
 async function judgeIntegrationScope(
   options: IntegrationRoundOptions,
