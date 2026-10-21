@@ -35,12 +35,15 @@ import { isAbsentPathError, pathPresent } from "./fsPath.ts"
 import { type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {
   branchExists,
+  branchHead,
+  type CleanupStep,
   commitAll,
   currentBranch,
   git,
   gitOk,
   mergeBranch,
   revParse,
+  runCleanupSteps,
   serializedWorktree,
   shortOid,
   statusClean,
@@ -59,7 +62,7 @@ import {
   verdictRetryPacket,
 } from "./prompts.ts"
 import { taskReviewDiff } from "./reviewDiff.ts"
-import { forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
+import { REPEAT, repeatSequentially } from "./sequential.ts"
 import {
   type PromptOptions,
   promptAndExtract,
@@ -321,7 +324,7 @@ async function attachTaskWorktree(context: TaskRunContext): Promise<void> {
     log(`task ${task.id}: reattached worktree on ${taskBranch}`)
     return
   }
-  const forkPoint = await serialized(() => revParse(root, checkpoint.planBranch))
+  const forkPoint = await serialized(() => branchHead(root, checkpoint.planBranch))
   await serializedWorktree(() =>
     gitOk(root, ["worktree", "add", "-b", taskBranch, worktree, forkPoint]),
   )
@@ -1277,7 +1280,7 @@ async function cleanUpLandedTask(deps: FactoryDeps, options: TaskLandingOptions)
   const { root, log } = deps
   const { checkpoint, task } = options
   const { branch: taskBranch, worktree } = checkpoint.tasks[task.id]
-  const steps: Array<[string, () => Promise<unknown>]> = [
+  const steps: CleanupStep[] = [
     [
       "checkout removal",
       () => serializedWorktree(() => gitOk(root, ["worktree", "remove", "--force", worktree])),
@@ -1286,13 +1289,9 @@ async function cleanUpLandedTask(deps: FactoryDeps, options: TaskLandingOptions)
     // The landed checkout is gone, so its gate build output and scratch must not outlive it.
     ["build output cleanup", () => removeBuildDirectory(worktree)],
   ]
-  await forEachSequentially(steps, async ([label, step]) => {
-    try {
-      await step()
-    } catch (error) {
-      log(`task ${task.id}: landed ${label} failed: ${errorMessage(error)}`)
-    }
-  })
+  await runCleanupSteps(steps, (label, error) =>
+    log(`task ${task.id}: landed ${label} failed: ${errorMessage(error)}`),
+  )
 }
 
 function replayPlanBranch(options: {

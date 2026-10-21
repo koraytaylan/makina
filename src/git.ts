@@ -605,7 +605,7 @@ export function serializedWorktree<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /** One named, independently failing cleanup step. */
-type CleanupStep = [string, () => Promise<unknown>]
+export type CleanupStep = [string, () => Promise<unknown>]
 
 /** Report one failed disposable-checkout cleanup step; cleanup never throws. */
 export type CleanupFailure = (step: string, error: unknown) => void
@@ -675,7 +675,7 @@ async function disposeWorktree(
  * step is reported to `onCleanupFailure` and never thrown, so it neither skips
  * the next step nor replaces the work's outcome.
  */
-async function runCleanupSteps(
+export async function runCleanupSteps(
   steps: readonly CleanupStep[],
   onCleanupFailure: CleanupFailure,
 ): Promise<void> {

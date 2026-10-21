@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path"
 import process from "node:process"
 import { buildDirectory } from "../src/execution.ts"
 import {
+  branchHead,
   commitAll,
   git,
   gitCommonDir,
@@ -12,6 +13,8 @@ import {
   isAncestor,
   LOCAL_FACTORY_SETTINGS,
   repositoryRoot,
+  revParse,
+  runCleanupSteps,
   serializedWorktree,
   statusClean,
   tryRepositoryRoot,
@@ -388,4 +391,30 @@ test("every linked worktree reports one absolute common Git directory, refused o
   const outside = await mkdtemp(join(tmpdir(), "makina-git-outside-"))
   roots.push(outside)
   await expect(gitCommonDir(outside)).rejects.toThrow("--git-common-dir failed in")
+})
+
+test("a branch head resolves through refs/heads, never a same-named tag, and refuses a missing branch", async () => {
+  const { root } = await repository()
+  const base = await revParse(root, "HEAD")
+  await gitOk(root, ["branch", "plan/shadowed"])
+  await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "test: tagged"])
+  const tagged = await revParse(root, "HEAD")
+  await gitOk(root, ["tag", "plan/shadowed", tagged])
+  expect(await branchHead(root, "plan/shadowed")).toBe(base)
+  await expect(branchHead(root, "plan/absent")).rejects.toThrow(
+    "refused: no local branch refs/heads/plan/absent",
+  )
+})
+
+test("cleanup steps run in order and each failure is reported without skipping the rest", async () => {
+  const events: string[] = []
+  await runCleanupSteps(
+    [
+      ["first", () => Promise.resolve(events.push("first"))],
+      ["second", () => Promise.reject(new Error("second broke"))],
+      ["third", () => Promise.resolve(events.push("third"))],
+    ],
+    (step, error) => events.push(`${step} failed: ${(error as Error).message}`),
+  )
+  expect(events).toEqual(["first", "second failed: second broke", "third"])
 })
