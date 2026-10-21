@@ -2,6 +2,7 @@ import { join } from "node:path"
 import { factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import {
+  LIVE_RUN_STATES,
   observeRunState,
   type RunState,
   readPlanTasks,
@@ -26,9 +27,6 @@ export interface FactoryProgressSnapshot extends TaskCompletionCounts {
   /** Current host-only work, when a live run is doing something observable. */
   activity?: FactoryActivity
 }
-
-/** Phases in which the run is known to be doing host work worth reporting. */
-const ACTIVE_PHASES: ReadonlySet<RunState> = new Set(["running", "integrating"])
 
 /**
  * Select the newest session-owned checkpoint deterministically and verify local
@@ -58,7 +56,7 @@ export async function loadFactoryProgress(
     observeRunState(root, checkpoint.slug, checkpoint),
   ])
   const phase = observed.state
-  const activity = ACTIVE_PHASES.has(phase)
+  const activity = LIVE_RUN_STATES.has(phase)
     ? await readFactoryActivity(root, checkpoint.slug)
     : undefined
   // An unreadable packet is never silent, but it is reported on its own rather than

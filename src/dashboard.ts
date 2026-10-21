@@ -88,6 +88,9 @@ export const RUN_STATE_LABELS = {
   unverified: "lock unverified",
 } as const satisfies Record<RunState, string>
 
+/** Run states in which a live run is doing host work: activity is reported and no state suffix is shown. */
+export const LIVE_RUN_STATES: ReadonlySet<RunState> = new Set(["running", "integrating"])
+
 /**
  * The one cause every TUI surface shows for a run: an unverifiable lock first,
  * then the checkpoint's stop and failure reasons, and finally why host records

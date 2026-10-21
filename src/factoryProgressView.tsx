@@ -1,7 +1,7 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import type { RGBA } from "@opentui/core"
 import { createEffect, createSignal, onCleanup, Show } from "solid-js"
-import { checkoutRoot, RUN_STATE_LABELS, type RunState } from "./dashboard.ts"
+import { checkoutRoot, LIVE_RUN_STATES, RUN_STATE_LABELS, type RunState } from "./dashboard.ts"
 import { truncateReason } from "./dashboardWaves.ts"
 import {
   type FactoryProgressSnapshot,
@@ -13,8 +13,6 @@ import { formatRemaining } from "./progress.ts"
 import { invokingLocation } from "./tuiCommand.ts"
 
 const REFRESH_INTERVAL_MS = 1000
-/** Live phases carry no suffix; the bar itself shows the work in progress. */
-const UNLABELLED_PHASES: ReadonlySet<RunState> = new Set(["running", "integrating"])
 /** Phases whose footer names the cause, so a stopped or unverifiable run is never unexplained. */
 const REASON_PHASES: ReadonlySet<RunState> = new Set([
   "stopped",
@@ -140,9 +138,8 @@ function progressLabel(progress: FactoryProgressSnapshot): string {
     progress.activity && progress.completed >= progress.total ? progress.activity : undefined
   const counts = renderProgress(activity ?? progress)
   const remaining = activity ? ` · ${formatRemaining(activity)}` : ""
-  const stage = UNLABELLED_PHASES.has(progress.phase)
-    ? ""
-    : ` · ${RUN_STATE_LABELS[progress.phase]}`
+  // Live phases carry no suffix; the bar itself shows the work in progress.
+  const stage = LIVE_RUN_STATES.has(progress.phase) ? "" : ` · ${RUN_STATE_LABELS[progress.phase]}`
   const reason =
     progress.reason && REASON_PHASES.has(progress.phase)
       ? ` · ${truncateReason(progress.reason)}`
