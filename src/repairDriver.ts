@@ -26,7 +26,7 @@ import { structuredReply } from "./structuredReply.ts"
 import type { TaskDriver, TaskProgress } from "./taskOrchestrator.ts"
 import type { FactoryConfig, PermissionRule, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
-import { architectVerificationRules } from "./verification.ts"
+import { architectVerificationRules, readOnlyArchitectRules } from "./verification.ts"
 
 export type RepairRole = "orchestrator" | "reviewer" | "architect"
 
@@ -372,21 +372,6 @@ export class RepairDriver implements TaskDriver {
 }
 
 /**
- * Side effects a read-only repair review architect must never take: edits, delegation,
- * lifecycle tools and factory settings changes.
- */
-const REVIEWER_DENIED_ACTIONS: readonly string[] = [
-  "edit",
-  "subagent",
-  "makina_implement",
-  "makina_repair",
-  "makina_repair_feedback",
-  "makina_task",
-  "makina_plan",
-  "makina_config",
-]
-
-/**
  * Repair coordinators may only read and call makina_task to delegate: every action is denied
  * first, then read-only inspection and the Code Mode transport that carries makina_task are
  * allowed, and the side effects a coordinator must never take are denied again explicitly.
@@ -397,13 +382,7 @@ const REVIEWER_DENIED_ACTIONS: readonly string[] = [
  */
 export function repairPermissions(role: RepairRole): PermissionRule[] {
   if (role === "architect") return architectVerificationRules()
-  if (role === "reviewer")
-    return [
-      ...architectVerificationRules(),
-      ...REVIEWER_DENIED_ACTIONS.map(
-        (action): PermissionRule => ({ action, resource: "*", effect: "deny" }),
-      ),
-    ]
+  if (role === "reviewer") return readOnlyArchitectRules()
   return [
     { action: "*", resource: "*", effect: "deny" },
     // Code Mode is the transport for plugin tools; nested calls still enforce their permissions.

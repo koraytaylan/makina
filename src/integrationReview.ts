@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto"
 import { lstat, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
 import { forEachSequentially, mapSequentially } from "./sequential.ts"
+import { sha256Hex } from "./sha256.ts"
 import type { Finding, Verdict } from "./types.ts"
 import { isUtf8Continuation } from "./utf8.ts"
 import { parseVerdictRecord } from "./verdict.ts"
@@ -139,10 +139,6 @@ export function splitIntegrationMaterial(text: string, limit = MATERIAL_BYTES): 
   return chunks
 }
 
-function digest(text: string | Buffer): string {
-  return createHash("sha256").update(text).digest("hex")
-}
-
 async function store(
   context: Pick<ReviewContext, "directory" | "files">,
   name: string,
@@ -151,7 +147,7 @@ async function store(
   const evidence = {
     file: join(context.directory, name),
     bytes: Buffer.byteLength(text),
-    sha256: digest(text),
+    sha256: sha256Hex(text),
   }
   await writeFile(evidence.file, text, { flag: "wx", mode: PRIVATE_FILE_MODE })
   context.files.push(evidence)
@@ -165,7 +161,7 @@ async function verifyEvidence(context: Pick<ReviewContext, "files" | "signal">):
     if (!(await lstat(evidence.file)).isFile())
       throw new Error("Integration review evidence is not a regular file")
     const content = await readFile(evidence.file)
-    if (content.length !== evidence.bytes || digest(content) !== evidence.sha256)
+    if (content.length !== evidence.bytes || sha256Hex(content) !== evidence.sha256)
       throw new Error(`Integration review evidence changed: ${evidence.file}`)
   })
 }
@@ -379,7 +375,7 @@ async function reviewLevel(
   }
   const evidence = await store(
     context,
-    `findings-${digest(kind)}.json`,
+    `findings-${sha256Hex(kind)}.json`,
     JSON.stringify(
       {
         kind,
@@ -473,7 +469,7 @@ function synthesisNodes(
     groups.map(async (group, index) => {
       if (!group.length) throw new Error("Integration synthesis has an empty scope")
       const material = group.map((child) => child.material).join("\n")
-      const id = digest(JSON.stringify([context.manifest, tier, index, material]))
+      const id = sha256Hex(JSON.stringify([context.manifest, tier, index, material]))
       const evidence = await store(context, `synthesis-${id}.jsonl`, material)
       return { id, start: group[0]!.start, end: group.at(-1)!.end, evidence, material }
     }),
@@ -557,7 +553,7 @@ export async function boundedIntegrationReview(
     async (material, index): Promise<ReviewNode> => {
       const start = offset
       offset += Buffer.byteLength(material)
-      const id = digest(
+      const id = sha256Hex(
         JSON.stringify([directory, input.base, input.head, original.sha256, start, offset]),
       )
       const evidence = await store(context, `chunk-${index}.txt`, material)

@@ -7,6 +7,7 @@ import { hashRegularFile, RegularFileMismatchError } from "./checkoutSnapshot.ts
 import { compareCodeUnits } from "./compare.ts"
 import type { GateResult } from "./gates.ts"
 import { forEachSequentially } from "./sequential.ts"
+import { sha256Hex } from "./sha256.ts"
 import type { Gate, PermissionRule } from "./types.ts"
 
 interface VerificationPolicy {
@@ -106,6 +107,39 @@ export function architectVerificationRules(): PermissionRule[] {
   return [{ action: "*", resource: "*", effect: "allow" }]
 }
 
+/**
+ * Side effects a read-only architect (integration or final reviewer, task
+ * consultation, repair review) must never take: edits, delegation, nested
+ * lifecycle runs and factory settings changes. Each is a host-owned Git,
+ * plan-record or lifecycle mutation that a read-only snapshot comparison of the
+ * reviewed checkout cannot observe, so it is denied up front.
+ */
+export const READ_ONLY_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
+  "edit",
+  "subagent",
+  "makina_implement",
+  "makina_repair",
+  "makina_repair_feedback",
+  "makina_task",
+  "makina_plan",
+  "makina_config",
+]
+
+/**
+ * Read-only architects keep the architect's verification authority (bounded
+ * shell diagnostics and any configured gate) while every side effect in
+ * {@link READ_ONLY_ARCHITECT_DENIED_ACTIONS} is denied after the allow rule,
+ * so read-only scope is enforced rather than only detected afterwards.
+ */
+export function readOnlyArchitectRules(): PermissionRule[] {
+  return [
+    ...architectVerificationRules(),
+    ...READ_ONLY_ARCHITECT_DENIED_ACTIONS.map(
+      (action): PermissionRule => ({ action, resource: "*", effect: "deny" }),
+    ),
+  ]
+}
+
 /** Workers resolve task gates only; architects may resolve any configured gate. */
 export function roleVerification(sessionId: string, name?: string): VerificationPolicy {
   const policy = registry().sessions.get(sessionId)
@@ -142,7 +176,7 @@ export function failureFingerprint(output: string): string {
     .replace(ISO_TIMESTAMP_PATTERN, "<timestamp>")
     .replace(CLOCK_TIME_PATTERN, "<time>")
     .replace(DURATION_PATTERN, "<duration>")
-  return createHash("sha256").update(normalized).digest("hex")
+  return sha256Hex(normalized)
 }
 
 /** Mark a cached proof as reused so evidence never presents it as a fresh execution. */

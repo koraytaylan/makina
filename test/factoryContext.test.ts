@@ -8,8 +8,6 @@ import {
   type FactoryDeps,
   implementingArchitectRules,
   persistStop,
-  READ_ONLY_ARCHITECT_DENIED_ACTIONS,
-  readOnlyArchitectRules,
   repairFactoryPlanRecord,
   resolvedOrchestratorModel,
   roleSessionLossLabel,
@@ -19,6 +17,7 @@ import {
 import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
 import { SessionLostError, SessionNoReplyError } from "../src/sessions.ts"
 import type { Checkpoint, FactoryConfig } from "../src/types.ts"
+import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
 
 test("the pinned orchestrator model is returned unchanged", () => {
   expect(resolvedOrchestratorModel({ orchestratorModel: "test/orchestrator-model#high" })).toBe(

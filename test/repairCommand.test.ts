@@ -8,6 +8,7 @@ import { namedRepairPlans, repairPermissions } from "../src/repairDriver.ts"
 import { REPORT_FRAME } from "../src/sessions.ts"
 import { planStatusError } from "../src/status.ts"
 import {
+  readOnlyArchitectRules,
   roleVerification,
   verificationBound,
   verificationShellRestricted,
@@ -185,6 +186,10 @@ test("repair review architects are denied edits, delegation, lifecycle and setti
   }
   for (const action of ["read", "grep", "shell", "makina_verify"])
     expect(decision(reviewer, action)).toBe("allow")
+})
+
+test("repair review architects share the factory's single read-only architect rule set", () => {
+  expect(repairPermissions("reviewer")).toEqual(readOnlyArchitectRules())
 })
 
 test.each(["architect", "reviewer"] as const)(

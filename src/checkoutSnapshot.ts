@@ -6,6 +6,7 @@ import { PLAN_BRANCH_PREFIX, PLANNING_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "
 import { compareCodeUnits } from "./compare.ts"
 import { git, gitCommonDir, gitOk, revParse, statusClean } from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
+import { sha256Hex } from "./sha256.ts"
 
 /**
  * Porcelain diff invocation for snapshots: binary output with no colour,
@@ -88,7 +89,7 @@ export async function snapshotEntry(root: string, path: string): Promise<Snapsho
   if (!info) return { path, kind: "missing" }
   if (info.isSymbolicLink()) {
     const target = await readlink(file)
-    return { path, kind: "symlink", mode: info.mode, digest: sha256(target) }
+    return { path, kind: "symlink", mode: info.mode, digest: sha256Hex(target) }
   }
   if (info.isDirectory()) return { path, kind: "directory", mode: info.mode }
   if (!info.isFile()) return { path, kind: "special", mode: info.mode }
@@ -166,10 +167,6 @@ export async function hashRegularFile(
   } finally {
     await handle.close()
   }
-}
-
-function sha256(value: string): string {
-  return createHash("sha256").update(value).digest("hex")
 }
 
 /**

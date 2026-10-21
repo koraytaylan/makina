@@ -1,11 +1,11 @@
-import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
+import { sha256Hex } from "./sha256.ts"
 
 /** Stable per-checkout artifacts shared by its sequential developer, gate, and reviewer. */
 export function buildDirectory(worktree: string): string {
-  const key = createHash("sha256").update(resolve(worktree)).digest("hex")
+  const key = sha256Hex(resolve(worktree))
   return join(homedir(), ".cache", "makina", "build", key)
 }
 

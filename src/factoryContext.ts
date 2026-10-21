@@ -145,39 +145,6 @@ export function reviewerRules(plan: Plan): PermissionRule[] {
 }
 
 /**
- * Side effects a read-only architect (integration or final reviewer, task
- * consultation) must never take: edits, delegation, nested lifecycle runs and
- * factory settings changes. Each is a host-owned Git, plan-record or lifecycle
- * mutation that a read-only snapshot comparison of the reviewed checkout
- * cannot observe, so it is denied up front.
- */
-export const READ_ONLY_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
-  "edit",
-  "subagent",
-  "makina_implement",
-  "makina_repair",
-  "makina_repair_feedback",
-  "makina_task",
-  "makina_plan",
-  "makina_config",
-]
-
-/**
- * Read-only architects keep the architect's verification authority (bounded
- * shell diagnostics and any configured gate) while every side effect in
- * {@link READ_ONLY_ARCHITECT_DENIED_ACTIONS} is denied after the allow rule,
- * so read-only scope is enforced rather than only detected afterwards.
- */
-export function readOnlyArchitectRules(): PermissionRule[] {
-  return [
-    ...architectVerificationRules(),
-    ...READ_ONLY_ARCHITECT_DENIED_ACTIONS.map(
-      (action): PermissionRule => ({ action, resource: "*", effect: "deny" }),
-    ),
-  ]
-}
-
-/**
  * Lifecycle tools an implementing factory architect (task takeover, integration
  * fixer, plan amender) must never call: a nested implementation, repair or
  * planning run would mutate host-owned Git and run state from inside a role.

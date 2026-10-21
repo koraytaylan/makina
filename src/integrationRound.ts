@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto"
 import { join } from "node:path"
 import {
   type CheckoutState,
@@ -17,7 +16,6 @@ import {
   type IntegrationRoundOptions,
   MAX_SCOPE_SESSION_RESTARTS,
   publishActivity,
-  readOnlyArchitectRules,
   repairFactoryPlanRecord,
   resolvedRoleModel,
   roleTurnOptions,
@@ -59,7 +57,9 @@ import {
 } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { promptAndExtract, roleMilestone, SessionNoReplyError } from "./sessions.ts"
+import { sha256Hex } from "./sha256.ts"
 import type { Checkpoint, Finding, Gate, IntegrationProgress, Plan, Verdict } from "./types.ts"
+import { readOnlyArchitectRules } from "./verification.ts"
 
 /** Corrective guidance once the host has restored a checkout a gate sweep changed. */
 const DISCARDED_BYPRODUCTS =
@@ -240,9 +240,7 @@ async function restoredGateMutation(input: {
     result: {
       passed: false,
       output: `${detail}\n${DISCARDED_BYPRODUCTS}`,
-      fingerprint: createHash("sha256")
-        .update(`${moved}\0${paths.join("\0")}`)
-        .digest("hex"),
+      fingerprint: sha256Hex(`${moved}\0${paths.join("\0")}`),
     },
   }
 }
@@ -900,7 +898,7 @@ async function finalIntegrationVerdict(input: {
     gatesOutput,
     previousFindings: progress.openFindings,
   })
-  const id = createHash("sha256").update(packet).digest("hex")
+  const id = sha256Hex(packet)
   const started = Date.now()
   const reporter = integrationReviewReporter(deps, round, started)
   await publishActivity(deps, {
