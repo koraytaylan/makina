@@ -11,7 +11,7 @@ import { slugDir } from "./checkpoint.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { noop } from "./noop.ts"
-import { isPlainRecord } from "./record.ts"
+import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 
 interface BackgroundRun {
   /** Repository root whose plan this run executes; locates its resume marker. */
@@ -95,9 +95,7 @@ export function readAutoResumeMarker(root: string, slug: string): AutoResumeMark
     if (
       typeof record.at !== "number" ||
       !Number.isFinite(record.at) ||
-      typeof record.attempts !== "number" ||
-      !Number.isSafeInteger(record.attempts) ||
-      record.attempts < 0 ||
+      !isNonNegativeSafeInteger(record.attempts) ||
       typeof record.reason !== "string"
     )
       return undefined

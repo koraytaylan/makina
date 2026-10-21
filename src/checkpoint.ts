@@ -18,7 +18,7 @@ import {
 } from "./git.ts"
 import { trailingNewlinesPattern } from "./patterns.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./plan.ts"
-import { isPlainRecord } from "./record.ts"
+import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 import { createKeyedSerializer } from "./sequential.ts"
 import {
   CHECKPOINT_PHASES,
@@ -61,14 +61,9 @@ function memberOf(set: ReadonlySet<string>, value: unknown): boolean {
   return typeof value === "string" && set.has(value)
 }
 
-/** A required persisted counter: a safe non-negative integer. */
-function validCount(value: unknown): boolean {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-}
-
 /** An optional persisted counter: absent, or a safe non-negative integer. */
 function optionalCount(value: unknown): boolean {
-  return value === undefined || validCount(value)
+  return value === undefined || isNonNegativeSafeInteger(value)
 }
 
 /** An optional persisted Git object ID: absent, or a full SHA-1 or SHA-256 hex ID. */
@@ -421,7 +416,7 @@ function validIntegrationProgress(value: unknown): boolean {
   if (!isPlainRecord(value)) return false
   const record = value
   return (
-    ["rounds", "stalled"].every((key) => validCount(record[key])) &&
+    ["rounds", "stalled"].every((key) => isNonNegativeSafeInteger(record[key])) &&
     ["lastFindings", "sessionRecoveries", "reviewRecoveries", "amendmentAttempts"].every((key) =>
       optionalCount(record[key]),
     ) &&
@@ -461,7 +456,7 @@ function validTaskCheckpoint(value: unknown): boolean {
     optionalOid(record.landingOid) &&
     optionalSessionId(record.reviewerSessionID) &&
     optionalSessionId(record.orchestratorSessionID) &&
-    counters.every((key) => validCount(record[key]))
+    counters.every((key) => isNonNegativeSafeInteger(record[key]))
   )
 }
 
