@@ -259,15 +259,6 @@ function dashboardTheme(context: TuiContext): DashboardTheme {
 }
 
 /**
- * One plan's execution state with its cause. A live run names its phase and
- * every in-flight task (concurrent runs have several, and naming only one would
- * hide the rest), plus an unreadable checkpoint or plan record so a corrupt
- * record of a live run never reads as a healthy one. Any other state names its
- * primary cause and still flags an unreadable plan record that cause would
- * hide, since its counts come from that partial record; callers bound the
- * label to their width.
- */
-/**
  * Whether a live run's checkpoint phase only repeats the word its execution
  * label was derived from (`running · running`, `stop requested · stopping`).
  * Any other phase adds information and is kept: `integrating` or `registered`
@@ -284,6 +275,15 @@ function phaseRepeatsExecution(
   )
 }
 
+/**
+ * One plan's execution state with its cause. A live run names its phase and
+ * every in-flight task (concurrent runs have several, and naming only one would
+ * hide the rest), plus an unreadable checkpoint or plan record so a corrupt
+ * record of a live run never reads as a healthy one. Any other state names its
+ * primary cause and still flags an unreadable plan record that cause would
+ * hide, since its counts come from that partial record; callers bound the
+ * label to their width.
+ */
 function executionLabel(plan: DashboardPlan): string {
   const phase = plan.checkpoint?.phase
   if (plan.execution === "running" || plan.execution === "stop requested") {
