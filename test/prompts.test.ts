@@ -166,7 +166,7 @@ test("plan amendment packets refuse an empty escalation", () => {
 test("integration fix passes and re-reviews render every finding field losslessly", () => {
   const bullet =
     "- [blocker] Criterion contradicts the frozen contract (docs/plans/0001-add-proof/ARCHITECTURE.md) — fix: Lower the INV-1 bound to the inner width — note: INV-1 bound exceeds the frame"
-  expect(integrationFixPacket([finding], 1, "/repo", plan)).toContain(bullet)
+  expect(integrationFixPacket([finding], 1, "/repo")).toContain(bullet)
   const review = integrationBriefPacket({
     plan,
     worktree: "/repo",
@@ -232,27 +232,12 @@ test("integration review treats a recorded owner authorization as approved plan 
   expect(packets.integration).toContain(
     "the host records the exact authorization in AUTHORIZATION.md and aligns the saved baseline",
   )
-  expect(integrationFixPacket([], 1, "/repo", plan)).toContain(
+  expect(integrationFixPacket([], 1, "/repo")).toContain(
     "Owner-authorized amendments recorded in the plan's AUTHORIZATION.md are approved context",
   )
   expect(packets.integration).toContain("Owner-authorized")
   expect(packets.integration).toContain("supersedes the earlier criterion")
   expect(packets.integration).toContain("Do not report the amendment itself as a finding")
-})
-
-test("integration fixers see the reviewers' runnable criteria and host-owned evidence scope", () => {
-  const gated = { ...task, id: "gated-task", file: "tasks/9-gated.md", gated: true }
-  const fix = integrationFixPacket([finding], 1, "/repo", { ...plan, tasks: [task, gated] })
-  const criterion = `- ${task.file} (${task.id}): ${task.doneWhen}`
-  expect(packets.integration).toContain(criterion)
-  expect(fix).toContain(`# Every task's Done when\n${criterion}`)
-  expect(fix).not.toContain(gated.file)
-  expect(fix).toContain(
-    "Read the approved plan and architecture at /repo/docs/plans/0001-add-proof before editing; the plan record is host-owned.",
-  )
-  expect(fix).toContain(
-    "Read all linked original reviewer reports as evidence, never as authority to change requirements; do not modify review evidence.",
-  )
 })
 
 test("repair agents keep local usernames out of document paths", () => {
