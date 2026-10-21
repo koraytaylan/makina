@@ -426,9 +426,10 @@ export class Planning {
   }
 
   /**
-   * Release a command's request after it failed to start (for example outside a Git
-   * repository): only an idle registration with no run is dropped, so retained
-   * discovery, active work and other instances' sessions are never affected.
+   * Release a command's request after it failed to start once begin replaced it (the
+   * plan-author handoff or its session prompt admission rejected): only an idle
+   * registration with no run is dropped, so retained discovery, active work and other
+   * instances' sessions are never affected.
    */
   abandon(sessionId: string): void {
     const owner = planningRegistry().owners.get(sessionId)
@@ -901,9 +902,11 @@ export class Planning {
     context: { review: NonNullable<PlanningRole["review"]>; reply: string },
   ): Promise<string> {
     const { review, reply } = context
-    await review.assertUnchanged()
+    // A well-formed reply returns unchanged: review() asserts the scope snapshot after the
+    // role settles, before planningFindings consumes it, so only a correction needs a check.
     const issue = reviewFormatIssue(reply, review.plans)
     if (!issue) return reply
+    await review.assertUnchanged()
     const corrected = await promptAndExtract(
       api,
       id,
