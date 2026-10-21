@@ -16,7 +16,7 @@ import { lstatIfPresent, unlessMissing } from "./fsPath.ts"
 import { gitCommonDir, gitOk, revParse, statusClean, WITHOUT_HOOKS } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { jsonSpans } from "./jsonSpans.ts"
-import { isolatedCheckout } from "./lifecycle.ts"
+import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
 import { packetFilenamePattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { validatePlan } from "./plan.ts"
@@ -426,6 +426,8 @@ export class Planning {
   constructor(
     private readonly api: SessionApi,
     private readonly modelExists: ReadinessModelLookup,
+    /** Receives host diagnostics, such as a discovery checkout cleanup step that failed. */
+    private readonly log: (message: string) => void,
   ) {}
 
   /** A new explicit command replaces only an idle decomposition, never active work or its branch. */
@@ -600,7 +602,10 @@ export class Planning {
             await assertDiscoveryUnchanged(directory, run.record.baseOid)
             return reply
           },
-          { scope: "planning discovery" },
+          {
+            scope: "planning discovery",
+            onCleanupFailure: logCheckoutCleanup("planning discovery", this.log),
+          },
         )
         const result = {
           discovery,

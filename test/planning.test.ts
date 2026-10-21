@@ -515,7 +515,7 @@ test(
 
 function plannerFor(root: string): { api: PlanningApi; planner: Planning } {
   const api = new PlanningApi(root)
-  const planner = new Planning(api, () => Promise.resolve(true))
+  const planner = new Planning(api, () => Promise.resolve(true), noop)
   api.planner = planner
   planners.push(planner)
   return { api, planner }
@@ -1077,7 +1077,7 @@ test("discovery rejection, cached duplicate and model unavailability create no b
   await expect(
     planner.execute("main", { action: "discover", objective: "" }, signal()),
   ).rejects.toThrow("objective")
-  const unavailable = new Planning(new PlanningApi(root), () => Promise.resolve(false))
+  const unavailable = new Planning(new PlanningApi(root), () => Promise.resolve(false), noop)
   planners.push(unavailable)
   await expect(
     unavailable.execute("main", { action: "discover", objective: "math" }, signal()),
@@ -1127,7 +1127,7 @@ class LocationShapeApi extends PlanningApi {
 test("discovery accepts the string session location and refuses a missing one", async () => {
   const root = await fixture()
   const stringApi = new LocationShapeApi(root, "string-location", root)
-  const accepted = new Planning(stringApi, () => Promise.resolve(true))
+  const accepted = new Planning(stringApi, () => Promise.resolve(true), noop)
   planners.push(accepted)
   await expect(
     accepted.execute("string-location", { action: "discover", objective: "math" }, signal()),
@@ -1136,6 +1136,7 @@ test("discovery accepts the string session location and refuses a missing one", 
   const missing = new Planning(
     new LocationShapeApi(root, "missing-location", { directory: 1 }),
     () => Promise.resolve(true),
+    noop,
   )
   planners.push(missing)
   await expect(
@@ -1147,7 +1148,7 @@ test("discovery accepts the string session location and refuses a missing one", 
 test("discovery falls back to an older host's legacy session directory field", async () => {
   const root = await fixture()
   const legacyApi = new LocationShapeApi(root, "legacy-directory", undefined, { directory: root })
-  const planner = new Planning(legacyApi, () => Promise.resolve(true))
+  const planner = new Planning(legacyApi, () => Promise.resolve(true), noop)
   planners.push(planner)
   await expect(
     planner.execute("legacy-directory", { action: "discover", objective: "math" }, signal()),
@@ -1448,7 +1449,7 @@ test(
   async () => {
     const root = await fixture()
     const { planner, api } = plannerFor(root)
-    const peer = new Planning(api, () => Promise.resolve(true))
+    const peer = new Planning(api, () => Promise.resolve(true), noop)
     planners.push(peer)
     const started = Promise.withResolvers<void>()
     const hold = Promise.withResolvers<void>()
@@ -1462,7 +1463,7 @@ test(
       hold.resolve()
       await pending
       const role = [...api.sessions.values()][0]
-      const router = new Planning(api, () => Promise.resolve(true))
+      const router = new Planning(api, () => Promise.resolve(true), noop)
       planners.push(router)
       await expect(router.execute(role.id, { action: "checkpoint" }, signal())).rejects.toThrow(
         "not authorized",
@@ -1487,7 +1488,7 @@ test(
     const reloaded = (await import(
       new URL(`../src/planning.ts?instance=${crypto.randomUUID()}`, import.meta.url).href
     )) as typeof import("../src/planning.ts")
-    const peer = new reloaded.Planning(api, () => Promise.resolve(true))
+    const peer = new reloaded.Planning(api, () => Promise.resolve(true), noop)
     planners.push(peer)
     api.planner = peer
     await planner.execute("main", { action: "discover", objective: "math" }, signal())
@@ -2161,7 +2162,7 @@ test("a discovery role's untracked file fails closed even when status hides untr
 test("a failed discovery keeps routing a begin-admitted retry to the instance holding its files", async () => {
   const root = await fixture()
   const { planner, api } = plannerFor(root)
-  const peer = new Planning(api, () => Promise.resolve(true))
+  const peer = new Planning(api, () => Promise.resolve(true), noop)
   planners.push(peer)
   planner.begin("main", { files: [{ uri: "file:///source/goal.md" }] })
   api.controls.add("mutateDiscovery")
@@ -2785,10 +2786,14 @@ test("discovery hands the caller's signal to the self-bounded model lookup and k
   const caller = signal()
   const received: (AbortSignal | undefined)[] = []
   const outage = new Error("model catalog lookup failed: host down")
-  const failing = new Planning(new PlanningApi(root), (_model, _root, lookupSignal) => {
-    received.push(lookupSignal)
-    return Promise.reject(outage)
-  })
+  const failing = new Planning(
+    new PlanningApi(root),
+    (_model, _root, lookupSignal) => {
+      received.push(lookupSignal)
+      return Promise.reject(outage)
+    },
+    noop,
+  )
   planners.push(failing)
   // The injected lookup owns its host-request bound; planning adds no second timer
   // whose message could race it, and the lookup's own failure surfaces unchanged.
@@ -2817,10 +2822,14 @@ test("discovery looks up each distinct role model once before any branch exists"
     const { model: _selection, ...info } = await sessionInfo(input)
     return info
   }
-  const separate = new Planning(unselected, (model) => {
-    distinct.push(model)
-    return Promise.resolve(true)
-  })
+  const separate = new Planning(
+    unselected,
+    (model) => {
+      distinct.push(model)
+      return Promise.resolve(true)
+    },
+    noop,
+  )
   planners.push(separate)
   await lookups(separate)
   expect(distinct).toHaveLength(2)
@@ -2830,10 +2839,14 @@ test("discovery looks up each distinct role model once before any branch exists"
   await writeFile(join(plain, ".makina", "factory.toml"), 'base_branch = "main"\nconcurrency = 1\n')
   await gitOk(plain, ["commit", "-qam", "chore: drop role overrides"])
   const shared: string[] = []
-  const inherited = new Planning(new PlanningApi(plain), (model) => {
-    shared.push(model)
-    return Promise.resolve(true)
-  })
+  const inherited = new Planning(
+    new PlanningApi(plain),
+    (model) => {
+      shared.push(model)
+      return Promise.resolve(true)
+    },
+    noop,
+  )
   planners.push(inherited)
   await lookups(inherited)
   expect(shared).toHaveLength(1)

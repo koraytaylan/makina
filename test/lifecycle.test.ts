@@ -735,6 +735,7 @@ test("saved readiness excludes verified accepted tasks and uses integration code
     root,
     plan,
     parseFactoryConfig('base_branch="main"'),
+    noop,
   )
   expect(
     baseline.plan.tasks.filter((task) => task.status !== "done").map((task) => task.id),
@@ -757,6 +758,7 @@ test("integration feasibility stays on the approved baseline while pending task 
     root,
     plan,
     parseFactoryConfig('base_branch="main"'),
+    noop,
   )
   // The old single-ref route incorrectly ran a baseline-only absence assertion on completed code.
   await expect(
@@ -782,12 +784,12 @@ test("saved completion cannot hide a task without matching integration records a
   checkpoint.tasks.bootstrap!.landingOid = "missing-landing"
   await saveCheckpoint(root, checkpoint)
   await expect(
-    verifiedExecutionBaseline(root, plan, parseFactoryConfig('base_branch="main"')),
+    verifiedExecutionBaseline(root, plan, parseFactoryConfig('base_branch="main"'), noop),
   ).rejects.toThrow()
   checkpoint.tasks.bootstrap!.landingOid = await revParse(path, "HEAD")
   await saveCheckpoint(root, checkpoint)
   await expect(
-    verifiedExecutionBaseline(root, plan, parseFactoryConfig('base_branch="main"')),
+    verifiedExecutionBaseline(root, plan, parseFactoryConfig('base_branch="main"'), noop),
   ).rejects.toThrow("disagrees with integration records")
 })
 
@@ -797,6 +799,7 @@ test("readiness evidence is invalidated when saved state changes after pinning t
     root,
     plan,
     parseFactoryConfig('base_branch="main"'),
+    noop,
   )
   const checkpoint = (await loadCheckpoint(root, SLUG))!
   checkpoint.tasks.bootstrap!.developerFailureCount = 1
@@ -810,6 +813,7 @@ test("constraint coverage and real committed sources cannot be omitted", async (
     root,
     plan,
     parseFactoryConfig('base_branch="main"'),
+    noop,
   )
   expect(
     executionIssue({
@@ -1606,7 +1610,7 @@ test("concurrent host disposable checkouts and prunes of stale registrations sta
         registered.resolve()
         await hold.promise
       },
-      { scope: WITNESS_SCOPE },
+      quietWitness,
     )
     await registered.promise
     return { release: () => hold.resolve(), done }
@@ -1651,7 +1655,7 @@ test("a host scratch checkout rooted at another worktree of the repository is no
         registered.resolve()
         await hold.promise
       },
-      { scope: WITNESS_SCOPE },
+      quietWitness,
     )
     await registered.promise
     return { release: () => hold.resolve(), done }
@@ -1735,7 +1739,7 @@ test("a witness that checks out a branch itself cannot create or reset it unnoti
         directory = checkout
         await gitOk(checkout, ["switch", "-q", "-c", "unguarded-witness"])
       },
-      { scope: WITNESS_SCOPE },
+      quietWitness,
     ),
   ).rejects.toThrow(
     "Execution witness checked out branch refs/heads/unguarded-witness in its disposable checkout",
@@ -1770,7 +1774,7 @@ test("disposable witness checkouts refuse new history and are removed even when 
           "test: add witness history",
         ])
       },
-      { scope: WITNESS_SCOPE },
+      quietWitness,
     ),
   ).rejects.toThrow("Execution witness changed Git history")
   await settled(committed)
@@ -1785,7 +1789,7 @@ test("disposable witness checkouts refuse new history and are removed even when 
         await writeFile(join(directory, "scratch.txt"), "partial witness output\n")
         throw failure
       },
-      { scope: WITNESS_SCOPE },
+      quietWitness,
     ),
   ).rejects.toBe(failure)
   await settled(thrown)
@@ -1804,7 +1808,7 @@ test("a successful witness that commits and switches branches reports every viol
       await gitOk(directory, ["checkout", "-q", "-b", "witness-branched"])
       return "accepted"
     },
-    { scope: WITNESS_SCOPE },
+    quietWitness,
   ).catch((error: unknown) => error as Error)
   expect(rejected).toBeInstanceOf(Error)
   expect((rejected as Error).message).toBe(
@@ -1822,7 +1826,7 @@ test("a disposable checkout names its caller's scope and keeps a failing work's 
       root,
       "HEAD",
       (directory) => gitOk(directory, ["switch", "-q", "-c", "review-branch"]),
-      { scope: "integration review" },
+      { onCleanupFailure: noop, scope: "integration review" },
     ),
   ).rejects.toThrow(
     "Integration review checked out branch refs/heads/review-branch in its disposable checkout",
@@ -1836,7 +1840,7 @@ test("a disposable checkout names its caller's scope and keeps a failing work's 
       await gitOk(directory, ["switch", "-q", "-c", "failing-review"])
       throw failure
     },
-    { scope: "integration review" },
+    { onCleanupFailure: noop, scope: "integration review" },
   ).catch((error: unknown) => error as Error)
   expect(rejected.message).toBe(
     "review batch failed\nIntegration review changed Git history\nIntegration review checked out branch refs/heads/failing-review in its disposable checkout",

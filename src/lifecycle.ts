@@ -372,7 +372,7 @@ export function guardedCheckout<T>(
   root: string,
   ref: string,
   work: (directory: string) => Promise<T>,
-  options: Required<IsolatedCheckoutOptions>,
+  options: IsolatedCheckoutOptions,
 ): Promise<T> {
   const label = capitalized(options.scope)
   const guarded = async (directory: string) => {
@@ -436,7 +436,7 @@ export function logCheckoutCleanup(scope: string, log: (message: string) => void
 /** Reporting options of {@link isolatedCheckout}. */
 export interface IsolatedCheckoutOptions {
   /** Receives each failed cleanup step; see {@link logCheckoutCleanup}. */
-  onCleanupFailure?: CleanupFailure
+  onCleanupFailure: CleanupFailure
   /** Who used the checkout, naming the cause of a history or branch violation. */
   scope: string
 }

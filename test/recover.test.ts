@@ -25,6 +25,7 @@ import {
 import { PERMISSION_MODULUS, parseFactoryConfig } from "../src/config.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { commitAll, gitOk, gitOkWithInput, revParse } from "../src/git.ts"
+import { noop } from "../src/noop.ts"
 import { loadPlan, withFrontmatter } from "../src/plan.ts"
 import { setupMakina } from "../src/plugin.ts"
 import {
@@ -219,7 +220,7 @@ test("read-only admission pins interrupted integration edits and host recovery p
   await writeFile(join(h.path, "staging.ts"), "final working bytes\n")
   await writeFile(join(h.path, "preserved.bin"), Buffer.from([0, 1]))
   const state = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
-  const baseline = await verifiedExecutionBaseline(h.root, h.plan, h.config)
+  const baseline = await verifiedExecutionBaseline(h.root, h.plan, h.config, noop)
   await baseline.unchanged()
   expect(await revParse(h.path, "HEAD")).toBe(head)
   await writeFile(join(h.path, "preserved.bin"), Buffer.from([1, 0]))
@@ -252,7 +253,7 @@ test("read-only admission judges the admitted integration commit's records, not 
     record,
     withFrontmatter(await readFile(record, "utf8"), { status: "todo", merged_as: '""' }),
   )
-  const baseline = await verifiedExecutionBaseline(h.root, h.plan, h.config)
+  const baseline = await verifiedExecutionBaseline(h.root, h.plan, h.config, noop)
   expect(baseline.ref).toBe(head)
   const task = baseline.plan.tasks.find((candidate) => candidate.id === "b")
   expect(task?.status).toBe("done")
@@ -1119,7 +1120,7 @@ test("recovery reattaches an unregistered integration checkout to its preserved 
   } finally {
     await release()
   }
-  const baseline = await verifiedExecutionBaseline(h.root, plan, config)
+  const baseline = await verifiedExecutionBaseline(h.root, plan, config, noop)
   expect(baseline.ref).toBe(recovered)
   await baseline.unchanged()
   expect(await recoverFactoryRun(h.root, "4")).toBe(

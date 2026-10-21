@@ -37,7 +37,7 @@ import {
   planRecordsStatus,
   protectedPlanRecordsDirty,
 } from "./integrationEdits.ts"
-import { isolatedCheckout } from "./lifecycle.ts"
+import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { landedTaskUpdates, loadPlan, withFrontmatter } from "./plan.ts"
 import {
@@ -148,11 +148,16 @@ const TREE_MODE = "040000"
 const BLOB_MODE = "100644"
 const EXECUTABLE_BLOB_MODE = "100755"
 
-/** An ephemeral readiness view backed by owned integration history, never published completion. */
+/**
+ * An ephemeral readiness view backed by owned integration history, never
+ * published completion; `log` receives each failed cleanup step of the
+ * checkout that reads committed integration records.
+ */
 export async function verifiedExecutionBaseline(
   root: string,
   plan: Plan,
   config: FactoryConfig,
+  log: (message: string) => void,
 ): Promise<{ plan: Plan; ref: string; approvalRef: string; unchanged: () => Promise<void> }> {
   const admission = await verifyFactoryRunAdmission(root, plan, config)
   const { base } = admission
@@ -184,6 +189,7 @@ export async function verifiedExecutionBaseline(
   const integrated = issues.length
     ? undefined
     : await loadIntegratedPlan(root, checkout.path, checkpoint.planDir, {
+        log,
         integration,
         // An absent checkout has no working records; read the admitted commit's instead.
         fromCommit:
@@ -262,14 +268,17 @@ function loadIntegratedPlan(
   root: string,
   checkout: string,
   planDir: string,
-  committed: { integration: string; fromCommit: boolean },
+  committed: { integration: string; fromCommit: boolean; log: (message: string) => void },
 ): Promise<Plan> {
   if (!committed.fromCommit) return loadPlan(join(checkout, planDir))
   return isolatedCheckout(
     root,
     committed.integration,
     (directory) => loadPlan(join(directory, planDir)),
-    { scope: "integrated plan load" },
+    {
+      scope: "integrated plan load",
+      onCleanupFailure: logCheckoutCleanup("integrated plan load", committed.log),
+    },
   )
 }
 

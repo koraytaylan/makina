@@ -172,7 +172,7 @@ export async function setupMakina(
   const modelExists: ReadinessModelLookup = (model, root, signal) =>
     lookup(parseModelRef(model), root, signal)
   const repairs = new RepairAgents(api, modelExists)
-  const planning = new Planning(api, modelExists)
+  const planning = new Planning(api, modelExists, log)
   // Unload aborts pending admissions and deferred auto-resume waits, then waits for them.
   const lifetime = new PluginLifetime()
   try {

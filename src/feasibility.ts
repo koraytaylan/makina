@@ -376,7 +376,7 @@ async function witnessAdmission(
   const refused = (reason: string): AdmissionOutcome => ({ kind: "refused", reason })
   const { saved, cleanupLog = options.log } = options
   await verifyPlanRecordReadiness(root, plan)
-  const baseline = await verifiedExecutionBaseline(root, plan, config)
+  const baseline = await verifiedExecutionBaseline(root, plan, config, cleanupLog)
   if (options.requireFeasibilityForSavedRun && saved && saved.phase !== "landed") {
     const feasibilityError = feasibilityIssue(baseline.plan)
     if (feasibilityError) return refused(`refused: ${feasibilityError}`)
