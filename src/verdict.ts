@@ -152,23 +152,17 @@ export function parseVerdictRecord(
   const spans = jsonSpans(text)
   for (let i = spans.length - 1; i >= 0; i--) {
     const raw = parseJsonSpan(text, spans[i])
-    if (raw === undefined) {
-      // A balanced but unparseable span that names a verdict is a malformed
-      // final decision: fail closed rather than fall back to an earlier quoted
-      // verdict. Unrelated broken JSON is skipped.
-      if (VERDICT_KEY_PATTERN.test(text.slice(spans[i][0], spans[i][1]))) return null
-      continue
-    }
-    const verdict = coerce(raw)
+    const verdict = raw === undefined ? null : coerce(raw)
     if (verdict) {
       return ambiguous(text, spans, i, verdict)
         ? null
         : { verdict, raw: raw as Record<string, unknown> }
     }
-    // A parseable span that names a verdict anywhere (top level with an
-    // invalid shape, or nested such as `{"review":{"verdict":"REJECT"}}`) is
-    // an unrecognized final decision: fail closed exactly like the
-    // unparseable branch instead of falling back to an earlier quoted verdict.
+    // Any span that names a verdict but does not give a valid one (unparseable
+    // JSON, an invalid top-level shape, or a nested key such as
+    // `{"review":{"verdict":"REJECT"}}`) is an unrecognized final decision:
+    // fail closed instead of falling back to an earlier quoted verdict.
+    // Unrelated spans are skipped.
     if (VERDICT_KEY_PATTERN.test(text.slice(spans[i][0], spans[i][1]))) return null
   }
   return null
