@@ -334,8 +334,9 @@ export interface PlanValidation {
 /** How strictly `validatePlan` judges authoring heuristics. */
 export interface PlanValidationOptions {
   /**
-   * Apply authoring-time checks (default `true`): no task may set
-   * `gated: true` (`gatedTaskIssue`); unknown PLAN.md and task
+   * Apply authoring-time checks (default `true`): a PLAN.md YAML frontmatter
+   * block (`parsePlanText`) with a non-empty `objective` (`planAuthoringIssues`); no task may set
+   * `gated: true` (the shared `gatedTaskMessage` refusal); unknown PLAN.md and task
    * frontmatter keys and misspelled keys inside proof entries
    * (`proofEntryKeyIssues`); the strict lowercase-hyphenated packet filename id
    * grammar; refusal of the reserved integration-checkout task id
@@ -881,8 +882,8 @@ async function parseTask(path: string, name: string, authoring: boolean): Promis
   }
   const metadata = validateTaskMetadata(meta, filenameId, where, authoring)
   const bodyValidation = validateTaskBody(body, where, authoring)
-  const proofs = parseTaskProofs(meta, where)
-  issues.push(...metadata.issues, ...bodyValidation.issues, ...proofs.issues)
+  const { issues: proofIssues, ...proofFields } = parseTaskProofs(meta, where)
+  issues.push(...metadata.issues, ...bodyValidation.issues, ...proofIssues)
   if (authoring) {
     issues.push(
       ...[...unknownKeyIssues(meta, TASK_KEYS), ...proofEntryKeyIssues(meta, TASK_GATE_FIELDS)].map(
@@ -898,9 +899,7 @@ async function parseTask(path: string, name: string, authoring: boolean): Promis
     ...metadata.fields,
     body,
     doneWhen: bodyValidation.doneWhen,
-    ...(proofs.checks ? { checks: proofs.checks } : {}),
-    ...(proofs.setupChecks ? { setupChecks: proofs.setupChecks } : {}),
-    ...(proofs.role ? { role: proofs.role } : {}),
+    ...proofFields,
   }
   return { task, issues: [] }
 }
