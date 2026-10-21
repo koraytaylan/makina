@@ -39,6 +39,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { planRecordPrefix } from "./executionContract.ts"
 import {
+  ACTIVITY_WARNINGS_PREFIX,
   type FactoryDeps,
   type FactoryStart,
   INTERRUPTED_BEFORE_START,
@@ -105,11 +106,6 @@ const UNLOAD_STOP_CAUSE = `interrupted: ${UNLOAD_REASON}`
 const STOP_CAUSE_SUFFIX_SEPARATOR = "; "
 /** Punctuation joining a stop report to its trailing manual-resume advice ("; " or " — "). */
 const trailingAdviceSeparatorPattern = /[\s;,\u2014]+$/u
-/**
- * Separator the factory places before the activity delivery warnings it appends
- * to a settled run's report; everything from it on is the warnings block.
- */
-const ACTIVITY_WARNINGS_PREFIX = "\nActivity delivery warning(s): "
 /** Implementation tool answer when this plugin instance is unloading and admits no run. */
 const UNLOADING_REFUSAL = "Makina factory refused to start: plugin is unloading"
 /** Owner named in the aggregated failure of plugin unload cleanup. */

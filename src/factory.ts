@@ -58,6 +58,12 @@ import type { Checkpoint, Plan } from "./types.ts"
 export const INTERRUPTED_BEFORE_START =
   "stopped safely before starting: implementation was interrupted"
 
+/**
+ * Separator placed before the activity delivery warnings appended to a settled
+ * run's report or failure; everything from it on is the warnings block.
+ */
+export const ACTIVITY_WARNINGS_PREFIX = "\nActivity delivery warning(s): "
+
 /** Either a refusal returned before admission or a started run whose promise settles with its report. */
 export type FactoryStart =
   | { kind: "refused"; message: string }
@@ -144,14 +150,13 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
       if (await freshRunWithoutBranch(deps)) await migrateLocalSettings(deps.root)
       const result = await runLockedFactory(runDeps)
       const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
-      return `${result}${warnings.length > 0 ? `\nActivity delivery warning(s): ${warnings.join("; ")}` : ""}`
+      return `${result}${warnings.length > 0 ? `${ACTIVITY_WARNINGS_PREFIX}${warnings.join("; ")}` : ""}`
     } catch (error) {
       const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
       if (warnings.length > 0)
-        throw new Error(
-          `${errorMessage(error)}\nActivity delivery warning(s): ${warnings.join("; ")}`,
-          { cause: error },
-        )
+        throw new Error(`${errorMessage(error)}${ACTIVITY_WARNINGS_PREFIX}${warnings.join("; ")}`, {
+          cause: error,
+        })
       throw error
     } finally {
       monitor.dispose()
