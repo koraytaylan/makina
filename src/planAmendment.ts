@@ -180,7 +180,6 @@ async function refundInterruptedEscalation(
   const interrupted =
     isSessionLostError(error) ||
     error instanceof IntegrationReviewStoppedError ||
-    deps.signal?.aborted === true ||
     (await runStopRequested(deps))
   if (!interrupted) return
   if (!(await restoreCheckout(integrationWorktree, before, { allowDetached: false }))) return
