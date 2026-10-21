@@ -567,7 +567,7 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
     mode: PRIVATE_FILE_MODE,
   })
   // Merged trees are preflighted; advance each checkout with its head and the base as parents.
-  await forEachSequentially(checkouts, (checkout) => advanceCheckout(checkout, base, checkout.tree))
+  await forEachSequentially(checkouts, (checkout) => advanceCheckout(checkout, base))
   // A verified crash-window landing is adopted as the completion the checkpoint missed.
   for (const [id, landingOid] of adopted)
     checkpoint.tasks[id] = { ...checkpoint.tasks[id]!, stage: "done", landingOid }
@@ -912,24 +912,28 @@ async function runNotesBlob(root: string, head: string, context: RecoveryContext
 }
 
 /**
- * Whether every checkout already holds its merged tree and descends from `base`;
+ * Whether a checkout already holds its merged tree and descends from `base`;
  * an equal tree alone is not current, because the factory refuses to reattach a
  * plan branch that does not descend from the pinned base.
  */
+async function checkoutCurrent(
+  root: string,
+  checkout: RecoveryCheckout,
+  base: string,
+): Promise<boolean> {
+  return (
+    checkout.tree === (await revParse(root, `${checkout.head}^{tree}`)) &&
+    (await isAncestor(root, base, checkout.head))
+  )
+}
+
 async function checkoutsCurrent(
   root: string,
   checkouts: RecoveryCheckout[],
   base: string,
 ): Promise<boolean> {
-  return (
-    await Promise.all(
-      checkouts.map(
-        async (checkout) =>
-          checkout.tree === (await revParse(root, `${checkout.head}^{tree}`)) &&
-          (await isAncestor(root, base, checkout.head)),
-      ),
-    )
-  ).every(Boolean)
+  const current = await Promise.all(checkouts.map((c) => checkoutCurrent(root, c, base)))
+  return current.every(Boolean)
 }
 
 /**
@@ -1029,37 +1033,28 @@ async function assertNoGitOperation(path: string): Promise<void> {
 }
 
 /**
- * Fast-forward a checkout to `tree` on a commit whose parents are its head and
- * `base`. The commit is written even when the tree is unchanged unless the head
- * already descends from `base`, so a recovered checkout always has the pinned
- * base in its history.
+ * Fast-forward a checkout to its merged tree on a commit whose parents are its
+ * head and `base`, unless it is already {@link checkoutCurrent}, so a recovered
+ * checkout always has the pinned base in its history.
  */
-async function advanceCheckout(
-  checkout: RecoveryCheckout,
-  base: string,
-  tree: string,
-): Promise<void> {
+async function advanceCheckout(checkout: RecoveryCheckout, base: string): Promise<void> {
   if (
     (await revParse(checkout.path, "HEAD")) !== checkout.head ||
     !(await statusClean(checkout.path))
   ) {
     throw new Error(`refused: checkout changed during recovery: ${checkout.path}`)
   }
-  if (
-    (await revParse(checkout.path, "HEAD^{tree}")) === tree &&
-    (await isAncestor(checkout.path, base, checkout.head))
-  )
-    return
+  if (await checkoutCurrent(checkout.path, checkout, base)) return
   // The checkout head stays first parent so the fast-forward keeps its first-parent history.
   const commit = await commitTree(
     checkout.path,
-    tree,
+    checkout.tree,
     [checkout.head, base],
     "fix(factory): recover published plan baseline",
   )
   await gitOk(checkout.path, ["merge", "--ff-only", commit])
   if (
-    (await revParse(checkout.path, "HEAD^{tree}")) !== tree ||
+    (await revParse(checkout.path, "HEAD^{tree}")) !== checkout.tree ||
     !(await statusClean(checkout.path))
   ) {
     throw new Error(`recovery verification failed: ${checkout.path}`)
