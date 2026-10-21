@@ -66,7 +66,7 @@ describe("plan number formatting and matching", () => {
   test("matchesPlanNumber selects by decimal number, never by name prefix", () => {
     expect(matchesPlanNumber("0004-add-math", "4")).toBe(true)
     expect(matchesPlanNumber("0004-add-math", "0004")).toBe(true)
-    expect(matchesPlanNumber("0004-add-math", "00004")).toBe(false)
+    expect(matchesPlanNumber("0004-add-math", "00004")).toBe(true)
     expect(matchesPlanNumber("0004-add-math", "5")).toBe(false)
     expect(matchesPlanNumber("0001-auth-core", "0001-auth")).toBe(false)
   })

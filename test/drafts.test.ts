@@ -89,6 +89,7 @@ describe("draft argument matching", () => {
     expect(matchDraftNames(drafts, "4", staging)).toEqual(["0004-add-math"])
     expect(matchDraftNames(drafts, "0005", staging)).toEqual(["0005-other"])
     expect(matchDraftNames(drafts, "04", staging)).toEqual(["0004-add-math"])
+    expect(matchDraftNames(drafts, "00004", staging)).toEqual(["0004-add-math"])
   })
 
   test("matches by a path inside the staging area", () => {
@@ -106,8 +107,6 @@ describe("draft argument matching", () => {
 
   test("unknown arguments match nothing", () => {
     expect(matchDraftNames(drafts, "9999", staging)).toEqual([])
-    // Longer than the plan-number width: no four-digit draft can carry it as its prefix.
-    expect(matchDraftNames(drafts, "00004", staging)).toEqual([])
     expect(matchDraftNames(drafts, "nope", staging)).toEqual([])
     // A non-numeric argument never selects by number prefix.
     expect(matchDraftNames(drafts, "0004-add", staging)).toEqual([])

@@ -2,12 +2,8 @@ import type { Dirent, Stats } from "node:fs"
 import { readdir, stat } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { isAbsentPathError } from "./fsPath.ts"
-import {
-  decimalArgumentPattern,
-  leadingZerosPattern,
-  PLAN_NUMBER_WIDTH,
-  planDirectoryPattern,
-} from "./patterns.ts"
+import { decimalArgumentPattern, PLAN_NUMBER_WIDTH, planDirectoryPattern } from "./patterns.ts"
+import { canonicalPlanNumber } from "./planNumbers.ts"
 import {
   canonicalCheckoutChild,
   PLAN_RECORDS_ROOT,
@@ -61,7 +57,7 @@ export async function resolvePlanDir(root: string, arg: string): Promise<string>
   if (numbered) {
     return containedPlan(root, numbered)
   }
-  const numberedLookup = decimal ? `, ${PLAN_RECORDS_ROOT}/${planNumber(arg)}-*` : ""
+  const numberedLookup = decimal ? `, ${PLAN_RECORDS_ROOT}/${canonicalPlanNumber(arg)}-*` : ""
   throw new Error(
     `plan directory not found: '${arg}' (looked for ${direct}, ${planRecordDir(arg)}${numberedLookup})`,
   )
@@ -93,11 +89,6 @@ async function tryDirectory(path: string): Promise<string | undefined> {
   return stats.isDirectory() ? path : undefined
 }
 
-/** A decimal numeral without leading zeros, padded to the plan-number width. */
-function planNumber(numeral: string): string {
-  return numeral.replace(leadingZerosPattern, "").padStart(PLAN_NUMBER_WIDTH, "0")
-}
-
 /** Whether a docs/plans entry is a plan directory, following a symlink to one. */
 async function planDirectory(plansDir: string, entry: Dirent): Promise<boolean> {
   if (!planDirectoryPattern.test(entry.name)) {
@@ -117,7 +108,7 @@ async function planDirectory(plansDir: string, entry: Dirent): Promise<boolean> 
  */
 async function numberedPlan(root: string, arg: string): Promise<string | undefined> {
   const directory = plansDirPath(root)
-  const wanted = planNumber(arg)
+  const wanted = canonicalPlanNumber(arg)
   const entries = await readdir(directory, { withFileTypes: true }).catch((error: unknown) => {
     if (isAbsentPathError(error)) {
       return []
@@ -125,7 +116,7 @@ async function numberedPlan(root: string, arg: string): Promise<string | undefin
     throw error
   })
   const numbered = entries.filter(
-    (entry) => planNumber(entry.name.slice(0, PLAN_NUMBER_WIDTH)) === wanted,
+    (entry) => canonicalPlanNumber(entry.name.slice(0, PLAN_NUMBER_WIDTH)) === wanted,
   )
   const flags = await Promise.all(numbered.map((entry) => planDirectory(directory, entry)))
   // Default sort compares UTF-16 code units, which is locale-independent.

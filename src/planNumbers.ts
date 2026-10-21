@@ -3,7 +3,12 @@
  * arguments, and allocating the next free number under docs/plans/.
  */
 import { readdir } from "node:fs/promises"
-import { decimalArgumentPattern, PLAN_NUMBER_WIDTH, planDirectoryPattern } from "./patterns.ts"
+import {
+  decimalArgumentPattern,
+  leadingZerosPattern,
+  PLAN_NUMBER_WIDTH,
+  planDirectoryPattern,
+} from "./patterns.ts"
 import { plansDirPath } from "./planPaths.ts"
 
 const DECIMAL_RADIX = 10
@@ -55,13 +60,16 @@ export function nextPlanNumber(plans: string[]): string {
   return formatPlanNumber(highest + 1)
 }
 
+/** A decimal numeral without leading zeros, padded to the plan-number width: `00004` is `0004`. */
+export function canonicalPlanNumber(numeral: string): string {
+  return numeral.replace(leadingZerosPattern, "").padStart(PLAN_NUMBER_WIDTH, "0")
+}
+
 /**
  * Whether `arg` is a decimal plan number naming the `NNNN-slug` plan `name`,
- * such as `4` or `0004` for `0004-add-math`. Non-numeric arguments never match,
- * so a name like `0001-auth` cannot select `0001-auth-core` by prefix.
+ * such as `4`, `0004` or `00004` for `0004-add-math`. Non-numeric arguments
+ * never match, so a name like `0001-auth` cannot select `0001-auth-core` by prefix.
  */
 export function matchesPlanNumber(name: string, arg: string): boolean {
-  return (
-    decimalArgumentPattern.test(arg) && name.startsWith(`${arg.padStart(PLAN_NUMBER_WIDTH, "0")}-`)
-  )
+  return decimalArgumentPattern.test(arg) && name.startsWith(`${canonicalPlanNumber(arg)}-`)
 }
