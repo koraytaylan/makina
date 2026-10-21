@@ -12,6 +12,7 @@ import {
   integrationFixPacket,
   planAmendmentPacket,
   repairPacket,
+  resolveConflictPacket,
   reviewBriefPacket,
   verdictRetryPacket,
 } from "../src/prompts.ts"
@@ -356,6 +357,23 @@ describe("role execution authority", () => {
     expect(packets.task).not.toContain("Finish related edits")
     expect(packets.task).toContain("never modify the working tree")
     expect(developBriefPacket(input)).toContain("edit tools for implementation")
+  })
+})
+
+/** The phrase every reply-format instruction in a role packet begins with. */
+const REPLY_INSTRUCTION = "Reply with"
+/** Segments produced by splitting text that contains exactly one reply instruction. */
+const SINGLE_INSTRUCTION_PARTS = 2
+
+describe("conflict resolution packet", () => {
+  test("defers its reply format to the appended developer report contract", () => {
+    const conflict = resolveConflictPacket(["src/a.ts", "src/b.ts"], "/work/task")
+    expect(conflict).toContain("- src/a.ts\n- src/b.ts")
+    expect(conflict).not.toContain(REPLY_INSTRUCTION)
+    expect(conflict).toContain("implementation report's summary")
+    const combined = `${conflict}\n\n${developBriefPacket(input)}`
+    expect(combined.split(REPLY_INSTRUCTION)).toHaveLength(SINGLE_INSTRUCTION_PARTS)
+    expect(combined).toContain("Reply with ONLY one fenced JSON object")
   })
 })
 

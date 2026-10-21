@@ -442,7 +442,7 @@ export function resolveConflictPacket(files: string[], worktree: string): string
   return `Landing this task onto the plan branch conflicted in these files under the task worktree: ${worktree} — paths relative to it:
 ${files.map((f) => `- ${f}`).join("\n")}
 
-Resolve the conflict markers by editing those files under the task worktree to the correct merged content. Do NOT run git commands; the host completes the merge once the files are resolved. Reply with the files you resolved.`
+Resolve the conflict markers by editing those files under the task worktree to the correct merged content. Do NOT run git commands; the host completes the merge once the files are resolved. List the resolved files in the implementation report's summary.`
 }
 
 /** The integration review material shared by both packet variants. */
