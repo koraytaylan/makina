@@ -3,8 +3,11 @@ import type { RGBA } from "@opentui/core"
 import { createEffect, createSignal, onCleanup, Show } from "solid-js"
 import { checkoutRoot, RUN_STATE_LABELS, type RunState } from "./dashboard.ts"
 import { truncateReason } from "./dashboardWaves.ts"
-import type { FactoryProgress as FactoryProgressInfo } from "./factoryProgress.ts"
-import { loadFactoryProgress, renderProgress } from "./factoryProgress.ts"
+import {
+  type FactoryProgressSnapshot,
+  loadFactoryProgress,
+  renderProgress,
+} from "./factoryProgress.ts"
 import { ignoreRejection } from "./noop.ts"
 import { formatRemaining } from "./progress.ts"
 import { invokingLocation } from "./tuiCommand.ts"
@@ -42,7 +45,7 @@ interface ProgressPalette {
  * an unreadable plan record need attention rather than looking healthy.
  */
 function progressColor(
-  progress: Pick<FactoryProgressInfo, "phase" | "readError">,
+  progress: Pick<FactoryProgressSnapshot, "phase" | "readError">,
   accent: Color,
   palette: ProgressPalette,
 ): Color {
@@ -59,7 +62,7 @@ function progressColor(
 
 /** Poll local session-owned state without letting overlapping or obsolete reads replace the display. */
 function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
-  const [progress, setProgress] = createSignal<FactoryProgressInfo>()
+  const [progress, setProgress] = createSignal<FactoryProgressSnapshot>()
   let generation = 0
 
   createEffect(() => {
@@ -72,7 +75,7 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
     setProgress(undefined)
     if (!sessionId) return
 
-    const publish = (next: FactoryProgressInfo | undefined): void => {
+    const publish = (next: FactoryProgressSnapshot | undefined): void => {
       if (!disposed && current === generation) setProgress(next)
     }
     // Run state lives under the checkout root even when the session opened a subdirectory;
@@ -120,7 +123,7 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
  * colored by phase.
  */
 function TaskProgressBar(props: {
-  progress: FactoryProgressInfo
+  progress: FactoryProgressSnapshot
   accent: Color
   palette: ProgressPalette
 }) {
@@ -133,7 +136,7 @@ function TaskProgressBar(props: {
   )
 }
 
-function progressLabel(progress: FactoryProgressInfo): string {
+function progressLabel(progress: FactoryProgressSnapshot): string {
   // Once every task is accepted, the same bar tracks the integration work that remains.
   const activity =
     progress.activity && progress.completed >= progress.total ? progress.activity : undefined

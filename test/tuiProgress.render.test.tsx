@@ -4,7 +4,7 @@ import { RGBA } from "@opentui/core"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal, Show } from "solid-js"
-import type { FactoryProgress as FactoryProgressInfo } from "../src/factoryProgress.ts"
+import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
 import { FactoryProgress, TaskProgressBar } from "../src/factoryProgressView.tsx"
 
 const progressModule = await import("../src/factoryProgress.ts")
@@ -25,7 +25,7 @@ const REASON_LIMIT = 80
 const LONG_REASON_CHARS = 100
 const WIDE_FRAME_WIDTH = 140
 
-const INITIAL_PROGRESS: FactoryProgressInfo = {
+const INITIAL_PROGRESS: FactoryProgressSnapshot = {
   slug: "0001-progress",
   phase: "running",
   completed: 3,
@@ -33,12 +33,14 @@ const INITIAL_PROGRESS: FactoryProgressInfo = {
 }
 
 function deferredProgress() {
-  let resolve: (value: FactoryProgressInfo | undefined) => void = () => undefined
+  let resolve: (value: FactoryProgressSnapshot | undefined) => void = () => undefined
   let reject: (error: Error) => void = () => undefined
-  const promise = new Promise<FactoryProgressInfo | undefined>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise
-    reject = rejectPromise
-  })
+  const promise = new Promise<FactoryProgressSnapshot | undefined>(
+    (resolvePromise, rejectPromise) => {
+      resolve = resolvePromise
+      reject = rejectPromise
+    },
+  )
   return { promise, resolve, reject }
 }
 

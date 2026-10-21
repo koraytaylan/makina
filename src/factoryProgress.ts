@@ -13,7 +13,7 @@ import { type FactoryActivity, readFactoryActivity } from "./progress.ts"
 import type { Checkpoint } from "./types.ts"
 
 /** Most recent session-owned local run, including terminal and interrupted state. */
-export interface FactoryProgress extends TaskCompletionCounts {
+export interface FactoryProgressSnapshot extends TaskCompletionCounts {
   slug: string
   phase: RunState
   /** Last stop or failure cause, or why the run lock could not be verified. */
@@ -38,7 +38,7 @@ const ACTIVE_PHASES: ReadonlySet<RunState> = new Set(["running", "integrating"])
 export async function loadFactoryProgress(
   root: string,
   sessionId: string,
-): Promise<FactoryProgress | undefined> {
+): Promise<FactoryProgressSnapshot | undefined> {
   const checkpoints = await Promise.all(
     (await factoryRunSlugs(root)).map((slug) => loadCheckpoint(root, slug).catch(() => undefined)),
   )
