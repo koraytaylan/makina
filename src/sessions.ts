@@ -7,8 +7,10 @@
  * which delegate to nested role children pinned to a model override or the
  * main chat's selection.
  * Synthetic milestones do not wake the orchestrator, and completed children
- * retain their transcripts; implementation results return through the main
- * conversation's host-managed factory tool.
+ * retain their transcripts; the host-owned implement tool returns once the
+ * background run is admitted, and the verified final report is later delivered
+ * to the invoking conversation as a REPORT_FRAME relay prompt through
+ * notifier().report.
  */
 
 import { setTimeout as delay } from "node:timers/promises"
