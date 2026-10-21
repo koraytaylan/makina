@@ -4,7 +4,7 @@ import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Registration } from "@opencode/plugin/promise/registration"
 import type { ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
-import { startApprovalControl } from "./approvalControl.ts"
+import { type ApprovalControl, startApprovalControl } from "./approvalControl.ts"
 import { approvePlan, preselectLegacyDraft, startPlanAuthor } from "./author.ts"
 import {
   abortBackgroundRun,
@@ -1685,12 +1685,14 @@ function addApprovalCommand(editor: CommandEditor, dependencies: ApprovalDepende
 
 /**
  * Admit an explicitly selected approval as host-owned background work: the
- * command returns once the checkout is resolved and a planning branch or,
- * behind the explicit legacy prefix, a staged draft is selected read-only; the
- * proof run continues under the plugin lifetime and the kill switch, and the
- * verified report is delivered to the invoking conversation when it settles. A
- * selection refusal is reported directly, without a "started" notice, and the
- * started notice always precedes the outcome.
+ * command returns once the checkout is resolved, a planning branch or, behind
+ * the explicit legacy prefix, a staged draft is selected read-only, and the
+ * approval is registered with the kill switch; the proof run continues under
+ * the plugin lifetime and that control, and the verified report is delivered
+ * to the invoking conversation when it settles. Registration precedes the
+ * "started" notice, so a `/makina-stop` prompted by that notice always finds
+ * the approval. A selection or registration refusal is reported directly,
+ * without a "started" notice, and the started notice always precedes the outcome.
  */
 async function approvalCommand(
   dependencies: ApprovalDependencies,
@@ -1700,6 +1702,7 @@ async function approvalCommand(
   const arg = commandArgument(input.prompt.text, approveCommandPrefixPattern)
   const notify = notifier(api, input.sessionID)
   let root: string
+  let control: ApprovalControl
   try {
     lifetime.signal.throwIfAborted()
     root = await sessionDirectory(api, input.sessionID)
@@ -1709,6 +1712,10 @@ async function approvalCommand(
     } else {
       selectPlanningRecord(await listPlanningRecords(root), arg)
     }
+    control = await startApprovalControl(root, lifetime.signal, {
+      onCleanupFailure: (step, error) =>
+        log(`plan approval cleanup failed (${step}): ${errorMessage(error)}`),
+    })
   } catch (error) {
     await reportApprovalFailure(dependencies, input.sessionID, error)
     return
@@ -1720,8 +1727,14 @@ async function approvalCommand(
     .catch((error: unknown) => log(`plan approval notice failed: ${errorMessage(error)}`))
   ignoreRejection(
     lifetime.hold(
-      settleApproval(dependencies, { root, arg, sessionID: input.sessionID, started }).catch(
-        (error: unknown) => log(`plan approval report delivery failed: ${errorMessage(error)}`),
+      settleApproval(dependencies, {
+        root,
+        arg,
+        sessionID: input.sessionID,
+        started,
+        control,
+      }).catch((error: unknown) =>
+        log(`plan approval report delivery failed: ${errorMessage(error)}`),
       ),
     ),
   )
@@ -1731,28 +1744,26 @@ async function approvalCommand(
 /** Explicit selection prefix for publishing a legacy external draft instead of a planning branch. */
 const LEGACY_APPROVAL_PREFIX = "legacy/"
 
-/** One admitted approval: its checkout, selection and report destination. */
+/** One admitted approval: its checkout, selection, report destination and kill-switch control. */
 interface ApprovalRequest {
   root: string
   arg: string
   sessionID: string
   /** The "started" notice; the outcome is delivered only after it settles, so it never precedes it. */
   started: Promise<void>
+  /** Registered before the started notice; {@link settleApproval} owns and disposes it. */
+  control: ApprovalControl
 }
 
-/** Run one approval under its kill-switch control and display its outcome as a notice. */
+/** Run one approval under its registered kill-switch control and display its outcome as a notice. */
 async function settleApproval(
   dependencies: ApprovalDependencies,
   request: ApprovalRequest,
 ): Promise<void> {
-  const { api, log, lifetime } = dependencies
-  const { root, arg, sessionID, started } = request
+  const { api, log } = dependencies
+  const { root, arg, sessionID, started, control } = request
   let report: string
   try {
-    const control = await startApprovalControl(root, lifetime.signal, {
-      onCleanupFailure: (step, error) =>
-        log(`plan approval cleanup failed (${step}): ${errorMessage(error)}`),
-    })
     try {
       report = arg.startsWith(LEGACY_APPROVAL_PREFIX)
         ? await approvePlan({

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -1669,6 +1669,62 @@ test("a plugin unload cancels a background plan approval before anything lands",
     })
     expect(descriptions().slice(before)).toEqual([failure])
     expect(await revParse(root, "HEAD")).toBe(base)
+  } finally {
+    if (previousStateHome === undefined) {
+      delete process.env.XDG_STATE_HOME
+    } else {
+      process.env.XDG_STATE_HOME = previousStateHome
+    }
+    await removeFixtures([stateHome])
+  }
+})
+
+/** Records the approval locks present at the instant the "started" notice reaches the host. */
+class LockSnapshotSessions extends CommandSessions {
+  /** Lock files seen when the started notice was delivered; undefined until then. */
+  locksAtStart?: string[]
+
+  constructor(private readonly controlDir: string) {
+    super()
+  }
+
+  override synthetic(input: Record<string, unknown>): Promise<unknown> {
+    if (this.locksAtStart === undefined && String(input.text).includes("approval started")) {
+      // Synchronous, so the approval cannot register or dispose between the notice and the read.
+      this.locksAtStart = existsSync(this.controlDir)
+        ? readdirSync(this.controlDir).filter((name) => name.endsWith(".lock"))
+        : []
+    }
+    return super.synthetic(input)
+  }
+}
+
+test("an approval is registered with the kill switch before its started notice is sent", async () => {
+  await repository()
+  const previousStateHome = process.env.XDG_STATE_HOME
+  const stateHome = await mkdtemp(join(tmpdir(), "makina-command-state-"))
+  process.env.XDG_STATE_HOME = stateHome
+  try {
+    await reviewedPlanningBranch()
+    const api = new LockSnapshotSessions(approvalControlDir(await repositoryIdentity(root)))
+    const logs: string[] = []
+    const { commands, dispose } = await command(api, true, undefined, {
+      setup: { log: (message: string) => logs.push(message) },
+    })
+    try {
+      await runCommand(commands, "makina-plan-approve", {
+        text: `/makina-plan-approve plans/${APPROVAL_SLUG}`,
+      })
+      // A /makina-stop prompted by the notice therefore always finds the approval.
+      expect(api.locksAtStart).toHaveLength(1)
+      expect(
+        await eventually(() => logs.some((line) => line.startsWith("plan approval finished:"))),
+      ).toBe(true)
+      // The control was disposed before the outcome was logged.
+      expect(await liveApprovals(root)).toEqual([])
+    } finally {
+      await dispose()
+    }
   } finally {
     if (previousStateHome === undefined) {
       delete process.env.XDG_STATE_HOME
