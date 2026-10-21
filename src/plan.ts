@@ -1156,6 +1156,28 @@ export function withFrontmatter(text: string, updates: Record<string, string>): 
 }
 
 /**
+ * {@link withFrontmatter} for a document that may have no frontmatter block yet:
+ * a block-less document first gains an immediately closed block (`---` then
+ * `---`) in `eol`, which the first update opens. The single way the host adds
+ * a block, so every writer produces the bytes integrity masking expects.
+ * @param eol The document's own line ending; a block-less document carries no
+ *   delimiter to read it from, so the caller supplies it.
+ * @returns The text unchanged when it has no block and there is nothing to add.
+ */
+export function withFrontmatterBlock(
+  text: string,
+  updates: Record<string, string>,
+  eol: "\r\n" | "\n",
+): string {
+  if (frontmatterHeaderPattern.test(text)) {
+    return withFrontmatter(text, updates)
+  }
+  return Object.keys(updates).length === 0
+    ? text
+    : withFrontmatter(`---${eol}---${eol}${text}`, updates)
+}
+
+/**
  * The frontmatter updates recording a task as landed, for {@link withFrontmatter}:
  * `status: done` and its landing commit as a quoted `merged_as` scalar.
  */

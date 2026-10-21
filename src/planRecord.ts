@@ -8,7 +8,7 @@ import {
   normalizePlanStatus,
   normalizeTaskStatus,
   readFrontmatter,
-  withFrontmatter,
+  withFrontmatterBlock,
 } from "./plan.ts"
 import {
   PLAN_DOCUMENTS,
@@ -285,12 +285,7 @@ export function repairedPlanDocument(
   const eol = documentLineEnding(approved)
   let text = approved
   if (Object.keys(updates).length > 0) {
-    text = withFrontmatter(
-      // An immediately closed block in the document's own line ending: its first key opens it,
-      // as writeStatusMarker writes it.
-      frontmatterHeaderPattern.test(text) ? text : `---${eol}---${eol}${text}`,
-      updates,
-    )
+    text = withFrontmatterBlock(text, updates, eol)
   }
   if (kind !== "status") {
     return text

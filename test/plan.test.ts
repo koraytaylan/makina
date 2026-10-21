@@ -17,6 +17,7 @@ import {
   readFrontmatter,
   validatePlan,
   withFrontmatter,
+  withFrontmatterBlock,
 } from "../src/plan.ts"
 
 /** Bytes in a SHA-1 object id, each spelled as two hex digits. */
@@ -374,6 +375,20 @@ describe("frontmatter updates", () => {
       "---\r\nid: a\r\nstatus: done\r\n---\r\nbody\r\n",
     )
   })
+})
+
+test("a block-less document gains one host-shaped block in its own line ending", () => {
+  expect(withFrontmatterBlock("# T\nbody\n", { status: "done" }, "\n")).toBe(
+    "---\nstatus: done\n---\n# T\nbody\n",
+  )
+  expect(withFrontmatterBlock("# T\r\n", { status: "done", merged_as: '"a"' }, "\r\n")).toBe(
+    '---\r\nstatus: done\r\nmerged_as: "a"\r\n---\r\n# T\r\n',
+  )
+  expect(withFrontmatterBlock("# T\n", {}, "\n")).toBe("# T\n")
+  const framed = "---\nid: a\nstatus: todo\n---\nbody"
+  expect(withFrontmatterBlock(framed, { status: "done" }, "\r\n")).toBe(
+    withFrontmatter(framed, { status: "done" }),
+  )
 })
 
 test("a quoted key is replaced by one canonical bare line, never duplicated", () => {

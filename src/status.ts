@@ -6,7 +6,6 @@ import {
   completeStatusPattern,
   factoryRunsHeadingPattern,
   failedStatusPattern,
-  frontmatterHeaderPattern,
   planDirectoryPattern,
   planStatusBulletPattern,
   rollupStatusLinkPattern,
@@ -21,7 +20,7 @@ import {
   frontmatterFailure,
   normalizePlanStatus,
   readFrontmatter,
-  withFrontmatter,
+  withFrontmatterBlock,
 } from "./plan.ts"
 import {
   PLAN_ROLLUP_RECORD,
@@ -167,11 +166,7 @@ export async function writeStatusMarker(
   if (text === undefined) {
     return
   }
-  const eol = documentLineEnding(text)
-  const updated = frontmatterHeaderPattern.test(text)
-    ? withFrontmatter(text, { status })
-    : `---${eol}status: ${status}${eol}---${eol}${text}`
-  await writeFile(path, updated)
+  await writeFile(path, withFrontmatterBlock(text, { status }, documentLineEnding(text)))
 }
 
 /**
