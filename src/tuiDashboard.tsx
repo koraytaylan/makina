@@ -1334,7 +1334,7 @@ function admissionObserved(plan: DashboardPlan, admission: RunAdmission): boolea
   )
 }
 
-/** The dashboard and plan a run press targets, with the reload that observes its admission. */
+/** The dashboard and plan a run or stop press targets, with the reload that observes its effect. */
 interface DashboardRunRequest {
   props: MakinaDashboardProps
   plan: DashboardPlan
@@ -1506,11 +1506,7 @@ async function runSessionId(
   return created.id
 }
 
-async function requestDashboardStop(options: {
-  props: MakinaDashboardProps
-  plan: DashboardPlan
-  reload: DashboardReload
-}): Promise<void> {
+async function requestDashboardStop(options: DashboardRunRequest): Promise<void> {
   const { props, plan, reload } = options
   if (!canRequestStop(plan)) {
     return
