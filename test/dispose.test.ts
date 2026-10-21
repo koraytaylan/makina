@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { disposeInOrder, failAfterCleanup } from "../src/dispose.ts"
+import { aggregateFailures, disposeInOrder, failAfterCleanup } from "../src/dispose.ts"
 
 test("ordered cleanup runs every later step after a failing one and still rejects", async () => {
   const order: string[] = []
@@ -94,4 +94,13 @@ test("a failing cleanup keeps the original failure first beside the cleanup fail
   const cleanup = aggregate.errors[1] as AggregateError
   expect(cleanup.message).toBe("makina session adapter cleanup failed: hook release failed")
   expect(cleanup.errors).toEqual([leak])
+})
+
+test("aggregated failures keep every cause in order and name each one after the prefix", () => {
+  expect(aggregateFailures([], "factory workers failed")).toBeUndefined()
+  const first = new Error("first worker crashed")
+  const failure = aggregateFailures([first, "plain reason"], "factory workers failed")
+  expect(failure).toBeInstanceOf(AggregateError)
+  expect(failure?.errors).toEqual([first, "plain reason"])
+  expect(failure?.message).toBe("factory workers failed: first worker crashed; plain reason")
 })

@@ -11,6 +11,7 @@ import {
 import { CHECKPOINT_FILE, factoryDir, factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
+import { aggregateFailures } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { finishAfterTurn, implementingArchitectRules, settled } from "./factoryContext.ts"
 import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
@@ -331,11 +332,8 @@ export class RepairDriver implements TaskDriver {
       if (result.status === "fulfilled") this.children.delete(ids[index]!)
       else failures.push(result.reason)
     })
-    if (failures.length)
-      throw new AggregateError(
-        failures,
-        `repair worker cleanup failed: ${failures.map(errorMessage).join("; ")}`,
-      )
+    const failure = aggregateFailures(failures, "repair worker cleanup failed")
+    if (failure) throw failure
   }
 }
 

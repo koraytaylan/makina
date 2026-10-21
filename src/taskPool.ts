@@ -1,4 +1,4 @@
-import { errorMessage } from "./errorMessage.ts"
+import { aggregateFailures } from "./dispose.ts"
 import {
   type FactoryDeps,
   runStopRequested,
@@ -38,13 +38,11 @@ export async function runTaskWorkers(deps: FactoryDeps, context: TaskPoolContext
     () => runTaskWorker(deps, context),
   )
   const results = await Promise.allSettled(workers)
-  const failures = results.filter((result) => result.status === "rejected")
-  if (failures.length > 0) {
-    throw new AggregateError(
-      failures.map((failure) => failure.reason),
-      `factory workers failed: ${failures.map((failure) => errorMessage(failure.reason)).join("; ")}`,
-    )
-  }
+  const failures = results.flatMap((result) =>
+    result.status === "rejected" ? [result.reason] : [],
+  )
+  const failure = aggregateFailures(failures, "factory workers failed")
+  if (failure) throw failure
 }
 
 /** Claim dependency-ready tasks until stop or exhaustion; already claimed work finishes safely. */

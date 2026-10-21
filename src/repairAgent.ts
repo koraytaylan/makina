@@ -1,5 +1,6 @@
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { aggregateFailures } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { ReadinessModelLookup } from "./feasibility.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
@@ -277,11 +278,8 @@ export class RepairAgents {
       const failures = results.flatMap((result) =>
         result.status === "rejected" ? [result.reason] : [],
       )
-      if (failures.length)
-        throw new AggregateError(
-          failures,
-          `repair subagent cleanup failed: ${failures.map(errorMessage).join("; ")}`,
-        )
+      const failure = aggregateFailures(failures, "repair subagent cleanup failed")
+      if (failure) throw failure
     } finally {
       if (this.runs.get(parentId) === run) this.runs.delete(parentId)
     }
@@ -297,11 +295,11 @@ export class RepairAgents {
       result.status === "rejected" ? [result.reason] : [],
     )
     // Each reason is already a cancelRun AggregateError naming its own causes.
-    if (reasons.length)
-      throw new AggregateError(
-        reasons,
-        `repair subagent cleanup failed for ${reasons.length} run(s): ${reasons.map(errorMessage).join("; ")}`,
-      )
+    const failure = aggregateFailures(
+      reasons,
+      `repair subagent cleanup failed for ${reasons.length} run(s)`,
+    )
+    if (failure) throw failure
   }
 }
 

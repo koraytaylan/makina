@@ -1,4 +1,20 @@
 import { errorMessage } from "./errorMessage.ts"
+import { forEachSequentially } from "./sequential.ts"
+
+/**
+ * Combine collected cleanup failures into one error that keeps every cause and
+ * names each in its message, as `<prefix>: <first>; <second>…`.
+ * @param failures Every collected failure, in the order they should be reported.
+ * @param prefix Names the failed cleanup ahead of the joined failure messages.
+ * @returns The aggregate to throw, or `undefined` when nothing failed.
+ */
+export function aggregateFailures(
+  failures: readonly unknown[],
+  prefix: string,
+): AggregateError | undefined {
+  if (failures.length === 0) return
+  return new AggregateError(failures, `${prefix}: ${failures.map(errorMessage).join("; ")}`)
+}
 
 /**
  * Run teardown steps one after another in their given order. A failing step
@@ -13,19 +29,15 @@ export async function disposeInOrder(
 ): Promise<void> {
   const failures: unknown[] = []
   // Each step starts only after the previous one settles; teardown order is part of the contract.
-  await steps.reduce<Promise<void>>(async (previous, step) => {
-    await previous
+  await forEachSequentially(steps, async (step) => {
     try {
       await step()
     } catch (error) {
       failures.push(error)
     }
-  }, Promise.resolve())
-  if (failures.length > 0)
-    throw new AggregateError(
-      failures,
-      `${label} cleanup failed: ${failures.map(errorMessage).join("; ")}`,
-    )
+  })
+  const failure = aggregateFailures(failures, `${label} cleanup failed`)
+  if (failure) throw failure
 }
 
 /**
