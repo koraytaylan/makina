@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
+import { initTestRepository } from "./execution.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 
 let root = ""
@@ -28,7 +29,7 @@ let locationLookups = 0
 
 async function fixture(): Promise<Tool> {
   root = await mkdtemp(join(tmpdir(), "makina-plugin-validate-"))
-  await gitOk(root, ["init", "-q", "-b", "main"])
+  await initTestRepository(root)
   sessionLocations = {}
   locationLookups = 0
   const { context, tools } = pluginRegistry<Tool>({
@@ -131,8 +132,6 @@ execution_checks: ${JSON.stringify([
 # Plan
 `,
   )
-  await gitOk(root, ["config", "user.name", "test"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
   await gitOk(root, ["add", "."])
   await gitOk(root, ["commit", "-qm", "chore: plan fixture"])
   await mkdir(join(planDir, "execution"), { recursive: true })
