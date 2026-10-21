@@ -5,7 +5,6 @@ import {
   diffOmittingLockfiles,
   exitFailure,
   git,
-  gitOk,
   isLockfile,
   NO_MERGE_BASE_EXIT_CODE,
   OBJECT_ID_PATTERN,
