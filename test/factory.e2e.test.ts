@@ -5245,7 +5245,8 @@ test(
     const branchCommit = await revParse(h.root, "refs/heads/main")
     const tagObject = await revParse(h.root, "refs/tags/main")
     const taggedCommit = await revParse(h.root, "refs/tags/main^{commit}")
-    expect(new Set([branchCommit, tagObject, taggedCommit]).size).toBe(3)
+    expect(taggedCommit).not.toBe(branchCommit)
+    expect(tagObject).not.toBe(taggedCommit)
     // The fresh run pins the branch and its pre-fork recheck compares against
     // the branch too, so neither resolves to the tag or its commit.
     expect(await h.run()).toStartWith("completed:")
