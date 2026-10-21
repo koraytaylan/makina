@@ -54,6 +54,8 @@ const EMPTY_PLANNING_REVIEW = JSON.stringify({ findings: [] })
 const packetPathPattern = /ONLY docs\/plans\/([^/]+)\/tasks\/([^\s.]+\.md)/u
 const planOwnerPattern = /OWNER of docs\/plans\/([^/]+)\//u
 const worktreeEntryPattern = /^worktree /gmu
+/** The PLAN.md frontmatter line declaring the integration-scoped group check. */
+const groupChecksLinePattern = /^checks: \[\{name: group,.*\n/mu
 const omissionMarkerPattern = /\.\.\.\[\d+ characters omitted\]\.\.\./u
 const OVER_LIMIT_REPLY_WORDS = 1000
 /** No permission bits: reading the file fails with EACCES for a non-root test user. */
@@ -278,7 +280,9 @@ class PlanningApi implements SessionApi {
     if (!match) throw new Error("missing plan owner")
     const slug = match[1]
     await this.earlyRequests?.(session.id)
-    const dependency = slug.endsWith("math-ui") ? ["0001-math-core"] : []
+    // `driftDependencies` makes one math-ui pass drop its agreed prerequisite.
+    const drift = slug.endsWith("math-ui") && this.controls.delete("driftDependencies")
+    const dependency = slug.endsWith("math-ui") && !drift ? ["0001-math-core"] : []
     const path = join(session.directory, "docs", "plans", slug)
     await writeFile(
       join(path, "PLAN.md"),
@@ -327,12 +331,16 @@ class PlanningApi implements SessionApi {
   }
   /** Plan-record changes an architect makes after delegation, selected by controls. */
   private async disturbDelegatedPackets(path: string, text: string): Promise<void> {
-    // The first pass that corrects integration findings breaks the plan's static readiness.
+    // The first pass that corrects integration findings breaks the plan's static readiness
+    // while staying structurally valid: it drops the mandatory integration checks.
     if (
       text.includes("Clarify the public addition interface") &&
       this.controls.delete("breakFirstCorrection")
-    )
-      await writeFile(join(path, "PLAN.md"), "no frontmatter\n")
+    ) {
+      const planPath = join(path, "PLAN.md")
+      const plan = await readFile(planPath, "utf8")
+      await writeFile(planPath, plan.replace(groupChecksLinePattern, ""))
+    }
     if (this.controls.has("undelegatedPacket")) {
       await writeFile(join(path, "tasks", "0102-extra.md"), taskPacket())
     }
@@ -590,6 +598,53 @@ test(
         session.title.startsWith("Architect review: plan integration"),
       ),
     ).toHaveLength(2)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+/** The authoring feedback that restores math-ui's agreed prerequisite after a drift. */
+const RESTORE_MATH_UI_DEPENDENCIES = 'Restore agreed plan dependencies: ["0001-math-core"]'
+
+test(
+  "an architect pass that drifts from the agreed dependencies spends a round restoring them",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("driftDependencies")
+    const result = (await author(planner)) as { branch: string; reviewedCommit: string }
+    const uiPrompts = api.prompts.filter((text) =>
+      text.includes("OWNER of docs/plans/0002-math-ui/"),
+    )
+    expect(uiPrompts).toHaveLength(2)
+    expect(uiPrompts[0]).not.toContain(RESTORE_MATH_UI_DEPENDENCIES)
+    expect(uiPrompts[1]).toContain(RESTORE_MATH_UI_DEPENDENCIES)
+    const [record] = await listPlanningRecords(root)
+    expect(record.readyOid).toBe(result.reviewedCommit)
+    expect(
+      await gitOk(root, ["show", `${result.reviewedCommit}:docs/plans/0002-math-ui/PLAN.md`]),
+    ).toContain('depends_on: ["0001-math-core"]')
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a dependency restoration round counts against the plan review budget",
+  async () => {
+    const root = await fixture()
+    const path = join(root, ".makina/factory.toml")
+    const config = await readFile(path, "utf8")
+    await writeFile(
+      path,
+      config.replace("plan_critic_iterations = 2", "plan_critic_iterations = 1"),
+    )
+    await gitOk(root, ["add", ".makina/factory.toml"])
+    await gitOk(root, ["commit", "-qm", "test: single plan review round"])
+    const { planner, api } = plannerFor(root)
+    api.controls.add("driftDependencies")
+    await expect(author(planner)).rejects.toThrow(
+      `plan review budget exhausted for 0002-math-ui: ${RESTORE_MATH_UI_DEPENDENCIES}`,
+    )
+    expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
   },
   TEST_TIMEOUT_MS,
 )
