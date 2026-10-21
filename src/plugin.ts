@@ -37,7 +37,7 @@ import {
 } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { disposeInOrder, failAfterCleanup } from "./dispose.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { asRefusal, errorMessage, isRefusal, refusalReason } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import {
   ACTIVITY_WARNINGS_PREFIX,
@@ -94,7 +94,6 @@ import type { Checkpoint, FactoryConfig, ModelRef, Plan } from "./types.ts"
 type ModelLookup = (ref: ModelRef, directory: string, signal?: AbortSignal) => Promise<boolean>
 type Log = (message: string) => void
 /** Host refusal prefix dropped when a thrown refusal is relabelled "refused to start". */
-const refusalPrefixPattern = /^refused:\s*/u
 const MAX_AUTO_RESUME_ATTEMPTS = 3
 /** Lock polls while an unloaded predecessor drains; about 100 s in total with the backoff below. */
 const AUTO_RESUME_LOCK_RETRIES = 24
@@ -350,12 +349,7 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
  * like a refusal the factory returns, and anything else is a failure.
  */
 function resumeFailureCause(message: string): string {
-  return refusalPrefixPattern.test(message) ? refusedCause(message) : `failed: ${message}`
-}
-
-/** One `refused:` label for a refusal message, whether or not it already carries the prefix. */
-function refusedCause(message: string): string {
-  return `refused: ${message.replace(refusalPrefixPattern, "")}`
+  return isRefusal(message) ? asRefusal(message) : `failed: ${message}`
 }
 
 /** The resumable checkpoint most recently loaded for one resume, kept for its failure notice. */
@@ -546,7 +540,7 @@ async function startResumedRun(
   }
   if (admission.kind === "refused") {
     clearAutoResumeMarker(root, slug)
-    await noticeResumeNotStarted({ api, log, checkpoint, slug }, refusedCause(admission.message))
+    await noticeResumeNotStarted({ api, log, checkpoint, slug }, asRefusal(admission.message))
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
@@ -785,7 +779,7 @@ async function loadRunTarget(
     plan.relPath = await planRecordRelPath(root, plan)
     return { plan, config }
   } catch (error) {
-    throw new Error(refusedCause(errorMessage(error)), { cause: error })
+    throw new Error(asRefusal(errorMessage(error)), { cause: error })
   }
 }
 
@@ -1388,7 +1382,7 @@ function refusedStart(
   message: string,
   framed: (text: string) => { content: string },
 ): { content: string } {
-  if (refusalPrefixPattern.test(message)) return failedStart(new Error(message))
+  if (isRefusal(message)) return failedStart(new Error(message))
   return framed(message)
 }
 
@@ -1424,9 +1418,9 @@ async function cancelledStart(
  */
 function failedStart(error: unknown): { content: string } {
   const message = errorMessage(error)
-  if (error instanceof LockHeldError || refusalPrefixPattern.test(message)) {
+  if (error instanceof LockHeldError || isRefusal(message)) {
     return {
-      content: `Makina factory refused to start: ${message.replace(refusalPrefixPattern, "")}`,
+      content: `Makina factory refused to start: ${refusalReason(message)}`,
     }
   }
   return { content: `Makina factory failed: ${message}` }
@@ -1564,9 +1558,7 @@ async function implementCommand(api: SessionApi, input: CommandInvocation): Prom
     // and publication), so a target the tool would refuse never costs a model turn.
     await loadRunTarget(await sessionCheckoutRoot(api, input.sessionID), raw)
   } catch (error) {
-    await notify.notice(
-      `Makina implementation refused: ${errorMessage(error).replace(refusalPrefixPattern, "")}`,
-    )
+    await notify.notice(`Makina implementation refused: ${refusalReason(errorMessage(error))}`)
     return
   }
   try {

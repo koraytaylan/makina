@@ -7,7 +7,7 @@ import {
   planBranchName,
   saveCheckpoint,
 } from "./checkpoint.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { asRefusal, errorMessage } from "./errorMessage.ts"
 import {
   assertOwnedBranchCheckout,
   clearRunActivity,
@@ -240,7 +240,7 @@ async function structuralRefusal(deps: FactoryDeps): Promise<string | undefined>
     const precheck = await implementationPrecheck(deps.root, deps.plan, deps.config)
     return precheck.kind === "proceed" ? undefined : precheck.reason
   } catch (error) {
-    return refusalFromError(error)
+    return asRefusal(errorMessage(error))
   }
 }
 
@@ -404,20 +404,8 @@ async function preflightFactory(deps: FactoryDeps): Promise<string | undefined> 
   try {
     return await implementationReadiness(root, plan, config, { log, signal: deps.signal })
   } catch (error) {
-    return refusalFromError(error)
+    return asRefusal(errorMessage(error))
   }
-}
-
-/** Leading word of every admission refusal report. */
-const REFUSED_PREFIX = "refused: "
-
-/**
- * A thrown admission failure as one refusal report: an error that already
- * refuses keeps its own wording rather than gaining a second prefix.
- */
-function refusalFromError(error: unknown): string {
-  const message = errorMessage(error)
-  return message.startsWith(REFUSED_PREFIX) ? message : `${REFUSED_PREFIX}${message}`
 }
 
 /**
