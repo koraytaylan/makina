@@ -1441,14 +1441,12 @@ async function repairCommand(
   repairs: RepairAgents,
   input: CommandInvocation,
 ): Promise<void> {
-  const mode = input.delivery ?? "steer"
   try {
     const root = await sessionDirectory(api, input.sessionID)
     await repairs.start(root, input)
   } catch (error) {
-    await notifier(api, input.sessionID).report(
+    await notifier(api, input.sessionID).notice(
       `Makina repair handoff failed: ${errorMessage(error)}`,
-      mode,
     )
   }
 }

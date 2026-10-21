@@ -5,7 +5,6 @@ import { saveCheckpoint } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
 import { repairPacket } from "../src/prompts.ts"
 import { namedRepairPlans, repairPermissions } from "../src/repairDriver.ts"
-import { REPORT_FRAME } from "../src/sessions.ts"
 import { planStatusError } from "../src/status.ts"
 import {
   readOnlyArchitectRules,
@@ -64,6 +63,11 @@ async function fixture(options: Parameters<typeof repairHarness>[0] = {}) {
   const h = await repairHarness(options)
   cleanups.push(h.close)
   return h
+}
+
+/** The invoking chat's latest local notice, where a refused repair handoff is reported. */
+function lastNotice(h: Awaited<ReturnType<typeof fixture>>): string | undefined {
+  return h.synthetic.mock.calls.at(-1)?.[0].description
 }
 
 test.each(["", "/makina-repair", "makina-repair", " /MAKINA-REPAIR \n"])(
@@ -786,9 +790,8 @@ test.each(["non-repository", "missing location", "unavailable model", "missing s
     if (kind === "missing selection") h.setInfo({ location: { directory: h.root } })
     await h.invoke("audit", "queue")
     expect(h.create).not.toHaveBeenCalled()
-    expect(h.prompt.mock.calls.at(-1)?.[0].text).toStartWith(
-      `${REPORT_FRAME}\n\nMakina repair handoff failed:`,
-    )
+    expect(h.prompt).not.toHaveBeenCalled()
+    expect(lastNotice(h)).toStartWith("Makina repair handoff failed:")
   },
 )
 
@@ -811,7 +814,7 @@ test("only the invoking conversation can await feedback, and duplicate commands 
     "Repair orchestrator: Makina repair",
     "Architect: Makina repair",
   ])
-  expect(h.prompt.mock.calls.at(-1)?.[0].text).toContain("already pending")
+  expect(lastNotice(h)).toContain("already pending")
   expect(h.interrupt).not.toHaveBeenCalledWith(
     expect.objectContaining({ sessionID: "repair-child" }),
   )
@@ -831,7 +834,7 @@ test("an unclaimed coordinator is finished when the command is reissued, never b
   ])
   const stopped = h.interrupt.mock.calls.map(([input]) => input.sessionID)
   expect(stopped).toEqual(["repair-child"])
-  expect(h.prompt.mock.calls.at(-1)?.[0].text).not.toContain("already pending")
+  expect(lastNotice(h)).not.toContain("Makina repair handoff failed")
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   const orchestratorTurns = h.prompt.mock.calls.filter(
     ([input]) => input.sessionID === "repair-child",
@@ -843,7 +846,7 @@ test("coordination admission failure and cancellation stop the spawned orchestra
   const h = await fixture()
   h.prompt.mockRejectedValueOnce(new Error("coordination admission failed"))
   await h.invoke()
-  expect(h.prompt.mock.calls.at(-1)?.[0].text).toContain("coordination admission failed")
+  expect(lastNotice(h)).toContain("coordination admission failed")
   expect(h.interrupt).toHaveBeenCalled()
   await h.invoke()
   const cancellation = new AbortController()
@@ -1104,7 +1107,7 @@ test("a healthy sibling plan is accepted when the review covers every required t
 test("repair admission refuses a named plan that is not published, before spawning workers", async () => {
   const h = await fixture()
   await h.invoke("repair 0009-missing please")
-  expect(h.prompt.mock.calls.at(-1)?.[0].text).toContain(
+  expect(lastNotice(h)).toContain(
     "refused: repair names plan 0009-missing, which is not a published plan",
   )
   expect(h.create).not.toHaveBeenCalled()
@@ -1322,7 +1325,7 @@ test("a coordinator cleanup failure keeps a verified result and never blocks the
   expect(result.feedback).toContain("cleanup could not be confirmed")
   expect(result.feedback).toContain("host interrupt rejected")
   await h.invoke()
-  expect(h.prompt.mock.calls.at(-1)?.[0].text).not.toContain("already pending")
+  expect(lastNotice(h)).not.toContain("Makina repair handoff failed")
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
 })
 
@@ -1350,7 +1353,7 @@ test("a cleanup failure is appended to a failed repair outcome rather than repla
   expect(result.error).toContain("cleanup also failed")
   expect(result.error).toContain("host interrupt rejected")
   await h.invoke()
-  expect(h.prompt.mock.calls.at(-1)?.[0].text).not.toContain("already pending")
+  expect(lastNotice(h)).not.toContain("Makina repair handoff failed")
 })
 
 test("a superseding repair cancels the previous admission's pending model catalog lookups", async () => {
@@ -1379,10 +1382,10 @@ test("an admission failure is reported with its cleanup failure and the chat sta
   failCoordinatorInterrupt(h, ADMISSION_CLEANUP_FINISH)
   h.prompt.mockRejectedValueOnce(new Error("coordination admission failed"))
   await h.invoke()
-  const relayed = h.prompt.mock.calls.at(-1)?.[0].text
+  const relayed = lastNotice(h)
   expect(relayed).toContain("coordination admission failed")
   expect(relayed).toContain("cleanup also failed")
   await h.invoke()
-  expect(h.prompt.mock.calls.at(-1)?.[0].text).not.toContain("already pending")
+  expect(lastNotice(h)).not.toContain("Makina repair handoff failed")
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
 })
