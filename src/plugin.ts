@@ -94,7 +94,7 @@ import type { Checkpoint, FactoryConfig, ModelRef, Plan } from "./types.ts"
 
 type ModelLookup = (ref: ModelRef, directory: string, signal?: AbortSignal) => Promise<boolean>
 type Log = (message: string) => void
-/** Host refusal prefix dropped when a thrown refusal is relabelled "refused to start". */
+/** Host-reload auto-resume attempts per run; at this count the next instance reports manual resume instead. */
 const MAX_AUTO_RESUME_ATTEMPTS = 3
 /** Lock polls while an unloaded predecessor drains; about 100 s in total with the backoff below. */
 const AUTO_RESUME_LOCK_RETRIES = 24
