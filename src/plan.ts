@@ -401,8 +401,20 @@ export async function validatePlan(
     return { issues }
   }
   // Metadata and scope come from the same bytes; execution readiness is contextual, not parsing.
-  const architecture = architectureText ?? ""
-  return { plan: materializePlan({ planDir, planDoc, scope, architecture, tasks }), issues: [] }
+  return {
+    plan: {
+      dir: planDir,
+      relPath: planDir,
+      slug: basename(planDir),
+      dependsOn: planDoc.dependsOn,
+      status: planDoc.status,
+      scope,
+      architecture: architectureText ?? "",
+      tasks,
+      ...planDoc.proofs,
+    },
+    issues: [],
+  }
 }
 
 function planDirectoryIssue(planDir: string, error: NodeJS.ErrnoException): string {
@@ -426,27 +438,6 @@ async function readPlanFile(
   } catch (error) {
     issues.push(`${name} is unreadable (${errorCode(error)})`)
     return undefined
-  }
-}
-
-function materializePlan(source: {
-  planDir: string
-  planDoc: PlanDocument
-  scope: string
-  architecture: string
-  tasks: Task[]
-}): Plan {
-  const { planDir, planDoc, scope, architecture, tasks } = source
-  return {
-    dir: planDir,
-    relPath: planDir,
-    slug: basename(planDir),
-    dependsOn: planDoc.dependsOn,
-    status: planDoc.status,
-    scope,
-    architecture,
-    tasks,
-    ...planDoc.proofs,
   }
 }
 
