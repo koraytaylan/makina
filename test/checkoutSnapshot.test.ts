@@ -27,7 +27,7 @@ import {
   sharedGitStateChanges,
   snapshotEntry,
 } from "../src/checkoutSnapshot.ts"
-import { gitOk, revParse } from "../src/git.ts"
+import { commitAll, gitOk, revParse } from "../src/git.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
 
 const roots: string[] = []
@@ -36,25 +36,20 @@ afterEach(async () => {
   await removeFixtures(roots.splice(0))
 })
 
-async function commitAll(root: string, message: string): Promise<void> {
-  await gitOk(root, ["add", "-A"])
-  await gitOk(root, ["commit", "-q", "--no-verify", "-m", message])
-}
-
 async function repository(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "makina-checkout-state-"))
   roots.push(root)
   await initTestRepository(root)
   await writeFile(join(root, ".gitignore"), "out/\n")
   await writeFile(join(root, "input"), "original\n")
-  await commitAll(root, "test: seed the checkout")
+  await commitAll(root, "test: seed the checkout", { withoutHooks: true })
   return root
 }
 
 /** Commit an edit, leave an untracked file and ignored output behind. */
 async function mutate(root: string): Promise<void> {
   await writeFile(join(root, "input"), "changed\n")
-  await commitAll(root, "test: mutate the checkout")
+  await commitAll(root, "test: mutate the checkout", { withoutHooks: true })
   await writeFile(join(root, "stray"), "untracked\n")
   await gitOk(root, ["checkout", "-q", "-b", "elsewhere"])
 }
@@ -233,7 +228,7 @@ test("routine repack output leaves the control digest unchanged while info edits
   const excluded = await sharedControlDigest(root)
   expect(excluded).not.toBe(bare)
   await writeFile(join(root, "input"), "repacked\n")
-  await commitAll(root, "test: add objects to repack")
+  await commitAll(root, "test: add objects to repack", { withoutHooks: true })
   await gitOk(root, ["repack", "-d", "-l"])
   expect(await sharedControlDigest(root)).toBe(excluded)
   expect(await sharedControlDigest(root)).toBe(await referenceControlDigest(commonDir))

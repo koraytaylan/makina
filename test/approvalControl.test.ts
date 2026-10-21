@@ -13,6 +13,7 @@ import {
   writeApprovalLock,
 } from "../src/approvalControl.ts"
 import { gitOk } from "../src/git.ts"
+import { initTestRepository } from "./execution.ts"
 
 /** Fast marker polling so a requested stop is observed well inside the test window. */
 const POLL_INTERVAL_MS = 10
@@ -189,18 +190,8 @@ test("approvals from every checkout of one repository share the kill switch's re
   const main = await realpath(await mkdtemp(join(tmpdir(), "makina-approval-repo-")))
   const linked = `${main}-linked`
   try {
-    await gitOk(main, ["init", "-q", "-b", "main"])
-    await gitOk(main, [
-      "-c",
-      "user.email=t@e.invalid",
-      "-c",
-      "user.name=t",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      "chore: root",
-    ])
+    await initTestRepository(main)
+    await gitOk(main, ["commit", "-q", "--allow-empty", "-m", "chore: root"])
     await gitOk(main, ["worktree", "add", "-q", "-b", "feature", linked])
     const control = await startApprovalControl(linked, new AbortController().signal, POLLING)
     try {

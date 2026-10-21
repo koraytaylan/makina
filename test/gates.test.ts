@@ -29,16 +29,7 @@ async function checkout(): Promise<string> {
   await writeFile(join(root, ".gitignore"), "out/\n")
   await writeFile(join(root, "input"), "original\n")
   await gitOk(root, ["add", ".gitignore"])
-  await gitOk(root, [
-    "-c",
-    "user.name=test",
-    "-c",
-    "user.email=test@example.invalid",
-    "commit",
-    "-q",
-    "-m",
-    "test: ignore preparation output",
-  ])
+  await gitOk(root, ["commit", "-q", "-m", "test: ignore preparation output"])
   return root
 }
 
