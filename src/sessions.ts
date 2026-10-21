@@ -1111,12 +1111,7 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       options.signal ?? new AbortController().signal,
     )
     assertTurnSucceeded(context, messages)
-    const reply = extractReplyAfter(messages, text, state.admitted?.id)
-    assertReplyComplete(reply, state.previousIds)
-    if (!reply || state.previousIds.has(reply.id) || reply.text.trim() === "") {
-      throw new SessionNoReplyError("session produced no assistant reply")
-    }
-    return reply.text
+    return freshReplyText(extractReplyAfter(messages, text, state.admitted?.id), state)
   } catch (error) {
     throwIfSessionLost(error, sessionId)
     if (error instanceof SessionTurnError) throw error
@@ -1135,16 +1130,19 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
 }
 
 /**
- * A truncated or filtered fresh reply is a terminal provider outcome: surface
- * its real reason instead of parsing partial text or retrying as no reply.
- * @throws {SessionTurnError} When the selected reply ended at the token limit or a content filter.
+ * A fresh reply's text; a truncated or filtered one is a terminal provider outcome,
+ * never partial text or a retryable no-reply.
+ * @throws {SessionTurnError} For a fresh reply cut by the token limit or a content filter.
+ * @throws {SessionNoReplyError} When no fresh reply has text.
  */
-function assertReplyComplete(
-  reply: AssistantReply | undefined,
-  previousIds: ReadonlySet<string | undefined>,
-): void {
-  if (!reply?.finish || previousIds.has(reply.id) || !TRUNCATED_FINISHES.has(reply.finish)) return
-  throw new SessionTurnError(`assistant reply ended with finish=${reply.finish}`)
+function freshReplyText(reply: AssistantReply | undefined, state: TurnContext["state"]): string {
+  if (reply && !state.previousIds.has(reply.id)) {
+    if (reply.finish && TRUNCATED_FINISHES.has(reply.finish)) {
+      throw new SessionTurnError(`assistant reply ended with finish=${reply.finish}`)
+    }
+    if (reply.text.trim() !== "") return reply.text
+  }
+  throw new SessionNoReplyError("session produced no assistant reply")
 }
 
 function assertTurnSucceeded(context: TurnContext, messages: readonly unknown[]): void {
