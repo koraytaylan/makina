@@ -162,8 +162,10 @@ host permission enforcement:
 - An implementation run is host-owned background work: the tool returns after
   admission, a tool-call or session interruption must not abort the run or
   discard landed work, the verified final report is delivered through the
-  invoking conversation when it settles, and only a dashboard stop marker or
-  plugin unload aborts active role work. A dashboard or interactive `/makina-stop`
+  invoking conversation when it settles, and only the plan's kill-switch stop
+  marker (written by the dashboard, the interactive `/makina-stop` kill switch,
+  or `/makina-stop-plan`) or a plugin unload aborts active role work. A
+  dashboard or interactive `/makina-stop`
   kill switch confirms the relevant named running sessions (current family
   plus live run families) and interrupts every one immediately through the host
   cancellation API, cancels gates and aborts prompts; targeted
