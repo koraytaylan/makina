@@ -63,10 +63,8 @@ function progressColor(
 /** Poll local session-owned state without letting overlapping or obsolete reads replace the display. */
 function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   const [progress, setProgress] = createSignal<FactoryProgressSnapshot>()
-  let generation = 0
 
   createEffect(() => {
-    const current = ++generation
     const sessionId = props.sessionId
     const session = sessionId ? props.context.data.session.get(sessionId) : undefined
     const directory = session?.location.directory ?? invokingLocation(props.context).directory
@@ -76,7 +74,7 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
     if (!sessionId) return
 
     const publish = (next: FactoryProgressSnapshot | undefined): void => {
-      if (!disposed && current === generation) setProgress(next)
+      if (!disposed) setProgress(next)
     }
     // Run state lives under the checkout root even when the session opened a subdirectory;
     // resolve it once per session/directory, keeping the raw path outside a repository.
