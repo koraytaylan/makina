@@ -44,6 +44,7 @@ import {
   INTERRUPTED_BEFORE_START,
   startFactory,
 } from "./factory.ts"
+import { manualResumeAdvice } from "./factoryFinalize.ts"
 import type { ReadinessModelLookup } from "./feasibility.ts"
 import { repositoryRoot, tryRepositoryRoot } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
@@ -629,7 +630,7 @@ function autoResumePendingNotice(planPath: string, slug: string, text: string): 
   const warningsAt = text.indexOf(ACTIVITY_WARNINGS_PREFIX)
   const report = warningsAt === -1 ? text : text.slice(0, warningsAt)
   const warnings = warningsAt === -1 ? "" : text.slice(warningsAt)
-  const manualResume = `resume with /makina-implement ${slug}`
+  const manualResume = manualResumeAdvice(slug)
   const body = report.endsWith(manualResume)
     ? report.slice(0, -manualResume.length).replace(trailingAdviceSeparatorPattern, "")
     : report
@@ -1728,7 +1729,10 @@ async function settleApproval(
   const { root, arg, sessionID, started } = request
   let report: string
   try {
-    const control = await startApprovalControl(root, lifetime.signal)
+    const control = await startApprovalControl(root, lifetime.signal, {
+      onCleanupFailure: (step, error) =>
+        log(`plan approval cleanup failed (${step}): ${errorMessage(error)}`),
+    })
     try {
       report = arg.startsWith(LEGACY_APPROVAL_PREFIX)
         ? await approvePlan({

@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -6,7 +7,7 @@ import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, Info as ToolInfo } from "@opencode/plugin/promise/tool"
-import { liveApprovals } from "../src/approvalControl.ts"
+import { approvalControlDir, liveApprovals } from "../src/approvalControl.ts"
 import {
   abortBackgroundRun,
   backgroundRunKey,
@@ -25,6 +26,7 @@ import {
 } from "../src/planningBranch.ts"
 import { setupMakina } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
+import { repositoryIdentity } from "../src/stateHome.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
 import { bindVerification, clearVerification } from "../src/verification.ts"
 import { removeFixtures } from "./execution.ts"
@@ -1550,6 +1552,65 @@ test("a plugin unload cancels a background plan approval before anything lands",
     })
     expect(descriptions().slice(before)).toEqual([failure])
     expect(await revParse(root, "HEAD")).toBe(base)
+  } finally {
+    if (previousStateHome === undefined) {
+      delete process.env.XDG_STATE_HOME
+    } else {
+      process.env.XDG_STATE_HOME = previousStateHome
+    }
+    await removeFixtures([stateHome])
+  }
+})
+
+test("a failed approval cleanup step is logged without replacing the approval outcome", async () => {
+  await repository()
+  const previousStateHome = process.env.XDG_STATE_HOME
+  const stateHome = await mkdtemp(join(tmpdir(), "makina-command-state-"))
+  process.env.XDG_STATE_HOME = stateHome
+  try {
+    await reviewedPlanningBranch()
+    const controlDir = approvalControlDir(await repositoryIdentity(root))
+    const api = new CommandSessions()
+    const logs: string[] = []
+    let blocked = false
+    const { commands, dispose } = await command(api, true, undefined, {
+      setup: {
+        log: (message: string) => {
+          logs.push(message)
+          // Replace the live lock with a non-empty directory, so its removal fails.
+          if (!blocked && message.startsWith("approval proof 1/1")) {
+            blocked = true
+            const [lock] = readdirSync(controlDir).filter((name) => name.endsWith(".lock"))
+            const lockPath = join(controlDir, lock)
+            rmSync(lockPath)
+            mkdirSync(lockPath)
+            writeFileSync(join(lockPath, "keep"), "")
+          }
+        },
+      },
+    })
+    try {
+      await runCommand(commands, "makina-plan-approve", {
+        text: `/makina-plan-approve plans/${APPROVAL_SLUG}`,
+      })
+      expect(await eventually(() => logs.some((line) => line.startsWith("plan approval ")))).toBe(
+        true,
+      )
+      expect(blocked).toBe(true)
+      const cleanup = logs.filter((line) => line.startsWith("plan approval cleanup failed"))
+      expect(cleanup).toHaveLength(1)
+      expect(cleanup[0]).toStartWith("plan approval cleanup failed (remove approval lock): ")
+      // The approval's own outcome is still the reported result, not the cleanup failure.
+      expect(
+        await eventually(() => logs.some((line) => line.startsWith("plan approval finished:"))),
+      ).toBe(true)
+      expect(logs.some((line) => line.startsWith("plan approval failed"))).toBe(false)
+      expect(
+        api.notices.some((notice) => String(notice.description).includes("squash-merged")),
+      ).toBe(true)
+    } finally {
+      await dispose()
+    }
   } finally {
     if (previousStateHome === undefined) {
       delete process.env.XDG_STATE_HOME
