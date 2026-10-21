@@ -2,7 +2,7 @@ import { readdir, realpath } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { unlessMissing } from "./fsPath.ts"
-import { isGitRepo } from "./git.ts"
+import { tryRepositoryRoot } from "./git.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { matchesPlanNumber } from "./planNumbers.ts"
 import { makinaStateHome, repoKey } from "./stateHome.ts"
@@ -30,7 +30,7 @@ export function draftsDir(root: string): string {
  */
 export async function assertDraftsOutsideRepository(root: string): Promise<string> {
   const dir = draftsDir(root)
-  if (await isGitRepo(await realpath(dir))) {
+  if ((await tryRepositoryRoot(await realpath(dir))) !== undefined) {
     throw new Error(`refused: draft staging must be outside every repository: ${dir}`)
   }
   return dir

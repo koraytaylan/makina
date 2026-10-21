@@ -7,9 +7,9 @@ import {
   currentBranch,
   git,
   gitOk,
-  isGitRepo,
   revParse,
   statusClean,
+  tryRepositoryRoot,
 } from "./git.ts"
 import {
   guardedCheckout,
@@ -320,7 +320,7 @@ export async function implementationPrecheck(
   config: FactoryConfig,
 ): Promise<AdmissionPrecheck> {
   const refused = (reason: string): AdmissionPrecheck => ({ kind: "refused", reason })
-  if (!(await isGitRepo(root))) {
+  if ((await tryRepositoryRoot(root)) === undefined) {
     return refused(
       `refused: ${root} is not a git repository — the makina factory works inside git repositories only (it creates per-task worktrees, branches, and landings)`,
     )

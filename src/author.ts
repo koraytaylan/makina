@@ -2,7 +2,7 @@ import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/p
 import { dirname, join } from "node:path"
 import { assertDraftsOutsideRepository, draftsDir, listDrafts, matchDraftNames } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { git, gitOk, isGitRepo, revParse, shortOid, WITHOUT_HOOKS } from "./git.ts"
+import { git, gitOk, revParse, shortOid, tryRepositoryRoot, WITHOUT_HOOKS } from "./git.ts"
 import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
 import { validatePlan } from "./plan.ts"
 import { existingPlans, nextPlanNumber, parsePlanNumber } from "./planNumbers.ts"
@@ -40,7 +40,7 @@ export interface AuthorDeps {
 export async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
   const { root, invokingSessionID, objective } = deps
   const api = deps.api
-  if (!(await isGitRepo(root))) {
+  if ((await tryRepositoryRoot(root)) === undefined) {
     throw new Error(
       `refused: ${root} is not a git repository — /makina-plan authors plans that /makina-plan-approve publishes and /makina-implement lands inside git; run it inside a git repository`,
     )
@@ -135,7 +135,7 @@ export async function preselectLegacyDraft(root: string, arg: string): Promise<s
 export async function approvePlan(deps: ApproveDeps): Promise<string> {
   const { root, arg, log, signal } = deps
   signal?.throwIfAborted()
-  if (!(await isGitRepo(root))) {
+  if ((await tryRepositoryRoot(root)) === undefined) {
     throw new Error(
       `refused: ${root} is not a git repository — /makina-plan-approve publishes drafts into docs/plans/ and commits them; run it inside a git repository`,
     )

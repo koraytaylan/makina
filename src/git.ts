@@ -415,11 +415,6 @@ export async function tryRepositoryRoot(cwd: string): Promise<string | undefined
   return result.code === 0 && root !== "" ? root : undefined
 }
 
-/** True when `cwd` sits inside a Git work tree (not a `.git` directory or bare repository). */
-export async function isGitRepo(cwd: string): Promise<boolean> {
-  return (await tryRepositoryRoot(cwd)) !== undefined
-}
-
 /**
  * Resolve an invoking directory to its checkout root, refusing non-repositories.
  * @throws {Error} `refused: <cwd> is not a git repository` outside a work tree.

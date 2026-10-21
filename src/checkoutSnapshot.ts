@@ -15,6 +15,7 @@ import {
   parseWorktreeListing,
   revParse,
   statusClean,
+  tryRepositoryRoot,
 } from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
@@ -235,9 +236,9 @@ export async function frameUntrackedEntries(
 async function snapshotNested(hash: Hash, directory: string, depth: number): Promise<void> {
   if (depth > MAX_NESTED_REPOSITORY_DEPTH)
     throw new Error(`untracked repositories nest deeper than ${MAX_NESTED_REPOSITORY_DEPTH} levels`)
-  const top = await git(directory, ["rev-parse", "--show-toplevel"])
+  const top = await tryRepositoryRoot(directory)
   const [own, listed] = await Promise.all([
-    top.code === 0 ? realpath(top.stdout.trim()) : undefined,
+    top === undefined ? undefined : realpath(top),
     realpath(directory),
   ])
   if (own !== listed)

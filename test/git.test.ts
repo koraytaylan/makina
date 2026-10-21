@@ -17,7 +17,6 @@ import {
   gitOk,
   hasStagedChanges,
   isAncestor,
-  isGitRepo,
   LOCAL_FACTORY_SETTINGS,
   listWorktrees,
   mergeTree,
@@ -294,8 +293,6 @@ test("the repository root is found from a nested directory and refused outside a
   roots.push(outside)
   const directories = [outside, join(root, ".git")]
   expect(await Promise.all(directories.map(tryRepositoryRoot))).toEqual([undefined, undefined])
-  expect(await isGitRepo(nested)).toBe(true)
-  expect(await Promise.all(directories.map(isGitRepo))).toEqual([false, false])
   await Promise.all(
     directories.map((directory) =>
       expect(repositoryRoot(directory)).rejects.toThrow(
