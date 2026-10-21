@@ -133,12 +133,10 @@ test("a deadline settles even while an escaped descendant holds the output pipes
 })
 
 test("cancellation settles even while an escaped descendant holds the output pipes", async () => {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  const signal = AbortSignal.timeout(TIMEOUT_MS)
   const { result, elapsed } = await withEscapedDescendant("; sleep 60", (command) =>
-    runShell(process.cwd(), command, controller.signal),
+    runShell(process.cwd(), command, signal),
   )
-  clearTimeout(timer)
   expect(elapsed).toBeLessThan(ESCAPED_SETTLE_BOUND_MS)
   expect(result.code).toBe(INTERRUPTED_EXIT_CODE)
   expect(result.output).toContain(ESCAPED_DIAGNOSTIC)
@@ -206,11 +204,7 @@ test("a gate deadline kills descendants and reports its millisecond bound", asyn
   expect(result.code).toBe(OUTPUT_LIMIT_EXIT_CODE)
   expect(result.timedOut).toBe(true)
   expect(result.output).toContain(`timed out after ${TIMEOUT_MS} ms`)
-  const pid = Number(result.output.split("\n")[0])
-  const status = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
-    encoding: "utf8",
-  }).stdout.trim()
-  expect(status === "" || status.startsWith("Z")).toBe(true)
+  expect(processGone(Number(result.output.split("\n")[0]))).toBe(true)
 })
 
 test("gate environments override shared Cargo targets and clean private scratch", async () => {
@@ -249,16 +243,10 @@ test("an asynchronous spawn error such as a missing working directory settles as
 })
 
 test("explicit task-tool cancellation kills the gate process group", async () => {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
-  const result = await runShell(process.cwd(), "sleep 60 & echo $!; wait", controller.signal)
-  clearTimeout(timer)
+  const signal = AbortSignal.timeout(TIMEOUT_MS)
+  const result = await runShell(process.cwd(), "sleep 60 & echo $!; wait", signal)
   expect(result.code).toBe(INTERRUPTED_EXIT_CODE)
-  const pid = Number(result.output.trim())
-  const status = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
-    encoding: "utf8",
-  }).stdout.trim()
-  expect(status === "" || status.startsWith("Z")).toBe(true)
+  expect(processGone(Number(result.output.trim()))).toBe(true)
 })
 
 test("a non-Error group-kill failure still reaches the gate diagnostics", async () => {
@@ -269,14 +257,11 @@ test("a non-Error group-kill failure still reaches the gate diagnostics", async 
     if (pid < 0 && signal === "SIGKILL") throw "kill denied"
     return delivered
   })
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
-    const result = await runShell(process.cwd(), "sleep 60 & wait", controller.signal)
+    const result = await runShell(process.cwd(), "sleep 60 & wait", AbortSignal.timeout(TIMEOUT_MS))
     expect(result.code).toBe(INTERRUPTED_EXIT_CODE)
     expect(result.output).toContain("gate process group could not be terminated: kill denied")
   } finally {
-    clearTimeout(timer)
     spy.mockRestore()
   }
 })
