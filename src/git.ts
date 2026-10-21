@@ -537,7 +537,7 @@ export async function branchHead(cwd: string, branch: string): Promise<string> {
 }
 
 /** Tool-generated lockfile names omitted from model diffs, not from host verification. */
-export const LOCKFILES: readonly string[] = [
+const LOCKFILES: readonly string[] = [
   "Cargo.lock",
   "package-lock.json",
   "bun.lock",
