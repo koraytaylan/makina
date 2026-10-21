@@ -6,7 +6,7 @@ import { unlessMissing, writeFileAtomic } from "./fsPath.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { modelReferencePattern } from "./patterns.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
-import { MAX_GATE_TIMEOUT_MS } from "./runShell.ts"
+import { GATE_TIMEOUT_RULE, isGateTimeout } from "./runShell.ts"
 import { type FactoryConfig, LAND_STRATEGIES, type LandStrategy } from "./types.ts"
 
 /** Refusal text naming every accepted `land_strategy`, shared by parsing and editing. */
@@ -275,16 +275,8 @@ export function parseGate(
   if (command.includes("\0")) {
     throw new Error(`${where}[${index}] (${name}) command must not contain a NUL byte`)
   }
-  if (
-    timeoutMs !== undefined &&
-    (typeof timeoutMs !== "number" ||
-      !Number.isSafeInteger(timeoutMs) ||
-      timeoutMs < 1 ||
-      timeoutMs > MAX_GATE_TIMEOUT_MS)
-  ) {
-    throw new Error(
-      `${where}[${index}].timeout_ms must be an integer from 1 to ${MAX_GATE_TIMEOUT_MS}`,
-    )
+  if (timeoutMs !== undefined && !isGateTimeout(timeoutMs)) {
+    throw new Error(`${where}[${index}].timeout_ms ${GATE_TIMEOUT_RULE}`)
   }
   validateGateScope(scope, index, where)
   if (inputs !== undefined && !validGateInputs(inputs)) {

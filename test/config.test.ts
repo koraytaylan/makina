@@ -24,6 +24,7 @@ import {
   readFactoryConfigText,
   writeFactoryConfigText,
 } from "../src/config.ts"
+import { GATE_TIMEOUT_RULE } from "../src/runShell.ts"
 import { LAND_STRATEGIES } from "../src/types.ts"
 
 const backoffCapRefusal = /caps\.agent_retry_backoff_ms must be an integer >= 1/u
@@ -188,7 +189,9 @@ test("gate deadlines use explicit positive millisecond values", () => {
     EXPECTED_GATE_TIMEOUT_MS,
   )
   for (const invalid of ["0", "-1", "1.5", '"100"', "2147483648"]) {
-    expect(() => parseFactoryConfig(`${configured}${invalid}`)).toThrow("timeout_ms")
+    expect(() => parseFactoryConfig(`${configured}${invalid}`)).toThrow(
+      `gates[0].timeout_ms ${GATE_TIMEOUT_RULE}`,
+    )
   }
 })
 

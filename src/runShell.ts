@@ -15,7 +15,18 @@ const SPAWN_ERROR_EXIT_CODE = 127
 const SIGNAL_EXIT_CODE_BASE = 128
 const INTERRUPTED_EXIT_CODE = 130
 const DEFAULT_GATE_TIMEOUT_MS = 3_600_000
-export const MAX_GATE_TIMEOUT_MS = 2_147_483_647
+const MAX_GATE_TIMEOUT_MS = 2_147_483_647
+export const GATE_TIMEOUT_RULE = `must be an integer from 1 to ${MAX_GATE_TIMEOUT_MS} milliseconds`
+
+/** True for a gate timeout {@link GATE_TIMEOUT_RULE} states: at most the largest timer delay. */
+export function isGateTimeout(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= MAX_GATE_TIMEOUT_MS
+  )
+}
 
 /** Why the host stopped a gate; the first cause wins, except that interruption always reports 130. */
 type StopReason = "overflow" | "timeout" | "interrupt"
@@ -63,11 +74,7 @@ export async function runShell(
   if (signal?.aborted) {
     return { code: INTERRUPTED_EXIT_CODE, output: "gate interrupted" }
   }
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_GATE_TIMEOUT_MS) {
-    throw new Error(
-      `gate timeout must be a positive integer <= ${MAX_GATE_TIMEOUT_MS} milliseconds`,
-    )
-  }
+  if (!isGateTimeout(timeoutMs)) throw new Error(`gate timeout ${GATE_TIMEOUT_RULE}`)
   const environment = await executionEnvironment(workdir)
   try {
     if (signal?.aborted) return { code: INTERRUPTED_EXIT_CODE, output: "gate interrupted" }

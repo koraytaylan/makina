@@ -5,10 +5,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { buildDirectory } from "../src/execution.ts"
-import { runShell } from "../src/runShell.ts"
+import { GATE_TIMEOUT_RULE, isGateTimeout, runShell } from "../src/runShell.ts"
 import { removeFixtures } from "./execution.ts"
 
 const TIMEOUT_MS = 100
+/** The largest delay a JavaScript timer accepts, the gate timeout ceiling. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647
 const OUTPUT_LIMIT_EXIT_CODE = 124
 const OUTPUT_LIMIT_BYTES = 67_108_864
 const EXPECTED_FAILURE_CODE = 7
@@ -108,6 +110,16 @@ async function withEscapedDescendant(
   }
   return { result, elapsed }
 }
+
+test("invalid deadline values refuse execution under the shared gate timeout rule", async () => {
+  expect(GATE_TIMEOUT_RULE).toBe(`must be an integer from 1 to ${MAX_TIMER_DELAY_MS} milliseconds`)
+  expect([1, MAX_TIMER_DELAY_MS].map(isGateTimeout)).toEqual([true, true])
+  const invalid = [0, -1, SPLIT_DELAY_SECONDS, MAX_TIMER_DELAY_MS + 1, Number.NaN, "100"]
+  expect(invalid.map(isGateTimeout)).toEqual(invalid.map(() => false))
+  await expect(runShell(process.cwd(), "true", undefined, 0)).rejects.toThrow(
+    `gate timeout ${GATE_TIMEOUT_RULE}`,
+  )
+})
 
 test("a deadline settles even while an escaped descendant holds the output pipes", async () => {
   const { result, elapsed } = await withEscapedDescendant("; sleep 60", (command) =>
@@ -234,10 +246,6 @@ test("an asynchronous spawn error such as a missing working directory settles as
   } finally {
     await removeFixtures([root, join(root, "missing")])
   }
-})
-
-test("invalid deadline values refuse execution", async () => {
-  await expect(runShell(process.cwd(), "exit 0", undefined, 0)).rejects.toThrow("positive integer")
 })
 
 test("explicit task-tool cancellation kills the gate process group", async () => {
