@@ -353,4 +353,5 @@ test("an array gate is refused as a non-table, not as a nameless gate", () => {
   expect(() => parseFactoryConfig('gates = [["a", "b"]]')).toThrow(gateTableRefusal)
   expect(() => parseGate(["a", "b"], 0)).toThrow(gateTableRefusal)
   expect(() => parseGate(null, 0)).toThrow(gateTableRefusal)
+  expect(() => parseGate([], 0)).toThrow(gateTableRefusal)
 })

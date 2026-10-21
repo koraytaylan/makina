@@ -1,5 +1,6 @@
 import { posix } from "node:path"
 import { type JsonSpan, jsonSpans, parseJsonSpan, someNestedRecord } from "./jsonSpans.ts"
+import { isPlainRecord } from "./record.ts"
 import { LEADING_CURRENT_DIRECTORY_PATTERN } from "./touchClaims.ts"
 import type { Finding, Severity, Verdict } from "./types.ts"
 
@@ -40,8 +41,7 @@ function firstString(record: Record<string, unknown>, keys: readonly string[]): 
 }
 
 function parseFinding(item: unknown): Finding | null {
-  const value = typeof item === "object" && item !== null ? item : {}
-  const finding = value as Record<string, unknown>
+  const finding = isPlainRecord(item) ? item : {}
   if (typeof finding.title !== "string" || finding.title.trim() === "") return null
   return {
     title: finding.title,
@@ -55,15 +55,12 @@ function parseFinding(item: unknown): Finding | null {
 }
 
 function coerce(raw: unknown): Verdict | null {
-  if (typeof raw !== "object" || raw === null) {
-    return null
-  }
-  const record = raw as Record<string, unknown>
-  const verdict = record.verdict
+  if (!isPlainRecord(raw)) return null
+  const verdict = raw.verdict
   if (verdict !== "ACCEPT" && verdict !== "REJECT") {
     return null
   }
-  const findingsRaw = record.findings
+  const findingsRaw = raw.findings
   if (findingsRaw !== undefined && !Array.isArray(findingsRaw)) return null
   let findings: Finding[] = []
   if (Array.isArray(findingsRaw)) {

@@ -14,6 +14,7 @@ import {
 } from "./factoryContext.ts"
 import { shortOid } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { isPlainRecord } from "./record.ts"
 import {
   finishRoleSession,
   forwardActivityWarnings,
@@ -127,9 +128,7 @@ export async function executeTaskAction(
 
 function taskRequest(input: unknown): { action: "advance" | "architect"; instructions: string } {
   if (
-    !input ||
-    typeof input !== "object" ||
-    Array.isArray(input) ||
+    !isPlainRecord(input) ||
     Object.keys(input).some((key) => key !== "action" && key !== "instructions")
   ) {
     throw new Error("refused: task requests accept only action and instructions")

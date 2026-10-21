@@ -17,6 +17,7 @@ import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibilit
 import { FACTORY_STATE_PATH, gitOk, LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
 import { PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
+import { isPlainRecord } from "./record.ts"
 import { verifyFactoryRunRecovery } from "./recover.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { forEachSequentially } from "./sequential.ts"
@@ -443,8 +444,7 @@ function reviewProofIssue(review: Record<string, unknown>): string | undefined {
       // Only an observed integer exit code can disagree with its expectation; a missing
       // or malformed one falls through to the schema message naming `integer exitCode`.
       (check) =>
-        check &&
-        typeof check === "object" &&
+        isPlainRecord(check) &&
         Number.isInteger(check.exitCode) &&
         check.exitCode !== (check.expectedExitCode ?? 0),
     )
@@ -501,7 +501,7 @@ function sameAttemptedEvidence(before: unknown, after: unknown): boolean {
     return false
   return before.every((entry: unknown, index) => {
     if (isDeepStrictEqual(entry, after[index])) return true
-    if (!entry || typeof entry !== "object" || typeof after[index] !== "string") return false
+    if (!isPlainRecord(entry) || typeof after[index] !== "string") return false
     try {
       return isDeepStrictEqual(entry, JSON.parse(after[index]))
     } catch {
@@ -515,9 +515,8 @@ function sameAnnotatedProofs(
   after: Record<string, unknown>,
 ): boolean {
   if (!(Array.isArray(before.checks) && Array.isArray(after.checks))) return false
-  const normalized = before.checks.map((check: unknown) => {
-    if (!check || typeof check !== "object") return check
-    const proof = check as Record<string, unknown>
+  const normalized = before.checks.map((proof: unknown) => {
+    if (!isPlainRecord(proof)) return proof
     if (proof.expectedExitCode !== undefined || typeof proof.note !== "string") return proof
     const expected = EXPECTED_EXIT_ANNOTATION.exec(proof.note)?.[1]
     return expected === undefined ? proof : { ...proof, expectedExitCode: Number(expected) }
@@ -534,15 +533,8 @@ function reviewProofs(value: Record<string, unknown>): boolean {
     ) &&
     Array.isArray(value.checks) &&
     value.checks.length > 0 &&
-    value.checks.every((check: unknown) => {
-      if (!check || typeof check !== "object") return false
-      const proof = check as {
-        command?: unknown
-        exitCode?: unknown
-        expectedExitCode?: unknown
-        output?: unknown
-        note?: unknown
-      }
+    value.checks.every((proof: unknown) => {
+      if (!isPlainRecord(proof)) return false
       return (
         typeof proof.command === "string" &&
         proof.command.trim() !== "" &&

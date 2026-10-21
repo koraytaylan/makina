@@ -611,7 +611,7 @@ export function parseLockOwner(text: string): LockOwner {
   } catch (error) {
     return { parseError: error }
   }
-  const pid = (owner as { pid?: unknown } | null)?.pid
+  const pid = isPlainRecord(owner) ? owner.pid : undefined
   if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return { ownerless: true }
   return { pid }
 }
