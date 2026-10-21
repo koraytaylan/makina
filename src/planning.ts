@@ -80,7 +80,8 @@ const NEGATED_ACCEPT =
 /** Finding severities that block planning acceptance. */
 const BLOCKING_SEVERITY_VALUES = ["medium", "high", "critical"] as const
 type BlockingSeverity = (typeof BLOCKING_SEVERITY_VALUES)[number]
-const BLOCKING_SEVERITIES: readonly string[] = BLOCKING_SEVERITY_VALUES
+const isBlockingSeverity = (value: unknown): value is BlockingSeverity =>
+  (BLOCKING_SEVERITY_VALUES as readonly unknown[]).includes(value)
 const SEVERITY_ALTERNATION = `(?:${BLOCKING_SEVERITY_VALUES.join("|")})`
 // A severity used as a finding label ("(high)", "critical:", "severity: medium") records a
 // finding; bare mentions such as "no medium-or-higher findings" do not.
@@ -257,8 +258,7 @@ function validFinding(finding: unknown, plans: PlanBrief[]): boolean {
   if (!isPlainRecord(finding)) return false
   if (finding.severity === "low") return true
   return (
-    typeof finding.severity === "string" &&
-    BLOCKING_SEVERITIES.includes(finding.severity) &&
+    isBlockingSeverity(finding.severity) &&
     plans.some((plan) => plan.slug === finding.plan) &&
     typeof finding.message === "string" &&
     finding.message.trim() !== ""
@@ -281,11 +281,9 @@ function faithfulRepair(raw: unknown, corrected: unknown, plans: PlanBrief[]): b
   const preserved = [...keys].every(
     (key) => CORRECTABLE_FINDING_KEYS.has(key) || isDeepStrictEqual(before[key], after[key]),
   )
-  const severity = after.severity
-  const keepsSeverity =
-    typeof before.severity === "string" && BLOCKING_SEVERITIES.includes(before.severity)
-      ? severity === before.severity
-      : typeof severity === "string" && BLOCKING_SEVERITIES.includes(severity)
+  const keepsSeverity = isBlockingSeverity(before.severity)
+    ? after.severity === before.severity
+    : isBlockingSeverity(after.severity)
   return preserved && keepsSeverity && plans.some((plan) => plan.slug === after.plan)
 }
 
@@ -311,9 +309,7 @@ function assertPreservedFindings(
 /** Count corrected findings that block acceptance. */
 function blockingCount(findings: unknown): number {
   if (!Array.isArray(findings)) return 0
-  return findings.filter(
-    (raw) => isPlainRecord(raw) && BLOCKING_SEVERITIES.includes(String(raw.severity)),
-  ).length
+  return findings.filter((raw) => isPlainRecord(raw) && isBlockingSeverity(raw.severity)).length
 }
 
 /**
