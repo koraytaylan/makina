@@ -19,6 +19,7 @@ import {
   PLAN_SCOPE_DOCUMENT,
   TASK_PACKETS_DIRECTORY,
 } from "./planPaths.ts"
+import { dependencyAncestors } from "./taskGraph.ts"
 import { canonicalTouch, REPOSITORY_ROOT, touchesOverlap } from "./touchClaims.ts"
 import {
   isImplementationRole,
@@ -748,20 +749,6 @@ function taskGrainIssues(task: Task, authoring: boolean): string[] {
     )
   }
   return issues
-}
-
-/** Collect dependency reachability without recursing through invalid cycles. */
-function dependencyAncestors(task: Task, byId: Map<string, Task>): Set<string> {
-  const ancestors = new Set<string>()
-  const pending = [...task.dependsOn]
-  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
-    if (ancestors.has(id)) {
-      continue
-    }
-    ancestors.add(id)
-    pending.push(...(byId.get(id)?.dependsOn ?? []))
-  }
-  return ancestors
 }
 
 function isLockfile(path: string): boolean {

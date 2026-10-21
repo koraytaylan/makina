@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 import { parsePlanChecks, pendingTasks } from "./planChecks.ts"
 import { canonicalCheckoutChild, PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
+import { dependencyAncestors } from "./taskGraph.ts"
 import { touchCovers } from "./touchClaims.ts"
 import {
   type ExecutionCheck,
@@ -412,18 +413,12 @@ function fixtureOwnershipIssue(
 }
 
 /**
- * Touch claims of `root` and its transitive prerequisites, walked iteratively
- * through `byId` so a dependency cycle terminates and an unknown dependency id
- * (in a structurally unvalidated plan) contributes nothing instead of crashing.
+ * Touch claims of `root` and its transitive prerequisites ({@link dependencyAncestors}),
+ * so a dependency cycle terminates and an unknown dependency id (in a structurally
+ * unvalidated plan) contributes nothing instead of crashing.
  */
 function prerequisitePaths(plan: Plan, byId: Map<string, Task>, root: Task): string[] {
-  const allowed = new Set<string>()
-  const pending = [root.id]
-  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
-    if (!allowed.has(id)) {
-      allowed.add(id)
-      pending.push(...(byId.get(id)?.dependsOn ?? []))
-    }
-  }
+  const allowed = dependencyAncestors(root, byId)
+  allowed.add(root.id)
   return plan.tasks.filter((task) => allowed.has(task.id)).flatMap((task) => task.touches)
 }
