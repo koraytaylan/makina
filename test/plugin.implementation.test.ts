@@ -32,6 +32,7 @@ import { withEnv, withStateHome } from "./env.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
+import { pollUntil } from "./timing.ts"
 
 const EXPECTED_ROLE_CHILDREN = 4
 const RESULT_SLUG = "0001-result"
@@ -826,10 +827,8 @@ async function resumedOutcome(
 }
 
 /** Poll asynchronous plugin setup work until the condition holds or the bounded budget ends. */
-async function eventually(condition: () => boolean, attempt = 0): Promise<boolean> {
-  if (attempt >= AUTO_RESUME_POLLS || condition()) return condition()
-  await new Promise((resolve) => setTimeout(resolve, AUTO_RESUME_POLL_MS))
-  return eventually(condition, attempt + 1)
+function eventually(condition: () => boolean): Promise<boolean> {
+  return pollUntil(condition, { attempts: AUTO_RESUME_POLLS, intervalMs: AUTO_RESUME_POLL_MS })
 }
 
 /** Leave one saved run interrupted by a plugin unload with its auto-resume marker. */

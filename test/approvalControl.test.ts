@@ -14,13 +14,15 @@ import {
 } from "../src/approvalControl.ts"
 import { gitOk } from "../src/git.ts"
 import { initTestRepository } from "./execution.ts"
+import { pollUntil } from "./timing.ts"
 
 /** Fast marker polling so a requested stop is observed well inside the test window. */
 const POLL_INTERVAL_MS = 10
 const POLLING = { pollIntervalMs: POLL_INTERVAL_MS }
 /** A mode modulo this keeps only the group and other permission bits. */
 const GROUP_AND_OTHER_MODULUS = 0o100
-const WAIT_ATTEMPTS = 200
+/** Bounds how long a test waits for an approval signal to abort. */
+const ABORT_WAIT = { attempts: 200, intervalMs: POLL_INTERVAL_MS }
 /** Largest Linux pid limit plus one: no process can own it, so its lock is dead. */
 const UNUSED_PID = 4_194_305
 /** Mirrors the module's bound on recreating a concurrently removed directory. */
@@ -40,12 +42,6 @@ afterEach(async () => {
   await rm(stateHome, { recursive: true, force: true })
 })
 
-async function aborted(signal: AbortSignal, attempts = WAIT_ATTEMPTS): Promise<boolean> {
-  if (signal.aborted || attempts === 0) return signal.aborted
-  await Bun.sleep(POLL_INTERVAL_MS)
-  return aborted(signal, attempts - 1)
-}
-
 test("the kill switch's stop marker aborts a registered approval and dispose releases it", async () => {
   const control = await startApprovalControl(root, new AbortController().signal, POLLING)
   expect(approvalControlDir(root).startsWith(stateHome)).toBe(true)
@@ -55,7 +51,7 @@ test("the kill switch's stop marker aborts a registered approval and dispose rel
   if (!live) throw new Error("registered approval is not listed")
   expect(control.signal.aborted).toBe(false)
   await requestApprovalStop(root, live.token)
-  expect(await aborted(control.signal)).toBe(true)
+  expect(await pollUntil(() => control.signal.aborted, ABORT_WAIT)).toBe(true)
   expect((control.signal.reason as Error).message).toBe(APPROVAL_STOP_REASON)
   await control.dispose()
   await control.dispose()
@@ -168,7 +164,7 @@ test("an unverifiable stop marker fails toward stopping the approval", async () 
   // A self-referencing symlink makes stat fail with ELOOP rather than ENOENT.
   const marker = approvalStopPath(root, token)
   await symlink(marker, marker)
-  expect(await aborted(control.signal)).toBe(true)
+  expect(await pollUntil(() => control.signal.aborted, ABORT_WAIT)).toBe(true)
   const reason = (control.signal.reason as Error).message
   expect(reason.startsWith(APPROVAL_STOP_REASON)).toBe(true)
   expect(reason).toContain("ELOOP")
@@ -201,7 +197,7 @@ test("approvals from every checkout of one repository share the kill switch's re
       if (!approval) throw new Error("linked approval is not listed from the main checkout")
       expect(await Bun.file(approvalStopPath(main, approval.token)).exists()).toBe(false)
       await requestApprovalStop(main, approval.token)
-      expect(await aborted(control.signal)).toBe(true)
+      expect(await pollUntil(() => control.signal.aborted, ABORT_WAIT)).toBe(true)
       expect(await liveApprovals(linked)).toEqual([approval])
     } finally {
       await control.dispose()

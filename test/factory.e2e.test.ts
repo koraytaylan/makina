@@ -47,6 +47,7 @@ import { roleVerification } from "../src/verification.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
 import { removeFixtures, sh } from "./execution.ts"
 import { runTaskModel } from "./taskModel.ts"
+import { pollUntil } from "./timing.ts"
 
 /** The checkpoint module itself, so a test can wrap the run lock it hands out. */
 const checkpointModule = await import("../src/checkpoint.ts")
@@ -1105,7 +1106,7 @@ test(
             // The independent task runs after 0101 failed with an unconfirmed coordinator finish.
             const attempts = coordinatorInterrupts
             await requestStop(h.root, "0001-add-math-module", "dashboard")
-            await pollUntil(() => coordinatorInterrupts > attempts, Date.now() + INTERRUPT_WAIT_MS)
+            await pollUntil(() => coordinatorInterrupts > attempts, INTERRUPT_WAIT)
           }
           return devWork(prompt)
         },
@@ -1587,10 +1588,7 @@ test(
           // only after the host interrupts it must not count.
           const interrupted = h.api.interrupted.length
           await requestStop(h.root, "0001-add-math-module", "dashboard")
-          await pollUntil(
-            () => h.api.interrupted.length > interrupted,
-            Date.now() + INTERRUPT_WAIT_MS,
-          )
+          await pollUntil(() => h.api.interrupted.length > interrupted, INTERRUPT_WAIT)
         }
         return verdictReply("ACCEPT")
       },
@@ -7148,12 +7146,10 @@ const MAX_MERGE_ATTEMPTS = 9
 /** Plan-side landings spent before the simulated interruption. */
 const MERGES_BEFORE_INTERRUPTION = 3
 const INTERRUPT_WAIT_MS = 10_000
-
-/** Poll a host-observed condition without a busy loop, giving up at the deadline. */
-async function pollUntil(condition: () => boolean, deadline: number): Promise<void> {
-  if (condition() || Date.now() >= deadline) return
-  await sleep(CANCELLATION_POLL_INTERVAL_MS)
-  return pollUntil(condition, deadline)
+/** Polls a host-observed interruption for about {@link INTERRUPT_WAIT_MS} without a busy loop. */
+const INTERRUPT_WAIT = {
+  attempts: Math.ceil(INTERRUPT_WAIT_MS / CANCELLATION_POLL_INTERVAL_MS),
+  intervalMs: CANCELLATION_POLL_INTERVAL_MS,
 }
 
 type MergeBranch = typeof import("../src/git.ts")["mergeBranch"]
@@ -7240,10 +7236,7 @@ test(
         if (count !== MERGES_BEFORE_INTERRUPTION) return
         const interrupted = h.api.interrupted.length
         await requestStop(h.root, PLAN_SLUG, "dashboard")
-        await pollUntil(
-          () => h.api.interrupted.length > interrupted,
-          Date.now() + INTERRUPT_WAIT_MS,
-        )
+        await pollUntil(() => h.api.interrupted.length > interrupted, INTERRUPT_WAIT)
         throw new Error("simulated interruption during landing")
       },
     })

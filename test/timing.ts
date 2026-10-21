@@ -24,3 +24,25 @@ export function within<T>(
     )
   })
 }
+
+/** A bounded polling budget: at most `attempts` sleeps of `intervalMs` each. */
+export interface PollBudget {
+  attempts: number
+  intervalMs: number
+}
+
+/**
+ * Poll `condition` until it holds or the budget is spent, resolving with its final value so
+ * a caller can fail on a background outcome that never arrives instead of hanging.
+ */
+export async function pollUntil(
+  condition: () => boolean,
+  { attempts, intervalMs }: PollBudget,
+): Promise<boolean> {
+  const held = condition()
+  if (held || attempts <= 0) {
+    return held
+  }
+  await Bun.sleep(intervalMs)
+  return pollUntil(condition, { attempts: attempts - 1, intervalMs })
+}

@@ -6,6 +6,7 @@ import { join } from "node:path"
 import process from "node:process"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { liveApprovals } from "../src/approvalControl.ts"
+import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory, executionEnvironment } from "../src/execution.ts"
 import { currentBranch, gitOk, revParse, serializedWorktree, statusClean } from "../src/git.ts"
 import { ignoreRejection, noop } from "../src/noop.ts"
@@ -37,6 +38,7 @@ import type { SessionApi } from "../src/sessions.ts"
 import { removeFixtures } from "./execution.ts"
 import { MATH_ARCHITECTURE, MATH_TASK_PACKET, mathRepository } from "./planFixture.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
+import { pollUntil } from "./timing.ts"
 
 const TEST_TIMEOUT_MS = 30_000
 /** A well-formed object id that no fixture repository contains. */
@@ -1669,10 +1671,9 @@ async function executeRegisteredPlan(
 
 /** Poll until a background outcome is observable, failing the test instead of hanging. */
 async function waitFor(condition: () => boolean, attempts = WAIT_ATTEMPTS): Promise<void> {
-  if (condition()) return
-  if (attempts === 0) throw new Error("timed out waiting for a background outcome")
-  await Bun.sleep(WAIT_INTERVAL_MS)
-  await waitFor(condition, attempts - 1)
+  if (!(await pollUntil(condition, { attempts, intervalMs: WAIT_INTERVAL_MS }))) {
+    throw new Error("timed out waiting for a background outcome")
+  }
 }
 
 async function pluginFixture(root: string, api = new PlanningApi(root)) {
@@ -2960,12 +2961,12 @@ test(
     // Retiring a packet that is being authored is refused; the authoring itself proceeds.
     expect(outcomes.concurrent[0]?.status).toBe("fulfilled")
     const busy = outcomes.concurrent[1]
-    expect(busy?.status === "rejected" && errorText(busy.reason)).toBe(
+    expect(busy?.status === "rejected" && errorMessage(busy.reason)).toBe(
       "packet is already being authored: 0101-addition.md",
     )
     expect(
       outcomes.rejected.map(
-        (outcome) => outcome.status === "rejected" && errorText(outcome.reason),
+        (outcome) => outcome.status === "rejected" && errorMessage(outcome.reason),
       ),
     ).toEqual([
       "retire requires an existing WWSS-slug.md packet file",
@@ -2985,8 +2986,3 @@ test(
   },
   TEST_TIMEOUT_MS,
 )
-
-/** The message of a rejection reason. */
-function errorText(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason)
-}
