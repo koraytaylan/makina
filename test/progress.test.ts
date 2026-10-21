@@ -120,6 +120,48 @@ test("activity snapshots survive a round trip and clear on demand", async () => 
   expect(await readFactoryActivity(root, SLUG)).toBeUndefined()
 })
 
+/** A fractional count, which no unit of host work can be. */
+const FRACTIONAL_COUNT = 1.5
+/** A non-string label value. */
+const NUMERIC_LABEL = 7
+const { lastProgressAt: _omitted, ...withoutLastProgress } = activity()
+
+test.each([
+  ["a valid snapshot", JSON.stringify(activity()), activity()],
+  [
+    "an unknown stage",
+    JSON.stringify(activity({ stage: "bogus" as FactoryActivity["stage"] })),
+    undefined,
+  ],
+  [
+    "a preflight stage the host never writes",
+    JSON.stringify({ ...activity(), stage: "preflight" }),
+    undefined,
+  ],
+  ["a blank label", JSON.stringify(activity({ label: "  " })), undefined],
+  ["a non-string label", JSON.stringify({ ...activity(), label: NUMERIC_LABEL }), undefined],
+  ["a negative completed count", JSON.stringify(activity({ completed: -1 })), undefined],
+  [
+    "a fractional completed count",
+    JSON.stringify(activity({ completed: FRACTIONAL_COUNT })),
+    undefined,
+  ],
+  ["a negative total", JSON.stringify(activity({ total: -1 })), undefined],
+  ["a fractional total", JSON.stringify(activity({ total: FRACTIONAL_COUNT })), undefined],
+  ["a non-finite start", JSON.stringify({ ...activity(), startedAt: null }), undefined],
+  ["a string update time", JSON.stringify({ ...activity(), updatedAt: "1" }), undefined],
+  ["a missing last progress time", JSON.stringify(withoutLastProgress), undefined],
+  ["a JSON array", "[]", undefined],
+  ["JSON null", "null", undefined],
+  ["invalid JSON", "{broken", undefined],
+])("reading an activity snapshot with %s", async (_case, raw, expected) => {
+  const root = await mkdtemp(join(tmpdir(), "makina-activity-"))
+  roots.push(root)
+  await mkdir(slugDir(root, SLUG), { recursive: true })
+  await writeFile(activityPath(root), raw)
+  expect(await readFactoryActivity(root, SLUG)).toEqual(expected)
+})
+
 test("a successful write leaves no temporary file behind", async () => {
   const root = await mkdtemp(join(tmpdir(), "makina-activity-"))
   roots.push(root)

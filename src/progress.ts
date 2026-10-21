@@ -4,7 +4,7 @@ import { slugDir } from "./checkpoint.ts"
 import { PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 
 /** Host-owned activity stages, in run order; the single source for the type and its validator. */
-const ACTIVITY_STAGES = ["preflight", "gates", "review", "fix", "landing"] as const
+const ACTIVITY_STAGES = ["gates", "review", "fix", "landing"] as const
 
 /** Host-owned activity shown in the TUI footer while a run is doing long work. */
 export interface FactoryActivity {
