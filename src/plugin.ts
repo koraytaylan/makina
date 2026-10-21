@@ -1327,7 +1327,8 @@ interface ImplementDependencies {
  * Execute inside the host's model/tool lifecycle, not inside the command's HTTP
  * request. A tool-call interruption before admission refuses and cancels the
  * pending preflight; after admission the run continues in the background and
- * reports to this conversation, and only a dashboard stop or unload aborts it.
+ * reports to this conversation, and only the plan's kill-switch marker
+ * (dashboard, /makina-stop, /makina-stop-plan) or a plugin unload aborts it.
  */
 async function implementTool(
   dependencies: ImplementDependencies,
