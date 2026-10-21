@@ -43,10 +43,7 @@ test("a host unload leaves an incremented resume marker that settlement preserve
   const root = await fixture()
   const key = backgroundRunKey(root, SLUG)
   const controller = new AbortController()
-  let settle: (value: string) => void = () => undefined
-  const outcome = new Promise<string>((resolve) => {
-    settle = resolve
-  })
+  const { promise: outcome, resolve: settle } = Promise.withResolvers<string>()
   trackBackgroundRun({ root, slug: SLUG }, controller, outcome, { owner: OWNER, priorAttempts: 1 })
   expect(backgroundRunActive(key)).toBe(true)
   abortBackgroundRuns(OWNER)
@@ -101,10 +98,7 @@ test("a manual start resets the reload budget", async () => {
 
 test("repeated unload aborts of one unsettled run record a single reload attempt", async () => {
   const root = await fixture()
-  let settle: (value: string) => void = () => undefined
-  const outcome = new Promise<string>((resolve) => {
-    settle = resolve
-  })
+  const { promise: outcome, resolve: settle } = Promise.withResolvers<string>()
   trackBackgroundRun({ root, slug: SLUG }, new AbortController(), outcome, { owner: OWNER })
   abortBackgroundRuns(OWNER)
   abortBackgroundRuns(OWNER)
@@ -117,22 +111,12 @@ test("a run admitted during unload is aborted alone and keeps its marker after s
   const root = await fixture()
   const key = backgroundRunKey(root, SLUG)
   const other = new AbortController()
-  let settleOther: (value: string) => void = () => undefined
-  trackBackgroundRun(
-    { root, slug: "0002-other" },
-    other,
-    new Promise<string>((resolve) => {
-      settleOther = resolve
-    }),
-    { owner: OWNER },
-  )
+  const { promise: otherOutcome, resolve: settleOther } = Promise.withResolvers<string>()
+  trackBackgroundRun({ root, slug: "0002-other" }, other, otherOutcome, { owner: OWNER })
   // The admission's own controller already observed the unload before the run was tracked.
   const controller = new AbortController()
   controller.abort(new Error("plugin unloaded"))
-  let settle: (value: string) => void = () => undefined
-  const outcome = new Promise<string>((resolve) => {
-    settle = resolve
-  })
+  const { promise: outcome, resolve: settle } = Promise.withResolvers<string>()
   trackBackgroundRun({ root, slug: SLUG }, controller, outcome, {
     owner: OWNER,
     priorAttempts: PRIOR_RELOAD_ATTEMPTS,
@@ -158,14 +142,8 @@ test("one plugin instance's unload aborts and drains only the runs it owns", asy
   const otherKey = backgroundRunKey(root, "0002-other")
   const owned = new AbortController()
   const other = new AbortController()
-  let settleOwned: (value: string) => void = () => undefined
-  let settleOther: (value: string) => void = () => undefined
-  const ownedOutcome = new Promise<string>((resolve) => {
-    settleOwned = resolve
-  })
-  const otherOutcome = new Promise<string>((resolve) => {
-    settleOther = resolve
-  })
+  const { promise: ownedOutcome, resolve: settleOwned } = Promise.withResolvers<string>()
+  const { promise: otherOutcome, resolve: settleOther } = Promise.withResolvers<string>()
   trackBackgroundRun({ root, slug: SLUG }, owned, ownedOutcome, { owner: OWNER })
   trackBackgroundRun({ root, slug: "0002-other" }, other, otherOutcome, { owner: OTHER_OWNER })
   abortBackgroundRuns(OWNER)
@@ -196,10 +174,7 @@ test("draining an owner keeps a newer run another instance started for the same 
     owner: OWNER,
   })
   await Promise.resolve()
-  let settle: (value: string) => void = () => undefined
-  const newer = new Promise<string>((resolve) => {
-    settle = resolve
-  })
+  const { promise: newer, resolve: settle } = Promise.withResolvers<string>()
   trackBackgroundRun({ root, slug: SLUG }, new AbortController(), newer, { owner: OTHER_OWNER })
   await drainBackgroundRuns(OWNER)
   expect(backgroundRunActive(key)).toBe(true)
@@ -230,10 +205,11 @@ test("only an unload whose resume marker was written records attempts for that e
   const key = backgroundRunKey(root, SLUG)
   // Every tracked outcome settles before the test ends, so the owners' drains never hang.
   const settlers: Array<(value: string) => void> = []
-  const pending = (): Promise<string> =>
-    new Promise<string>((resolve) => {
-      settlers.push(resolve)
-    })
+  const pending = (): Promise<string> => {
+    const { promise, resolve } = Promise.withResolvers<string>()
+    settlers.push(resolve)
+    return promise
+  }
   const settled = pending()
   trackBackgroundRun({ root, slug: SLUG }, new AbortController(), settled, {
     owner: OWNER,
@@ -265,10 +241,7 @@ test("a freshly evaluated module copy shares the registry and sees a predecessor
   const reloaded = (await import(
     `../src/backgroundRun.ts?reload=${Date.now()}`
   )) as typeof import("../src/backgroundRun.ts")
-  let settle: (value: string) => void = () => undefined
-  const outcome = new Promise<string>((resolve) => {
-    settle = resolve
-  })
+  const { promise: outcome, resolve: settle } = Promise.withResolvers<string>()
   trackBackgroundRun({ root, slug: SLUG }, new AbortController(), outcome, { owner: OWNER })
   expect(reloaded.backgroundRunActive).not.toBe(backgroundRunActive)
   expect(reloaded.backgroundRunActive(key)).toBe(true)
