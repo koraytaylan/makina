@@ -1,6 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { parseFactoryConfig } from "../src/config.ts"
+import type { FactoryDeps } from "../src/factoryContext.ts"
 import { gitOk } from "../src/git.ts"
+import type { SessionApi } from "../src/sessions.ts"
+import type { Plan } from "../src/types.ts"
 import { initTestRepository } from "./execution.ts"
 
 /** ARCHITECTURE.md of the one-task integer-addition plan the planning tests author. */
@@ -93,4 +97,30 @@ export async function writePlanDirectory(
       writeFile(join(planDir, "tasks", task.name), `---\n${task.frontmatter}\n---\n${task.body}`),
     ),
   ])
+}
+
+/**
+ * Run-scoped factory dependencies for an architect-only scope over a task-free
+ * plan, with the architect model pinned and every log line appended to `logs`.
+ */
+export function architectScopeDeps(options: {
+  api: SessionApi
+  root: string
+  slug: string
+  relPath: string
+  logs?: string[]
+  signal?: AbortSignal
+}): FactoryDeps {
+  const { api, root, slug, relPath, logs = [], signal } = options
+  const config = parseFactoryConfig('base_branch = "main"\n')
+  config.models.architect = "provider/architect"
+  return {
+    api,
+    root,
+    plan: { slug, relPath, tasks: [] } as unknown as Plan,
+    config,
+    invokingSessionID: "main",
+    log: (line) => logs.push(line),
+    ...(signal ? { signal } : {}),
+  }
 }

@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { loadCheckpoint, slugDir } from "../src/checkpoint.ts"
-import { parseFactoryConfig } from "../src/config.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import {
   clearRunActivity,
@@ -34,6 +33,7 @@ import { type SessionApi, SessionLostError, SessionNoReplyError } from "../src/s
 import type { Checkpoint, FactoryConfig } from "../src/types.ts"
 import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
 import { initTestRepository } from "./execution.ts"
+import { architectScopeDeps } from "./planFixture.ts"
 import { retainingSessionApi } from "./sessionApi.ts"
 
 test("an interrupted stop cause is the exact prefixed abort reason", () => {
@@ -422,17 +422,14 @@ function scopeApi(directory: string, events: string[]): SessionApi {
 /** Run-scoped dependencies for an architect scope in a fresh, marker-free plan root. */
 async function scopeDeps(events: string[], logs: string[], signal?: AbortSignal) {
   const root = await mkdtemp(join(tmpdir(), "makina-architect-scope-"))
-  const config = parseFactoryConfig('base_branch = "main"\n')
-  config.models.architect = "provider/architect"
-  const deps = {
+  const deps = architectScopeDeps({
     api: scopeApi(root, events),
     root,
-    plan: { slug: "01-scope", relPath: "docs/plans/01-scope", tasks: [] },
-    config,
-    invokingSessionID: "main",
-    log: (line: string) => logs.push(line),
-    ...(signal ? { signal } : {}),
-  } as unknown as FactoryDeps
+    slug: "01-scope",
+    relPath: "docs/plans/01-scope",
+    logs,
+    signal,
+  })
   return { root, deps }
 }
 

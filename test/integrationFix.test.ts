@@ -3,13 +3,12 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { planBranchName } from "../src/checkpoint.ts"
-import { parseFactoryConfig } from "../src/config.ts"
-import { type FactoryDeps, MAX_SCOPE_SESSION_RESTARTS } from "../src/factoryContext.ts"
+import { MAX_SCOPE_SESSION_RESTARTS } from "../src/factoryContext.ts"
 import { currentBranch, gitOk, revParse } from "../src/git.ts"
 import { integrationFix } from "../src/integrationFix.ts"
 import { isSessionLostError, type SessionApi, SessionLostError } from "../src/sessions.ts"
-import type { Plan } from "../src/types.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
+import { architectScopeDeps } from "./planFixture.ts"
 import { retainingSessionApi } from "./sessionApi.ts"
 
 const SLUG = "01-fix"
@@ -54,18 +53,13 @@ function strayLostFixerApi(worktree: string, prompts: string[]): SessionApi {
 test("a lost fixer that also left the plan branch fails as a boundary violation, never a restartable loss", async () => {
   const root = await integrationCheckout()
   const head = await revParse(root, "HEAD")
-  const config = parseFactoryConfig('base_branch = "main"\n')
-  config.models.architect = "provider/architect"
   const prompts: string[] = []
-  const logs: string[] = []
-  const deps: FactoryDeps = {
+  const deps = architectScopeDeps({
     api: strayLostFixerApi(root, prompts),
     root,
-    plan: { slug: SLUG, relPath: PLAN, tasks: [] } as unknown as Plan,
-    config,
-    invokingSessionID: "main",
-    log: (line) => logs.push(line),
-  }
+    slug: SLUG,
+    relPath: PLAN,
+  })
   const failure = await integrationFix(deps, {
     integrationWorktree: root,
     findings: [{ title: "broken export", severity: "blocker", file: "src/x.ts" }],

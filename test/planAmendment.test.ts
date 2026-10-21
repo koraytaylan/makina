@@ -2,8 +2,6 @@ import { afterAll, expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { parseFactoryConfig } from "../src/config.ts"
-import type { FactoryDeps } from "../src/factoryContext.ts"
 import { gitOk, revParse } from "../src/git.ts"
 import {
   findingTouchesPlanRecord,
@@ -11,8 +9,9 @@ import {
   protectedRecordBlock,
 } from "../src/planAmendment.ts"
 import type { SessionApi } from "../src/sessions.ts"
-import type { Checkpoint, IntegrationProgress, Plan } from "../src/types.ts"
+import type { Checkpoint, IntegrationProgress } from "../src/types.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
+import { architectScopeDeps } from "./planFixture.ts"
 import { recordTurn, retainingSessionApi } from "./sessionApi.ts"
 
 const PLAN = "docs/plans/01-x"
@@ -110,17 +109,12 @@ test("an architect edit outside the record over a dirty pre-escalation checkout 
   const root = await authorizedCheckout()
   const approved = await revParse(root, "HEAD")
   await writeFile(join(root, PRE_ESCALATION_EDIT), "user work\n")
-  const config = parseFactoryConfig('base_branch = "main"\n')
-  config.models.architect = "provider/architect"
-  const logs: string[] = []
-  const deps: FactoryDeps = {
+  const deps = architectScopeDeps({
     api: architectApi(root, () => writeFile(join(root, SMUGGLED_EDIT), "export {}\n")),
     root,
-    plan: { slug: "01-x", relPath: PLAN, tasks: [] } as unknown as Plan,
-    config,
-    invokingSessionID: "main",
-    log: (line) => logs.push(line),
-  }
+    slug: "01-x",
+    relPath: PLAN,
+  })
   const progress: IntegrationProgress = { rounds: 1, stalled: 0 }
   const checkpoint = {
     slug: "01-x",
