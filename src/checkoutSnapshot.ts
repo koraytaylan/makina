@@ -7,6 +7,7 @@ import { compareCodeUnits } from "./compare.ts"
 import { BUILD_KEY, buildRoot, SCRATCH_PREFIX } from "./execution.ts"
 import { isAbsentPathError, lstatIfPresent, unlessAbsent } from "./fsPath.ts"
 import {
+  currentBranch,
   git,
   gitCommonDir,
   gitOk,
@@ -502,14 +503,10 @@ export interface CheckoutState {
   snapshot: string
 }
 
-/**
- * Read a checkout's HEAD, branch, cleanliness and content snapshot. The Git
- * reads run in sequence so concurrent status refreshes never contend for the
- * index lock.
- */
+/** Read a checkout's HEAD, branch, cleanliness and content snapshot, one after another. */
 export async function checkoutState(worktree: string): Promise<CheckoutState> {
   const head = await revParse(worktree, "HEAD")
-  const branch = (await gitOk(worktree, ["branch", "--show-current"])).trim()
+  const branch = await currentBranch(worktree)
   const clean = await statusClean(worktree)
   const snapshot = await checkoutSnapshot(worktree)
   return { head, branch, clean, snapshot }
