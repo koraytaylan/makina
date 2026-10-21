@@ -3,8 +3,6 @@ import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import { ensureGitignore } from "../src/checkpoint.ts"
-import { gitOk, statusClean } from "../src/git.ts"
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import {
   assessPlanCompletion,
@@ -17,7 +15,6 @@ import {
   recordRollupRow,
   writeStatusMarker,
 } from "../src/status.ts"
-import { initTestRepository } from "./execution.ts"
 
 /** The runs section after a second entry joins the approved first one. */
 const RUNS_AFTER_SECOND = /^\n\n- 2026-01-01 00:00:00Z — first\n- \S+ \S+ — second\n\n$/u
@@ -367,49 +364,6 @@ test("invalid status frontmatter cannot fall back to a completed bullet", async 
   const root = await scratch()
   await publishPlan(root, "0001-a", "---\nstatus: nonsense\n---\n- **Status:** Complete.\n")
   expect(await readPlanStatusMarker(join(root, "docs/plans/0001-a"))).toBeUndefined()
-})
-
-describe("gitignore coverage", () => {
-  test("appends both state and local-settings rules only when not covered", async () => {
-    const root = await scratch()
-    await writeFile(join(root, ".gitignore"), "target/\n")
-    expect(await ensureGitignore(root)).toBe(true)
-    const text = await readFile(join(root, ".gitignore"), "utf8")
-    expect(text).toContain("/.makina/factory/")
-    expect(text).toContain("/.makina/factory.toml")
-    expect(await ensureGitignore(root)).toBe(false)
-  })
-
-  test("respects existing coverage in several spellings", async () => {
-    await Promise.all(
-      ["/.makina", ".makina", "/.makina/factory/", ".makina/factory"].map(async (rule) => {
-        const root = await scratch()
-        await writeFile(join(root, ".gitignore"), `${rule}\n/.makina/factory.toml\n`)
-        expect(await ensureGitignore(root)).toBe(false)
-      }),
-    )
-  })
-
-  test("drops the legacy settings exception from a nested scaffold", async () => {
-    const root = await scratch()
-    await mkdir(join(root, ".makina"), { recursive: true })
-    await writeFile(join(root, ".makina", ".gitignore"), "/*\n!/.gitignore\n!/factory.toml\n")
-    expect(await ensureGitignore(root)).toBe(true)
-    expect(await readFile(join(root, ".makina", ".gitignore"), "utf8")).toBe("/*\n!/.gitignore\n")
-  })
-
-  test("local factory settings never mark a checkout dirty", async () => {
-    const root = await scratch()
-    await initTestRepository(root)
-    await ensureGitignore(root)
-    await gitOk(root, ["add", ".gitignore"])
-    await gitOk(root, ["commit", "-qm", "chore: ignore factory settings"])
-    await mkdir(join(root, ".makina"), { recursive: true })
-    await writeFile(join(root, ".makina", "factory.toml"), 'base_branch = "main"\n')
-    expect(await statusClean(root)).toBe(true)
-    await writeFile(join(root, "README.md"), "real change\n")
-    expect(await statusClean(root)).toBe(false)
-  })
 })
 
 test("each plan reads, writes and releases on its own row, never its sibling's", async () => {

@@ -35,7 +35,7 @@ import {
 } from "../src/checkpoint.ts"
 import { PERMISSION_MODULUS } from "../src/config.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
-import { commitAll } from "../src/git.ts"
+import { commitAll, statusClean } from "../src/git.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import {
   CHECKPOINT_PHASES,
@@ -644,6 +644,36 @@ test.each(["/.makina", ".makina", "/.makina/", ".makina/"])(
     expect(await readFile(join(root, ".gitignore"), "utf8")).toBe(`${rule}\n`)
   },
 )
+
+test.each(["/.makina/factory/", ".makina/factory"])(
+  "a factory-state rule %s beside the settings rule needs nothing appended",
+  async (rule) => {
+    await repository()
+    await writeFile(join(root, ".gitignore"), `${rule}\n/.makina/factory.toml\n`)
+    expect(await ensureGitignore(root)).toBe(false)
+  },
+)
+
+test("missing state and settings rules are appended once", async () => {
+  await repository()
+  await writeFile(join(root, ".gitignore"), "target/\n")
+  expect(await ensureGitignore(root)).toBe(true)
+  const text = await readFile(join(root, ".gitignore"), "utf8")
+  expect(text).toContain("/.makina/factory/")
+  expect(text).toContain("/.makina/factory.toml")
+  expect(await ensureGitignore(root)).toBe(false)
+})
+
+test("local factory settings never mark a checkout dirty", async () => {
+  await repository()
+  await ensureGitignore(root)
+  await commitAll(root, "chore: ignore factory settings")
+  await mkdir(join(root, ".makina"), { recursive: true })
+  await writeFile(join(root, ".makina", "factory.toml"), 'base_branch = "main"\n')
+  expect(await statusClean(root)).toBe(true)
+  await writeFile(join(root, "README.md"), "real change\n")
+  expect(await statusClean(root)).toBe(false)
+})
 
 test("a negated committed rule leaves the settings uncovered", async () => {
   await repository()
