@@ -372,7 +372,7 @@ work and time since the last completion on every poll. Interactive `/makina-stop
 switch: it confirms the named running sessions (the current family plus live
 run families), then interrupts every one immediately through the host
 cancellation API, cancels in-flight gates and aborts prompts rather than
-waiting for a scheduler boundary. The dashboard stop button shows a per-plan
+waiting for a scheduler boundary. The dashboard's s key shows a per-plan
 confirmation and writes that plan's stop marker; the run then interrupts its
 active role turns and gates through the host immediately. Landed work is
 preserved either way.
@@ -490,6 +490,9 @@ focuses its workstream and task rows, where ↑/↓ navigates, →/← expands/c
 workstreams, and → on a task opens its packet (← returns to the timeline).
 From a task row, ← collapses and selects its workstream; another ← returns to
 the sidebar (ungrouped tasks return directly); Escape or q closes the dashboard.
+i runs or resumes the selected plan, s asks for confirmation and then stops that
+plan's run immediately, r refreshes, and Tab switches between the sidebar and
+details panes.
 The sidebar groups packets under **Tasks → Workstream → Task**, using **No workstream**
 for ungrouped tasks, with plan documents alongside Tasks and Timeline.
 Task statuses are shown as readable labels in both the sidebar and timeline,
@@ -498,10 +501,15 @@ the dashboard.
 
 ## Use
 
-The server commands `/makina-plan`, `/makina-plan-approve` and `/makina-implement`
-and the `makina_config` tool require the session's directory to be a git
-repository: outside one they refuse with a message starting
-`refused: <dir> is not a git repository` before any work or model spend.
+The server commands `/makina-plan`, `/makina-plan-approve`, `/makina-implement`,
+`/makina-stop-plan` and `/makina-repair` and the `makina_config` tool require the
+session's directory to be a git repository: outside one they refuse before any
+work or model spend. Each command's notice names `<dir> is not a git repository`
+after its own prefix, for example `Makina plan authoring failed: refused: …`,
+`Makina plan approval failed: refused: …`, `Makina implementation refused: …`,
+`Makina stop failed: refused: …` or `Makina repair handoff failed: refused: …`;
+the `makina_config` tool returns `ok: false` with an error starting
+`refused: <dir> is not a git repository`.
 `/makina-config` and the role model pickers refuse outside a git repository with
 an error toast instead, worded
 `<dir> is not a git repository — the factory works inside git repositories only`;
