@@ -13,6 +13,7 @@ import { PRIVATE_FILE_MODE, pathPresent } from "./fsPath.ts"
 import {
   branchExists,
   branchHead,
+  checkoutAt,
   commitAll,
   commitTree,
   currentBranch,
@@ -311,11 +312,7 @@ async function assertBaselineCheckout(
   head: string,
   when: string,
 ): Promise<void> {
-  if (
-    (await revParse(root, "HEAD")) !== head ||
-    (await currentBranch(root)) !== branch ||
-    !(await statusClean(root))
-  )
+  if (!(await checkoutAt(root, { branch, head })))
     throw new Error(`Execution baseline checkout changed ${when}`)
 }
 

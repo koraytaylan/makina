@@ -26,6 +26,7 @@ import { integrationGateReporter, integrationReviewReporter } from "./factoryRep
 import { type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {
   changedPathListing,
+  checkoutAt,
   currentBranch,
   diffNameOnly,
   diffOmittingLockfiles,
@@ -334,11 +335,7 @@ async function restoreCleanCommit(
 ): Promise<boolean> {
   try {
     await forceRestore(worktree, branch, head)
-    return (
-      (await revParse(worktree, "HEAD")) === head &&
-      (await currentBranch(worktree)) === branch &&
-      (await statusClean(worktree))
-    )
+    return await checkoutAt(worktree, { branch, head })
   } catch {
     return false
   }

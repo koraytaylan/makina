@@ -10,7 +10,7 @@ import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
 import { isAbsentPathError, lstatIfPresent, unlessMissing, writeFileAtomic } from "./fsPath.ts"
 import {
   branchExists,
-  currentBranch,
+  checkoutAt,
   diffNameOnly,
   git,
   gitOk,
@@ -19,7 +19,6 @@ import {
   parseWorktreeListing,
   revParse,
   serializedWorktree,
-  statusClean,
   WITHOUT_HOOKS,
   withDisposableScratchCheckout,
 } from "./git.ts"
@@ -674,11 +673,7 @@ async function landApproval(landing: ApprovalLanding): Promise<string> {
   signal?.throwIfAborted()
   if ((await revParse(directory, "HEAD")) !== oid)
     throw new Error("approval proofs moved the approval commit; nothing landed")
-  if (
-    (await currentBranch(root)) !== record.baseBranch ||
-    (await revParse(root, "HEAD")) !== base ||
-    !(await statusClean(root))
-  )
+  if (!(await checkoutAt(root, { branch: record.baseBranch, head: base })))
     throw new Error("base checkout changed during approval; nothing landed")
   await gitOk(root, ["merge", "--ff-only", oid])
   if ((await revParse(root, `refs/heads/${record.baseBranch}`)) !== oid)
@@ -894,12 +889,9 @@ async function assertApprovalPreconditions(root: string, record: PlanningRecord)
     throw new Error(
       `planning checkout ${record.directory} is not a canonical path inside the planning home ${planningHome()}; a symlinked worktree or key directory is refused`,
     )
-  if (
-    (await currentBranch(record.directory)) !== record.branch ||
-    !(await statusClean(record.directory))
-  )
+  if (!(await checkoutAt(record.directory, { branch: record.branch })))
     throw new Error("planning checkout changed or is dirty")
-  if ((await currentBranch(root)) !== record.baseBranch || !(await statusClean(root)))
+  if (!(await checkoutAt(root, { branch: record.baseBranch })))
     throw new Error(
       `approval requires a clean checkout of configured base branch ${record.baseBranch}`,
     )

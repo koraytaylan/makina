@@ -8,6 +8,7 @@ import { buildDirectory } from "../src/execution.ts"
 import {
   acquireAll,
   branchHead,
+  checkoutAt,
   commitAll,
   commitTree,
   diffNameOnly,
@@ -70,6 +71,22 @@ async function registeredWorktrees(root: string): Promise<number> {
   const listing = await gitOk(root, ["worktree", "list", "--porcelain", "-z"])
   return listing.split("\0").filter((field) => field.startsWith("worktree ")).length
 }
+
+test("checkoutAt requires the branch, the head when given, and a clean status", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-git-checkout-at-"))
+  roots.push(root)
+  await initTestRepository(root)
+  await writeFile(join(root, "tracked.txt"), "base\n")
+  await gitOk(root, ["add", "tracked.txt"])
+  await gitOk(root, ["commit", "-qm", "test: base"])
+  const head = await revParse(root, "HEAD")
+  expect(await checkoutAt(root, { branch: "main", head })).toBe(true)
+  expect(await checkoutAt(root, { branch: "main" })).toBe(true)
+  expect(await checkoutAt(root, { branch: "other", head })).toBe(false)
+  expect(await checkoutAt(root, { branch: "main", head: MISSING_OBJECT })).toBe(false)
+  await writeFile(join(root, "tracked.txt"), "dirty\n")
+  expect(await checkoutAt(root, { branch: "main", head })).toBe(false)
+})
 
 test("parseWorktreeListing reads paths with newlines, branches and prunable registrations", async () => {
   const { root, scratch } = await repository()

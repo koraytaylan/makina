@@ -535,6 +535,20 @@ export async function statusClean(cwd: string): Promise<boolean> {
   return porcelainEntries(out).every(hostLocalState)
 }
 
+/**
+ * Whether `dir` has `expected.branch` checked out, at commit `expected.head`
+ * when given, with a clean status ({@link statusClean}). The read-only queries
+ * run in sequence and stop at the first mismatch; a failing query rejects.
+ */
+export async function checkoutAt(
+  dir: string,
+  expected: { branch: string; head?: string },
+): Promise<boolean> {
+  if ((await currentBranch(dir)) !== expected.branch) return false
+  if (expected.head !== undefined && (await revParse(dir, "HEAD")) !== expected.head) return false
+  return statusClean(dir)
+}
+
 /** Test a local branch reference, not a remote-tracking branch or tag. */
 export async function branchExists(cwd: string, branch: string): Promise<boolean> {
   const result = await git(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])
