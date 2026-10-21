@@ -30,15 +30,16 @@ export function registerStopCommand(context: TuiContext): void {
 }
 
 async function runStop(context: TuiContext): Promise<void> {
-  const root = await stopRoot(context)
+  const { root, probeError } = await stopRoot(context)
   const { plans, markers: listingMarkers } = root
     ? await liveFactoryPlans(root)
-    : { plans: [], markers: [] }
+    : { plans: [], markers: probeError === undefined ? [] : [unresolvedRootMarker(probeError)] }
   const relevant = relevantSessionIDs(context, plans)
   const unresolved = [...unresolvedFamilies(plans), ...relevant.unresolved]
-  const runMarkers = root
-    ? [...plans.map((plan) => runMarker(root, plan, relevant.unresolved)), ...listingMarkers]
-    : []
+  const runMarkers = [
+    ...(root ? plans.map((plan) => runMarker(root, plan, relevant.unresolved)) : []),
+    ...listingMarkers,
+  ]
   const approvals = root ? await approvalMarkers(root) : []
   const markers = [...runMarkers, ...approvals]
   const sessions = context.data.session
@@ -340,9 +341,33 @@ function familyDetail(detail: string, familyError: string): string {
   return `${detail} (session family unresolved: ${familyError})`
 }
 
-/** The repository whose Makina runs are stoppable; undefined still lets sessions be stopped. */
-function stopRoot(context: TuiContext): Promise<string | undefined> {
-  return tryRepositoryRoot(invokingLocation(context).directory)
+/**
+ * The repository whose Makina runs are stoppable. An undefined root still lets
+ * sessions be stopped: a directory outside any repository has no runs, while a
+ * probe that rejects (a deleted invoking directory, a missing `git`) records
+ * its cause so possibly live runs are reported instead of aborting the stop.
+ */
+async function stopRoot(context: TuiContext): Promise<{ root?: string; probeError?: string }> {
+  try {
+    const root = await tryRepositoryRoot(invokingLocation(context).directory)
+    return root === undefined ? {} : { root }
+  } catch (error) {
+    return { probeError: errorMessage(error) }
+  }
+}
+
+/**
+ * The marker standing in for the runs of a repository that could not be
+ * resolved: its write always fails with the probe's cause, so the outcome
+ * names the runs the kill switch could not stop and never counts them as
+ * stopped.
+ */
+function unresolvedRootMarker(cause: string): StopMarker {
+  return {
+    label: "Makina runs",
+    detail: `Makina runs (repository unresolved: ${cause})`,
+    request: () => Promise.reject(new Error(`Makina repository unresolved: ${cause}`)),
+  }
 }
 
 /**

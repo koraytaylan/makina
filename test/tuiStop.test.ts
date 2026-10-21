@@ -40,6 +40,8 @@ async function fixture(options: {
   sessions: Session[]
   confirm?: boolean
   git?: boolean
+  /** Invoking directory overriding the fixture root, such as one that no longer exists. */
+  directory?: string
   currentSessionID?: string
   families?: Record<string, string[]>
   /** Session ids whose family lookup throws, as a host that no longer knows them would. */
@@ -62,10 +64,11 @@ async function fixture(options: {
   const interrupts: string[] = []
   const dialogs: DialogConfirmOptions[] = []
   const completion = Promise.withResolvers<ToastOptions>()
+  const directory = options.directory ?? root
   const context = {
-    location: { directory: root },
+    location: { directory },
     data: {
-      location: { default: () => ({ directory: root }) },
+      location: { default: () => ({ directory }) },
       session: {
         list: () =>
           options.sessions.map((session) => ({
@@ -490,6 +493,26 @@ test("outside a git repository the relevant sessions are still interrupted", asy
   expect(h.dialogs[0]?.message).not.toContain("Makina stop markers")
   expect(toast.title).toBe("Makina stopped")
   expect(toast.message).toBe("1 session(s) interrupted immediately")
+})
+
+test("a rejected repository probe still interrupts the relevant sessions and names the unresolved runs", async () => {
+  const missing = join(tmpdir(), "makina-tui-stop-missing", "deleted-worktree")
+  const h = await fixture({
+    sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
+    currentSessionID: "ses-a",
+    directory: missing,
+  })
+  h.commands.get("makina.stop")?.run()
+  const toast = await within(h.completion)
+  expect(h.interrupts).toEqual(["ses-a"])
+  expect(h.dialogs[0]?.title).toBe("Stop 1 relevant running session(s) and 1 Makina run(s)?")
+  expect(h.dialogs[0]?.message).toContain("Makina runs (repository unresolved: ")
+  expect(toast.title).toBe("Makina partially stopped")
+  expect(toast.variant).toBe("error")
+  expect(toast.message).toContain("1 session(s) interrupted immediately")
+  expect(toast.message).toContain(
+    "stop marker failed for Makina runs: Makina repository unresolved: ",
+  )
 })
 
 test("a rejected interrupt is named with its cause while the other sessions still stop", async () => {
