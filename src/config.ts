@@ -15,6 +15,9 @@ class ConfigError extends Error {}
 export type { LandStrategy }
 export { LAND_STRATEGIES }
 
+/** Refusal text naming every accepted `land_strategy`, shared by parsing and editing. */
+export const LAND_STRATEGY_REQUIREMENT = `land_strategy must be ${LAND_STRATEGIES.map((s) => `'${s}'`).join(" or ")}`
+
 /** Whether `value` names an accepted land strategy (exact members only, never inherited names). */
 export function isLandStrategy(value: unknown): value is LandStrategy {
   return typeof value === "string" && (LAND_STRATEGIES as readonly string[]).includes(value)
@@ -208,7 +211,7 @@ function applyLandStrategy(value: unknown, config: FactoryConfig): void {
     return
   }
   if (!isLandStrategy(value)) {
-    throw new ConfigError("factory.toml: land_strategy must be 'squash' or 'merge'")
+    throw new ConfigError(`factory.toml: ${LAND_STRATEGY_REQUIREMENT}`)
   }
   config.landStrategy = value
 }

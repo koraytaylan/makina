@@ -8,6 +8,7 @@ import {
   isLandStrategy,
   isPositiveSafeInteger,
   LAND_STRATEGIES,
+  LAND_STRATEGY_REQUIREMENT,
   parseFactoryConfig,
   parseGate,
   readFactoryConfigText,
@@ -110,6 +111,7 @@ test("land strategy and positive integer guards accept exactly the documented va
   expect(LAND_STRATEGIES).toBe(TYPES_LAND_STRATEGIES)
   expect(Object.isFrozen(LAND_STRATEGIES)).toBe(true)
   for (const strategy of LAND_STRATEGIES) expect(isLandStrategy(strategy)).toBe(true)
+  expect(LAND_STRATEGY_REQUIREMENT).toBe("land_strategy must be 'squash' or 'merge'")
   // Inherited object keys and near misses are not strategies.
   for (const value of ["constructor", "toString", "__proto__", "Squash", "", 1, null, undefined]) {
     expect(isLandStrategy(value)).toBe(false)

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { parseFactoryConfig } from "../src/config.ts"
+import { LAND_STRATEGY_REQUIREMENT, parseFactoryConfig } from "../src/config.ts"
 import {
   applyConfigValues,
   CONFIG_EDIT_KEYS,
@@ -252,4 +252,10 @@ describe("factory.toml editing of multiline declarations", () => {
       "refusing to write settings that fail validation",
     )
   })
+})
+
+test("land strategy refusals reuse the parser's shared requirement text", () => {
+  const edit = () => validatedConfigValues({ land_strategy: "rebase" })
+  expect(edit).toThrow(ConfigEditError)
+  expect(edit).toThrow(LAND_STRATEGY_REQUIREMENT)
 })

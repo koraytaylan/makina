@@ -4,6 +4,7 @@ import {
   baseBranchProblem,
   isLandStrategy,
   isPositiveSafeInteger,
+  LAND_STRATEGY_REQUIREMENT,
   type LandStrategy,
   parseFactoryConfig,
 } from "./config.ts"
@@ -64,7 +65,7 @@ export function validatedConfigValues(input: unknown): ConfigValues {
   if (baseBranch !== undefined) result.base_branch = validatedBaseBranch(baseBranch)
   if (landStrategy !== undefined) {
     if (!isLandStrategy(landStrategy)) {
-      throw new ConfigEditError("land_strategy must be 'squash' or 'merge'")
+      throw new ConfigEditError(LAND_STRATEGY_REQUIREMENT)
     }
     result.land_strategy = landStrategy
   }
