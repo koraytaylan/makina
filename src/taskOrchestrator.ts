@@ -277,20 +277,15 @@ ${entry.progress.evidence}
 
 # Approved task context
 ${task.brief}`
-  let summary: string
-  try {
-    summary = await promptAndExtract(task.api, task.id, prompt, task.turns)
-    if (!entry.progress.done) {
-      summary = await promptAndExtract(
-        task.api,
-        task.id,
-        `Your task is still at ${entry.progress.stage}, not finished; continue calling makina_task(action="advance") until done=true, then report its verified outcome.`,
-        { ...task.turns, attachments: undefined },
-      )
-    }
-  } catch (error) {
-    if (!entry.progress.done) throw error
-    summary = `Orchestrator summary unavailable: ${errorMessage(error)}`
+  // A prompt failure after a verified outcome reaches settledTerminalResult, which adopts it.
+  let summary = await promptAndExtract(task.api, task.id, prompt, task.turns)
+  if (!entry.progress.done) {
+    summary = await promptAndExtract(
+      task.api,
+      task.id,
+      `Your task is still at ${entry.progress.stage}, not finished; continue calling makina_task(action="advance") until done=true, then report its verified outcome.`,
+      { ...task.turns, attachments: undefined },
+    )
   }
   if (!(entry.progress.done && entry.progress.outcome)) {
     throw new Error(
