@@ -3,9 +3,9 @@
  * and argument matching.
  */
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import process from "node:process"
 import { draftsBase, draftsDir, listDrafts, matchDraftNames } from "../src/drafts.ts"
 import { PLAN_DOCUMENTS } from "../src/planPaths.ts"
@@ -112,5 +112,23 @@ describe("draft argument matching", () => {
     // A non-numeric argument never selects by number prefix.
     expect(matchDraftNames(drafts, "0004-add", staging)).toEqual([])
     expect(matchDraftNames(drafts, "/elsewhere/0004-add-math", staging)).toEqual([])
+  })
+
+  test("a relative path resolves only against the staging area, never the process cwd", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "drafts-cwd-"))
+    const local = join(parent, "repo-abc12345")
+    await mkdir(join(local, "0005-other"), { recursive: true })
+    const cwd = process.cwd()
+    try {
+      // From the staging parent this argument names a staged draft, but only lexically
+      // through the server process cwd, which is unrelated to the invoking session.
+      process.chdir(parent)
+      const viaCwd = join(basename(local), "0005-other")
+      expect(matchDraftNames(drafts, viaCwd, local)).toEqual([])
+      expect(matchDraftNames(drafts, "./0005-other", local)).toEqual(["0005-other"])
+    } finally {
+      process.chdir(cwd)
+      await rm(parent, { recursive: true, force: true })
+    }
   })
 })

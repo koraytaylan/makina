@@ -69,10 +69,11 @@ export function matchDraftNames(drafts: string[], arg: string, staging: string):
     return [arg]
   }
   // A path argument pointing inside the staging area.
-  for (const base of [resolve(staging, arg), resolve(arg)]) {
-    if (dirname(base) === staging && drafts.includes(basename(base))) {
-      return [basename(base)]
-    }
+  // Only the staging area anchors a relative path: the server process cwd is unrelated
+  // to the invoking session, so it must never decide which draft an argument names.
+  const base = resolve(staging, arg)
+  if (dirname(base) === staging && drafts.includes(basename(base))) {
+    return [basename(base)]
   }
   return drafts.filter((name) => matchesPlanNumber(name, arg))
 }
