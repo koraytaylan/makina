@@ -139,26 +139,44 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     throw error
   }
   const outcome = (async () => {
+    let settled: { result: string } | { error: unknown }
     try {
       // Loaded once under the lock: nothing before initializeCheckpoint writes it.
       const saved = await loadCheckpoint(deps.root, deps.plan.slug)
       if (await freshRunWithoutBranch(deps, saved)) await migrateLocalSettings(deps.root)
-      const result = await runLockedFactory(runDeps, saved)
-      const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
-      return `${result}${warnings.length > 0 ? `${ACTIVITY_WARNINGS_PREFIX}${warnings.join("; ")}` : ""}`
+      settled = { result: await runLockedFactory(runDeps, saved) }
     } catch (error) {
-      const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
-      if (warnings.length > 0)
-        throw new Error(`${errorMessage(error)}${ACTIVITY_WARNINGS_PREFIX}${warnings.join("; ")}`, {
-          cause: error,
-        })
-      throw error
-    } finally {
-      monitor.dispose()
-      await release()
+      settled = { error }
     }
+    const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
+    monitor.dispose()
+    const releaseNote = await releaseSettledRun(deps, release)
+    const suffix = `${warnings.length > 0 ? `${ACTIVITY_WARNINGS_PREFIX}${warnings.join("; ")}` : ""}${releaseNote}`
+    if ("result" in settled) return `${settled.result}${suffix}`
+    if (suffix === "") throw settled.error
+    throw new Error(`${errorMessage(settled.error)}${suffix}`, { cause: settled.error })
   })()
   return { kind: "started", outcome }
+}
+
+/** Separator placed before the note that a settled run could not release its lock. */
+export const LOCK_RELEASE_FAILED_PREFIX = "\nRun lock release failed: "
+
+/**
+ * Release a settled run's lock without letting a release failure replace the
+ * run's own report or failure: the failure is logged and returned as a note
+ * appended to that outcome, because the next run would refuse on that lock.
+ * @returns An empty string on success, otherwise the release-failure note.
+ */
+async function releaseSettledRun(deps: FactoryDeps, release: () => Promise<void>): Promise<string> {
+  try {
+    await release()
+    return ""
+  } catch (error) {
+    const detail = `${errorMessage(error)}; remove the plan's run lock before the next run`
+    deps.log(`Factory ${deps.plan.slug}: lock release after the run settled failed: ${detail}`)
+    return `${LOCK_RELEASE_FAILED_PREFIX}${detail}`
+  }
 }
 
 /**

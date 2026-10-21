@@ -29,7 +29,7 @@ import {
 import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { buildDirectory } from "../src/execution.ts"
-import { type FactoryDeps, runFactory } from "../src/factory.ts"
+import { type FactoryDeps, LOCK_RELEASE_FAILED_PREFIX, runFactory } from "../src/factory.ts"
 import { migrateLocalSettings } from "../src/factoryFinalize.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { gitOk, revParse, shortOid } from "../src/git.ts"
@@ -43,6 +43,9 @@ import { roleVerification } from "../src/verification.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
 import { removeFixtures } from "./execution.ts"
 import { runTaskModel } from "./taskModel.ts"
+
+/** The checkpoint module itself, so a test can wrap the run lock it hands out. */
+const checkpointModule = await import("../src/checkpoint.ts")
 
 const regexPattern1 = /# Task (010\d-\S+)/u
 const regexPattern2 = /checkout: (\S+)/u
@@ -1590,6 +1593,43 @@ test(
     expect(
       h.logs.some((line) => line.includes("retrying the scope in a fresh review session")),
     ).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a lock release failure after landing keeps the landed report and names the stuck lock",
+  async () => {
+    const h = await harness("lock-release-failure", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const realAcquire = checkpointModule.acquireLock
+    const lock = spyOn(checkpointModule, "acquireLock").mockImplementation(async (root, slug) => {
+      await realAcquire(root, slug)
+      // The lock stays behind, exactly as an unremovable lock file would.
+      return () =>
+        Promise.reject(
+          Object.assign(new Error("EACCES: permission denied, unlink 'run.lock'"), {
+            code: "EACCES",
+          }),
+        )
+    })
+    try {
+      const report = await h.run()
+      expect(report).toStartWith("completed:")
+      expect(report).toContain(`${LOCK_RELEASE_FAILED_PREFIX}EACCES: permission denied`)
+      expect(report).toContain("remove the plan's run lock before the next run")
+      expect(
+        h.logs.some((line) => line.includes("lock release after the run settled failed")),
+      ).toBe(true)
+      expect(
+        await Bun.file(join(h.root, ".makina/factory/0001-add-math-module/run.lock")).exists(),
+      ).toBe(true)
+    } finally {
+      lock.mockRestore()
+    }
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
