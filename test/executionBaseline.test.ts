@@ -5,6 +5,9 @@ import { boundedMap } from "../src/executionBaseline.ts"
 const ITEM_COUNT = 20
 /** The item whose inspection fails while the others are still queued. */
 const FAILING_ITEM = 0
+/** Race markers distinguishing a settled result from one still pending. */
+const PENDING = "pending"
+const SETTLED = () => "settled"
 
 test("bounded inspection starts no new item once one has rejected", async () => {
   const items = Array.from({ length: ITEM_COUNT }, (_, index) => index)
@@ -17,11 +20,17 @@ test("bounded inspection starts no new item once one has rejected", async () => 
     await new Promise<void>((resolve) => pending.push(resolve))
     return item
   })
-  await expect(result).rejects.toBe(failure)
-  const firstWave = started.length
-  for (const release of pending.splice(0)) release()
+  result.catch(() => undefined)
   await Bun.sleep(0)
+  const firstWave = started.length
+  expect(pending.length).toBeGreaterThan(0)
+  // The rejection waits for the in-flight calls, so none outlives the result.
+  expect(
+    await Promise.race([result.then(SETTLED, SETTLED), Bun.sleep(0).then(() => PENDING)]),
+  ).toBe(PENDING)
   for (const release of pending.splice(0)) release()
+  await expect(result).rejects.toBe(failure)
+  expect(pending).toHaveLength(0)
   expect(started).toHaveLength(firstWave)
   expect(firstWave).toBeLessThan(ITEM_COUNT)
 })

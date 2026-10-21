@@ -108,8 +108,10 @@ function checkSubjects(
 
 /**
  * Map in input order with at most {@link INSPECTION_CONCURRENCY} calls in
- * flight. Once any call rejects, no further item starts, so no Git work
- * outlives the rejected result; calls already in flight still settle.
+ * flight. Once any call rejects, no further item starts; the rejection is
+ * deferred until the calls already in flight (at most one fewer than the
+ * bound) settle, so no Git work outlives the returned promise. The first
+ * rejection in worker order is rethrown.
  */
 export async function boundedMap<T, R>(
   items: readonly T[],
@@ -133,9 +135,11 @@ export async function boundedMap<T, R>(
     }
     return worker()
   }
-  await Promise.all(
+  const settled = await Promise.allSettled(
     Array.from({ length: Math.min(INSPECTION_CONCURRENCY, items.length) }, () => worker()),
   )
+  const rejected = settled.find((outcome) => outcome.status === "rejected")
+  if (rejected) throw rejected.reason
   return results
 }
 
