@@ -847,6 +847,35 @@ test("architect-owned tasks start on the architect model and retain ownership th
   expect(firstTask.filter((entry) => String(entry.title).startsWith("Reviewer:"))).toHaveLength(1)
 })
 
+test("an assigned architect that keeps failing exhausts its retry budget and fails closed", async () => {
+  const h = await harness(
+    "assigned-architect-exhausted",
+    "true",
+    {
+      develop: DEVELOP,
+      takeover: () =>
+        failedReport("Architect cannot finish", ["Inspected the scaffold"], ["Still incomplete"]),
+      review: ACCEPT,
+      integration: ACCEPT,
+    },
+    { configText: `base_branch = "main"\n\n[caps]\ndeveloper_retries = 1\n` },
+  )
+  await assignArchitect(h.root)
+  const report = await h.run()
+  expect(report).toStartWith("failed:")
+  const firstTask = h.api.created.filter((entry) =>
+    String(entry.title).includes("0101-add-math-functions"),
+  )
+  // Failure 1 is a correction within the budget of 1; failure 2 exhausts it.
+  expect(firstTask.filter((entry) => String(entry.title).startsWith("Architect:"))).toHaveLength(2)
+  expect(firstTask.filter((entry) => String(entry.title).startsWith("Developer:"))).toHaveLength(0)
+  const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+  expect(task?.stage).toBe("failed")
+  expect(task?.developerFailureCount).toBe(2)
+  expect(task?.failureReason).toContain("Assigned architect retry budget exhausted")
+  expect(report).toContain("Assigned architect retry budget exhausted")
+})
+
 async function assignArchitect(root: string): Promise<void> {
   const packet = join(root, PLAN_RECORD_PATH, "tasks/0101-add-math-functions.md")
   await writeFile(packet, withFrontmatter(await readFile(packet, "utf8"), { role: "architect" }))
