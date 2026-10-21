@@ -203,7 +203,7 @@ export interface TaskDriveResult {
 
 /**
  * Keep the orchestrator's model/tool loop alive for the entire task, adopting only verified results.
- * The coordinator is always finished and its binding released only after any in-flight host work settles.
+ * The coordinator is always finished once the drive settles; its binding is released only after any in-flight host work has settled.
  * @returns The verified outcome, carrying any coordinator finish failure as {@link TaskDriveResult.cleanupError}.
  * @throws {TaskOrchestratorFailure} When the driver failed, recording whether the coordinator finish was confirmed.
  */
