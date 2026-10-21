@@ -326,6 +326,15 @@ test("developers report actionable failures and architects take over without red
   expect(assigned).toContain(
     "not exhausted developer retries, running in the task worktree: /repo/task",
   )
+  // Each role's authority line names the checks its makina_verify session exposes.
+  expect(developer).toContain("Approved lightweight task checks:")
+  expect(developer).not.toContain("Configured gates available through makina_verify")
+  expect(architect).toContain("Configured gates available through makina_verify:")
+  expect(architect).not.toContain("Approved lightweight task checks")
+  const gate = { name: "full", command: "bun run test" }
+  expect(architectTakeoverPacket({ ...input, checks: [gate] })).toContain(
+    `Configured gates available through makina_verify: ${JSON.stringify([gate])}`,
+  )
   const diagnosis = developerFailurePacket("proof -> exit 1, missing input")
   expect(diagnosis).toContain("proof -> exit 1, missing input")
   expect(diagnosis).toContain("without editing, running commands, or spawning agents")
