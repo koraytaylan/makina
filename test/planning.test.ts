@@ -730,8 +730,16 @@ test(
     expect(selectPlanningRecord([first], "1")).toBe(first)
     // Only a decimal argument selects by plan number; a slug prefix or padded word does not.
     const slug = first.plans[0].slug
-    expect(() => selectPlanningRecord([first], slug.slice(0, -1))).toThrow("select one")
-    expect(() => selectPlanningRecord([first], "ab")).toThrow("select one")
+    expect(() => selectPlanningRecord([first], slug.slice(0, -1))).toThrow(
+      `no planning batch matches '${slug.slice(0, -1)}'; available: ${first.branch}`,
+    )
+    expect(() => selectPlanningRecord([first], "ab")).toThrow(
+      `no planning batch matches 'ab'; available: ${first.branch}`,
+    )
+    expect(() => selectPlanningRecord([], "ab")).toThrow(
+      "no planning batch matches 'ab'; available: none",
+    )
+
     expect(() => selectPlanningRecord([first, second], "")).toThrow("select one")
     expect(() => validatePlanningSlug("one-two-three-four")).toThrow("one to three")
     expect(() => validatePlanningSlug("../escape")).toThrow()
@@ -2278,6 +2286,14 @@ test("with no argument, approval selection prefers batches that are not yet appr
   expect(() => selectPlanningRecord([approved, pending, other], "")).toThrow(
     "select one planning branch: plans/second, plans/third",
   )
+  // Independently authored batches can share a plan number; only those batches are named.
+  const plan = (slug: string): PlanBrief => ({ slug, objective: "x", dependsOn: [] })
+  const left = { ...pending, plans: [plan("0007-left")] }
+  const right = { ...other, plans: [plan("0007-right")] }
+  expect(() => selectPlanningRecord([approved, left, right], "7")).toThrow(
+    "'7' matches several planning batches: plans/second, plans/third",
+  )
+  expect(selectPlanningRecord([approved, left, right], "0007-right")).toBe(right)
   expect(sameDependencies(["b", "a"], ["a", "b"])).toBe(true)
   expect(sameDependencies(["a"], ["a", "b"])).toBe(false)
 })

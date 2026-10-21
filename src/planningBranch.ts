@@ -89,8 +89,36 @@ function planBrief(raw: unknown, index: number): PlanBrief {
   return { slug, objective, dependsOn: dependsOn as string[] }
 }
 
-/** Validate a proposed multi-plan DAG, then reserve canonical numeric plan names. */
-export function numberPlanBriefs(input: unknown, published: string[]): PlanBrief[] {
+/** A plan name a planning batch reserves, with the batch's branch and approval state. */
+export interface ReservedPlanName {
+  name: string
+  branch: string
+  approved: boolean
+}
+
+/**
+ * Every plan name the listed planning batches reserve, approved batches included:
+ * retained branches stay listed after approval, so their numbers stay reserved even
+ * where the checkout being numbered is not the base branch that received them.
+ */
+export function reservedPlanNames(records: readonly PlanningRecord[]): ReservedPlanName[] {
+  return records.flatMap((record) =>
+    record.plans.map(
+      (plan): ReservedPlanName => ({
+        name: plan.slug,
+        branch: record.branch,
+        approved: record.approvedOid !== undefined,
+      }),
+    ),
+  )
+}
+
+/**
+ * Validate a proposed multi-plan DAG, then reserve canonical numeric plan names.
+ * @param reserved Plan names already holding their numbers (published or reserved
+ * by a planning batch); dependencies on them resolve without a brief.
+ */
+export function numberPlanBriefs(input: unknown, reserved: string[]): PlanBrief[] {
   if (!Array.isArray(input)) throw new Error("plans must be an array of plan briefs")
   if (input.length === 0) throw new Error("at least one plan is required")
   const briefs = input.map(planBrief)
@@ -99,7 +127,7 @@ export function numberPlanBriefs(input: unknown, published: string[]): PlanBrief
     if (names.has(brief.slug)) throw new Error(`plan ${brief.slug}: plan slugs must be unique`)
     names.add(brief.slug)
   }
-  const resolved = new Set(published)
+  const resolved = new Set(reserved)
   const visiting = new Set<string>()
   const visit = (name: string): void => {
     if (resolved.has(name)) return
@@ -114,7 +142,7 @@ export function numberPlanBriefs(input: unknown, published: string[]): PlanBrief
   for (const name of names) visit(name)
   // Format every reserved number before returning, so a batch that would pass the
   // four-digit ceiling is refused before any branch, worktree or record exists.
-  const first = Number(nextPlanNumber(published))
+  const first = Number(nextPlanNumber(reserved))
   const mapping = new Map(
     briefs.map((brief, index) => [brief.slug, `${formatPlanNumber(first + index)}-${brief.slug}`]),
   )
@@ -137,10 +165,10 @@ export async function createPlanningBranch(
   const baseOid = await revParse(root, `refs/heads/${baseBranch}`)
   await validateBaseTree(root, baseOid)
   const published = await publishedPlans(root, baseOid)
-  const pending = await listPlanningRecords(root)
+  const records = await listPlanningRecords(root)
   const plans = numberPlanBriefs(briefs, [
     ...published,
-    ...pending.flatMap((batch) => batch.plans.map((plan) => plan.slug)),
+    ...reservedPlanNames(records).map((reserved) => reserved.name),
   ])
   const branch = await claimPlanningBranch(root, slug, baseOid)
   const directory = join(planningDirectory(repository), branch.slice(PLANNING_BRANCH_PREFIX.length))
@@ -477,24 +505,36 @@ export async function listPlanningRecords(root: string): Promise<PlanningRecord[
  * With no argument, choose among batches not yet approved (retained branches stay
  * listed after approval); only when none is pending do approved batches remain
  * candidates, so a lone approved batch still reports its idempotent approval.
- * @throws {Error} Unless exactly one batch matches, naming the candidates.
+ * @throws {Error} Unless exactly one batch matches: without an argument naming the
+ * candidates, otherwise naming the unmatched argument and every batch, or the
+ * ambiguous argument and only the batches it matches.
  */
 export function selectPlanningRecord(records: PlanningRecord[], arg: string): PlanningRecord {
-  const pending = records.filter((record) => !record.approvedOid)
-  const candidates = arg || pending.length === 0 ? records : pending
-  const matches = arg
-    ? records.filter(
-        (record) =>
-          record.branch === arg ||
-          record.branch === `${PLANNING_BRANCH_PREFIX}${arg}` ||
-          record.plans.some((plan) => plan.slug === arg || matchesPlanNumber(plan.slug, arg)),
-      )
-    : candidates
-  if (matches.length !== 1)
+  if (!arg) {
+    const pending = records.filter((record) => !record.approvedOid)
+    const candidates = pending.length === 0 ? records : pending
+    if (candidates.length !== 1)
+      throw new Error(`select one planning branch: ${branchList(candidates) || "none available"}`)
+    return candidates[0]
+  }
+  const matches = records.filter(
+    (record) =>
+      record.branch === arg ||
+      record.branch === `${PLANNING_BRANCH_PREFIX}${arg}` ||
+      record.plans.some((plan) => plan.slug === arg || matchesPlanNumber(plan.slug, arg)),
+  )
+  if (matches.length === 0)
     throw new Error(
-      `select one planning branch: ${candidates.map((record) => record.branch).join(", ") || "none available"}`,
+      `no planning batch matches '${arg}'; available: ${branchList(records) || "none"}`,
     )
+  if (matches.length > 1)
+    throw new Error(`'${arg}' matches several planning batches: ${branchList(matches)}`)
   return matches[0]
+}
+
+/** Comma-separated branch names of `records`, empty when there are none. */
+function branchList(records: readonly PlanningRecord[]): string {
+  return records.map((record) => record.branch).join(", ")
 }
 
 /** Order-insensitive equality of two plan dependency lists. */
@@ -502,10 +542,17 @@ export function sameDependencies(left: readonly string[], right: readonly string
   return JSON.stringify([...left].sort()) === JSON.stringify([...right].sort())
 }
 
-/** Validate every plan plus the cross-plan DAG against the agreed batch scope. */
+/**
+ * Validate every plan plus the cross-plan DAG against the agreed batch scope.
+ * @param stagedSquash Set only for approval's staged squash merge before its commit:
+ * it skips the base..HEAD branch-diff confinement (the caller already confined the
+ * staged paths) and passes no checkout to initialPlanningIssues, so planRecordPrefix
+ * fixture ownership and executionBaselineIssues are not judged against an
+ * uncommitted index; approvalPreflight revalidates them against the committed HEAD.
+ */
 export async function validatePlanningRecord(
   record: PlanningRecord,
-  checkDiff = true,
+  stagedSquash = false,
 ): Promise<void> {
   const config = parseFactoryConfig(await readFactoryConfigText(record.root))
   await Promise.all(
@@ -517,14 +564,14 @@ export async function validatePlanningRecord(
       const initialIssues = await initialPlanningIssues(
         plan,
         config,
-        checkDiff ? record.directory : undefined,
+        stagedSquash ? undefined : record.directory,
       )
       if (initialIssues.length > 0) throw new Error(initialIssues.join("\n"))
       if (!sameDependencies(plan.dependsOn, brief.dependsOn))
         throw new Error(`plan dependencies changed: ${brief.slug}`)
     }),
   )
-  if (!checkDiff) return
+  if (stagedSquash) return
   const paths = await changedPaths(record.directory, [record.baseOid, "HEAD"])
   if (!confinedToBatchPlans(record, paths))
     throw new Error("planning branch changed files outside its assigned plans")
@@ -682,7 +729,7 @@ async function commitApproval(landing: ApprovalLanding): Promise<string> {
     throw new Error(
       `approval squash would change files outside the batch's plans on ${record.baseBranch}; nothing landed`,
     )
-  await validatePlanningRecord({ ...record, root, directory }, false)
+  await validatePlanningRecord({ ...record, root, directory }, true)
   // Duplicate numeric identities across independently authored batches fail closed.
   const allPlans = await existingPlans(directory)
   const numbers = allPlans.map((name) => name.slice(0, PLAN_NUMBER_WIDTH))
