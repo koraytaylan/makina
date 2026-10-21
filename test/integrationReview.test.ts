@@ -5,8 +5,10 @@ import { join } from "node:path"
 import {
   boundedIntegrationFix,
   boundedIntegrationReview,
+  DIRECT_REVIEW_LABEL,
   type IntegrationReviewProgress,
   type IntegrationReviewRequest,
+  integrationReceiptInstructions,
   MAX_INTEGRATION_PACKET_BYTES,
   parseIntegrationDecision,
   splitIntegrationMaterial,
@@ -84,6 +86,43 @@ test("a small packet's single review request carries the caller's abort signal",
   })
   expect(calls).toHaveLength(1)
   expect(calls[0]?.signal).toBe(signal)
+})
+
+test("a receipt-bound small packet gets one direct review framed by its receipt instructions", async () => {
+  const h = await fixture("small final delta-closure packet")
+  const calls: IntegrationReviewRequest[] = []
+  const progress: IntegrationReviewProgress[] = []
+  const verdict = await boundedIntegrationReview(
+    { ...h, receiptId: ID, label: "final review", progress: (event) => progress.push(event) },
+    (request) => {
+      calls.push(request)
+      return accept(request)
+    },
+  )
+  expect(verdict).toMatchObject({ verdict: "ACCEPT", review_id: ID })
+  expect(calls).toEqual([
+    { packet: `${h.packet}\n${integrationReceiptInstructions(ID)}`, label: "final review", id: ID },
+  ])
+  expect(progress.map((event) => event.label)).toEqual([DIRECT_REVIEW_LABEL, DIRECT_REVIEW_LABEL])
+  expect(await readdir(h.worktree)).toEqual([])
+})
+
+test("a raw packet within the envelope whose receipt framing exceeds it is partitioned, never refused", async () => {
+  const h = await fixture("x".repeat(MAX_INTEGRATION_PACKET_BYTES))
+  expect(Buffer.byteLength(`${h.packet}\n${integrationReceiptInstructions(ID)}`)).toBeGreaterThan(
+    MAX_INTEGRATION_PACKET_BYTES,
+  )
+  const calls: IntegrationReviewRequest[] = []
+  const verdict = await boundedIntegrationReview({ ...h, receiptId: ID }, (request) => {
+    calls.push(request)
+    expect(Buffer.byteLength(request.packet)).toBeLessThanOrEqual(MAX_INTEGRATION_PACKET_BYTES)
+    return accept(request)
+  })
+  expect(verdict?.verdict).toBe("ACCEPT")
+  // Every partitioned scope acknowledges its own host scope id, never the direct receipt.
+  expect(calls.length).toBeGreaterThan(1)
+  expect(calls.some((call) => call.id === ID)).toBe(false)
+  expect(calls.at(-1)?.label).toBe("final cross-cutting review")
 })
 
 test("complete packet coverage is lossless and independently acknowledged before a fresh final review", async () => {

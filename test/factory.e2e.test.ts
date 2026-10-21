@@ -6031,11 +6031,6 @@ test(
     })
     expect(await h.run()).toStartWith("completed:")
     expect(reviews).toBe(2)
-    expect(
-      h.logs.filter((line) =>
-        line.endsWith("final delta-closure review packet is large; using bounded partition"),
-      ),
-    ).toHaveLength(1)
     const evidence = h.logs.filter((line) => line.startsWith("Integration review evidence:"))
     expect(evidence).toHaveLength(1)
     const batches = Number(EXHAUSTIVE_BATCHES.exec(evidence[0] ?? "")?.[1])

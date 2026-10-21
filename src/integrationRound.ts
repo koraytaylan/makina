@@ -37,11 +37,11 @@ import { integrationFix } from "./integrationFix.ts"
 import {
   assertIntegrationPacket,
   boundedIntegrationReview,
+  DIRECT_REVIEW_LABEL,
   type IntegrationDecision,
   type IntegrationReviewProgress,
   type IntegrationReviewRequest,
   integrationReceiptInstructions,
-  MAX_INTEGRATION_PACKET_BYTES,
   parseIntegrationDecision,
 } from "./integrationReview.ts"
 import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
@@ -62,6 +62,8 @@ import { sha256Hex } from "./sha256.ts"
 import type { Checkpoint, Finding, Gate, IntegrationProgress, Plan, Verdict } from "./types.ts"
 import { readOnlyArchitectRules } from "./verification.ts"
 
+/** Label of the fresh final delta-closure review that closes an incremental round. */
+const FINAL_REVIEW_LABEL = "final delta-closure review"
 /** Corrective guidance once the host has restored a checkout a gate sweep changed. */
 const DISCARDED_BYPRODUCTS =
   "The host discarded these byproducts; make the gate write only ignored output (or stop it modifying the checkout) without weakening the gate."
@@ -904,7 +906,7 @@ async function finalIntegrationVerdict(input: {
   const reporter = integrationReviewReporter(deps, round, started)
   await publishActivity(deps, {
     stage: "review",
-    label: "final delta-closure review",
+    label: FINAL_REVIEW_LABEL,
     completed: 0,
     total: 1,
     startedAt: started,
@@ -925,7 +927,7 @@ async function finalIntegrationVerdict(input: {
   })
   await publishActivity(deps, {
     stage: "review",
-    label: "final delta-closure review",
+    label: FINAL_REVIEW_LABEL,
     completed: 1,
     total: 1,
     startedAt: started,
@@ -963,7 +965,12 @@ function boundedReviewOptions(
   }
 }
 
-/** Use one direct final review unless its delta-closure packet needs bounded partitioning. */
+/**
+ * Use one direct final review, acknowledging the packet's own receipt id, unless
+ * the delta-closure packet framed by its receipt instructions needs bounded
+ * partitioning. The direct review's progress is already published by the caller,
+ * so only partitioned progress is reported, relabelled as this final review.
+ */
 function runFinalReviewDecision(input: {
   options: IntegrationRoundOptions
   packet: string
@@ -974,27 +981,23 @@ function runFinalReviewDecision(input: {
 }): Promise<IntegrationDecision | null> {
   const { options, packet, id, reviewedHead, snapshot, reporter } = input
   const { deps, checkpoint, integrationWorktree } = options
-  if (Buffer.byteLength(packet) > MAX_INTEGRATION_PACKET_BYTES) {
-    deps.log(
-      `Factory ${deps.plan.slug}: final delta-closure review packet is large; using bounded partition`,
-    )
-    return boundedIntegrationReview(
-      boundedReviewOptions(deps, {
+  return boundedIntegrationReview(
+    {
+      ...boundedReviewOptions(deps, {
         packet,
         base: checkpoint.base,
         head: reviewedHead,
         worktree: integrationWorktree,
-        progress: (progress) => reporter({ ...progress, label: "final delta-closure review" }),
+        progress: (progress) => {
+          if (progress.label !== DIRECT_REVIEW_LABEL)
+            reporter({ ...progress, label: FINAL_REVIEW_LABEL })
+        },
       }),
-      (request) => judgeIntegrationScope(options, snapshot, request),
-    )
-  }
-  return judgeIntegrationScope(options, snapshot, {
-    packet: `${packet}\n${integrationReceiptInstructions(id)}`,
-    label: "final delta-closure review",
-    id,
-    directory: integrationWorktree,
-  })
+      receiptId: id,
+      label: FINAL_REVIEW_LABEL,
+    },
+    (request) => judgeIntegrationScope(options, snapshot, request),
+  )
 }
 
 /**

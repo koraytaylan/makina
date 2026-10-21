@@ -510,35 +510,72 @@ async function finishReview(options: FinishReviewOptions): Promise<Verdict | nul
   return finishReview({ context, accepted: reviewed, total, concurrency, tier: tier + 1 })
 }
 
-/** Exact full-packet coverage, fresh bounded leaf reviews, then bounded reduction and independent cross-cutting acceptance. */
+/** Progress label of the single direct review a packet within the transport envelope receives. */
+export const DIRECT_REVIEW_LABEL = "complete review"
+
+/**
+ * The complete request one direct review sends for `packet`: the packet itself,
+ * or, with `receiptId`, the packet framed by that scope's strict receipt
+ * instructions. Undefined when that complete request would exceed the transport
+ * envelope, so the caller must partition instead of failing at delivery.
+ */
+function directReviewPacket(packet: string, receiptId?: string): string | undefined {
+  const framed =
+    receiptId === undefined ? packet : `${packet}\n${integrationReceiptInstructions(receiptId)}`
+  return Buffer.byteLength(framed) <= MAX_INTEGRATION_PACKET_BYTES ? framed : undefined
+}
+
+/** One pinned packet to review and the host resources its bounded review may use. */
+export interface BoundedIntegrationReviewInput {
+  packet: string
+  base: string
+  head: string
+  worktree: string
+  authorizationPath?: string
+  evidenceRoot: string
+  signal?: AbortSignal
+  log?: (message: string) => void
+  isolate?: IsolateReview<IntegrationDecision | null>
+  concurrency?: number
+  progress?: (progress: IntegrationReviewProgress) => void
+  /** Receipt scope id a direct review must acknowledge; partitioned scopes use their own. */
+  receiptId?: string
+  /** Label of a direct review request; partitioned scopes use their own. */
+  label?: string
+}
+
+/** Judge the complete direct request `packet` as one fresh review, reporting its progress. */
+async function directReview(
+  input: BoundedIntegrationReviewInput,
+  packet: string,
+  judge: ReviewContext["judge"],
+): Promise<IntegrationDecision | null> {
+  input.progress?.({ completed: 0, total: 1, label: DIRECT_REVIEW_LABEL })
+  const verdict = await judge({
+    packet,
+    label: input.label ?? "",
+    ...(input.receiptId === undefined ? {} : { id: input.receiptId }),
+    ...(input.signal ? { signal: input.signal } : {}),
+  })
+  input.progress?.({ completed: 1, total: 1, label: DIRECT_REVIEW_LABEL })
+  return verdict
+}
+
+/**
+ * Exact full-packet coverage, fresh bounded leaf reviews, then bounded reduction and
+ * independent cross-cutting acceptance. A packet whose complete direct request fits
+ * the transport envelope gets one direct review instead; with `receiptId` that
+ * request is framed by the scope's receipt instructions and judged under `label`
+ * and that id, and the framed size, not the raw packet's, decides whether it fits.
+ */
 export async function boundedIntegrationReview(
-  input: {
-    packet: string
-    base: string
-    head: string
-    worktree: string
-    authorizationPath?: string
-    evidenceRoot: string
-    signal?: AbortSignal
-    log?: (message: string) => void
-    isolate?: IsolateReview<IntegrationDecision | null>
-    concurrency?: number
-    progress?: (progress: IntegrationReviewProgress) => void
-  },
+  input: BoundedIntegrationReviewInput,
   judge: ReviewContext["judge"],
 ): Promise<Verdict | null> {
   input.signal?.throwIfAborted()
   const concurrency = Math.max(1, Math.floor(input.concurrency ?? 1))
-  if (Buffer.byteLength(input.packet) <= MAX_INTEGRATION_PACKET_BYTES) {
-    input.progress?.({ completed: 0, total: 1, label: "complete review" })
-    const verdict = await judge({
-      packet: input.packet,
-      label: "",
-      ...(input.signal ? { signal: input.signal } : {}),
-    })
-    input.progress?.({ completed: 1, total: 1, label: "complete review" })
-    return verdict
-  }
+  const direct = directReviewPacket(input.packet, input.receiptId)
+  if (direct !== undefined) return await directReview(input, direct, judge)
   await mkdir(input.evidenceRoot, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const directory = await mkdtemp(join(input.evidenceRoot, "review-"))
   const context: ReviewContext = {
