@@ -989,6 +989,26 @@ test(
   AUTHORING_TEST_TIMEOUT_MS,
 )
 
+test(
+  "a docs/plans link resolving to the checkout root itself is refused before any copy",
+  async () => {
+    stagingFor()
+    const root = await buildRepo("plans-root-link")
+    await sh(
+      root,
+      "git rm -rq docs/plans && mkdir -p docs && ln -s .. docs/plans && git add docs/plans && git commit -qm 'chore: link plans to the root'",
+    )
+    const name = "0004-add-math-functions"
+    await stageDraft(root, name)
+    const head = await gitOk(root, ["rev-parse", "HEAD"])
+    const report = await refusal(approvePlan({ root, arg: name, log: noop }))
+    expect(report).toContain("refused: docs/plans resolves outside the repository")
+    expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
+    expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)
+
 const TAMPERED_NAME = "0004-add-math-functions"
 const TAMPERED_PLAN = `docs/plans/${TAMPERED_NAME}`
 

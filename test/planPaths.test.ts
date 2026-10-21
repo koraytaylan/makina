@@ -13,6 +13,7 @@ import {
   planDocOrder,
   planRecordRelPath,
   planStatusPath,
+  relativeInside,
   requirePublishedPlan,
   rollupPath,
   TASK_PACKETS_DIRECTORY,
@@ -55,6 +56,14 @@ test("the checkout itself, its parent and a sibling are not children", async () 
   expect(await canonicalCheckoutChild(repo, repo)).toBeUndefined()
   expect(await canonicalCheckoutChild(repo, join(repo, ".."))).toBeUndefined()
   expect(await canonicalCheckoutChild(repo, outside)).toBeUndefined()
+})
+
+test("relativeInside admits only lexical children, including names starting with two dots", () => {
+  expect(relativeInside("/repo", join("/repo", "a", "b"))).toBe(join("a", "b"))
+  expect(relativeInside("/repo", "/repo/..x")).toBe("..x")
+  expect(relativeInside("/repo", "/repo")).toBeUndefined()
+  expect(relativeInside("/repo", "/repo/..")).toBeUndefined()
+  expect(relativeInside("/repo", "/elsewhere")).toBeUndefined()
 })
 
 test("a symlink is judged by its target, not by where the link sits", async () => {

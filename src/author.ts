@@ -1,5 +1,5 @@
 import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
-import { dirname, join, relative } from "node:path"
+import { dirname, join } from "node:path"
 import { assertDraftsOutsideRepository, draftsDir, listDrafts, matchDraftNames } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { git, gitOk, isGitRepo, revParse, shortOid, WITHOUT_HOOKS } from "./git.ts"
@@ -14,7 +14,7 @@ import {
 } from "./planningBranch.ts"
 import { planningAttachments, planningCoordinator } from "./planningPrompts.ts"
 import type { PlanningAttachments } from "./planningTypes.ts"
-import { planRecordDir } from "./planPaths.ts"
+import { planRecordDir, relativeInside } from "./planPaths.ts"
 import { admitSessionPrompt, type SessionApi } from "./sessions.ts"
 
 /** Characters before a plan's slug in its canonical `NNNN-slug` name. */
@@ -433,8 +433,7 @@ async function copyDraft(
 ): Promise<void> {
   await mkdir(dirname(dest), { recursive: true })
   const parent = await realpath(dirname(dest))
-  const parentRel = relative(await realpath(root), parent)
-  if (parentRel === ".." || parentRel.startsWith("../")) {
+  if (relativeInside(await realpath(root), parent) === undefined) {
     throw new Error("refused: docs/plans resolves outside the repository")
   }
   // Exclusive creation prevents a concurrent approval from overwriting this plan.

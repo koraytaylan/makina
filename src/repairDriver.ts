@@ -1,6 +1,5 @@
 import { createHash, type Hash } from "node:crypto"
 import { realpath } from "node:fs/promises"
-import { isAbsolute, relative } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import {
   frameRecord,
@@ -26,7 +25,7 @@ import {
 } from "./git.ts"
 import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
-import { PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
+import { PLAN_RECORDS_ROOT, planRecordDir, relativeInside } from "./planPaths.ts"
 import { isPlainRecord } from "./record.ts"
 import { verifyFactoryRunRecovery } from "./recover.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
@@ -655,12 +654,7 @@ async function ownedWorktrees(root: string, listing: string): Promise<string[]> 
   const factories = [factoryDir(root), factoryDir(await realpath(root))]
   return parseWorktreeListing(listing)
     .map((record) => record.path)
-    .filter((path) =>
-      factories.some((factory) => {
-        const rel = relative(factory, path)
-        return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)
-      }),
-    )
+    .filter((path) => factories.some((factory) => relativeInside(factory, path) !== undefined))
     .sort(compareCodeUnits)
 }
 

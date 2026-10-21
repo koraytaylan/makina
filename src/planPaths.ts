@@ -129,6 +129,18 @@ export interface CanonicalCheckoutChild {
 }
 
 /**
+ * The lexical position of `path` strictly inside `root`, with platform
+ * separators, or undefined for `root` itself or any path outside it (a `..`
+ * step or a different drive). The single containment rule: it resolves no
+ * links, so callers needing canonical containment pass canonical paths.
+ */
+export function relativeInside(root: string, path: string): string | undefined {
+  const rel = relative(root, path)
+  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined
+  return rel
+}
+
+/**
  * Canonicalize `path` and place it strictly inside the canonical checkout
  * `root`, following symlinks on both sides so a link cannot smuggle a path
  * outside. The single containment rule shared by every plan-location check.
@@ -140,8 +152,8 @@ export async function canonicalCheckoutChild(
   path: string,
 ): Promise<CanonicalCheckoutChild | undefined> {
   const [canonicalRoot, canonicalPath] = await Promise.all([realpath(root), realpath(path)])
-  const rel = relative(canonicalRoot, canonicalPath)
-  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+  const rel = relativeInside(canonicalRoot, canonicalPath)
+  if (rel === undefined) {
     return undefined
   }
   return { canonicalPath, rel: rel.split(sep).join("/") }

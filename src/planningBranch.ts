@@ -1,5 +1,5 @@
 import { mkdir, readdir, readFile, realpath } from "node:fs/promises"
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
@@ -35,7 +35,7 @@ import {
   nextPlanNumber,
 } from "./planNumbers.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
-import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir } from "./planPaths.ts"
+import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir, relativeInside } from "./planPaths.ts"
 import { verifyPlanRecordReadiness } from "./planRecord.ts"
 import { isPlainRecord } from "./record.ts"
 import { foldSequentially, forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
@@ -866,9 +866,8 @@ export async function proveApprovalReadiness(
  */
 async function canonicalPlanningCheckout(directory: string, branch: string): Promise<boolean> {
   const home = planningHome()
-  const inside = relative(home, directory)
-  if (inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside))
-    return false
+  const inside = relativeInside(home, directory)
+  if (inside === undefined) return false
   // The home resolves first, so its own failure is never reported as a missing checkout.
   const realHome = await realpath(home)
   const actual = await realpath(directory).catch((error: unknown) => {
