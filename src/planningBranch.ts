@@ -15,6 +15,8 @@ import {
   git,
   gitOk,
   isAncestor,
+  listWorktrees,
+  parseWorktreeListing,
   revParse,
   serializedWorktree,
   statusClean,
@@ -46,8 +48,6 @@ const PUBLISHED_PLANS_PREFIX = `${PLAN_RECORDS_ROOT}/`
 const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u
 /** Extension of a host-owned planning record beside its planning worktree. */
 export const PLANNING_RECORD_EXTENSION = ".json"
-/** The `git worktree list --porcelain` line naming one registered checkout. */
-const WORKTREE_LINE_PREFIX = "worktree "
 /** The `git ls-tree` entry prefix of a directory (a tree object). */
 const TREE_ENTRY_PREFIX = "040000 tree "
 
@@ -436,11 +436,7 @@ export interface PlanningRecordBase {
  */
 export async function planningRecordBases(root: string): Promise<PlanningRecordBase[]> {
   const repository = await repositoryIdentity(root)
-  const listing = await gitOk(root, ["worktree", "list", "--porcelain"])
-  const worktrees = listing
-    .split("\n")
-    .filter((line) => line.startsWith(WORKTREE_LINE_PREFIX))
-    .map((line) => line.slice(WORKTREE_LINE_PREFIX.length))
+  const worktrees = parseWorktreeListing(await listWorktrees(root)).map((record) => record.path)
   const home = planningHome()
   const realHome = await realpath(home).catch(() => resolve(home))
   const bases = new Map<string, string | undefined>([[planningDirectory(repository), repository]])

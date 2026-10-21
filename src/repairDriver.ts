@@ -15,7 +15,15 @@ import { aggregateFailures } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { finishAfterTurn, implementingArchitectRules, settled } from "./factoryContext.ts"
 import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
-import { FACTORY_STATE_PATH, gitOk, LOCAL_FACTORY_SETTINGS } from "./git.ts"
+import {
+  FACTORY_STATE_PATH,
+  gitOk,
+  LOCAL_FACTORY_SETTINGS,
+  listWorktrees,
+  parseWorktreeListing,
+  parseWorktreeRecord,
+  WORKTREE_RECORD_SEPARATOR,
+} from "./git.ts"
 import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
@@ -604,7 +612,7 @@ export async function repairSnapshot(root: string): Promise<string> {
   const hash = createHash("sha256")
   const [refs, worktrees, control] = await Promise.all([
     gitOk(root, ["for-each-ref", "--format=%(refname) %(objectname)"]),
-    gitOk(root, ["worktree", "list", "--porcelain", "-z"]),
+    listWorktrees(root),
     sharedControlDigest(root),
   ])
   // Host proofs prune stale registrations repository-wide, so only live ones are framed;
@@ -627,11 +635,6 @@ export async function repairSnapshot(root: string): Promise<string> {
   return hash.digest("hex")
 }
 
-/** Separates records of a `git worktree list --porcelain -z` stream; fields are never empty. */
-const WORKTREE_RECORD_SEPARATOR = "\0\0"
-/** The porcelain attribute git sets on a registration whose checkout directory is gone. */
-const PRUNABLE_WORKTREE_FIELD = "prunable"
-
 /**
  * The porcelain worktree listing without prunable records, which any
  * `git worktree prune` (including the host's own disposable-checkout cleanup)
@@ -640,15 +643,7 @@ const PRUNABLE_WORKTREE_FIELD = "prunable"
 function liveWorktreeListing(listing: string): string {
   return listing
     .split(WORKTREE_RECORD_SEPARATOR)
-    .filter(
-      (record) =>
-        !record
-          .split("\0")
-          .some(
-            (field) =>
-              field === PRUNABLE_WORKTREE_FIELD || field.startsWith(`${PRUNABLE_WORKTREE_FIELD} `),
-          ),
-    )
+    .filter((record) => !parseWorktreeRecord(record)?.prunable)
     .join(WORKTREE_RECORD_SEPARATOR)
 }
 
@@ -658,17 +653,15 @@ function liveWorktreeListing(listing: string): string {
  */
 async function ownedWorktrees(root: string, listing: string): Promise<string[]> {
   const factories = [factoryDir(root), factoryDir(await realpath(root))]
-  return listing
-    .split("\0")
-    .filter((field) => field.startsWith("worktree "))
-    .map((field) => field.slice("worktree ".length))
+  return parseWorktreeListing(listing)
+    .map((record) => record.path)
     .filter((path) =>
       factories.some((factory) => {
         const rel = relative(factory, path)
         return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)
       }),
     )
-    .sort()
+    .sort(compareCodeUnits)
 }
 
 /** Frame each entry in the given order; a vanished record is framed as missing, not refused. */

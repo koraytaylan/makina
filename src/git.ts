@@ -676,6 +676,57 @@ export async function changedPathListing(worktree: string): Promise<string[]> {
 const worktreeQueue = createSerializer()
 
 /**
+ * Separates records of a `git worktree list --porcelain -z` stream: each field
+ * ends in a NUL and each record in one more, and fields are never empty.
+ */
+export const WORKTREE_RECORD_SEPARATOR = "\0\0"
+const WORKTREE_FIELD_SEPARATOR = "\0"
+const WORKTREE_PATH_PREFIX = "worktree "
+const WORKTREE_BRANCH_PREFIX = "branch "
+/** The attribute git sets, optionally with a reason, on a registration whose checkout is gone. */
+const WORKTREE_PRUNABLE_FIELD = "prunable"
+
+/** One registered checkout of a porcelain worktree listing. */
+export interface WorktreeRecord {
+  /** The path exactly as Git registered it. */
+  path: string
+  /** Full ref name of the checked-out branch; absent when detached or bare. */
+  branch?: string
+  /** Whether Git reports the registration prunable, so any prune may remove it. */
+  prunable: boolean
+}
+
+/** The NUL-separated porcelain worktree listing of the repository containing `cwd`. */
+export function listWorktrees(cwd: string): Promise<string> {
+  return gitOk(cwd, ["worktree", "list", "--porcelain", "-z"])
+}
+
+/** Parse one raw record of a {@link listWorktrees} stream; undefined when it names no worktree. */
+export function parseWorktreeRecord(record: string): WorktreeRecord | undefined {
+  let parsed: WorktreeRecord | undefined
+  for (const field of record.split(WORKTREE_FIELD_SEPARATOR)) {
+    if (field.startsWith(WORKTREE_PATH_PREFIX))
+      parsed = { path: field.slice(WORKTREE_PATH_PREFIX.length), prunable: false }
+    else if (parsed && field.startsWith(WORKTREE_BRANCH_PREFIX))
+      parsed.branch = field.slice(WORKTREE_BRANCH_PREFIX.length)
+    else if (
+      parsed &&
+      (field === WORKTREE_PRUNABLE_FIELD || field.startsWith(`${WORKTREE_PRUNABLE_FIELD} `))
+    )
+      parsed.prunable = true
+  }
+  return parsed
+}
+
+/** Every worktree record of a {@link listWorktrees} stream, in listing order. */
+export function parseWorktreeListing(listing: string): WorktreeRecord[] {
+  return listing.split(WORKTREE_RECORD_SEPARATOR).flatMap((record) => {
+    const parsed = parseWorktreeRecord(record)
+    return parsed ? [parsed] : []
+  })
+}
+
+/**
  * Git worktree metadata is shared by every checkout of a repository: run each
  * registration or removal in series with all others in this process, so
  * factory, review, lifecycle and approval checkouts never race on it. A failed

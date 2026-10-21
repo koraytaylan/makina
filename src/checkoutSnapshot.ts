@@ -6,7 +6,15 @@ import { PLAN_BRANCH_PREFIX, PLANNING_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "
 import { compareCodeUnits } from "./compare.ts"
 import { BUILD_KEY, buildRoot, SCRATCH_PREFIX } from "./execution.ts"
 import { isAbsentPathError, lstatIfPresent, unlessAbsent } from "./fsPath.ts"
-import { git, gitCommonDir, gitOk, revParse, statusClean } from "./git.ts"
+import {
+  git,
+  gitCommonDir,
+  gitOk,
+  listWorktrees,
+  parseWorktreeListing,
+  revParse,
+  statusClean,
+} from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 
@@ -292,9 +300,6 @@ export const SHARED_CONTROL_CHANGE =
 const REF_FIELD_SEPARATOR = " "
 const REF_FIELDS = ["objectname", "refname"]
 const REF_FORMAT = `--format=${REF_FIELDS.map((field) => `%(${field})`).join(REF_FIELD_SEPARATOR)}`
-const WORKTREE_PATH_PREFIX = "worktree "
-const WORKTREE_BRANCH_PREFIX = "branch "
-const WORKTREE_PRUNABLE_PREFIX = "prunable"
 
 /** One registered worktree as a shared-state read observed it. */
 export interface RegisteredWorktree {
@@ -327,7 +332,7 @@ export interface SharedGitState {
 export async function sharedGitState(directory: string): Promise<SharedGitState> {
   const [refsOutput, worktrees, control] = await Promise.all([
     gitOk(directory, ["for-each-ref", REF_FORMAT]),
-    gitOk(directory, ["worktree", "list", "--porcelain", "-z"]),
+    listWorktrees(directory),
     sharedControlDigest(directory),
   ])
   const refs = new Map<string, string>()
@@ -354,27 +359,16 @@ export async function sharedControlDigest(directory: string): Promise<string> {
  * matches; a missing (prunable) path stays literal and is stale.
  */
 async function registeredWorktrees(listing: string): Promise<Map<string, RegisteredWorktree>> {
-  const records: { listed: string; branch?: string; prunable: boolean }[] = []
-  for (const field of listing.split("\0")) {
-    const record = records.at(-1)
-    if (field.startsWith(WORKTREE_PATH_PREFIX))
-      records.push({ listed: field.slice(WORKTREE_PATH_PREFIX.length), prunable: false })
-    else if (record && field.startsWith(WORKTREE_BRANCH_PREFIX))
-      record.branch = field.slice(WORKTREE_BRANCH_PREFIX.length)
-    else if (
-      record &&
-      (field === WORKTREE_PRUNABLE_PREFIX || field.startsWith(`${WORKTREE_PRUNABLE_PREFIX} `))
-    )
-      record.prunable = true
-  }
   return new Map(
     await Promise.all(
-      records.map(async ({ listed, branch, prunable }): Promise<[string, RegisteredWorktree]> => {
-        const resolved = await resolvedPath(listed)
-        const entry: RegisteredWorktree = { stale: prunable || resolved.missing }
-        if (branch !== undefined) entry.branch = branch
-        return [resolved.path, entry]
-      }),
+      parseWorktreeListing(listing).map(
+        async ({ path, branch, prunable }): Promise<[string, RegisteredWorktree]> => {
+          const resolved = await resolvedPath(path)
+          const entry: RegisteredWorktree = { stale: prunable || resolved.missing }
+          if (branch !== undefined) entry.branch = branch
+          return [resolved.path, entry]
+        },
+      ),
     ),
   )
 }

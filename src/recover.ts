@@ -21,6 +21,8 @@ import {
   gitOk,
   gitOkWithInput,
   isAncestor,
+  listWorktrees,
+  parseWorktreeListing,
   repositoryRoot,
   revParse,
   serializedWorktree,
@@ -727,13 +729,12 @@ async function pendingCheckoutHead(
 
 /** A missing task checkout must not still be registered, nor its branch checked out elsewhere. */
 async function assertWorktreeUnregistered(root: string, checkout: CheckoutPath): Promise<void> {
-  const listing = await gitOk(root, ["worktree", "list", "--porcelain", "-z"])
-  const fields = listing.split("\0")
-  if (fields.includes(`worktree ${checkout.path}`))
+  const records = parseWorktreeListing(await listWorktrees(root))
+  if (records.some((record) => record.path === checkout.path))
     throw new Error(
       `refused: checkout is missing but still registered with Git; prune the stale worktree before repair: ${checkout.path}`,
     )
-  if (fields.includes(`branch refs/heads/${checkout.branch}`))
+  if (records.some((record) => record.branch === `refs/heads/${checkout.branch}`))
     throw new Error(
       `refused: owned branch ${checkout.branch} is checked out outside its factory checkout`,
     )

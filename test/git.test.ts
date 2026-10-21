@@ -17,6 +17,8 @@ import {
   hasStagedChanges,
   isAncestor,
   LOCAL_FACTORY_SETTINGS,
+  listWorktrees,
+  parseWorktreeListing,
   repositoryRoot,
   revParse,
   runCleanupSteps,
@@ -68,6 +70,24 @@ async function registeredWorktrees(root: string): Promise<number> {
   const listing = await gitOk(root, ["worktree", "list", "--porcelain", "-z"])
   return listing.split("\0").filter((field) => field.startsWith("worktree ")).length
 }
+
+test("parseWorktreeListing reads paths with newlines, branches and prunable registrations", async () => {
+  const { root, scratch } = await repository()
+  const multiline = join(scratch, "line\nbreak")
+  const gone = join(scratch, "gone")
+  await gitOk(root, ["worktree", "add", "-q", "-b", "feature", multiline])
+  await gitOk(root, ["worktree", "add", "-q", "--detach", gone])
+  await rm(gone, { recursive: true, force: true })
+  expect(parseWorktreeListing(await listWorktrees(root))).toEqual([
+    { path: await realpath(root), branch: "refs/heads/main", prunable: false },
+    { path: gone, prunable: true },
+    { path: multiline, branch: "refs/heads/feature", prunable: false },
+  ])
+  // A bare prunable field (no reason) also marks the registration prunable.
+  expect(parseWorktreeListing("worktree /a\0detached\0prunable\0\0")).toEqual([
+    { path: "/a", prunable: true },
+  ])
+})
 
 test("a disposable checkout never runs checkout hooks and leaves nothing registered", async () => {
   const { root, scratch } = await repository()
