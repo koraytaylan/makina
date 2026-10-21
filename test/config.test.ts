@@ -1,5 +1,15 @@
 import { expect, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -358,11 +368,14 @@ test("a symlinked settings file is replaced at its real target, keeping the link
   })
 })
 
+/** A non-default concurrency that proves the file, not the defaults, was parsed. */
+const CUSTOM_CONCURRENCY = 3
+
 test("loading factory settings defaults only a missing file and fails closed otherwise", async () => {
   await inTemporaryRoot(async (root) => {
     expect(await loadFactoryConfig(root)).toEqual(parseFactoryConfig(""))
-    await writeFactoryConfigText(root, "concurrency = 3")
-    expect((await loadFactoryConfig(root)).concurrency).toBe(3)
+    await writeFactoryConfigText(root, `concurrency = ${CUSTOM_CONCURRENCY}`)
+    expect((await loadFactoryConfig(root)).concurrency).toBe(CUSTOM_CONCURRENCY)
     await writeFactoryConfigText(root, "concurrency = 0")
     await expect(loadFactoryConfig(root)).rejects.toThrow("concurrency")
     // An unreadable settings path is never treated as an empty file.
