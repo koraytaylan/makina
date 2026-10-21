@@ -55,6 +55,14 @@ export async function readFactoryConfigText(root: string): Promise<string> {
   return (await readFactoryConfig(root)).text
 }
 
+/**
+ * Read and parse the local factory settings; only a missing file uses defaults.
+ * @throws {Error} A read failure other than a missing file, or invalid settings.
+ */
+export async function loadFactoryConfig(root: string): Promise<FactoryConfig> {
+  return parseFactoryConfig(await readFactoryConfigText(root))
+}
+
 /** The local factory settings file every reader and editor uses. */
 export function factoryConfigPath(root: string): string {
   return join(root, LOCAL_FACTORY_SETTINGS)

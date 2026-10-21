@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { chmod, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -9,6 +9,7 @@ import {
   isPositiveSafeInteger,
   LAND_STRATEGIES,
   LAND_STRATEGY_REQUIREMENT,
+  loadFactoryConfig,
   parseFactoryConfig,
   parseGate,
   readFactoryConfigText,
@@ -354,6 +355,20 @@ test("a symlinked settings file is replaced at its real target, keeping the link
     expect(await readFile(target, "utf8")).toBe("concurrency = 4\n")
     expect(await readFactoryConfigText(root)).toBe("concurrency = 4\n")
     expect((await readdir(root)).sort()).toEqual([".makina", "shared.toml"])
+  })
+})
+
+test("loading factory settings defaults only a missing file and fails closed otherwise", async () => {
+  await inTemporaryRoot(async (root) => {
+    expect(await loadFactoryConfig(root)).toEqual(parseFactoryConfig(""))
+    await writeFactoryConfigText(root, "concurrency = 3")
+    expect((await loadFactoryConfig(root)).concurrency).toBe(3)
+    await writeFactoryConfigText(root, "concurrency = 0")
+    await expect(loadFactoryConfig(root)).rejects.toThrow("concurrency")
+    // An unreadable settings path is never treated as an empty file.
+    await rm(factoryConfigPath(root))
+    await mkdir(factoryConfigPath(root))
+    await expect(loadFactoryConfig(root)).rejects.toThrow("EISDIR")
   })
 })
 
