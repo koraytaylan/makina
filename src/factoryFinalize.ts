@@ -427,8 +427,8 @@ async function landCompletedPlan(
     total: 1,
     startedAt: landingStarted,
   })
-  const taskLines = plan.tasks
-    .filter((task) => !task.gated && statuses.get(task.id) === "done")
+  const taskLines = runnable
+    .filter((task) => statuses.get(task.id) === "done")
     .map((task) => formatLandedTask(task, checkpoint))
     .join("\n")
   await assertLandingBase(deps, checkpoint)

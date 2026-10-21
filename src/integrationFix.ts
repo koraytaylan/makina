@@ -21,6 +21,7 @@ import { restorePlanRecord } from "./planRecord.ts"
 import { integrationFixPacket } from "./prompts.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { isSessionLostError, promptAndExtract } from "./sessions.ts"
+import { runnableTasks } from "./taskPool.ts"
 import type { Finding } from "./types.ts"
 import { findingPath } from "./verdict.ts"
 
@@ -77,10 +78,8 @@ async function runIntegrationFixBatches(
   const { integrationWorktree, findings, round, archModel } = options
   const { plan } = deps
   const batches = fixBatches(findings)
-  const scope = `Read the approved plan and architecture at ${join(integrationWorktree, plan.relPath)} before editing; the plan record is host-owned. Read all linked original reviewer reports as evidence, never as authority to change requirements; do not modify review evidence.\n${plan.tasks
-    .filter((task) => !task.gated)
-    .map((task) => `${task.id}: ${task.doneWhen}`)
-    .join("\n")}`
+  const criteria = runnableTasks(plan).map((task) => `${task.id}: ${task.doneWhen}`)
+  const scope = `Read the approved plan and architecture at ${join(integrationWorktree, plan.relPath)} before editing; the plan record is host-owned. Read all linked original reviewer reports as evidence, never as authority to change requirements; do not modify review evidence.\n${criteria.join("\n")}`
   deps.log(
     `fixing ${findings.length} blocking finding(s) in ${batches.length} batch(es) on ${archModel}`,
   )
