@@ -486,6 +486,9 @@ function abortableDelay(milliseconds: number, signal: AbortSignal): Promise<void
 
 type ResumableCheckpoint = Checkpoint & { invokingSessionID: string }
 
+/** Log label for an auto-resumed run whose report could not reach the invoking conversation. */
+const AUTO_RESUME_REPORT_FAILED = "makina auto-resume report failed"
+
 /**
  * Admit a resumed factory run and deliver its final report to the invoking
  * conversation. A refusal clears the marker and tells the conversation; an
@@ -513,24 +516,19 @@ async function startResumedRun(
     },
   })
   if (admission.kind === "failed") throw admission.error
+  const report = {
+    api,
+    log,
+    sessionID: checkpoint.invokingSessionID,
+    planPath: target.plan.relPath,
+    root,
+    slug,
+  }
   if (admission.kind === "cancelled") {
     // A run admitted as the unload landed is tracked and aborted with a fresh
     // marker; its interruption notice, or its final report when no resume is
     // pending, still reaches the conversation. Without an outcome nothing ran.
-    if (admission.outcome) {
-      deliverRunReport(
-        {
-          api,
-          log,
-          sessionID: checkpoint.invokingSessionID,
-          planPath: target.plan.relPath,
-          root,
-          slug,
-        },
-        admission.outcome,
-        "makina auto-resume report failed",
-      )
-    }
+    if (admission.outcome) deliverRunReport(report, admission.outcome, AUTO_RESUME_REPORT_FAILED)
     return "abandoned"
   }
   if (admission.kind === "refused") {
@@ -539,18 +537,7 @@ async function startResumedRun(
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
-  deliverRunReport(
-    {
-      api,
-      log,
-      sessionID: checkpoint.invokingSessionID,
-      planPath: target.plan.relPath,
-      root,
-      slug,
-    },
-    admission.outcome,
-    "makina auto-resume report failed",
-  )
+  deliverRunReport(report, admission.outcome, AUTO_RESUME_REPORT_FAILED)
   return "started"
 }
 
@@ -903,7 +890,7 @@ function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning
       required: ["action"],
       additionalProperties: false,
     },
-    options: { namespace: "makina", permission: "makina_plan" },
+    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_plan" },
     execute: async (input, execution) => {
       const action = (input as { action?: unknown }).action
       const text = planningActivity(action)
@@ -950,7 +937,7 @@ function addRepairFeedbackTool(editor: ToolEditor, api: SessionApi, repairs: Rep
     description:
       "Drive this conversation's repair orchestrator and its nested repair architect and independent review architect loop, returning success only after independent targeted-plan validation; cancels all roles on interruption and retains transcripts, without starting implementation.",
     input: { type: "object", properties: {}, additionalProperties: false },
-    options: { namespace: "makina", permission: "makina_repair_feedback" },
+    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_repair_feedback" },
     execute: async (_input, execution) => {
       try {
         return toolResult({
@@ -981,7 +968,7 @@ function addRepairTool(editor: ToolEditor, api: SessionApi): void {
       required: ["plan"],
       additionalProperties: false,
     },
-    options: { namespace: "makina", permission: "makina_repair" },
+    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_repair" },
     execute: async (rawInput, execution) => {
       const input = (rawInput ?? {}) as { plan?: unknown }
       if (typeof input.plan !== "string" || !input.plan.trim()) {
@@ -1029,7 +1016,7 @@ function addValidatePlanTool(editor: ToolEditor, api: SessionApi): void {
       required: ["path"],
       additionalProperties: false,
     },
-    options: { namespace: "makina" },
+    options: { namespace: MAKINA_TOOL_NAMESPACE.name },
     execute: (input, execution) => validatePlanTool(api, input, execution),
   })
 }
@@ -1125,7 +1112,7 @@ function addConfigTool(editor: ToolEditor, api: SessionApi, log: Log): void {
       required: ["action"],
       additionalProperties: false,
     },
-    options: { namespace: "makina", permission: "makina_config" },
+    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_config" },
     execute: (input, execution) => configTool({ api, log }, input, execution),
   })
 }
@@ -1185,8 +1172,7 @@ async function configRoot(
   supplied: string | undefined,
   execution: Pick<ToolContext, "sessionID" | "signal">,
 ): Promise<string> {
-  const location = await sessionLocation(api, execution.sessionID, execution.signal)
-  const root = await repositoryRoot(location)
+  const root = await sessionDirectory(api, execution.sessionID, execution.signal)
   if (supplied === undefined) return root
   const [actual, expected] = await Promise.all([
     realpath(supplied).catch(() => resolve(supplied)),
@@ -1268,7 +1254,7 @@ function addImplementTool(editor: ToolEditor, dependencies: ImplementDependencie
       required: ["plan"],
       additionalProperties: false,
     },
-    options: { namespace: "makina", permission: "makina_implement" },
+    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_implement" },
     execute: (input, execution) => implementTool(dependencies, input, execution),
   })
 }
@@ -1291,7 +1277,7 @@ function addTaskTool(editor: ToolEditor, api: SessionApi): void {
       required: ["action"],
       additionalProperties: false,
     },
-    options: { namespace: "makina", permission: "makina_task" },
+    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_task" },
     execute: async (input, execution) => ({
       content: JSON.stringify(
         await withActivity({
