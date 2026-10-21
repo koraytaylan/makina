@@ -242,7 +242,7 @@ export interface PacketInput {
   checks: Gate[]
 }
 
-/** Task-review material shared by reviewer prompt variants. */
+/** Task-review material for the reviewer packet. */
 export interface ReviewPacketInput {
   plan: Plan
   task: Task
@@ -409,9 +409,11 @@ function architectExecutionRules(): string {
 - Follow the assigned repair or review scope; tool access does not mark your work accepted or landed, and the host independently validates protected records and review snapshots.`
 }
 
-/** The review material shared by both reviewer packet variants. */
-function reviewCore(input: ReviewPacketInput): string {
-  return `${instructionBlock(input.instructions, input.root)}
+/** The reviewer packet for a host-spawned read-only subagent on the configured reviewer model. */
+export function reviewBriefPacket(input: ReviewPacketInput): string {
+  return `You are the factory reviewer for one task packet, running as an isolated subagent. Judge, do not build: you cannot modify the working tree (edit is denied), and raw shell is denied; read/search and request named makina_verify checks only. Your working directory is the task worktree: ${input.root}.
+
+${instructionBlock(input.instructions, input.root)}
 
 # Task ${input.task.file} — ${input.task.title}
 Done when (prove without weakening it, using approved checks or host evidence): ${input.task.doneWhen}
@@ -431,13 +433,6 @@ Verify: the change is what the packet asked, instruction conventions hold, no co
 ${reviewExecutionRules()}
 
 ${verdictContract()}`
-}
-
-/** The reviewer packet for a host-spawned read-only subagent on the configured reviewer model. */
-export function reviewBriefPacket(input: ReviewPacketInput): string {
-  return `You are the factory reviewer for one task packet, running as an isolated subagent. Judge, do not build: you cannot modify the working tree (edit is denied), and raw shell is denied; read/search and request named makina_verify checks only. Your working directory is the task worktree: ${input.root}.
-
-${reviewCore(input)}`
 }
 
 /** Request one format correction when a review reply cannot be parsed as a verdict. */
