@@ -6,15 +6,18 @@ import { loadCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import {
   clearRunActivity,
+  compactFindings,
   type FactoryDeps,
   IntegrationReviewStoppedError,
   implementingArchitectRules,
+  PRIOR_FINDING_NOTE_LIMIT,
   persistStop,
   promptVerdictWithFormatRetry,
   repairFactoryPlanRecord,
   resolvedOrchestratorModel,
   roleSessionLossLabel,
   roleTurnOptions,
+  settled,
   writeRunActivity,
 } from "../src/factoryContext.ts"
 import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
@@ -274,4 +277,36 @@ test("a verdict turn propagates a missing reply instead of retrying the format",
   })
   await expect(failure).rejects.toBeInstanceOf(SessionNoReplyError)
   expect(sent).toEqual(["packet"])
+})
+
+/** A lone UTF-16 surrogate: a high half not followed by a low half, or a low half not preceded by a high half. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+test("a compacted astral note keeps whole code points and fits its limit with the marker", () => {
+  // Every astral character is two code units, so an even cut point would split one without care.
+  const note = "😀".repeat(PRIOR_FINDING_NOTE_LIMIT)
+  const [compacted] = compactFindings([{ title: "t", severity: "major", note }])
+  const kept = compacted?.note ?? ""
+  expect(kept.length).toBeLessThanOrEqual(PRIOR_FINDING_NOTE_LIMIT)
+  expect(LONE_SURROGATE.test(kept)).toBe(false)
+  expect(kept).toEndWith("…")
+  expect(kept.slice(0, -1)).toBe("😀".repeat((PRIOR_FINDING_NOTE_LIMIT - 2) / 2))
+})
+
+test("a compacted ASCII note uses the whole limit and a note within it is kept unchanged", () => {
+  const long = "x".repeat(PRIOR_FINDING_NOTE_LIMIT + 1)
+  const exact = "y".repeat(PRIOR_FINDING_NOTE_LIMIT)
+  const [cut, kept] = compactFindings([
+    { title: "a", severity: "major", note: long },
+    { title: "b", severity: "minor", note: exact },
+  ])
+  expect(cut?.note).toBe(`${"x".repeat(PRIOR_FINDING_NOTE_LIMIT - 1)}…`)
+  expect(kept?.note).toBe(exact)
+})
+
+test("settled captures a value, and a rejection as data even when the rejection is undefined", async () => {
+  expect(await settled(Promise.resolve("ready"))).toEqual({ value: "ready" })
+  const rejected = await settled(Promise.reject(undefined))
+  expect("error" in rejected).toBe(true)
+  expect("value" in rejected).toBe(false)
 })

@@ -84,8 +84,33 @@ export function roleTurnOptions(
   }
 }
 
-/** Prior findings are verification context, not a second full evidence transcript. */
-const PRIOR_FINDING_NOTE_LIMIT = 1000
+/** A settled promise's value, or its rejection as data. */
+export type Settled<T> = { value: T } | { error: unknown }
+
+/**
+ * Capture a promise's rejection as data, so a rejected `undefined` still reads
+ * as a failure and the caller decides cleanup ordering and error precedence.
+ */
+export async function settled<T>(work: Promise<T>): Promise<Settled<T>> {
+  try {
+    return { value: await work }
+  } catch (error) {
+    return { error }
+  }
+}
+
+/**
+ * Prior findings are verification context, not a second full evidence
+ * transcript: a compacted note holds at most this many UTF-16 code units,
+ * including its truncation marker.
+ */
+export const PRIOR_FINDING_NOTE_LIMIT = 1000
+
+/** Appended to a prior-finding note that was cut to {@link PRIOR_FINDING_NOTE_LIMIT}. */
+const PRIOR_FINDING_TRUNCATION_MARKER = "…"
+
+/** A high surrogate left alone at the end of a cut, whose low half was cut off. */
+const TRAILING_LONE_HIGH_SURROGATE = /[\uD800-\uDBFF]$/u
 
 /** Host states that require a fresh role conversation rather than another turn on the dead one. */
 export function isRecoverableRoleSession(error: unknown): boolean {
@@ -444,13 +469,26 @@ export function blockingFindings(findings: Finding[]): Finding[] {
   return findings.filter((finding) => finding.severity !== "minor")
 }
 
-/** Bound prior-finding prose before carrying it into the next delta packet. */
+/**
+ * Bound prior-finding prose before carrying it into the next delta packet: an
+ * over-long note keeps whole code points only and, with its marker, fits
+ * {@link PRIOR_FINDING_NOTE_LIMIT}, so no lone surrogate reaches the
+ * checkpoint, the accepted follow-ups or the next review packet.
+ */
 export function compactFindings(findings: Finding[]): Finding[] {
   return findings.map((finding) =>
     finding.note && finding.note.length > PRIOR_FINDING_NOTE_LIMIT
-      ? { ...finding, note: `${finding.note.slice(0, PRIOR_FINDING_NOTE_LIMIT)}…` }
+      ? { ...finding, note: compactNote(finding.note) }
       : finding,
   )
+}
+
+/** Cut an over-long note on a code point boundary and mark the cut. */
+function compactNote(note: string): string {
+  const kept = note
+    .slice(0, PRIOR_FINDING_NOTE_LIMIT - PRIOR_FINDING_TRUNCATION_MARKER.length)
+    .replace(TRAILING_LONE_HIGH_SURROGATE, "")
+  return `${kept}${PRIOR_FINDING_TRUNCATION_MARKER}`
 }
 
 /** A run stops once its signal aborts or the plan's kill-switch marker is persisted. */

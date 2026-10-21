@@ -14,6 +14,7 @@ import {
   roleSessionLossLabel,
   roleTurnOptions,
   runStopRequested,
+  settled,
   spawnTrackedSession,
 } from "./factoryContext.ts"
 import { commitAll, revParse, statusClean } from "./git.ts"
@@ -243,20 +244,16 @@ async function runIntegrationFixer(
       verification: integrationChecks(plan, config),
       unrestrictedVerification: true,
     })
-    let outcome: { ok: true } | { ok: false; failure: unknown }
-    try {
-      await promptAndExtract(api, fixerSessionId, packet, roleTurnOptions(deps, deps.signal))
-      outcome = { ok: true }
-    } catch (error) {
-      outcome = { ok: false, failure: error }
-    } finally {
-      await finishTrackedSession(deps, invokingSessionID, fixerSessionId)
-    }
-    if (outcome.ok) {
+    const outcome = await settled(
+      promptAndExtract(api, fixerSessionId, packet, roleTurnOptions(deps, deps.signal)),
+    )
+    // A cleanup failure still takes precedence over the turn's own outcome.
+    await finishTrackedSession(deps, invokingSessionID, fixerSessionId)
+    if (!("error" in outcome)) {
       await verify()
       return
     }
-    const { failure } = outcome
+    const failure = outcome.error
     if (!isRecoverableRoleSession(failure) || attempt >= MAX_SCOPE_SESSION_RESTARTS) {
       throw await withEvidenceFailure(failure, verify)
     }

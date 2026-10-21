@@ -6,7 +6,12 @@ import {
 } from "./checkoutSnapshot.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
-import { branchLabel, finishTrackedSession, spawnTrackedSession } from "./factoryContext.ts"
+import {
+  branchLabel,
+  finishTrackedSession,
+  settled,
+  spawnTrackedSession,
+} from "./factoryContext.ts"
 import { shortOid } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import {
@@ -325,19 +330,14 @@ async function consultArchitect(
     // The consultation is read-only: edits, delegation and lifecycle runs are denied up front.
     permissions: readOnlyArchitectRules(),
   })
-  let outcome: { reply: string } | { error: unknown }
-  try {
-    outcome = {
-      reply: await promptAndExtract(
-        api,
-        id,
-        `You are a read-only task architect advising the task orchestrator; do not implement, edit, approve, or spawn agents; you are exempt from worker verification restrictions and may run bounded shell diagnostics or heavy checks when needed, preserving host-owned Git and plan-record boundaries.\n\n${task.brief}\n\nQuestion:\n${question}`,
-        { ...task.turns, signal },
-      ),
-    }
-  } catch (error) {
-    outcome = { error }
-  }
+  const outcome = await settled(
+    promptAndExtract(
+      api,
+      id,
+      `You are a read-only task architect advising the task orchestrator; do not implement, edit, approve, or spawn agents; you are exempt from worker verification restrictions and may run bounded shell diagnostics or heavy checks when needed, preserving host-owned Git and plan-record boundaries.\n\n${task.brief}\n\nQuestion:\n${question}`,
+      { ...task.turns, signal },
+    ),
+  )
   const turnError = "error" in outcome ? outcome.error : undefined
   // Interrupt the architect before judging the checkout so it cannot keep mutating it.
   const cleanup = await settled(finishTrackedSession(tracked, task.id, id))
@@ -346,19 +346,7 @@ async function consultArchitect(
   }
   await assertReadOnlyConsultation(entry, before, turnError)
   if ("error" in outcome) throw outcome.error
-  return excerpt(outcome.reply, MAX_ROLE_SUMMARY_CHARACTERS)
-}
-
-/** A settled promise's value, or its rejection as data. */
-type Settled<T> = { value: T } | { error: unknown }
-
-/** Capture a promise's rejection as data, so a rejected `undefined` still reads as a failure. */
-async function settled<T>(work: Promise<T>): Promise<Settled<T>> {
-  try {
-    return { value: await work }
-  } catch (error) {
-    return { error }
-  }
+  return excerpt(outcome.value, MAX_ROLE_SUMMARY_CHARACTERS)
 }
 
 /**
