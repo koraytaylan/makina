@@ -71,7 +71,7 @@ import {
   listPlanningRecords,
   selectPlanningRecord,
 } from "./planningBranch.ts"
-import { isPublishedPlan, PLAN_RECORDS_ROOT, planRecordRelPath } from "./planPaths.ts"
+import { planRecordRelPath, requirePublishedPlan } from "./planPaths.ts"
 import { MAKINA_TOOL_NAMESPACE, pluginSessions } from "./pluginSessions.ts"
 import { isPlainRecord } from "./record.ts"
 import { recoverFactoryRun } from "./recover.ts"
@@ -772,8 +772,8 @@ function isUnloadStopCause(stopReason: string | undefined): boolean {
  * config error first, publication is checked before the plan is parsed, and
  * the plan's path is checkout-relative rather than the raw argument, so a
  * resumed run matches its saved checkpoint exactly.
- * @throws {Error} A `refused:` error when the directory is not a published plan
- *   under {@link PLAN_RECORDS_ROOT}, before any lock, branch or model spend.
+ * @throws {Error} A `refused:` error from {@link requirePublishedPlan} when the
+ *   directory is not a published plan, before any lock, branch or model spend.
  */
 async function loadRunTarget(
   root: string,
@@ -781,28 +781,10 @@ async function loadRunTarget(
 ): Promise<{ plan: Plan; config: FactoryConfig }> {
   const directory = await resolvePlanDir(root, planArg)
   const config = await loadFactoryConfig(root)
-  await requirePublishedPlan(root, directory)
+  await requirePublishedPlan(root, directory, "implementation")
   const plan = await loadPlan(directory)
   plan.relPath = await planRecordRelPath(root, plan)
   return { plan, config }
-}
-
-/**
- * Refuse a resolved plan directory that is not the published record its name
- * identifies. {@link loadRunTarget} applies it for both the command pre-check
- * and the tool's run loading, so a directory the tool would refuse never costs
- * a model turn first.
- * `directory` must be canonical, as {@link resolvePlanDir} returns it; the slug
- * is its basename, exactly as {@link loadPlan} derives it.
- * @throws {Error} A `refused:` error when the directory is not a published plan
- *   under {@link PLAN_RECORDS_ROOT}.
- */
-async function requirePublishedPlan(root: string, directory: string): Promise<void> {
-  if (!(await isPublishedPlan(root, { dir: directory, slug: basename(directory) }))) {
-    throw new Error(
-      `refused: implementation requires the published plan under ${PLAN_RECORDS_ROOT}`,
-    )
-  }
 }
 
 /**

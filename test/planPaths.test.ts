@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -13,6 +13,7 @@ import {
   planDocOrder,
   planRecordRelPath,
   planStatusPath,
+  requirePublishedPlan,
   rollupPath,
   TASK_PACKETS_DIRECTORY,
   taskPacketName,
@@ -159,4 +160,19 @@ test("inPathTree matches the root and paths beneath it by whole segments only", 
   expect(inPathTree("docs/plans/a-b/STATUS.md", root)).toBe(false)
   expect(inPathTree("docs/plans/ab", root)).toBe(false)
   expect(inPathTree("docs/plans", root)).toBe(false)
+})
+
+test("only the canonical published plan directory is admitted, naming the refused purpose", async () => {
+  const { repo, outside } = await scratch()
+  const published = await realpath(join(repo, "docs", "plans", "0001-a"))
+  await expect(requirePublishedPlan(repo, published, "recovery")).resolves.toBeUndefined()
+  const unpublished = join(await realpath(outside), "0001-a")
+  await mkdir(unpublished)
+  await expect(requirePublishedPlan(repo, unpublished, "recovery")).rejects.toThrow(
+    "refused: recovery requires the published plan under docs/plans",
+  )
+  const misnamed = join(await realpath(repo), "..dotted")
+  await expect(requirePublishedPlan(repo, misnamed, "implementation")).rejects.toThrow(
+    "refused: implementation requires the published plan under docs/plans",
+  )
 })

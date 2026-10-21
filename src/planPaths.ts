@@ -4,7 +4,7 @@
  * checkpoint fields, which always use `/` separators.
  */
 import { realpath } from "node:fs/promises"
-import { isAbsolute, join, relative, sep } from "node:path"
+import { basename, isAbsolute, join, relative, sep } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import type { Plan } from "./types.ts"
@@ -178,4 +178,23 @@ export async function isPublishedPlan(
   }
   const published = await realpath(planDirPath(root, plan.slug)).catch(() => undefined)
   return published === plan.dir
+}
+
+/**
+ * Refuse a resolved plan directory that is not the published record its name
+ * identifies, before the plan is parsed or any lock, branch or model spend.
+ * `directory` must be canonical, as `resolvePlanDir` returns it; the slug is its
+ * basename, exactly as `loadPlan` derives it.
+ * @param purpose Names the refused admission in the error message.
+ * @throws {Error} A `refused:` error when the directory is not a published plan
+ *   under {@link PLAN_RECORDS_ROOT}.
+ */
+export async function requirePublishedPlan(
+  root: string,
+  directory: string,
+  purpose: "implementation" | "recovery",
+): Promise<void> {
+  if (!(await isPublishedPlan(root, { dir: directory, slug: basename(directory) }))) {
+    throw new Error(`refused: ${purpose} requires the published plan under ${PLAN_RECORDS_ROOT}`)
+  }
 }

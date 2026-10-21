@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises"
-import { basename, join } from "node:path"
+import { join } from "node:path"
 import {
   acquireLock,
   integrationCheckout,
@@ -35,12 +35,12 @@ import { isolatedCheckout } from "./lifecycle.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { landedTaskUpdates, loadPlan, withFrontmatter } from "./plan.ts"
 import {
-  isPublishedPlan,
   PLAN_RECORDS_ROOT,
   PLAN_ROLLUP_RECORD,
   PLAN_STATUS_DOCUMENT,
   planDirPath,
   planRecordDir,
+  requirePublishedPlan,
   TASK_PACKETS_DIRECTORY,
   taskPacketName,
   taskPacketRelPath,
@@ -495,9 +495,7 @@ export async function recoverFactoryRun(directory: string, requested: string): P
   const root = await repositoryRoot(directory)
   const dir = await resolvePlanDir(root, requested)
   // Publication is checked before the plan is parsed, as implementation admission does.
-  if (!(await isPublishedPlan(root, { dir, slug: basename(dir) }))) {
-    throw new Error(`refused: recovery requires the published plan under ${PLAN_RECORDS_ROOT}`)
-  }
+  await requirePublishedPlan(root, dir, "recovery")
   const plan = await loadPlan(dir)
   const release = await acquireLock(root, plan.slug)
   try {
