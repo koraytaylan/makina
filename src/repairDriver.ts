@@ -147,7 +147,10 @@ export class RepairDriver implements TaskDriver {
     this.architectPasses += 1
     this.report = await this.worker("architect", instructions, signal)
     const report = parseDeveloperReport(this.report)
-    if (!report) return this.fail(`${INVALID_REPAIR_REPORT}\n${this.report}`)
+    if (!report)
+      return this.fail(
+        `${INVALID_REPAIR_REPORT} The single format correction did not produce a valid report.\n${this.report}`,
+      )
     if (report.status !== "COMPLETE")
       return this.reject(`Repair attempt did not complete:\n${this.report}`)
     this.revision = await hostRepairSnapshot(this.options.root)

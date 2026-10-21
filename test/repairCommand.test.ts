@@ -550,6 +550,7 @@ test("persistent invalid reports stop after one format correction instead of thr
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(false)
   expect(result.error).toContain("Invalid repair report")
+  expect(result.error).toContain("The single format correction did not produce a valid report.")
   expect(h.create.mock.calls).toHaveLength(2)
   expect(h.prompt.mock.calls.filter(([input]) => input.sessionID === "repair-role-1")).toHaveLength(
     2,
