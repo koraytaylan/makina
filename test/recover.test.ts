@@ -618,6 +618,22 @@ test.each(["base", "plan", "task", "conflict", "completion", "ownership", "activ
   },
 )
 
+test("refuses recovery over a plan record hidden by a self-ignoring nested .gitignore", async () => {
+  const h = await fixture()
+  // `*` ignores both the forged file and the .gitignore itself, so a plain status shows nothing.
+  await mkdir(join(h.root, REL, "hidden"))
+  await writeFile(join(h.root, REL, "hidden/.gitignore"), "*\n")
+  await writeFile(join(h.root, REL, "hidden/forged.txt"), "forged\n")
+  expect((await gitOk(h.root, ["status", "--porcelain", "--", REL])).trim()).toBe("")
+  const before = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
+  const head = await revParse(h.path, "HEAD")
+  await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(
+    "refused: recovery requires clean published plan records",
+  )
+  expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(before)
+  expect(await revParse(h.path, "HEAD")).toBe(head)
+})
+
 /** Recovery refusals that guard foreign or hijacked checkouts, each with its exact message. */
 const OWNERSHIP_REFUSALS: Array<
   [string, (h: Awaited<ReturnType<typeof fixture>>) => Promise<string> | string]

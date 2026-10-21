@@ -5,18 +5,18 @@ import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 
 /**
  * Porcelain status of every staged, unstaged, untracked or ignored path under
- * `relPath`. Ignored paths are listed too, so a self-ignoring nested
+ * each of `relPaths`. Ignored paths are listed too, so a self-ignoring nested
  * `.gitignore` cannot hide a forged record such as AUTHORIZATION.md from a
  * dirty check; plan records never hold legitimate ignored output.
  */
-export function planRecordsStatus(directory: string, relPath: string): Promise<string> {
+export function planRecordsStatus(directory: string, ...relPaths: string[]): Promise<string> {
   return gitOk(directory, [
     "status",
     "--porcelain",
     "--untracked-files=all",
     "--ignored=matching",
     "--",
-    relPath,
+    ...relPaths,
   ])
 }
 
