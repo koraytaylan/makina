@@ -15,7 +15,7 @@ import {
   verifyPlanRecordReadiness,
 } from "../src/planRecord.ts"
 import { recordPlanRun } from "../src/status.ts"
-import { sh } from "./execution.ts"
+import { initTestRepository } from "./execution.ts"
 
 const PLAN_REL = join("docs", "plans", "0001-test")
 const TASK_FILE = join(PLAN_REL, "tasks", "0101-a.md")
@@ -70,10 +70,8 @@ async function makeRepo(planRel = PLAN_REL): Promise<string> {
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Status\n")
   await writeFile(join(planDir, "tasks", "0101-a.md"), TASK("a"))
   await writeFile(join(planDir, "tasks", "0102-b.md"), TASK("b"))
-  await sh(
-    root,
-    "git init -q -b main && git config user.email t@e.invalid && git config user.name test && git add -A && git commit -qm 'chore: approved plan'",
-  )
+  await initTestRepository(root)
+  await commitAll(root, "chore: approved plan")
   return root
 }
 
