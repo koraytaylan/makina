@@ -120,6 +120,13 @@ export async function preselectLegacyDraft(root: string, arg: string): Promise<s
   return selectDraft(await listDrafts(root), arg, draftsDir(root))
 }
 
+/** The refusal for a draft that breaks the authoring contract; nothing was written. */
+function contractRefusal(name: string, issues: readonly string[]): Error {
+  return new Error(
+    `refused: draft ${name} does not satisfy the authoring contract — nothing was written to the repository:\n${issues.map((issue) => `- ${issue}`).join("\n")}`,
+  )
+}
+
 /**
  * Legacy draft publication for `/makina-plan-approve legacy/<N>`: validate a
  * staged external draft fail-closed, copy it into docs/plans/ (renumbering when
@@ -146,17 +153,9 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
 
   const draftPath = join(staging, name)
   const { plan, issues } = await validatePlan(draftPath)
-  if (!plan) {
-    throw new Error(
-      `refused: draft ${name} does not satisfy the authoring contract — nothing was written to the repository:\n${issues.map((issue) => `- ${issue}`).join("\n")}`,
-    )
-  }
+  if (!plan) throw contractRefusal(name, issues)
   const gated = gatedTaskIssue(plan)
-  if (gated) {
-    throw new Error(
-      `refused: draft ${name} does not satisfy the authoring contract — nothing was written to the repository:\n- ${gated}`,
-    )
-  }
+  if (gated) throw contractRefusal(name, [gated])
 
   const publishAs = await publicationName(root, name, log)
   const rel = planRecordDir(publishAs)

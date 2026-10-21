@@ -834,11 +834,10 @@ export class Planning {
     reply: string,
   ): Promise<void> {
     const directory = `${planRecordDir(plan.slug)}/${TASK_PACKETS_DIRECTORY}`
-    if (![...run.packetFiles].some((path) => path.startsWith(`${directory}/`)))
-      throw new Error(
-        `planning author produced no task packets for ${plan.slug}: ${replyExcerpt(reply)}`,
-      )
-    const files = await unlessMissing(readdir(join(run.record.directory, directory)), [])
+    const delegated = [...run.packetFiles].some((path) => path.startsWith(`${directory}/`))
+    const files = delegated
+      ? await unlessMissing(readdir(join(run.record.directory, directory)), [])
+      : []
     const packets = files.filter((file) => file.endsWith(".md"))
     if (packets.length === 0)
       throw new Error(
