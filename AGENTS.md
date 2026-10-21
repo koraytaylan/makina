@@ -7,8 +7,7 @@ states law itself, and citations name constitution articles by exact heading.
 
 1. Follow inherited workspace instructions first; this file does not replace
    them.
-2. Read `CONTRIBUTING.md` in full: it is the authoritative law and every article
-   binds (Scope and authority).
+2. Read `CONTRIBUTING.md` in full before any change (Scope and authority).
 3. Read `README.md` for command behavior, installation, and the plan authoring
    contract.
 4. Run `git status --short` before editing and note unrelated changes to
@@ -57,8 +56,8 @@ Keep this table current per Change discipline.
 
 ## Shared helper index
 
-Search this index before writing any helper (Shared helpers and single sources
-of truth).
+This index lists the helpers that Shared helpers and single sources of truth
+requires you to search and reuse.
 
 | Need | Use |
 | --- | --- |
@@ -89,6 +88,8 @@ of truth).
 3. Apply the fix per Change discipline and Robust code.
 4. Update JSDoc and test titles that describe the behavior (Documentation
    comments).
+5. Follow Verification.
+6. Commit and report per Commit and report.
 
 ### Refactor or consolidation
 
@@ -96,10 +97,12 @@ of truth).
    discipline).
 2. Reuse or extend the indexed helpers (Shared helpers and single sources of
    truth).
-3. When parallel workers split a change by file, one change owns any new shared
-   helper and the rest import it.
+3. When parallel workers split a change by file, assign helper ownership per
+   Shared helpers and single sources of truth.
 4. Update the project map for added, split or renamed modules (Change
    discipline).
+5. Follow Verification.
+6. Commit and report per Commit and report.
 
 ### New or changed behavior
 
@@ -107,12 +110,13 @@ of truth).
 2. Apply the wording and `README.md` rules for anything user-visible
    (User-facing behavior).
 3. Document only non-obvious contracts (Documentation comments).
-4. Keep the change focused (Change discipline).
+4. Check the diff against Change discipline before verifying.
+5. Follow Verification.
+6. Commit and report per Commit and report.
 
 ### Factory and role behavior changes
 
-1. Consult the official OpenCode V2 docs when changing integrations, then apply
-   Project and toolchain.
+1. Apply Project and toolchain before changing integrations.
 2. Check the change against every Safety article: Safety: planning, readiness
    and repair; Safety: host authority and plan records; Safety: reviews and
    model replies; Safety: roles, sessions and budgets; Safety: runs, stops and
@@ -125,6 +129,7 @@ of truth).
    there is no `test/<module>.test.ts`.
 2. Build fixtures from the Test fixtures row of the shared helper index (Tests).
 3. Run the file as a focused proof, then follow Verification.
+4. Commit and report per Commit and report.
 
 ### Documentation-only change
 
@@ -145,8 +150,8 @@ of truth).
    run expensive jobs sequentially.
 5. Use bounded commands and task-private `TMPDIR` scratch under `~/.cache`, then
    clean up your scratch.
-6. Prefer targeted formatting over `bun run format`, which rewrites the whole
-   checkout; inspect the diff afterwards.
+6. Format only the files you changed and inspect the diff afterwards (Required
+   checks).
 
 ## Commit and report
 

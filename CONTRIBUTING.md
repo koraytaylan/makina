@@ -24,12 +24,14 @@ article below is a citable body of law.
   components.
 - `package.json` exports the TypeScript entrypoints directly; `tsconfig.json`,
   `bunfig.toml`, and `biome.json` define the supported toolchain.
-- Use documented OpenCode V2 APIs and installed package types; never guess
-  private APIs or patch OpenCode itself to make this plugin work.
+- Use documented OpenCode V2 APIs and installed package types; consult the
+  official OpenCode V2 docs when changing integrations, and never guess private
+  APIs or patch OpenCode itself to make this plugin work.
 
 ## Dependencies and repository hygiene
 
-- Use Bun, and install the project dependencies with `bun install`.
+- Use Bun, and install the project dependencies with `bun install` only when
+  they are missing or stale.
 - `@opencode/plugin` is intentionally unpinned (`latest`); do not pin or change
   any dependency version or range without explicit user authorization.
 - `.makina/`, `node_modules/`, `coverage/`, and `bun.lock` are currently ignored;
@@ -64,7 +66,8 @@ bunx --no-install tsc --noEmit
 - Never add inline suppressions or broaden or reconfigure a rule to pass.
 - `bun run test` runs the complete Bun test suite and requires at least 80%
   aggregate line and function coverage.
-- `bun run format` applies formatting.
+- `bun run format` applies formatting to the whole checkout; prefer targeted
+  formatting so unrelated user work is never rewritten.
 - Report the actual checks run and concrete blockers; never claim completion
   from inspection alone or silently defer a failing proof.
 
@@ -131,6 +134,8 @@ bunx --no-install tsc --noEmit
 - Search the shared helper modules listed in this article before writing any
   helper, and import them; never add a module-local copy, and extend a shared
   helper in place when it lacks a case.
+- When parallel workers split a change by file, one change owns any new shared
+  helper and the rest import it.
 - Put a helper in its only consumer's module or a named shared module; never add
   unrelated helpers to the catch-all `src/factoryContext.ts` or the legacy
   `src/drafts.ts`; when splitting a module, move each symbol to its user.
@@ -438,21 +443,21 @@ reviewers must check these manually:
   invoking conversation when it settles, and only the plan's stop marker
   (written by the dashboard, interactive `/makina-stop` or `/makina-stop-plan`)
   or a plugin unload aborts active role work.
-- The interactive `/makina-stop` kill switch confirms the relevant named running
-  sessions (current family plus live run families, resolved before the
-  confirmation dialog), writes their stop markers, then interrupts every session
-  immediately through the host cancellation API.
+- The dashboard and interactive `/makina-stop` kill switch confirm the relevant
+  named running sessions (current family plus live run families, read after the
+  dialog), write their stop markers (`/makina-stop` also writes the stop markers
+  of every plan approval proving in the background, `requestApprovalStop`), then
+  interrupt every session immediately through the host cancellation API.
 - On any stop marker the host aborts the run signal before awaiting any
   interrupt, interrupts every tracked session immediately through the host
   cancellation API, cancels gates and aborts prompts.
-- The dashboard confirms the targeted plan and writes its stop marker;
-  `/makina-stop-plan` targets only one run.
+- `/makina-stop-plan` targets only one run.
 - Never defer a stop to a scheduler boundary.
 - When a stop or abort route is added, update the stop-marker writers and
   kill-switch surfaces in the bullets beginning "An implementation run is
-  host-owned background work", "The interactive `/makina-stop` kill switch", "On
-  any stop marker" and "The dashboard confirms the targeted plan" in the same
-  commit.
+  host-owned background work", "The dashboard and interactive `/makina-stop`
+  kill switch", "On any stop marker" and "`/makina-stop-plan` targets only one
+  run" in the same commit.
 - Track every spawned role session (consultations and replacements included) via
   `spawnTrackedSession` until its finish is confirmed, recheck `runStopRequested`
   before a replacement, and pass the active signal to every host lookup.
