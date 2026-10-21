@@ -68,9 +68,9 @@ export type PlanningAction = (typeof PLANNING_ACTIONS)[number]
 
 // Checkpointable plan record paths, as listed to an architect: "A, B, C or D".
 const CHECKPOINT_PATHS = `${PLAN_DOCUMENTS.join(", ")} or ${EXECUTION_FIXTURE_DIRECTORY}`
-// Case-insensitive prefix: reject, rejects, rejected and rejection all record a rejection.
 /** Planning role models: packet authors run on the reviewer model, every other session on the architect model. */
 const PLANNING_ROLES = ["architect", "reviewer"] as const
+// Case-insensitive prefix: reject, rejects, rejected and rejection all record a rejection.
 const REJECT_DECISION = /\breject/iu
 const ACCEPT_DECISION = /\bACCEPT\b/u
 // A negation within two words before an accept ("would not ACCEPT", "can't really accept")
