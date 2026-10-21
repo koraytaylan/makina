@@ -238,8 +238,11 @@ export async function reusableProof(
  * Reuse successful proofs only for a declared complete input closure, never failed or
  * interrupted runs, and never an unchecked proof for a checked request. Callers wait
  * for another caller's pending proof of the same inputs rather than racing it in the
- * same checkout; a checked caller only waits for an unchecked one to settle and then
- * proves the gate itself, because that proof never observed checkout changes.
+ * same checkout, adopting a failure only from a proof in their own checking mode.
+ * A proof in the other mode is only waited on until it settles: a checked caller then
+ * proves the gate itself, because an unchecked proof never observed checkout changes,
+ * and an unchecked caller reuses a cached checked pass or otherwise proves the gate
+ * itself, because a checked failure may be a checkout change it tolerates.
  * Each retry after waiting recomputes the digest, because the inputs may have
  * changed meanwhile.
  */
@@ -258,23 +261,21 @@ export async function verifiedGate(
   const cached = cachedProof(acceptableKeys(digest, checked))
   if (cached) return reusedProof(cached)
   const state = registry()
-  const looseKey = proofKey(digest, false)
-  if (checked && state.pending.has(looseKey)) {
-    await settledProof(state.pending.get(looseKey), signal)
-    return verifiedGate(gate, directory, execute, proof)
-  }
+  const key = proofKey(digest, checked)
   // Callers wait for existing work, but never cancel another caller's proof.
-  const pendingKey = acceptableKeys(digest, checked).find((candidate) =>
-    state.pending.has(candidate),
-  )
-  const pending = pendingKey === undefined ? undefined : state.pending.get(pendingKey)
-  if (pendingKey !== undefined && pending) {
+  const pending = state.pending.get(key)
+  if (pending) {
     return (
-      (await adoptedFailure(pendingKey, pending, signal)) ??
-      verifiedGate(gate, directory, execute, proof)
+      (await adoptedFailure(key, pending, signal)) ?? verifiedGate(gate, directory, execute, proof)
     )
   }
-  const key = proofKey(digest, checked)
+  // Another mode's failure is judged by different rules, so it is never adopted; only
+  // its success is reused, through the cache, when the mode is acceptable.
+  const otherMode = state.pending.get(proofKey(digest, !checked))
+  if (otherMode) {
+    await settledProof(otherMode, signal)
+    return verifiedGate(gate, directory, execute, proof)
+  }
   const running = executeVerified(gate, directory, execute, { digest, key, signal })
   state.pending.set(key, running)
   try {

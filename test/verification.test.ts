@@ -3,7 +3,7 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import { runGates } from "../src/gates.ts"
+import { type GateResult, runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { forEachSequentially } from "../src/sequential.ts"
@@ -406,6 +406,69 @@ test("a checked caller waits for a pending unchecked proof, then proves the gate
   expect((await loose).output).toBe("loose proof")
   expect(await strict).toMatchObject({ passed: true, output: "strict proof" })
   expect(order).toEqual(["loose settled", "strict"])
+})
+
+test("an unchecked caller never adopts a pending checked proof's failure, and proves the gate itself", async () => {
+  const h = await fixture()
+  let complete: (result: GateResult) => void = () => undefined
+  let started: () => void = () => undefined
+  const active = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const order: string[] = []
+  const strictOutput = "gate 'rewrite' changed project files or Git state"
+  const strict = verifiedGate(
+    h.gate,
+    h.root,
+    () => {
+      started()
+      return new Promise((resolve) => {
+        complete = resolve
+      })
+    },
+    { checked: true },
+  )
+  await active
+  const loose = verifiedGate(h.gate, h.root, () => {
+    order.push("loose")
+    return Promise.resolve({ passed: true, output: "loose proof", fingerprint: "loose" })
+  })
+  await Bun.sleep(SHORT_PROOF_TIMEOUT_MS)
+  expect(order).toEqual([])
+  order.push("strict settled")
+  complete({ passed: false, output: strictOutput, fingerprint: "strict" })
+  expect(await strict).toMatchObject({ passed: false, output: strictOutput, fingerprint: "strict" })
+  const own = await loose
+  expect(own).toMatchObject({ passed: true, output: "loose proof", fingerprint: "loose" })
+  expect(own.reused).toBeUndefined()
+  expect(order).toEqual(["strict settled", "loose"])
+})
+
+test("an unchecked caller reuses a pending checked proof once it passes", async () => {
+  const h = await fixture()
+  let complete: (result: GateResult) => void = () => undefined
+  let started: () => void = () => undefined
+  const active = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const strict = verifiedGate(
+    h.gate,
+    h.root,
+    () => {
+      started()
+      return new Promise((resolve) => {
+        complete = resolve
+      })
+    },
+    { checked: true },
+  )
+  await active
+  const loose = verifiedGate(h.gate, h.root, () =>
+    Promise.reject(new Error("must reuse the checked proof")),
+  )
+  complete({ passed: true, output: "strict proof" })
+  expect((await strict).reused).toBeUndefined()
+  expect(await loose).toMatchObject({ passed: true, reused: true })
 })
 
 test("the proof cache evicts the least recently used proof, keeping frequently reused ones", async () => {
