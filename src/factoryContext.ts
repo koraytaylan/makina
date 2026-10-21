@@ -14,6 +14,7 @@ import { taskPacketRelPath } from "./planPaths.ts"
 import { clearFactoryActivity, type FactoryActivity, writeFactoryActivity } from "./progress.ts"
 import type { InstructionFiles } from "./prompts.ts"
 import { repairRunPlanRecord } from "./repair.ts"
+import { parentAbortCause } from "./runControl.ts"
 import { createKeyedSerializer } from "./sequential.ts"
 import {
   finishRoleSession,
@@ -533,13 +534,8 @@ export function interruptedCause(reason: string): string {
 /** Name the actual stop source so a report never says only that the run stopped. */
 export function stopCause(deps: FactoryDeps): string {
   if (deps.signal?.aborted) {
-    const reason = deps.signal.reason
-    if (reason instanceof Error && isStopRequestReason(reason.message)) {
-      return reason.message
-    }
-    if (reason instanceof Error && reason.message) return interruptedCause(reason.message)
-    if (typeof reason === "string" && reason.trim() !== "") return interruptedCause(reason)
-    return "interrupted by the host or tool"
+    const message = parentAbortCause(deps.signal.reason)
+    return isStopRequestReason(message) ? message : interruptedCause(message)
   }
   // The marker was seen before the stop monitor's next poll aborted the signal.
   return (

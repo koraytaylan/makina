@@ -21,15 +21,32 @@ import {
   roleSessionLossLabel,
   roleTurnOptions,
   settled,
+  stopCause,
   writeRunActivity,
 } from "../src/factoryContext.ts"
 import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
+import { parentAbortCause } from "../src/runControl.ts"
 import { type SessionApi, SessionLostError, SessionNoReplyError } from "../src/sessions.ts"
 import type { Checkpoint, FactoryConfig } from "../src/types.ts"
 import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
 
 test("an interrupted stop cause is the exact prefixed abort reason", () => {
   expect(interruptedCause("plugin unloaded")).toBe("interrupted: plugin unloaded")
+})
+
+test("an aborted run's stop cause uses the shared abort-reason wording", () => {
+  const causeFor = (reason: unknown): string => {
+    const controller = new AbortController()
+    controller.abort(reason)
+    return stopCause({ signal: controller.signal } as FactoryDeps)
+  }
+  const marker = "stop requested from the dashboard"
+  expect(causeFor(new Error(marker))).toBe(marker)
+  expect(causeFor(marker)).toBe(marker)
+  expect(causeFor(new Error("plugin unloaded"))).toBe("interrupted: plugin unloaded")
+  expect(causeFor("plugin unloaded")).toBe("interrupted: plugin unloaded")
+  // A reason-less abort is worded exactly as an abort before admission is.
+  expect(causeFor(new Error(""))).toBe(interruptedCause(parentAbortCause(undefined)))
 })
 
 test("the pinned orchestrator model is returned unchanged", () => {
