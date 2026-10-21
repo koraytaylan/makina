@@ -1052,6 +1052,45 @@ test("an unconfirmed coordinator finish keeps the verified task failure's record
   ).toBe(true)
 })
 
+test("an unconfirmed coordinator finish after a landed task reaches the run instead of acceptance", async () => {
+  const h = await harness("unconfirmed-coordinator-landed", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const coordinators = (): string[] =>
+    h.api.created.flatMap((entry, index) =>
+      String(entry.title).startsWith("Task orchestrator: 0101-add-math-functions")
+        ? [`child-${index + 1}`]
+        : [],
+    )
+  const interrupt = h.api.interrupt.bind(h.api)
+  const stub = spyOn(h.api, "interrupt").mockImplementation((input) =>
+    coordinators().includes(input.sessionID)
+      ? Promise.reject(new Error("coordinator cancellation unavailable"))
+      : interrupt(input),
+  )
+  let failure: unknown
+  try {
+    failure = await h.run().then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+  } finally {
+    stub.mockRestore()
+  }
+  expect(failure).toBeInstanceOf(Error)
+  expect((failure as Error).message).toContain(
+    "factory workers failed: cannot confirm interruption of role session",
+  )
+  expect((failure as Error).message).toContain("coordinator cancellation unavailable")
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  // The landing stays recorded, but the run is neither completed nor landed on the base.
+  expect(checkpoint?.tasks["add-math-functions"]?.stage).toBe("done")
+  expect(checkpoint?.phase).toBe("failed")
+  expect(await lastBaseSubject(h.root)).not.toStartWith("chore: land plan")
+})
+
 test("reviewer mutation cannot be concealed behind transport failure and architect escalation", async () => {
   const h = await harness("mutating-review-failure", "true", {
     develop: DEVELOP,
@@ -4696,6 +4735,16 @@ for (const [field, value, refusal] of [
     "baseBranch",
     "release",
     "refused: Implementation cannot resume safely for 0001-add-math-module; repair its saved run first",
+  ],
+  [
+    "planBranch",
+    "plan/0002-other-plan",
+    "refused: saved integration checkout is outside factory ownership",
+  ],
+  [
+    "integrationWorktree",
+    "/nonexistent/other-plan/wt/plan",
+    "refused: saved integration checkout is outside factory ownership",
   ],
 ] as const) {
   test(`a saved checkpoint whose ${field} differs refuses the resume before any task work`, async () => {

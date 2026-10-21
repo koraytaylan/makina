@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { CHECKPOINT_FILE, slugDir } from "../src/checkpoint.ts"
 import type { FactoryDeps, FactoryExecutionState } from "../src/factoryContext.ts"
 import {
   finalizeFactoryRun,
@@ -77,6 +78,50 @@ test("failed tasks save the chat report's cause, blocked dependents and reasons 
   expect(checkpoint.failureReason).toBe(cause)
   // The dashboard reason stays on one line.
   expect(checkpoint.failureReason).not.toContain("\n")
+})
+
+test("a stop observed after every task landed stops before integration and persists its cause", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-finalize-"))
+  roots.push(root)
+  const cause = "stop requested from the dashboard"
+  // The task-pool settlement sees no stop; it arrives just before integration starts.
+  let reads = 0
+  const signal = {
+    get aborted() {
+      reads++
+      return reads > 1
+    },
+    reason: new Error(cause),
+  } as unknown as AbortSignal
+  // No session API: starting integration would announce through it and throw.
+  const deps = {
+    root,
+    plan: { slug: SLUG } as Plan,
+    log: noop,
+    signal,
+  } as unknown as FactoryDeps
+  const checkpoint = {
+    slug: SLUG,
+    phase: "running",
+    tasks: { "add-math": { stage: "done" } },
+  } as unknown as Checkpoint
+  const landed = { id: "add-math" } as Task
+  const planBranch = `plan/${SLUG}`
+  const state = {
+    checkpoint,
+    planBranch,
+    runnable: [landed],
+    statuses: new Map([[landed.id, "done"]]),
+    failed: [],
+  } as unknown as FactoryExecutionState
+  const report = await finalizeFactoryRun(deps, state)
+  expect(report).toBe(
+    `stopped safely before integration review; reason: ${cause}; the plan is not landed and every task stays landed — the plan branch ${planBranch} is preserved; ${manualResumeAdvice(SLUG)}`,
+  )
+  expect(checkpoint.phase).toBe("stopped")
+  expect(checkpoint.stopReason).toBe(cause)
+  const saved = JSON.parse(await readFile(join(slugDir(root, SLUG), CHECKPOINT_FILE), "utf8"))
+  expect(saved).toMatchObject({ phase: "stopped", stopReason: cause })
 })
 
 test("the last integration action is omitted only when the reported detail already names it", () => {
