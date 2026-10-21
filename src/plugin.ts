@@ -983,7 +983,7 @@ function addRepairTool(editor: ToolEditor, api: SessionApi): void {
           throw new Error("plan is required")
         }
         const plan = input.plan.trim()
-        const root = await sessionDirectory(api, execution.sessionID, execution.signal)
+        const root = await sessionCheckoutRoot(api, execution.sessionID, execution.signal)
         return withActivity({
           api,
           execution,
@@ -1173,7 +1173,7 @@ async function configRoot(
   supplied: string | undefined,
   execution: Pick<ToolContext, "sessionID" | "signal">,
 ): Promise<string> {
-  const root = await sessionDirectory(api, execution.sessionID, execution.signal)
+  const root = await sessionCheckoutRoot(api, execution.sessionID, execution.signal)
   if (supplied === undefined) return root
   const [actual, expected] = await Promise.all([
     realpath(supplied).catch(() => resolve(supplied)),
@@ -1509,7 +1509,7 @@ async function repairCommand(
   input: CommandInvocation,
 ): Promise<void> {
   try {
-    const root = await sessionDirectory(api, input.sessionID)
+    const root = await sessionCheckoutRoot(api, input.sessionID)
     await repairs.start(root, input)
   } catch (error) {
     await notifier(api, input.sessionID).notice(
@@ -1537,7 +1537,7 @@ async function stopPlanCommand(api: SessionApi, input: CommandInvocation): Promi
     return
   }
   try {
-    const root = await sessionDirectory(api, input.sessionID)
+    const root = await sessionCheckoutRoot(api, input.sessionID)
     const slug = basename(await resolvePlanDir(root, raw))
     await requestStop(root, slug, "chat")
     await notify.notice(
@@ -1571,7 +1571,7 @@ async function implementCommand(api: SessionApi, input: CommandInvocation): Prom
   try {
     // The command and the tool share one read-only pre-check (path, config, plan
     // and publication), so a target the tool would refuse never costs a model turn.
-    await loadRunTarget(await sessionDirectory(api, input.sessionID), raw)
+    await loadRunTarget(await sessionCheckoutRoot(api, input.sessionID), raw)
   } catch (error) {
     await notify.notice(
       `Makina implementation refused: ${errorMessage(error).replace(refusalPrefixPattern, "")}`,
@@ -1603,7 +1603,7 @@ async function prepareFactoryRun(options: {
   dependencies: Omit<FactoryDeps, "signal" | "modelExists">
 }> {
   const { api, log, sessionId, raw, signal } = options
-  const root = await sessionDirectory(api, sessionId, signal)
+  const root = await sessionCheckoutRoot(api, sessionId, signal)
   const { plan, config } = await loadRunTarget(root, raw)
   log(
     `run: plan ${plan.relPath} in ${root} (base ${config.baseBranch}, concurrency ${config.concurrency}, ${config.gates.length} gate(s))`,
@@ -1652,7 +1652,7 @@ async function planCommand(
   try {
     // Every refusable pre-admission step (host lookup, non-Git location) runs
     // before begin, which replaces this conversation's retained discovery run.
-    const root = await sessionDirectory(api, input.sessionID)
+    const root = await sessionCheckoutRoot(api, input.sessionID)
     planning.begin(input.sessionID, input.prompt)
     begun = true
     await startPlanAuthor({
@@ -1717,7 +1717,7 @@ async function approvalCommand(
   let control: ApprovalControl
   try {
     lifetime.signal.throwIfAborted()
-    root = await sessionDirectory(api, input.sessionID)
+    root = await sessionCheckoutRoot(api, input.sessionID)
     // Read-only pre-selection; the approval re-selects under its own control.
     if (arg.startsWith(LEGACY_APPROVAL_PREFIX)) {
       await preselectLegacyDraft(root, arg.slice(LEGACY_APPROVAL_PREFIX.length))
@@ -1814,7 +1814,7 @@ async function reportApprovalFailure(
  * bounded host lookup at once instead of waiting out its timeout.
  * @throws {Error} When the lookup fails, times out or is cancelled, or the location is not in Git.
  */
-async function sessionDirectory(
+async function sessionCheckoutRoot(
   api: SessionApi,
   sessionId: string,
   signal?: AbortSignal,
