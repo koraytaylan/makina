@@ -62,6 +62,9 @@ const BODY = `# title
 - **Done when:** \`cargo test -p a\` passes and proves the module. [INV-1]
 `
 
+/** A minimal authored PLAN.md: authoring validation requires a stated objective. */
+const PLAN_DOC = "---\nobjective: validate the plan\n---\n# doc\n"
+
 async function planFixture(
   tasks: Array<{ name: string; frontmatter: string; body: string }>,
   layout?: { docs?: string[]; architecture?: string },
@@ -71,7 +74,7 @@ async function planFixture(
   await mkdir(join(planDir, "tasks"), { recursive: true })
   await Promise.all(
     (layout?.docs ?? ["PLAN.md", "STATUS.md"]).map((doc) =>
-      writeFile(join(planDir, doc), "# doc\n"),
+      writeFile(join(planDir, doc), doc === "PLAN.md" ? PLAN_DOC : "# doc\n"),
     ),
   )
   await writeFile(join(planDir, "ARCHITECTURE.md"), layout?.architecture ?? ARCHITECTURE)
@@ -250,7 +253,10 @@ test.each(["../outside", "0001-x", "0002-a, 0002-a"])(
     const planDir = await planFixture([
       { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
     ])
-    await writeFile(join(planDir, "PLAN.md"), `---\ndepends_on: [${dependencies}]\n---\n`)
+    await writeFile(
+      join(planDir, "PLAN.md"),
+      `---\nobjective: x\ndepends_on: [${dependencies}]\n---\n`,
+    )
     expect((await validatePlan(planDir)).plan).toBeUndefined()
   },
 )
@@ -453,5 +459,33 @@ describe("mis-cased packets and authored gated tasks", () => {
     expect(issues).toHaveLength(1)
     expect(issues[0]).toStartWith("task 'b' sets gated: true — authored plans may contain only")
     expect((await loadPlan(planDir)).tasks.map((task) => task.gated)).toEqual([false, true])
+  })
+})
+
+describe("authored PLAN.md must state its objective", () => {
+  test("a PLAN.md without frontmatter is refused when authoring but loads structurally", async () => {
+    const planDir = await planFixture([
+      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+    ])
+    await writeFile(join(planDir, "PLAN.md"), "# Plan\n")
+    const { plan, issues } = await validatePlan(planDir)
+    expect(plan).toBeUndefined()
+    expect(issues).toEqual(["PLAN.md: missing YAML frontmatter"])
+    expect((await loadPlan(planDir)).status).toBe("todo")
+  })
+
+  test.each([
+    ["a missing objective", "status: todo"],
+    ["a blank objective", 'objective: "   "'],
+    ["a non-string objective", "objective: 3"],
+  ])("%s is refused when authoring but loads structurally", async (_label, frontmatter) => {
+    const planDir = await planFixture([
+      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+    ])
+    await writeFile(join(planDir, "PLAN.md"), `---\n${frontmatter}\n---\n# Plan\n`)
+    const { plan, issues } = await validatePlan(planDir)
+    expect(plan).toBeUndefined()
+    expect(issues).toEqual(["PLAN.md: objective must be a non-empty string"])
+    expect((await loadPlan(planDir)).tasks).toHaveLength(1)
   })
 })

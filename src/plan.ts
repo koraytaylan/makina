@@ -192,7 +192,7 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
     return emptyPlanDocument([`${PLAN_SCOPE_DOCUMENT}: ${frontmatterFailure(error)}`])
   }
   if (!document) {
-    return emptyPlanDocument()
+    return emptyPlanDocument(authoring ? [`${PLAN_SCOPE_DOCUMENT}: missing YAML frontmatter`] : [])
   }
   const { meta } = document
   const issues: string[] = []
@@ -212,11 +212,7 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
     issues.push(`${PLAN_SCOPE_DOCUMENT}: depends_on contains duplicate plan slugs`)
   }
   if (authoring) {
-    issues.push(
-      ...[...unknownKeyIssues(meta, PLAN_KEYS), ...proofEntryKeyIssues(meta, PLAN_GATE_FIELDS)].map(
-        (issue) => `${PLAN_SCOPE_DOCUMENT}: ${issue}`,
-      ),
-    )
+    issues.push(...planAuthoringIssues(meta))
   }
   return {
     status: status ?? "todo",
@@ -224,6 +220,21 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
     issues,
     proofs,
   }
+}
+
+/**
+ * Authoring-only PLAN.md frontmatter refusals: a new plan must state its
+ * objective and may use only known keys, so older approved contracts stay loadable.
+ */
+function planAuthoringIssues(meta: Record<string, unknown>): string[] {
+  const issues = [
+    ...unknownKeyIssues(meta, PLAN_KEYS),
+    ...proofEntryKeyIssues(meta, PLAN_GATE_FIELDS),
+  ].map((issue) => `${PLAN_SCOPE_DOCUMENT}: ${issue}`)
+  if (typeof meta.objective !== "string" || meta.objective.trim() === "") {
+    issues.push(`${PLAN_SCOPE_DOCUMENT}: objective must be a non-empty string`)
+  }
+  return issues
 }
 
 /**

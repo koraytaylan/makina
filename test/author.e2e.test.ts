@@ -190,7 +190,7 @@ async function buildRepo(name: string): Promise<string> {
   // An existing plan to exercise numbering.
   const existing = join(root, "docs", "plans", "0003-existing-thing")
   await mkdir(join(existing, "tasks"), { recursive: true })
-  await writeFile(join(existing, "PLAN.md"), "# scope\n")
+  await writeFile(join(existing, "PLAN.md"), "---\nobjective: existing thing\n---\n# scope\n")
   await writeFile(join(existing, "ARCHITECTURE.md"), ARCHITECTURE)
   await writeFile(join(existing, "STATUS.md"), "# status\n")
   await writeFile(
@@ -208,7 +208,10 @@ async function buildRepo(name: string): Promise<string> {
 async function stageDraft(root: string, name: string): Promise<string> {
   const dir = join(draftsDir(root), name)
   await mkdir(join(dir, "tasks"), { recursive: true })
-  await writeFile(join(dir, "PLAN.md"), "# Add math functions\n")
+  await writeFile(
+    join(dir, "PLAN.md"),
+    "---\nobjective: Add math functions\n---\n# Add math functions\n",
+  )
   await writeFile(join(dir, "ARCHITECTURE.md"), ARCHITECTURE)
   await writeFile(
     join(dir, "STATUS.md"),
@@ -445,7 +448,7 @@ test.each(["passing", "failed", "mutating"])(
     await writeFile(join(draft, "witness.txt"), "baseline witness\n")
     await writeFile(
       join(draft, "PLAN.md"),
-      `---\npreflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
+      `---\nobjective: Add math functions\npreflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
     )
     await writeFile(
       join(draft, "ARCHITECTURE.md"),
@@ -632,7 +635,10 @@ test(
     stagingFor()
     const root = await buildRepo("approve-prefix")
     await mkdir(join(root, "docs", "plans", "0004-add-math-functions-core"), { recursive: true })
-    await writeFile(join(root, "docs", "plans", "0004-add-math-functions-core", "PLAN.md"), "# x\n")
+    await writeFile(
+      join(root, "docs", "plans", "0004-add-math-functions-core", "PLAN.md"),
+      "---\nobjective: x\n---\n# x\n",
+    )
     await sh(root, "git add -A && git commit -qm 'chore: land 0004-add-math-functions-core'")
     const draft = await stageDraft(root, "0004-add-math-functions")
     await appendFile(
@@ -733,7 +739,7 @@ test(
     )
     await writeFile(
       join(draft, "PLAN.md"),
-      `---\nchecks: [{name: group, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [add-math-functions], role: developer, operations: [edit], command: "${check}"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Plan\n`,
+      `---\nobjective: Add math functions\nchecks: [{name: group, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [add-math-functions], role: developer, operations: [edit], command: "${check}"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Plan\n`,
     )
     const head = await gitOk(root, ["rev-parse", "HEAD"])
     await expect(approvePlan({ root, arg: "0004", log: noop })).rejects.toThrow(
@@ -759,7 +765,7 @@ test(
     const command = `mkdir -p ${JSON.stringify(rival)}`
     await writeFile(
       join(draft, "PLAN.md"),
-      `---\npreflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
+      `---\nobjective: Add math functions\npreflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
     )
     await writeFile(
       join(draft, "ARCHITECTURE.md"),
@@ -803,7 +809,7 @@ test(
       const command = `git -C ${JSON.stringify(root)} branch plans/rival ${head} && mkdir -p ${JSON.stringify(base)} && cp ${JSON.stringify(staged)} ${JSON.stringify(join(base, "rival.json"))}`
       await writeFile(
         join(draft, "PLAN.md"),
-        `---\npreflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
+        `---\nobjective: Add math functions\npreflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
       )
       await writeFile(
         join(draft, "ARCHITECTURE.md"),
@@ -858,7 +864,7 @@ test(
 async function declarePreflight(draft: string, command: string): Promise<void> {
   await writeFile(
     join(draft, "PLAN.md"),
-    `---\npreflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
+    `---\nobjective: Add math functions\npreflight_checks: [{name: baseline, command: ${JSON.stringify(command)}}]\n---\n# Plan\n`,
   )
   await writeFile(
     join(draft, "ARCHITECTURE.md"),

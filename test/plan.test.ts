@@ -65,6 +65,9 @@ const TASK = (name: string, id: string, overrides: Record<string, string> = {}) 
   }
 }
 
+/** A minimal authored PLAN.md: authoring validation requires a stated objective. */
+const DEFAULT_PLAN = "---\nobjective: test the plan\n---\n# scope\n"
+
 async function makePlan(
   tasks: Array<{ name: string; frontmatter: string; body: string }>,
   extra?: { architecture?: string; plan?: string },
@@ -73,7 +76,7 @@ async function makePlan(
   dirs.push(dir)
   const planDir = join(dir, "docs", "plans", "0001-test")
   await mkdir(join(planDir, "tasks"), { recursive: true })
-  await writeFile(join(planDir, "PLAN.md"), extra?.plan ?? "# scope\n")
+  await writeFile(join(planDir, "PLAN.md"), extra?.plan ?? DEFAULT_PLAN)
   await writeFile(
     join(planDir, "ARCHITECTURE.md"),
     extra?.architecture ??
@@ -464,7 +467,7 @@ describe("plan-level frontmatter (PLAN.md)", () => {
   })
 
   test("a plan without PLAN.md frontmatter defaults to todo with no dependencies", async () => {
-    const planDir = await makePlan([TASK("0101-a.md", "a")])
+    const planDir = await makePlan([TASK("0101-a.md", "a")], { plan: "# scope\n" })
     const plan = await loadPlan(planDir)
     expect(plan.dependsOn).toEqual([])
     expect(plan.status).toBe("todo")
