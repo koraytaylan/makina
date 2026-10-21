@@ -231,26 +231,41 @@ function integrationPreparation(plan: Plan): Gate[] {
   ]
 }
 
+/** Default failure prefix of {@link prove}. */
+const LIFECYCLE_PROOF_FAILURE = "Execution lifecycle proof failed"
+
+/** Options of {@link prove}. */
+export interface ProveOptions {
+  signal?: AbortSignal
+  /** Fail a gate that changes project files or Git state; set only for real proof gates. */
+  rejectCheckoutChanges?: boolean
+  /** Prefix naming the failed sweep; defaults to {@link LIFECYCLE_PROOF_FAILURE}. */
+  failure?: string
+}
+
 /**
  * Run `gates` freshly in `directory` and return their evidence, failing on the
- * first red gate. `rejectCheckoutChanges` is set only for sweeps that replay
- * real proof gates; architect actions and witness commands may write files.
+ * first red gate with its output. `rejectCheckoutChanges` is set only for sweeps
+ * that replay real proof gates; architect actions and witness commands may write
+ * files. This is the single place lifecycle and feasibility sweeps bypass the
+ * proof cache.
  */
-async function prove(
+export async function prove(
   gates: Gate[],
   directory: string,
   log: (message: string) => void,
-  options: { signal?: AbortSignal; rejectCheckoutChanges?: boolean } = {},
+  options: ProveOptions = {},
 ): Promise<string[]> {
+  const { failure: prefix = LIFECYCLE_PROOF_FAILURE, ...gateOptions } = options
   // Lifecycle evidence must actually execute, never reuse a prior product proof.
   const results = await runGates(
     gates.map((gate) => ({ ...gate, inputs: undefined })),
     directory,
     log,
-    options,
+    gateOptions,
   )
   const failure = results.find((result) => !result.passed)
-  if (failure) throw new Error(`Execution lifecycle proof failed:\n${failure.output}`)
+  if (failure) throw new Error(`${prefix}:\n${failure.output}`)
   return results.map((result) => result.output)
 }
 

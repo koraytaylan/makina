@@ -1,7 +1,6 @@
 import { loadCheckpoint } from "./checkpoint.ts"
 import { MODEL_ROLES, type ModelRole, parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
-import { runGates } from "./gates.ts"
 import {
   type CleanupFailure,
   currentBranch,
@@ -15,6 +14,7 @@ import {
   guardSharedGitState,
   isolatedCheckout,
   logCheckoutCleanup,
+  prove,
   replayPlanBlockers,
   runExecutionChecks,
   WITNESS_SCOPE,
@@ -212,8 +212,6 @@ async function preflightAt(request: PreflightRequest): Promise<string[]> {
       throw new Error("feasibility checks require a clean checkout")
   } else await assertRecordPinned(directory, recordPrefix, ref)
   const recordPath = recordPrefix.slice(0, -1)
-  // Feasibility witnesses must actually execute, never reuse a cached product proof.
-  const fresh = checks.map((gate) => ({ ...gate, inputs: undefined }))
   const results = await isolatedCheckout(
     directory,
     ref,
@@ -221,24 +219,20 @@ async function preflightAt(request: PreflightRequest): Promise<string[]> {
       guardSharedGitState(
         directory,
         // Each gate and preparation step fails by name when it changes project files or Git state.
-        async () => {
-          const gates = await runGates(fresh, checkout, log, {
+        // Failing inside the checkout keeps the red gate's output ahead of any appended
+        // history, branch or shared-state violation instead of hiding behind it.
+        () =>
+          prove(checks, checkout, log, {
             signal,
             rejectCheckoutChanges: true,
-          })
-          // Failing inside the checkout keeps the red gate's output ahead of any appended
-          // history, branch or shared-state violation instead of hiding behind it.
-          const failed = gates.find((result) => !result.passed)
-          if (failed)
-            throw new Error(`Plan feasibility failed before implementation:\n${failed.output}`)
-          return gates
-        },
+            failure: "Plan feasibility failed before implementation",
+          }),
         { guarded: checkout, scope: PREFLIGHT_SCOPE },
       ),
     { onCleanupFailure, scope: PREFLIGHT_SCOPE },
   )
   const header = `Preflight '${plan.slug}' (${recordPath}): ${results.length} baseline check(s) passed in a fresh checkout`
-  return [[header, ...results.map((result) => result.output)].join("\n")]
+  return [[header, ...results].join("\n")]
 }
 
 /**
