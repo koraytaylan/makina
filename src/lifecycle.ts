@@ -1,4 +1,4 @@
-import { copyFile, lstat, mkdir } from "node:fs/promises"
+import { copyFile, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
   hostScratchRoot,
@@ -256,11 +256,8 @@ async function prove(
 
 async function seedFixtures(check: ExecutionCheck, directory: string): Promise<void> {
   await forEachSequentially(check.fixtures ?? [], async (fixture) => {
+    // executionBaselineIssues already audited the source as a tracked regular file at this ref.
     const source = join(directory, fixture.source)
-    // Require a tracked, literal plan artifact rather than a warm machine-local file.
-    await gitOk(directory, ["cat-file", "-e", `HEAD:${fixture.source}`])
-    if (!(await lstat(source)).isFile())
-      throw new Error(`Execution fixture source must be a regular file: ${fixture.source}`)
     await safeTarget(directory, fixture.target)
     const target = join(directory, fixture.target)
     await mkdir(dirname(target), { recursive: true })
@@ -280,7 +277,7 @@ async function safeTarget(directory: string, target: string): Promise<void> {
     const info = await lstatIfPresent(path)
     if (!info) return path
     if (info.isSymbolicLink() || !(info.isDirectory() || info.isFile()))
-      throw new Error("Execution fixture target traverses a link or special file")
+      throw new Error(`Execution fixture target traverses a link or special file: ${target}`)
     const last = index === parts.length - 1
     if (!(last || info.isDirectory()))
       throw new Error(`Execution fixture target traverses a non-directory: ${target}`)

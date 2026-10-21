@@ -1905,9 +1905,24 @@ test("fixture seeding refuses a target reached through a committed link", async 
   await symlink(outside, join(root, "tests"))
   const plan = await manifest(root)
   await expect(runExecutionChecks(root, plan, () => undefined)).rejects.toThrow(
-    "Execution fixture target traverses a link or special file",
+    "Execution fixture target traverses a link or special file: tests/bootstrap.test.ts",
   )
   expect(await readdir(outside)).toEqual([])
+})
+
+test("an untracked fixture source is refused before any witness seeds it", async () => {
+  const { root, plan } = await fixture()
+  const source = `${REL}/execution/probe.ts`
+  // A warm machine-local copy must never stand in for the tracked plan artifact.
+  await gitOk(root, ["rm", "-q", "--cached", "--", source])
+  await gitOk(root, ["commit", "-qm", "test: untrack the fixture source"])
+  const witnesses: string[] = []
+  await expect(
+    runExecutionChecks(root, plan, (message) => witnesses.push(message)),
+  ).rejects.toThrow(
+    `execution check 'bootstrap-route' fixture source '${source}' is absent at baseline 'HEAD'`,
+  )
+  expect(witnesses).toEqual([])
 })
 
 for (const [shape, place, message] of [
