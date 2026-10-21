@@ -314,6 +314,11 @@ test.each([
     "printf '#!/bin/sh\\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit",
   ],
   ["writes repository info", "printf 'secret\\n' >> .git/info/exclude"],
+  [
+    "adds an object alternate",
+    "mkdir -p .git/objects/info && printf '%s\\n' \"$PWD/.git/objects\" > .git/objects/info/alternates",
+  ],
+  ["marks the repository shallow", "git rev-parse HEAD > .git/shallow"],
 ])("a checked gate that %s in the shared repository fails and names itself", async (_, command) => {
   const root = await checkout()
   // Precreate the directories so only the command's own file write can change the digest.
@@ -331,7 +336,7 @@ test.each([
   )
   expect(result?.passed).toBe(false)
   expect(result?.output).toContain(
-    "gate 'hooks' changed the shared repository config, hooks or info; gates may write only ignored output.",
+    "gate 'hooks' changed the shared repository config, hooks, info, object alternates or shallow state; gates may write only ignored output.",
   )
   expect(result?.output).not.toContain("Checkout status after the gate")
   expect(result?.fingerprint).toBe(failureFingerprint(result?.output ?? ""))

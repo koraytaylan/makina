@@ -2,6 +2,7 @@ import {
   checkoutSnapshot,
   hostScratchRoot,
   realOrListedPath,
+  SHARED_CONTROL_CHANGE,
   type SharedGitState,
   sharedControlDigest,
   sharedGitState,
@@ -157,7 +158,7 @@ async function gateGuardState(worktree: string): Promise<GateGuardState> {
 
 /**
  * Execute one gate command and fail it when it changed project files, checkout
- * Git state, or the repository config, hooks or info that every linked worktree
+ * Git state, or the {@link SHARED_CONTROL_CHANGE} that every linked worktree
  * shares, naming that gate: a gate may write only ignored output, so a mutating
  * gate fails its own proof instead of leaving byproducts to be blamed on a later
  * role or silently changing how Git (including the host's own commit hooks)
@@ -183,7 +184,7 @@ async function checkedGate(
     ...(after.control === before.control
       ? []
       : [
-          `gate '${gate.name}' changed the shared repository config, hooks or info; gates may write only ignored output.`,
+          `gate '${gate.name}' changed the shared ${SHARED_CONTROL_CHANGE}; gates may write only ignored output.`,
         ]),
   ]
   if (!violations.length) return run
@@ -220,8 +221,8 @@ interface PreparationState {
 
 /**
  * Everything setup must leave untouched: the checkout itself and the refs,
- * config, hooks, info and worktree registrations a linked worktree shares with
- * its source repository. Git always lists the main checkout first, so its
+ * {@link SHARED_CONTROL_CHANGE} and worktree registrations a linked worktree
+ * shares with its source repository. Git always lists the main checkout first, so its
  * scratch root identifies concurrent host disposable checkouts, whose detached
  * registrations are never attributed to setup; every other detached
  * registration added or removed by setup is reported.
