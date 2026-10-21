@@ -169,19 +169,20 @@ export function frontmatterFailure(error: unknown): string {
     : `frontmatter is not valid YAML: ${errorMessage(error)}`
 }
 
+/** A plan's own proof declarations, holding only the fields PLAN.md defines. */
+type PlanProofs = Pick<Plan, "checks" | "preflightChecks" | "setupChecks" | "executionChecks">
+
 /** Parsed plan-level metadata plus diagnostics; fallback values do not imply validity. */
 interface PlanDocument {
   status: PlanStatus
   dependsOn: string[]
   issues: string[]
-  checks?: Plan["checks"]
-  preflightChecks?: Plan["preflightChecks"]
-  setupChecks?: Plan["setupChecks"]
-  executionChecks?: Plan["executionChecks"]
+  /** Spread into the Plan whole, so a new proof field needs no second copy step. */
+  proofs: PlanProofs
 }
 
 function emptyPlanDocument(issues: string[] = []): PlanDocument {
-  return { status: "todo", dependsOn: [], issues }
+  return { status: "todo", dependsOn: [], issues, proofs: {} }
 }
 
 function parsePlanText(text: string, authoring: boolean): PlanDocument {
@@ -222,7 +223,7 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
     status: status ?? "todo",
     dependsOn: Array.isArray(dependsOn) ? (dependsOn as string[]) : [],
     issues,
-    ...proofs,
+    proofs,
   }
 }
 
@@ -244,7 +245,7 @@ function parseProofField<T>(
   }
 }
 
-function parseDocumentChecks(meta: Record<string, unknown>, issues: string[]) {
+function parseDocumentChecks(meta: Record<string, unknown>, issues: string[]): PlanProofs {
   const report = (message: string) => issues.push(`${PLAN_SCOPE_DOCUMENT}: ${message}`)
   const checks = parseProofField(
     "checks",
@@ -434,10 +435,7 @@ function materializePlan(source: {
     scope,
     architecture,
     tasks,
-    ...(planDoc.checks ? { checks: planDoc.checks } : {}),
-    ...(planDoc.preflightChecks ? { preflightChecks: planDoc.preflightChecks } : {}),
-    ...(planDoc.setupChecks ? { setupChecks: planDoc.setupChecks } : {}),
-    ...(planDoc.executionChecks ? { executionChecks: planDoc.executionChecks } : {}),
+    ...planDoc.proofs,
   }
 }
 
