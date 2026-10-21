@@ -41,8 +41,8 @@ async function fixture(
   const created: unknown[] = []
   const routes: unknown[] = []
   const selects: unknown[] = []
-  const completion = Promise.withResolvers<unknown>()
-  const alerted = Promise.withResolvers<unknown>()
+  const { promise: completion, resolve: complete } = Promise.withResolvers<unknown>()
+  const { promise: alerted, resolve: alert } = Promise.withResolvers<unknown>()
   const context = {
     location: { directory },
     storage: {
@@ -76,7 +76,7 @@ async function fixture(
       model: { current: () => undefined },
       toast: {
         show: (input: unknown) => {
-          completion.resolve(input)
+          complete(input)
         },
       },
       dialog: {
@@ -88,22 +88,14 @@ async function fixture(
         },
         alert: (input: unknown) => {
           alerts.push(input)
-          alerted.resolve(input)
+          alert(input)
           return Promise.resolve()
         },
       },
     },
   } as unknown as TuiContext
   cleanup = (await plugin.setup(context)) ?? undefined
-  return {
-    commands,
-    alerts,
-    created,
-    routes,
-    selects,
-    completion: completion.promise,
-    alerted: alerted.promise,
-  }
+  return { commands, alerts, created, routes, selects, completion, alerted }
 }
 
 test("config picker rejects fractional and partially numeric concurrency", async () => {
