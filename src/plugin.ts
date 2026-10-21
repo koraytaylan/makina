@@ -99,7 +99,7 @@ import {
 type ModelLookup = (ref: ModelRef, directory: string, signal?: AbortSignal) => Promise<boolean>
 type Log = (message: string) => void
 /** Host-reload auto-resume attempts per run; at this count the next instance reports manual resume instead. */
-const MAX_AUTO_RESUME_ATTEMPTS = 3
+export const MAX_AUTO_RESUME_ATTEMPTS = 3
 /** Lock polls while an unloaded predecessor drains; about 100 s in total with the backoff below. */
 const AUTO_RESUME_LOCK_RETRIES = 24
 /** First lock retry delay; each later retry doubles it up to the cap. */

@@ -49,7 +49,7 @@ export const TASK_BRANCH_PREFIX = "makina/"
 const WORKTREES_DIR = "wt"
 const LOCK_STALE_MINUTES = 30
 const MILLISECONDS_PER_MINUTE = 60_000
-const LOCK_STALE_MS = LOCK_STALE_MINUTES * MILLISECONDS_PER_MINUTE
+export const LOCK_STALE_MS = LOCK_STALE_MINUTES * MILLISECONDS_PER_MINUTE
 const TRAILING_SLASH_PATTERN = /\/$/u
 /** A file name under the state directory; `git check-ignore` needs a path, not a directory. */
 const FACTORY_STATE_PROBE = `${FACTORY_STATE_PATH}/${CHECKPOINT_FILE}`

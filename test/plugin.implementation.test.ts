@@ -14,7 +14,13 @@ import {
   readAutoResumeMarker,
   writeAutoResumeMarker,
 } from "../src/backgroundRun.ts"
-import { acquireLock, requestStop, stopRequestPath, stopRequestReason } from "../src/checkpoint.ts"
+import {
+  acquireLock,
+  LOCK_STALE_MS,
+  requestStop,
+  stopRequestPath,
+  stopRequestReason,
+} from "../src/checkpoint.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { gitOk, revParse } from "../src/git.ts"
@@ -23,7 +29,7 @@ import {
   listPlanningRecords,
   savePlanningRecord,
 } from "../src/planningBranch.ts"
-import { setupMakina } from "../src/plugin.ts"
+import { MAX_AUTO_RESUME_ATTEMPTS, setupMakina } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
@@ -38,8 +44,6 @@ const EXPECTED_ROLE_CHILDREN = 4
 const RESULT_SLUG = "0001-result"
 const AUTO_RESUME_POLLS = 200
 const AUTO_RESUME_POLL_MS = 25
-/** Must match the plugin's host-reload budget for auto-resume. */
-const MAX_AUTO_RESUME_ATTEMPTS = 3
 /** The plugin's internal setup options, reached only through its signature. */
 type MakinaSetupOptions = NonNullable<Parameters<typeof setupMakina>[1]>
 /** A lock-wait budget that a still-held lock exhausts within a few milliseconds. */
@@ -54,8 +58,6 @@ const LOCK_HOLD_MS = 800
 const PLAN_NUMBER_LENGTH = 4
 /** Global planning owner registry shared by every plugin instance in this process. */
 const PLANNING_REGISTRY_KEY = Symbol.for("opencode-makina.planning-owners")
-/** The run lock's staleness window in src/checkpoint.ts. */
-const LOCK_STALE_MS = 1_800_000
 /** Margin past the staleness window, so the lock's owner is inspected rather than trusted. */
 const STALE_LOCK_MARGIN_MS = 60_000
 /** Directory prefix of each command test's private `XDG_STATE_HOME`. */
