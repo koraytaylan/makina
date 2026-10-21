@@ -256,13 +256,27 @@ function dashboardTheme(context: TuiContext): DashboardTheme {
   }
 }
 
+/**
+ * One plan's execution state with its cause. A live run names its phase and
+ * every in-flight task (concurrent runs have several, and naming only one would
+ * hide the rest), plus an unreadable checkpoint so a corrupt record of a live
+ * run never reads as a healthy one; callers bound the label to their width.
+ */
 function executionLabel(plan: DashboardPlan): string {
   const phase = plan.checkpoint?.phase
   if (plan.execution === "running" || plan.execution === "stop requested") {
-    const task = Object.entries(plan.checkpoint?.tasks ?? {}).find(
-      ([, state]) => state.stage !== "done" && state.stage !== "failed",
-    )
-    return `${plan.execution}${phase ? ` · ${phase}` : ""}${task ? ` · ${task[0]} (${task[1].stage})` : ""}`
+    const active = Object.entries(plan.checkpoint?.tasks ?? {})
+      .filter(([, state]) => state.stage !== "done" && state.stage !== "failed")
+      .map(([id, state]) => `${id} (${state.stage})`)
+    const parts = [
+      plan.execution,
+      ...(phase ? [phase] : []),
+      ...(active.length > 0 ? [active.join(", ")] : []),
+      ...(plan.checkpointError
+        ? [`checkpoint unreadable: ${truncateReason(plan.checkpointError)}`]
+        : []),
+    ]
+    return parts.join(" · ")
   }
   const reason = runReason(plan.lockError, plan.checkpoint, plan.checkpointError ?? plan.readError)
   if (reason) return `${plan.execution} · ${truncateReason(reason)}`

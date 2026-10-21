@@ -952,6 +952,48 @@ test("run and stop availability follows the owner from every tree row kind", asy
   assertAvailability(true)
 })
 
+test("a live run with an unreadable checkpoint names the unreadable record, never a healthy run", async () => {
+  await fixture([packet("a", "Ash")])
+  const directory = join(root, ".makina/factory", SLUG)
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, "state.json"), "{not json")
+  // A fresh lock without a parsable owner pid reads as live.
+  await writeFile(join(directory, "run.lock"), "running-session")
+  await renderDashboard()
+  const frame = await waitFrame("Execution: running · checkpoint unreadable:")
+  expect(frame).toContain("invalid factory checkpoint")
+  expect(frame).toContain("running · checkpoint unreadable")
+})
+
+test("a live run names every in-flight task, not only the first", async () => {
+  await fixture([packet("a", "Ash"), packet("b", "Birch"), packet("c", "Cedar")])
+  const directory = join(root, ".makina/factory", SLUG)
+  await mkdir(directory, { recursive: true })
+  await writeFile(
+    join(directory, "state.json"),
+    JSON.stringify({
+      slug: SLUG,
+      phase: "running",
+      planDir: join(root, "docs/plans", SLUG),
+      baseBranch: "develop",
+      base: FIXTURE_BASE_OID,
+      planBranch: "plan/widget",
+      integrationWorktree: root,
+      startedAt: 0,
+      updatedAt: 0,
+      tasks: {
+        a: checkpointTask("done", "a"),
+        b: checkpointTask("develop", "b"),
+        c: checkpointTask("review", "c"),
+      },
+    } satisfies Checkpoint),
+  )
+  await writeFile(join(directory, "run.lock"), "running-session")
+  await renderDashboard()
+  const frame = await waitFrame("Execution: running · running · b (develop), c (review)")
+  expect(frame).not.toContain("a (done)")
+})
+
 /** Let pending promise callbacks and a few render frames run. */
 async function settle(frames = 10, frame = 0): Promise<void> {
   if (frame >= frames) return
