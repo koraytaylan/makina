@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { git, gitOk, isAncestor, revParse } from "./git.ts"
+import { planRecordsStatus } from "./integrationEdits.ts"
 import {
   landedTaskUpdates,
   normalizeTaskStatus,
@@ -77,7 +78,7 @@ export async function inspectRunPlanRecord(
     )
     documents.push({ path, text, changed: text !== working })
   })
-  const dirty = await gitOk(worktree, ["status", "--porcelain", "--", plan.relPath])
+  const dirty = await planRecordsStatus(worktree, plan.relPath)
   const changes = await planRecordIntegrityIssues(worktree, plan.relPath, approved, head)
   changes.push(...documents.filter((doc) => doc.changed).map((doc) => doc.path))
   if (dirty.trim() !== "") changes.push("uncommitted plan-record edits")

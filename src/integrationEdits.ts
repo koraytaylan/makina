@@ -4,16 +4,26 @@ import { gitOk } from "./git.ts"
 import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
 
-/** Whether a checkout has any staged, unstaged or untracked change under the plan records. */
-export async function protectedPlanRecordsDirty(directory: string): Promise<boolean> {
-  const status = await gitOk(directory, [
+/**
+ * Porcelain status of every staged, unstaged, untracked or ignored path under
+ * `relPath`. Ignored paths are listed too, so a self-ignoring nested
+ * `.gitignore` cannot hide a forged record such as AUTHORIZATION.md from a
+ * dirty check; plan records never hold legitimate ignored output.
+ */
+export function planRecordsStatus(directory: string, relPath: string): Promise<string> {
+  return gitOk(directory, [
     "status",
     "--porcelain",
     "--untracked-files=all",
+    "--ignored=matching",
     "--",
-    PLAN_RECORDS_ROOT,
+    relPath,
   ])
-  return status.trim() !== ""
+}
+
+/** Whether a checkout has any staged, unstaged, untracked or ignored change under the plan records. */
+export async function protectedPlanRecordsDirty(directory: string): Promise<boolean> {
+  return (await planRecordsStatus(directory, PLAN_RECORDS_ROOT)).trim() !== ""
 }
 
 /** Pin unaccepted integration edits, including index state, binary files, modes and untracked files. */

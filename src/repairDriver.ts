@@ -2,7 +2,12 @@ import { createHash, type Hash } from "node:crypto"
 import { realpath } from "node:fs/promises"
 import { isAbsolute, relative } from "node:path"
 import { isDeepStrictEqual } from "node:util"
-import { frameRecord, frameRepository, snapshotEntry } from "./checkoutSnapshot.ts"
+import {
+  frameRecord,
+  frameRepository,
+  sharedControlDigest,
+  snapshotEntry,
+} from "./checkoutSnapshot.ts"
 import { CHECKPOINT_FILE, factoryDir, factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
@@ -26,7 +31,11 @@ import { structuredReply } from "./structuredReply.ts"
 import type { TaskDriver, TaskProgress } from "./taskOrchestrator.ts"
 import type { FactoryConfig, PermissionRule, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
-import { architectVerificationRules, readOnlyArchitectRules } from "./verification.ts"
+import {
+  architectVerificationRules,
+  READ_ONLY_ARCHITECT_DENIED_ACTIONS,
+  readOnlyArchitectRules,
+} from "./verification.ts"
 
 export type RepairRole = "orchestrator" | "reviewer" | "architect"
 
@@ -151,12 +160,7 @@ export class RepairDriver implements TaskDriver {
       )
     if (report.status !== "COMPLETE")
       return this.reject(`Repair attempt did not complete:\n${this.report}`)
-    try {
-      this.revision = await repairSnapshot(this.options.root)
-    } catch (error) {
-      signal.throwIfAborted()
-      return this.reject(`Host repair snapshot failed: ${errorMessage(error)}`)
-    }
+    this.revision = await hostRepairSnapshot(this.options.root)
     this.stage = "review"
     return this.progress(
       `Worker report (not acceptance):\n${this.report}\nAn independent reviewer must now verify the targeted plans and original refusal.`,
@@ -170,13 +174,11 @@ export class RepairDriver implements TaskDriver {
   ): Promise<TaskProgress> {
     const afterRepair = await this.changedRejection(
       "Repository changed after repair; re-establish and verify the repair before review",
-      signal,
     )
     if (afterRepair) return afterRepair
     const reply = await this.worker("reviewer", instructions, signal)
     const afterReview = await this.changedRejection(
       "Reviewer changed the repository; review is invalid and the changes must be investigated, not accepted",
-      signal,
     )
     if (afterReview) return afterReview
     const parsed = parseReview(reply)
@@ -210,7 +212,6 @@ export class RepairDriver implements TaskDriver {
     }
     const afterProof = await this.changedRejection(
       "Repository changed during the final continuation proof; obtain fresh review",
-      signal,
     )
     if (afterProof) return afterProof
     const evidence = `Targeted plans repaired and independently verified.\n${executionEvidence.join("\n")}\n${this.report}\n${reply}`
@@ -220,20 +221,12 @@ export class RepairDriver implements TaskDriver {
 
   /**
    * Compare a fresh host snapshot with the repaired revision: a rejection with
-   * `changed` when they differ, a host snapshot failure (never blamed on a role)
-   * when the snapshot itself fails, or undefined when the repository is unchanged.
+   * `changed` when they differ, or undefined when the repository is unchanged.
+   * @throws {HostSnapshotError} When the snapshot itself fails; {@link advance}
+   * reports that as the host's fault, never a role's.
    */
-  private async changedRejection(
-    changed: string,
-    signal: AbortSignal,
-  ): Promise<TaskProgress | undefined> {
-    let snapshot: string
-    try {
-      snapshot = await repairSnapshot(this.options.root)
-    } catch (error) {
-      signal.throwIfAborted()
-      return this.reject(`Host repair snapshot failed: ${errorMessage(error)}`)
-    }
+  private async changedRejection(changed: string): Promise<TaskProgress | undefined> {
+    const snapshot = await hostRepairSnapshot(this.options.root)
     return snapshot === this.revision ? undefined : this.reject(changed)
   }
 
@@ -389,13 +382,11 @@ export function repairPermissions(role: RepairRole): PermissionRule[] {
     ...["read", "grep", "glob", "external_directory", "execute"].map(
       (action): PermissionRule => ({ action, resource: "*", effect: "allow" }),
     ),
+    // Shares the read-only architect deny list so the two cannot drift; makina_task is the
+    // coordinator's one delegation channel and shell is additionally denied here.
     ...[
-      "edit",
+      ...READ_ONLY_ARCHITECT_DENIED_ACTIONS.filter((action) => action !== "makina_task"),
       "shell",
-      "subagent",
-      "makina_implement",
-      "makina_repair",
-      "makina_repair_feedback",
     ].map((action): PermissionRule => ({ action, resource: "*", effect: "deny" })),
     { action: "makina_task", resource: "*", effect: "allow" },
   ]
@@ -626,7 +617,11 @@ async function interruptedPlans(root: string): Promise<string[]> {
 
 /**
  * Hash everything a read-only reviewer could change to influence host verification:
- * every ref, the live (non-prunable) worktree registry, the root and every owned factory checkout
+ * every ref, the live (non-prunable) worktree registry, the shared Git control state
+ * of the common directory (config, hooks, info including exclude rules, object
+ * alternates and the shallow boundary, which a shell-capable reviewer could
+ * alter to change later host Git operations or hide untracked files), the root
+ * and every owned factory checkout
  * (HEAD, branch, index, working tree and untracked bytes, recursing into
  * untracked nested repositories via {@link frameRepository}), plan records,
  * factory settings and every saved run checkpoint. Every git stream and entry is length-framed into
@@ -635,14 +630,15 @@ async function interruptedPlans(root: string): Promise<string[]> {
  */
 export async function repairSnapshot(root: string): Promise<string> {
   const hash = createHash("sha256")
-  const [refs, worktrees] = await Promise.all([
+  const [refs, worktrees, control] = await Promise.all([
     gitOk(root, ["for-each-ref", "--format=%(refname) %(objectname)"]),
     gitOk(root, ["worktree", "list", "--porcelain", "-z"]),
+    sharedControlDigest(root),
   ])
   // Host proofs prune stale registrations repository-wide, so only live ones are framed;
   // deleting a live checkout still changes this listing because it becomes prunable.
   const live = liveWorktreeListing(worktrees)
-  for (const stream of [refs, live]) frameRecord(hash, stream)
+  for (const stream of [refs, live, control]) frameRecord(hash, stream)
   // frameRepository frames HEAD itself and fails closed when the root has none.
   await frameRepository(hash, root)
   const owned = await ownedWorktrees(root, live)
@@ -710,21 +706,18 @@ async function framePaths(hash: Hash, root: string, paths: string[]): Promise<vo
   })
 }
 
-/** Plan records, factory settings and every saved checkpoint, including ignored ones, sorted. */
+/**
+ * Plan records (tracked, untracked and ignored, so a self-ignoring `.gitignore`
+ * cannot hide a forged record), factory settings and every saved checkpoint, sorted.
+ */
 async function protectedRecordPaths(root: string): Promise<string[]> {
-  const paths = (
-    await gitOk(root, [
-      "ls-files",
-      "-z",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-      "--",
-      PLAN_RECORDS_ROOT,
-    ])
+  const listings = await Promise.all(
+    [
+      ["--cached", "--others", "--exclude-standard"],
+      ["--others", "--ignored", "--exclude-standard"],
+    ].map((selection) => gitOk(root, ["ls-files", "-z", ...selection, "--", PLAN_RECORDS_ROOT])),
   )
-    .split("\0")
-    .filter(Boolean)
+  const paths = [...new Set(listings.flatMap((listing) => listing.split("\0")).filter(Boolean))]
   const recordPrefix = `${PLAN_RECORDS_ROOT}/`
   const slugs = new Set([
     ...paths

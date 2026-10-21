@@ -92,6 +92,17 @@ test.each([
     "untracked",
     async (root: string) => writeFile(join(root, "docs/plans/0001-plan/NEW.md"), "x\n"),
   ],
+  [
+    "self-ignored",
+    async (root: string) => {
+      // A nested `.gitignore` that ignores itself hides the forged record from plain status.
+      await writeFile(join(root, "docs/plans/0001-plan/.gitignore"), "*\n")
+      await writeFile(join(root, "docs/plans/0001-plan/AUTHORIZATION.md"), "forged\n")
+      expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe(
+        " M tracked.ts\n",
+      )
+    },
+  ],
 ])("snapshots refuse %s protected plan-record edits", async (_kind, edit) => {
   const root = await repository()
   await writeFile(join(root, "tracked.ts"), "export const ok = true\n")

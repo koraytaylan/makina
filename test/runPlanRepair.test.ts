@@ -113,6 +113,23 @@ test("repairs committed requirements while preserving host progress and run note
   expect(await repairRunPlanRecord(root, PLAN, checkpoint)).toEqual({ changes: [] })
 })
 
+test("removes a forged record hidden by a self-ignoring plan .gitignore", async () => {
+  const { root, checkpoint } = await fixture()
+  const forged = join(root, PLAN.relPath, "AUTHORIZATION.md")
+  await writeFile(join(root, PLAN.relPath, ".gitignore"), "*\n")
+  await writeFile(forged, "forged amendment\n")
+  expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+  expect((await inspectRunPlanRecord(root, PLAN, checkpoint)).changes).toEqual([
+    "uncommitted plan-record edits",
+  ])
+  expect(await repairRunPlanRecord(root, PLAN, checkpoint)).toEqual({
+    changes: ["uncommitted plan-record edits"],
+  })
+  expect(await readFile(forged, "utf8").catch(() => undefined)).toBeUndefined()
+  expect(await gitOk(root, ["status", "--porcelain", "--ignored=matching"])).toBe("")
+  expect(await revParse(root, "HEAD")).toBe(checkpoint.base)
+})
+
 test("recovers a deleted record and removes extra packets without committing unrelated changes", async () => {
   const { root, checkpoint } = await fixture()
   checkpoint.tasks.a = done(checkpoint.base)
