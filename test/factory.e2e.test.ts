@@ -44,7 +44,7 @@ import { type SessionApi, SessionInterruptedError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
 import { roleVerification } from "../src/verification.ts"
-import { completeReport, failedReport } from "./developerReport.ts"
+import { completeReport, failedReport, planBlockerReport } from "./developerReport.ts"
 import { removeFixtures, sh } from "./execution.ts"
 import { runTaskModel } from "./taskModel.ts"
 import { pollUntil } from "./timing.ts"
@@ -2130,16 +2130,11 @@ test("a missing task-proof route refuses before workers, branches, or checkpoint
 
 test("an explicit plan-contract blocker transfers directly to one architect before requiring authorized repair", async () => {
   const blocked = () =>
-    JSON.stringify({
-      ...JSON.parse(
-        failedReport(
-          "A 24-column frame cannot contain a 28-column sidebar and visible detail",
-          ["Derived source dimensions"],
-          ["Available detail columns are zero"],
-        ),
-      ),
-      blocker: "plan",
-    })
+    planBlockerReport(
+      "A 24-column frame cannot contain a 28-column sidebar and visible detail",
+      ["Derived source dimensions"],
+      ["Available detail columns are zero"],
+    )
   const h = await harness("terminal-plan-blocker", "git diff --check", {
     develop: blocked,
     takeover: ({ prompt }) => {
@@ -2164,16 +2159,11 @@ test("a missing developer operation is resolved by architect takeover with gates
   const h = await harness("copy-authority", "git diff --check", {
     develop: ({ prompt }) =>
       prompt.includes("# Task 0101-")
-        ? JSON.stringify({
-            ...JSON.parse(
-              failedReport(
-                "Exact-copy operation requires shell authority",
-                ["Read frozen artifacts"],
-                ["No authorized copy tool"],
-              ),
-            ),
-            blocker: "plan",
-          })
+        ? planBlockerReport(
+            "Exact-copy operation requires shell authority",
+            ["Read frozen artifacts"],
+            ["No authorized copy tool"],
+          )
         : devWork(prompt),
     takeover: ({ prompt }) => {
       expect(prompt).toContain("No authorized copy tool")
@@ -6957,14 +6947,6 @@ async function conflictingReadmeHarness(
   return h
 }
 
-/** A failed developer report that names a plan-contract blocker. */
-function planBlockerReport(reason: string): string {
-  return JSON.stringify({
-    ...JSON.parse(failedReport(reason, ["Inspected both sides"], ["The contract forbids both"])),
-    blocker: "plan",
-  })
-}
-
 test(
   "a setext heading underline in a resolved file is not mistaken for a conflict marker",
   async () => {
@@ -7100,7 +7082,12 @@ test(
     const h = await conflictingReadmeHarness(
       "conflict-plan-blocker",
       async ({ prompt, ordinal }) => {
-        if (ordinal === 1) return planBlockerReport("Both headings are frozen by the contract")
+        if (ordinal === 1)
+          return planBlockerReport(
+            "Both headings are frozen by the contract",
+            ["Inspected both sides"],
+            ["The contract forbids both"],
+          )
         expect(prompt).toContain("Both headings are frozen by the contract")
         await writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod and mathops\n")
         return "Resolved both headings within the contract."

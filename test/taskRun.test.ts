@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { SessionLostError, SessionTurnError } from "../src/sessions.ts"
 import { classifyWorkerError, classifyWorkerReply } from "../src/taskRun.ts"
-import { completeReport, failedReport } from "./developerReport.ts"
+import { completeReport, failedReport, planBlockerReport } from "./developerReport.ts"
 
 const MISSING = "Worker did not return a valid report."
 
@@ -29,10 +29,7 @@ test("an ordinary failed report retries with its reason and every failed check",
 })
 
 test("a reported plan blocker escalates with its reason and every failed check", () => {
-  const reply = JSON.stringify({
-    ...JSON.parse(failedReport("Criteria contradict", ["Read the plan"], ["gate A vs gate B"])),
-    blocker: "plan",
-  })
+  const reply = planBlockerReport("Criteria contradict", ["Read the plan"], ["gate A vs gate B"])
   expect(classifyWorkerReply(reply, MISSING)).toEqual({
     route: "escalate",
     evidence: "Plan contract blocker: Criteria contradict\ngate A vs gate B",
