@@ -829,7 +829,7 @@ async function assertIntegrationSnapshot(worktree: string, snapshot: string): Pr
 
 /**
  * Whether the pinned integration checkout is unchanged since review began.
- * Snapshot equality alone suffices: `checkedIntegrationVerdict` takes the
+ * Snapshot equality alone suffices: `pinIntegrationReview` takes the
  * snapshot right after `statusClean` passes, and the snapshot hashes HEAD's
  * rev-parse output, the branch, staged and unstaged diffs, porcelain status and
  * every untracked entry, so an equal snapshot means the same HEAD and a checkout
