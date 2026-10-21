@@ -27,6 +27,17 @@ const REVIEW_DENIED = [
   "makina_config",
 ]
 
+/** Nested lifecycle runs a repair architect is denied; makina_repair stays for locked recovery. */
+const ARCHITECT_DENIED = ["makina_implement", "makina_repair_feedback", "makina_plan"]
+
+/** The exact rules a repair architect must be created with: allow-all, then each lifecycle denial. */
+function architectRules() {
+  return [
+    { action: "*", resource: "*", effect: "allow" },
+    ...ARCHITECT_DENIED.map((action) => ({ action, resource: "*", effect: "deny" })),
+  ]
+}
+
 /** The exact rules a repair review architect must be created with: allow-all, then each denial. */
 function reviewRules() {
   return [
@@ -118,7 +129,7 @@ test("the orchestrator runs repair then independent review architects and relays
     resource: "*",
     effect: "allow",
   })
-  expect(created[1]?.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
+  expect(created[1]?.permissions).toEqual(architectRules())
   expect(created[2]?.permissions).toEqual(reviewRules())
   await Promise.all(
     h.shellEnvironments.map(async (input) => {
@@ -173,11 +184,11 @@ test("repair and review architects execute shell and integration gates without s
   expect(ids).toHaveLength(2)
   expect(ids.every((id) => !verificationBound(id))).toBe(true)
   const [, architect, reviewer] = h.create.mock.calls.map(([input]) => input?.permissions)
-  expect(architect).toEqual([{ action: "*", resource: "*", effect: "allow" }])
+  expect(architect).toEqual(architectRules())
   expect(reviewer).toEqual(reviewRules())
 })
 
-test("repair review architects are denied edits, delegation, lifecycle and settings tools up front", () => {
+test("repair architects are denied nested lifecycle runs and review architects every side effect up front", () => {
   const decision = (rules: ReturnType<typeof repairPermissions>, action: string) =>
     rules.findLast(
       (rule) => new Bun.Glob(rule.action).match(action) && new Bun.Glob(rule.resource).match("x"),
@@ -186,8 +197,10 @@ test("repair review architects are denied edits, delegation, lifecycle and setti
   const architect = repairPermissions("architect")
   for (const action of REVIEW_DENIED) {
     expect(decision(reviewer, action)).toBe("deny")
-    expect(decision(architect, action)).toBe("allow")
+    expect(decision(architect, action)).toBe(ARCHITECT_DENIED.includes(action) ? "deny" : "allow")
   }
+  for (const action of ["edit", "makina_repair", "shell", "makina_verify"])
+    expect(decision(architect, action)).toBe("allow")
   for (const action of ["read", "grep", "shell", "makina_verify"])
     expect(decision(reviewer, action)).toBe("allow")
 })

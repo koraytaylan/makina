@@ -12,6 +12,7 @@ import { CHECKPOINT_FILE, factoryDir, factoryStateSlugs, loadCheckpoint } from "
 import { compareCodeUnits } from "./compare.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { implementingArchitectRules } from "./factoryContext.ts"
 import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
 import { FACTORY_STATE_PATH, gitOk, LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
@@ -31,11 +32,7 @@ import { structuredReply } from "./structuredReply.ts"
 import type { TaskDriver, TaskProgress } from "./taskOrchestrator.ts"
 import type { FactoryConfig, PermissionRule, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
-import {
-  architectVerificationRules,
-  READ_ONLY_ARCHITECT_DENIED_ACTIONS,
-  readOnlyArchitectRules,
-} from "./verification.ts"
+import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "./verification.ts"
 
 export type RepairRole = "orchestrator" | "reviewer" | "architect"
 
@@ -368,13 +365,20 @@ export class RepairDriver implements TaskDriver {
  * Repair coordinators may only read and call makina_task to delegate: every action is denied
  * first, then read-only inspection and the Code Mode transport that carries makina_task are
  * allowed, and the side effects a coordinator must never take are denied again explicitly.
- * Repair architect sessions carry no tool-permission restrictions. Repair review architects keep
+ * Repair architects keep the factory implementing architect's verification and edit authority
+ * and its host-enforced denial of nested lifecycle runs (makina_implement, makina_plan and
+ * makina_repair_feedback), so a repair cannot start a run that lands work behind its snapshot;
+ * only makina_repair stays allowed, for the locked recovery path the repair packet requires.
+ * Repair review architects keep
  * shell and gate authority to verify, but edits, delegation, lifecycle tools and factory
  * settings changes are denied up front, so read-only review is enforced rather than only
  * detected afterwards by the snapshot.
  */
 export function repairPermissions(role: RepairRole): PermissionRule[] {
-  if (role === "architect") return architectVerificationRules()
+  if (role === "architect")
+    return implementingArchitectRules().filter(
+      (rule) => !(rule.action === "makina_repair" && rule.effect === "deny"),
+    )
   if (role === "reviewer") return readOnlyArchitectRules()
   return [
     { action: "*", resource: "*", effect: "deny" },
