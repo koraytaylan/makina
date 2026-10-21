@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
+import { errorMessage } from "./errorMessage.ts"
 import { git, gitOk, isAncestor, revParse } from "./git.ts"
 import { planRecordsStatus } from "./integrationEdits.ts"
 import {
@@ -95,9 +96,7 @@ function approvedTaskId(path: string, approved: string): string {
   try {
     id = readFrontmatter(approved)?.meta.id
   } catch (error) {
-    throw new Error(`cannot repair task record ${path}: ${(error as Error).message}`, {
-      cause: error,
-    })
+    throw new Error(`cannot repair task record ${path}: ${errorMessage(error)}`, { cause: error })
   }
   if (typeof id !== "string" || id === "")
     throw new Error(`cannot repair task record ${path}: approved packet has no task id`)
