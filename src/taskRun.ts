@@ -1407,9 +1407,14 @@ async function finishTaskLanding(
  * Remove a landed task's checkout, branch and gate build output. Each step is
  * attempted on its own, in order, and every failure is logged, never thrown:
  * the landing record and checkpoint are already durable, so a cleanup failure
- * can only leave named leftovers, which are pruned when the plan lands.
+ * can only leave named leftovers, which are pruned when the plan lands. A
+ * resume runs it for a landing it adopts from the crash window before the
+ * landing's checkpoint save.
  */
-async function cleanUpLandedTask(deps: FactoryDeps, options: TaskLandingOptions): Promise<void> {
+export async function cleanUpLandedTask(
+  deps: FactoryDeps,
+  options: Pick<TaskLandingOptions, "checkpoint" | "task">,
+): Promise<void> {
   const { root, log } = deps
   const { checkpoint, task } = options
   const { branch: taskBranch, worktree } = checkpoint.tasks[task.id]

@@ -5512,6 +5512,67 @@ test("an existing plan branch that is not built on the pinned base is refused be
   expect(await h.run()).toStartWith("completed: plan 0001-add-math-module")
 })
 
+test(
+  "a resume adopts a landing recorded on the plan branch before its checkpoint save crashed",
+  async () => {
+    const slug = "0001-add-math-module"
+    const id = "add-math-functions"
+    const h = await harness("landing-checkpoint-crash", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const realSave = checkpointModule.saveCheckpoint
+    let crashed = false
+    // The process dies between the landing record commit and its checkpoint save:
+    // that save and every later one never reach the disk.
+    const save = spyOn(checkpointModule, "saveCheckpoint").mockImplementation(
+      async (root, checkpoint) => {
+        if (crashed) return
+        if (checkpoint.tasks[id]?.stage === "done") {
+          crashed = true
+          throw new Error("simulated crash before the landing checkpoint save")
+        }
+        await realSave(root, checkpoint)
+      },
+    )
+    try {
+      await h.run().catch((error: unknown) => String(error))
+    } finally {
+      save.mockRestore()
+    }
+    expect(crashed).toBe(true)
+    const interrupted = await loadCheckpoint(h.root, slug)
+    if (!interrupted) throw new Error("missing fixture checkpoint")
+    expect(interrupted.tasks[id].stage).not.toBe("done")
+    const { branch } = interrupted.tasks[id]
+    if (!branch) throw new Error("missing saved task branch")
+    const landed = await revParse(h.root, branch)
+    const packet = await gitOk(h.root, [
+      "show",
+      `${interrupted.planBranch}:${interrupted.planDir}/tasks/0101-${id}.md`,
+    ])
+    expect(packet).toContain(landed)
+    const sessionsBefore = h.api.created.length
+    expect(await h.run()).toStartWith(`completed: plan ${slug}`)
+    const resumed = await loadCheckpoint(h.root, slug)
+    expect(resumed?.tasks[id]).toMatchObject({ stage: "done", landingOid: landed })
+    expect(h.logs).toContain(
+      `${RUN_LOG}task ${id}: adopted landing ${shortOid(landed)} recorded on ${interrupted.planBranch} before its checkpoint save`,
+    )
+    // The adopted task is neither redeveloped nor relanded.
+    expect(
+      h.api.created
+        .slice(sessionsBefore)
+        .some((entry) => String(entry.title).includes("0101-add-math-functions")),
+    ).toBe(false)
+    // The adopted landing's checkout and branch are cleaned up as a normal landing's are.
+    expect(await pathExists(interrupted.tasks[id].worktree)).toBe(false)
+    expect((await gitOk(h.root, ["branch", "--list", branch])).trim()).toBe("")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 test("an attached plan checkout that is not built on the pinned base is refused before any spend", async () => {
   const h = await harness("stale-attached-plan-checkout", "true", {
     develop: DEVELOP,
