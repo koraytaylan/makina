@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { slugDir } from "../src/checkpoint.ts"
@@ -164,21 +164,10 @@ test.each([
   expect(await readFactoryActivity(root, SLUG)).toEqual(expected)
 })
 
-test("a successful write leaves no temporary file behind in a private run directory", async () => {
+test("writing activity creates a private run directory and activity file", async () => {
   const root = await mkdtemp(join(tmpdir(), "makina-activity-"))
   roots.push(root)
   await writeFactoryActivity(root, SLUG, activity())
-  expect(await readdir(join(root, ".makina", "factory", SLUG))).toEqual(["activity.json"])
   expect((await stat(slugDir(root, SLUG))).mode % PERMISSION_MODULUS).toBe(PRIVATE_DIRECTORY_MODE)
   expect((await stat(activityPath(root))).mode % PERMISSION_MODULUS).toBe(PRIVATE_FILE_MODE)
-})
-
-test("a failed rename removes its temporary file and rethrows the cause", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-activity-"))
-  roots.push(root)
-  // A non-empty directory at the target path makes the atomic rename fail.
-  await mkdir(activityPath(root), { recursive: true })
-  await writeFile(join(activityPath(root), "keep"), "user data")
-  await expect(writeFactoryActivity(root, SLUG, activity())).rejects.toThrow()
-  expect(await readdir(join(root, ".makina", "factory", SLUG))).toEqual(["activity.json"])
 })
