@@ -4,8 +4,11 @@ import { homedir, tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { currentBranch, git, gitOk, revParse } from "../src/git.ts"
 import { expandInitializationPath, initializeMakina } from "../src/init.ts"
+import { initTestRepository } from "./execution.ts"
+import { pinHermeticGitIdentity } from "./init.ts"
 
 const roots: string[] = []
+pinHermeticGitIdentity()
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
@@ -55,7 +58,7 @@ test("initializes a plain folder with an empty conventional commit and develop f
 
 test("creates a named child with its own repository even inside an existing repository", async () => {
   const root = await fixture()
-  await gitOk(root, ["init", "-q", "-b", "feature"])
+  await initTestRepository(root, "feature")
   await initializeMakina(root, "new project")
   expect(await currentBranch(root)).toBe("feature")
   expect(await currentBranch(join(root, "new project"))).toBe("develop")
@@ -134,7 +137,7 @@ test("canonicalizes directory aliases and refuses Git metadata aliases before cr
 
 test("unborn repositories get an empty commit without consuming staged files", async () => {
   const root = await fixture()
-  await gitOk(root, ["init", "-q", "-b", "old-default"])
+  await initTestRepository(root, "old-default")
   await writeFile(join(root, "staged.txt"), "keep")
   await gitOk(root, ["add", "staged.txt"])
   await initializeMakina(root)
@@ -148,7 +151,7 @@ test("unborn repositories get an empty commit without consuming staged files", a
 
 test("existing repositories on other branches refuse without scaffold changes", async () => {
   const root = await fixture()
-  await gitOk(root, ["init", "-q", "-b", "feature"])
+  await initTestRepository(root, "feature")
   await gitOk(root, ["commit", "--allow-empty", "-m", "chore: initial commit"])
   const head = await revParse(root, "HEAD")
   await expect(initializeMakina(root)).rejects.toThrow("switch to develop")
@@ -159,7 +162,7 @@ test("existing repositories on other branches refuse without scaffold changes", 
 
 test("scaffold commits on existing develop exclude unrelated staged and unstaged work", async () => {
   const root = await fixture()
-  await gitOk(root, ["init", "-q", "-b", "develop"])
+  await initTestRepository(root, "develop")
   await gitOk(root, ["commit", "--allow-empty", "-m", "chore: initial commit"])
   await writeFile(join(root, "staged.txt"), "staged")
   await writeFile(join(root, "untracked.txt"), "untracked")
@@ -174,7 +177,7 @@ test("scaffold commits on existing develop exclude unrelated staged and unstaged
 
 test("a rejected scaffold commit leaves nothing behind, so a rerun commits the scaffold", async () => {
   const root = await fixture()
-  await gitOk(root, ["init", "-q", "-b", "develop"])
+  await initTestRepository(root, "develop")
   await gitOk(root, ["commit", "--allow-empty", "-m", "chore: initial commit"])
   const head = await revParse(root, "HEAD")
   const hooks = join(root, ".hooks")

@@ -11,10 +11,13 @@ import { autoResumePendingNotice, setupMakina } from "../src/plugin.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/pluginSessions.ts"
 import { NOTICE_FRAME, sessionLocation } from "../src/sessions.ts"
 import { withEnv } from "./env.ts"
+import { pinHermeticGitIdentity } from "./init.ts"
 import { moveEvents } from "./moveEvents.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 
 let root = ""
+// The /makina-init commands create and commit to repositories of their own.
+pinHermeticGitIdentity()
 const EDITED_CONCURRENCY = 3
 /** Short lookup bound so a hung host session request settles inside the test window. */
 const HUNG_LOOKUP_TIMEOUT_MS = 50
