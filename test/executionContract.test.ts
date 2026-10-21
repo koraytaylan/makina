@@ -77,3 +77,32 @@ test("a fixture target outside every task/prerequisite claim is refused", () => 
     expect(executionIssue(fixturePlan(touch, target), RECORD_PREFIX)).toContain(OWNERSHIP_REFUSAL)
   }
 })
+
+test("fixture ownership follows transitive prerequisites and tolerates unknown or cyclic ids", () => {
+  const base = fixturePlan("src/owner.ts", "src/root.ts")
+  const [owner] = base.tasks
+  const task = (id: string, touch: string, dependsOn: string[]): Task => ({
+    ...owner!,
+    file: `0102-${id}.md`,
+    id,
+    touches: [touch],
+    dependsOn,
+    status: "done",
+  })
+  // owner -> middle -> root (and back to owner): root's claim is a transitive prerequisite's.
+  const plan: Plan = {
+    ...base,
+    tasks: [
+      { ...owner!, dependsOn: ["middle", "unvalidated-missing"] },
+      task("middle", "src/middle.ts", ["root"]),
+      task("root", "src/root.ts", ["owner"]),
+    ],
+  }
+  expect(executionIssue(plan, RECORD_PREFIX)).toBeUndefined()
+  // A task outside the dependency closure grants nothing.
+  const unrelated: Plan = {
+    ...plan,
+    tasks: [{ ...owner!, dependsOn: ["unvalidated-missing"] }, ...plan.tasks.slice(1)],
+  }
+  expect(executionIssue(unrelated, RECORD_PREFIX)).toContain(OWNERSHIP_REFUSAL)
+})

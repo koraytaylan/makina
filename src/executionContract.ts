@@ -326,9 +326,10 @@ function executionCheckIssue(
     tasks.some((task) => !task.checks?.some((gate) => gate.command === check.command))
   )
     return `execution check '${check.name}' must execute an actual approved packet check for each represented task, not a generic environment probe; without a matching packet/integration command it must supply source-specific constraints`
+  const byId = new Map(plan.tasks.map((task) => [task.id, task]))
   return fixtureOwnershipIssue(
     check,
-    tasks.map((task) => prerequisitePaths(plan, task)),
+    tasks.map((task) => prerequisitePaths(plan, byId, task)),
     recordPrefix,
   )
 }
@@ -410,13 +411,19 @@ function fixtureOwnershipIssue(
   return undefined
 }
 
-function prerequisitePaths(plan: Plan, root: Task): string[] {
+/**
+ * Touch claims of `root` and its transitive prerequisites, walked iteratively
+ * through `byId` so a dependency cycle terminates and an unknown dependency id
+ * (in a structurally unvalidated plan) contributes nothing instead of crashing.
+ */
+function prerequisitePaths(plan: Plan, byId: Map<string, Task>, root: Task): string[] {
   const allowed = new Set<string>()
-  const visit = (task: Task): void => {
-    if (allowed.has(task.id)) return
-    allowed.add(task.id)
-    for (const id of task.dependsOn) visit(plan.tasks.find((candidate) => candidate.id === id)!)
+  const pending = [root.id]
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    if (!allowed.has(id)) {
+      allowed.add(id)
+      pending.push(...(byId.get(id)?.dependsOn ?? []))
+    }
   }
-  visit(root)
   return plan.tasks.filter((task) => allowed.has(task.id)).flatMap((task) => task.touches)
 }
