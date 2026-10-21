@@ -1,6 +1,11 @@
 import { dirname, join, relative } from "node:path"
 import { pathPresent } from "./fsPath.ts"
-import { PLAN_AUTHORIZATION_RECORD, planAuthorizationPath } from "./planPaths.ts"
+import {
+  PLAN_ARCHITECTURE_DOCUMENT,
+  PLAN_AUTHORIZATION_RECORD,
+  PLAN_SCOPE_DOCUMENT,
+  planAuthorizationPath,
+} from "./planPaths.ts"
 import { canonicalTouch, REPOSITORY_ROOT } from "./touchClaims.ts"
 import {
   type Finding,
@@ -268,8 +273,8 @@ export interface IntegrationPacketInput {
 function planContext(plan: Plan, root: string): string {
   const directory = join(root, plan.relPath)
   return `# Approved plan context (read before editing or judging)
-- Plan: ${join(directory, "PLAN.md")}
-- Architecture: ${join(directory, "ARCHITECTURE.md")}
+- Plan: ${join(directory, PLAN_SCOPE_DOCUMENT)}
+- Architecture: ${join(directory, PLAN_ARCHITECTURE_DOCUMENT)}
 - Frozen records: any other records under ${directory} that this task's packet cites (read when present)
 - Owner authorizations: ${join(directory, PLAN_AUTHORIZATION_RECORD)} (read when present; authorized amendments are approved context and supersede the criterion they replace)
 Read the records this task's packet depends on; they are authoritative contract, not advisory. A task-scoped proof does not excuse contradicting a frozen contract, boundary or documented behavior. Do not edit any plan record.`
@@ -469,8 +474,8 @@ ${input.diff}
   return `${instructionBlock(input.instructions, input.worktree)}
 
 # Plan documents (read them)
-- ${join(input.worktree, input.plan.relPath, "PLAN.md")}
-- ${join(input.worktree, input.plan.relPath, "ARCHITECTURE.md")}
+- ${join(input.worktree, input.plan.relPath, PLAN_SCOPE_DOCUMENT)}
+- ${join(input.worktree, input.plan.relPath, PLAN_ARCHITECTURE_DOCUMENT)}
 - ${planAuthorizationPath(input.worktree, input.plan.relPath)} (owner authorization record; read when present)
 
 # Owner-authorized plan amendments

@@ -21,7 +21,13 @@ import {
   readPlanningRecord,
 } from "./planningBranch.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
-import { planDirPath, plansDirPath, TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
+import {
+  PLAN_SCOPE_DOCUMENT,
+  PLAN_STATUS_DOCUMENT,
+  planDirPath,
+  plansDirPath,
+  TASK_PACKETS_DIRECTORY,
+} from "./planPaths.ts"
 import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
 
 /** Tolerant task display record; unknown status keeps malformed or historical packets visible. */
@@ -345,7 +351,7 @@ async function readPlan(
         }),
     readPlanFiles(dir),
   ])
-  const statusText = files.find((file) => file.path === "STATUS.md")?.content ?? ""
+  const statusText = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)?.content ?? ""
   const heading = statusText.match(planTitlePattern)
   const packets = files.flatMap((file) => {
     const packet = TASK_PACKET_PATTERN.exec(file.path)?.groups?.file
@@ -361,7 +367,7 @@ async function readPlan(
       ? formatTaskCompletionCounts(taskCompletionCounts(tasks, checkpoint.tasks))
       : statusField(statusText, "Progress"),
     outcome: statusField(statusText, "Outcome"),
-    scope: files.find((file) => file.path === "PLAN.md")?.content ?? "",
+    scope: files.find((file) => file.path === PLAN_SCOPE_DOCUMENT)?.content ?? "",
     tasks,
     files,
     staged,

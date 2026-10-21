@@ -29,7 +29,12 @@ import {
   statusClean,
 } from "./git.ts"
 import { integrationChecks } from "./planChecks.ts"
-import { PLAN_ROLLUP_RECORD, PLAN_STATUS_DOCUMENT, planStatusPath } from "./planPaths.ts"
+import {
+  PLAN_ROLLUP_RECORD,
+  PLAN_SCOPE_DOCUMENT,
+  PLAN_STATUS_DOCUMENT,
+  planStatusPath,
+} from "./planPaths.ts"
 import { approvedPlanRef, planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
 import { roleMilestone } from "./sessions.ts"
 import { ROLLUP_COMPLETE, recordPlanRun, recordRollupRow, writeStatusMarker } from "./status.ts"
@@ -280,7 +285,7 @@ async function recordPlanCompletion(
     `completed ${runnable.length}/${runnable.length}${skipped.length > 0 ? `, ${skipped.length} gated skipped` : ""}; integration rounds ${integration.rounds}${followUps.length > 0 ? `; follow-ups (${followUps.length} minor integration finding(s)): ${followUps.join("; ")}` : ""}`,
   )
   await writeStatusMarker(planStatusPath(join(integrationWorktree, plan.relPath)), "completed")
-  await writeStatusMarker(join(integrationWorktree, plan.relPath, "PLAN.md"), "completed")
+  await writeStatusMarker(join(integrationWorktree, plan.relPath, PLAN_SCOPE_DOCUMENT), "completed")
   await recordRollupRow(
     integrationWorktree,
     plan.slug,

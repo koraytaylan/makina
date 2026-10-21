@@ -52,6 +52,7 @@ import {
 import { noop } from "./noop.ts"
 import { landedTaskUpdates } from "./plan.ts"
 import { architectTaskChecks, taskChecks } from "./planChecks.ts"
+import { PLAN_ARCHITECTURE_DOCUMENT, PLAN_SCOPE_DOCUMENT } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import {
   architectTakeoverPacket,
@@ -240,7 +241,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     slug: task.id,
     file: task.file,
     worktree,
-    brief: `Approved plan: ${join(worktree, deps.plan.relPath, "PLAN.md")}\nArchitecture: ${join(worktree, deps.plan.relPath, "ARCHITECTURE.md")}\nTask worktree: ${worktree}\n${instructionBlock(context.instructions, worktree)}\n\n# Task ${task.file} — ${task.title}\n\n${task.body.trim()}`,
+    brief: `Approved plan: ${join(worktree, deps.plan.relPath, PLAN_SCOPE_DOCUMENT)}\nArchitecture: ${join(worktree, deps.plan.relPath, PLAN_ARCHITECTURE_DOCUMENT)}\nTask worktree: ${worktree}\n${instructionBlock(context.instructions, worktree)}\n\n# Task ${task.file} — ${task.title}\n\n${task.body.trim()}`,
     spawn,
     architectModel: resolvedRoleModel(deps.config, "architect"),
     architectGates: architectTaskChecks(deps.plan, task, deps.config),

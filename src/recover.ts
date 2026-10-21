@@ -42,6 +42,7 @@ import {
   isPublishedPlan,
   PLAN_RECORDS_ROOT,
   PLAN_ROLLUP_RECORD,
+  PLAN_STATUS_DOCUMENT,
   planDirPath,
   planRecordDir,
   TASK_PACKETS_DIRECTORY,
@@ -758,7 +759,7 @@ async function recoveryContext(
   return {
     recordPath,
     records: await revParse(root, `${approved}:${directory}`),
-    status: await gitOk(root, ["show", `${approved}:${directory}/STATUS.md`]),
+    status: await gitOk(root, ["show", `${approved}:${directory}/${PLAN_STATUS_DOCUMENT}`]),
     completed,
   }
 }
@@ -827,7 +828,7 @@ async function recoveryTree(
     root,
     merged,
     recordPath,
-    new Map([["STATUS.md", { type: "blob", oid: notes }]]),
+    new Map([[PLAN_STATUS_DOCUMENT, { type: "blob", oid: notes }]]),
   )
   if (context.completed.size === 0) return tree
   const done = new Map(
@@ -838,7 +839,7 @@ async function recoveryTree(
 
 /** Keep the checkout's own factory run notes on top of the approved STATUS.md. */
 async function runNotesBlob(root: string, head: string, context: RecoveryContext): Promise<string> {
-  const file = [...context.recordPath, "STATUS.md"].join("/")
+  const file = [...context.recordPath, PLAN_STATUS_DOCUMENT].join("/")
   const present = (await gitOk(root, ["ls-tree", head, "--", file])).trim() !== ""
   const current = present ? await gitOk(root, ["show", `${head}:${file}`]) : undefined
   const text = repairedPlanDocument(file, context.status, current, context.recordPath.join("/"))
