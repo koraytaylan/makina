@@ -5,7 +5,7 @@ import {
   writeRunActivity,
 } from "./factoryContext.ts"
 import type { GateProgress } from "./gates.ts"
-import type { IntegrationReviewProgress } from "./integrationReview.ts"
+import { BATCH_REVIEW_LABEL, type IntegrationReviewProgress } from "./integrationReview.ts"
 import { ignoreRejection } from "./noop.ts"
 import { type FactoryActivity, formatDuration, formatRemaining } from "./progress.ts"
 import { roleMilestone } from "./sessions.ts"
@@ -56,7 +56,7 @@ export function integrationReviewReporter(
   started: number,
 ): (progress: IntegrationReviewProgress) => void {
   return throttledReporter(deps, (progress: IntegrationReviewProgress) => {
-    const label = progress.label === "batch" ? "review batch" : progress.label
+    const label = progress.label === BATCH_REVIEW_LABEL ? "review batch" : progress.label
     return {
       activity: {
         stage: "review",

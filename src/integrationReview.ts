@@ -486,14 +486,17 @@ interface FinishReviewOptions {
   tier?: number
 }
 
+/** Progress and scope label of the single review that closes every batched synthesis. */
+const FINAL_CROSS_CUTTING_LABEL = "final cross-cutting review"
+
 async function finishReview(options: FinishReviewOptions): Promise<Verdict | null> {
   const { context, accepted, total, concurrency, tier = 0 } = options
   assertCoverage(accepted, 0, total)
   const parents = await synthesisNodes(context, accepted, tier)
   if (parents.length === 1) {
-    context.progress?.({ completed: 0, total: 1, label: "final cross-cutting review" })
-    const decision = await decide(context, parents[0]!, "final cross-cutting review")
-    context.progress?.({ completed: 1, total: 1, label: "final cross-cutting review" })
+    context.progress?.({ completed: 0, total: 1, label: FINAL_CROSS_CUTTING_LABEL })
+    const decision = await decide(context, parents[0]!, FINAL_CROSS_CUTTING_LABEL)
+    context.progress?.({ completed: 1, total: 1, label: FINAL_CROSS_CUTTING_LABEL })
     if (decision?.verdict === "ACCEPT") await receipt(context, parents[0]!, decision)
     if (decision?.verdict === "REJECT") {
       const findings = await rejectedScope(context, parents[0]!, decision)
@@ -512,6 +515,11 @@ async function finishReview(options: FinishReviewOptions): Promise<Verdict | nul
 
 /** Progress label of the single direct review a packet within the transport envelope receives. */
 export const DIRECT_REVIEW_LABEL = "complete review"
+/**
+ * Progress label of the first, lossless partition level of a large packet's
+ * review; reporters name it for display without matching a bare literal.
+ */
+export const BATCH_REVIEW_LABEL = "batch"
 
 /**
  * The complete request one direct review sends for `packet`: the packet itself,
@@ -623,7 +631,7 @@ export async function boundedIntegrationReview(
   input.log?.(
     `Integration review evidence: ${context.manifest}; ${original.bytes} original UTF-8 bytes; ${nodes.length} exhaustive batches; pinned ${input.base}..${input.head}`,
   )
-  const leaves = await reviewLevel(context, nodes, "batch", concurrency)
+  const leaves = await reviewLevel(context, nodes, BATCH_REVIEW_LABEL, concurrency)
   if (!Array.isArray(leaves)) return leaves
   return finishReview({ context, accepted: leaves, total: original.bytes, concurrency })
 }
