@@ -290,6 +290,8 @@ export interface IntegrationProgress {
   reviewRecoveries?: number
   /** Protected-record amendment escalations already spent; one per run avoids loops. */
   amendmentAttempts?: number
+  /** A fix committed after a complete review awaits the next complete review's judgment. */
+  pendingFix?: boolean
 }
 
 /** Every review finding severity, most severe first; the single source for {@link Severity}. */

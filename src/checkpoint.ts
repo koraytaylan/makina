@@ -438,7 +438,8 @@ function validIntegrationProgress(value: unknown): boolean {
     optionalOid(record.reviewedHead) &&
     (record.openFindings === undefined ||
       (Array.isArray(record.openFindings) && record.openFindings.every(validFinding))) &&
-    (record.lastDetail === undefined || typeof record.lastDetail === "string")
+    (record.lastDetail === undefined || typeof record.lastDetail === "string") &&
+    (record.pendingFix === undefined || typeof record.pendingFix === "boolean")
   )
 }
 

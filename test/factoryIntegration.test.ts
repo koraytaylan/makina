@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import type { IntegrationRound } from "../src/factoryContext.ts"
-import { type ConvergenceProgress, settleFixProgress } from "../src/factoryIntegration.ts"
+import { settleFixProgress } from "../src/factoryIntegration.ts"
+import type { IntegrationProgress } from "../src/types.ts"
 
 type FixRound = Extract<IntegrationRound, { kind: "fix" }>
 
@@ -10,7 +11,7 @@ function reviewed(findings: number, changed: boolean): FixRound {
 }
 
 /** Settle each round in order, returning `stalled` after every round. */
-function settle(progress: ConvergenceProgress, rounds: FixRound[]): number[] {
+function settle(progress: IntegrationProgress, rounds: FixRound[]): number[] {
   return rounds.map((round) => {
     settleFixProgress(progress, round)
     return progress.stalled
@@ -30,7 +31,7 @@ const ONE_STALLED = 1
 const TWO_STALLED = 2
 
 test("a committed fix is judged by the next complete review, so a regression is never progress", () => {
-  const progress: ConvergenceProgress = { rounds: 0, stalled: 0 }
+  const progress: IntegrationProgress = { rounds: 0, stalled: 0 }
   // Reviews 5 (no change), 4 (fix commits), then 6: round 2's fix made things worse.
   const stalled = settle(progress, [
     reviewed(FIRST_REVIEW, false),
@@ -45,7 +46,7 @@ test("a committed fix is judged by the next complete review, so a regression is 
 })
 
 test("a committed fix followed by a strictly lower complete review resets the stalled budget", () => {
-  const progress: ConvergenceProgress = { rounds: 0, stalled: 0 }
+  const progress: IntegrationProgress = { rounds: 0, stalled: 0 }
   const stalled = settle(progress, [
     reviewed(FIRST_REVIEW, false),
     reviewed(IMPROVED_REVIEW, true),
@@ -61,7 +62,7 @@ test("a committed fix followed by a strictly lower complete review resets the st
 })
 
 test("the first committed fix is not progress until a later complete review judges it", () => {
-  const progress: ConvergenceProgress = { rounds: 0, stalled: 0 }
+  const progress: IntegrationProgress = { rounds: 0, stalled: 0 }
   settleFixProgress(progress, reviewed(FIRST_REVIEW, true))
   expect(progress.pendingFix).toBe(true)
   expect(progress.stalled).toBe(0)
@@ -71,7 +72,7 @@ test("the first committed fix is not progress until a later complete review judg
 })
 
 test("incomplete reviews and gate or record repair rounds stall without judging a pending fix", () => {
-  const progress: ConvergenceProgress = { rounds: 0, stalled: 0 }
+  const progress: IntegrationProgress = { rounds: 0, stalled: 0 }
   settleFixProgress(progress, reviewed(IMPROVED_REVIEW, true))
   settleFixProgress(progress, { kind: "fix", changed: true, detail: "gate repair" })
   settleFixProgress(progress, {
@@ -96,7 +97,7 @@ test("a malformed persisted pending marker never credits progress", () => {
     stalled: 1,
     lastFindings: IMPROVED_REVIEW,
     pendingFix: "yes",
-  } as unknown as ConvergenceProgress
+  } as unknown as IntegrationProgress
   settleFixProgress(progress, reviewed(1, false))
   // Only this round's empty fix stalls; the malformed marker judges nothing.
   expect(progress.stalled).toBe(TWO_STALLED)

@@ -216,6 +216,7 @@ test("integration review progress survives a snapshot round trip", async () => {
       reviewRecoveries: 1,
       reviewedHead: "a".repeat(COMMIT_OID_LENGTH),
       openFindings: [{ title: "open finding", severity: "major", file: "src/a.ts" }],
+      pendingFix: true,
     },
     tasks: {},
   }
@@ -229,6 +230,7 @@ test("integration review progress survives a snapshot round trip", async () => {
     reviewRecoveries: 1,
     reviewedHead: "a".repeat(COMMIT_OID_LENGTH),
     openFindings: [{ title: "open finding", severity: "major", file: "src/a.ts" }],
+    pendingFix: true,
   })
 })
 
@@ -246,6 +248,8 @@ test.each([
   { integration: { rounds: 1, stalled: 0, amendmentAttempts: -1 } },
   { integration: { rounds: 1, stalled: 0, amendmentAttempts: "0" } },
   { integration: { rounds: 1, stalled: 0, amendmentAttempts: 0.5 } },
+  { integration: { rounds: 1, stalled: 0, pendingFix: "yes" } },
+  { integration: { rounds: 1, stalled: 0, pendingFix: 1 } },
   { planApproved: "abc" },
   { planApproved: "A".repeat(COMMIT_OID_LENGTH) },
   { planApproved: 1 },

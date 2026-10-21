@@ -40,17 +40,6 @@ function integrationBudgetFailure(
 }
 
 /**
- * Integration progress plus the persisted judgment of a committed fix. The
- * checkpoint loader keeps unknown fields, so `pendingFix` survives a resume;
- * only the literal `true` marks a fix awaiting judgment, so a malformed value
- * can never credit progress.
- */
-export type ConvergenceProgress = IntegrationProgress & {
-  /** A fix committed after a complete review awaits the next complete review's judgment. */
-  pendingFix?: boolean
-}
-
-/**
  * Settle the no-progress budget for one fix round. A round is productive only
  * when its fix commits and the NEXT complete review reports strictly fewer
  * findings than the best (lowest) count of every earlier complete review; a
@@ -62,7 +51,7 @@ export type ConvergenceProgress = IntegrationProgress & {
  * bounds a fix no complete review ever judges.
  */
 export function settleFixProgress(
-  progress: ConvergenceProgress,
+  progress: IntegrationProgress,
   result: Extract<IntegrationRound, { kind: "fix" }>,
 ): void {
   const count = result.complete === false ? undefined : result.findings
@@ -95,7 +84,7 @@ function roundBoundaryStop(deps: FactoryDeps): IntegrationOutcome {
 async function settleIntegrationRound(options: {
   deps: FactoryDeps
   checkpoint: Checkpoint
-  progress: ConvergenceProgress
+  progress: IntegrationProgress
   result: IntegrationRound
   round: number
 }): Promise<IntegrationOutcome | undefined> {
@@ -173,7 +162,7 @@ export function integrationReview(
   // Rebound (never mutated in place) when an amendment replaces the contract.
   let deps = runDeps
   const failures: { previous?: string } = {}
-  const progress: ConvergenceProgress = checkpoint.integration ?? { rounds: 0, stalled: 0 }
+  const progress: IntegrationProgress = checkpoint.integration ?? { rounds: 0, stalled: 0 }
   checkpoint.integration = progress
   const noProgressCap = Math.max(1, config.integrationReviewIterations)
   const ceiling = noProgressCap * INTEGRATION_ROUND_CEILING_FACTOR
