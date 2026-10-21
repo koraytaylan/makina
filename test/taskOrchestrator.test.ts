@@ -285,6 +285,59 @@ test("orchestrator failure cancels and settles in-flight host work before releas
   ).rejects.toThrow("not an active task orchestrator")
 })
 
+/** Make the host reject the coordinator's interrupt, so its finish cannot be confirmed. */
+function rejectCoordinatorInterrupt(h: ReturnType<typeof fixture>): void {
+  h.api.interrupt = ({ sessionID }) => {
+    h.interrupted.push(sessionID)
+    return Promise.reject(new Error("host interrupt rejected"))
+  }
+}
+
+test("an unconfirmed coordinator finish keeps the verified outcome and releases the binding", async () => {
+  const h = fixture(async (_text, id) => {
+    await executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    return "Task done."
+  })
+  rejectCoordinatorInterrupt(h)
+  const result = await driveTaskOrchestrator(h.task, driver())
+  expect(result.outcome).toEqual(COMPLETE.outcome)
+  expect(result.summary).toBe("Task done.")
+  expect(String(result.cleanupError)).toContain("cannot confirm interruption")
+  expect(String(result.cleanupError)).toContain("host interrupt rejected")
+  expect(h.interrupted).toEqual(["orchestrator"])
+  await expect(
+    executeTaskAction(h.task.id, { action: "advance" }, new AbortController().signal),
+  ).rejects.toThrow("not an active task orchestrator")
+})
+
+test("a confirmed coordinator finish reports no cleanup failure", async () => {
+  const h = fixture(async (_text, id) => {
+    await executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    return "Task done."
+  })
+  expect(await driveTaskOrchestrator(h.task, driver())).not.toHaveProperty("cleanupError")
+})
+
+test("a driver failure and an unconfirmed finish are both reported, the driver failure first", async () => {
+  const h = fixture(() => Promise.resolve("ended early"))
+  rejectCoordinatorInterrupt(h)
+  const failure = await driveTaskOrchestrator(h.task, driver()).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  expect(failure).toBeInstanceOf(AggregateError)
+  const [driverError, cleanupError] = (failure as AggregateError).errors
+  expect(String(driverError)).toContain("orchestrator ended before its task reached")
+  expect(String(cleanupError)).toContain("host interrupt rejected")
+  expect((failure as AggregateError).cause).toBe(driverError)
+  expect((failure as AggregateError).message).toContain(
+    "Task orchestrator cleanup also failed: cannot confirm interruption",
+  )
+  await expect(
+    executeTaskAction(h.task.id, { action: "advance" }, new AbortController().signal),
+  ).rejects.toThrow("not an active task orchestrator")
+})
+
 test.each([
   {},
   { action: "land" },

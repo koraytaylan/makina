@@ -167,11 +167,28 @@ async function performTaskAction(
   return progress
 }
 
-/** Keep the orchestrator's model/tool loop alive for the entire task, adopting only verified results. */
+/** A driven task's verified terminal result. */
+export interface TaskDriveResult {
+  outcome: { ok: boolean; detail: string }
+  summary: string
+  /**
+   * Set when the coordinator session could not be confirmed finished after the
+   * task reached its verified terminal outcome; the outcome stays authoritative
+   * and the caller decides how the unconfirmed finish is reported or retried.
+   */
+  cleanupError?: unknown
+}
+
+/**
+ * Keep the orchestrator's model/tool loop alive for the entire task, adopting only verified results.
+ * The coordinator is always finished and its binding released only after any in-flight host work settles.
+ * @returns The verified outcome, carrying any coordinator finish failure as {@link TaskDriveResult.cleanupError}.
+ * @throws {unknown} The driver failure, or an AggregateError of it and the finish failure when both failed.
+ */
 export async function driveTaskOrchestrator(
   task: TaskOrchestrator,
   driver: TaskDriver,
-): Promise<{ outcome: { ok: boolean; detail: string }; summary: string }> {
+): Promise<TaskDriveResult> {
   const entries = activeTasks()
   if (entries.has(task.id)) throw new Error("refused: task orchestrator is already bound")
   const entry: ActiveTask = {
@@ -183,18 +200,21 @@ export async function driveTaskOrchestrator(
     controller: new AbortController(),
   }
   entries.set(task.id, entry)
-  try {
-    return await driveBoundTask(entry)
-  } finally {
-    entry.controller.abort()
-    try {
-      await finishRoleSession(task.api, task.parentId, task.id)
-    } finally {
-      // Cancellation must settle the tool's host work before its binding or checkout can be released.
-      await entry.pending?.catch(() => undefined)
-      entries.delete(task.id)
-    }
+  const driven = await settled(driveBoundTask(entry))
+  entry.controller.abort()
+  const cleanup = await settled(finishRoleSession(task.api, task.parentId, task.id))
+  // Cancellation must settle the tool's host work before its binding or checkout can be released.
+  await entry.pending?.catch(() => undefined)
+  entries.delete(task.id)
+  if ("error" in driven) {
+    if (!("error" in cleanup)) throw driven.error
+    throw new AggregateError(
+      [driven.error, cleanup.error],
+      `${errorMessage(driven.error)}\nTask orchestrator cleanup also failed: ${errorMessage(cleanup.error)}`,
+      { cause: driven.error },
+    )
   }
+  return "error" in cleanup ? { ...driven.value, cleanupError: cleanup.error } : driven.value
 }
 
 async function driveBoundTask(entry: ActiveTask) {
@@ -313,11 +333,13 @@ async function consultArchitect(
   return outcome.reply.slice(0, MAX_ROLE_SUMMARY_CHARACTERS)
 }
 
+/** A settled promise's value, or its rejection as data. */
+type Settled<T> = { value: T } | { error: unknown }
+
 /** Capture a promise's rejection as data, so a rejected `undefined` still reads as a failure. */
-async function settled(work: Promise<void>): Promise<{ ok: true } | { error: unknown }> {
+async function settled<T>(work: Promise<T>): Promise<Settled<T>> {
   try {
-    await work
-    return { ok: true }
+    return { value: await work }
   } catch (error) {
     return { error }
   }

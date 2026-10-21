@@ -165,7 +165,9 @@ export class RepairAgents {
     let late = ""
     try {
       result = await driveTaskOrchestrator(task, driver)
-      // Returning confirms the coordinator's finish, so cancelRun must not finish it again.
+      // An unconfirmed finish is a coordinator failure after the terminal outcome, handled below.
+      if (result.cleanupError !== undefined) throw result.cleanupError
+      // A confirmed finish means cancelRun must not finish the coordinator again.
       run.child = undefined
     } catch (error) {
       const terminal = driver.verifiedOutcome

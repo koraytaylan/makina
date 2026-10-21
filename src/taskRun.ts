@@ -182,7 +182,13 @@ function driveFreshOrchestrators(
     if (!orchestrator) throw new Error("task orchestrator was not created")
     orchestration.driven = true
     try {
-      return await driveTaskOrchestrator(orchestrator, createTaskDriver(context))
+      const { outcome, summary, cleanupError } = await driveTaskOrchestrator(
+        orchestrator,
+        createTaskDriver(context),
+      )
+      // An unconfirmed coordinator finish still fails the attempt, as it always has.
+      if (cleanupError !== undefined) throw cleanupError
+      return { outcome, summary }
     } catch (error) {
       // A deleted coordinator is a host-state failure, not a task failure.
       const recoveries = tstate.transientRetries + 1
