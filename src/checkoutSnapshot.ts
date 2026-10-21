@@ -1,7 +1,7 @@
 import { createHash, type Hash } from "node:crypto"
 import { constants, type Stats } from "node:fs"
 import { open, readdir, readlink, realpath } from "node:fs/promises"
-import { join, sep } from "node:path"
+import { basename, dirname, join, relative, sep } from "node:path"
 import { PLAN_BRANCH_PREFIX, PLANNING_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { buildDirectory } from "./execution.ts"
@@ -297,6 +297,8 @@ const WORKTREE_BRANCH_PREFIX = "branch "
 const WORKTREE_PRUNABLE_PREFIX = "prunable"
 /** Directory-name prefix of each per-call scratch directory under a build directory. */
 const HOST_SCRATCH_PREFIX = "scratch-"
+/** One checkout's build-directory name under the shared build root: its SHA-256 hex key. */
+const BUILD_KEY = /^[0-9a-f]{64}$/
 
 /** One registered worktree as a shared-state read observed it. */
 export interface RegisteredWorktree {
@@ -405,6 +407,40 @@ export function hostScratchRoot(root: string): Promise<string> {
 }
 
 /**
+ * Real path of the shared build root holding every checkout's build directory,
+ * so {@link sharedGitStateChanges} also exempts host disposable checkouts rooted
+ * at any other worktree of the repository (planning discovery, admission
+ * witnesses, review batches). Derived from {@link buildDirectory} itself so the
+ * two layouts cannot drift; it stays literal until it first exists.
+ */
+export function sharedHostScratchRoot(): Promise<string> {
+  return realOrListedPath(dirname(buildDirectory(sep)))
+}
+
+/**
+ * Whether the detached registration at `path` is a host disposable checkout
+ * under `hostScratch`: `withDisposableScratchCheckout` places each one at a
+ * named path inside a per-call `scratch-*` directory of a build directory,
+ * which is any 64-hex key directory of the shared build root
+ * ({@link sharedHostScratchRoot}), or `hostScratch` itself when it is one
+ * checkout's build directory ({@link hostScratchRoot}).
+ */
+function hostScratchCheckout(hostScratch: string, path: string): boolean {
+  const components = relative(hostScratch, path).split(sep)
+  if (!BUILD_KEY.test(basename(hostScratch))) {
+    const key = components.shift()
+    if (key === undefined || !BUILD_KEY.test(key)) return false
+  }
+  const [scratch, ...checkout] = components
+  return (
+    scratch !== undefined &&
+    scratch.length > HOST_SCRATCH_PREFIX.length &&
+    scratch.startsWith(HOST_SCRATCH_PREFIX) &&
+    checkout.length > 0
+  )
+}
+
+/**
  * Digest the shared control files in sorted order without following links. A
  * control directory holding nothing but generated entries is recorded as
  * missing, since it changes no behavior and maintenance may create it.
@@ -447,9 +483,11 @@ async function controlDigest(commonDir: string): Promise<string> {
  * Every worktree registered or removed between the reads is reported, as
  * `worktree <path>` or `removed worktree <path>`, unless its branch lies in a
  * host namespace, it is `guarded` itself (whose own checkout guards police
- * it; a worktree registered beneath it is still reported), or it is a detached checkout inside a per-call `scratch-*`
- * directory of `hostScratch` ({@link hostScratchRoot}), where concurrent host
- * disposable checkouts live. A removal is also exempt when the first read
+ * it; a worktree registered beneath it is still reported), or it is a
+ * detached checkout inside a per-call `scratch-*` directory of a checkout's
+ * build directory under `hostScratch` ({@link sharedHostScratchRoot}, or a
+ * single checkout's {@link hostScratchRoot}), where concurrent host disposable
+ * checkouts live. A removal is also exempt when the first read
  * already saw the registration stale, since concurrent host disposals prune
  * those. Without `hostScratch` a caller cannot tell concurrent host disposable
  * checkouts apart, so detached registrations are not compared at all.
@@ -476,7 +514,7 @@ export function sharedGitStateChanges(
     )
     .map((name) => `ref ${name}`)
   const hostDisposable = (path: string) =>
-    hostScratch === undefined || path.startsWith(`${hostScratch}${sep}${HOST_SCRATCH_PREFIX}`)
+    hostScratch === undefined || hostScratchCheckout(hostScratch, path)
   // Only the guarded checkout itself is exempt: a worktree registered beneath it is not its own.
   const exempt = (path: string, { branch }: RegisteredWorktree) =>
     path === guarded || (branch === undefined ? hostDisposable(path) : hostRef(branch))

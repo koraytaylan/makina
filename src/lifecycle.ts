@@ -1,13 +1,13 @@
 import { copyFile, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
-  hostScratchRoot,
   realOrListedPath,
   type SharedGitState,
   SNAPSHOT_DIFF,
   type SnapshotEntry,
   sharedGitState,
   sharedGitStateChanges,
+  sharedHostScratchRoot,
   snapshotEntry,
 } from "./checkoutSnapshot.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
@@ -379,8 +379,9 @@ export interface SharedGitGuardOptions {
  * Run witness, preflight or replay commands while the source repository's
  * shared refs, worktree registrations, config, hooks and info stay fixed: a
  * linked worktree writes those into the common Git directory, where no
- * checkout snapshot can see them. Concurrent host disposable checkouts of
- * `root` (see {@link hostScratchRoot}) are never attributed to `work`.
+ * checkout snapshot can see them. Concurrent detached host disposable
+ * checkouts rooted at any worktree of the repository (see
+ * {@link sharedHostScratchRoot}) are never attributed to `work`.
  */
 export async function guardSharedGitState<T>(
   root: string,
@@ -392,7 +393,7 @@ export async function guardSharedGitState<T>(
   const [before, guardedPath, hostScratch] = await Promise.all([
     sharedGitState(root),
     guarded === undefined ? undefined : realOrListedPath(guarded),
-    hostScratchRoot(root),
+    sharedHostScratchRoot(),
   ])
   const changesSince = (after: SharedGitState) =>
     sharedGitStateChanges(before, after, guardedPath, hostScratch)

@@ -15,14 +15,15 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import {
   checkoutSnapshot,
-  hostScratchRoot,
   type RegisteredWorktree,
   type SharedGitState,
   sharedGitStateChanges,
+  sharedHostScratchRoot,
 } from "../src/checkoutSnapshot.ts"
 import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
-import { buildDirectory } from "../src/execution.ts"
+import { buildDirectory, removeBuildDirectory } from "../src/execution.ts"
 import { executionBaselineIssues } from "../src/executionBaseline.ts"
 import {
   applicableConstraints,
@@ -1375,6 +1376,9 @@ test("an action cannot hide a constraint source rewrite behind eol normalization
   )
 })
 
+/** Length of a SHA-256 hex digest, which names each checkout's build directory. */
+const BUILD_KEY_LENGTH = 64
+
 /** A live registered worktree holding `branch`, or detached when it is omitted. */
 function held(branch?: string): RegisteredWorktree {
   return branch === undefined ? { stale: false } : { branch, stale: false }
@@ -1488,47 +1492,89 @@ test("a witness cannot exempt a branch by creating it in a new worktree outside 
   expect(await gitOk(root, ["worktree", "list", "--porcelain"])).toBe(registered)
 })
 
-test("shared Git state comparison reports detached and removed worktrees outside host scratch", () => {
-  const scratch = "/cache/build/key"
-  const state = (entries: [string, RegisteredWorktree][]): SharedGitState => ({
-    refs: new Map(),
-    worktrees: new Map(entries),
-    control: "control",
-  })
-  const before = state([
+const SCRATCH_BUILD = "/cache/build"
+const SCRATCH_KEY = "a".repeat(BUILD_KEY_LENGTH)
+const OTHER_KEY = "b".repeat(BUILD_KEY_LENGTH)
+const SCRATCH_DIR = `${SCRATCH_BUILD}/${SCRATCH_KEY}`
+
+function worktreeState(entries: [string, RegisteredWorktree][]): SharedGitState {
+  return { refs: new Map(), worktrees: new Map(entries), control: "control" }
+}
+
+/** Expected report: added worktrees, then removed ones, each in code-unit order. */
+function worktreeReport(added: string[], removed: string[]): string[] {
+  return [
+    ...added.sort(compareCodeUnits).map((path) => `worktree ${path}`),
+    ...removed.sort(compareCodeUnits).map((path) => `removed worktree ${path}`),
+  ]
+}
+
+/** Two reads around guarded work in `/witness`, with host scratch both kept and impostors. */
+function scratchReads(): { before: SharedGitState; after: SharedGitState } {
+  const before = worktreeState([
     ["/repo", held("refs/heads/main")],
     ["/user", held("refs/heads/userbr")],
     ["/user-detached", held()],
     ["/task", held("refs/heads/makina/x/task")],
     ["/stale", { stale: true }],
     ["/stale-branch", { branch: "refs/heads/old", stale: true }],
-    [`${scratch}/scratch-a/lifecycle`, held()],
+    [`${SCRATCH_DIR}/scratch-a/lifecycle`, held()],
+    [`${SCRATCH_BUILD}/${OTHER_KEY}/scratch-d/planning`, held()],
     ["/witness", held()],
   ])
-  const after = state([
+  const after = worktreeState([
     ["/repo", held("refs/heads/main")],
     ["/outside", held()],
-    [`${scratch}/scratch-b/review`, held()],
-    [`${scratch}/scratch-c/branch`, held("refs/heads/sneaky")],
-    [`${scratch}/beside-scratch`, held()],
+    [`${SCRATCH_DIR}/scratch-b/review`, held()],
+    [`${SCRATCH_BUILD}/${OTHER_KEY}/scratch-e/batch`, held()],
+    [`${SCRATCH_DIR}/scratch-c/branch`, held("refs/heads/sneaky")],
+    ...SCRATCH_IMPOSTORS.map((path): [string, RegisteredWorktree] => [path, held()]),
     ["/witness/nested", held()],
   ])
-  // Host scratch exempts only detached checkouts inside a per-call scratch-* directory;
-  // the guarded checkout itself (not one beneath it), host namespaces and registrations
-  // already stale stay exempt.
-  expect(sharedGitStateChanges(before, after, "/witness", scratch)).toEqual([
-    `worktree ${scratch}/beside-scratch`,
-    `worktree ${scratch}/scratch-c/branch`,
-    "worktree /outside",
-    "worktree /witness/nested",
-    "removed worktree /user",
-    "removed worktree /user-detached",
-  ])
+  return { before, after }
+}
+
+/** Detached registrations that only resemble host scratch checkouts. */
+const SCRATCH_IMPOSTORS = [
+  `${SCRATCH_DIR}/beside-scratch`,
+  `${SCRATCH_DIR}/scratch-bare`,
+  `${SCRATCH_DIR}/scratch-/empty-suffix`,
+  `${SCRATCH_BUILD}/not-a-key/scratch-f/escape`,
+  `${SCRATCH_BUILD}/scratch-g/unkeyed`,
+  `${SCRATCH_BUILD}/${SCRATCH_KEY.toUpperCase()}/scratch-h/upper`,
+]
+const SCRATCH_REPORTED = [
+  ...SCRATCH_IMPOSTORS,
+  `${SCRATCH_DIR}/scratch-c/branch`,
+  "/outside",
+  "/witness/nested",
+]
+const SCRATCH_REMOVED = ["/user", "/user-detached"]
+
+test("shared Git state comparison reports detached and removed worktrees outside host scratch", () => {
+  const { before, after } = scratchReads()
+  // The shared build root exempts only detached checkouts inside a per-call scratch-*
+  // directory of a 64-hex checkout key, whichever worktree rooted them; the guarded
+  // checkout itself (not one beneath it), host namespaces and registrations already
+  // stale stay exempt.
+  expect(sharedGitStateChanges(before, after, "/witness", SCRATCH_BUILD)).toEqual(
+    worktreeReport([...SCRATCH_REPORTED], [...SCRATCH_REMOVED]),
+  )
   // Without a host scratch root, detached registrations cannot be told apart and are not compared.
   expect(sharedGitStateChanges(before, after, "/witness")).toEqual([
-    `worktree ${scratch}/scratch-c/branch`,
+    `worktree ${SCRATCH_DIR}/scratch-c/branch`,
     "removed worktree /user",
   ])
+})
+
+test("one checkout's build directory exempts only its own host scratch checkouts", () => {
+  const { before, after } = scratchReads()
+  expect(sharedGitStateChanges(before, after, "/witness", SCRATCH_DIR)).toEqual(
+    worktreeReport(
+      [...SCRATCH_REPORTED, `${SCRATCH_BUILD}/${OTHER_KEY}/scratch-e/batch`],
+      [...SCRATCH_REMOVED, `${SCRATCH_BUILD}/${OTHER_KEY}/scratch-d/planning`],
+    ),
+  )
 })
 
 test("a witness cannot leak a detached worktree or remove a foreign one unnoticed", async () => {
@@ -1597,7 +1643,74 @@ test("concurrent host disposable checkouts and prunes of stale registrations sta
   await late?.done
   expect(result).toBe("quiet")
   expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain(stale)
-  expect(await realpath(buildDirectory(root))).toBe(await hostScratchRoot(root))
+  expect(dirname(await realpath(buildDirectory(root)))).toBe(await sharedHostScratchRoot())
+})
+
+test("a host scratch checkout rooted at another worktree of the repository is not attributed to a witness", async () => {
+  const { root } = await fixture()
+  const outside = await realpath(await mkdtemp(join(tmpdir(), "makina-outside-")))
+  roots.push(outside)
+  // Another worktree of the same repository, such as a planning checkout, roots its own scratch.
+  const sibling = join(outside, "sibling")
+  await gitOk(root, ["worktree", "add", "-q", "--detach", sibling])
+  /** A host disposable checkout of `root` that stays registered until `release` runs. */
+  const rootDisposable = async () => {
+    const hold = Promise.withResolvers<void>()
+    const registered = Promise.withResolvers<void>()
+    const done = isolatedCheckout(root, "HEAD", async () => {
+      registered.resolve()
+      await hold.promise
+    })
+    await registered.promise
+    return { release: () => hold.resolve(), done }
+  }
+  let late: Awaited<ReturnType<typeof rootDisposable>> | undefined
+  try {
+    // Registered before the guard and removed during it.
+    const early = await rootDisposable()
+    const result = await isolatedCheckout(sibling, "HEAD", (checkout) =>
+      guardSharedGitState(
+        sibling,
+        async () => {
+          early.release()
+          await early.done
+          // Registered during the guard and still registered at its final read.
+          late = await rootDisposable()
+          return "quiet"
+        },
+        { guarded: checkout },
+      ),
+    )
+    expect(result).toBe("quiet")
+  } finally {
+    late?.release()
+    await late?.done
+    await gitOk(root, ["worktree", "remove", "--force", sibling]).catch(() => undefined)
+    await removeBuildDirectory(sibling)
+  }
+})
+
+test("a witness's detached worktree beside host scratch under the shared build root is reported", async () => {
+  const { root } = await fixture()
+  const directory = buildDirectory(root)
+  const leaked = join(directory, "not-scratch", "leak")
+  await mkdir(directory, { recursive: true })
+  const reported = join(await realpath(directory), "not-scratch", "leak")
+  try {
+    await expect(
+      isolatedCheckout(root, "HEAD", (checkout) =>
+        guardSharedGitState(
+          root,
+          () => gitOk(checkout, ["worktree", "add", "-q", "--detach", leaked]),
+          { guarded: checkout },
+        ),
+      ),
+    ).rejects.toThrow(`Execution witness changed shared Git state: worktree ${reported}`)
+  } finally {
+    await gitOk(root, ["worktree", "remove", "--force", leaked]).catch(() => undefined)
+    await gitOk(root, ["worktree", "prune"])
+    await removeBuildDirectory(root)
+  }
 })
 
 test("a witness that checks out a branch itself cannot create or reset it unnoticed", async () => {
