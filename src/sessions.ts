@@ -267,11 +267,19 @@ function lostSessionField(key: (typeof LOST_SESSION_FIELDS)[number], field: stri
   )
 }
 
+/**
+ * A host failure that names session loss as a SessionLostError carrying it as
+ * `cause`; an existing SessionLostError and every other failure are returned unchanged.
+ */
+function asSessionLost(error: unknown, message: string): unknown {
+  if (error instanceof SessionLostError || !isSessionLostError(error)) return error
+  return new SessionLostError(message, { cause: error })
+}
+
 /** A deleted session will never answer; retrying it would only burn the transport budget. */
 function throwIfSessionLost(error: unknown, sessionId: string): void {
-  if (error instanceof SessionLostError) throw error
   if (isSessionLostError(error))
-    throw new SessionLostError(`role session ${sessionId} no longer exists`, { cause: error })
+    throw asSessionLost(error, `role session ${sessionId} no longer exists`)
 }
 
 /** Bound for one host session request (lookup, move, admission); it never bounds role work itself. */
@@ -711,12 +719,7 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
   try {
     await prepareRoleSession(api, { move, isolate }, options, session.id)
   } catch (error) {
-    const primary =
-      !(error instanceof SessionLostError) && isSessionLostError(error)
-        ? new SessionLostError(`role session ${session.id} disappeared during setup`, {
-            cause: error,
-          })
-        : error
+    const primary = asSessionLost(error, `role session ${session.id} disappeared during setup`)
     const cleanupFailures = await discardFailedRoleSession(api, session.id)
     if (cleanupFailures.length === 0) throw primary
     // Name the actual setup failure first; the cause chain keeps session-loss
@@ -905,8 +908,8 @@ export async function sessionCheckoutRoot(
 
 /**
  * Move a freshly created role child into its checkout and verify the host
- * reports it there before any work is admitted; a vanished child is a lost
- * session the owning stage retries with a fresh role session.
+ * reports it there before any work is admitted; spawnSession reports a child
+ * that vanished here as a lost session the owning stage retries afresh.
  */
 async function moveSessionToDirectory(
   api: SessionApi,
@@ -914,22 +917,14 @@ async function moveSessionToDirectory(
   sessionId: string,
   directory: string,
 ): Promise<void> {
-  try {
-    await boundedHostRequest(async (signal) => {
-      await move({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
-      await api.wait({ sessionID: sessionId }, { signal })
-      const child = await api.get({ sessionID: sessionId }, { signal })
-      if (sessionDirectoryOf(child.location) !== directory) {
-        throw new Error(`refused: role child ${sessionId} did not move to ${directory}`)
-      }
-    }, HOST_REQUEST_TIMEOUT_MS)
-  } catch (error) {
-    if (isSessionLostError(error))
-      throw new SessionLostError(`role session ${sessionId} disappeared before its work began`, {
-        cause: error,
-      })
-    throw error
-  }
+  await boundedHostRequest(async (signal) => {
+    await move({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
+    await api.wait({ sessionID: sessionId }, { signal })
+    const child = await api.get({ sessionID: sessionId }, { signal })
+    if (sessionDirectoryOf(child.location) !== directory) {
+      throw new Error(`refused: role child ${sessionId} did not move to ${directory}`)
+    }
+  }, HOST_REQUEST_TIMEOUT_MS)
 }
 
 /** Stop a child and retain its inspectable transcript before announcing its completion. */

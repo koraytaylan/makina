@@ -1747,6 +1747,11 @@ test("a clean cleanup rethrows the setup session loss unchanged", async () => {
     failedSetupOptions,
   ).catch((error: unknown) => error)
   expect(failure).toBeInstanceOf(SessionLostError)
+  // The move step's host loss is wrapped once, by spawnSession, keeping the host diagnostic as cause.
+  expect((failure as Error).message).toBe("role session child disappeared during setup")
+  expect((failure as Error).cause).toMatchObject({
+    message: "Session.NotFoundError: child deleted",
+  })
 })
 
 const HEARTBEAT_LONG_INTERVAL_MS = 60_000
