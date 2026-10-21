@@ -220,7 +220,8 @@ async function integrateAndLand(
     return stopBeforeReview
   }
   const integration = await runIntegrationRounds(runDeps, checkpoint, integrationWorktree)
-  const stopAfterReview = await stopAfterIntegration(runDeps, checkpoint, planBranch)
+  const concurrent = integration.ok ? "" : integration.concurrent
+  const stopAfterReview = await stopAfterIntegration(runDeps, checkpoint, planBranch, concurrent)
   if (stopAfterReview) {
     return stopAfterReview
   }
@@ -301,16 +302,18 @@ async function stopBeforeIntegration(
   })
 }
 
+/** Persist and report a stop seen after integration review, naming any `concurrent` review failure. */
 async function stopAfterIntegration(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
   planBranch: string,
+  concurrent?: string,
 ): Promise<string | undefined> {
   const { plan } = deps
   if (!(await runStopRequested(deps))) {
     return undefined
   }
-  const cause = await persistStop(deps, checkpoint)
+  const cause = await persistStop(deps, checkpoint, concurrent)
   const attempted = `${checkpoint.integration?.rounds ?? 0} round(s) attempted`
   return stoppedReport(plan.slug, {
     situation: ` after integration review (${attempted}${lastIntegrationAction(checkpoint)})`,

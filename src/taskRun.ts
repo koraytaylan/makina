@@ -14,6 +14,7 @@ import { removeBuildDirectory } from "./execution.ts"
 import {
   assertOwnedBranchCheckout,
   branchLabel,
+  concurrentFailure,
   developerRules,
   type FactoryDeps,
   finishAfterTurn,
@@ -166,9 +167,13 @@ export async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promi
       throw error
     }
     summary = errorMessage(error)
-    // A run stop interrupts role turns and the coordinator; it is not a task failure.
+    // A run stop interrupts role turns and the coordinator; it is not a task failure,
+    // but a real failure that coincided with it is still named.
     if (await runStopRequested(deps)) {
-      outcome = await stopTask(context, stopCause(deps))
+      outcome = await stopTask(
+        context,
+        `${stopCause(deps)}${concurrentFailure(error, deps.signal)}`,
+      )
       return outcome
     }
     outcome = await failTask(context, errorMessage(error))

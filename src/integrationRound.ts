@@ -9,6 +9,7 @@ import { reviewEvidenceDir, saveCheckpoint } from "./checkpoint.ts"
 import {
   blockingFindings,
   compactFindings,
+  concurrentFailure,
   type FactoryDeps,
   IntegrationReviewStoppedError,
   type IntegrationRound,
@@ -358,7 +359,8 @@ export async function integrationReviewRound(
   const gatesOutput = sweep.map((result) => result.output).join("\n")
   const reviewed = await checkedIntegrationVerdict(options, gatesOutput)
   // Gates and the review already ran, so this round counts toward the budget.
-  if (reviewed.kind === "stop") return { kind: "stop", started: true }
+  if (reviewed.kind === "stop")
+    return { kind: "stop", started: true, concurrent: reviewed.concurrent }
   if (reviewed.kind === "changed") return changedReviewCheckout(round)
   if (reviewed.kind === "blocked") return reviewed
   const verdict = reviewed.verdict
@@ -465,7 +467,7 @@ async function acceptMinorFindings(
 type GateStopKind = "blocked" | "fix"
 
 type CheckedVerdict =
-  | { kind: "stop" }
+  | { kind: "stop"; concurrent: string }
   | { kind: "changed" }
   | { kind: "blocked"; detail: string }
   | { kind: "verdict"; verdict: Verdict | null }
@@ -621,7 +623,7 @@ async function runDeltaReview(
     gatesOutput: string
     previousFindings: Finding[]
   },
-): Promise<{ verdict: Verdict | null } | { kind: "stop" }> {
+): Promise<{ verdict: Verdict | null } | Extract<CheckedVerdict, { kind: "stop" }>> {
   const { deps, checkpoint, integrationWorktree, round } = options
   const { reviewBase, reviewedHead, snapshot, gatesOutput, previousFindings } = input
   const review = await integrationReviewPacket({
@@ -663,7 +665,9 @@ async function runDeltaReview(
     )
     return { verdict }
   } catch (error) {
-    if (await runStopRequested(deps)) return { kind: "stop" }
+    // A real failure that coincides with the stop is still named in the stop cause.
+    if (await runStopRequested(deps))
+      return { kind: "stop", concurrent: concurrentFailure(error, deps.signal) }
     if (!(error instanceof IntegrationReviewChangedError)) throw error
     return { verdict: null }
   }
@@ -732,7 +736,8 @@ async function completeIncrementalReview(input: {
     }
     return { kind: "verdict", verdict: final }
   } catch (error) {
-    if (await runStopRequested(deps)) return { kind: "stop" }
+    if (await runStopRequested(deps))
+      return { kind: "stop", concurrent: concurrentFailure(error, deps.signal) }
     if (!(error instanceof IntegrationReviewChangedError)) throw error
     // As on the delta path, a dirty disposable per-batch checkout over an unchanged pinned
     // checkout is an unusable review, retried as a review recovery rather than a fix pass.

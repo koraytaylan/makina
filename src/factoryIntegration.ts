@@ -126,9 +126,11 @@ async function settleIntegrationRound(options: {
   if (result.kind === "accept") return settleAcceptedRound(options, result)
   if (result.kind === "stop") {
     await saveCheckpoint(deps.root, checkpoint)
+    const concurrent = result.concurrent ?? ""
     return {
       ok: false,
-      detail: `stop requested during integration round ${round} (${stopCause(deps)})`,
+      detail: `stop requested during integration round ${round} (${stopCause(deps)})${concurrent}`,
+      concurrent,
     }
   }
   if (result.kind === "blocked") {

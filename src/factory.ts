@@ -11,8 +11,8 @@ import { asRefusal, errorMessage } from "./errorMessage.ts"
 import {
   assertOwnedBranchCheckout,
   clearRunActivity,
+  concurrentFailure,
   type FactoryDeps,
-  IntegrationReviewStoppedError,
   type LandingSerializer,
   persistFailure,
   persistStop,
@@ -20,6 +20,7 @@ import {
   resolvedOrchestratorModel,
   resolvedRoleModel,
   runStopRequested,
+  STOP_CAUSE_SUFFIX_SEPARATOR,
   settled,
   stopCause,
 } from "./factoryContext.ts"
@@ -53,13 +54,15 @@ import { createSerializer, forEachSequentially, mapSequentially } from "./sequen
 import {
   parseModelRef,
   roleMilestone,
-  SessionInterruptedError,
   selectedSessionModel,
   takeActivityWarnings,
 } from "./sessions.ts"
 import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
 import { cleanUpLandedTask } from "./taskRun.ts"
 import type { Checkpoint, Plan } from "./types.ts"
+
+/** Re-exported for the plugin's unload-stop classification. */
+export { STOP_CAUSE_SUFFIX_SEPARATOR }
 
 /** Refusal for a run whose caller was interrupted before the run was admitted. */
 export const INTERRUPTED_BEFORE_START =
@@ -458,49 +461,6 @@ function stoppedBeforeStart(deps: FactoryDeps): string {
   )
     return INTERRUPTED_BEFORE_START
   return `stopped safely before starting: ${stopCause(deps)}`
-}
-
-/**
- * Whether an error is purely the stop's own fallout: the run signal's reason,
- * an abort, an interrupted session turn or a stopped integration review
- * anywhere in its cause chain, or a non-empty aggregate (such as the worker
- * pool's) whose every member is fallout. One memo is shared across the whole
- * walk: an error repeated in an aggregate keeps its verdict, and an error
- * reached again while still being classified (a cycle) counts as no fallout.
- */
-function isStopFallout(
-  error: unknown,
-  signal: AbortSignal | undefined,
-  memo: Map<unknown, boolean> = new Map(),
-): boolean {
-  if (error === undefined || error === null) return false
-  const known = memo.get(error)
-  if (known !== undefined) return known
-  memo.set(error, false)
-  const fallout =
-    (signal?.aborted === true && error === signal.reason) ||
-    (error as { name?: unknown }).name === "AbortError" ||
-    error instanceof SessionInterruptedError ||
-    error instanceof IntegrationReviewStoppedError ||
-    (error instanceof AggregateError && error.errors.length > 0
-      ? error.errors.every((member) => isStopFallout(member, signal, memo))
-      : error instanceof Error && isStopFallout(error.cause, signal, memo))
-  memo.set(error, fallout)
-  return fallout
-}
-
-/** Separator the factory places between a stop cause and a concurrent-failure suffix. */
-export const STOP_CAUSE_SUFFIX_SEPARATOR = "; "
-
-/**
- * Suffix naming a real failure that coincided with a stop, or nothing when the
- * error is the stop's own fallout ({@link isStopFallout}); a single real
- * failure inside a mixed aggregate is still reported.
- */
-function concurrentFailure(error: unknown, signal: AbortSignal | undefined): string {
-  return isStopFallout(error, signal)
-    ? ""
-    : `${STOP_CAUSE_SUFFIX_SEPARATOR}concurrent failure: ${errorMessage(error)}`
 }
 
 /** Name the stop cause, landed tasks and last integration action after an interrupted run. */

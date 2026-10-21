@@ -24,6 +24,7 @@ import {
   type PromptOptions,
   promptAndExtract,
   type SessionApi,
+  SessionInterruptedError,
   SessionLostError,
   SessionNoReplyError,
   type SpawnOptions,
@@ -702,9 +703,10 @@ export type IntegrationRound =
   | { kind: "accept"; detail?: string; followUps?: Finding[] }
   /**
    * A requested stop. `started` is false only when the round stopped before
-   * running any gate or review, so it must not consume the round budget.
+   * running any gate or review, so it must not consume the round budget;
+   * `concurrent` names a real review failure that coincided with the stop.
    */
-  | { kind: "stop"; started: boolean }
+  | { kind: "stop"; started: boolean; concurrent?: string }
   | { kind: "blocked"; detail: string }
   | { kind: "retry"; detail: string }
   /**
@@ -733,7 +735,8 @@ export type IntegrationRound =
  */
 export type IntegrationOutcome =
   | { ok: true; rounds: number; followUps: Finding[]; plan: Plan; head: string }
-  | { ok: false; detail: string }
+  /** `concurrent` names a real failure that coincided with a stop, for the persisted stop cause. */
+  | { ok: false; detail: string; concurrent?: string }
 
 /** The accepted branch of {@link IntegrationOutcome} that completion records and landing consume. */
 export type IntegrationAcceptance = Extract<IntegrationOutcome, { ok: true }>
@@ -754,4 +757,47 @@ export class IntegrationReviewStoppedError extends Error {
     super(message)
     this.name = "IntegrationReviewStoppedError"
   }
+}
+
+/**
+ * Whether an error is purely the stop's own fallout: the run signal's reason,
+ * an abort, an interrupted session turn or a stopped integration review
+ * anywhere in its cause chain, or a non-empty aggregate (such as the worker
+ * pool's) whose every member is fallout. One memo is shared across the whole
+ * walk: an error repeated in an aggregate keeps its verdict, and an error
+ * reached again while still being classified (a cycle) counts as no fallout.
+ */
+function isStopFallout(
+  error: unknown,
+  signal: AbortSignal | undefined,
+  memo: Map<unknown, boolean> = new Map(),
+): boolean {
+  if (error === undefined || error === null) return false
+  const known = memo.get(error)
+  if (known !== undefined) return known
+  memo.set(error, false)
+  const fallout =
+    (signal?.aborted === true && error === signal.reason) ||
+    (error as { name?: unknown }).name === "AbortError" ||
+    error instanceof SessionInterruptedError ||
+    error instanceof IntegrationReviewStoppedError ||
+    (error instanceof AggregateError && error.errors.length > 0
+      ? error.errors.every((member) => isStopFallout(member, signal, memo))
+      : error instanceof Error && isStopFallout(error.cause, signal, memo))
+  memo.set(error, fallout)
+  return fallout
+}
+
+/** Separator the factory places between a stop cause and a concurrent-failure suffix. */
+export const STOP_CAUSE_SUFFIX_SEPARATOR = "; "
+
+/**
+ * Suffix naming a real failure that coincided with a stop, or nothing when the
+ * error is the stop's own fallout ({@link isStopFallout}); a single real
+ * failure inside a mixed aggregate is still reported.
+ */
+export function concurrentFailure(error: unknown, signal: AbortSignal | undefined): string {
+  return isStopFallout(error, signal)
+    ? ""
+    : `${STOP_CAUSE_SUFFIX_SEPARATOR}concurrent failure: ${errorMessage(error)}`
 }

@@ -7940,6 +7940,33 @@ test("a real failure coinciding with a dashboard stop keeps the stop label and n
   expect(checkpoint?.stopReason).toBe(reason)
 })
 
+test("a real integration review failure coinciding with a dashboard stop is named in the stop cause", async () => {
+  const h = await harness(
+    "integration-review-throw-during-stop",
+    "true",
+    {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: async () => {
+        await requestStop(h.root, "0001-add-math-module", "dashboard")
+        throw new Error("reviewer store unavailable")
+      },
+    },
+    { configText: MODELS_ALL },
+  )
+  h.config.agentRetries = 1
+  h.config.agentRetryBackoffMs = 1
+  const report = await h.run()
+  expect(report).toStartWith("stopped safely after integration review (1 round(s) attempted)")
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  expect(checkpoint?.phase).toBe("stopped")
+  expect(checkpoint?.stopReason).toStartWith(
+    "stop requested from the dashboard; concurrent failure: ",
+  )
+  expect(checkpoint?.stopReason).toContain("reviewer store unavailable")
+  expect(report).toContain(`reason: ${checkpoint?.stopReason};`)
+})
+
 /**
  * Request a dashboard stop when the landed first task's coordinator is
  * interrupted at the end of its drive, then fail that interruption, so the
