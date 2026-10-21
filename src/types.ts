@@ -285,7 +285,7 @@ export interface Checkpoint {
 export interface IntegrationProgress {
   rounds: number
   stalled: number
-  /** Best blocker-or-worse finding count; a later round must reduce it to count as progress. */
+  /** Best blocking (blocker or major) finding count from a complete review; a later round must reduce it to count as progress. */
   lastFindings?: number
   /** Last review/fix action, so a stop or failure can name what prevented landing. */
   lastDetail?: string
