@@ -1,4 +1,4 @@
-import { dirname, join, relative } from "node:path"
+import { basename, dirname, join, relative } from "node:path"
 import { pathPresent } from "./fsPath.ts"
 import {
   PLAN_ARCHITECTURE_DOCUMENT,
@@ -158,8 +158,6 @@ export async function collectInstructionFiles(
   root: string,
   paths: string[],
 ): Promise<InstructionFiles> {
-  const agreements = new Set<string>()
-  const readmes = new Set<string>()
   const dirs = new Set<string>([root])
   for (const path of paths) {
     const start = literalClaimPrefix(path)
@@ -177,32 +175,21 @@ export async function collectInstructionFiles(
       }
       dir = parent
     }
-    dirs.add(dir)
   }
   const candidates = [...dirs].flatMap((dir) => [
-    ...["AGENTS.md", "CONTRIBUTING.md"].map((name) => ({
-      path: join(dir, name),
-      kind: "agreement" as const,
-    })),
-    ...(dir === root ? [] : [{ path: join(dir, "README.md"), kind: "readme" as const }]),
+    join(dir, "AGENTS.md"),
+    join(dir, "CONTRIBUTING.md"),
+    ...(dir === root ? [] : [join(dir, "README.md")]),
   ])
-  const found = await Promise.all(
-    candidates.map(async (candidate) => ({
-      ...candidate,
-      exists: await pathPresent(candidate.path),
-    })),
+  const present = (
+    await Promise.all(candidates.map(async (path) => ((await pathPresent(path)) ? [path] : [])))
   )
-  for (const file of found) {
-    if (!file.exists) {
-      continue
-    }
-    if (file.kind === "agreement") {
-      agreements.add(file.path)
-    } else {
-      readmes.add(file.path)
-    }
+    .flat()
+    .sort()
+  return {
+    agreements: present.filter((path) => basename(path) !== "README.md"),
+    readmes: present.filter((path) => basename(path) === "README.md"),
   }
-  return { agreements: [...agreements].sort(), readmes: [...readmes].sort() }
 }
 
 /** Render required instruction paths and optional README references without reading their bodies. */
