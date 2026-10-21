@@ -13,6 +13,7 @@ import {
   orchestratorStage,
   type TaskDriver,
   type TaskOrchestrator,
+  TaskOrchestratorFailure,
   type TaskProgress,
 } from "../src/taskOrchestrator.ts"
 import { roleVerification, verificationShellRestricted } from "../src/verification.ts"
@@ -318,6 +319,22 @@ test("a confirmed coordinator finish reports no cleanup failure", async () => {
   expect(await driveTaskOrchestrator(h.task, driver())).not.toHaveProperty("cleanupError")
 })
 
+test("a driver failure after a confirmed finish carries the driver error as its cause and message", async () => {
+  const h = fixture(() => Promise.resolve("ended early"))
+  const failure = await driveTaskOrchestrator(h.task, driver()).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  expect(failure).toBeInstanceOf(TaskOrchestratorFailure)
+  const { cause, cleanupError, coordinatorFinished, message } = failure as TaskOrchestratorFailure
+  expect(coordinatorFinished).toBe(true)
+  expect(cleanupError).toBeUndefined()
+  expect(cause).toBeInstanceOf(Error)
+  expect(message).toBe((cause as Error).message)
+  expect(message).toContain("orchestrator ended before its task reached")
+  expect(h.interrupted).toEqual(["orchestrator"])
+})
+
 test("a driver failure and an unconfirmed finish are both reported, the driver failure first", async () => {
   const h = fixture(() => Promise.resolve("ended early"))
   rejectCoordinatorInterrupt(h)
@@ -325,14 +342,13 @@ test("a driver failure and an unconfirmed finish are both reported, the driver f
     () => undefined,
     (error: unknown) => error,
   )
-  expect(failure).toBeInstanceOf(AggregateError)
-  const [driverError, cleanupError] = (failure as AggregateError).errors
-  expect(String(driverError)).toContain("orchestrator ended before its task reached")
+  expect(failure).toBeInstanceOf(TaskOrchestratorFailure)
+  const { cause, cleanupError, coordinatorFinished, message } = failure as TaskOrchestratorFailure
+  expect(coordinatorFinished).toBe(false)
+  expect(String(cause)).toContain("orchestrator ended before its task reached")
   expect(String(cleanupError)).toContain("host interrupt rejected")
-  expect((failure as AggregateError).cause).toBe(driverError)
-  expect((failure as AggregateError).message).toContain(
-    "Task orchestrator cleanup also failed: cannot confirm interruption",
-  )
+  expect(message.startsWith(`${(cause as Error).message}\n`)).toBe(true)
+  expect(message).toContain("Task orchestrator cleanup also failed: cannot confirm interruption")
   await expect(
     executeTaskAction(h.task.id, { action: "advance" }, new AbortController().signal),
   ).rejects.toThrow("not an active task orchestrator")

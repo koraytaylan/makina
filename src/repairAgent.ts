@@ -21,6 +21,7 @@ import {
 import {
   driveTaskOrchestrator,
   type TaskOrchestrator,
+  TaskOrchestratorFailure,
   type TaskProgress,
 } from "./taskOrchestrator.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -169,12 +170,17 @@ export class RepairAgents {
       if (result.cleanupError !== undefined) throw result.cleanupError
       // A confirmed finish means cancelRun must not finish the coordinator again.
       run.child = undefined
-    } catch (error) {
+    } catch (caught) {
+      // A driver failure whose coordinator finish was confirmed is reported as itself, and
+      // the coordinator is released so cancelRun never finishes it twice; only an
+      // unconfirmed finish keeps it set for cancelRun to retry.
+      const finished = caught instanceof TaskOrchestratorFailure && caught.coordinatorFinished
+      const error = finished ? caught.cause : caught
+      if (finished) run.child = undefined
       const terminal = driver.verifiedOutcome
       if (!terminal) throw await this.cleanupFailure(parentId, run, error)
       // A coordinator failure after the host's terminal outcome, such as its session finish
-      // failing, can neither retract nor replace that outcome; it is reported alongside it,
-      // and the coordinator stays set so cancelRun retries its finish.
+      // failing, can neither retract nor replace that outcome; it is reported alongside it.
       result = { outcome: terminal, summary: "Orchestrator summary unavailable." }
       late = `\nRepair coordinator failed after the host's terminal outcome: ${errorMessage(error)}`
     }

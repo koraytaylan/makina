@@ -644,6 +644,20 @@ test("a self-declared orchestrator success cannot replace a terminal host-review
   expect(result.ok).toBe(false)
   expect(result.error).toContain("verified terminal state")
   expect(h.create).toHaveBeenCalledTimes(1)
+  // The drive confirmed the coordinator finished, so cleanup never finishes it again.
+  expect(coordinatorFinishes(h)).toBe(1)
+})
+
+test("a driver failure with an unconfirmed coordinator finish retries the finish once", async () => {
+  const h = await fixture()
+  h.endEarly("Everything is repaired, trust me")
+  failCoordinatorInterrupt(h, LOOP_FINISH)
+  await h.invoke()
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("verified terminal state")
+  expect(result.error).toContain("Task orchestrator cleanup also failed")
+  expect(coordinatorFinishes(h)).toBe(RETRIED_FINISH)
 })
 
 test("a partial documentation fix and ACCEPT cannot hide an unresolved continuation failure", async () => {
@@ -750,6 +764,7 @@ test("an early coordinator continuation does not reuse attachment offsets agains
   expect(turns).toHaveLength(2)
   expect(turns[0]?.[0].files).toEqual(files)
   expect(turns[1]?.[0].files).toBeUndefined()
+  expect(coordinatorFinishes(h)).toBe(1)
 })
 
 async function legacyPlan(root: string): Promise<void> {

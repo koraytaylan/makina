@@ -82,6 +82,7 @@ import {
   orchestratorStage,
   type TaskDriver,
   type TaskOrchestrator,
+  TaskOrchestratorFailure,
   type TaskProgress,
 } from "./taskOrchestrator.ts"
 import type { DeveloperFailure, Task, TaskCheckpoint, Verdict } from "./types.ts"
@@ -192,7 +193,13 @@ function driveFreshOrchestrators(
       // An unconfirmed coordinator finish still fails the attempt, as it always has.
       if (cleanupError !== undefined) throw cleanupError
       return { outcome, summary }
-    } catch (error) {
+    } catch (caught) {
+      // A driver failure after a confirmed coordinator finish is judged and reported as
+      // itself; one whose finish also failed stays combined and is never recoverable.
+      const error =
+        caught instanceof TaskOrchestratorFailure && caught.coordinatorFinished
+          ? caught.cause
+          : caught
       // A deleted coordinator is a host-state failure, not a task failure.
       const recoveries = tstate.transientRetries + 1
       if (

@@ -166,6 +166,29 @@ async function performTaskAction(
   return progress
 }
 
+/**
+ * A driver failure from {@link driveTaskOrchestrator}; `cause` is the driver error.
+ * `coordinatorFinished` records whether the coordinator session was confirmed
+ * finished afterwards, so callers never finish it twice; when it was not,
+ * `cleanupError` holds the finish failure and the message names both, the
+ * driver failure first, so the caller can retry the finish.
+ */
+export class TaskOrchestratorFailure extends Error {
+  readonly coordinatorFinished: boolean
+  readonly cleanupError?: unknown
+
+  constructor(driverError: unknown, cleanup: { error: unknown } | undefined) {
+    const message =
+      cleanup === undefined
+        ? errorMessage(driverError)
+        : `${errorMessage(driverError)}\nTask orchestrator cleanup also failed: ${errorMessage(cleanup.error)}`
+    super(message, { cause: driverError })
+    this.name = "TaskOrchestratorFailure"
+    this.coordinatorFinished = cleanup === undefined
+    if (cleanup !== undefined) this.cleanupError = cleanup.error
+  }
+}
+
 /** A driven task's verified terminal result. */
 export interface TaskDriveResult {
   outcome: { ok: boolean; detail: string }
@@ -182,7 +205,7 @@ export interface TaskDriveResult {
  * Keep the orchestrator's model/tool loop alive for the entire task, adopting only verified results.
  * The coordinator is always finished and its binding released only after any in-flight host work settles.
  * @returns The verified outcome, carrying any coordinator finish failure as {@link TaskDriveResult.cleanupError}.
- * @throws {unknown} The driver failure, or an AggregateError of it and the finish failure when both failed.
+ * @throws {TaskOrchestratorFailure} When the driver failed, recording whether the coordinator finish was confirmed.
  */
 export async function driveTaskOrchestrator(
   task: TaskOrchestrator,
@@ -205,14 +228,8 @@ export async function driveTaskOrchestrator(
   // Cancellation must settle the tool's host work before its binding or checkout can be released.
   await entry.pending?.catch(() => undefined)
   entries.delete(task.id)
-  if ("error" in driven) {
-    if (!("error" in cleanup)) throw driven.error
-    throw new AggregateError(
-      [driven.error, cleanup.error],
-      `${errorMessage(driven.error)}\nTask orchestrator cleanup also failed: ${errorMessage(cleanup.error)}`,
-      { cause: driven.error },
-    )
-  }
+  if ("error" in driven)
+    throw new TaskOrchestratorFailure(driven.error, "error" in cleanup ? cleanup : undefined)
   return "error" in cleanup ? { ...driven.value, cleanupError: cleanup.error } : driven.value
 }
 
