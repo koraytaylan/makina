@@ -39,7 +39,7 @@ const UNREADABLE_STATE_DETAIL = /Makina runs \(state unreadable: .*ENOTDIR/u
 const UNREADABLE_STATE_OUTCOME = /stop marker failed for Makina runs: .*ENOTDIR/u
 const UNREADABLE_REGISTRY_DETAIL = /plan approvals \(registry unreadable: .*ENOTDIR/u
 const UNREADABLE_REGISTRY_OUTCOME =
-  /stop marker failed for plan approvals: .*approval registry unreadable/u
+  /stop marker failed for plan approvals: registry unreadable: .*ENOTDIR/u
 
 afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
@@ -229,11 +229,11 @@ async function liveRun(root: string, slug: string): Promise<string> {
 }
 
 /** Write a valid checkpoint naming the session family that invoked the run. */
-async function runCheckpoint(root: string, slug: string, invokingSessionID: string): Promise<void> {
+async function runCheckpoint(root: string, slug: string, invokingSessionId: string): Promise<void> {
   const checkpoint: Checkpoint = {
     slug,
     phase: "running",
-    invokingSessionID,
+    invokingSessionID: invokingSessionId,
     planDir: join(root, "docs/plans", slug),
     baseBranch: "main",
     base: FIXTURE_BASE_OID,
@@ -511,12 +511,8 @@ test("a rejected repository probe still interrupts the relevant sessions and nam
   expect(toast.title).toBe("Makina partially stopped")
   expect(toast.variant).toBe("error")
   expect(toast.message).toContain("1 session(s) interrupted immediately")
-  expect(toast.message).toContain(
-    "stop marker failed for Makina runs: Makina repository unresolved: ",
-  )
-  expect(toast.message).toContain(
-    "stop marker failed for plan approvals: Makina repository unresolved: ",
-  )
+  expect(toast.message).toContain("stop marker failed for Makina runs: repository unresolved: ")
+  expect(toast.message).toContain("stop marker failed for plan approvals: repository unresolved: ")
 })
 
 test("a rejected interrupt is named with its cause while the other sessions still stop", async () => {
@@ -541,18 +537,18 @@ test("a rejected interrupt is named with its cause while the other sessions stil
   expect(toast.variant).toBe("error")
 })
 
-test("the stop outcome reports total failure and never counts a missing result as success", () => {
+test("the stop outcome reports total failure with every rejected operation's cause", () => {
   const outcome = stopOutcome(
     [
       { label: "0001-a", result: { status: "rejected", reason: new Error("EACCES") } },
-      { label: "0002-b", result: undefined },
+      { label: "0002-b", result: { status: "rejected", reason: new Error("EISDIR") } },
     ],
     [{ label: "ses-a", result: { status: "rejected", reason: "gone" } }],
   )
   expect(outcome).toEqual({
     title: "Makina stop failed",
     message:
-      "0 session(s) interrupted immediately; stop marker failed for 0001-a: EACCES; stop marker failed for 0002-b: no result was reported; interrupt failed for ses-a: gone",
+      "0 session(s) interrupted immediately; stop marker failed for 0001-a: EACCES; stop marker failed for 0002-b: EISDIR; interrupt failed for ses-a: gone",
     variant: "error",
   })
 })

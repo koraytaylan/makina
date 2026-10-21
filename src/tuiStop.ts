@@ -29,9 +29,7 @@ export function registerStopCommand(context: TuiContext): void {
 async function runStop(context: TuiContext): Promise<void> {
   const { root, probeError } = await stopRoot(context)
   const unresolvedRoot = (label: string): StopMarker[] =>
-    probeError === undefined
-      ? []
-      : [failedMarker(label, "repository unresolved", probeError, "Makina repository unresolved")]
+    probeError === undefined ? [] : [failedMarker(label, "repository unresolved", probeError)]
   const { plans, markers: listingMarkers } = root
     ? await liveFactoryPlans(root)
     : { plans: [], markers: unresolvedRoot("Makina runs") }
@@ -106,13 +104,13 @@ async function settleStop(
 }
 
 /**
- * One stop operation paired with its settled result; a missing result never
- * counts as success. `ended` records that a rejected request's target was
- * re-probed afterwards and proven to be no longer running.
+ * One stop operation paired with its settled result. `ended` records that a
+ * rejected request's target was re-probed afterwards and proven to be no
+ * longer running.
  */
 interface StopOperation {
   label: string
-  result: PromiseSettledResult<unknown> | undefined
+  result: PromiseSettledResult<unknown>
   ended?: boolean
 }
 
@@ -124,9 +122,9 @@ interface StopOperation {
  */
 async function markerTargetEnded(
   marker: StopMarker,
-  result: PromiseSettledResult<unknown> | undefined,
+  result: PromiseSettledResult<unknown>,
 ): Promise<boolean> {
-  if (result?.status !== "rejected" || !marker.ended) return false
+  if (result.status !== "rejected" || !marker.ended) return false
   return await marker.ended().catch(() => false)
 }
 
@@ -150,15 +148,13 @@ export function stopOutcome(
   interrupts: readonly StopOperation[],
   unresolved: readonly UnresolvedFamily[] = [],
 ): { title: string; message: string; variant: "success" | "error" } {
-  const requested = markers.filter((marker) => marker.result?.status === "fulfilled")
+  const requested = markers.filter((marker) => marker.result.status === "fulfilled")
   const finished = markers.filter(
-    (marker) => marker.result?.status === "rejected" && marker.ended === true,
+    (marker) => marker.result.status === "rejected" && marker.ended === true,
   )
-  const failedMarkers = markers.filter(
-    (marker) => marker.result?.status !== "fulfilled" && !finished.includes(marker),
-  )
-  const stopped = interrupts.filter((session) => session.result?.status === "fulfilled")
-  const failedInterrupts = interrupts.filter((session) => session.result?.status !== "fulfilled")
+  const failedMarkers = rejectedOperations(markers)
+  const stopped = interrupts.filter((session) => session.result.status === "fulfilled")
+  const failedInterrupts = rejectedOperations(interrupts)
   const parts = [`${stopped.length} session(s) interrupted immediately`]
   if (requested.length > 0) {
     parts.push(`stop requested for ${requested.map((marker) => marker.label).join(", ")}`)
@@ -167,10 +163,10 @@ export function stopOutcome(
     parts.push(`already finished: ${finished.map((marker) => marker.label).join(", ")}`)
   }
   for (const marker of failedMarkers) {
-    parts.push(`stop marker failed for ${marker.label}: ${failureReason(marker.result)}`)
+    parts.push(`stop marker failed for ${marker.label}: ${marker.reason}`)
   }
   for (const session of failedInterrupts) {
-    parts.push(`interrupt failed for ${session.label}: ${failureReason(session.result)}`)
+    parts.push(`interrupt failed for ${session.label}: ${session.reason}`)
   }
   for (const family of unresolved) {
     parts.push(`session family unresolved for ${family.label}: ${family.cause}`)
@@ -191,8 +187,15 @@ function stopOutcomeTitle(successes: number, failures: number): string {
   return successes === 0 ? "Makina stop failed" : "Makina partially stopped"
 }
 
-function failureReason(result: PromiseSettledResult<unknown> | undefined): string {
-  return result?.status === "rejected" ? errorMessage(result.reason) : "no result was reported"
+/** Rejected operations whose target was not proven to have ended, with their causes. */
+function rejectedOperations(
+  operations: readonly StopOperation[],
+): { label: string; reason: string }[] {
+  return operations.flatMap(({ label, result, ended }) =>
+    result.status === "rejected" && ended !== true
+      ? [{ label, reason: errorMessage(result.reason) }]
+      : [],
+  )
 }
 
 function sessionLabel(session: { id: string; title?: string }): string {
@@ -323,14 +326,7 @@ async function approvalMarkers(root: string): Promise<StopMarker[]> {
       }
     })
   } catch (error) {
-    return [
-      failedMarker(
-        "plan approvals",
-        "registry unreadable",
-        errorMessage(error),
-        "approval registry unreadable",
-      ),
-    ]
+    return [failedMarker("plan approvals", "registry unreadable", errorMessage(error))]
   }
 }
 
@@ -360,19 +356,14 @@ async function stopRoot(context: TuiContext): Promise<{ root?: string; probeErro
 /**
  * The marker standing in for stop targets that could not be enumerated: its
  * detail names `label` with the `condition` and `cause`, and its write always
- * fails with `failure` and the cause, so the outcome names what the kill
+ * fails with that condition and cause, so the outcome names what the kill
  * switch could not stop and never counts it as stopped or as nothing running.
  */
-function failedMarker(
-  label: string,
-  condition: string,
-  cause: string,
-  failure: string,
-): StopMarker {
+function failedMarker(label: string, condition: string, cause: string): StopMarker {
   return {
     label,
     detail: `${label} (${condition}: ${cause})`,
-    request: () => Promise.reject(new Error(`${failure}: ${cause}`)),
+    request: () => Promise.reject(new Error(`${condition}: ${cause}`)),
   }
 }
 
@@ -408,14 +399,7 @@ async function liveFactoryPlans(
   } catch (error) {
     return {
       plans: [],
-      markers: [
-        failedMarker(
-          "Makina runs",
-          "state unreadable",
-          errorMessage(error),
-          "Makina run state unreadable",
-        ),
-      ],
+      markers: [failedMarker("Makina runs", "state unreadable", errorMessage(error))],
     }
   }
   const probed = await Promise.all(
