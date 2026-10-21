@@ -7,7 +7,7 @@ import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import {
   branchLabel,
   type FactoryDeps,
-  finishTrackedSession,
+  finishAfterTurn,
   IntegrationReviewStoppedError,
   type IntegrationRound,
   implementingArchitectRules,
@@ -17,6 +17,7 @@ import {
   roleSessionLossLabel,
   roleTurnOptions,
   runStopRequested,
+  settled,
   spawnTrackedSession,
 } from "./factoryContext.ts"
 import {
@@ -297,23 +298,18 @@ function amendApprovedPlan(options: {
       verification: integrationChecks(plan, config),
       unrestrictedVerification: true,
     })
-    let turn: { report: string } | { error: unknown }
-    try {
-      turn = {
-        report: await promptAndExtract(api, sessionId, packet, roleTurnOptions(deps, deps.signal)),
-      }
-    } catch (failure) {
-      turn = { error: failure }
-    } finally {
-      // Interrupt the shell-capable architect before judging the checkout so it cannot keep
-      // mutating it; an unconfirmed finish throws here, before any settle or commit.
-      await finishTrackedSession(deps, invokingSessionID, sessionId)
-    }
-    if ("report" in turn)
+    const turn = await settled(
+      promptAndExtract(api, sessionId, packet, roleTurnOptions(deps, deps.signal)),
+    )
+    // Interrupt the shell-capable architect before judging the checkout so it cannot keep
+    // mutating it; an unconfirmed finish throws here, before any settle or commit, and
+    // still names the turn's own failure.
+    await finishAfterTurn(deps, invokingSessionID, sessionId, turn)
+    if (!("error" in turn))
       return settlePlanAmendment(
         { deps, checkpoint, integrationWorktree, round },
         before,
-        turn.report,
+        turn.value,
       )
     const { error } = turn
     if (!isRecoverableRoleSession(error) || attempt >= MAX_SCOPE_SESSION_RESTARTS) throw error

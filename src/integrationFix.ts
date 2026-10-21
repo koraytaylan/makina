@@ -4,7 +4,7 @@ import { errorMessage } from "./errorMessage.ts"
 import {
   assertOwnedBranchCheckout,
   type FactoryDeps,
-  finishTrackedSession,
+  finishAfterTurn,
   IntegrationReviewStoppedError,
   implementingArchitectRules,
   isRecoverableRoleSession,
@@ -247,8 +247,8 @@ async function runIntegrationFixer(
     const outcome = await settled(
       promptAndExtract(api, fixerSessionId, packet, roleTurnOptions(deps, deps.signal)),
     )
-    // A cleanup failure still takes precedence over the turn's own outcome.
-    await finishTrackedSession(deps, invokingSessionID, fixerSessionId)
+    // An unconfirmed finish fails before evidence is judged, still naming the turn's own failure.
+    await finishAfterTurn(deps, invokingSessionID, fixerSessionId, outcome)
     if (!("error" in outcome)) {
       await verify()
       return

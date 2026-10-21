@@ -405,6 +405,30 @@ export async function finishTrackedSession(
   }
 }
 
+/**
+ * Finish and unregister a role session after its turn has already settled,
+ * without letting a cleanup failure hide the turn's own cause. A successful
+ * finish leaves `outcome` for the caller to judge; a failed finish after a
+ * successful turn rethrows the cleanup error unchanged; when both failed, an
+ * `AggregateError` names the turn failure first and the cleanup failure second.
+ * The aggregate deliberately carries no `cause`, so an unconfirmed finish is
+ * never classified as a recoverable session loss through its turn error.
+ */
+export async function finishAfterTurn(
+  deps: TrackedSessionDeps,
+  parentId: string,
+  sessionId: string,
+  outcome: Settled<unknown>,
+): Promise<void> {
+  const cleanup = await settled(finishTrackedSession(deps, parentId, sessionId))
+  if (!("error" in cleanup)) return
+  if (!("error" in outcome)) throw cleanup.error
+  throw new AggregateError(
+    [outcome.error, cleanup.error],
+    `${errorMessage(outcome.error)}\nRole cleanup also failed: ${errorMessage(cleanup.error)}`,
+  )
+}
+
 /** The caller-supplied fields of one activity snapshot; the clock fields are stamped on build. */
 export type ActivityInput = Omit<FactoryActivity, "updatedAt" | "lastProgressAt">
 
@@ -443,11 +467,6 @@ export function clearRunActivity(owner: ActivityOwner): Promise<void> {
   return queueActivityUpdate(owner, () => clearFactoryActivity(owner.root, owner.plan.slug))
 }
 
-/** Replace this plan's activity snapshot with a freshly stamped one. */
-export function publishActivity(deps: FactoryDeps, input: ActivityInput): Promise<void> {
-  return writeRunActivity(deps, factoryActivity(input))
-}
-
 /**
  * Publish a progress-only activity snapshot without letting a failed dashboard
  * write fail the host work it reports: the failure is logged with `what` and
@@ -460,7 +479,7 @@ export async function publishProgress(
   what = "activity",
 ): Promise<void> {
   try {
-    await publishActivity(deps, input)
+    await writeRunActivity(deps, factoryActivity(input))
   } catch (error) {
     deps.log(`Factory ${deps.plan.slug}: ${what} update failed: ${errorMessage(error)}`)
   }

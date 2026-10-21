@@ -10,7 +10,7 @@ import {
   blockingFindings,
   compactFindings,
   type FactoryDeps,
-  finishTrackedSession,
+  finishAfterTurn,
   IntegrationReviewStoppedError,
   type IntegrationRound,
   type IntegrationRoundOptions,
@@ -21,6 +21,7 @@ import {
   resolvedRoleModel,
   roleTurnOptions,
   runStopRequested,
+  settled,
   spawnTrackedSession,
 } from "./factoryContext.ts"
 import { integrationGateReporter, integrationReviewReporter } from "./factoryReporters.ts"
@@ -1052,18 +1053,17 @@ function integrationVerdict(options: {
       verification: integrationChecks(deps.plan, config),
       unrestrictedVerification: true,
     })
-    try {
-      return await integrationVerdictAttempt(deps, sessionId, options)
-    } catch (error) {
-      if (!(error instanceof SessionNoReplyError) || attempt >= MAX_SCOPE_SESSION_RESTARTS)
-        throw error
-      deps.log(
-        `Integration review round ${round}${options.label ? ` — ${options.label}` : ""}: no assistant reply; retrying the scope in a fresh review session (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS})`,
-      )
-      return REPEAT
-    } finally {
-      await finishTrackedSession(deps, invokingSessionID, sessionId)
-    }
+    const verdict = await settled(integrationVerdictAttempt(deps, sessionId, options))
+    // An unconfirmed finish fails the scope, still naming the review turn's own failure.
+    await finishAfterTurn(deps, invokingSessionID, sessionId, verdict)
+    if (!("error" in verdict)) return verdict.value
+    const { error } = verdict
+    if (!(error instanceof SessionNoReplyError) || attempt >= MAX_SCOPE_SESSION_RESTARTS)
+      throw error
+    deps.log(
+      `Integration review round ${round}${options.label ? ` — ${options.label}` : ""}: no assistant reply; retrying the scope in a fresh review session (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS})`,
+    )
+    return REPEAT
   })
 }
 
