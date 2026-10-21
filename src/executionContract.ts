@@ -300,8 +300,6 @@ function executionCheckIssue(
   const undeclared = (check as ParsedExecutionCheck)[UNDECLARED_FIELDS]
   if (undeclared?.length)
     return `execution check '${check.name}' declares unsupported field(s) ${undeclared.join(", ")}; a misspelled key would silently drop its obligation`
-  if (check.actions?.length && check.role !== "architect")
-    return `execution check '${check.name}' requires architect authority for shell actions`
   if (check.tasks.includes(INTEGRATION_EXECUTION)) {
     return integrationIssue(plan, check, recordPrefix)
   }

@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test"
-import { EXECUTION_FIXTURE_DIRECTORY, executionIssue } from "../src/executionContract.ts"
+import {
+  EXECUTION_FIXTURE_DIRECTORY,
+  executionIssue,
+  parseExecutionChecks,
+} from "../src/executionContract.ts"
 import type { Gate, Plan, Task } from "../src/types.ts"
 
 const SLUG = "0001-fixture-ownership"
@@ -161,4 +165,20 @@ test("architect copy/shell authority comes only from demonstrated shell actions"
   ).toContain(
     "execution check 'owner-witness' must demonstrate its copy/shell operations with approved architect actions",
   )
+})
+
+test("parsing alone refuses shell actions on a developer-owned execution check", () => {
+  const witness = (role: string) => [
+    {
+      name: "owner-witness",
+      command: "bun test",
+      role,
+      tasks: ["owner"],
+      actions: [{ name: "install", command: "bun install" }],
+    },
+  ]
+  expect(() => parseExecutionChecks(witness("developer"))).toThrow(
+    "execution shell actions require an architect-owned task",
+  )
+  expect(parseExecutionChecks(witness("architect"))?.[0]?.actions).toHaveLength(1)
 })
