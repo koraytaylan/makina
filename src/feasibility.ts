@@ -1,5 +1,5 @@
 import { loadCheckpoint } from "./checkpoint.ts"
-import { MODEL_ROLES, type ModelRole, parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { loadFactoryConfig, MODEL_ROLES, type ModelRole } from "./config.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import {
   type CleanupFailure,
@@ -436,7 +436,7 @@ export async function verifyRepairFeasibility(
   modelExists?: ReadinessModelLookup,
 ): Promise<string[]> {
   const plan = await loadPlan(planDirPath(root, slug))
-  const config = parseFactoryConfig(await readFactoryConfigText(root))
+  const config = await loadFactoryConfig(root)
   const cleanup: string[] = []
   const note = (message: string) => cleanup.push(message)
   const outcome = await implementationAdmission(root, plan, config, {

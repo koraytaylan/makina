@@ -2,9 +2,9 @@ import type { DialogSelectOption } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { compareCodeUnits } from "./compare.ts"
 import {
+  loadFactoryConfig,
   MODEL_ROLES,
   type ModelRole,
-  parseFactoryConfig,
   readFactoryConfigText,
   writeFactoryConfigText,
 } from "./config.ts"
@@ -88,7 +88,7 @@ async function runRoleModelPicker(context: TuiContext, role: ModelRole): Promise
     return
   }
   const location = invokingLocation(context)
-  const config = parseFactoryConfig(await readFactoryConfigText(root))
+  const config = await loadFactoryConfig(root)
   await context.data.location.model.sync(location)
   const catalog = context.data.location.model.list(location)
   if (!catalog) {

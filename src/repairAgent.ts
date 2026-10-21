@@ -1,5 +1,5 @@
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
-import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { loadFactoryConfig } from "./config.ts"
 import { aggregateFailures } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { ReadinessModelLookup } from "./feasibility.ts"
@@ -112,7 +112,7 @@ export class RepairAgents {
   }
 
   private async spawn(parentId: string, run: RepairRun): Promise<void> {
-    const config = parseFactoryConfig(await readFactoryConfigText(run.root))
+    const config = await loadFactoryConfig(run.root)
     const inherited = ROLES.some((role) => !config.models[role])
       ? await selectedSessionModel(this.api, parentId)
       : ""

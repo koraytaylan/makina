@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile, realpath } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
-import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { loadFactoryConfig } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
@@ -543,7 +543,7 @@ export async function validatePlanningRecord(
   record: PlanningRecord,
   stagedSquash = false,
 ): Promise<void> {
-  const config = parseFactoryConfig(await readFactoryConfigText(record.root))
+  const config = await loadFactoryConfig(record.root)
   await Promise.all(
     record.plans.map(async (brief) => {
       const { plan, issues } = await validatePlan(planDirPath(record.directory, brief.slug))
@@ -890,7 +890,7 @@ async function canonicalPlanningCheckout(directory: string, branch: string): Pro
  * canonical path and is clean on its branch, and the user checkout is clean on the base.
  */
 async function assertApprovalPreconditions(root: string, record: PlanningRecord): Promise<void> {
-  const config = parseFactoryConfig(await readFactoryConfigText(root))
+  const config = await loadFactoryConfig(root)
   if (config.baseBranch !== record.baseBranch)
     throw new Error(
       "configured base branch changed since planning; re-review the batch against the intended base before approval",

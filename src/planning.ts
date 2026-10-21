@@ -3,7 +3,7 @@ import { mkdir, readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
-import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { loadFactoryConfig } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import {
@@ -537,7 +537,7 @@ export class Planning {
     repositoryKey: string,
     signal: AbortSignal,
   ): Promise<PlanningRun> {
-    const config = parseFactoryConfig(await readFactoryConfigText(root))
+    const config = await loadFactoryConfig(root)
     const model = await selectedSessionModel(this.api, sessionId)
     await Promise.all(
       // Identical role models are looked up once; every distinct model is still checked.

@@ -8,7 +8,7 @@ import {
   slugDir,
   taskCheckout,
 } from "./checkpoint.ts"
-import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { loadFactoryConfig } from "./config.ts"
 import { pathPresent } from "./fsPath.ts"
 import {
   branchExists,
@@ -452,7 +452,7 @@ async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise
   const { slug } = checkpoint
   if (!recoverablePhase(checkpoint))
     throw new Error(`Implementation is still active for ${slug}; stop it safely before repair`)
-  const config = parseFactoryConfig(await readFactoryConfigText(root))
+  const config = await loadFactoryConfig(root)
   const base = await revParse(root, "HEAD")
   if (
     checkpoint.base !== base ||
@@ -518,7 +518,7 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
   if (!recoverablePhase(checkpoint)) {
     throw new Error(`refused: recovery requires a failed or stopped run, not ${checkpoint.phase}`)
   }
-  const config = parseFactoryConfig(await readFactoryConfigText(root))
+  const config = await loadFactoryConfig(root)
   if (
     (await currentBranch(root)) !== config.baseBranch ||
     checkpoint.baseBranch !== config.baseBranch
