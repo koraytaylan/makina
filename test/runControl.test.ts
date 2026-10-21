@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { stopRequestPath } from "../src/checkpoint.ts"
 import { parentAbortCause, startStopMonitor } from "../src/runControl.ts"
 import type { SessionApi } from "../src/sessions.ts"
+import { within } from "./timing.ts"
 
 const dirs: string[] = []
 
@@ -33,15 +34,6 @@ function aborted(signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }))
 }
 
-function within<T>(promise: Promise<T>, timeoutMs = 5000): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((_resolve, reject) =>
-      setTimeout(() => reject(new Error("timed out waiting for stop")), timeoutMs),
-    ),
-  ])
-}
-
 test("a chat stop marker interrupts every tracked session immediately and names its route", async () => {
   const root = await fixture()
   const interrupts: string[] = []
@@ -59,7 +51,7 @@ test("a chat stop marker interrupts every tracked session immediately and names 
       stopRequestPath(root, "0001-a"),
       `${JSON.stringify({ source: "chat", requestedAt: Date.now() })}\n`,
     )
-    await within(stopped)
+    await within(stopped, "stop")
     expect(interrupts.toSorted((left, right) => left.localeCompare(right))).toEqual([
       "child-a",
       "child-b",
@@ -84,7 +76,7 @@ test("a legacy timestamp-only marker still stops the run without crediting the d
   try {
     const stopped = aborted(monitor.controller.signal)
     await writeFile(stopRequestPath(root, "0001-a"), "now\n")
-    await within(stopped)
+    await within(stopped, "stop")
     expect((monitor.controller.signal.reason as Error).message).toBe(
       "stop requested from an unattributed stop marker",
     )
@@ -109,7 +101,7 @@ test("a parent interruption interrupts sessions and preserves its cause", async 
   try {
     const stopped = aborted(monitor.controller.signal)
     parent.abort(new Error("plugin unloaded"))
-    await within(stopped)
+    await within(stopped, "stop")
     expect(interrupts).toEqual(["child-a"])
     expect((monitor.controller.signal.reason as Error).message).toBe("plugin unloaded")
   } finally {
@@ -199,7 +191,7 @@ test("a parent string reason is preserved as the stop cause", async () => {
   })
   try {
     parent.abort("host shutting down")
-    await within(aborted(monitor.controller.signal))
+    await within(aborted(monitor.controller.signal), "stop")
     expect((monitor.controller.signal.reason as Error).message).toBe("host shutting down")
   } finally {
     monitor.dispose()

@@ -21,12 +21,15 @@ import { repositoryIdentity } from "../src/stateHome.ts"
 import { registerStopCommand, stopOutcome, stopTitle } from "../src/tuiStop.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { withStateHome } from "./env.ts"
+import { within } from "./timing.ts"
 
 /** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */
 const SHA1_OID_LENGTH = 40
 /** A full object ID for on-disk checkpoint fixtures, which refuse abbreviated or symbolic bases. */
 const FIXTURE_BASE_OID = "c".repeat(SHA1_OID_LENGTH)
 const dirs: string[] = []
+/** The outcome each test awaits through {@link within}: the stop command settling. */
+const STOP_COMMAND = "the stop command"
 /** Directory prefix of each stop test's private `XDG_STATE_HOME`. */
 const TUI_STOP_STATE_PREFIX = "makina-tui-stop-state-"
 /** One day: backdates a lock well past the factory's 30-minute stale age so its owner must be parsed. */
@@ -136,25 +139,6 @@ async function fixture(options: {
   return { root, commands, interrupts, dialogs, completion: completion.promise }
 }
 
-function within<T>(promise: Promise<T>, timeoutMs = 5000): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error("timed out waiting for the stop command")),
-      timeoutMs,
-    )
-    promise.then(
-      (value) => {
-        clearTimeout(timer)
-        resolve(value)
-      },
-      (error) => {
-        clearTimeout(timer)
-        reject(error)
-      },
-    )
-  })
-}
-
 test("the kill switch lists running sessions and interrupts them immediately after confirmation", async () => {
   const h = await fixture({
     sessions: [
@@ -166,7 +150,7 @@ test("the kill switch lists running sessions and interrupts them immediately aft
     families: { "ses-a": ["ses-a", "ses-c"], "ses-b": ["ses-b"] },
   })
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.message).toContain("Factory run (ses-a)")
   expect(h.dialogs[0]?.message).toContain("Reviewer (ses-c)")
   expect(h.dialogs[0]?.message).not.toContain("Unrelated chat")
@@ -188,7 +172,7 @@ test("cancelling the confirmation stops nothing", async () => {
     currentSessionID: "ses-a",
   })
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(h.interrupts).toEqual([])
   expect(toast.message).toContain("Cancelled")
 })
@@ -199,7 +183,7 @@ test("reports when nothing is running", async () => {
     currentSessionID: "ses-b",
   })
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(h.interrupts).toEqual([])
   expect(toast.message).toContain("Nothing relevant is running")
 })
@@ -213,7 +197,7 @@ test("writes a stop marker for a live factory run before interrupting sessions",
   await mkdir(slugDir, { recursive: true })
   await writeFile(join(slugDir, "run.lock"), `${JSON.stringify({ pid: process.pid })}\n`)
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.title).toBe("Stop 1 relevant running session(s) and 1 Makina run(s)?")
   expect(h.dialogs[0]?.message).toContain("Makina stop markers will be written for: 0001-a")
   expect(await stopRequestReason(h.root, "0001-a")).toBe(
@@ -232,7 +216,7 @@ test("names only the Makina runs when no relevant session is running", async () 
   await mkdir(slugDir, { recursive: true })
   await writeFile(join(slugDir, "run.lock"), `${JSON.stringify({ pid: process.pid })}\n`)
   h.commands.get("makina.stop")?.run()
-  await within(h.completion)
+  await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.title).toBe("Stop 1 Makina run(s)?")
   expect(h.interrupts).toEqual([])
 })
@@ -276,7 +260,7 @@ test("interrupts a live run's session family outside the current session family"
   await liveRun(h.root, "0001-a")
   await runCheckpoint(h.root, "0001-a", "ses-run")
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.message).toContain("Developer (ses-role)")
   expect(h.dialogs[0]?.message).not.toContain("Unrelated chat")
   expect(h.interrupts).toEqual(["ses-role"])
@@ -296,7 +280,7 @@ test("a run family the host cannot expand still interrupts the run's invoking se
   await liveRun(h.root, "0001-a")
   await runCheckpoint(h.root, "0001-a", "ses-run")
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.message).toContain("Run driver (ses-run)")
   expect(h.dialogs[0]?.message).toContain(
     "0001-a (session family unresolved: unknown session ses-run)",
@@ -315,7 +299,7 @@ test("an unexpandable current session family is named as a partial stop", async 
     familyThrows: new Set(["ses-a"]),
   })
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(h.interrupts).toEqual(["ses-a"])
   expect(toast.title).toBe("Makina partially stopped")
   expect(toast.message).toContain(
@@ -332,7 +316,7 @@ test("an unlistable run state directory is named as a failed stop instead of not
   await mkdir(join(h.root, ".makina"), { recursive: true })
   await writeFile(join(h.root, ".makina", "factory"), "not a directory\n")
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.message).toMatch(UNREADABLE_STATE_DETAIL)
   expect(h.interrupts).toEqual([])
   expect(toast.variant).toBe("error")
@@ -348,7 +332,7 @@ test("an unreadable checkpoint of a live run is named in the confirmation and ou
   const slugDir = await liveRun(h.root, "0001-a")
   await writeFile(join(slugDir, "state.json"), "not json\n")
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.message).toContain(
     "0001-a (session family unresolved: refused: invalid factory checkpoint",
   )
@@ -375,7 +359,7 @@ test("names only the runs whose stop marker was written and the cause of each fa
   // A directory at the marker path makes this one marker write fail while its lock stays live.
   await mkdir(stopRequestPath(h.root, "0002-b"))
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(await Bun.file(stopRequestPath(h.root, "0001-a")).exists()).toBe(true)
   expect(h.interrupts).toEqual(["ses-a"])
   expect(toast.message).toContain("stop requested for 0001-a;")
@@ -397,7 +381,7 @@ test("a plan approval proving in the background is named and receives its stop m
       const [approval] = await liveApprovals(root)
       if (!approval) throw new Error("approval is not registered")
       h.commands.get("makina.stop")?.run()
-      const toast = await within(h.completion)
+      const toast = await within(h.completion, STOP_COMMAND)
       expect(h.dialogs[0]?.title).toBe("Stop 1 plan approval(s)?")
       expect(h.dialogs[0]?.message).toContain(`plan approval ${approval.token}`)
       expect(await Bun.file(approvalStopPath(root, approval.token)).exists()).toBe(true)
@@ -420,7 +404,7 @@ test("an unreadable approval registry is named as a failed stop instead of nothi
     await mkdir(dirname(registry), { recursive: true })
     await writeFile(registry, "not a directory\n")
     h.commands.get("makina.stop")?.run()
-    const toast = await within(h.completion)
+    const toast = await within(h.completion, STOP_COMMAND)
     expect(h.dialogs[0]?.message).toMatch(UNREADABLE_REGISTRY_DETAIL)
     expect(h.interrupts).toEqual([])
     expect(toast.variant).toBe("error")
@@ -456,7 +440,7 @@ test("a live run and a background plan approval are both named in the confirmati
     const control = await startApprovalControl(root, new AbortController().signal)
     try {
       h.commands.get("makina.stop")?.run()
-      const toast = await within(h.completion)
+      const toast = await within(h.completion, STOP_COMMAND)
       expect(h.dialogs[0]?.title).toBe("Stop 1 Makina run(s) and 1 plan approval(s)?")
       expect(await stopRequestReason(root, "0001-a")).toBe(
         "stop requested from the /makina-stop kill switch",
@@ -481,7 +465,7 @@ test("a corrupt stale run lock still receives a stop marker and never blocks int
   const stale = new Date(Date.now() - STALE_LOCK_AGE_MS)
   await utimes(lock, stale, stale)
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.message).toContain("0002-corrupt (lock unverified:")
   expect(h.interrupts).toEqual(["ses-a"])
   expect(await Bun.file(stopRequestPath(h.root, "0001-a")).exists()).toBe(true)
@@ -502,7 +486,7 @@ test("outside a git repository the relevant sessions are still interrupted", asy
     git: false,
   })
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(h.interrupts).toEqual(["ses-a"])
   expect(h.dialogs[0]?.message).not.toContain("Makina stop markers")
   expect(toast.title).toBe("Makina stopped")
@@ -517,7 +501,7 @@ test("a rejected repository probe still interrupts the relevant sessions and nam
     directory: missing,
   })
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(h.interrupts).toEqual(["ses-a"])
   expect(h.dialogs[0]?.title).toBe(
     "Stop 1 relevant running session(s), 1 Makina run(s) and 1 plan approval(s)?",
@@ -546,7 +530,7 @@ test("a rejected interrupt is named with its cause while the other sessions stil
     rejectInterrupt: new Set(["ses-c"]),
   })
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(h.interrupts.toSorted((left, right) => left.localeCompare(right))).toEqual([
     "ses-a",
     "ses-c",
@@ -583,7 +567,7 @@ test("a run that ended while the confirmation was open is reported as already fi
   root = h.root
   await liveRun(h.root, "0001-a")
   h.commands.get("makina.stop")?.run()
-  const toast = await within(h.completion)
+  const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.message).toContain("0001-a")
   expect(await Bun.file(stopRequestPath(h.root, "0001-a")).exists()).toBe(false)
   expect(toast).toEqual({
@@ -608,7 +592,7 @@ test("a plan approval that finished while the confirmation was open is reported 
       const [approval] = await liveApprovals(root)
       if (!approval) throw new Error("approval is not registered")
       h.commands.get("makina.stop")?.run()
-      const toast = await within(h.completion)
+      const toast = await within(h.completion, STOP_COMMAND)
       expect(h.dialogs[0]?.title).toBe("Stop 1 plan approval(s)?")
       expect(toast).toEqual({
         title: "Makina stopped",
