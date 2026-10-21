@@ -171,8 +171,6 @@ function dashboardTimelineNavigation(options: {
       selected()?.row === row,
     fileDetail: () => timelineFileDetail(selection, state.timelineFile()),
     clearFile: () => state.setTimelineFile(undefined),
-    /** The selected timeline row, captured before a reload. */
-    selectedItem: () => selected(),
     /** Reselect a captured timeline row (or its group header) after rows were rebuilt. */
     restore: (previous: TimelineItem | undefined) =>
       restoreTimelineSelection(items(), previous, state.setTimelineSelected),
@@ -373,7 +371,6 @@ export function MakinaDashboard(props: MakinaDashboardProps) {
   refreshDashboardPeriodically(reload)
   const actions = dashboardActions({ props, state, selection, reload })
   registerDashboardKeys({
-    context: props.context,
     props,
     timeline,
     current: selection.current,
@@ -464,7 +461,7 @@ function publishDashboardPlans(options: {
 }): void {
   const { plans, state, selection, timeline } = options
   const previous = treeSelectionKey(state.plans(), selection.treeItems(), state.selected())
-  const timelineItem = timeline.selectedItem()
+  const timelineItem = timeline.selected()
   state.setPlans(plans)
   const items = selection.treeItems()
   const relocated = previous && relocateTreeSelection(state.plans(), items, previous)
@@ -540,7 +537,6 @@ function renderDashboardLayout(options: {
         }),
         error: state.error,
         current: selection.current,
-        currentFile: selection.currentFile,
       }}
     />
   )
@@ -807,7 +803,6 @@ interface DashboardLayoutOptions {
   /** The latest reload failure, cleared by the next successful reload. */
   error: () => string
   current: () => DashboardPlan | undefined
-  currentFile: () => DashboardPlan["files"][number] | undefined
 }
 
 function DashboardLayout({ options }: { options: DashboardLayoutOptions }) {
@@ -1124,7 +1119,6 @@ function DashboardFooter({ theme }: { theme: DashboardTheme }) {
 /** Live selection and lifecycle actions consumed by dashboard key bindings. */
 interface DashboardKeyOptions {
   timeline: DashboardTimelineNavigation
-  context: TuiContext
   props: MakinaDashboardProps
   current: () => DashboardPlan | undefined
   activeItem: () => TreeItem | undefined
@@ -1142,7 +1136,7 @@ interface DashboardKeyOptions {
 }
 
 function registerDashboardKeys(options: DashboardKeyOptions): void {
-  const { context } = options
+  const { context } = options.props
   // Base mode (no `mode`): plain-key bindings go quiet while a host dialog pushes
   // its modal mode, so keys typed into a confirm never reach the dashboard.
   context.keymap.layer(() => ({
