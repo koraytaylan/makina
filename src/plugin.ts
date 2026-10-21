@@ -43,6 +43,7 @@ import {
   type FactoryDeps,
   type FactoryStart,
   INTERRUPTED_BEFORE_START,
+  LOCK_RELEASE_FAILED_PREFIX,
   startFactory,
 } from "./factory.ts"
 import { manualResumeAdvice } from "./factoryFinalize.ts"
@@ -642,14 +643,20 @@ async function awaitsAutoResume(input: {
  * The interruption notice for a run awaiting auto-resume: the factory's stop
  * report with its cause, landed count and last integration action, whose
  * manual-resume advice is replaced because a manual start would race the
- * automatic one and reset its reload budget. Activity delivery warnings the
- * factory appended after the advice are split off first, so the advice is
- * still found and removed, and are kept after the auto-resume sentence.
+ * automatic one and reset its reload budget. Activity delivery warnings and a
+ * run lock release failure note the factory appended after the advice are split
+ * off first, at whichever of the two starts earliest, so the advice is still
+ * found and removed, and are kept after the auto-resume sentence.
  */
-function autoResumePendingNotice(planPath: string, slug: string, text: string): string {
-  const warningsAt = text.indexOf(ACTIVITY_WARNINGS_PREFIX)
-  const report = warningsAt === -1 ? text : text.slice(0, warningsAt)
-  const warnings = warningsAt === -1 ? "" : text.slice(warningsAt)
+export function autoResumePendingNotice(planPath: string, slug: string, text: string): string {
+  const notesAt = Math.min(
+    ...[ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX]
+      .map((prefix) => text.indexOf(prefix))
+      .filter((index) => index !== -1),
+    text.length,
+  )
+  const report = text.slice(0, notesAt)
+  const warnings = text.slice(notesAt)
   const manualResume = manualResumeAdvice(slug)
   const body = report.endsWith(manualResume)
     ? report.slice(0, -manualResume.length).replace(trailingAdviceSeparatorPattern, "")

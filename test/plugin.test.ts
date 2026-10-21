@@ -6,8 +6,10 @@ import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { LAND_STRATEGIES, parseFactoryConfig } from "../src/config.ts"
+import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "../src/factory.ts"
+import { manualResumeAdvice } from "../src/factoryFinalize.ts"
 import { gitOk } from "../src/git.ts"
-import { setupMakina } from "../src/plugin.ts"
+import { autoResumePendingNotice, setupMakina } from "../src/plugin.ts"
 import { NOTICE_FRAME, sessionLocation } from "../src/sessions.ts"
 import { moveEvents } from "./moveEvents.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
@@ -597,4 +599,21 @@ test("a failed setup cleanup keeps both the registration and the cleanup failure
   expect(String(aggregate.errors[1])).toContain("tool removal failed")
   // The remaining session hooks are still released after the tool removal failed.
   expect(log).toEqual(["makina tools", "verify tool", "admissions", "shell"])
+})
+
+test("an auto-resume notice drops the manual resume before trailing activity warnings and lock release notes", () => {
+  const slug = "0001-notice"
+  const report = `stopped safely: reason interrupted: plugin unloaded; ${manualResumeAdvice(slug)}`
+  const warnings = `${ACTIVITY_WARNINGS_PREFIX}activity delivery unavailable`
+  const lockNote = `${LOCK_RELEASE_FAILED_PREFIX}EACCES; remove the stuck lock`
+  const autoResume = "deliver its final report to this conversation."
+  for (const notes of ["", warnings, lockNote, `${warnings}${lockNote}`]) {
+    const notice = autoResumePendingNotice("docs/plans/0001-notice", slug, `${report}${notes}`)
+    expect({ notes, manual: notice.includes(manualResumeAdvice(slug)) }).toEqual({
+      notes,
+      manual: false,
+    })
+    expect(notice).toContain("stopped safely: reason interrupted: plugin unloaded;")
+    expect(notice).toEndWith(`${autoResume}${notes}`)
+  }
 })
