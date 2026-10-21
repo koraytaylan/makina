@@ -1634,16 +1634,19 @@ async function approvalCommand(
   const { api, log, lifetime } = dependencies
   const arg = commandArgument(input.prompt.text, approveCommandPrefixPattern)
   const notify = notifier(api, input.sessionID)
-  let root: string
+  let approve: ApprovalRequest["approve"]
   let control: ApprovalControl
   try {
     lifetime.signal.throwIfAborted()
-    root = await sessionCheckoutRoot(api, input.sessionID)
-    // Read-only pre-selection; the approval re-selects under its own control.
+    const root = await sessionCheckoutRoot(api, input.sessionID)
+    // Read-only pre-selection; the approval re-selects this parsed target under its control.
     if (arg.startsWith(LEGACY_APPROVAL_PREFIX)) {
-      await preselectLegacyDraft(root, arg.slice(LEGACY_APPROVAL_PREFIX.length))
+      const draft = arg.slice(LEGACY_APPROVAL_PREFIX.length)
+      await preselectLegacyDraft(root, draft)
+      approve = (signal) => approvePlan({ root, arg: draft, log, signal })
     } else {
       selectPlanningRecord(await listPlanningRecords(root), arg)
+      approve = (signal) => approvePlanningBranch(root, arg, { log, signal })
     }
     control = await startApprovalControl(root, lifetime.signal, {
       onCleanupFailure: (step, error) =>
@@ -1661,8 +1664,7 @@ async function approvalCommand(
   ignoreRejection(
     lifetime.hold(
       settleApproval(dependencies, {
-        root,
-        arg,
+        approve,
         sessionID: input.sessionID,
         started,
         control,
@@ -1677,10 +1679,10 @@ async function approvalCommand(
 /** Explicit selection prefix for publishing a legacy external draft instead of a planning branch. */
 const LEGACY_APPROVAL_PREFIX = "legacy/"
 
-/** One admitted approval: its checkout, selection, report destination and kill-switch control. */
+/** One admitted approval: its selected target, report destination and kill-switch control. */
 interface ApprovalRequest {
-  root: string
-  arg: string
+  /** Publishes the target {@link approvalCommand} pre-selected, under the control's signal. */
+  approve: (signal: AbortSignal) => Promise<string>
   sessionID: string
   /** The "started" notice; the outcome is delivered only after it settles, so it never precedes it. */
   started: Promise<void>
@@ -1694,18 +1696,11 @@ async function settleApproval(
   request: ApprovalRequest,
 ): Promise<void> {
   const { api, log } = dependencies
-  const { root, arg, sessionID, started, control } = request
+  const { approve, sessionID, started, control } = request
   let report: string
   try {
     try {
-      report = arg.startsWith(LEGACY_APPROVAL_PREFIX)
-        ? await approvePlan({
-            root,
-            arg: arg.slice(LEGACY_APPROVAL_PREFIX.length),
-            log,
-            signal: control.signal,
-          })
-        : await approvePlanningBranch(root, arg, { log, signal: control.signal })
+      report = await approve(control.signal)
     } finally {
       await control.dispose()
     }
