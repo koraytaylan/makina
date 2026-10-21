@@ -36,7 +36,7 @@ import {
   verifyPlanningExecution,
   verifyRepairFeasibility,
 } from "../src/feasibility.ts"
-import { pathPresent } from "../src/fsPath.ts"
+import { lstatIfPresent } from "../src/fsPath.ts"
 import { runGates } from "../src/gates.ts"
 import { gitOk, revParse } from "../src/git.ts"
 import {
@@ -1743,7 +1743,7 @@ test("a witness that checks out a branch itself cannot create or reset it unnoti
   ).rejects.toThrow(
     "Execution witness checked out branch refs/heads/unguarded-witness in its disposable checkout",
   )
-  expect(await pathPresent(directory)).toBe(false)
+  expect(await lstatIfPresent(directory)).toBeUndefined()
 })
 
 test("disposable witness checkouts refuse new history and are removed even when the witness throws", async () => {
@@ -1752,7 +1752,7 @@ test("disposable witness checkouts refuse new history and are removed even when 
   const registered = await gitOk(root, ["worktree", "list", "--porcelain"])
   const settled = async (directory: string) => {
     expect(directory).not.toBe("")
-    expect(await pathPresent(directory)).toBe(false)
+    expect(await lstatIfPresent(directory)).toBeUndefined()
     expect(await gitOk(root, ["worktree", "list", "--porcelain"])).toBe(registered)
     expect(await revParse(root, "HEAD")).toBe(head)
     expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
@@ -1809,7 +1809,7 @@ test("a successful witness that commits and switches branches reports every viol
     "Execution witness changed Git history\nExecution witness checked out branch refs/heads/witness-branched in its disposable checkout",
   )
   await gitOk(root, ["branch", "-D", "witness-branched"])
-  expect(await pathPresent(branched)).toBe(false)
+  expect(await lstatIfPresent(branched)).toBeUndefined()
   expect(await gitOk(root, ["worktree", "list", "--porcelain"])).toBe(registered)
 })
 
@@ -1902,11 +1902,11 @@ test("failed witness scratch cleanup never replaces the witness's result or erro
     // Cleanup still removed each checkout and kept only the scratch it failed to delete.
     const remaining = await Promise.all(
       locked.flatMap((entry) => [
-        pathPresent(join(dirname(entry), "lifecycle")),
-        pathPresent(join(entry, "pinned.txt")),
+        lstatIfPresent(join(dirname(entry), "lifecycle")),
+        lstatIfPresent(join(entry, "pinned.txt")),
       ]),
     )
-    expect(remaining).toEqual([false, true, false, true])
+    expect(remaining.map((info) => info !== undefined)).toEqual([false, true, false, true])
   } finally {
     await Promise.all(
       locked.map(async (entry) => {

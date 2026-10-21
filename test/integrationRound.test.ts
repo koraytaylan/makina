@@ -7,7 +7,7 @@ import { promisify } from "node:util"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import type { FactoryDeps, IntegrationRoundOptions } from "../src/factoryContext.ts"
-import { revParse } from "../src/git.ts"
+import { gitOk, revParse } from "../src/git.ts"
 import { integrationReviewRound } from "../src/integrationRound.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
@@ -221,10 +221,6 @@ async function landingDuringGates() {
   return { ...fixture, landing }
 }
 
-async function gitOutput(root: string, ...args: string[]): Promise<string> {
-  return (await run("git", args, { cwd: root })).stdout
-}
-
 test("gate edits beside a record-repair commit are restored to a clean repair commit on the same branch", async () => {
   const { options, spawned, logs, landing } = await landingDuringGates()
   const root = options.integrationWorktree
@@ -242,11 +238,11 @@ test("gate edits beside a record-repair commit are restored to a clean repair co
   expect(outcome.kind === "fix" && outcome.changed).toBe(false)
   // The host repair commit is the only new commit, and the checkout is clean on it.
   expect(await revParse(root, "HEAD~1")).toBe(landing)
-  expect((await gitOutput(root, "log", "-1", "--format=%s")).trim()).toBe(
+  expect((await gitOk(root, ["log", "-1", "--format=%s"])).trim()).toBe(
     "fix(plan): repair 0001-only-task record",
   )
-  expect((await gitOutput(root, "branch", "--show-current")).trim()).toBe("main")
-  expect(await gitOutput(root, "status", "--porcelain", "--untracked-files=all")).toBe("")
+  expect((await gitOk(root, ["branch", "--show-current"])).trim()).toBe("main")
+  expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
   expect(await readFile(join(root, PLAN_REL, "tasks", "0101-only-task.md"), "utf8")).toContain(
     `merged_as: "${landing}"`,
   )
@@ -293,7 +289,7 @@ test("gate edits beside a record-repair commit block when the gates switched the
   expect(outcome.kind === "blocked" ? outcome.detail : "").toEndWith(
     "The host could not restore the pre-gate checkout, so gate byproducts cannot be separated from product edits; refusing review and fix passes.",
   )
-  expect((await gitOutput(root, "branch", "--show-current")).trim()).toBe("gate-side")
+  expect((await gitOk(root, ["branch", "--show-current"])).trim()).toBe("gate-side")
   expect(await readFile(join(root, "gate-byproduct.txt"), "utf8")).toBe("byproduct")
   expect(spawned).toEqual([])
 })
