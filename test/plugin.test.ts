@@ -26,6 +26,7 @@ type ConfigTool = (input: unknown, sessionID?: string) => Promise<{ content: str
 interface RegisteredTool {
   description?: string
   input?: { properties?: Record<string, { enum?: string[] }> }
+  options?: { namespace?: string; permission?: string }
   execute: (input: unknown, execution: unknown) => Promise<{ content: string }>
 }
 
@@ -173,6 +174,14 @@ test("the planning tool schema accepts every action the planning host implements
     "checkpoint",
   ])
   expect(plan?.description).toContain("packet authors, packet retirements or checkpoints")
+})
+
+test("the config tool declares the makina_config permission that role rule sets deny", async () => {
+  await fixture()
+  expect(registeredTools.get("config")?.options).toEqual({
+    namespace: "makina",
+    permission: "makina_config",
+  })
 })
 
 test("config tool rejects malformed values and relative roots without writing", async () => {

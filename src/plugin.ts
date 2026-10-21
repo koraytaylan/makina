@@ -1078,7 +1078,7 @@ function addConfigTool(editor: ToolEditor, api: SessionApi, log: Log): void {
       required: ["action"],
       additionalProperties: false,
     },
-    options: { namespace: "makina" },
+    options: { namespace: "makina", permission: "makina_config" },
     execute: (input, execution) => configTool({ api, log }, input, execution),
   })
 }
