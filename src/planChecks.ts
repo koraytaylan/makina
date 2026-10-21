@@ -24,17 +24,35 @@ export function parsePlanChecks(
   const gates = value.map((raw, index) => {
     const gate = parseGate(raw, index, field)
     if (gate.scope !== undefined && gate.scope !== scope) {
-      throw new Error(`${field} in this document must have ${scope} scope`)
+      throw new Error(`${field}[${index}] (${gate.name}) in this document must have ${scope} scope`)
     }
     if (NO_OP_COMMAND.test(gate.command.trim())) {
-      throw new Error(`${field} must prove an outcome, not run a no-op command`)
+      throw new Error(
+        `${field}[${index}] (${gate.name}) must prove an outcome, not run a no-op command`,
+      )
     }
     return { ...gate, scope }
   })
-  if (new Set(gates.map((gate) => gate.name)).size !== gates.length) {
-    throw new Error(`${field} must have unique names within their document`)
+  const repeated = repeatedNames(gates)
+  if (repeated.length > 0) {
+    const names = repeated.map((name) => `'${name}'`).join(", ")
+    throw new Error(`${field} must have unique names within their document; repeated: ${names}`)
   }
   return gates
+}
+
+/** Every name declared more than once, each listed once in first-repeat order. */
+function repeatedNames(gates: readonly Gate[]): string[] {
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const { name } of gates) {
+    if (seen.has(name)) {
+      repeated.add(name)
+    } else {
+      seen.add(name)
+    }
+  }
+  return [...repeated]
 }
 
 /** Merge approved packet and configured task checks without replacing conflicting commands. */

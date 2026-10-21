@@ -200,6 +200,20 @@ test("malformed, no-op, duplicate and wrong-scope proof declarations fail closed
   ])
 })
 
+test("proof declaration errors name the offending entry and every repeated name", () => {
+  const unit = { name: "unit", command: "bun test" }
+  const lint = { name: "lint", command: "bun run check" }
+  expect(() => parsePlanChecks([unit, { ...lint, scope: "integration" }], "task")).toThrow(
+    "checks[1] (lint) in this document must have task scope",
+  )
+  expect(() =>
+    parsePlanChecks([unit, { name: "noop", command: "exit 0" }], "task", "setup_checks"),
+  ).toThrow("setup_checks[1] (noop) must prove an outcome, not run a no-op command")
+  expect(() => parsePlanChecks([unit, lint, unit, lint, unit], "task")).toThrow(
+    "checks must have unique names within their document; repeated: 'unit', 'lint'",
+  )
+})
+
 test("configured commands cannot be silently replaced by packet declarations", () => {
   const config = parseFactoryConfig(
     `[[gates]]

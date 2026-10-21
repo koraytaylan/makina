@@ -194,7 +194,9 @@ test("invalid task and integration proof declarations are structural authoring i
   })
   const result = await validatePlan(planDir)
   expect(result.plan).toBeUndefined()
-  expect(result.issues).toContain("PLAN.md: checks must prove an outcome, not run a no-op command")
+  expect(result.issues).toContain(
+    "PLAN.md: checks[0] (group) must prove an outcome, not run a no-op command",
+  )
   expect(result.issues).toContain(
     "0101-a.md: checks must be a non-empty list of named executable proofs",
   )
@@ -760,7 +762,9 @@ describe("proof-field errors name the authored key", () => {
     })
     const { issues } = await validatePlan(planDir)
     expect(issues).toContain("PLAN.md: preflight_checks[0] needs a non-empty name")
-    expect(issues).toContain("PLAN.md: setup_checks must prove an outcome, not run a no-op command")
+    expect(issues).toContain(
+      "PLAN.md: setup_checks[0] (s) must prove an outcome, not run a no-op command",
+    )
     expect(issues.some((issue) => issue.includes(": checks"))).toBe(false)
   })
 })
