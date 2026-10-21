@@ -140,8 +140,10 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   }
   const outcome = (async () => {
     try {
-      if (await freshRunWithoutBranch(deps)) await migrateLocalSettings(deps.root)
-      const result = await runLockedFactory(runDeps)
+      // Loaded once under the lock: nothing before initializeCheckpoint writes it.
+      const saved = await loadCheckpoint(deps.root, deps.plan.slug)
+      if (await freshRunWithoutBranch(deps, saved)) await migrateLocalSettings(deps.root)
+      const result = await runLockedFactory(runDeps, saved)
       const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
       return `${result}${warnings.length > 0 ? `${ACTIVITY_WARNINGS_PREFIX}${warnings.join("; ")}` : ""}`
     } catch (error) {
@@ -371,13 +373,15 @@ function refusalFromError(error: unknown): string {
   return message.startsWith(REFUSED_PREFIX) ? message : `${REFUSED_PREFIX}${message}`
 }
 
-/** Run under the caller's lock and persist the failed phase before propagating lifecycle errors. */
-async function runLockedFactory(deps: FactoryDeps): Promise<string> {
+/**
+ * Run under the caller's lock from the checkpoint `saved` there (undefined for
+ * a fresh run) and persist the failed phase before propagating lifecycle errors.
+ */
+async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined): Promise<string> {
   const { root, plan, config, log } = deps
   if (await runStopRequested(deps)) return stoppedBeforeStart(deps)
   const slug = plan.slug
-  const previous = await loadCheckpoint(root, slug)
-  if (previous?.phase === "landed") {
+  if (saved?.phase === "landed") {
     return `nothing to run: plan ${slug} is already landed`
   }
   const preserved = await preserveIntegrationEdits(root, plan, config, log)
@@ -387,7 +391,7 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
     )
   const planBranch = planBranchName(slug)
   const integrationWorktree = integrationWorktreePath(root, slug)
-  const checkpoint = await initializeCheckpoint(deps, planBranch, integrationWorktree)
+  const checkpoint = await initializeCheckpoint(deps, saved, planBranch, integrationWorktree)
   try {
     return await runActiveFactory(deps, checkpoint, planBranch, integrationWorktree)
   } catch (error) {
@@ -480,24 +484,28 @@ function stoppedCheckpointReport(deps: FactoryDeps, checkpoint: Checkpoint): str
  * base a fresh checkpoint pins, so moving the base first would refuse the run
  * after an unrequested base commit. A skipped migration runs after landing.
  */
-async function freshRunWithoutBranch(deps: FactoryDeps): Promise<boolean> {
+async function freshRunWithoutBranch(
+  deps: FactoryDeps,
+  saved: Checkpoint | undefined,
+): Promise<boolean> {
   const { root, plan } = deps
   return !(
-    (await loadCheckpoint(root, plan.slug)) ||
+    saved !== undefined ||
     (await branchExists(root, planBranchName(plan.slug))) ||
     (await pathPresent(integrationWorktreePath(root, plan.slug)))
   )
 }
 
-/** Reuse only matching run ownership and persist the new invoking session. */
+/** Reuse only a `saved` checkpoint with matching run ownership and persist the new invoking session. */
 async function initializeCheckpoint(
   deps: FactoryDeps,
+  saved: Checkpoint | undefined,
   planBranch: string,
   integrationWorktree: string,
 ): Promise<Checkpoint> {
   const { root, plan, config, invokingSessionID } = deps
   // The base is read only for a fresh checkpoint; a resume keeps its pinned base.
-  const checkpoint: Checkpoint = (await loadCheckpoint(root, plan.slug)) ?? {
+  const checkpoint: Checkpoint = saved ?? {
     slug: plan.slug,
     planDir: plan.relPath,
     baseBranch: config.baseBranch,
