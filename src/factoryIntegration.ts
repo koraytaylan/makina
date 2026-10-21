@@ -121,13 +121,7 @@ async function settleIntegrationRound(options: {
     await saveCheckpoint(deps.root, checkpoint)
     return undefined
   }
-  if (result.kind === "accept") {
-    progress.stalled = 0
-    progress.pendingFix = undefined
-    progress.lastDetail = result.detail
-    await saveCheckpoint(deps.root, checkpoint)
-    return { ok: true, rounds: round, followUps: result.followUps ?? [], plan: deps.plan }
-  }
+  if (result.kind === "accept") return settleAcceptedRound(options, result)
   if (result.kind === "stop") {
     await saveCheckpoint(deps.root, checkpoint)
     return {
@@ -144,6 +138,33 @@ async function settleIntegrationRound(options: {
   progress.lastDetail = result.detail
   await saveCheckpoint(deps.root, checkpoint)
   return undefined
+}
+
+/**
+ * Accept the round at the head its review pinned. Landing must merge exactly
+ * that reviewed commit, so an acceptance that recorded none fails closed.
+ */
+async function settleAcceptedRound(
+  options: {
+    deps: FactoryDeps
+    checkpoint: Checkpoint
+    progress: IntegrationProgress
+    round: number
+  },
+  result: Extract<IntegrationRound, { kind: "accept" }>,
+): Promise<IntegrationOutcome> {
+  const { deps, checkpoint, progress, round } = options
+  const head = progress.reviewedHead
+  if (head === undefined) {
+    progress.lastDetail = `round ${round}: review accepted without a recorded reviewed head; refusing to land an unpinned tree`
+    await saveCheckpoint(deps.root, checkpoint)
+    return { ok: false, detail: progress.lastDetail }
+  }
+  progress.stalled = 0
+  progress.pendingFix = undefined
+  progress.lastDetail = result.detail
+  await saveCheckpoint(deps.root, checkpoint)
+  return { ok: true, rounds: round, followUps: result.followUps ?? [], plan: deps.plan, head }
 }
 
 /**

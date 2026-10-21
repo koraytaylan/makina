@@ -10,7 +10,7 @@
  */
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { AsyncLocalStorage } from "node:async_hooks"
-import { execFile } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
 import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -64,6 +64,8 @@ const DEFAULT_DEVELOPER_ATTEMPTS = 4
 const DEFAULT_INTEGRATION_REVIEW_ROUNDS = 3
 const REPEATED_GATE_ATTEMPTS_WITH_ARCHITECT = 3
 const REVIEWS_WITH_ONE_LOST_SESSION = 3
+/** One amendment call plus its in-call replacements, all lost, before the round restarts. */
+const AMENDMENT_SESSIONS_BEFORE_ROUND_RESTART = 4
 /** Task-level lost-session restarts shared by stages and coordinators. */
 const ROLE_SESSION_RECOVERY_BUDGET = 3
 const LONG_FAILURE_DETAILS = 4500
@@ -3679,21 +3681,58 @@ async function amendmentState(root: string) {
 /** No host amendment was approved or committed, and the plan record is untouched. */
 const NO_AMENDMENT = { planApproved: undefined, committed: false, recordStatus: "" }
 
-test("an amendment architect that commits itself fails closed before any host amendment", async () => {
+test("an amendment architect that commits itself is discarded and refused before any host amendment", async () => {
+  let pinned = ""
   const h = await harness("amendment-moved-head", "true", {
     develop: DEVELOP,
     review: ACCEPT,
     integration: PROTECTED_CRITERION_REJECT,
     amendment: async ({ prompt }) => {
       const checkout = join(criterionFileOf(prompt), "..", "..", "..", "..", "..")
+      pinned = await revParse(checkout, "HEAD")
       await sh(checkout, "git commit -q --allow-empty -m 'chore: architect commit'")
       return "Committed the amendment myself."
     },
   })
   await seedOwnerAuthorization(h.root)
-  const report = await h.run().catch((error: unknown) => String(error))
-  expect(report).toContain("Plan amendment architect moved HEAD; only the host commits amendments")
+  const report = await h.run()
+  expect(report).toStartWith("failed: integration review did not close")
+  expect(report).toContain(`the architect moved HEAD from ${shortOid(pinned)} to `)
+  expect(report).toContain(
+    `only the host commits amendments, so the amendment was discarded uncommitted and the checkout restored to ${shortOid(pinned)}`,
+  )
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("failed")
+  expect(await amendmentState(h.root)).toEqual(NO_AMENDMENT)
+  const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
+  // The architect's commit is gone from the plan branch, which is back at the reviewed head.
+  expect(await revParse(integration, "HEAD")).toBe(pinned)
+  expect(await gitOk(integration, ["log", "--format=%s"])).not.toContain("chore: architect commit")
+})
+
+test("an amendment architect that switches the integration checkout's branch is discarded and refused", async () => {
+  const h = await harness("amendment-switched-branch", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: PROTECTED_CRITERION_REJECT,
+    amendment: async ({ prompt }) => {
+      const criterion = criterionFileOf(prompt)
+      const checkout = join(criterion, "..", "..", "..", "..", "..")
+      await sh(checkout, "git switch -q -c amendment-scratch")
+      await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmended criterion.\n`)
+      return "Amended the criterion on my own branch."
+    },
+  })
+  await seedOwnerAuthorization(h.root)
+  const report = await h.run()
+  expect(report).toStartWith("failed: integration review did not close")
+  expect(report).toContain(
+    "the architect switched the integration checkout from branch plan/0001-add-math-module to branch amendment-scratch; only the host moves the plan branch, so the amendment was discarded uncommitted",
+  )
+  const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
+  expect((await gitOk(integration, ["branch", "--show-current"])).trim()).toBe(
+    "plan/0001-add-math-module",
+  )
+  expect(await gitOk(integration, ["status", "--porcelain"])).toBe("")
   expect(await amendmentState(h.root)).toEqual(NO_AMENDMENT)
 })
 
@@ -3770,6 +3809,8 @@ test("an amendment architect that edits outside the plan record fails closed unc
   const h = await harness("amendment-outside-record", "true", {
     develop: DEVELOP,
     review: ACCEPT,
+    // A rerun re-reviews the unchanged head through the final delta closure.
+    finalIntegration: PROTECTED_CRITERION_REJECT,
     integration: () =>
       verdictReply("REJECT", [
         {
@@ -3789,25 +3830,29 @@ test("an amendment architect that edits outside the plan record fails closed unc
     },
   })
   await seedOwnerAuthorization(h.root)
-  const rejection = await h.run().then(
-    () => undefined,
-    (thrown: unknown) => thrown,
+  const report = await h.run()
+  expect(report).toStartWith("failed: integration review did not close")
+  expect(report).toContain(
+    "review requires a protected plan-record change (the approved criterion needs an amendment); the architect changed paths outside the plan record: src/mathmod.ts, smuggled-evidence.txt, so the amendment was discarded uncommitted",
   )
-  expect(rejection).toBeInstanceOf(Error)
-  const message = (rejection as Error).message
-  expect(message).toContain(
-    "Plan amendment architect changed paths outside the plan record: src/mathmod.ts, smuggled-evidence.txt",
-  )
-  expect(message).toContain(
-    "; last action: round 1: review requires a protected plan-record change (the approved criterion needs an amendment); escalating one owner-authorized amendment to the architect",
-  )
+  expect(report).toContain("authorized stopped-run repair is required")
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
   expect(checkpoint?.phase).toBe("failed")
-  expect(checkpoint?.failureReason).toBe(message)
   expect(checkpoint?.planApproved).toBeUndefined()
-  expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
-    "record owner-authorized amendment",
+  expect(checkpoint?.integration?.amendmentAttempts).toBe(1)
+  // The refused edits are discarded, so the integration checkout is clean again.
+  const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
+  expect(await gitOk(integration, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+  // A rerun has nothing to preserve, so the smuggled edits never enter any history.
+  const rerun = await h.run()
+  expect(rerun).toContain("the run already spent its one owner-authorized amendment escalation")
+  const subjects = await gitOk(h.root, ["log", "--all", "--format=%s"])
+  expect(subjects).not.toContain("record owner-authorized amendment")
+  expect(subjects).not.toContain("chore: preserve unaccepted interrupted integration edits")
+  expect(await gitOk(h.root, ["log", "--all", "--format=%H", "--", "smuggled-evidence.txt"])).toBe(
+    "",
   )
+  expect(await gitOk(h.root, ["log", "--all", "-G", "smuggled", "--format=%H"])).toBe("")
   expect(await readFile(join(h.root, "src", "mathmod.ts"), "utf8").catch(() => "")).not.toContain(
     "smuggled",
   )
@@ -3834,17 +3879,17 @@ test("an amendment architect's staged move out of the implementation is judged b
     },
   })
   await seedOwnerAuthorization(h.root)
-  const rejection = await h.run().then(
-    () => undefined,
-    (thrown: unknown) => thrown,
-  )
-  expect(rejection).toBeInstanceOf(Error)
-  expect((rejection as Error).message).toContain(
-    "Plan amendment architect changed paths outside the plan record: src/mathmod.ts",
+  const report = await h.run()
+  expect(report).toStartWith("failed: integration review did not close")
+  expect(report).toContain(
+    "the architect changed paths outside the plan record: src/mathmod.ts, so the amendment was discarded uncommitted",
   )
   expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
     "record owner-authorized amendment",
   )
+  const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
+  expect(await gitOk(integration, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+  expect(await pathExists(join(integration, "src", "mathmod.ts"))).toBe(true)
 })
 
 test("a finding whose note cites the plan record, or whose file is a sibling plan, is fixed normally", async () => {
@@ -5083,9 +5128,11 @@ test("an existing plan branch that is not built on the pinned base is refused be
     review: ACCEPT,
     integration: ACCEPT,
   })
-  // The run's settings migration commits on the base after this leftover branch forked.
+  // The base moves on after this leftover branch forked.
+  await migrateLocalSettings(h.root)
   await gitOk(h.root, ["branch", "plan/0001-add-math-module", "main"])
   const stale = await revParse(h.root, "plan/0001-add-math-module")
+  await gitOk(h.root, ["commit", "-q", "--allow-empty", "-m", "chore: the base moves on"])
   const report = await h.run().catch((error: unknown) => String(error))
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
   if (!checkpoint) throw new Error("missing fixture checkpoint")
@@ -5096,6 +5143,30 @@ test("an existing plan branch that is not built on the pinned base is refused be
   expect(h.api.created).toEqual([])
   expect(await revParse(h.root, "plan/0001-add-math-module")).toBe(stale)
   expect(await pathExists(checkpoint.integrationWorktree)).toBe(false)
+})
+
+test("a leftover plan branch without a checkpoint defers the settings migration instead of moving the base", async () => {
+  const h = await harness("settings-leftover-branch", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const base = await revParse(h.root, "main")
+  // No checkpoint exists, but a run branch does, so the base must not move before the run.
+  await gitOk(h.root, ["branch", "plan/0001-add-math-module", "main"])
+  expect(await h.run()).toStartWith("completed: plan 0001-add-math-module")
+  expect(h.logs).toContain(
+    "resumed: attached integration worktree to existing plan/0001-add-math-module",
+  )
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.base).toBe(base)
+  const subjects = (await gitOk(h.root, ["log", "--format=%s", `${base}..main`]))
+    .split("\n")
+    .filter(Boolean)
+  // The landing builds on the untouched base; the migration follows it, after landing.
+  expect(subjects).toEqual([
+    "chore: ignore makina factory settings",
+    "chore: land plan 0001-add-math-module",
+  ])
 })
 
 test("a resumed run never moves its base to migrate local settings", async () => {
@@ -6258,7 +6329,7 @@ test(
     // The first two landings of the first task conflict; each replay into the task checkout
     // reports a conflict without starting a real merge, so aborting it is a no-op.
     const merge = spyOn(gitModule, "mergeBranch").mockImplementation((cwd, branch, message) => {
-      if (cwd === integration && branch.startsWith("makina/")) {
+      if (cwd === integration && isTaskLandingMerge(message)) {
         planMerges++
         if (planMerges <= 2)
           return Promise.resolve({
@@ -6364,6 +6435,10 @@ async function pollUntil(condition: () => boolean, deadline: number): Promise<vo
 
 type MergeBranch = typeof import("../src/git.ts")["mergeBranch"]
 
+/** A task landing merges its verified commit, not the branch name, so it is recognized by its message. */
+const isTaskLandingMerge = (message: string | undefined): boolean =>
+  message?.startsWith("chore: land task ") === true
+
 /**
  * Make every plan-side landing of a task branch report a conflict, so each
  * landing attempt spends merge budget; `onPlanMerge` observes each attempt and
@@ -6382,7 +6457,7 @@ async function simulateLandingConflicts(
   const originalGitOk = gitModule.gitOk
   let merges = 0
   const merge = spyOn(gitModule, "mergeBranch").mockImplementation(async (cwd, branch, message) => {
-    if (cwd === integration && branch.startsWith("makina/")) {
+    if (cwd === integration && isTaskLandingMerge(message)) {
       merges++
       await hooks.onPlanMerge?.(merges)
       return { code: 1, stdout: "", stderr: "CONFLICT (simulated)", conflicts: ["README.md"] }
@@ -7146,4 +7221,186 @@ test("a merge landing records the plan branch history and accepted follow-ups in
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("landed")
   const board = await Bun.file(join(h.root, "docs/plans/STATUS.md")).text()
   expect(board).toContain("| 2/2 |")
+})
+
+/** The base checkout's last commit subject, which names a landing only when the plan landed. */
+const lastBaseSubject = (root: string): Promise<string> =>
+  gitOk(root, ["log", "-1", "--format=%s", "main"])
+
+test("an integration fixer that switches the plan checkout to another branch fails closed and nothing lands", async () => {
+  const h = await harness("fixer-switched-branch", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ({ ordinal }) =>
+      ordinal === 1
+        ? verdictReply("REJECT", [{ title: "missing note", severity: "major", file: "README.md" }])
+        : verdictReply("ACCEPT"),
+    integrationFix: async ({ prompt }) => {
+      const checkout = checkoutOf(prompt)
+      await sh(checkout, "git switch -q -c scratch")
+      await writeFile(join(checkout, "docs", "scratch-note.md"), "Fixed on a scratch branch.\n")
+      return "Fixed on my own branch."
+    },
+  })
+  const failure = await h.run().then(
+    () => undefined,
+    (thrown: unknown) => thrown,
+  )
+  expect(failure).toBeInstanceOf(Error)
+  const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
+  expect((failure as Error).message).toContain(
+    `refused: integration checkout ${integration} is on branch scratch, not its owned branch plan/${PLAN_SLUG}; refusing to commit integration fixes`,
+  )
+  const checkpoint = await loadCheckpoint(h.root, PLAN_SLUG)
+  expect(checkpoint?.phase).toBe("failed")
+  // Nothing was committed on either branch, nothing was reviewed again, and nothing landed.
+  expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
+    "chore: address integration round",
+  )
+  expect(h.api.prompts.filter((text) => text.startsWith("Integration review round"))).toHaveLength(
+    1,
+  )
+  expect(await lastBaseSubject(h.root)).not.toStartWith("chore: land plan")
+})
+
+test("an integration fixer that rewinds the plan branch fails closed instead of dropping task landings", async () => {
+  const h = await harness("fixer-rewound-branch", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ({ ordinal }) =>
+      ordinal === 1
+        ? verdictReply("REJECT", [{ title: "missing note", severity: "major", file: "README.md" }])
+        : verdictReply("ACCEPT"),
+    integrationFix: async ({ prompt }) => {
+      const checkout = checkoutOf(prompt)
+      await sh(checkout, "git reset -q --hard HEAD~1")
+      await writeFile(join(checkout, "docs", "rewound-note.md"), "Fixed after a rewind.\n")
+      return "Fixed after rewinding."
+    },
+  })
+  const failure = await h.run().then(
+    () => undefined,
+    (thrown: unknown) => thrown,
+  )
+  expect(failure).toBeInstanceOf(Error)
+  expect((failure as Error).message).toContain(`rewrote plan/${PLAN_SLUG}: HEAD `)
+  expect((failure as Error).message).toContain("refusing to commit integration fixes")
+  expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
+    "chore: address integration round",
+  )
+  expect(await lastBaseSubject(h.root)).not.toStartWith("chore: land plan")
+})
+
+test("a plan branch that moves after integration acceptance is refused before completion records or landing", async () => {
+  const h = await harness("moved-after-acceptance", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
+  const record = h.logs.push.bind(h.logs)
+  let accepted = ""
+  h.logs.push = (...lines: string[]): number => {
+    if (lines.some((line) => line.includes("integration review accepted; landing the plan"))) {
+      accepted = execFileSync("git", ["rev-parse", "HEAD"], { cwd: integration }).toString().trim()
+      execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "chore: unreviewed commit"], {
+        cwd: integration,
+      })
+    }
+    return record(...lines)
+  }
+  const failure = await h.run().then(
+    () => undefined,
+    (thrown: unknown) => thrown,
+  )
+  expect(failure).toBeInstanceOf(Error)
+  expect((failure as Error).message).toContain(
+    `not the accepted ${shortOid(accepted)}; refusing to record completion; the plan branch is preserved and nothing was landed`,
+  )
+  expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).toBe("failed")
+  expect(await gitOk(integration, ["log", "--format=%s"])).not.toContain("chore: record completion")
+  expect(await lastBaseSubject(h.root)).not.toStartWith("chore: land plan")
+})
+
+test("a failed activity update after the landed checkpoint never rewrites the landed run", async () => {
+  const h = await harness("landed-activity-failure", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const progress = await import("../src/progress.ts")
+  const original = progress.writeFactoryActivity
+  const write = spyOn(progress, "writeFactoryActivity").mockImplementation(
+    (root, slug, activity) =>
+      activity.stage === "landing" && activity.completed === 1
+        ? Promise.reject(new Error("activity disk full"))
+        : original(root, slug, activity),
+  )
+  try {
+    expect(await h.run()).toStartWith(`completed: plan ${PLAN_SLUG}`)
+  } finally {
+    write.mockRestore()
+  }
+  expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).toBe("landed")
+  expect(h.logs.some((line) => line.includes("landed activity update failed"))).toBe(true)
+  expect(await lastBaseSubject(h.root)).toStartWith("chore: land plan")
+})
+
+test("an amendment architect that loses every replacement session refunds the escalation for the restarted round", async () => {
+  let amendments = 0
+  const h = await harness("amendment-refunded", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    // The restarted round re-reviews the unchanged head through the final delta closure.
+    integration: ({ ordinal }) =>
+      ordinal === 1 ? PROTECTED_CRITERION_REJECT() : verdictReply("ACCEPT"),
+    finalIntegration: PROTECTED_CRITERION_REJECT,
+    amendment: async ({ prompt }) => {
+      amendments++
+      if (amendments <= AMENDMENT_SESSIONS_BEFORE_ROUND_RESTART)
+        throw new Error("Session.NotFoundError: amendment architect deleted")
+      const criterion = criterionFileOf(prompt)
+      await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmended criterion.\n`)
+      return "Applied the owner-authorized amendment."
+    },
+  })
+  await seedOwnerAuthorization(h.root)
+  expect(await h.run()).toStartWith("completed:")
+  expect(amendments).toBe(AMENDMENT_SESSIONS_BEFORE_ROUND_RESTART + 1)
+  expect(h.logs.some((line) => line.includes("the escalation is refunded"))).toBe(true)
+  // The refunded escalation is spent exactly once, by the amendment that was actually judged.
+  expect((await loadCheckpoint(h.root, PLAN_SLUG))?.integration).toMatchObject({
+    amendmentAttempts: 1,
+  })
+  expect(
+    await readFile(join(h.root, PLAN_RECORD_PATH, "tasks", "0101-add-math-functions.md"), "utf8"),
+  ).toContain("Amended criterion.")
+})
+
+test("a task worker that switches its checkout to another branch fails closed before gates, review or landing", async () => {
+  const h = await harness("task-switched-branch", "true", {
+    develop: async ({ prompt }) => {
+      if (prompt.includes("# Task 0101-add-math-functions"))
+        await sh(checkoutOf(prompt), "git switch -q -c other")
+      return devWork(prompt)
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const report = await h.run()
+  expect(report).toStartWith("failed:")
+  expect(report).toContain(
+    `is on branch other, not its owned branch makina/${PLAN_SLUG}/add-math-functions; refusing to run task gates`,
+  )
+  expect(
+    h.api.created.some(
+      (entry) =>
+        String(entry.title).includes("0101-add-math-functions") &&
+        String(entry.title).startsWith("Reviewer:"),
+    ),
+  ).toBe(false)
+  expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
+    "chore: land task add-math-functions",
+  )
+  expect(await lastBaseSubject(h.root)).not.toStartWith("chore: land plan")
 })

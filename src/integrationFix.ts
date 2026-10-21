@@ -1,7 +1,8 @@
 import { join } from "node:path"
-import { slugDir } from "./checkpoint.ts"
+import { planBranchName, slugDir } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
+  assertOwnedBranchCheckout,
   type FactoryDeps,
   finishTrackedSession,
   IntegrationReviewStoppedError,
@@ -106,7 +107,14 @@ async function runIntegrationFixBatches(
   })
 }
 
-/** Apply architect fixes, restore the protected plan record, and commit only when changes remain. */
+/**
+ * Apply architect fixes, restore the protected plan record, and commit only
+ * when changes remain. Fixers hold shell authority, so before the host commits
+ * anything the integration checkout must still be on the plan branch with the
+ * pre-fix head in its history; a branch switch, detached HEAD or history
+ * rewrite fails closed uncommitted, never as a fix a later round would review
+ * while landing merged a different branch tip.
+ */
 export async function integrationFix(
   deps: FactoryDeps,
   options: {
@@ -134,6 +142,7 @@ export async function integrationFix(
   // terminal failure, including exhausted no-reply restarts, keeps the dirty
   // overlay for the guarded integration-edit resume.
   if (failure === undefined || isSessionLostError(failure)) {
+    await assertFixOnPlanBranch(deps, integrationWorktree, before, failure)
     await restorePlanRecord(integrationWorktree, plan.relPath)
     if (!(await statusClean(integrationWorktree))) {
       await commitAll(integrationWorktree, `chore: address integration round ${round} findings`)
@@ -142,6 +151,37 @@ export async function integrationFix(
   if (failure) throw failure
   await finishIntegrationFix(deps, fixStarted)
   return (await revParse(integrationWorktree, "HEAD")) !== before
+}
+
+/**
+ * Refuse to commit fixer work unless the checkout is still on the plan branch
+ * and descends from the pre-fix head. A boundary violation after a session
+ * loss is thrown as an aggregate that names the violation first and carries
+ * the loss only in `errors`, never as `cause`, so the caller never classifies
+ * it as a lost session and restarts the round on a checkout the host no
+ * longer owns.
+ */
+async function assertFixOnPlanBranch(
+  deps: FactoryDeps,
+  integrationWorktree: string,
+  before: string,
+  failure: unknown,
+): Promise<void> {
+  try {
+    await assertOwnedBranchCheckout({
+      worktree: integrationWorktree,
+      branch: planBranchName(deps.plan.slug),
+      subject: "integration checkout",
+      action: "commit integration fixes",
+      since: before,
+    })
+  } catch (error) {
+    if (failure === undefined) throw error
+    throw new AggregateError(
+      [error, failure],
+      `${errorMessage(error)}; the fixer session had also ended: ${errorMessage(failure)}`,
+    )
+  }
 }
 
 /** Publish a fix-pass activity snapshot while the architect works. */

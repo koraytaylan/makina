@@ -8,7 +8,7 @@ import {
   stopRequestReasonSync,
 } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { shortOid } from "./git.ts"
+import { currentBranch, isAncestor, revParse, shortOid } from "./git.ts"
 import { ignoreRejection, noop } from "./noop.ts"
 import { withFrontmatter } from "./plan.ts"
 import { taskPacketRelPath } from "./planPaths.ts"
@@ -46,7 +46,9 @@ import { architectVerificationRules } from "./verification.ts"
  * failed task resets it. A lost host session is not a code failure.
  * `factoryIntegration.ts` reuses the same value for the run-level integration
  * `sessionRecoveries` budget, which is persisted in the checkpoint's
- * integration progress and likewise survives resumes.
+ * integration progress but bounds only consecutive session losses within one
+ * invocation: a successful round resets it, and so does each fresh invocation
+ * (`initializeCheckpoint` in `factory.ts`).
  */
 export const MAX_ROLE_SESSION_RECOVERIES = 3
 
@@ -54,9 +56,10 @@ export const MAX_ROLE_SESSION_RECOVERIES = 3
  * Per-call bound on fresh-session replacements inside one sequential scope: an
  * integration fixer batch, a plan-amendment architect or an integration review
  * scope. The counter is local to that call, resets on every call and resume and
- * is never checkpointed; it sits inside the checkpointed integration
- * `sessionRecoveries` budget ({@link MAX_ROLE_SESSION_RECOVERIES}), which bounds
- * how many times a lost session may restart the whole integration step. Fixer
+ * is never checkpointed; it sits inside the integration `sessionRecoveries`
+ * budget ({@link MAX_ROLE_SESSION_RECOVERIES}), which bounds how many
+ * consecutive times a lost session may restart the whole integration step
+ * within one invocation. Fixer
  * and amendment scopes restart locally on a lost or silent session; a review
  * scope restarts locally only on no reply, and a lost review session falls
  * through to that round-level recovery.
@@ -168,6 +171,42 @@ export function implementingArchitectRules(): PermissionRule[] {
       (action): PermissionRule => ({ action, resource: "*", effect: "deny" }),
     ),
   ]
+}
+
+/**
+ * Require a host-owned checkout to still be on its owned branch and, given
+ * `since`, its HEAD to still descend from that commit, before the host takes
+ * HEAD as that branch's work (a commit, a review pin or a landing). Roles with
+ * shell authority could otherwise switch branches, detach HEAD or rewrite the
+ * branch, so the host would commit, review or land a tree that is not the
+ * branch's reviewed history.
+ * @returns The verified HEAD commit.
+ * @throws {Error} Naming the actual branch or detached HEAD, or the rewritten
+ *   history, and the refused `action`; nothing is committed or restored.
+ */
+export async function assertOwnedBranchCheckout(options: {
+  worktree: string
+  branch: string
+  /** What the checkout is, for example "integration checkout". */
+  subject: string
+  /** What the host refuses to do, for example "commit integration fixes". */
+  action: string
+  since?: string
+}): Promise<string> {
+  const { worktree, branch, subject, action, since } = options
+  const actual = await currentBranch(worktree)
+  if (actual !== branch) {
+    throw new Error(
+      `refused: ${subject} ${worktree} is on ${actual ? `branch ${actual}` : "a detached HEAD"}, not its owned branch ${branch}; refusing to ${action}; stopped-run recovery is required before the run can continue`,
+    )
+  }
+  const head = await revParse(worktree, "HEAD")
+  if (since !== undefined && !(await isAncestor(worktree, since, head))) {
+    throw new Error(
+      `refused: ${subject} ${worktree} rewrote ${branch}: HEAD ${shortOid(head)} no longer descends from ${shortOid(since)}; refusing to ${action}; stopped-run recovery is required before the run can continue`,
+    )
+  }
+  return head
 }
 
 /** Host capabilities and validated inputs for a run rooted on the configured base branch. */
@@ -497,12 +536,14 @@ export type IntegrationRound =
 
 /**
  * An accepted integration names its closing round, the minor findings it
- * accepted as follow-ups, which the host records durably at landing, and the
- * plan contract it was accepted against (amended when an owner-authorized
- * amendment was committed during review); a refusal names its cause.
+ * accepted as follow-ups, which the host records durably at landing, the plan
+ * contract it was accepted against (amended when an owner-authorized
+ * amendment was committed during review) and the exact plan-branch commit the
+ * accepting review pinned (`head`), which landing must build on unchanged; a
+ * refusal names its cause.
  */
 export type IntegrationOutcome =
-  | { ok: true; rounds: number; followUps: Finding[]; plan: Plan }
+  | { ok: true; rounds: number; followUps: Finding[]; plan: Plan; head: string }
   | { ok: false; detail: string }
 
 /** The accepted branch of {@link IntegrationOutcome} that completion records and landing consume. */

@@ -3,6 +3,7 @@ import { ensureGitignore, saveCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { removeBuildDirectory } from "./execution.ts"
 import {
+  assertOwnedBranchCheckout,
   type FactoryDeps,
   type FactoryExecutionState,
   type IntegrationAcceptance,
@@ -13,6 +14,7 @@ import {
 import { integrationReview } from "./factoryIntegration.ts"
 import { pathPresent } from "./fsPath.ts"
 import {
+  branchHead,
   type CleanupStep,
   commitAll,
   currentBranch,
@@ -160,8 +162,39 @@ async function integrateAndLand(
     return `failed: ${recordIssue}`
   }
   await assertLandingBase(deps, checkpoint)
-  await recordPlanCompletion(deps, state, integration)
-  return landCompletedPlan(deps, state, integration)
+  await assertAcceptedPlanHead(deps, state, integration.head, "record completion")
+  const completed = await recordPlanCompletion(deps, state, integration)
+  return landCompletedPlan(deps, state, { ...integration, head: completed })
+}
+
+/**
+ * Require the plan branch tip and the integration checkout's HEAD to be
+ * exactly `expected` (the accepted review head, or the host's completion
+ * commit on it), with the checkout still on the plan branch. Integration
+ * roles hold shell authority, so a branch switch or rewrite would otherwise
+ * land a tree the accepting review never judged.
+ * @throws {Error} Naming the actual tip and the refused `action`; the plan
+ *   branch is preserved and nothing is landed.
+ */
+async function assertAcceptedPlanHead(
+  deps: FactoryDeps,
+  state: FactoryExecutionState,
+  expected: string,
+  action: string,
+): Promise<void> {
+  const { planBranch, integrationWorktree } = state
+  const head = await assertOwnedBranchCheckout({
+    worktree: integrationWorktree,
+    branch: planBranch,
+    subject: "integration checkout",
+    action,
+  })
+  const tip = await branchHead(deps.root, planBranch)
+  if (head !== expected || tip !== expected) {
+    throw new Error(
+      `refused: plan branch ${planBranch} is at ${shortOid(tip)} (integration checkout HEAD ${shortOid(head)}), not the accepted ${shortOid(expected)}; refusing to ${action}; the plan branch is preserved and nothing was landed`,
+    )
+  }
 }
 
 async function stopBeforeIntegration(
@@ -219,12 +252,16 @@ async function planRecordIssue(
     : `the plan record ${plan.relPath} changed during the run — ${issues.join("; ")} — refusing to land ${plan.slug}; the plan branch ${checkpoint.planBranch} is preserved`
 }
 
-/** Commit host-owned completion records on the plan branch before the base-branch landing. */
+/**
+ * Commit host-owned completion records on the plan branch before the
+ * base-branch landing.
+ * @returns The completion commit, the exact plan-branch tip landing must merge.
+ */
 async function recordPlanCompletion(
   deps: FactoryDeps,
   state: FactoryExecutionState,
   integration: IntegrationAcceptance,
-): Promise<void> {
+): Promise<string> {
   const { plan, log } = deps
   const { integrationWorktree, runnable, skipped } = state
   const followUps = followUpEntries(integration.followUps)
@@ -242,7 +279,7 @@ async function recordPlanCompletion(
     `${runnable.length}/${runnable.length}`,
   )
   log(`updated the ${PLAN_ROLLUP_RECORD} roll-up row on the plan branch`)
-  await commitAll(integrationWorktree, `chore: record completion of ${plan.slug}`)
+  return commitAll(integrationWorktree, `chore: record completion of ${plan.slug}`)
 }
 
 /** A long implementation must never discard user edits or land against a different base checkout. */
@@ -259,8 +296,11 @@ async function assertLandingBase(deps: FactoryDeps, checkpoint: Checkpoint): Pro
 }
 
 /**
- * Land the completed plan, persist the landed phase, then remove its
- * integration checkout and branch as logged best-effort cleanup.
+ * Land exactly the verified completion commit (`integration.head`), persist
+ * the landed phase, then remove its integration checkout and branch as logged
+ * best-effort cleanup. Nothing after the landed checkpoint may throw: the base
+ * already holds the landing, so a later failure is logged, never reported as
+ * a failed or stopped run.
  */
 async function landCompletedPlan(
   deps: FactoryDeps,
@@ -282,6 +322,7 @@ async function landCompletedPlan(
     .map((task) => formatLandedTask(task, checkpoint))
     .join("\n")
   await assertLandingBase(deps, checkpoint)
+  await assertAcceptedPlanHead(deps, state, integration.head, "land the plan")
   await mergePlan({
     root,
     strategy: config.landStrategy,
@@ -300,13 +341,17 @@ async function landCompletedPlan(
   checkpoint.phase = "landed"
   await saveCheckpoint(root, checkpoint)
   await cleanUpLandedPlan(deps, planBranch, integrationWorktree)
-  await publishActivity(deps, {
-    stage: "landing",
-    label: "landing plan",
-    completed: 1,
-    total: 1,
-    startedAt: landingStarted,
-  })
+  try {
+    await publishActivity(deps, {
+      stage: "landing",
+      label: "landing plan",
+      completed: 1,
+      total: 1,
+      startedAt: landingStarted,
+    })
+  } catch (error) {
+    deps.log(`Factory ${plan.slug}: landed activity update failed: ${errorMessage(error)}`)
+  }
   try {
     await migrateLocalSettings(root)
   } catch (error) {
@@ -391,21 +436,23 @@ async function mergePlan(options: {
   const { root, strategy, gates, planBranch, plan, runnable, skipped, integration, taskLines } =
     options
   const followUps = followUpSection(integration.followUps)
+  // The verified commit is merged, never the branch name, so the landing is exactly what was checked.
+  const { head } = integration
   if (strategy === "merge") {
     await gitOk(root, [
       "merge",
       "--no-ff",
-      planBranch,
+      head,
       "-m",
       `chore: merge plan ${plan.slug}`,
       ...(followUps ? ["-m", followUps.trimEnd()] : []),
     ])
     return
   }
-  await gitOk(root, ["merge", "--squash", planBranch])
+  await gitOk(root, ["merge", "--squash", head])
   await commitSquashedPlan(
     root,
-    planBranch,
+    { planBranch, head },
     `chore: land plan ${plan.slug}\n\nPlan ${plan.relPath} executed by the makina factory: ${runnable.length} task(s) landed, integration review closed after ${integration.rounds} round(s)${skipped.length > 0 ? `, ${skipped.length} gated task(s) skipped` : ""}.\n\nTasks:\n${taskLines}\n\nGates:\n${gates.map((gate) => `- ${gate.name}: ${gate.command}`).join("\n")}\n${followUps ? `\n${followUps}` : ""}`,
   )
 }
@@ -417,19 +464,20 @@ async function diffPaths(root: string, args: string[]): Promise<string[]> {
 }
 
 /**
- * Commit exactly the plan's squash-staged changes in the base checkout. Unlike
- * `git add -A`, this never sweeps untracked or modified local files into the
- * landing; a force-staged local settings file the plan did not change is
- * unstaged while its working copy is kept, and any other index drift fails
- * closed before a commit is written.
+ * Commit exactly the squash-staged changes of the verified plan `head` in the
+ * base checkout. Unlike `git add -A`, this never sweeps untracked or modified
+ * local files into the landing; a force-staged local settings file the plan
+ * did not change is unstaged while its working copy is kept, and any other
+ * index drift fails closed before a commit is written.
  * @throws {Error} When the staged paths differ from the plan branch's changes.
  */
 async function commitSquashedPlan(
   root: string,
-  planBranch: string,
+  landing: { planBranch: string; head: string },
   message: string,
 ): Promise<void> {
-  const planPaths = new Set(await diffPaths(root, ["HEAD", planBranch]))
+  const { planBranch, head } = landing
+  const planPaths = new Set(await diffPaths(root, ["HEAD", head]))
   let staged = await diffPaths(root, ["--cached"])
   if (staged.includes(LOCAL_FACTORY_SETTINGS) && !planPaths.has(LOCAL_FACTORY_SETTINGS)) {
     await gitOk(root, ["restore", "--staged", "--", LOCAL_FACTORY_SETTINGS])

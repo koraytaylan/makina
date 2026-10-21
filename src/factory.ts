@@ -140,11 +140,7 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   }
   const outcome = (async () => {
     try {
-      // A fresh run may move the base before its plan branch exists; a resumed
-      // run must never add a base commit because saved landings pin that base.
-      if (!(await loadCheckpoint(deps.root, deps.plan.slug))) {
-        await migrateLocalSettings(deps.root)
-      }
+      if (await freshRunWithoutBranch(deps)) await migrateLocalSettings(deps.root)
       const result = await runLockedFactory(runDeps)
       const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
       return `${result}${warnings.length > 0 ? `\nActivity delivery warning(s): ${warnings.join("; ")}` : ""}`
@@ -396,6 +392,8 @@ async function runLockedFactory(deps: FactoryDeps): Promise<string> {
   try {
     return await runActiveFactory(deps, checkpoint, planBranch, integrationWorktree)
   } catch (error) {
+    // The base already holds a landed plan; a late failure must never rewrite it as failed or stopped.
+    if (checkpoint.phase === "landed") throw error
     if (await runStopRequested(deps)) {
       await persistStop(deps, checkpoint, concurrentFailure(error, deps.signal))
       return stoppedCheckpointReport(deps, checkpoint)
@@ -473,6 +471,23 @@ function stoppedCheckpointReport(deps: FactoryDeps, checkpoint: Checkpoint): str
     ? `; ${progress.rounds} integration round(s) attempted${lastIntegrationAction(checkpoint)}`
     : ""
   return `stopped safely: ${landed}/${runnable.length} task(s) landed${attempted}; reason: ${checkpoint.stopReason}; the plan is not landed — the plan branch ${checkpoint.planBranch} is preserved; resume with /makina-implement ${deps.plan.slug}`
+}
+
+/**
+ * Whether the local settings migration may commit on the base: only before a
+ * run exists at all, with no checkpoint, no leftover plan branch and no
+ * integration checkout. A resumed run must never add a base commit because
+ * saved landings pin that base, and a leftover branch is judged against the
+ * base a fresh checkpoint pins, so moving the base first would refuse the run
+ * after an unrequested base commit. A skipped migration runs after landing.
+ */
+async function freshRunWithoutBranch(deps: FactoryDeps): Promise<boolean> {
+  const { root, plan } = deps
+  return !(
+    (await loadCheckpoint(root, plan.slug)) ||
+    (await branchExists(root, planBranchName(plan.slug))) ||
+    (await pathPresent(integrationWorktreePath(root, plan.slug)))
+  )
 }
 
 /** Reuse only matching run ownership and persist the new invoking session. */

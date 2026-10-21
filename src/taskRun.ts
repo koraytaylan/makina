@@ -11,6 +11,7 @@ import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { removeBuildDirectory } from "./execution.ts"
 import {
+  assertOwnedBranchCheckout,
   developerRules,
   type FactoryDeps,
   finishTrackedSession,
@@ -668,6 +669,7 @@ async function advanceTaskStage(
     case "land": {
       if (!state.accepted)
         throw new Error("refused: landing requires independent review acceptance")
+      await assertOwnedTaskBranch(state.context, "land the task")
       if (
         (await revParse(state.context.worktree, "HEAD")) !== state.acceptedHead ||
         !(await statusClean(state.context.worktree))
@@ -880,6 +882,8 @@ async function retryAssignedArchitect(
 }
 
 async function advanceTaskGates(state: TaskDriveState): Promise<TaskProgress> {
+  // Catch a role's branch switch before any gate or review spend.
+  await assertOwnedTaskBranch(state.context, "run task gates")
   const results = await runTaskGates(state.context)
   const evidence = results.map((result) => result.output).join("\n")
   if (results.every((result) => result.passed)) {
@@ -996,6 +1000,8 @@ interface TaskReview {
 async function requestTaskReview(context: TaskRunContext, instructions = ""): Promise<TaskReview> {
   const { deps, task, worktree, checkpoint, tstate } = context
   const { config, invokingSessionID, log, plan, root } = deps
+  // The host commits the review snapshot on HEAD, so HEAD must be the owned branch.
+  await assertOwnedTaskBranch(context, "submit the task for review")
   await restorePlanRecord(worktree, plan.relPath)
   await writeTaskStatus(worktree, plan, task, { status: "in_review" })
   if (!(await statusClean(worktree))) {
@@ -1009,7 +1015,7 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
     planPath: plan.relPath,
   })
   const { diff, head: reviewedHead } = review
-  const pinned = await pinnedReviewCheckout(worktree, reviewedHead)
+  const pinned = await pinnedReviewCheckout(context, reviewedHead)
   const model = resolvedRoleModel(config, "reviewer")
   log(
     `task ${task.id}: review round ${tstate.reviewAttempts + 1} — a fresh read-only subagent on ${model} judges the diff`,
@@ -1052,14 +1058,37 @@ const READ_ONLY_REVIEW_CHANGED =
   "Read-only task reviewer changed the checkout; review and prior proofs are invalid"
 
 /**
+ * Require the task checkout to be on its owned task branch before the host
+ * takes HEAD as the task's work. Landing merges what that branch holds, so a
+ * role that switched branches or detached HEAD would otherwise have one tree
+ * reviewed while another landed.
+ */
+async function assertOwnedTaskBranch(context: TaskRunContext, action: string): Promise<void> {
+  await assertOwnedBranchCheckout({
+    worktree: context.worktree,
+    branch: context.taskBranch,
+    subject: `task ${context.task.id} checkout`,
+    action,
+  })
+}
+
+/**
  * Capture the reviewed checkout before any reviewer session exists; it must be
- * clean at the reviewed snapshot commit, or the review cannot start.
+ * clean on the owned task branch at the reviewed snapshot commit, or the
+ * review cannot start. A branch mismatch is refused on its own, naming the
+ * actual branch, because no reviewer has run yet to blame.
  */
 async function pinnedReviewCheckout(
-  worktree: string,
+  context: TaskRunContext,
   reviewedHead: string,
 ): Promise<CheckoutState> {
+  const { worktree, taskBranch, task } = context
   const pinned = await checkoutState(worktree)
+  if (pinned.branch !== taskBranch) {
+    throw new Error(
+      `refused: task ${task.id} checkout ${worktree} is on ${pinned.branch ? `branch ${pinned.branch}` : "a detached HEAD"}, not its owned branch ${taskBranch}; refusing to review work outside the task branch`,
+    )
+  }
   if (pinned.head !== reviewedHead || !pinned.clean) throw new Error(READ_ONLY_REVIEW_CHANGED)
   return pinned
 }
@@ -1213,12 +1242,13 @@ async function attemptTaskLanding(
 ): Promise<{ kind: "retry" } | { kind: "landed"; oid: string }> {
   const { checkpoint, task, serialized } = options
   const integrationWorktree = checkpoint.integrationWorktree
-  const taskBranch = checkpoint.tasks[task.id].branch
   const worktree = checkpoint.tasks[task.id].worktree
   const oid = await serialized(async () => {
-    const result = await mergeBranch(integrationWorktree, taskBranch, `chore: land task ${task.id}`)
+    const taskOid = await verifiedTaskRevision(deps, options)
+    // The verified commit is merged, never the branch name, so merged_as names exactly what landed.
+    const result = await mergeBranch(integrationWorktree, taskOid, `chore: land task ${task.id}`)
     if (result.code === 0) {
-      return finishTaskLanding(deps, options)
+      return finishTaskLanding(deps, options, taskOid)
     }
     if (result.conflicts.length === 0) {
       // A merge Git started but refused to commit (a rejecting pre-merge-commit
@@ -1255,16 +1285,47 @@ async function attemptTaskLanding(
 }
 
 /**
- * Record the task revision and done status on the plan branch and persist the
- * matching checkpoint completion. Only this record runs inside the landing
- * serializer; checkout cleanup follows outside it.
+ * The task revision a landing may merge: the owned task branch's head, which
+ * the task checkout must still have checked out. A checkout on another branch
+ * or a detached HEAD fails closed before any merge.
+ * @throws {Error} Naming the actual branch, or both commits when the branch
+ *   head and the checkout's HEAD differ.
  */
-async function finishTaskLanding(deps: FactoryDeps, options: TaskLandingOptions): Promise<string> {
+async function verifiedTaskRevision(
+  deps: FactoryDeps,
+  options: TaskLandingOptions,
+): Promise<string> {
+  const { checkpoint, task } = options
+  const { branch, worktree } = checkpoint.tasks[task.id]
+  const head = await assertOwnedBranchCheckout({
+    worktree,
+    branch,
+    subject: `task ${task.id} checkout`,
+    action: "land the task",
+  })
+  const tip = await branchHead(deps.root, branch)
+  if (tip !== head) {
+    throw new Error(
+      `refused: task ${task.id} branch ${branch} is at ${shortOid(tip)} but its checkout HEAD is ${shortOid(head)}; refusing to land the task`,
+    )
+  }
+  return tip
+}
+
+/**
+ * Record the merged task revision and done status on the plan branch and
+ * persist the matching checkpoint completion. Only this record runs inside
+ * the landing serializer; checkout cleanup follows outside it.
+ */
+async function finishTaskLanding(
+  deps: FactoryDeps,
+  options: TaskLandingOptions,
+  taskOid: string,
+): Promise<string> {
   const { root, plan, log } = deps
   const { checkpoint, task } = options
   const integrationWorktree = checkpoint.integrationWorktree
   const tstate = checkpoint.tasks[task.id]
-  const taskOid = await revParse(tstate.worktree, "HEAD")
   await writeTaskStatus(integrationWorktree, plan, task, landedTaskUpdates(taskOid))
   await commitAll(integrationWorktree, `chore: record landing of ${task.id}`)
   tstate.stage = "done"

@@ -1,4 +1,5 @@
 import { join } from "node:path"
+import { type CheckoutState, checkoutState, restoreCheckout } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -16,7 +17,7 @@ import {
   runStopRequested,
   spawnTrackedSession,
 } from "./factoryContext.ts"
-import { git, gitOk, revParse, shortOid } from "./git.ts"
+import { currentBranch, git, gitOk, revParse, shortOid } from "./git.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
 import { loadPlan } from "./plan.ts"
 import { integrationChecks } from "./planChecks.ts"
@@ -24,7 +25,7 @@ import { planAuthorizationPath, planAuthorizationRelPath } from "./planPaths.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import { planAmendmentPacket } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
-import { promptAndExtract, roleMilestone } from "./sessions.ts"
+import { isSessionLostError, promptAndExtract, roleMilestone } from "./sessions.ts"
 import { MAX_ROLE_SUMMARY_CHARACTERS } from "./taskOrchestrator.ts"
 import type { Checkpoint, Finding, IntegrationProgress, Plan } from "./types.ts"
 import { findingPath } from "./verdict.ts"
@@ -75,14 +76,26 @@ export async function protectedRecordBlock(options: {
       `the approved plan revision ${shortOid(approved)} has no owner authorization record at ${planAuthorizationRelPath(deps.plan.relPath)}`,
     )
   }
+  const before = await checkoutState(integrationWorktree)
   await recordAmendmentEscalation({ deps, checkpoint, round, progress }, title)
-  const amended = await amendApprovedPlan({
-    deps,
-    checkpoint,
-    integrationWorktree,
-    round,
-    findings: protectedFindings,
-  })
+  let amended: PlanAmendmentResult
+  try {
+    amended = await amendApprovedPlan({
+      deps,
+      checkpoint,
+      integrationWorktree,
+      round,
+      findings: protectedFindings,
+      before,
+    })
+  } catch (error) {
+    await refundInterruptedEscalation(
+      { deps, checkpoint, integrationWorktree, progress },
+      before,
+      error,
+    )
+    throw error
+  }
   if (amended.rejected) return blockedPlanAmendment(deps, round, title, amended.rejected)
   if (amended.plan) {
     return {
@@ -124,6 +137,52 @@ async function recordAmendmentEscalation(
     protectedRecord: true,
     amendment: true,
   })
+}
+
+/**
+ * A host boundary violation by the amendment architect that the host could not
+ * undo; it always keeps the run's one escalation spent.
+ */
+class PlanAmendmentBoundaryError extends Error {}
+
+/**
+ * Refund the run's escalation when the amendment was never judged: the
+ * architect's session was lost after its in-call replacements were used up, or
+ * a run stop interrupted it. The pre-escalation checkout is restored first, so
+ * no partial amendment survives into the restarted round or a resumed run; the
+ * refund is persisted only when that restore is verified. A boundary violation
+ * or any other failure keeps the escalation spent, so one escalation per run
+ * still holds and a misbehaving architect cannot loop.
+ */
+async function refundInterruptedEscalation(
+  options: {
+    deps: FactoryDeps
+    checkpoint: Checkpoint
+    integrationWorktree: string
+    progress: IntegrationProgress
+  },
+  before: CheckoutState,
+  error: unknown,
+): Promise<void> {
+  const { deps, checkpoint, integrationWorktree, progress } = options
+  if (error instanceof PlanAmendmentBoundaryError) return
+  const interrupted =
+    isSessionLostError(error) ||
+    error instanceof IntegrationReviewStoppedError ||
+    deps.signal?.aborted === true ||
+    (await runStopRequested(deps))
+  if (!interrupted) return
+  if (
+    !(
+      before.clean && (await restoreCheckout(integrationWorktree, before, { allowDetached: false }))
+    )
+  )
+    return
+  progress.amendmentAttempts = Math.max(0, (progress.amendmentAttempts ?? 0) - 1)
+  await saveCheckpoint(deps.root, checkpoint)
+  deps.log(
+    `amendment escalation interrupted before the architect's result was judged (${errorMessage(error)}); the escalation is refunded and the checkout restored to ${shortOid(before.head)}`,
+  )
 }
 
 /**
@@ -187,7 +246,9 @@ interface PlanAmendmentResult {
  * Run one architect in the integration checkout and commit only an authorized
  * plan-record change. The owner authorization record is read-only: any edit to
  * it discards the whole uncommitted amendment and leaves the approved revision
- * where it was.
+ * where it was. Every replacement architect is judged against the same
+ * pre-escalation checkout `before`, so a commit by a lost predecessor is
+ * still caught.
  */
 function amendApprovedPlan(options: {
   deps: FactoryDeps
@@ -195,8 +256,9 @@ function amendApprovedPlan(options: {
   integrationWorktree: string
   round: number
   findings: Finding[]
+  before: CheckoutState
 }): Promise<PlanAmendmentResult> {
-  const { deps, checkpoint, integrationWorktree, round, findings } = options
+  const { deps, checkpoint, integrationWorktree, round, findings, before } = options
   const { api, plan, config, invokingSessionID, log } = deps
   const archModel = resolvedRoleModel(config, "architect")
   const packet = planAmendmentPacket({
@@ -211,7 +273,6 @@ function amendApprovedPlan(options: {
     // A run stop observed before a (replacement) architect exists never spawns one.
     deps.signal?.throwIfAborted()
     if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
-    const head = await revParse(integrationWorktree, "HEAD")
     const sessionId = await spawnTrackedSession(deps, {
       parentID: invokingSessionID,
       title: `Architect: plan amendment — round ${round}`,
@@ -231,7 +292,7 @@ function amendApprovedPlan(options: {
       )
       return await settlePlanAmendment(
         { deps, checkpoint, integrationWorktree, round },
-        head,
+        before,
         report,
       )
     } catch (error) {
@@ -248,11 +309,13 @@ function amendApprovedPlan(options: {
 
 /**
  * Judge an amendment architect's finished turn against the host boundaries:
- * HEAD must not move, edits must stay inside the plan record, the owner
- * authorization record must be untouched, and the amended record must load
- * with the same task ids and runnable set; only then does the host commit the
- * change, move the approved plan revision to it and return the amended plan
- * that later rounds must judge against.
+ * the branch and HEAD must not move, edits must stay inside the plan record,
+ * the owner authorization record must be untouched, and the amended record
+ * must load with the same task ids and runnable set; only then does the host
+ * commit the change, move the approved plan revision to it and return the
+ * amended plan that later rounds must judge against. A moved checkout or an
+ * edit outside the record is discarded by restoring `before` and refused
+ * uncommitted, so no smuggled edit survives for a later resume to preserve.
  */
 async function settlePlanAmendment(
   options: {
@@ -261,15 +324,18 @@ async function settlePlanAmendment(
     integrationWorktree: string
     round: number
   },
-  head: string,
+  before: CheckoutState,
   report: string,
 ): Promise<PlanAmendmentResult> {
   const { deps, checkpoint, integrationWorktree, round } = options
   const { plan } = deps
-  if ((await revParse(integrationWorktree, "HEAD")) !== head) {
-    throw new Error("Plan amendment architect moved HEAD; only the host commits amendments")
+  const moved = await movedCheckout(integrationWorktree, before)
+  if (moved) return discardBoundaryViolation(integrationWorktree, before, report, moved)
+  const outside = await pathsOutsidePlanRecord(integrationWorktree, plan.relPath)
+  if (outside.length > 0) {
+    const violation = `changed paths outside the plan record: ${outside.join(", ")}`
+    return discardBoundaryViolation(integrationWorktree, before, report, violation)
   }
-  await assertOnlyPlanRecordChanges(integrationWorktree, plan.relPath)
   if (await authorizationRecordChanged(integrationWorktree, plan)) {
     await restorePlanRecord(integrationWorktree, plan.relPath)
     return {
@@ -337,25 +403,63 @@ async function authorizationRecordChanged(
   return status !== ""
 }
 
+/** Name a checkout's branch, or its detached HEAD, for a refusal. */
+function branchLabel(branch: string): string {
+  return branch ? `branch ${branch}` : "a detached HEAD"
+}
+
+/** Describe how the architect moved the checkout's branch or HEAD, or nothing when it did not. */
+async function movedCheckout(worktree: string, before: CheckoutState): Promise<string | undefined> {
+  const branch = await currentBranch(worktree)
+  if (branch !== before.branch) {
+    return `switched the integration checkout from ${branchLabel(before.branch)} to ${branchLabel(branch)}; only the host moves the plan branch`
+  }
+  const head = await revParse(worktree, "HEAD")
+  if (head !== before.head) {
+    return `moved HEAD from ${shortOid(before.head)} to ${shortOid(head)}; only the host commits amendments`
+  }
+  return undefined
+}
+
 /**
- * A plan amendment may not smuggle in implementation or evidence edits. Paths
- * are read NUL-delimited and untrimmed, so quoted or whitespace-bearing names
- * are judged literally rather than as Git's display form.
+ * Undo a boundary violation by restoring the clean pre-escalation checkout and
+ * refuse the amendment uncommitted; the escalation stays spent.
+ * @throws {PlanAmendmentBoundaryError} When the checkout was not clean before
+ *   the escalation or the verified restore fails, leaving it for stopped-run
+ *   recovery (fail closed).
  */
-async function assertOnlyPlanRecordChanges(worktree: string, planRelPath: string): Promise<void> {
+async function discardBoundaryViolation(
+  worktree: string,
+  before: CheckoutState,
+  report: string,
+  violation: string,
+): Promise<PlanAmendmentResult> {
+  if (before.clean && (await restoreCheckout(worktree, before, { allowDetached: false }))) {
+    return {
+      report,
+      rejected: `the architect ${violation}, so the amendment was discarded uncommitted and the checkout restored to ${shortOid(before.head)}`,
+    }
+  }
+  throw new PlanAmendmentBoundaryError(
+    `Plan amendment architect ${violation}; the integration checkout could not be restored to ${shortOid(before.head)}, so it is left for stopped-run recovery`,
+  )
+}
+
+/**
+ * Every path a plan amendment changed outside the plan record: it may not
+ * smuggle in implementation or evidence edits. Paths are read NUL-delimited
+ * and untrimmed, so quoted or whitespace-bearing names are judged literally
+ * rather than as Git's display form.
+ */
+async function pathsOutsidePlanRecord(worktree: string, planRelPath: string): Promise<string[]> {
   const [modified, untracked] = await Promise.all([
     // Without rename pairing, a staged move into the record also lists its deleted source.
     gitOk(worktree, ["diff", "--name-only", "--no-renames", "-z", "HEAD"]),
     gitOk(worktree, ["ls-files", "--others", "--exclude-standard", "-z"]),
   ])
-  const outside = [...modified.split("\0"), ...untracked.split("\0")]
+  return [...modified.split("\0"), ...untracked.split("\0")]
     .filter(Boolean)
     .filter((path) => path !== planRelPath && !path.startsWith(`${planRelPath}/`))
-  if (outside.length > 0) {
-    throw new Error(
-      `Plan amendment architect changed paths outside the plan record: ${outside.join(", ")}`,
-    )
-  }
 }
 
 /** An order-independent key of a plan's task ids, or of its runnable (ungated) ids only. */
