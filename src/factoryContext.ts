@@ -388,6 +388,24 @@ export function publishActivity(deps: FactoryDeps, input: ActivityInput): Promis
   return writeRunActivity(deps, factoryActivity(input))
 }
 
+/**
+ * Publish a progress-only activity snapshot without letting a failed dashboard
+ * write fail the host work it reports: the failure is logged with `what` and
+ * swallowed. The write stays awaited so this plan's activity queue keeps its
+ * issue order.
+ */
+export async function publishProgress(
+  deps: FactoryDeps,
+  input: ActivityInput,
+  what = "activity",
+): Promise<void> {
+  try {
+    await publishActivity(deps, input)
+  } catch (error) {
+    deps.log(`Factory ${deps.plan.slug}: ${what} update failed: ${errorMessage(error)}`)
+  }
+}
+
 /** Minor observations are recorded follow-ups; blockers and majors must be fixed. */
 export function blockingFindings(findings: Finding[]): Finding[] {
   return findings.filter((finding) => finding.severity !== "minor")

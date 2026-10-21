@@ -9,7 +9,7 @@ import {
   implementingArchitectRules,
   isRecoverableRoleSession,
   MAX_SCOPE_SESSION_RESTARTS,
-  publishActivity,
+  publishProgress,
   resolvedRoleModel,
   roleSessionLossLabel,
   roleTurnOptions,
@@ -186,7 +186,7 @@ async function assertFixOnPlanBranch(
 
 /** Publish a fix-pass activity snapshot while the architect works. */
 async function beginIntegrationFix(deps: FactoryDeps, started: number): Promise<void> {
-  await publishActivity(deps, {
+  await publishProgress(deps, {
     stage: "fix",
     label: "applying integration fixes",
     completed: 0,
@@ -197,7 +197,7 @@ async function beginIntegrationFix(deps: FactoryDeps, started: number): Promise<
 
 /** Mark the fix pass complete only after its worktree changes are committed. */
 async function finishIntegrationFix(deps: FactoryDeps, started: number): Promise<void> {
-  await publishActivity(deps, {
+  await publishProgress(deps, {
     stage: "fix",
     label: "applying integration fixes",
     completed: 1,

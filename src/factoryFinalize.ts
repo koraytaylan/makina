@@ -8,7 +8,7 @@ import {
   type FactoryExecutionState,
   type IntegrationAcceptance,
   persistStop,
-  publishActivity,
+  publishProgress,
   runStopRequested,
 } from "./factoryContext.ts"
 import { integrationReview } from "./factoryIntegration.ts"
@@ -346,7 +346,7 @@ async function landCompletedPlan(
   const { root, plan, config } = deps
   const { checkpoint, planBranch, integrationWorktree, runnable, skipped, statuses } = state
   const landingStarted = Date.now()
-  await publishActivity(deps, {
+  await publishProgress(deps, {
     stage: "landing",
     label: "landing plan",
     completed: 0,
@@ -377,17 +377,11 @@ async function landCompletedPlan(
   checkpoint.phase = "landed"
   await saveCheckpoint(root, checkpoint)
   await cleanUpLandedPlan(deps, planBranch, integrationWorktree)
-  try {
-    await publishActivity(deps, {
-      stage: "landing",
-      label: "landing plan",
-      completed: 1,
-      total: 1,
-      startedAt: landingStarted,
-    })
-  } catch (error) {
-    deps.log(`Factory ${plan.slug}: landed activity update failed: ${errorMessage(error)}`)
-  }
+  await publishProgress(
+    deps,
+    { stage: "landing", label: "landing plan", completed: 1, total: 1, startedAt: landingStarted },
+    "landed activity",
+  )
   try {
     await migrateLocalSettings(root)
   } catch (error) {

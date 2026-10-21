@@ -7596,6 +7596,43 @@ test("a failed activity update after the landed checkpoint never rewrites the la
   expect(await lastBaseSubject(h.root)).toStartWith("chore: land plan")
 })
 
+test("failed pre-landing activity updates are logged and never fail an accepted run", async () => {
+  const h = await harness("pre-landing-activity-failure", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const progress = await import("../src/progress.ts")
+  const original = progress.writeFactoryActivity
+  const rejected: string[] = []
+  const write = spyOn(progress, "writeFactoryActivity").mockImplementation(
+    (root, slug, activity) => {
+      // Detached reporter snapshots share these stages; they swallow their own
+      // failures silently, so only the awaited host snapshots are counted below.
+      if (
+        activity.completed === 0 &&
+        (activity.stage === "gates" || activity.stage === "landing")
+      ) {
+        rejected.push(activity.stage)
+        return Promise.reject(new Error("activity disk full"))
+      }
+      return original(root, slug, activity)
+    },
+  )
+  try {
+    expect(await h.run()).toStartWith(`completed: plan ${PLAN_SLUG}`)
+  } finally {
+    write.mockRestore()
+  }
+  expect(rejected).toEqual(expect.arrayContaining(["gates", "landing"]))
+  expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).toBe("landed")
+  const logged = h.logs.filter((line) =>
+    line.includes(`Factory ${PLAN_SLUG}: activity update failed: activity disk full`),
+  )
+  expect(logged.length).toBeGreaterThanOrEqual(2)
+  expect(await lastBaseSubject(h.root)).toStartWith("chore: land plan")
+})
+
 test("an amendment architect that loses every replacement session refunds the escalation for the restarted round", async () => {
   let amendments = 0
   const h = await harness("amendment-refunded", "true", {

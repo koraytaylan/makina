@@ -15,7 +15,7 @@ import {
   type IntegrationRound,
   type IntegrationRoundOptions,
   MAX_SCOPE_SESSION_RESTARTS,
-  publishActivity,
+  publishProgress,
   repairFactoryPlanRecord,
   resolvedRoleModel,
   roleTurnOptions,
@@ -82,7 +82,7 @@ async function beginIntegrationGates(
   gates: Gate[],
   started: number,
 ): Promise<void> {
-  await publishActivity(deps, {
+  await publishProgress(deps, {
     stage: "gates",
     label: "integration gates",
     completed: 0,
@@ -111,7 +111,7 @@ async function runIntegrationGateSweep(options: {
   await beginIntegrationGates(deps, round, gates, started)
   const before = await checkoutState(integrationWorktree)
   const gateResults = await sweepGates(deps, integrationWorktree, gates, { round, started })
-  await publishActivity(deps, {
+  await publishProgress(deps, {
     stage: "gates",
     label: "integration gates",
     completed: gateResults.filter((result) => result.passed).length,
@@ -671,7 +671,7 @@ async function runDeltaReview(
         : `Incremental delta review: prior independent reviews covered ${shortOid(checkpoint.base)}..${shortOid(reviewBase)}; this round reviews only ${shortOid(reviewBase)}..${shortOid(reviewedHead)} after a fix pass. Verify every open finding below and inspect actual source for interactions with the previously reviewed code.`,
   })
   const reviewStarted = Date.now()
-  await publishActivity(deps, {
+  await publishProgress(deps, {
     stage: "review",
     label: "independent review",
     completed: 0,
@@ -912,7 +912,7 @@ async function finalIntegrationVerdict(input: {
   const id = sha256Hex(packet)
   const started = Date.now()
   const reporter = integrationReviewReporter(deps, round, started)
-  await publishActivity(deps, {
+  await publishProgress(deps, {
     stage: "review",
     label: FINAL_REVIEW_LABEL,
     completed: 0,
@@ -933,7 +933,7 @@ async function finalIntegrationVerdict(input: {
     snapshot,
     reporter,
   })
-  await publishActivity(deps, {
+  await publishProgress(deps, {
     stage: "review",
     label: FINAL_REVIEW_LABEL,
     completed: 1,
