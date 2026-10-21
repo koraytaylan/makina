@@ -26,6 +26,7 @@ import { integrationGateReporter, integrationReviewReporter } from "./factoryRep
 import { type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {
   changedPathListing,
+  currentBranch,
   diffOmittingLockfiles,
   gitOk,
   revParse,
@@ -310,7 +311,7 @@ async function gateByproductsAfterRepair(
   if (before.gateHead !== before.head || head === before.head) {
     return gateCheckoutMutation(worktree, before, gates, results)
   }
-  const branch = (await gitOk(worktree, ["branch", "--show-current"])).trim()
+  const branch = await currentBranch(worktree)
   if (branch === before.branch && (await statusClean(worktree))) return
   return restoredGateMutation({
     worktree,
@@ -341,7 +342,7 @@ async function restoreCleanCommit(
     await gitOk(worktree, ["clean", "-fd"])
     return (
       (await revParse(worktree, "HEAD")) === head &&
-      (await gitOk(worktree, ["branch", "--show-current"])).trim() === branch &&
+      (await currentBranch(worktree)) === branch &&
       (await statusClean(worktree))
     )
   } catch {
