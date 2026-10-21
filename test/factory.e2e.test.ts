@@ -12,7 +12,7 @@ import { afterEach, expect, spyOn, test } from "bun:test"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { execFile, execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
-import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -4291,6 +4291,43 @@ test("the final delta-closure review receives instructions for collateral paths 
   expect(fixes).toBe(2)
   expect(finalPrompts).toHaveLength(1)
   expect(finalPrompts[0]).toContain(join("collateral", "AGENTS.md"))
+})
+
+test("the final delta-closure review receives instructions governing the old location of a moved file", async () => {
+  let fixes = 0
+  const finalPrompts: string[] = []
+  const h = await harness("final-review-renamed-instructions", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ({ ordinal }) =>
+      ordinal === 1
+        ? verdictReply("REJECT", [{ title: "move the legacy note", severity: "blocker" }])
+        : verdictReply("ACCEPT"),
+    integrationFix: async ({ prompt }) => {
+      fixes++
+      const checkout = checkoutOf(prompt)
+      // A pure move: rename detection would list only docs/legacy-note.md.
+      await rename(join(checkout, "legacy", "note.md"), join(checkout, "docs", "legacy-note.md"))
+      return "Fixed."
+    },
+    finalIntegration: ({ prompt }) => {
+      finalPrompts.push(prompt)
+      return finalVerdictReply(prompt)
+    },
+  })
+  // No task touches legacy/, so only the moved file's old path can name its instructions.
+  await mkdir(join(h.root, "legacy"), { recursive: true })
+  await writeFile(join(h.root, "legacy", "AGENTS.md"), "# Legacy rules\n")
+  await writeFile(
+    join(h.root, "legacy", "note.md"),
+    "A legacy note that moves verbatim.\nIt keeps every line.\n",
+  )
+  await sh(h.root, "git add legacy && git commit -qm 'chore: add legacy notes'")
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  expect(fixes).toBe(1)
+  expect(finalPrompts).toHaveLength(1)
+  expect(finalPrompts[0]).toContain(join("legacy", "AGENTS.md"))
 })
 
 test("integration gate byproducts are discarded, never reviewed or committed, and a repeat blocks", async () => {

@@ -746,7 +746,7 @@ async function completeIncrementalReview(input: {
   progress: IntegrationProgress
 }): Promise<CheckedVerdict> {
   const { options, reviewedHead, snapshot, gatesOutput, progress } = input
-  const { deps, checkpoint, integrationWorktree, round } = options
+  const { deps, checkpoint, integrationWorktree } = options
   try {
     const final = await finalIntegrationVerdict({
       options,
@@ -877,7 +877,9 @@ async function collectReviewInstructions(
   base: string,
   head: string,
 ): Promise<InstructionFiles> {
-  const changedPaths = (await gitOk(worktree, ["diff", "--name-only", "-z", base, head]))
+  const changedPaths = (
+    await gitOk(worktree, ["diff", "--name-only", "--no-renames", "-z", base, head])
+  )
     .split("\0")
     .filter(Boolean)
   return collectInstructionFiles(worktree, [
