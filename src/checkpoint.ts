@@ -18,6 +18,7 @@ import { createKeyedSerializer } from "./sequential.ts"
 import {
   CHECKPOINT_PHASES,
   type Checkpoint,
+  DEVELOPER_FAILURE_STAGES,
   isImplementationRole,
   SEVERITIES,
   TASK_STAGES,
@@ -47,6 +48,7 @@ const CHECK_IGNORE_LINE_PATTERN =
   /^(?<source>[^:\t]*):(?<line>\d*):(?<pattern>[^\t]*)\t(?<path>.*)$/u
 const CHECKPOINT_PHASE_SET: ReadonlySet<string> = new Set(CHECKPOINT_PHASES)
 const TASK_STAGE_SET: ReadonlySet<string> = new Set(TASK_STAGES)
+const DEVELOPER_FAILURE_STAGE_SET: ReadonlySet<string> = new Set(DEVELOPER_FAILURE_STAGES)
 const SEVERITY_SET: ReadonlySet<string> = new Set(SEVERITIES)
 
 /** Test membership of a closed literal set, rejecting non-string values. */
@@ -501,7 +503,7 @@ function validDeveloperFailure(value: unknown): boolean {
   if (!isPlainRecord(value)) return false
   const record = value
   return (
-    (record.stage === "develop" || record.stage === "gate" || record.stage === "review") &&
+    memberOf(DEVELOPER_FAILURE_STAGE_SET, record.stage) &&
     ["instructions", "report", "evidence"].every((key) => typeof record[key] === "string")
   )
 }

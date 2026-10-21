@@ -171,9 +171,12 @@ export interface FactoryConfig {
   models: FactoryModels
 }
 
+/** Every stage a failed implementation can be recorded at; the single source for `DeveloperFailure["stage"]`. */
+export const DEVELOPER_FAILURE_STAGES = ["develop", "gate", "review"] as const
+
 /** One failed implementation's instructions, worker report, and host-verified evidence. */
 export interface DeveloperFailure {
-  stage: "develop" | "gate" | "review"
+  stage: (typeof DEVELOPER_FAILURE_STAGES)[number]
   instructions: string
   report: string
   evidence: string

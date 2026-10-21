@@ -36,7 +36,12 @@ import {
 } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
 import { forEachSequentially } from "../src/sequential.ts"
-import { CHECKPOINT_PHASES, type Checkpoint, TASK_STAGES } from "../src/types.ts"
+import {
+  CHECKPOINT_PHASES,
+  type Checkpoint,
+  DEVELOPER_FAILURE_STAGES,
+  TASK_STAGES,
+} from "../src/types.ts"
 
 /** Reason a legacy timestamp-only or unparsable stop marker yields. */
 const UNATTRIBUTED_STOP_REASON = "stop requested from an unattributed stop marker"
@@ -206,14 +211,13 @@ test("failure history and architect ownership persist, while older task checkpoi
   task.developerFailureCount = 1
   task.gateFailureFingerprint = "stable-failure"
   task.failureReason = "Repeated identical gate failure"
-  task.developerFailures = [
-    {
-      stage: "gate",
-      instructions: "Prove the input",
-      report: "Tried the existing API; missing input fails",
-      evidence: "gate proof -> exit 1",
-    },
-  ]
+  // Every recordable failure stage survives the validated load.
+  task.developerFailures = DEVELOPER_FAILURE_STAGES.map((stage) => ({
+    stage,
+    instructions: "Prove the input",
+    report: "Tried the existing API; missing input fails",
+    evidence: `${stage} proof -> exit 1`,
+  }))
   task.implementation = {
     role: "architect",
     instructions: "Repair it yourself",
