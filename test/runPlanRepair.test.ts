@@ -420,4 +420,9 @@ test("a crash-window done record verifies only against the task branch head", as
   await commit(root)
   expect(await repairRunPlanRecord(root, PLAN, checkpoint)).toEqual({ changes: [] })
   expect(await readFile(join(root, TASK_PATH), "utf8")).toBe(claim(taskHead))
+  // A saved branch that no longer exists proves no landing; the claim gets the same refusal.
+  await gitOk(root, ["branch", "-D", TASK_BRANCH])
+  await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow(
+    `cannot repair task a: committed done record has unverified landing OID ${taskHead}; it must be the head of the task branch ${TASK_BRANCH}`,
+  )
 })

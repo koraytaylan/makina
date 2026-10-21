@@ -12,6 +12,7 @@ import { loadFactoryConfig } from "./config.ts"
 import { PRIVATE_FILE_MODE, pathPresent } from "./fsPath.ts"
 import {
   branchExists,
+  branchHead,
   commitAll,
   commitTree,
   currentBranch,
@@ -241,7 +242,7 @@ async function admittedIntegrationHead(
   if (await pathPresent(checkout.path)) return revParse(checkout.path, "HEAD")
   await assertWorktreeUnregistered(root, checkout)
   return (await branchExists(root, checkout.branch))
-    ? revParse(root, `refs/heads/${checkout.branch}`)
+    ? branchHead(root, checkout.branch)
     : pinnedBase
 }
 
@@ -703,7 +704,7 @@ async function pendingCheckoutHead(
   if (!(await pathPresent(checkout.path))) {
     await assertWorktreeUnregistered(root, checkout)
     if (!(await branchExists(root, checkout.branch))) return
-    if (mode === "verify") return revParse(root, `refs/heads/${checkout.branch}`)
+    if (mode === "verify") return branchHead(root, checkout.branch)
     // The run lock is held, so no factory worker registers worktrees for this plan concurrently.
     await serializedWorktree(() => gitOk(root, ["worktree", "add", checkout.path, checkout.branch]))
   }

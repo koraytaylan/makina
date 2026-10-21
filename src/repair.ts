@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing } from "./fsPath.ts"
-import { git, gitOk, hasStagedChanges, isAncestor, revParse } from "./git.ts"
+import { branchHead, gitOk, hasStagedChanges, isAncestor, revParse } from "./git.ts"
 import { planRecordsStatus } from "./integrationEdits.ts"
 import {
   landedTaskUpdates,
@@ -145,25 +145,14 @@ export async function verifiedCommittedLanding(options: {
       `cannot ${judge} task ${id}: committed done record merged_as must be a quoted string (landing commit OID)`,
     )
   const oid = claim.mergedAs ?? ""
-  const tip = branch ? await commitOid(worktree, `refs/heads/${branch}`) : undefined
+  // A missing or non-commit branch leaves no tip, so the claim fails the refusal below.
+  const tip = branch ? await branchHead(worktree, branch).catch(() => undefined) : undefined
   // The branch head is a full commit OID, so equality also refuses abbreviated or symbolic names.
   if (oid === "" || tip !== oid || !(await isAncestor(worktree, oid, head)))
     throw new Error(
       `cannot ${judge} task ${id}: committed done record has unverified landing OID ${oid === "" ? "(empty)" : oid}; it must be the head of the task branch ${branch || "(none saved)"} and reachable from ${head}`,
     )
   return oid
-}
-
-/** The commit `revision` peels to, or `undefined` when it names no commit. */
-async function commitOid(worktree: string, revision: string): Promise<string | undefined> {
-  const resolved = await git(worktree, [
-    "rev-parse",
-    "--verify",
-    "--quiet",
-    "--end-of-options",
-    `${revision}^{commit}`,
-  ])
-  return resolved.code === 0 ? resolved.stdout.trim() : undefined
 }
 
 async function recoveredTaskProgress(options: {
