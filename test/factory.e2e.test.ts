@@ -4659,7 +4659,7 @@ test(
     const strayHead = (await sh(h.root, "git rev-parse stray")).output.trim()
     const report = await h.run().catch((error: unknown) => String(error))
     expect(report).toContain(
-      `refused: task add-math-functions checkout ${stray} is on branch stray, not its owned branch makina/0001-add-math-module/add-math-functions`,
+      `refused: task add-math-functions checkout ${stray} is on branch stray, not its owned branch makina/0001-add-math-module/add-math-functions; refusing to resume the task; stopped-run recovery is required before the run can continue`,
     )
     // Nothing was claimed or committed on the foreign branch.
     expect((await sh(h.root, "git rev-parse stray")).output.trim()).toBe(strayHead)
@@ -4680,7 +4680,7 @@ test("an integration checkout path on another branch refuses the run before any 
   await sh(h.root, `git worktree add -q -b stray-plan '${stray}'`)
   const strayHead = (await sh(h.root, "git rev-parse stray-plan")).output.trim()
   await expect(h.run()).rejects.toThrow(
-    `refused: integration checkout ${stray} is on branch stray-plan, not plan/0001-add-math-module`,
+    `refused: integration checkout ${stray} is on branch stray-plan, not its owned branch plan/0001-add-math-module; refusing to resume the run`,
   )
   expect((await sh(h.root, "git rev-parse stray-plan")).output.trim()).toBe(strayHead)
   expect(h.api.created.some((entry) => String(entry.title).startsWith("Developer:"))).toBe(false)

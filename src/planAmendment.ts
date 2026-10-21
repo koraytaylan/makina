@@ -5,6 +5,7 @@ import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import {
+  branchLabel,
   type FactoryDeps,
   finishTrackedSession,
   IntegrationReviewStoppedError,
@@ -409,11 +410,6 @@ async function authorizationRecordChanged(
     planAuthorizationRelPath(plan.relPath),
   ])
   return status !== ""
-}
-
-/** Name a checkout's branch, or its detached HEAD, for a refusal. */
-function branchLabel(branch: string): string {
-  return branch ? `branch ${branch}` : "a detached HEAD"
 }
 
 /** Describe how the architect moved the checkout's branch or HEAD, or nothing when it did not. */

@@ -4,6 +4,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { removeBuildDirectory } from "./execution.ts"
 import {
   assertOwnedBranchCheckout,
+  branchLabel,
   type FactoryDeps,
   type FactoryExecutionState,
   type IntegrationAcceptance,
@@ -315,7 +316,7 @@ async function assertLandingBase(deps: FactoryDeps, checkpoint: Checkpoint): Pro
   const branch = await currentBranch(root)
   if (branch !== config.baseBranch) {
     throw new Error(
-      `refused: base checkout ${root} is on ${branch ? `branch ${branch}` : "a detached HEAD"}, not ${config.baseBranch}; ${LANDING_BASE_PRESERVED}`,
+      `refused: base checkout ${root} is on ${branchLabel(branch)}, not ${config.baseBranch}; ${LANDING_BASE_PRESERVED}`,
     )
   }
   const head = await revParse(root, "HEAD")

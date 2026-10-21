@@ -173,6 +173,11 @@ export function implementingArchitectRules(): PermissionRule[] {
   ]
 }
 
+/** Name a checkout's branch, or its detached HEAD (an empty branch name), for a refusal. */
+export function branchLabel(branch: string): string {
+  return branch ? `branch ${branch}` : "a detached HEAD"
+}
+
 /**
  * Require a host-owned checkout to still be on its owned branch and, given
  * `since`, its HEAD to still descend from that commit, before the host takes
@@ -197,7 +202,7 @@ export async function assertOwnedBranchCheckout(options: {
   const actual = await currentBranch(worktree)
   if (actual !== branch) {
     throw new Error(
-      `refused: ${subject} ${worktree} is on ${actual ? `branch ${actual}` : "a detached HEAD"}, not its owned branch ${branch}; refusing to ${action}; stopped-run recovery is required before the run can continue`,
+      `refused: ${subject} ${worktree} is on ${branchLabel(actual)}, not its owned branch ${branch}; refusing to ${action}; stopped-run recovery is required before the run can continue`,
     )
   }
   const head = await revParse(worktree, "HEAD")

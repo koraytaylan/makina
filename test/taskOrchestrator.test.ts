@@ -686,7 +686,7 @@ test("a consultation whose branch the host cannot restore poisons the task", asy
     }
     await expect(
       executeTaskAction(id, { action: "architect", instructions: "Where?" }, AbortSignal.any([])),
-    ).rejects.toThrow("branch task -> detached) and the host could not restore it")
+    ).rejects.toThrow("branch task -> a detached HEAD) and the host could not restore it")
     await expect(executeTaskAction(id, { action: "advance" }, AbortSignal.any([]))).rejects.toThrow(
       "the host could not restore it",
     )

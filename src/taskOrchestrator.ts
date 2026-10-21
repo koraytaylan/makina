@@ -6,7 +6,7 @@ import {
 } from "./checkoutSnapshot.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
-import { finishTrackedSession, spawnTrackedSession } from "./factoryContext.ts"
+import { branchLabel, finishTrackedSession, spawnTrackedSession } from "./factoryContext.ts"
 import { shortOid } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import {
@@ -407,7 +407,7 @@ async function assertReadOnlyConsultation(
   const { worktree } = entry.task
   const after = await checkoutState(worktree)
   if (sameCheckout(before, after)) return
-  const detail = `the read-only architect consultation changed the task checkout ${worktree} (HEAD ${shortOid(before.head)} -> ${shortOid(after.head)}${before.branch === after.branch ? "" : `, branch ${before.branch || "detached"} -> ${after.branch || "detached"}`})`
+  const detail = `the read-only architect consultation changed the task checkout ${worktree} (HEAD ${shortOid(before.head)} -> ${shortOid(after.head)}${before.branch === after.branch ? "" : `, ${branchLabel(before.branch)} -> ${branchLabel(after.branch)}`})`
   if (before.clean && (await restoreCheckout(worktree, before, { allowDetached: true }))) {
     throw new Error(
       `refused: ${detail}; the host restored the pre-consultation checkout and its advice is not evidence`,

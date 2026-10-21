@@ -13,6 +13,7 @@ import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { removeBuildDirectory } from "./execution.ts"
 import {
   assertOwnedBranchCheckout,
+  branchLabel,
   developerRules,
   type FactoryDeps,
   finishTrackedSession,
@@ -40,7 +41,6 @@ import {
   branchHead,
   type CleanupStep,
   commitAll,
-  currentBranch,
   git,
   gitOk,
   mergeBranch,
@@ -333,12 +333,12 @@ async function attachTaskWorktree(context: TaskRunContext): Promise<void> {
   if (await pathPresent(worktree)) {
     // Only the task's own branch may be resumed; anything else at this path
     // (another checkout, a detached HEAD) would receive the task's commits.
-    const branch = await currentBranch(worktree)
-    if (branch !== taskBranch) {
-      throw new Error(
-        `refused: task ${task.id} checkout ${worktree} is on ${branch ? `branch ${branch}` : "a detached HEAD"}, not its owned branch ${taskBranch}; stopped-run recovery is required before the task can resume`,
-      )
-    }
+    await assertOwnedBranchCheckout({
+      worktree,
+      branch: taskBranch,
+      subject: `task ${task.id} checkout`,
+      action: "resume the task",
+    })
     log(`task ${task.id}: resuming in existing worktree`)
     return
   }
@@ -1101,7 +1101,7 @@ async function pinnedReviewCheckout(
   const pinned = await checkoutState(worktree)
   if (pinned.branch !== taskBranch) {
     throw new Error(
-      `refused: task ${task.id} checkout ${worktree} is on ${pinned.branch ? `branch ${pinned.branch}` : "a detached HEAD"}, not its owned branch ${taskBranch}; refusing to review work outside the task branch`,
+      `refused: task ${task.id} checkout ${worktree} is on ${branchLabel(pinned.branch)}, not its owned branch ${taskBranch}; refusing to review work outside the task branch`,
     )
   }
   if (pinned.head !== reviewedHead || !pinned.clean) throw new Error(READ_ONLY_REVIEW_CHANGED)

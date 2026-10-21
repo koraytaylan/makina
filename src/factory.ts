@@ -9,6 +9,7 @@ import {
 } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
+  assertOwnedBranchCheckout,
   clearRunActivity,
   type FactoryDeps,
   IntegrationReviewStoppedError,
@@ -31,15 +32,7 @@ import {
   implementationReadiness,
 } from "./feasibility.ts"
 import { pathPresent } from "./fsPath.ts"
-import {
-  branchExists,
-  branchHead,
-  currentBranch,
-  gitOk,
-  isAncestor,
-  serializedWorktree,
-  shortOid,
-} from "./git.ts"
+import { branchExists, branchHead, gitOk, isAncestor, serializedWorktree, shortOid } from "./git.ts"
 import { ignoreRejection } from "./noop.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan } from "./plan.ts"
 import { preserveIntegrationEdits } from "./recover.ts"
@@ -584,12 +577,12 @@ async function registerIntegrationWorktree(
   if (await pathPresent(integrationWorktree)) {
     // Only the plan branch may be resumed here; another branch or a detached
     // HEAD would receive landings and integration fixes outside the plan branch.
-    const branch = await currentBranch(integrationWorktree)
-    if (branch !== planBranch) {
-      throw new Error(
-        `refused: integration checkout ${integrationWorktree} is on ${branch ? `branch ${branch}` : "a detached HEAD"}, not ${planBranch}; stopped-run recovery is required before the run can continue`,
-      )
-    }
+    await assertOwnedBranchCheckout({
+      worktree: integrationWorktree,
+      branch: planBranch,
+      subject: "integration checkout",
+      action: "resume the run",
+    })
     // A plan branch rewritten off the pinned base could only fail at landing; refuse it now.
     if (!(await isAncestor(integrationWorktree, base, "HEAD"))) {
       throw new Error(
