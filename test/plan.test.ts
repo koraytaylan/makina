@@ -274,6 +274,7 @@ test("refuses missing layout documents", async () => {
   await writeFile(join(planDir, "STATUS.md"), "# status\n")
   await rm(join(planDir, "tasks"), { recursive: true })
   await expect(loadPlan(planDir)).rejects.toThrow(MONOLITHIC_PLAN_ISSUE)
+  expect((await validatePlan(await makePlan([]))).issues).toContain("plan has no task documents")
 })
 
 test("refuses missing architecture declarations", async () => {
