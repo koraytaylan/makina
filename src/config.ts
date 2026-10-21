@@ -262,6 +262,11 @@ export function parseGate(
   if (typeof command !== "string" || command.trim() === "") {
     throw new ConfigError(`${where}[${index}] needs a non-empty command`)
   }
+  // A shell command cannot carry a NUL byte: the spawn would settle it as exit 127
+  // at gate time, so the malformed gate is refused when the config loads instead.
+  if (command.includes("\0")) {
+    throw new ConfigError(`${where}[${index}] (${name}) command must not contain a NUL byte`)
+  }
   if (
     timeoutMs !== undefined &&
     (typeof timeoutMs !== "number" ||

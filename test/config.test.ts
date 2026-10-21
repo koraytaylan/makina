@@ -5,6 +5,7 @@ import { join } from "node:path"
 import {
   factoryConfigPath,
   parseFactoryConfig,
+  parseGate,
   readFactoryConfigText,
   writeFactoryConfigText,
 } from "../src/config.ts"
@@ -19,6 +20,7 @@ const modelsTableRefusal = /models must be a table/u
 const developerModelRefusal = /models\.developer must be a 'provider\/model' id/u
 const gateCommandRefusal = /needs a non-empty command/u
 const gateNameRefusal = /needs a non-empty name/u
+const gateNulRefusal = /gates\[0\] \(proof\) command must not contain a NUL byte/u
 const invalidTomlRefusal = /is not valid TOML/u
 const reviewerIterationsCapRefusal = /caps\.reviewer_iterations must be an integer >= 1/u
 const taskGrainRefusal = /task_grain must be 'intern', 'standard', or 'coarse'/u
@@ -137,6 +139,13 @@ test("fails closed on bad gates", () => {
   expect(() => parseFactoryConfig('[[gates]]\nname = ""\ncommand = "true"')).toThrow(
     gateNameRefusal,
   )
+})
+
+test("refuses a gate command carrying a NUL byte at load time, naming the gate", () => {
+  expect(() =>
+    parseFactoryConfig('[[gates]]\nname = "proof"\ncommand = "bun test\\u0000--bail"'),
+  ).toThrow(gateNulRefusal)
+  expect(() => parseGate({ name: "proof", command: "true\0" }, 0)).toThrow(gateNulRefusal)
 })
 
 test("gate deadlines use explicit positive millisecond values", () => {
