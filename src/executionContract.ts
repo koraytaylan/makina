@@ -80,7 +80,10 @@ export async function planRecordPrefix(root: string, plan: Pick<Plan, "dir">): P
   return `${child.rel}/`
 }
 
-/** Require literal checkout-relative file paths; fixture seeding never writes Git or factory state. */
+/**
+ * A nonempty, checkout-relative, slash-separated path with no leading slash,
+ * backslash, NUL, or empty, `.`, `..` or `.git` component.
+ */
 export function executionPath(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -130,7 +133,7 @@ function checkUndeclaredFields(raw: Record<string, unknown>, where: string): str
       const at = `${where}.constraints[${index}]`
       return [
         ...undeclaredFields(constraint, CONSTRAINT_FIELDS, at),
-        ...listEntries((constraint as Record<string, unknown> | null)?.checks).flatMap(
+        ...listEntries(isPlainRecord(constraint) ? constraint.checks : undefined).flatMap(
           (proof, proofIndex) =>
             undeclaredFields(proof, PROOF_FIELDS, `${at}.checks[${proofIndex}]`),
         ),
@@ -246,6 +249,10 @@ function parseFixtures(value: unknown, where: string): ExecutionCheck["fixtures"
   return fixtures
 }
 
+/**
+ * Parse one fixture; beyond {@link executionPath}, the target must also stay
+ * outside `.makina/` except under {@link EXECUTION_SCRATCH_DIRECTORY}.
+ */
 function parseFixture(value: unknown): { source: string; target: string } {
   if (!isPlainRecord(value)) throw new Error("execution fixture must be a source/target object")
   const { source, target } = value as { source?: unknown; target?: unknown }
