@@ -61,14 +61,6 @@ export interface GateExecution {
   basis: string
 }
 
-/**
- * Normalize an execution callback's outcome. A bare result carries no separate
- * identity basis, so its rendered output stands in for one.
- */
-function gateExecution(outcome: GateResult | GateExecution): GateExecution {
-  return "basis" in outcome ? outcome : { result: outcome, basis: outcome.output }
-}
-
 /** Why a proof cannot accept a checkout whose declared inputs changed while its gate ran. */
 const INPUTS_CHANGED_MESSAGE =
   "Declared verification inputs changed during execution; this proof cannot accept the checkout."
@@ -278,13 +270,13 @@ export async function reusableProof(
 export async function verifiedGate(
   gate: Gate,
   directory: string,
-  execute: () => Promise<GateResult | GateExecution>,
+  execute: () => Promise<GateExecution>,
   options: VerifiedGateOptions = {},
 ): Promise<GateResult> {
   const { precomputedDigest, ...proof } = options
   const { signal, checked = false } = proof
   signal?.throwIfAborted()
-  if (!gate.inputs) return gateExecution(await execute()).result
+  if (!gate.inputs) return (await execute()).result
   let digest: string
   try {
     digest = precomputedDigest ?? (await inputDigest(gate, directory, signal))
@@ -343,11 +335,11 @@ function unkeyableInputs(error: unknown): GateResult {
 async function executeVerified(
   gate: Gate,
   directory: string,
-  execute: () => Promise<GateResult | GateExecution>,
+  execute: () => Promise<GateExecution>,
   options: { digest: string; key: string; signal?: AbortSignal },
 ): Promise<GateResult> {
   const { digest, key, signal } = options
-  const { result, basis } = gateExecution(await execute())
+  const { result, basis } = await execute()
   signal?.throwIfAborted()
   let change: string | undefined
   try {

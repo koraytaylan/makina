@@ -12,6 +12,7 @@ import {
   architectVerificationRules,
   bindVerification,
   clearVerification,
+  type GateExecution,
   MAX_CACHED_PROOFS,
   reusableProof,
   roleVerification,
@@ -26,6 +27,8 @@ const EXECUTABLE_MODE = 0o755
 const SHORT_PROOF_TIMEOUT_MS = 30
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/u
 const SHA256_HEX_LENGTH = 64
+/** Wrap a bare result as an execution whose rendered output is its identity basis. */
+const execution = (result: GateResult): GateExecution => ({ result, basis: result.output })
 afterEach(async () => {
   await removeFixtures(roots.splice(0))
 })
@@ -205,7 +208,7 @@ test("unkeyable inputs fail a direct proof without executing it", async () => {
   let executed = false
   const result = await verifiedGate(h.gate, h.root, () => {
     executed = true
-    return Promise.resolve({ passed: true, output: "ran" })
+    return Promise.resolve(execution({ passed: true, output: "ran" }))
   })
   expect(executed).toBe(false)
   expect(result.passed).toBe(false)
@@ -237,7 +240,7 @@ test("cancelled callers cannot accept cached evidence or cancel another caller's
   const running = verifiedGate(h.gate, h.root, () => {
     started()
     return new Promise((resolve) => {
-      complete = resolve
+      complete = (result) => resolve(execution(result))
     })
   })
   await active
@@ -273,7 +276,7 @@ test("an owner's cancellation never fails a live waiter, which proves the gate i
       started()
       return new Promise((resolve) => {
         owner.signal.addEventListener("abort", () =>
-          resolve({ passed: false, output: "gate interrupted" }),
+          resolve(execution({ passed: false, output: "gate interrupted" })),
         )
       })
     },
@@ -284,7 +287,7 @@ test("an owner's cancellation never fails a live waiter, which proves the gate i
   const waiting = verifiedGate(
     h.gate,
     h.root,
-    () => Promise.resolve({ passed: true, output: "waiter proof" }),
+    () => Promise.resolve(execution({ passed: true, output: "waiter proof" })),
     { signal: waiter.signal },
   )
   owner.abort(new Error("owner cancelled"))
@@ -309,7 +312,7 @@ test("reusableProof returns its digest, which verifiedGate uses only for the fir
   const stale = await verifiedGate(
     h.gate,
     h.root,
-    () => Promise.resolve({ passed: true, output: "stale proof" }),
+    () => Promise.resolve(execution({ passed: true, output: "stale proof" })),
     { precomputedDigest: "0".repeat(SHA256_HEX_LENGTH) },
   )
   expect(stale.passed).toBe(false)
@@ -317,7 +320,7 @@ test("reusableProof returns its digest, which verifiedGate uses only for the fir
   const proved = await verifiedGate(
     h.gate,
     h.root,
-    () => Promise.resolve({ passed: true, output: "fresh proof" }),
+    () => Promise.resolve(execution({ passed: true, output: "fresh proof" })),
     { precomputedDigest: miss.digest },
   )
   expect(proved).toMatchObject({ passed: true, output: "fresh proof" })
@@ -349,7 +352,7 @@ test("a declared input turned into a symlink during execution fails that proof i
     await writeFile(join(h.root, "target"), "original")
     await rm(join(h.root, "input"))
     await symlink("target", join(h.root, "input"))
-    return { passed: true, output: "gate evidence" }
+    return execution({ passed: true, output: "gate evidence" })
   })
   expect(result.passed).toBe(false)
   expect(result.output).toStartWith("gate evidence\n")
@@ -363,7 +366,7 @@ test("a declared input turned into a symlink during execution fails that proof i
   let executed = false
   const fresh = await verifiedGate(h.gate, h.root, () => {
     executed = true
-    return Promise.resolve({ passed: true, output: "fresh proof" })
+    return Promise.resolve(execution({ passed: true, output: "fresh proof" }))
   })
   expect(executed).toBe(true)
   expect(fresh).toMatchObject({ passed: true, output: "fresh proof" })
@@ -382,7 +385,7 @@ test("a caller retrying after a pending proof recomputes its digest rather than 
   const running = verifiedGate(h.gate, h.root, () => {
     started()
     return new Promise((resolve) => {
-      complete = resolve
+      complete = (result) => resolve(execution(result))
     })
   })
   await active
@@ -392,7 +395,7 @@ test("a caller retrying after a pending proof recomputes its digest rather than 
     h.root,
     () => {
       waiterExecuted = true
-      return Promise.resolve({ passed: true, output: "waiter proof of edited inputs" })
+      return Promise.resolve(execution({ passed: true, output: "waiter proof of edited inputs" }))
     },
     { checked: true, precomputedDigest: digest },
   )
@@ -473,7 +476,7 @@ test("a checked proof satisfies later checked and unchecked requests", async () 
   const first = await verifiedGate(
     h.gate,
     h.root,
-    () => Promise.resolve({ passed: true, output: "strict" }),
+    () => Promise.resolve(execution({ passed: true, output: "strict" })),
     checked,
   )
   expect(first.reused).toBeUndefined()
@@ -493,7 +496,7 @@ test("a checked caller waits for a pending unchecked proof, then proves the gate
   const loose = verifiedGate(h.gate, h.root, () => {
     started()
     return new Promise((resolve) => {
-      complete = resolve
+      complete = (result) => resolve(execution(result))
     })
   })
   await active
@@ -502,7 +505,7 @@ test("a checked caller waits for a pending unchecked proof, then proves the gate
     h.root,
     () => {
       order.push("strict")
-      return Promise.resolve({ passed: true, output: "strict proof" })
+      return Promise.resolve(execution({ passed: true, output: "strict proof" }))
     },
     { checked: true },
   )
@@ -530,7 +533,7 @@ test("an unchecked caller never adopts a pending checked proof's failure, and pr
     () => {
       started()
       return new Promise((resolve) => {
-        complete = resolve
+        complete = (result) => resolve(execution(result))
       })
     },
     { checked: true },
@@ -538,7 +541,7 @@ test("an unchecked caller never adopts a pending checked proof's failure, and pr
   await active
   const loose = verifiedGate(h.gate, h.root, () => {
     order.push("loose")
-    return Promise.resolve({ passed: true, output: "loose proof", fingerprint: "loose" })
+    return Promise.resolve(execution({ passed: true, output: "loose proof", fingerprint: "loose" }))
   })
   await Bun.sleep(SHORT_PROOF_TIMEOUT_MS)
   expect(order).toEqual([])
@@ -564,7 +567,7 @@ test("an unchecked caller reuses a pending checked proof once it passes", async 
     () => {
       started()
       return new Promise((resolve) => {
-        complete = resolve
+        complete = (result) => resolve(execution(result))
       })
     },
     { checked: true },
@@ -585,7 +588,7 @@ test("the proof cache evicts the least recently used proof, keeping frequently r
   const prove = (index: number) =>
     verifiedGate(gateFor(index), h.root, () => {
       executed.push(index)
-      return Promise.resolve({ passed: true, output: `proof ${index}` })
+      return Promise.resolve(execution({ passed: true, output: `proof ${index}` }))
     })
   const halfway = MAX_CACHED_PROOFS / 2
   const indexes = Array.from({ length: MAX_CACHED_PROOFS }, (_, index) => index)
