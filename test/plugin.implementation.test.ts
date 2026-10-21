@@ -1289,6 +1289,19 @@ test("the verified final report is delivered as a framed message after the run s
   expect(report).toContain("completed: plan 0001-result")
 })
 
+test("a refusal the factory returns reads like a thrown start refusal", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { tool } = await command(api)
+  // A dirty tree makes the factory's structural precheck return a refusal rather than throw.
+  await writeFile(join(root, "stray.txt"), "uncommitted\n")
+  const report = await executeFactory(tool)
+  expect(report).toStartWith("Makina factory refused to start: the working tree is not clean")
+  expect(report).not.toContain("refused: ")
+  expect(report).not.toContain("Makina factory report for")
+  expect(api.children).toEqual([])
+})
+
 test("an existing run lock refuses a second tool execution without disturbing its owner", async () => {
   await repository()
   const api = new CommandSessions()

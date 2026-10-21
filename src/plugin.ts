@@ -1365,7 +1365,7 @@ async function implementTool(
       case "failed":
         return failedStart(admission.error)
       case "refused":
-        return framed(admission.message)
+        return refusedStart(admission.message, framed)
       case "cancelled":
         return cancelledStart(admission, framed)
       default:
@@ -1391,6 +1391,20 @@ async function implementTool(
     if (execution.signal.aborted) return { content: UNFRAMED_INTERRUPTION }
     return failedStart(error)
   }
+}
+
+/**
+ * A pre-admission outcome the factory returned rather than threw. A structural
+ * refusal reads exactly like a thrown one, so the same kind of refusal never
+ * reaches the coordinator in two shapes; any other outcome (a safe stop before
+ * admission) keeps the plan's report frame.
+ */
+function refusedStart(
+  message: string,
+  framed: (text: string) => { content: string },
+): { content: string } {
+  if (refusalPrefixPattern.test(message)) return failedStart(new Error(message))
+  return framed(message)
 }
 
 /**
