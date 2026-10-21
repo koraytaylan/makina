@@ -42,6 +42,9 @@ export const shortOid = (oid: string): string => oid.slice(0, SHORT_OID_LENGTH)
  */
 export const NO_MERGE_BASE_EXIT_CODE = 1
 
+/** Exit status of `git merge-tree --write-tree` when the merge completes with conflicts. */
+const MERGE_TREE_CONFLICT_EXIT_CODE = 1
+
 /** Captured process exit and output; invocation failures are rejected separately. */
 export interface RunResult {
   code: number
@@ -366,6 +369,26 @@ export async function commitTree(
 }
 
 /**
+ * Merge `left` and `right` into a tree without moving any ref, index or checkout,
+ * parsing NUL-separated output so conflicted paths stay verbatim.
+ * @throws {Error} Git's diagnostics unless the merge completed with a valid tree ID.
+ */
+export async function mergeTree(
+  cwd: string,
+  left: string,
+  right: string,
+): Promise<{ code: number; tree: string; conflicts: string[] }> {
+  const args = ["merge-tree", "--write-tree", "--name-only", "-z", left, right]
+  const result = await git(cwd, args)
+  const [tree = "", ...fields] = result.stdout.split("\0")
+  // Git also exits with the conflict status for an unresolvable revision, printing no tree.
+  const merged = result.code === 0 || result.code === MERGE_TREE_CONFLICT_EXIT_CODE
+  if (!(merged && OBJECT_ID_PATTERN.test(tree))) throw exitFailure(args, cwd, result)
+  const end = fields.indexOf("")
+  return { code: result.code, tree, conflicts: end === -1 ? fields : fields.slice(0, end) }
+}
+
+/**
  * Resolve the absolute shared (common) Git directory of the repository containing `cwd`,
  * which every linked worktree of one repository reports identically; throws outside one.
  */
@@ -381,12 +404,6 @@ export const revParse = (cwd: string, ref: string) =>
 export const currentBranch = (cwd: string) =>
   gitOk(cwd, ["branch", "--show-current"]).then((out) => out.trim())
 
-/** True when `cwd` sits inside a git repository. */
-export async function isGitRepo(cwd: string): Promise<boolean> {
-  const result = await git(cwd, ["rev-parse", "--is-inside-work-tree"])
-  return result.code === 0 && result.stdout.trim() === "true"
-}
-
 /**
  * The checkout root containing `cwd`, or undefined outside a work tree (including
  * inside a `.git` directory or a bare repository), in one Git invocation.
@@ -396,6 +413,11 @@ export async function tryRepositoryRoot(cwd: string): Promise<string | undefined
   const result = await git(cwd, ["rev-parse", "--show-toplevel"])
   const root = result.stdout.trim()
   return result.code === 0 && root !== "" ? root : undefined
+}
+
+/** True when `cwd` sits inside a Git work tree (not a `.git` directory or bare repository). */
+export async function isGitRepo(cwd: string): Promise<boolean> {
+  return (await tryRepositoryRoot(cwd)) !== undefined
 }
 
 /**

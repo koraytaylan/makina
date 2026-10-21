@@ -17,8 +17,10 @@ import {
   gitOk,
   hasStagedChanges,
   isAncestor,
+  isGitRepo,
   LOCAL_FACTORY_SETTINGS,
   listWorktrees,
+  mergeTree,
   parseWorktreeListing,
   repositoryRoot,
   revParse,
@@ -289,6 +291,8 @@ test("the repository root is found from a nested directory and refused outside a
   roots.push(outside)
   const directories = [outside, join(root, ".git")]
   expect(await Promise.all(directories.map(tryRepositoryRoot))).toEqual([undefined, undefined])
+  expect(await isGitRepo(nested)).toBe(true)
+  expect(await Promise.all(directories.map(isGitRepo))).toEqual([false, false])
   await Promise.all(
     directories.map((directory) =>
       expect(repositoryRoot(directory)).rejects.toThrow(
@@ -353,6 +357,33 @@ test("commitTree creates a detached commit with ordered parents and moves no ref
   expect(await statusClean(root)).toBe(true)
   const orphan = await commitTree(root, tree, [], "test: parentless")
   expect((await gitOk(root, ["rev-list", "--parents", "-n", "1", orphan])).trim()).toBe(orphan)
+})
+
+test("mergeTree reports conflicted paths verbatim and throws Git's diagnostics on failure", async () => {
+  const { root } = await repository()
+  // Quote, non-ASCII and newline bytes are C-quoted or split by Git's line output.
+  const awkward = 'say "hi"\nü.txt'
+  await writeFile(join(root, awkward), "base\n")
+  const base = await commitAll(root, "test: awkward base")
+  await writeFile(join(root, awkward), "main\n")
+  const main = await commitAll(root, "test: main")
+  await gitOk(root, ["checkout", "-q", "-b", "side", base])
+  await writeFile(join(root, awkward), "side\n")
+  const side = await commitAll(root, "test: side")
+  const conflicted = await mergeTree(root, main, side)
+  expect(conflicted.code).toBe(1)
+  expect(conflicted.conflicts).toEqual([awkward])
+  expect(await gitOk(root, ["cat-file", "-t", conflicted.tree])).toBe("tree\n")
+  const clean = await mergeTree(root, base, side)
+  expect(clean).toEqual({
+    code: 0,
+    tree: (await gitOk(root, ["rev-parse", `${side}^{tree}`])).trim(),
+    conflicts: [],
+  })
+  const missing = "0".repeat(base.length)
+  await expect(mergeTree(root, missing, side)).rejects.toThrow(
+    `git merge-tree --write-tree --name-only -z ${missing} ${side} failed in ${root}:`,
+  )
 })
 
 test("only the exact root local settings file is ignored by the cleanliness check", async () => {

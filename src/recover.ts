@@ -17,12 +17,12 @@ import {
   commitAll,
   commitTree,
   currentBranch,
-  git,
   gitCommonDir,
   gitOk,
   gitOkWithInput,
   isAncestor,
   listWorktrees,
+  mergeTree,
   parseWorktreeListing,
   repositoryRoot,
   revParse,
@@ -853,9 +853,6 @@ async function recoveryContext(
   }
 }
 
-/** Exit status `git merge-tree --write-tree` reports when the merge completes with conflicts (0 means clean). */
-const MERGE_TREE_CONFLICT_EXIT = 1
-
 /**
  * Merge `base` into the record-aligned `parent` without touching any checkout.
  * @throws {Error} A `refused:` error naming the conflicted paths and the preserved
@@ -867,19 +864,10 @@ async function mergedRecoveryTree(
   base: string,
   label: string,
 ): Promise<string> {
-  const args = ["merge-tree", "--write-tree", "--name-only", parent, base]
-  const result = await git(root, args)
-  const [tree = "", ...rest] = result.stdout.split("\n")
-  if (result.code === 0) return tree.trim()
-  if (result.code === MERGE_TREE_CONFLICT_EXIT) {
-    const end = rest.indexOf("")
-    const paths = (end < 0 ? rest : rest.slice(0, end)).filter(Boolean)
-    throw new Error(
-      `refused: saved base ${base} conflicts with preserved work in ${label}: ${paths.join(", ") || "(unnamed paths)"}; resolve the conflict between that work and the base before repairing`,
-    )
-  }
+  const { code, tree, conflicts } = await mergeTree(root, parent, base)
+  if (code === 0) return tree
   throw new Error(
-    `git ${args.join(" ")} failed in ${root}: ${result.stderr.trim() || result.stdout.trim()}`,
+    `refused: saved base ${base} conflicts with preserved work in ${label}: ${conflicts.join(", ") || "(unnamed paths)"}; resolve the conflict between that work and the base before repairing`,
   )
 }
 

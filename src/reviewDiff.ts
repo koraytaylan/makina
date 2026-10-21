@@ -6,8 +6,8 @@ import {
   exitFailure,
   git,
   isLockfile,
+  mergeTree,
   NO_MERGE_BASE_EXIT_CODE,
-  OBJECT_ID_PATTERN,
   revParse,
 } from "./git.ts"
 import { inPathTree, PLAN_RECORDS_ROOT } from "./planPaths.ts"
@@ -65,29 +65,15 @@ async function mergeReviewBases(
   right: string,
   planPath: string,
 ): Promise<string> {
-  const result = await git(worktree, [
-    "merge-tree",
-    "--write-tree",
-    "--name-only",
-    "-z",
-    left,
-    right,
-  ])
-  const [tree, ...parts] = result.stdout.split("\0")
-  const end = parts.indexOf("")
-  const conflicts = parts.slice(0, end === -1 ? parts.length : end)
+  const { code, tree, conflicts } = await mergeTree(worktree, left, right)
   if (
-    result.code !== 0 &&
-    (result.code !== 1 ||
-      !conflicts.length ||
-      conflicts.some((path) => !omittedReviewPath(path, planPath)))
+    code !== 0 &&
+    (!conflicts.length || conflicts.some((path) => !omittedReviewPath(path, planPath)))
   ) {
     throw new Error(
-      `Cannot construct an unambiguous review baseline from inherited changes: ${conflicts.join(", ") || result.stderr.trim()}`,
+      `Cannot construct an unambiguous review baseline from inherited changes: ${conflicts.join(", ")}`,
     )
   }
-  if (!(tree && OBJECT_ID_PATTERN.test(tree)))
-    throw new Error("Git returned an invalid virtual review tree")
   return await commitTree(worktree, tree, [left, right], "chore: disposable virtual review base")
 }
 
