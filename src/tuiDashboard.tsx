@@ -158,6 +158,7 @@ function dashboardTimelineNavigation(options: {
     right,
     left,
     browsing: () => selection.activeItem()?.kind === "timeline" && !state.timelineFile(),
+    collapsed,
     selected,
     move: (delta: number) => {
       const count = items().length
@@ -525,7 +526,6 @@ function renderDashboardLayout(options: {
         expanded: state.expanded,
         branches: state.branches,
         timeline: options.timeline,
-        collapsedWorkstreams: state.collapsedWorkstreams,
         views,
         activeItem: selection.activeItem,
         selected: state.selected,
@@ -799,7 +799,6 @@ interface DashboardLayoutOptions {
   expanded: () => string[]
   branches: () => string[]
   timeline: DashboardTimelineNavigation
-  collapsedWorkstreams: () => string[]
   views: () => PlanTimeline[]
   activeItem: () => TreeItem | undefined
   selected: () => number
@@ -1004,9 +1003,7 @@ function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
       <Show when={options.activeItem()?.kind === "timeline" && !options.timeline.fileDetail()}>
         <DashboardTimeline
           view={() => options.views()[options.activeItem()!.planIndex]!}
-          collapsed={workstreamCollapsed(options.collapsedWorkstreams, () =>
-            planIdentity(options.current()!),
-          )}
+          collapsed={options.timeline.collapsed}
           theme={theme}
           selected={options.timeline.isSelected}
         />
@@ -1052,6 +1049,16 @@ function timelineGroupHeader(group: PlanTimeline["groups"][number], collapsed: b
   return `${marker} ${group.label} · ${taskCountWithGated(group.rows.map((row) => row.task))}`
 }
 
+/**
+ * Selection id and highlight for one timeline row. Both keys are always present so
+ * the renderer's prop spread clears them when the selection moves away.
+ */
+function selectedRowProps(selected: boolean, theme: DashboardTheme) {
+  return selected
+    ? { id: DASHBOARD_TIMELINE_SELECTED_ID, bg: theme.selected }
+    : { id: undefined, bg: undefined }
+}
+
 function DashboardTimeline(props: {
   view: () => PlanTimeline
   collapsed: (key: string) => boolean
@@ -1084,9 +1091,8 @@ function DashboardTimeline(props: {
           <>
             <Show when={view().grouped}>
               <text
-                id={props.selected(group.key) ? DASHBOARD_TIMELINE_SELECTED_ID : undefined}
+                {...selectedRowProps(props.selected(group.key), props.theme)}
                 fg={props.theme.accent}
-                bg={props.selected(group.key) ? props.theme.selected : undefined}
               >
                 {timelineGroupHeader(group, props.collapsed(group.key))}
               </text>
@@ -1098,24 +1104,14 @@ function DashboardTimeline(props: {
                     when={view().mode === "chart"}
                     fallback={
                       <text
-                        id={
-                          props.selected(group.key, row)
-                            ? DASHBOARD_TIMELINE_SELECTED_ID
-                            : undefined
-                        }
+                        {...selectedRowProps(props.selected(group.key, row), props.theme)}
                         fg={colors[row.task.status]}
-                        bg={props.selected(group.key, row) ? props.theme.selected : undefined}
                       >
                         {row.line}
                       </text>
                     }
                   >
-                    <text
-                      id={
-                        props.selected(group.key, row) ? DASHBOARD_TIMELINE_SELECTED_ID : undefined
-                      }
-                      bg={props.selected(group.key, row) ? props.theme.selected : undefined}
-                    >
+                    <text {...selectedRowProps(props.selected(group.key, row), props.theme)}>
                       <span {...spanFg(colors[row.task.status])}>{chartTaskStatus(row.task)}</span>
                       <span {...spanFg(props.theme.fg)}>{row.label}</span>
                       {/* Alignment after the label is measured in display columns, not code units. */}
@@ -1129,11 +1125,8 @@ function DashboardTimeline(props: {
                 <For each={group.rows.filter((row) => row.reasons.length > 0)}>
                   {(row) => (
                     <text
-                      id={
-                        props.selected(group.key, row) ? DASHBOARD_TIMELINE_SELECTED_ID : undefined
-                      }
+                      {...selectedRowProps(props.selected(group.key, row), props.theme)}
                       fg={props.theme.warning}
-                      bg={props.selected(group.key, row) ? props.theme.selected : undefined}
                     >
                       {row.line}
                     </text>
