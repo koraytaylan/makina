@@ -362,7 +362,11 @@ export async function selectedSessionModel(api: SessionApi, sessionId: string): 
     )
   }
   const reference = `${model.providerID}/${model.id}${model.variant ? `#${model.variant}` : ""}`
-  parseModelRef(reference)
+  if (!modelReferencePattern.test(reference)) {
+    throw new Error(
+      `refused: the main chat's selected model "${reference}" is not a provider/model id (optional #variant); select a valid model in the main chat — unset Makina roles inherit that selection`,
+    )
+  }
   return reference
 }
 

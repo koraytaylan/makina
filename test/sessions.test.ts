@@ -30,8 +30,8 @@ import {
 } from "../src/sessions.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
 
-const regexPattern1 = /model-less/u
-const regexPattern2 = /transient retries/u
+const MODEL_LESS_PATTERN = /model-less/u
+const TRANSIENT_RETRIES_PATTERN = /transient retries/u
 
 const EXPECTED_PROMPTS_PER_RETRY_FLOW = 3
 const TRANSIENT_FAILURE_EXHAUSTION_COUNT = 99
@@ -335,7 +335,7 @@ test("gives up after exhausting retries", async () => {
   api.failNext = TRANSIENT_FAILURE_EXHAUSTION_COUNT
   await expect(
     promptAndExtract(api, "s1", "do a thing", { retries: 2, backoffMs: 1 }),
-  ).rejects.toThrow(regexPattern2)
+  ).rejects.toThrow(TRANSIENT_RETRIES_PATTERN)
 })
 
 test("a deleted role session fails fast as a recoverable session loss", async () => {
@@ -1197,6 +1197,17 @@ test("selected parent models preserve variants and refuse missing selection", as
   await expect(selectedSessionModel(api, "parent")).rejects.toThrow("select a model")
 })
 
+test("a malformed main-chat model is refused with the selection remedy, not a config error", async () => {
+  const api = new Fake()
+  api.get = async () => ({ model: { providerID: "bad provider", id: "x" } })
+  const failure = await selectedSessionModel(api, "parent").then(
+    () => undefined,
+    (error: unknown) => error as Error,
+  )
+  expect(failure?.message.startsWith("refused:")).toBe(true)
+  expect(failure?.message).toContain('"bad provider/x"')
+})
+
 test("finished children are stopped and retained, and interruption errors are not swallowed", async () => {
   const api = new Fake()
   const sessionApi: SessionApi = api
@@ -1349,6 +1360,63 @@ test("a deleted parent session yields a durable parentless replacement child", a
   expect(created[0]).toMatchObject({ location: { directory: "/wt" } })
 })
 
+/** A fake host whose parent read succeeds but whose parented create fails with `createFailure`. */
+function parentedCreateFailureApi(createFailure: Error): {
+  api: SessionApi
+  created: Record<string, unknown>[]
+} {
+  const created: Record<string, unknown>[] = []
+  const api = {
+    create: (input?: Record<string, unknown>) =>
+      Promise.resolve().then(() => {
+        created.push(input ?? {})
+        if (input?.parentID) {
+          throw createFailure
+        }
+        return { id: `child-${created.length}` }
+      }),
+    move: () => Promise.resolve(undefined),
+    wait: () => Promise.resolve(undefined),
+    get: () => Promise.resolve({ location: { directory: lostParentSpawn.directory } }),
+    interrupt: () => Promise.resolve(undefined),
+    environment: () => Promise.resolve(),
+  } as unknown as SessionApi
+  return { api, created }
+}
+
+const lostParentSpawn = {
+  parentID: "racing-parent",
+  title: "developer",
+  directory: "/wt",
+  agent: "build",
+  permissions: [],
+  model: "test/model#high",
+}
+
+test("a parent lost between the liveness probe and create retries once without a parent", async () => {
+  const { api, created } = parentedCreateFailureApi(
+    new Error("Session.NotFoundError: parent deleted"),
+  )
+  const id = await spawnSession(api, lostParentSpawn)
+  expect(created).toHaveLength(2)
+  expect(created[0]?.parentID).toBe("racing-parent")
+  expect(created[1]).not.toHaveProperty("parentID")
+  const { parentID: _parent, ...replacement } = created[0] ?? {}
+  expect(created[1]).toEqual(replacement)
+  expect(created[1]).toMatchObject({
+    title: "developer · test/model#high",
+    location: { directory: "/wt" },
+    model: { providerID: "test", id: "model", variant: "high" },
+  })
+  expect(id).toBe("child-2")
+})
+
+test("a non-loss create failure under a live parent is surfaced without a parentless retry", async () => {
+  const { api, created } = parentedCreateFailureApi(new Error("host offline"))
+  await expect(spawnSession(api, lostParentSpawn)).rejects.toThrow("host offline")
+  expect(created).toHaveLength(1)
+})
+
 test("finishing an already-deleted role session does not mask its outcome", async () => {
   const api = {
     interrupt: () => Promise.reject(new Error("Session.NotFoundError: already gone")),
@@ -1397,7 +1465,7 @@ test("refuses to spawn a model-less child session", async () => {
       permissions: [],
       model: "",
     }),
-  ).rejects.toThrow(regexPattern1)
+  ).rejects.toThrow(MODEL_LESS_PATTERN)
 })
 
 test("refuses a host without environment support before creating a worker", async () => {
