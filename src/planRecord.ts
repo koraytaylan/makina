@@ -1,5 +1,6 @@
 /** Host-owned plan-record guard: restore and verify the plan documents a run must not rewrite. */
-import { gitOk } from "./git.ts"
+import { relative } from "node:path"
+import { gitOk, revParse } from "./git.ts"
 import { frontmatterHeaderPattern } from "./patterns.ts"
 import {
   type Frontmatter,
@@ -9,10 +10,15 @@ import {
   readFrontmatter,
   withFrontmatter,
 } from "./plan.ts"
-import { PLAN_STATUS_DOCUMENT, TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
+import {
+  PLAN_DOCUMENTS,
+  PLAN_STATUS_DOCUMENT,
+  TASK_PACKETS_DIRECTORY,
+  taskPacketRelPath,
+} from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { documentLineEnding, factoryRunsSections } from "./status.ts"
-import type { Checkpoint } from "./types.ts"
+import type { Checkpoint, Plan, Task } from "./types.ts"
 
 /**
  * Each factory-owned key, matched in any YAML spelling with its whole multi-line
@@ -95,6 +101,26 @@ export async function planRecordEntries(
   )
 }
 
+/**
+ * Prove that HEAD commits every plan document a run requires (PLAN.md,
+ * ARCHITECTURE.md, STATUS.md and each task packet).
+ * @throws {Error} When a required document is not committed at HEAD.
+ */
+export async function verifyPlanRecordReadiness(
+  root: string,
+  plan: Pick<Plan, "dir"> & { tasks: readonly Pick<Task, "file">[] },
+): Promise<void> {
+  const relPath = relative(root, plan.dir)
+  const base = await revParse(root, "HEAD")
+  const files = await planRecordEntries(root, base, relPath)
+  const required = [...PLAN_DOCUMENTS, ...plan.tasks.map((task) => taskPacketRelPath(task.file))]
+  for (const path of required) {
+    if (!files.has(`${relPath}/${path}`)) {
+      throw new Error(`approved plan document is not committed: ${relPath}/${path}`)
+    }
+  }
+}
+
 /** Only host-owned Markdown progress documents are decoded or have fields masked. */
 export function progressDocument(path: string, planRelPath: string): boolean {
   return documentKind(path, planRelPath) !== "other"
@@ -128,11 +154,11 @@ function documentKind(path: string, planRelPath: string): DocumentKind {
   if (!path.startsWith(`${planRelPath}/`)) {
     return "other"
   }
-  const relative = path.slice(planRelPath.length + 1)
-  if (TASK_PACKET_RELATIVE.test(relative)) {
+  const documentPath = path.slice(planRelPath.length + 1)
+  if (TASK_PACKET_RELATIVE.test(documentPath)) {
     return "task"
   }
-  return NAMED_KINDS.get(relative) ?? "other"
+  return NAMED_KINDS.get(documentPath) ?? "other"
 }
 
 /**

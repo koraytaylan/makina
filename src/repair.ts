@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises"
-import { basename, join, relative } from "node:path"
+import { basename, join } from "node:path"
 import { git, gitOk, isAncestor, revParse } from "./git.ts"
 import {
   landedTaskUpdates,
@@ -8,7 +8,6 @@ import {
   readFrontmatter,
   withFrontmatter,
 } from "./plan.ts"
-import { PLAN_DOCUMENTS, taskPacketRelPath } from "./planPaths.ts"
 import {
   approvedPlanRef,
   planRecordEntries,
@@ -83,23 +82,6 @@ export async function inspectRunPlanRecord(
   changes.push(...documents.filter((doc) => doc.changed).map((doc) => doc.path))
   if (dirty.trim() !== "") changes.push("uncommitted plan-record edits")
   return { changes: [...new Set(changes)], documents }
-}
-
-/**
- * Prove that HEAD commits every plan document a run requires (PLAN.md,
- * ARCHITECTURE.md, STATUS.md and each task packet).
- * @throws {Error} When a required document is not committed at HEAD.
- */
-export async function verifyPlanRecordReadiness(root: string, plan: Plan): Promise<void> {
-  const relPath = relative(root, plan.dir)
-  const base = await revParse(root, "HEAD")
-  const files = await planRecordEntries(root, base, relPath)
-  const required = [...PLAN_DOCUMENTS, ...plan.tasks.map((task) => taskPacketRelPath(task.file))]
-  for (const path of required) {
-    if (!files.has(`${relPath}/${path}`)) {
-      throw new Error(`approved plan document is not committed: ${relPath}/${path}`)
-    }
-  }
 }
 
 /**

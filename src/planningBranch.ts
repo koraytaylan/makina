@@ -33,7 +33,7 @@ import {
 } from "./planNumbers.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir } from "./planPaths.ts"
-import { verifyPlanRecordReadiness } from "./repair.ts"
+import { verifyPlanRecordReadiness } from "./planRecord.ts"
 import { foldSequentially, forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 import { readPlanStatusMarker } from "./status.ts"

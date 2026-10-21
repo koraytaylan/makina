@@ -12,6 +12,7 @@ import {
   repairedPlanDocument,
   restorePlanRecord,
   taskPacketDocument,
+  verifyPlanRecordReadiness,
 } from "../src/planRecord.ts"
 import { recordPlanRun } from "../src/status.ts"
 
@@ -270,6 +271,38 @@ test("flags a deleted or added packet", async () => {
   )
   expect(issues.some((issue) => issue.includes("0102-b.md: deleted"))).toBe(true)
   expect(issues.some((issue) => issue.includes("0103-c.md: added"))).toBe(true)
+})
+
+describe("plan-record readiness", () => {
+  /** The fixture plan's directory and task packet files, as a loaded plan carries them. */
+  const fixturePlan = (root: string) => ({
+    dir: join(root, PLAN_REL),
+    tasks: [{ file: "0101-a" }, { file: "0102-b" }],
+  })
+
+  test("accepts a plan whose documents and packets are all committed at HEAD", async () => {
+    const root = await makeRepo()
+    await expect(verifyPlanRecordReadiness(root, fixturePlan(root))).resolves.toBeUndefined()
+  })
+
+  test("refuses a packet present on disk but not committed at HEAD", async () => {
+    const root = await makeRepo()
+    await git(root, ["rm", "-q", "--cached", "--", join(PLAN_REL, "tasks", "0102-b.md")])
+    await git(root, ["commit", "-qm", "chore: untrack packet"])
+    await expect(verifyPlanRecordReadiness(root, fixturePlan(root))).rejects.toThrow(
+      `approved plan document is not committed: ${PLAN_REL}/tasks/0102-b.md`,
+    )
+  })
+
+  test("refuses a required plan document that is staged but not committed", async () => {
+    const root = await makeRepo()
+    await git(root, ["rm", "-q", "--cached", "--", join(PLAN_REL, "ARCHITECTURE.md")])
+    await git(root, ["commit", "-qm", "chore: untrack architecture"])
+    await git(root, ["add", "--", join(PLAN_REL, "ARCHITECTURE.md")])
+    await expect(verifyPlanRecordReadiness(root, fixturePlan(root))).rejects.toThrow(
+      `approved plan document is not committed: ${PLAN_REL}/ARCHITECTURE.md`,
+    )
+  })
 })
 
 describe("plan-record restore", () => {
