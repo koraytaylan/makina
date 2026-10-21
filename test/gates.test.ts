@@ -1,8 +1,10 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import process from "node:process"
+import { hostScratchRoot } from "../src/checkoutSnapshot.ts"
+import { removeBuildDirectory } from "../src/execution.ts"
 import { gateBlocker, runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
@@ -150,6 +152,33 @@ test("preparation that advances its own checkout's branch names that shared ref 
   expect(result?.output).toContain(
     "Preparation 'install' changed project files or checkout Git state; shared Git ref refs/heads/main",
   )
+})
+
+test("preparation that registers a detached worktree outside host scratch fails its gate", async () => {
+  const root = await checkout()
+  const elsewhere = join(await mkdtemp(join(tmpdir(), "makina-gates-detached-")), "checkout")
+  roots.push(dirname(elsewhere))
+  const command = `git worktree add -q --detach '${elsewhere}'`
+  const gate: Gate = { name: "focused", command: "true", setup: [{ name: "install", command }] }
+  const [result] = await runGates([gate], root, () => undefined)
+  expect(result?.passed).toBe(false)
+  expect(result?.output).toContain(
+    `Preparation 'install' changed shared Git worktree ${await realpath(elsewhere)}`,
+  )
+})
+
+test("a concurrent host scratch checkout registered during preparation is not attributed to it", async () => {
+  const root = await checkout()
+  try {
+    const scratch = join(await hostScratchRoot(root), "scratch-concurrent", "approval")
+    const command = `git worktree add -q --detach '${scratch}'`
+    const gate: Gate = { name: "focused", command: "true", setup: [{ name: "install", command }] }
+    const [result] = await runGates([gate], root, () => undefined)
+    expect(result?.output).not.toContain("shared Git worktree")
+    expect(result?.passed).toBe(true)
+  } finally {
+    await removeBuildDirectory(root)
+  }
 })
 
 test("preparation writing only ignored output passes without a shared-state violation", async () => {

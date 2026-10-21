@@ -1,5 +1,6 @@
 import {
   checkoutSnapshot,
+  hostScratchRoot,
   realOrListedPath,
   type SharedGitState,
   sharedControlDigest,
@@ -200,11 +201,20 @@ interface PreparationState {
   shared: SharedGitState
   /** The setup checkout's resolved path, whose own branch is never exempt as owned elsewhere. */
   guarded: string
+  /**
+   * Host scratch root ({@link hostScratchRoot}) of the repository's main checkout,
+   * the root under which concurrent host disposable checkouts live.
+   */
+  hostScratch: string
 }
 
 /**
  * Everything setup must leave untouched: the checkout itself and the refs,
- * config, hooks and info a linked worktree shares with its source repository.
+ * config, hooks, info and worktree registrations a linked worktree shares with
+ * its source repository. Git always lists the main checkout first, so its
+ * scratch root identifies concurrent host disposable checkouts, whose detached
+ * registrations are never attributed to setup; every other detached
+ * registration added or removed by setup is reported.
  */
 async function preparationState(worktree: string): Promise<PreparationState> {
   const [checkout, shared, guarded] = await Promise.all([
@@ -212,7 +222,8 @@ async function preparationState(worktree: string): Promise<PreparationState> {
     sharedGitState(worktree),
     realOrListedPath(worktree),
   ])
-  return { checkout, shared, guarded }
+  const [main = guarded] = shared.worktrees.keys()
+  return { checkout, shared, guarded, hostScratch: await hostScratchRoot(main) }
 }
 
 /** Name what a setup command changed, or nothing when it stayed within ignored output. */
@@ -222,7 +233,7 @@ function preparationViolation(
 ): string | undefined {
   const violations = [
     ...(before.checkout === after.checkout ? [] : ["project files or checkout Git state"]),
-    ...sharedGitStateChanges(before.shared, after.shared, before.guarded).map(
+    ...sharedGitStateChanges(before.shared, after.shared, before.guarded, before.hostScratch).map(
       (change) => `shared Git ${change}`,
     ),
   ]
