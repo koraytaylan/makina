@@ -1181,6 +1181,35 @@ test("two quick run presses create exactly one run session", async () => {
   expect(services.sent).toHaveLength(1)
 })
 
+test("a UI failure after the run command was sent keeps the admission guard in place", async () => {
+  await fixture([packet("a", "Ash")])
+  const harness = await renderDashboard()
+  const services = recordingRunServices(harness)
+  Object.assign(harness.context.ui, {
+    tabs: {
+      enabled: () => true,
+      focus: () => {
+        throw new Error("tab focus failed")
+      },
+    },
+  })
+  harness.run("run")
+  await settle()
+  expect(services.sent).toEqual([expect.objectContaining({ name: "makina-implement", text: SLUG })])
+  expect(services.toasts.at(-1)).toEqual(
+    expect.objectContaining({
+      title: "Makina run requested; follow-up UI failed",
+      message: "tab focus failed",
+    }),
+  )
+  // The command was sent, so a second press inside the admission window never sends another turn.
+  harness.run("run")
+  await settle()
+  expect(services.created).toHaveBeenCalledTimes(1)
+  expect(services.sent).toHaveLength(1)
+  expect(services.toasts.at(-1)?.title).toBe("Makina run already requested")
+})
+
 test("a failed run request releases the admission guard at once", async () => {
   await fixture([packet("a", "Ash")])
   const harness = await renderDashboard()
@@ -1643,6 +1672,8 @@ function openHarness(options: {
   create?: (input: Record<string, unknown>) => Promise<Record<string, unknown>>
   /** Rejection of the persisted dashboard-session store's save, as a failing host storage would. */
   saveError?: Error
+  /** False when the host cannot open the session panel in the current view. */
+  panelOpens?: boolean
 }) {
   const state = { byRoot: { ...options.stored } }
   const commands = new Map<string, () => void>()
@@ -1688,7 +1719,7 @@ function openHarness(options: {
         current: () => undefined,
         open: () => {
           opened.resolve()
-          return true
+          return options.panelOpens ?? true
         },
       },
     },
@@ -1731,6 +1762,17 @@ test("a dashboard session store that cannot be saved is reported instead of sile
   })
   expect(h.created).toHaveBeenCalledTimes(1)
   expect(h.focused).toEqual([])
+})
+
+test("a session panel the host cannot open in this view is reported as a warning", async () => {
+  await fixture()
+  const h = openHarness({ panelOpens: false })
+  expect(await h.openReporting()).toEqual({
+    title: "Could not open Makina",
+    message: "The session panel is unavailable in this view.",
+    variant: "warning",
+  })
+  expect(h.focused).toEqual(["created-dashboard"])
 })
 
 const DASHBOARD_TAG = { "makina.dashboard": true }
