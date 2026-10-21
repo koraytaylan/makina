@@ -613,11 +613,11 @@ test("an input swapped while its proof key is computed is named by its declared 
 })
 
 test("failedExecution appends violations to output and identity basis alike", () => {
-  const execution: GateExecution = {
+  const run: GateExecution = {
     result: { passed: true, output: "gate output (bounded)", timedOut: false },
     basis: "gate header\nfull tail",
   }
-  const failed = failedExecution(execution, "first violation", "second violation")
+  const failed = failedExecution(run, "first violation", "second violation")
   const basis = "gate header\nfull tail\nfirst violation\nsecond violation"
   expect(failed).toEqual({
     result: {
@@ -629,7 +629,7 @@ test("failedExecution appends violations to output and identity basis alike", ()
     basis,
   })
   // Extending an already extended execution keeps one identity for the same violations.
-  expect(
-    failedExecution(failedExecution(execution, "first violation"), "second violation"),
-  ).toEqual(failed)
+  expect(failedExecution(failedExecution(run, "first violation"), "second violation")).toEqual(
+    failed,
+  )
 })
