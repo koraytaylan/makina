@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import {
+  appendFile,
   chmod,
   cp,
   mkdir,
@@ -556,6 +557,65 @@ test("repair drives a partial success back to an architect, fixes the run, and o
   }
 })
 
+test("a repository change during the final continuation proof is rejected after independent ACCEPT", async () => {
+  const h = await fixture()
+  await mkdir(join(h.taskPath, "src"))
+  await writeFile(join(h.taskPath, "src/b.ts"), "export const b = true\n")
+  await commitAll(h.taskPath, "chore: fixture")
+  await repairFeasibilityManifest(h.root)
+  await recoverFactoryRun(h.root, "4")
+  // A configured role model makes the continuation proof consult the catalog lookup.
+  await mkdir(join(h.root, ".git/info"), { recursive: true })
+  await appendFile(join(h.root, ".git/info/exclude"), "/.makina/factory.toml\n")
+  await writeFile(
+    join(h.root, ".makina/factory.toml"),
+    `${DEVELOP_FACTORY_CONFIG}[models]\narchitect = "test/main#high"\n`,
+  )
+  const sessions = repairSessionHarness(h.root)
+  sessions.setWorker((role) => {
+    if (role !== "reviewer") {
+      return Promise.resolve(completeReport("Repair complete"))
+    }
+    const review = JSON.stringify({
+      verdict: "ACCEPT",
+      findings: [],
+      targets: [SLUG],
+      checks: [{ command: "git diff --check", exitCode: 0, output: "" }],
+    })
+    return Promise.resolve(`\`\`\`json\n${review}\n\`\`\``)
+  })
+  const driver = new RepairDriver({
+    api: {
+      ...sessions.api,
+      environment: () => Promise.resolve(),
+      clearEnvironment: () => Promise.resolve(),
+    },
+    root: h.root,
+    parentId: "coordinator",
+    brief: "Repair interrupted implementation",
+    config: { ...parseFactoryConfig(DEVELOP_FACTORY_CONFIG), integrationReviewIterations: 1 },
+    models: { orchestrator: "test/main#high", architect: "test/main#high" },
+    turns: { retries: 0, backoffMs: 0 },
+    // A shared Git control edit during the proof changes the repair snapshot without dirtying status.
+    modelExists: async (_model, root) => {
+      await appendFile(join(root, ".git/info/exclude"), "# changed during proof\n")
+      return true
+    },
+    requiredTargets: await repairRequiredTargets(h.root, ""),
+  })
+  const { signal } = new AbortController()
+  try {
+    expect(await driver.advance("", signal)).toMatchObject({ stage: "review" })
+    const outcome = await driver.advance("", signal)
+    expect(outcome.outcome?.ok).toBe(false)
+    expect(outcome.evidence).toContain(
+      "Repository changed during the final continuation proof; obtain fresh review",
+    )
+  } finally {
+    await driver.dispose()
+  }
+})
+
 async function repairFeasibilityManifest(root: string): Promise<void> {
   await writeFile(
     join(root, REL, "PLAN.md"),
@@ -958,7 +1018,9 @@ test("recovery reattaches a pending task worktree lost in a crash window and kee
   await writeFile(join(h.taskPath, "implementation.ts"), "export const preserved = true\n")
   const implementation = await commitAll(h.taskPath, "chore: fixture")
   await gitOk(h.root, ["worktree", "remove", "--force", h.taskPath])
-  expect(await recoverFactoryRun(h.root, "4")).toContain("Recovered")
+  const report = await recoverFactoryRun(h.root, "4")
+  expect(report).toContain("Recovered")
+  expect(report).toContain(`; reattached ${h.taskPath} to makina/${SLUG}/b; backup:`)
   expect(await readFile(join(h.taskPath, "implementation.ts"), "utf8")).toBe(
     "export const preserved = true\n",
   )
@@ -966,6 +1028,10 @@ test("recovery reattaches a pending task worktree lost in a crash window and kee
   await gitOk(h.root, ["worktree", "remove", "--force", h.taskPath])
   await verifyFactoryRunRecovery(h.root, SLUG)
   expect(await Bun.file(join(h.taskPath, "implementation.ts")).exists()).toBe(false)
+  // A current baseline still names the reattachment rather than claiming nothing changed.
+  expect(await recoverFactoryRun(h.root, "4")).toBe(
+    `Saved baseline for ${SLUG} is already current; reattached ${h.taskPath} to makina/${SLUG}/b.`,
+  )
 })
 
 test("recovery restarts a pending task with neither worktree nor branch", async () => {
@@ -1056,7 +1122,9 @@ test("recovery reattaches an unregistered integration checkout to its preserved 
   const baseline = await verifiedExecutionBaseline(h.root, plan, config)
   expect(baseline.ref).toBe(recovered)
   await baseline.unchanged()
-  expect(await recoverFactoryRun(h.root, "4")).toContain("already current")
+  expect(await recoverFactoryRun(h.root, "4")).toBe(
+    `Saved baseline for ${SLUG} is already current; reattached ${h.path} to plan/${SLUG}.`,
+  )
   expect(await revParse(h.path, "HEAD")).toBe(recovered)
 })
 
@@ -1073,7 +1141,9 @@ test("recovery creates a missing integration checkout and branch from the pinned
   await expect(
     verifyFactoryRunAdmission(h.root, plan, parseFactoryConfig(DEVELOP_FACTORY_CONFIG)),
   ).rejects.toThrow("repair its saved run first")
-  expect(await recoverFactoryRun(h.root, "4")).toContain(`Recovered ${SLUG} at ${h.published}`)
+  const report = await recoverFactoryRun(h.root, "4")
+  expect(report).toContain(`Recovered ${SLUG} at ${h.published}`)
+  expect(report).toContain(`; created plan/${SLUG} at ${saved.base} for ${h.path}; backup:`)
   expect(await gitOk(h.path, ["branch", "--show-current"])).toBe(`plan/${SLUG}\n`)
   await gitOk(h.path, ["merge-base", "--is-ancestor", saved.base, "HEAD"])
   await gitOk(h.path, ["merge-base", "--is-ancestor", h.published, "HEAD"])
