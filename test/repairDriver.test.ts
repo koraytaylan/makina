@@ -7,8 +7,8 @@ import { gitOk } from "../src/git.ts"
 import { RepairDriver, repairSnapshot } from "../src/repairDriver.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { completeReport } from "./developerReport.ts"
-import { initTestRepository, removeFixtures } from "./execution.ts"
-import { repairSessionHarness } from "./repairHarness.ts"
+import { removeFixtures } from "./execution.ts"
+import { repairSessionHarness, seedRepairRepository } from "./repairHarness.ts"
 
 /** No permissions: reading the protected factory settings fails, so the host snapshot fails. */
 const UNREADABLE_MODE = 0o000
@@ -25,12 +25,7 @@ afterEach(async () => {
 async function repository() {
   const root = await mkdtemp(join(tmpdir(), "makina-repair-driver-"))
   roots.push(root)
-  await initTestRepository(root)
-  await mkdir(join(root, ".makina"))
-  await writeFile(join(root, ".gitignore"), ".makina/\n")
-  await writeFile(join(root, ".makina/factory.toml"), 'base_branch = "main"\n')
-  await gitOk(root, ["add", "--", ".gitignore"])
-  await gitOk(root, ["commit", "-qm", "chore: seed repository"])
+  await seedRepairRepository(root)
   return { root, settings: join(root, ".makina/factory.toml") }
 }
 

@@ -92,9 +92,9 @@ async function defaultRepairWorker(root: string, role: RepairRole): Promise<stri
     : completeReport("Verified repair committed; original refusal cleared.")
 }
 
-function modelInfo(root: string): Record<string, unknown> {
+function modelInfo(directory: string): Record<string, unknown> {
   return {
-    location: { directory: root },
+    location: { directory },
     model: { providerID: "test", id: "main", variant: "high" },
   }
 }
@@ -193,17 +193,13 @@ function repairRegistry(api: SessionApi) {
 export async function repairHarness(options: { git?: boolean; nested?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), "makina-repair-command-"))
   if (options.git !== false) {
-    await initTestRepository(root)
-    await gitOk(root, ["commit", "--allow-empty", "-qm", "chore: seed repository"])
+    await seedRepairRepository(root)
     await seedRepairPlan(root)
   }
   const h = repairSessionHarness(root)
   if (options.nested) {
     await mkdir(join(root, "src"))
-    h.setInfo({
-      location: { directory: join(root, "src") },
-      model: { providerID: "test", id: "main", variant: "high" },
-    })
+    h.setInfo(modelInfo(join(root, "src")))
   }
   const { context, models, commands, tools } = repairRegistry(h.api)
   const hooks = withPluginHooks(context)
@@ -237,12 +233,19 @@ export async function repairHarness(options: { git?: boolean; nested?: boolean }
   }
 }
 
-async function seedRepairPlan(root: string): Promise<void> {
-  const path = join(root, "docs/plans/0004-target")
-  await mkdir(join(path, "tasks"), { recursive: true })
+/** A Git repository on `main` whose ignored `.makina/factory.toml` names that base branch. */
+export async function seedRepairRepository(root: string): Promise<void> {
+  await initTestRepository(root)
   await mkdir(join(root, ".makina"))
   await writeFile(join(root, ".gitignore"), ".makina/\n")
   await writeFile(join(root, ".makina/factory.toml"), 'base_branch = "main"\n')
+  await gitOk(root, ["add", "--", ".gitignore"])
+  await gitOk(root, ["commit", "-qm", "chore: seed repository"])
+}
+
+async function seedRepairPlan(root: string): Promise<void> {
+  const path = join(root, "docs/plans/0004-target")
+  await mkdir(join(path, "tasks"), { recursive: true })
   await writeFile(
     join(path, "PLAN.md"),
     '---\nobjective: Repair target\nstatus: todo\nchecks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [proof], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Scope\n',
@@ -256,6 +259,6 @@ async function seedRepairPlan(root: string): Promise<void> {
     join(path, "tasks/0101-proof.md"),
     "---\nid: proof\ntitle: Proof\nworkstream: '0100'\nkind: task\ndepends_on: []\ngated: false\ntouches: [src/proof.ts]\nstatus: todo\nmerged_as: ''\nchecks: [{name: focused, command: 'git diff --check'}]\n---\n# Proof\n\n**Steps:**\n1. Implement the proof.\n\n- **Done when:** `git diff --check` succeeds.\n",
   )
-  await gitOk(root, ["add", "--", ".gitignore", "docs/plans"])
+  await gitOk(root, ["add", "--", "docs/plans"])
   await gitOk(root, ["commit", "-qm", "test: seed published repair target"])
 }
