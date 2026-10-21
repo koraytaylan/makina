@@ -891,23 +891,18 @@ function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning
       additionalProperties: false,
     },
     options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_plan" },
-    execute: async (input, execution) => {
+    execute: (input, execution) => {
       const action = (input as { action?: unknown }).action
       const text = planningActivity(action)
-      try {
-        return toolResult({
-          ok: true,
-          result: await withActivity({
-            api,
-            execution,
-            text,
-            notify: action === "discover" || action === "author",
-            work: () => planning.execute(execution.sessionID, input, execution.signal),
-          }),
-        })
-      } catch (error) {
-        return toolResult({ ok: false, error: errorMessage(error) })
-      }
+      return guardedToolResult("result", () =>
+        withActivity({
+          api,
+          execution,
+          text,
+          notify: action === "discover" || action === "author",
+          work: () => planning.execute(execution.sessionID, input, execution.signal),
+        }),
+      )
     },
   })
 }
@@ -938,22 +933,16 @@ function addRepairFeedbackTool(editor: ToolEditor, api: SessionApi, repairs: Rep
       "Drive this conversation's repair orchestrator and its nested repair architect and independent review architect loop, returning success only after independent targeted-plan validation; cancels all roles on interruption and retains transcripts, without starting implementation.",
     input: { type: "object", properties: {}, additionalProperties: false },
     options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_repair_feedback" },
-    execute: async (_input, execution) => {
-      try {
-        return toolResult({
-          ok: true,
-          feedback: await withActivity({
-            api,
-            execution,
-            text: "Repair feedback is still active; the host is awaiting independent review.",
-            notify: true,
-            work: () => repairs.feedback(execution.sessionID, execution.signal),
-          }),
-        })
-      } catch (error) {
-        return toolResult({ ok: false, error: errorMessage(error) })
-      }
-    },
+    execute: (_input, execution) =>
+      guardedToolResult("feedback", () =>
+        withActivity({
+          api,
+          execution,
+          text: "Repair feedback is still active; the host is awaiting independent review.",
+          notify: true,
+          work: () => repairs.feedback(execution.sessionID, execution.signal),
+        }),
+      ),
   })
 }
 
@@ -969,28 +958,23 @@ function addRepairTool(editor: ToolEditor, api: SessionApi): void {
       additionalProperties: false,
     },
     options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_repair" },
-    execute: async (rawInput, execution) => {
-      const input = (rawInput ?? {}) as { plan?: unknown }
-      if (typeof input.plan !== "string" || !input.plan.trim()) {
-        return toolResult({ ok: false, error: "plan is required" })
-      }
-      try {
+    execute: (rawInput, execution) =>
+      // Validation and the session lookup run inside the guard, before the heartbeat starts.
+      guardedToolResult("report", async () => {
+        const input = (rawInput ?? {}) as { plan?: unknown }
+        if (typeof input.plan !== "string" || !input.plan.trim()) {
+          throw new Error("plan is required")
+        }
         const plan = input.plan.trim()
         const root = await sessionDirectory(api, execution.sessionID, execution.signal)
-        return toolResult({
-          ok: true,
-          report: await withActivity({
-            api,
-            execution,
-            text: "Plan recovery is still active; the host is checking the saved run.",
-            notify: true,
-            work: () => recoverFactoryRun(root, plan),
-          }),
+        return withActivity({
+          api,
+          execution,
+          text: "Plan recovery is still active; the host is checking the saved run.",
+          notify: true,
+          work: () => recoverFactoryRun(root, plan),
         })
-      } catch (error) {
-        return toolResult({ ok: false, error: errorMessage(error) })
-      }
-    },
+      }),
   })
 }
 
@@ -1237,6 +1221,22 @@ function toolResult(value: unknown): { content: string } {
   return { content: JSON.stringify(value) }
 }
 
+/**
+ * Run a tool's work and frame it as `{ ok: true, [key]: result }`, or as
+ * `{ ok: false, error }` when the work throws, so a failure reaches the model
+ * as a tool result rather than an exception.
+ */
+async function guardedToolResult(
+  key: string,
+  run: () => Promise<unknown>,
+): Promise<{ content: string }> {
+  try {
+    return toolResult({ ok: true, [key]: await run() })
+  } catch (error) {
+    return toolResult({ ok: false, error: errorMessage(error) })
+  }
+}
+
 function addImplementTool(editor: ToolEditor, dependencies: ImplementDependencies): void {
   editor.add({
     name: "implement",
@@ -1278,8 +1278,8 @@ function addTaskTool(editor: ToolEditor, api: SessionApi): void {
       additionalProperties: false,
     },
     options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: "makina_task" },
-    execute: async (input, execution) => ({
-      content: JSON.stringify(
+    execute: async (input, execution) =>
+      toolResult(
         await withActivity({
           api,
           execution,
@@ -1288,9 +1288,14 @@ function addTaskTool(editor: ToolEditor, api: SessionApi): void {
           work: () => executeTaskAction(execution.sessionID, input, execution.signal),
         }),
       ),
-    }),
   })
 }
+
+/**
+ * Report for an interruption before the plan path is resolved, so it cannot
+ * name the plan.
+ */
+const UNFRAMED_INTERRUPTION = `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}`
 
 /** Host capabilities the implementation tool binds to each run. */
 interface ImplementDependencies {
@@ -1318,8 +1323,7 @@ async function implementTool(
     return { content: "Makina factory refused to start: plan is required" }
   }
   // The plan path is not resolved yet, so this early interruption cannot name it.
-  if (execution.signal.aborted)
-    return { content: `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}` }
+  if (execution.signal.aborted) return { content: UNFRAMED_INTERRUPTION }
   if (lifetime.signal.aborted) return { content: UNLOADING_REFUSAL }
   try {
     const run = await prepareFactoryRun({
@@ -1367,8 +1371,7 @@ async function implementTool(
     }
   } catch (error) {
     // A cancelled session lookup throws; it is an interruption, not a failed start.
-    if (execution.signal.aborted)
-      return { content: `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}` }
+    if (execution.signal.aborted) return { content: UNFRAMED_INTERRUPTION }
     return failedStart(error)
   }
 }

@@ -184,6 +184,30 @@ test("the planning tool schema accepts every action the planning host implements
   expect(plan?.description).toContain("packet authors, packet retirements or checkpoints")
 })
 
+test("the repair tool frames a missing plan and a failed session lookup as tool errors", async () => {
+  await fixture()
+  const repair = registeredTools.get("repair")!
+  const run = async (input: unknown, sessionID: string): Promise<unknown> =>
+    JSON.parse(
+      (
+        await repair.execute(input, {
+          sessionID,
+          signal: new AbortController().signal,
+          progress: () => Promise.resolve(),
+        })
+      ).content,
+    )
+  expect(await run({}, "repair-session")).toEqual({ ok: false, error: "plan is required" })
+  expect(await run({ plan: "  " }, "repair-session")).toEqual({
+    ok: false,
+    error: "plan is required",
+  })
+  const outside = (await run({ plan: "0001" }, "outside-session")) as Record<string, unknown>
+  expect(outside.ok).toBe(false)
+  expect(typeof outside.error).toBe("string")
+  expect(Object.keys(outside).sort()).toEqual(["error", "ok"])
+})
+
 test("every server tool registrar declares the shared makina namespace", async () => {
   await fixture()
   expect(registeredNamespaces.length).toBeGreaterThan(0)
