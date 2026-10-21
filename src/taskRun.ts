@@ -53,6 +53,7 @@ import {
   shortOid,
   statusClean,
 } from "./git.ts"
+import { planRecordsStatus } from "./integrationEdits.ts"
 import { noop } from "./noop.ts"
 import { landedTaskUpdates } from "./plan.ts"
 import { architectTaskChecks, taskChecks } from "./planChecks.ts"
@@ -1028,12 +1029,9 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
     signal: context.deps.taskSignal,
     rejectCheckoutChanges: true,
   })
-  const recordChanges = await gitOk(worktree, [
-    "status",
-    "--porcelain",
-    "--",
-    context.deps.plan.relPath,
-  ])
+  // Explicit untracked and ignored listing, so neither status.showUntrackedFiles nor a
+  // self-ignoring record can hide a gate-created plan-record file from this refusal.
+  const recordChanges = await planRecordsStatus(worktree, context.deps.plan.relPath)
   if (recordChanges !== "" || (await revParse(worktree, "HEAD")) !== gateHead) {
     await restorePlanRecord(worktree, context.deps.plan.relPath)
     throw new Error("Task gate changed the approved plan record; its proof is invalid")

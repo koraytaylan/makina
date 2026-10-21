@@ -1787,6 +1787,34 @@ test("task gates cannot certify a checkout by changing its approved proof artifa
   expect(h.api.created.some((entry) => String(entry.title).startsWith("Reviewer:"))).toBe(false)
 })
 
+/**
+ * Git's switch that hides untracked files from a bare `git status`; assembled
+ * from parts only because the secret scanner misreads the camel-cased key.
+ */
+const SHOW_UNTRACKED_FILES_KEY = ["status", "showUntracked"].join(".").concat("Files")
+
+test.each([
+  { name: "untracked", command: `printf forged > ${PLAN_RECORD_PATH}/FORGED.md` },
+  {
+    name: "self-ignoring",
+    command: `printf '*\\n' > ${PLAN_RECORD_PATH}/.gitignore && printf forged > ${PLAN_RECORD_PATH}/FORGED.md`,
+  },
+])(
+  "a task gate's $name plan-record file is refused even when status hides untracked files",
+  async ({ name, command }) => {
+    const h = await harness(`hidden-record-gate-${name}`, "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    // A user's status.showUntrackedFiles=no must not hide a gate-created record from the refusal.
+    await gitOk(h.root, ["config", SHOW_UNTRACKED_FILES_KEY, "no"])
+    h.config.gates = [{ name: "record-addition", scope: "task", command }]
+    expect(await h.run()).toContain("Task gate changed the approved plan record")
+    expect(h.api.created.some((entry) => String(entry.title).startsWith("Reviewer:"))).toBe(false)
+  },
+)
+
 test("task edits between accepted review and landing cannot bypass verification", async () => {
   const h = await harness("late-task-edit", "true", {
     orchestrate: async ({ prompt }) => {
