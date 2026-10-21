@@ -28,6 +28,7 @@ import { type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {
   changedPathListing,
   currentBranch,
+  diffNameOnly,
   diffOmittingLockfiles,
   gitOk,
   revParse,
@@ -878,11 +879,7 @@ async function collectReviewInstructions(
   base: string,
   head: string,
 ): Promise<InstructionFiles> {
-  const changedPaths = (
-    await gitOk(worktree, ["diff", "--name-only", "--no-renames", "-z", base, head])
-  )
-    .split("\0")
-    .filter(Boolean)
+  const changedPaths = await diffNameOnly(worktree, ["--no-renames", base, head])
   return collectInstructionFiles(worktree, [
     ...plan.tasks.flatMap((task) => task.touches),
     ...changedPaths,

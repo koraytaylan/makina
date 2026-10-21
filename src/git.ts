@@ -589,10 +589,23 @@ export async function commitAll(cwd: string, message: string): Promise<string> {
   return revParse(cwd, "HEAD")
 }
 
+/**
+ * Paths a `git diff --name-only` invocation with the extra `args` names, read
+ * NUL-delimited and untrimmed so quoted, whitespace-bearing or newline-bearing
+ * filenames stay literal rather than in Git's display form.
+ */
+export async function diffNameOnly(cwd: string, args: readonly string[]): Promise<string[]> {
+  return (await gitOk(cwd, ["diff", "--name-only", "-z", ...args])).split("\0").filter(Boolean)
+}
+
+/** Whether the index holds any change under `path` relative to `HEAD`. */
+export async function hasStagedChanges(cwd: string, path: string): Promise<boolean> {
+  return (await gitOk(cwd, ["diff", "--cached", "--name-only", "--", path])).trim() !== ""
+}
+
 /** Read unmerged paths using NUL delimiters so unusual filenames remain intact. */
-async function unresolvedPaths(cwd: string): Promise<string[]> {
-  const output = await gitOk(cwd, ["diff", "--name-only", "--diff-filter=U", "-z"])
-  return output.split("\0").filter(Boolean)
+function unresolvedPaths(cwd: string): Promise<string[]> {
+  return diffNameOnly(cwd, ["--diff-filter=U"])
 }
 
 /**

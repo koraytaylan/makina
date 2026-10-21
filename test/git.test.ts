@@ -3,14 +3,17 @@ import { chmod, lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/p
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import process from "node:process"
+import { compareCodeUnits } from "../src/compare.ts"
 import { buildDirectory } from "../src/execution.ts"
 import {
   acquireAll,
   branchHead,
   commitAll,
+  diffNameOnly,
   git,
   gitCommonDir,
   gitOk,
+  hasStagedChanges,
   isAncestor,
   LOCAL_FACTORY_SETTINGS,
   repositoryRoot,
@@ -445,4 +448,29 @@ test("acquireAll releases every acquired resource and rethrows the first failure
   const acquired = await acquireAll([Promise.resolve("x"), Promise.resolve("y")], release)
   expect(acquired).toEqual(["x", "y"])
   expect(released).toEqual([])
+})
+
+test("diffNameOnly keeps whitespace and newline filenames literal and honors extra flags", async () => {
+  const { root } = await repository()
+  const odd = " spaced\nname.txt"
+  await writeFile(join(root, odd), "odd\n")
+  await gitOk(root, ["add", "--", odd])
+  await gitOk(root, ["mv", "tracked.txt", "moved.txt"])
+  const staged = await diffNameOnly(root, ["--cached", "--no-renames", "HEAD"])
+  expect(staged.toSorted(compareCodeUnits)).toEqual(
+    [odd, "moved.txt", "tracked.txt"].toSorted(compareCodeUnits),
+  )
+  expect(await diffNameOnly(root, ["--cached", "--diff-filter=U"])).toEqual([])
+})
+
+test("hasStagedChanges reports only index changes under the named path", async () => {
+  const { root } = await repository()
+  await mkdir(join(root, "record"))
+  await writeFile(join(root, "record", "PLAN.md"), "plan\n")
+  expect(await hasStagedChanges(root, "record")).toBe(false)
+  await writeFile(join(root, "tracked.txt"), "changed\n")
+  await gitOk(root, ["add", "tracked.txt"])
+  expect(await hasStagedChanges(root, "record")).toBe(false)
+  await gitOk(root, ["add", "--", "record"])
+  expect(await hasStagedChanges(root, "record")).toBe(true)
 })

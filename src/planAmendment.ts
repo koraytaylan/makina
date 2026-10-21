@@ -19,7 +19,15 @@ import {
   runStopRequested,
   spawnTrackedSession,
 } from "./factoryContext.ts"
-import { currentBranch, git, gitOk, revParse, shortOid } from "./git.ts"
+import {
+  currentBranch,
+  diffNameOnly,
+  git,
+  gitOk,
+  hasStagedChanges,
+  revParse,
+  shortOid,
+} from "./git.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
 import { loadPlan } from "./plan.ts"
 import { integrationChecks } from "./planChecks.ts"
@@ -458,10 +466,10 @@ async function discardBoundaryViolation(
 async function pathsOutsidePlanRecord(worktree: string, planRelPath: string): Promise<string[]> {
   const [modified, untracked] = await Promise.all([
     // Without rename pairing, a staged move into the record also lists its deleted source.
-    gitOk(worktree, ["diff", "--name-only", "--no-renames", "-z", "HEAD"]),
+    diffNameOnly(worktree, ["--no-renames", "HEAD"]),
     gitOk(worktree, ["ls-files", "--others", "--exclude-standard", "-z"]),
   ])
-  return [...modified.split("\0"), ...untracked.split("\0")]
+  return [...modified, ...untracked.split("\0")]
     .filter(Boolean)
     .filter((path) => path !== planRelPath && !path.startsWith(`${planRelPath}/`))
 }
@@ -478,8 +486,7 @@ function taskIdKey(plan: Plan, runnableOnly: boolean): string {
 /** Stage the architect's plan-record change and report whether anything is staged. */
 async function stagePlanAmendment(worktree: string, planRelPath: string): Promise<boolean> {
   await gitOk(worktree, ["add", "-A", "--", planRelPath])
-  const staged = await gitOk(worktree, ["diff", "--cached", "--name-only", "--", planRelPath])
-  return staged.trim() !== ""
+  return await hasStagedChanges(worktree, planRelPath)
 }
 
 /** Commit the staged, validated plan-record amendment. */

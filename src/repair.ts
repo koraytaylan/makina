@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { errorMessage } from "./errorMessage.ts"
-import { git, gitOk, isAncestor, revParse } from "./git.ts"
+import { git, gitOk, hasStagedChanges, isAncestor, revParse } from "./git.ts"
 import { planRecordsStatus } from "./integrationEdits.ts"
 import {
   landedTaskUpdates,
@@ -190,8 +190,7 @@ async function commitRunPlanRepair(
   plan: Pick<Plan, "relPath" | "slug">,
 ): Promise<string | undefined> {
   await gitOk(worktree, ["add", "-A", "--", plan.relPath])
-  const changed = await gitOk(worktree, ["diff", "--cached", "--name-only", "--", plan.relPath])
-  if (changed.trim() === "") return undefined
+  if (!(await hasStagedChanges(worktree, plan.relPath))) return undefined
   await gitOk(worktree, [
     "commit",
     "--only",

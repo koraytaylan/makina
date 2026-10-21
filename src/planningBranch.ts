@@ -11,6 +11,7 @@ import { writeFileAtomic } from "./fsPath.ts"
 import {
   branchExists,
   currentBranch,
+  diffNameOnly,
   git,
   gitOk,
   isAncestor,
@@ -296,13 +297,6 @@ function confinedToBatchPlans(record: PlanningRecord, paths: readonly string[]):
   )
 }
 
-/** Paths named by a NUL-delimited `git diff --name-only -z` listing. */
-async function changedPaths(directory: string, args: string[]): Promise<string[]> {
-  return (await gitOk(directory, ["diff", "--name-only", "-z", ...args]))
-    .split("\0")
-    .filter(Boolean)
-}
-
 /**
  * Require every existing component of the plan records root at `oid` to be a tree,
  * walking {@link PLAN_RECORDS_ROOT} one segment at a time; the first absent segment
@@ -572,7 +566,7 @@ export async function validatePlanningRecord(
     }),
   )
   if (stagedSquash) return
-  const paths = await changedPaths(record.directory, [record.baseOid, "HEAD"])
+  const paths = await diffNameOnly(record.directory, [record.baseOid, "HEAD"])
   if (!confinedToBatchPlans(record, paths))
     throw new Error("planning branch changed files outside its assigned plans")
 }
@@ -720,7 +714,7 @@ async function commitApproval(landing: ApprovalLanding): Promise<string> {
       `approval conflicts with ${record.baseBranch}: ${merged.stderr || merged.stdout}`,
     )
   // The approval commit may carry only the reviewed plan files, whatever the merge base.
-  const staged = await changedPaths(directory, ["--cached", base])
+  const staged = await diffNameOnly(directory, ["--cached", base])
   if (staged.length === 0)
     throw new Error(
       `approval squash stages no plan changes on ${record.baseBranch}; nothing landed`,
@@ -811,7 +805,7 @@ async function isRecordedLanding(
   readyOid: string,
   { oid, parent }: { oid: string; parent: string },
 ): Promise<boolean> {
-  const paths = await changedPaths(root, [parent, oid])
+  const paths = await diffNameOnly(root, [parent, oid])
   if (paths.length === 0 || !confinedToBatchPlans(record, paths)) return false
   const trees = await Promise.all(
     record.plans.map(async (plan) => {

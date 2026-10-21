@@ -19,6 +19,7 @@ import {
   type CleanupStep,
   commitAll,
   currentBranch,
+  diffNameOnly,
   git,
   gitOk,
   LOCAL_FACTORY_SETTINGS,
@@ -488,10 +489,9 @@ async function mergePlan(options: {
   )
 }
 
-/** NUL-separated path list from a `git diff --name-only -z` invocation. */
-async function diffPaths(root: string, args: string[]): Promise<string[]> {
-  const out = await gitOk(root, ["diff", "--name-only", "--no-renames", "-z", ...args])
-  return out.split("\0").filter((path) => path !== "")
+/** Paths a `git diff --name-only` invocation names, with renames split into deletion and addition. */
+function diffPaths(root: string, args: string[]): Promise<string[]> {
+  return diffNameOnly(root, ["--no-renames", ...args])
 }
 
 /**
