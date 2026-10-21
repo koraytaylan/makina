@@ -12,7 +12,8 @@ import { join } from "node:path"
 import process from "node:process"
 import { pidIsLive } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { PRIVATE_FILE_MODE, pathPresent } from "./fsPath.ts"
+import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, pathPresent } from "./fsPath.ts"
+import { type CleanupFailure, runCleanupSteps } from "./git.ts"
 import { noop } from "./noop.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 
@@ -60,17 +61,27 @@ export function approvalStopPath(repository: string, token: string): string {
   return join(approvalControlDir(repository), `${token}${STOP_SUFFIX}`)
 }
 
+/** Tuning and diagnostics for one approval's control. */
+export interface ApprovalControlOptions {
+  /** Interval between stop-marker probes. */
+  pollIntervalMs?: number
+  /** Receives each failed dispose step; dispose itself never rejects. */
+  onCleanupFailure?: CleanupFailure
+}
+
 /**
  * Register an approval started in `checkout` under its repository identity
  * and watch for its stop marker. The returned signal aborts when the kill switch
  * requests a stop or the parent signal aborts; callers must dispose the control
- * once the approval settles.
+ * once the approval settles. Dispose always resolves, so a cleanup failure never
+ * replaces the approval's own outcome; each failed step goes to `onCleanupFailure`.
  */
 export async function startApprovalControl(
   checkout: string,
   parent: AbortSignal,
-  pollIntervalMs = APPROVAL_STOP_POLL_INTERVAL_MS,
+  options: ApprovalControlOptions = {},
 ): Promise<ApprovalControl> {
+  const { pollIntervalMs = APPROVAL_STOP_POLL_INTERVAL_MS, onCleanupFailure = noop } = options
   const repository = await repositoryIdentity(checkout)
   const token = crypto.randomUUID()
   await writeApprovalLock(repository, token)
@@ -100,8 +111,15 @@ export async function startApprovalControl(
       disposed = true
       clearInterval(poll)
       parent.removeEventListener("abort", onParentAbort)
-      await rm(lockPath(repository, token), { force: true })
-      await rm(approvalStopPath(repository, token), { force: true })
+      // The lock goes before the marker (see requestApprovalStop); a failed step never skips
+      // the next one.
+      await runCleanupSteps(
+        [
+          ["remove approval lock", () => rm(lockPath(repository, token), { force: true })],
+          ["remove stop marker", () => rm(approvalStopPath(repository, token), { force: true })],
+        ],
+        onCleanupFailure,
+      )
       // Leave no empty per-repository directory behind; another live approval keeps it.
       await rmdir(approvalControlDir(repository)).catch(noop)
     },
@@ -122,7 +140,8 @@ export async function writeApprovalLock(
   afterDirectory: () => Promise<void> = noopAsync,
   attempt = 1,
 ): Promise<void> {
-  await mkdir(approvalControlDir(repository), { recursive: true })
+  // Private, so other local users can neither list approvals nor plant or remove markers.
+  await mkdir(approvalControlDir(repository), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   await afterDirectory()
   try {
     await writeFile(
@@ -191,7 +210,7 @@ export async function requestApprovalStop(checkout: string, token: string): Prom
   const finished = new Error("the plan approval already finished")
   const marker = approvalStopPath(repository, token)
   try {
-    await writeFile(marker, `${Date.now()}\n`)
+    await writeFile(marker, `${Date.now()}\n`, { mode: PRIVATE_FILE_MODE })
   } catch (error) {
     // The last approval's dispose removed the per-repository directory.
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw finished
