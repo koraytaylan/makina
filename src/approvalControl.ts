@@ -10,7 +10,7 @@
 import { mkdir, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { pidIsLive } from "./checkpoint.ts"
+import { parseLockOwner, pidIsLive } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, pathPresent } from "./fsPath.ts"
 import { type CleanupFailure, runCleanupSteps } from "./git.ts"
@@ -246,13 +246,11 @@ async function approvalLockState(repository: string, token: string): Promise<App
     if (error.code !== "ENOENT") throw error
   })
   if (text === undefined) return "vanished"
-  let pid: unknown
-  try {
-    pid = (JSON.parse(text) as { pid?: unknown } | null)?.pid
-  } catch (error) {
-    throw new Error(`cannot parse ${path}: ${errorMessage(error)}`, { cause: error })
-  }
-  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0)
-    throw new Error(`cannot determine the owner of ${path}`)
-  return pidIsLive(pid) ? "live" : "dead"
+  const owner = parseLockOwner(text)
+  if ("parseError" in owner)
+    throw new Error(`cannot parse ${path}: ${errorMessage(owner.parseError)}`, {
+      cause: owner.parseError,
+    })
+  if (!("pid" in owner)) throw new Error(`cannot determine the owner of ${path}`)
+  return pidIsLive(owner.pid) ? "live" : "dead"
 }

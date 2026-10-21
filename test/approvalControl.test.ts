@@ -84,16 +84,27 @@ test("dead locks are skipped and unverifiable locks fail toward stopping", async
   await writeFile(join(directory, "dead.stop"), "")
   await writeFile(join(directory, "corrupt.lock"), "{")
   await writeFile(join(directory, "ownerless.lock"), "{}")
+  await writeFile(join(directory, "negative.lock"), `${JSON.stringify({ pid: -1 })}\n`)
+  await writeFile(join(directory, "null.lock"), "null")
   await writeFile(join(directory, "unrelated.stop"), "")
   const live = (await liveApprovals(root)).toSorted((left, right) =>
     left.token.localeCompare(right.token),
   )
-  expect(live.map((approval) => approval.token)).toEqual(["corrupt", "ownerless"])
+  expect(live.map((approval) => approval.token)).toEqual([
+    "corrupt",
+    "negative",
+    "null",
+    "ownerless",
+  ])
   expect(live[0]?.lockError).toContain("cannot parse")
-  expect(live[1]?.lockError).toContain("cannot determine the owner")
+  // Every lock without a valid owner pid shares the run-lock owner rule.
+  for (const ownerless of live.slice(1))
+    expect(ownerless.lockError).toContain("cannot determine the owner")
   // The dead owner's lock and marker are reaped; unverifiable locks and unrelated files stay.
   expect((await readdir(directory)).toSorted()).toEqual([
     "corrupt.lock",
+    "negative.lock",
+    "null.lock",
     "ownerless.lock",
     "unrelated.stop",
   ])
