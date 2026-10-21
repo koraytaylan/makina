@@ -557,6 +557,12 @@ async function directReview(
     ...(input.receiptId === undefined ? {} : { id: input.receiptId }),
     ...(input.signal ? { signal: input.signal } : {}),
   })
+  if (
+    input.receiptId !== undefined &&
+    verdict?.verdict === "ACCEPT" &&
+    !validReceipt(verdict, input.receiptId)
+  )
+    throw new Error("Integration review acceptance has no valid bounded scope receipt")
   input.progress?.({ completed: 1, total: 1, label: DIRECT_REVIEW_LABEL })
   return verdict
 }

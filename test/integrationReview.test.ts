@@ -107,6 +107,25 @@ test("a receipt-bound small packet gets one direct review framed by its receipt 
   expect(await readdir(h.worktree)).toEqual([])
 })
 
+test("a receipt-bound direct review refuses an acceptance with a mismatched or missing receipt", async () => {
+  const h = await fixture("small final delta-closure packet")
+  const input = { ...h, receiptId: ID, label: "final review" }
+  await expect(
+    boundedIntegrationReview(input, (request) => ({ ...accept(request), review_id: "other" })),
+  ).rejects.toThrow("no valid bounded scope receipt")
+  await expect(
+    boundedIntegrationReview(input, (request) => ({
+      verdict: "ACCEPT",
+      findings: [],
+      review_id: request.id,
+    })),
+  ).rejects.toThrow("no valid bounded scope receipt")
+  // Without a receipt scope the direct path keeps returning the judge's verdict.
+  expect(
+    await boundedIntegrationReview(h, () => ({ verdict: "ACCEPT", findings: [] })),
+  ).toMatchObject({ verdict: "ACCEPT" })
+})
+
 test("a raw packet within the envelope whose receipt framing exceeds it is partitioned, never refused", async () => {
   const h = await fixture("x".repeat(MAX_INTEGRATION_PACKET_BYTES))
   expect(Buffer.byteLength(`${h.packet}\n${integrationReceiptInstructions(ID)}`)).toBeGreaterThan(
