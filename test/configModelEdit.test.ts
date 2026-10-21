@@ -210,3 +210,9 @@ test("a newline-terminated file gains a models table after exactly one blank lin
     )
   }
 })
+
+test("a model id TOML cannot hold raw is refused by the post-edit parse", () => {
+  // JSON escaping leaves U+007F raw, which TOML basic strings forbid.
+  expect(() => editedArchitectModel(WITH_MODELS, "example/del\u007f")).toThrow()
+  expect(() => editedArchitectModel("", "example/del\u007f")).toThrow()
+})

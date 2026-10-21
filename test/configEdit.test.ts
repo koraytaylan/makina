@@ -5,6 +5,7 @@ import {
   CONFIG_EDIT_KEYS,
   ConfigEditError,
   editedConfig,
+  tableBoundary,
   validatedConfigValues,
 } from "../src/configEdit.ts"
 
@@ -258,4 +259,16 @@ test("land strategy refusals reuse the parser's shared requirement text", () => 
   const edit = () => validatedConfigValues({ land_strategy: "rebase" })
   expect(edit).toThrow(ConfigEditError)
   expect(edit).toThrow(LAND_STRATEGY_REQUIREMENT)
+})
+
+test("a table boundary is the first header at or after the start line", () => {
+  const lines = ["[models]", 'architect = "a"', "", "[caps]", "gate_iterations = 4", "[[gates]]"]
+  const caps = lines.indexOf("[caps]")
+  const gates = lines.indexOf("[[gates]]")
+  expect(tableBoundary(lines)).toBe(0)
+  expect(tableBoundary(lines, 1)).toBe(caps)
+  expect(tableBoundary(lines, caps)).toBe(caps)
+  expect(tableBoundary(lines, caps + 1)).toBe(gates)
+  expect(tableBoundary(lines, lines.length)).toBe(lines.length)
+  expect(tableBoundary(['base_branch = "main"'])).toBe(1)
 })

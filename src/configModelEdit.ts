@@ -10,9 +10,9 @@ import {
   spliceTomlLines,
   splitTomlLines,
   type TomlLines,
+  tableBoundary,
   trailingComment,
 } from "./configEdit.ts"
-import { tomlTableHeaderPattern } from "./patterns.ts"
 import { isPlainRecord } from "./record.ts"
 
 const modelsHeaderPattern = /^\s*\[\s*(?:models|"models"|'models')\s*\]\s*(?:#.*)?$/u
@@ -34,13 +34,16 @@ function editedRoleModel(text: string, role: ModelRole, model: string | null): s
     if (parse(text).models !== undefined) {
       throw new ConfigEditError(`Use a [models] table before editing the ${role} model.`)
     }
-    // One blank line separates the appended table from earlier content.
-    const insertAt = insertionBeforeTrailingBlanks(split.lines, split.lines.length)
-    spliceTomlLines(split, insertAt, 0, [
-      ...(insertAt > 0 ? [""] : []),
-      "[models]",
-      `${role} = ${JSON.stringify(model)}`,
-    ])
+    // A removal reaches here only with no override to remove; the early return covers it.
+    if (model !== null) {
+      // One blank line separates the appended table from earlier content.
+      const insertAt = insertionBeforeTrailingBlanks(split.lines, split.lines.length)
+      spliceTomlLines(split, insertAt, 0, [
+        ...(insertAt > 0 ? [""] : []),
+        "[models]",
+        roleDeclaration(role, model),
+      ])
+    }
   } else {
     editModelTable(split, header, role, model)
   }
@@ -66,6 +69,15 @@ function withoutRoleModel(text: string, role: ModelRole): Record<string, unknown
   return Object.keys(kept).length === 0 ? settings : { ...settings, models: kept }
 }
 
+/**
+ * One role override declaration. Model ids are not screened for control
+ * characters, so JSON escaping covers the common cases and the post-edit
+ * `parseFactoryConfig` check refuses any result TOML would reject (raw U+007F).
+ */
+function roleDeclaration(role: ModelRole, model: string, comment = ""): string {
+  return `${role} = ${JSON.stringify(model)}${comment}`
+}
+
 function editModelTable(
   split: TomlLines,
   header: number,
@@ -74,14 +86,11 @@ function editModelTable(
 ): void {
   const { lines } = split
   const keyPattern = keyDeclarationPattern(role)
-  const relativeBoundary = lines
-    .slice(header + 1)
-    .findIndex((line) => tomlTableHeaderPattern.test(line))
-  const boundary = relativeBoundary === -1 ? lines.length : header + 1 + relativeBoundary
+  const boundary = tableBoundary(lines, header + 1)
   const relativeKey = lines.slice(header + 1, boundary).findIndex((line) => keyPattern.test(line))
   if (relativeKey === -1) {
     if (model !== null) {
-      spliceTomlLines(split, header + 1, 0, [`${role} = ${JSON.stringify(model)}`])
+      spliceTomlLines(split, header + 1, 0, [roleDeclaration(role, model)])
     }
     return
   }
@@ -89,7 +98,7 @@ function editModelTable(
   const length = declarationLength(lines, key, boundary, `${role} model`)
   // A removed override takes its comment with it; a replaced one keeps it.
   const comment = trailingComment(lines.slice(key, key + length))
-  const replacement = model === null ? [] : [`${role} = ${JSON.stringify(model)}${comment}`]
+  const replacement = model === null ? [] : [roleDeclaration(role, model, comment)]
   spliceTomlLines(split, key, length, replacement)
 }
 

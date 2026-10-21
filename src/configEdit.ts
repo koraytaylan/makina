@@ -94,8 +94,12 @@ function tomlScalar(key: ConfigEditKey, values: ConfigValues): string | undefine
  */
 const tomlString = (value: string) => JSON.stringify(value)
 
-function tableBoundary(lines: string[]): number {
-  for (let i = 0; i < lines.length; i++) {
+/**
+ * The index of the first TOML table header at or after `from`, or
+ * `lines.length` when none follows: the end of the table that precedes it.
+ */
+export function tableBoundary(lines: readonly string[], from = 0): number {
+  for (let i = from; i < lines.length; i++) {
     if (tomlTableHeaderPattern.test(lines[i])) {
       return i
     }
