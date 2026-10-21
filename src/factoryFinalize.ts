@@ -8,6 +8,7 @@ import {
   type FactoryDeps,
   type FactoryExecutionState,
   type IntegrationAcceptance,
+  persistFailure,
   persistStop,
   publishProgress,
   runStopRequested,
@@ -42,6 +43,7 @@ import {
 import { approvedPlanRef, planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
 import { roleMilestone } from "./sessions.ts"
 import { ROLLUP_COMPLETE, recordPlanRun, recordRollupRow, writeStatusMarker } from "./status.ts"
+import { landedCount } from "./taskPool.ts"
 import {
   type Checkpoint,
   type FactoryConfig,
@@ -52,6 +54,8 @@ import {
 } from "./types.ts"
 
 const WHITESPACE_RUN_PATTERN = /\s+/gu
+/** What a stop around integration review keeps: no landing, no task undone. */
+const STOPPED_UNLANDED = "the plan is not landed and every task stays landed"
 
 /**
  * The manual resume advice every stopped-run report ends with. The plugin
@@ -60,6 +64,35 @@ const WHITESPACE_RUN_PATTERN = /\s+/gu
  */
 export function manualResumeAdvice(slug: string): string {
   return `resume with /makina-implement ${slug}`
+}
+
+/** Separator between the parts of a stopped-run report, including its trailing resume advice. */
+export const STOPPED_REPORT_SEPARATOR = "; "
+
+/** The facts one stopped-run report states around its shared skeleton. */
+export interface StoppedReportFacts {
+  /** Text right after "stopped safely": a phase (" before integration review") or progress (": 1/2 task(s) landed"). */
+  situation: string
+  /** The actual stop cause the checkpoint records. */
+  cause: string
+  /** What the stop kept or left unlanded. */
+  kept: string
+  planBranch: string
+}
+
+/**
+ * The single wording of every stopped-run report: situation, actual cause, what
+ * was kept, the preserved plan branch and the {@link manualResumeAdvice}, each
+ * joined by {@link STOPPED_REPORT_SEPARATOR} so the plugin strips the advice exactly.
+ */
+export function stoppedReport(slug: string, facts: StoppedReportFacts): string {
+  return [
+    `stopped safely${facts.situation}`,
+    `reason: ${facts.cause}`,
+    facts.kept,
+    `the plan branch ${facts.planBranch} is preserved`,
+    manualResumeAdvice(slug),
+  ].join(STOPPED_REPORT_SEPARATOR)
 }
 
 /** Stop tracking local factory settings while preserving the user's working copy. */
@@ -126,26 +159,32 @@ async function taskPoolResult(
   deps: FactoryDeps,
   state: FactoryExecutionState,
 ): Promise<string | undefined> {
-  const { root, plan, log } = deps
+  const { plan, log } = deps
   const { checkpoint, planBranch, runnable, statuses, failed } = state
   if (await runStopRequested(deps)) {
     const cause = await persistStop(deps, checkpoint)
-    const landed = runnable.filter((task) => statuses.get(task.id) === "done").length
+    const landed = landedCount(runnable, (task) => statuses.get(task.id) === "done")
     log(
       `stopped before integration (${landed}/${runnable.length} landed); in-flight role work was interrupted; reason: ${cause}`,
     )
-    return `stopped safely: ${landed}/${runnable.length} task(s) landed; reason: ${cause}; in-flight role work was interrupted and only landed tasks are kept on the plan branch ${planBranch}, which is preserved — ${manualResumeAdvice(plan.slug)}`
+    return stoppedReport(plan.slug, {
+      situation: `: ${landed}/${runnable.length} task(s) landed`,
+      cause,
+      kept: "in-flight role work was interrupted and only landed tasks are kept",
+      planBranch,
+    })
   }
   const unfinished = runnable.filter((task) => statuses.get(task.id) !== "done")
   if (failed.length === 0 && unfinished.length === 0) {
     return undefined
   }
-  checkpoint.phase = "failed"
   if (failed.length === 0) {
     // The checkpoint, dashboard and chat report name the same cause.
-    const cause = `unfinished task(s) ${unfinished.map((task) => task.id).join(", ")} have no runnable dependencies`
-    checkpoint.failureReason = cause
-    await saveCheckpoint(root, checkpoint)
+    const cause = await persistFailure(
+      deps,
+      checkpoint,
+      `unfinished task(s) ${unfinished.map((task) => task.id).join(", ")} have no runnable dependencies`,
+    )
     return `failed: ${cause} — refusing to complete ${plan.slug}`
   }
   const blocked = runnable
@@ -157,9 +196,11 @@ async function taskPoolResult(
   })
   // The checkpoint, dashboard and chat report name the same one-line cause; only the
   // chat report adds the rerun advice.
-  const cause = `task(s) ${failed.join(", ")} did not complete${blocked.length > 0 ? `; task(s) ${blocked.join(", ")} were blocked by them` : ""}${reasons.length > 0 ? `; ${reasons.join("; ")}` : ""}`
-  checkpoint.failureReason = cause
-  await saveCheckpoint(root, checkpoint)
+  const cause = await persistFailure(
+    deps,
+    checkpoint,
+    `task(s) ${failed.join(", ")} did not complete${blocked.length > 0 ? `; task(s) ${blocked.join(", ")} were blocked by them` : ""}${reasons.length > 0 ? `; ${reasons.join("; ")}` : ""}`,
+  )
   return `failed: ${cause} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerunning /makina-implement to retry the failed ones`
 }
 
@@ -172,7 +213,7 @@ async function integrateAndLand(
   runDeps: FactoryDeps,
   state: FactoryExecutionState,
 ): Promise<string> {
-  const { root, config, log } = runDeps
+  const { config, log } = runDeps
   const { checkpoint, planBranch, integrationWorktree } = state
   const stopBeforeReview = await stopBeforeIntegration(runDeps, checkpoint, planBranch)
   if (stopBeforeReview) {
@@ -184,10 +225,11 @@ async function integrateAndLand(
     return stopAfterReview
   }
   if (!integration.ok) {
-    const detail = `${integration.detail}${lastIntegrationAction(checkpoint, integration.detail)}`
-    checkpoint.phase = "failed"
-    checkpoint.failureReason = detail
-    await saveCheckpoint(root, checkpoint)
+    const detail = await persistFailure(
+      runDeps,
+      checkpoint,
+      `${integration.detail}${lastIntegrationAction(checkpoint, integration.detail)}`,
+    )
     return `failed: integration review did not close (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerunning /makina-implement to retry only this stage`
   }
   const deps = { ...runDeps, plan: integration.plan }
@@ -195,10 +237,7 @@ async function integrateAndLand(
   log(`integration review accepted; landing the plan on ${config.baseBranch}.`)
   const recordIssue = await planRecordIssue(plan, checkpoint, integrationWorktree)
   if (recordIssue) {
-    checkpoint.phase = "failed"
-    checkpoint.failureReason = recordIssue
-    await saveCheckpoint(root, checkpoint)
-    return `failed: ${recordIssue}`
+    return `failed: ${await persistFailure(deps, checkpoint, recordIssue)}`
   }
   await assertLandingBase(deps, checkpoint)
   await assertAcceptedPlanHead(deps, state, integration.head, "record completion")
@@ -254,8 +293,12 @@ async function stopBeforeIntegration(
     deps.log("all runnable tasks landed; starting integration gates and review.")
     return undefined
   }
-  const cause = await persistStop(deps, checkpoint)
-  return `stopped safely before integration review; reason: ${cause}; the plan is not landed and every task stays landed — the plan branch ${planBranch} is preserved; ${manualResumeAdvice(plan.slug)}`
+  return stoppedReport(plan.slug, {
+    situation: " before integration review",
+    cause: await persistStop(deps, checkpoint),
+    kept: STOPPED_UNLANDED,
+    planBranch,
+  })
 }
 
 async function stopAfterIntegration(
@@ -269,7 +312,12 @@ async function stopAfterIntegration(
   }
   const cause = await persistStop(deps, checkpoint)
   const attempted = `${checkpoint.integration?.rounds ?? 0} round(s) attempted`
-  return `stopped safely after integration review (${attempted}${lastIntegrationAction(checkpoint)}); reason: ${cause}; the plan is not landed and every task stays landed — the plan branch ${planBranch} is preserved; ${manualResumeAdvice(plan.slug)}`
+  return stoppedReport(plan.slug, {
+    situation: ` after integration review (${attempted}${lastIntegrationAction(checkpoint)})`,
+    cause,
+    kept: STOPPED_UNLANDED,
+    planBranch,
+  })
 }
 
 /** Describe plan-record drift since approval as a bare cause; callers add the failure prefix. */

@@ -35,9 +35,36 @@ test("blocked unfinished tasks report the same cause in the checkpoint and the r
   const report = await finalizeFactoryRun(deps, state)
   const cause = "unfinished task(s) add-negate have no runnable dependencies"
   expect(report).toBe(`failed: ${cause} — refusing to complete ${SLUG}`)
-  // The saved checkpoint is this object, so the dashboard reads the same cause.
+  // The saved checkpoint carries the same cause, so the dashboard reads it too.
   expect(checkpoint.phase).toBe("failed")
   expect(checkpoint.failureReason).toBe(cause)
+  const saved = JSON.parse(await readFile(join(slugDir(root, SLUG), CHECKPOINT_FILE), "utf8"))
+  expect(saved).toMatchObject({ phase: "failed", failureReason: cause })
+})
+
+test("a stop at task-pool settlement keeps only landed tasks in the shared stopped-report wording", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-finalize-"))
+  roots.push(root)
+  const cause = "stop requested from /makina-stop-plan"
+  const signal = { aborted: true, reason: new Error(cause) } as unknown as AbortSignal
+  const deps = { root, plan: { slug: SLUG } as Plan, log: noop, signal } as unknown as FactoryDeps
+  const checkpoint = { slug: SLUG, phase: "running", tasks: {} } as unknown as Checkpoint
+  const [landed, pending] = [{ id: "add-math" } as Task, { id: "add-sum" } as Task]
+  const planBranch = `plan/${SLUG}`
+  const state = {
+    checkpoint,
+    planBranch,
+    runnable: [landed, pending],
+    statuses: new Map([
+      [landed.id, "done"],
+      [pending.id, "todo"],
+    ]),
+    failed: [],
+  } as unknown as FactoryExecutionState
+  expect(await finalizeFactoryRun(deps, state)).toBe(
+    `stopped safely: 1/2 task(s) landed; reason: ${cause}; in-flight role work was interrupted and only landed tasks are kept; the plan branch ${planBranch} is preserved; ${manualResumeAdvice(SLUG)}`,
+  )
+  expect(checkpoint).toMatchObject({ phase: "stopped", stopReason: cause })
 })
 
 test("failed tasks save the chat report's cause, blocked dependents and reasons in the checkpoint", async () => {
@@ -116,7 +143,7 @@ test("a stop observed after every task landed stops before integration and persi
   } as unknown as FactoryExecutionState
   const report = await finalizeFactoryRun(deps, state)
   expect(report).toBe(
-    `stopped safely before integration review; reason: ${cause}; the plan is not landed and every task stays landed — the plan branch ${planBranch} is preserved; ${manualResumeAdvice(SLUG)}`,
+    `stopped safely before integration review; reason: ${cause}; the plan is not landed and every task stays landed; the plan branch ${planBranch} is preserved; ${manualResumeAdvice(SLUG)}`,
   )
   expect(checkpoint.phase).toBe("stopped")
   expect(checkpoint.stopReason).toBe(cause)

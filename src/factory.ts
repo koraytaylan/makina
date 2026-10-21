@@ -14,6 +14,7 @@ import {
   type FactoryDeps,
   IntegrationReviewStoppedError,
   type LandingSerializer,
+  persistFailure,
   persistStop,
   repairFactoryPlanRecord,
   resolvedOrchestratorModel,
@@ -25,8 +26,8 @@ import {
 import {
   finalizeFactoryRun,
   lastIntegrationAction,
-  manualResumeAdvice,
   migrateLocalSettings,
+  stoppedReport,
 } from "./factoryFinalize.ts"
 import {
   configuredModelIssue,
@@ -58,7 +59,7 @@ import {
   selectedSessionModel,
   takeActivityWarnings,
 } from "./sessions.ts"
-import { createTaskPool, runTaskWorkers } from "./taskPool.ts"
+import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
 import { cleanUpLandedTask } from "./taskRun.ts"
 import type { Checkpoint, Plan, Task } from "./types.ts"
 
@@ -446,13 +447,14 @@ async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined
     // The base already holds a landed plan; a late failure must never rewrite it as failed or stopped.
     if (checkpoint.phase === "landed") throw error
     if (await runStopRequested(deps)) {
-      await persistStop(deps, checkpoint, concurrentFailure(error, deps.signal))
-      return stoppedCheckpointReport(deps, checkpoint)
+      const cause = await persistStop(deps, checkpoint, concurrentFailure(error, deps.signal))
+      return stoppedCheckpointReport(deps, checkpoint, cause)
     }
-    const cause = `${errorMessage(error)}${lastIntegrationAction(checkpoint, errorMessage(error))}`
-    checkpoint.phase = "failed"
-    checkpoint.failureReason = cause
-    await saveCheckpoint(root, checkpoint)
+    const cause = await persistFailure(
+      deps,
+      checkpoint,
+      `${errorMessage(error)}${lastIntegrationAction(checkpoint, errorMessage(error))}`,
+    )
     throw cause === errorMessage(error) ? error : new Error(cause, { cause: error })
   }
 }
@@ -519,14 +521,19 @@ function concurrentFailure(error: unknown, signal: AbortSignal | undefined): str
 }
 
 /** Name the stop cause, landed tasks and last integration action after an interrupted run. */
-function stoppedCheckpointReport(deps: FactoryDeps, checkpoint: Checkpoint): string {
-  const runnable = deps.plan.tasks.filter((task) => !task.gated)
-  const landed = runnable.filter((task) => checkpoint.tasks[task.id]?.stage === "done").length
+function stoppedCheckpointReport(deps: FactoryDeps, checkpoint: Checkpoint, cause: string): string {
+  const runnable = runnableTasks(deps.plan)
+  const landed = landedCount(runnable, (task) => checkpoint.tasks[task.id]?.stage === "done")
   const progress = checkpoint.integration
   const attempted = progress
     ? `; ${progress.rounds} integration round(s) attempted${lastIntegrationAction(checkpoint)}`
     : ""
-  return `stopped safely: ${landed}/${runnable.length} task(s) landed${attempted}; reason: ${checkpoint.stopReason}; the plan is not landed — the plan branch ${checkpoint.planBranch} is preserved; ${manualResumeAdvice(deps.plan.slug)}`
+  return stoppedReport(deps.plan.slug, {
+    situation: `: ${landed}/${runnable.length} task(s) landed${attempted}`,
+    cause,
+    kept: "the plan is not landed",
+    planBranch: checkpoint.planBranch,
+  })
 }
 
 /**

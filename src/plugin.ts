@@ -49,7 +49,7 @@ import {
   startFactory,
 } from "./factory.ts"
 import { interruptedCause } from "./factoryContext.ts"
-import { manualResumeAdvice } from "./factoryFinalize.ts"
+import { manualResumeAdvice, STOPPED_REPORT_SEPARATOR } from "./factoryFinalize.ts"
 import type { ReadinessModelLookup } from "./feasibility.ts"
 import { repositoryRoot, tryRepositoryRoot } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
@@ -107,8 +107,6 @@ const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5000
  * reason that is not a stop request is saved through {@link interruptedCause}).
  */
 const UNLOAD_STOP_CAUSE = interruptedCause(UNLOAD_REASON)
-/** Punctuation joining a stop report to its trailing manual-resume advice ("; " or " — "). */
-const trailingAdviceSeparatorPattern = /[\s;,\u2014]+$/u
 /** Implementation tool answer when this plugin instance is unloading and admits no run. */
 const UNLOADING_REFUSAL = "Makina factory refused to start: plugin is unloading"
 /** Owner named in the aggregated failure of plugin unload cleanup. */
@@ -644,10 +642,8 @@ export function autoResumePendingNotice(planPath: string, slug: string, text: st
   )
   const report = text.slice(0, notesAt)
   const warnings = text.slice(notesAt)
-  const manualResume = manualResumeAdvice(slug)
-  const body = report.endsWith(manualResume)
-    ? report.slice(0, -manualResume.length).replace(trailingAdviceSeparatorPattern, "")
-    : report
+  const manualResume = `${STOPPED_REPORT_SEPARATOR}${manualResumeAdvice(slug)}`
+  const body = report.endsWith(manualResume) ? report.slice(0, -manualResume.length) : report
   return `Makina factory run for ${planPath} was interrupted by a host plugin reload: ${body}; the next plugin instance will resume this run automatically and deliver its final report to this conversation.${warnings}`
 }
 

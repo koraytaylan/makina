@@ -20,10 +20,20 @@ export function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolStat
       throw new Error(`refused: task ${task.id} checkpoint says done but its plan record does not`)
     }
   }
-  const runnable = plan.tasks.filter((task) => !task.gated)
+  const runnable = runnableTasks(plan)
   const skipped = plan.tasks.filter((task) => task.gated).map((task) => task.id)
   const queue = runnable.filter((task) => statuses.get(task.id) !== "done")
   return { statuses, runnable, skipped, failed: [], queue, active: 0, wakeups: [] }
+}
+
+/** The plan's tasks the factory runs: every task that is not gated. */
+export function runnableTasks(plan: Pick<Plan, "tasks">): Task[] {
+  return plan.tasks.filter((task) => !task.gated)
+}
+
+/** How many of the `runnable` tasks have landed, by the caller's notion of done. */
+export function landedCount(runnable: readonly Task[], isDone: (task: Task) => boolean): number {
+  return runnable.filter(isDone).length
 }
 
 /**
@@ -115,6 +125,6 @@ async function executeQueuedTask(
   if (!(outcome.ok || outcome.stopped)) {
     pool.failed.push(task.id)
   }
-  const landedCount = pool.runnable.filter((item) => pool.statuses.get(item.id) === "done").length
-  log(`${landedCount}/${pool.runnable.length} landed — ${task.id} ${taskOutcomeLabel(outcome)}`)
+  const landed = landedCount(pool.runnable, (item) => pool.statuses.get(item.id) === "done")
+  log(`${landed}/${pool.runnable.length} landed — ${task.id} ${taskOutcomeLabel(outcome)}`)
 }

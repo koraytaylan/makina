@@ -625,6 +625,21 @@ export async function persistStop(
 }
 
 /**
+ * Persist a failed run: record `cause` as the checkpoint's failure reason in the
+ * failed phase, then save, and return that cause for the caller's report.
+ */
+export async function persistFailure(
+  deps: FactoryDeps,
+  checkpoint: Checkpoint,
+  cause: string,
+): Promise<string> {
+  checkpoint.phase = "failed"
+  checkpoint.failureReason = cause
+  await saveCheckpoint(deps.root, checkpoint)
+  return cause
+}
+
+/**
  * The run's pinned model for one role. factory.ts resolves and pins every
  * role model before dispatch, so an absent model is a host invariant breach
  * that fails closed rather than letting the catalog default substitute one.
