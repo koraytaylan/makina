@@ -176,7 +176,7 @@ export async function setupMakina(
   // Unload aborts pending admissions and deferred auto-resume waits, then waits for them.
   const lifetime = new PluginLifetime()
   try {
-    await registerWorkflows(context, log, { api, lookup, repairs, planning, lifetime })
+    await registerWorkflows(context, { api, log, lookup, repairs, planning, lifetime })
   } catch (error) {
     // No disposer reaches the host on failure, so release everything built so far here.
     lifetime.end()
@@ -226,27 +226,26 @@ export async function setupMakina(
  */
 async function registerWorkflows(
   context: PluginContext,
-  log: Log,
-  workflows: {
-    api: SessionApi
-    lookup: ModelLookup
-    repairs: RepairAgents
-    planning: Planning
-    lifetime: PluginLifetime
-  },
+  workflows: PluginWorkflows,
 ): Promise<void> {
-  const { api, lookup, repairs, planning, lifetime } = workflows
-  const tools = await registerServerTools(context, log, repairs, {
-    api,
-    lookup,
-    planning,
-    lifetime,
-  })
+  const tools = await registerServerTools(context, workflows)
   try {
-    await registerCommands(context, api, log, { repairs, planning, lifetime })
+    await registerCommands(context, workflows)
   } catch (error) {
     return failAfterCleanup(error, [() => tools.dispose()], PLUGIN_CLEANUP_LABEL)
   }
+}
+
+/** Host capabilities one plugin instance binds to its tools and commands. */
+interface PluginWorkflows {
+  api: SessionApi
+  log: Log
+  /** Shared host catalog lookup for the run's role models. */
+  lookup: ModelLookup
+  repairs: RepairAgents
+  planning: Planning
+  /** Plugin lifetime; unloading aborts admissions, runs and approval proofs before anything lands. */
+  lifetime: PluginLifetime
 }
 
 /** Bounded backoff an auto-resume spends waiting for an unloaded predecessor's run lock. */
@@ -825,22 +824,15 @@ function modelLookup(context: PluginContext): ModelLookup {
 
 function registerServerTools(
   context: PluginContext,
-  log: Log,
-  repairs: RepairAgents,
-  workflows: {
-    api: SessionApi
-    lookup: ModelLookup
-    planning: Planning
-    lifetime: PluginLifetime
-  },
+  workflows: PluginWorkflows,
 ): Promise<Registration> {
-  const { api, lookup, planning, lifetime } = workflows
+  const { api, log, planning, repairs } = workflows
   return context.tool.transform((editor) => {
     editor.namespace(MAKINA_TOOL_NAMESPACE)
     addValidatePlanTool(editor, api)
     addPlanningTool(editor, api, planning)
     addConfigTool(editor, api, log)
-    addImplementTool(editor, { lookup, log, api, lifetime })
+    addImplementTool(editor, workflows)
     addTaskTool(editor, api)
     addRepairTool(editor, api)
     addRepairFeedbackTool(editor, api, repairs)
@@ -1304,13 +1296,7 @@ function addTaskTool(editor: ToolEditor, api: SessionApi): void {
 const UNFRAMED_INTERRUPTION = `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}`
 
 /** Host capabilities the implementation tool binds to each run. */
-interface ImplementDependencies {
-  /** Shared host catalog lookup for the run's role models. */
-  lookup: ModelLookup
-  log: Log
-  api: SessionApi
-  lifetime: PluginLifetime
-}
+type ImplementDependencies = Pick<PluginWorkflows, "lookup" | "log" | "api" | "lifetime">
 
 /**
  * Execute inside the host's model/tool lifecycle, not inside the command's HTTP
@@ -1437,18 +1423,14 @@ function failedStart(error: unknown): { content: string } {
   return { content: `Makina factory failed: ${message}` }
 }
 
-async function registerCommands(
-  context: PluginContext,
-  api: SessionApi,
-  log: Log,
-  workflows: { repairs: RepairAgents; planning: Planning; lifetime: PluginLifetime },
-): Promise<void> {
+async function registerCommands(context: PluginContext, workflows: PluginWorkflows): Promise<void> {
+  const { api, repairs } = workflows
   await context.command.transform((editor) => {
     addInitCommand(editor, context, api)
     addImplementCommand(editor, api)
-    addPlanCommand(editor, { api, log, planning: workflows.planning })
-    addApprovalCommand(editor, { api, log, lifetime: workflows.lifetime })
-    addRepairCommand(editor, api, workflows.repairs)
+    addPlanCommand(editor, workflows)
+    addApprovalCommand(editor, workflows)
+    addRepairCommand(editor, api, repairs)
     addStopPlanCommand(editor, api)
   })
 }
@@ -1620,10 +1602,7 @@ async function prepareFactoryRun(options: {
   }
 }
 
-function addPlanCommand(
-  editor: CommandEditor,
-  dependencies: { api: SessionApi; log: Log; planning: Planning },
-): void {
+function addPlanCommand(editor: CommandEditor, dependencies: PlanDependencies): void {
   editor.add({
     name: "makina-plan",
     description:
@@ -1632,9 +1611,12 @@ function addPlanCommand(
   })
 }
 
+/** Host capabilities the plan command binds to its authoring run. */
+type PlanDependencies = Pick<PluginWorkflows, "api" | "log" | "planning">
+
 /** Hand authoring to the invoking conversation without publishing or implementing its draft. */
 async function planCommand(
-  dependencies: { api: SessionApi; log: Log; planning: Planning },
+  dependencies: PlanDependencies,
   input: CommandInvocation,
 ): Promise<void> {
   const { api, log, planning } = dependencies
@@ -1678,12 +1660,8 @@ async function planCommand(
   }
 }
 
-interface ApprovalDependencies {
-  api: SessionApi
-  log: Log
-  /** Plugin lifetime; unloading aborts an approval's proof run before anything lands. */
-  lifetime: PluginLifetime
-}
+/** Host capabilities an approval binds to its background proof run. */
+type ApprovalDependencies = Pick<PluginWorkflows, "api" | "log" | "lifetime">
 
 function addApprovalCommand(editor: CommandEditor, dependencies: ApprovalDependencies): void {
   editor.add({
