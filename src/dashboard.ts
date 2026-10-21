@@ -37,7 +37,7 @@ import {
   TASK_PACKETS_DIRECTORY,
 } from "./planPaths.ts"
 import { repositoryIdentity } from "./stateHome.ts"
-import { type PlanStatusRecord, readPlanStatusRecord } from "./status.ts"
+import { type PlanStatusRecord, planStatusRecordFromText } from "./status.ts"
 import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
 
 /**
@@ -358,16 +358,17 @@ async function readPlan(
     ? planDirPath(source.directory, slug)
     : join(staged ? draftsDir(root) : plansDirPath(root), slug)
   let checkpointError: string | undefined
-  const [checkpoint, { files, readError }, statusRecord] = await Promise.all([
+  const [checkpoint, { files, readError }] = await Promise.all([
     staged
       ? undefined
       : loadCheckpoint(root, slug).catch((error: unknown): undefined => {
           checkpointError = errorMessage(error)
         }),
     readPlanFiles(dir),
-    staged ? undefined : readPlanStatusRecord(dir),
   ])
-  const statusText = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)?.content ?? ""
+  // Judge the status from the STATUS.md this poll already read, never a second, possibly newer read.
+  const statusFile = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)
+  const statusText = statusFile?.content ?? ""
   const heading = statusText.match(planTitlePattern)
   const packets = files.flatMap((file) => {
     const packet = TASK_PACKET_PATTERN.exec(file.path)?.groups?.file
@@ -378,7 +379,7 @@ async function readPlan(
   return {
     slug,
     title: heading?.[1]?.trim() || slug,
-    status: statusRecord ? planStatusLabel(statusRecord) : "Draft — staged",
+    status: staged ? "Draft — staged" : planStatusLabel(planStatusRecordOf(statusFile)),
     progress: checkpoint
       ? formatTaskCompletionCounts(taskCompletionCounts(tasks, checkpoint.tasks))
       : statusField(statusText, "Progress"),
@@ -420,6 +421,13 @@ function formatTaskCompletionCounts(progress: TaskCompletionCounts): string {
  * bullet), so the dashboard never contradicts what releases dependents; an
  * unrecognized value shows as authored and an unreadable record names its code.
  */
+/** The status record of a plan's STATUS.md as {@link readPlanFiles} read it. */
+function planStatusRecordOf(file: DashboardFile | undefined): PlanStatusRecord {
+  if (!file) return { kind: "absent" }
+  if (file.unreadable !== undefined) return { kind: "unreadable", code: file.unreadable }
+  return planStatusRecordFromText(file.content)
+}
+
 function planStatusLabel(record: PlanStatusRecord): string {
   if (record.kind === "status") {
     return record.status

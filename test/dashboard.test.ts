@@ -641,6 +641,8 @@ describe.skipIf(RUNS_AS_ROOT)("permission-denied plan files", () => {
         ["tasks/0101-a.md", true],
       ])
       expect(first?.files.find((file) => file.path === "STATUS.md")?.unreadable).toContain("EACCES")
+      // The status is judged from that same failed read, never a second read of STATUS.md.
+      expect(first?.status).toStartWith("unreadable (EACCES")
       expect(first?.readError).toStartWith("plan files unreadable: ")
       for (const path of ["notes: ", "STATUS.md: ", "tasks/0101-a.md: "]) {
         expect(first?.readError).toContain(path)

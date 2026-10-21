@@ -195,12 +195,7 @@ function statusRecord(raw: string | undefined, status: PlanStatus | undefined): 
   return status === undefined ? { kind: "unrecognized", raw } : { kind: "status", status }
 }
 
-/**
- * Read STATUS.md status and why it is absent; a legacy bullet is used only when
- * no frontmatter block exists. A legacy bullet matching the roll-up's explicit
- * completion pattern (such as `✅ Complete`) reads as completed, exactly as the
- * roll-up cell does; frontmatter values keep the canonical normalization.
- */
+/** Read STATUS.md status and why it is absent; see {@link planStatusRecordFromText}. */
 export async function readPlanStatusRecord(planDir: string): Promise<PlanStatusRecord> {
   const text = await readRecordText(planStatusPath(planDir))
   if (text === undefined) {
@@ -209,6 +204,16 @@ export async function readPlanStatusRecord(planDir: string): Promise<PlanStatusR
   if (typeof text !== "string") {
     return { kind: "unreadable", code: text.unreadable }
   }
+  return planStatusRecordFromText(text)
+}
+
+/**
+ * The status of STATUS.md `text`; a legacy bullet is used only when no
+ * frontmatter block exists. A legacy bullet matching the roll-up's explicit
+ * completion pattern (such as `✅ Complete`) reads as completed, exactly as the
+ * roll-up cell does; frontmatter values keep the canonical normalization.
+ */
+export function planStatusRecordFromText(text: string): PlanStatusRecord {
   const block = frontmatter(text)
   if (block !== undefined && "invalid" in block) {
     return { kind: "unrecognized", invalid: block.invalid }
