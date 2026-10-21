@@ -1,12 +1,12 @@
 import {
   checkoutSnapshot,
-  hostScratchRoot,
   realOrListedPath,
   SHARED_CONTROL_CHANGE,
   type SharedGitState,
   sharedControlDigest,
   sharedGitState,
   sharedGitStateChanges,
+  sharedHostScratchRoot,
 } from "./checkoutSnapshot.ts"
 import { changedPathListing } from "./git.ts"
 import { runShell } from "./runShell.ts"
@@ -213,8 +213,9 @@ interface PreparationState {
   /** The setup checkout's resolved path, whose own branch is never exempt as owned elsewhere. */
   guarded: string
   /**
-   * Host scratch root ({@link hostScratchRoot}) of the repository's main checkout,
-   * the root under which concurrent host disposable checkouts live.
+   * Shared build root ({@link sharedHostScratchRoot}) holding every checkout's
+   * build directory, under which the host disposable scratch checkouts of any
+   * worktree of the repository live.
    */
   hostScratch: string
 }
@@ -222,19 +223,19 @@ interface PreparationState {
 /**
  * Everything setup must leave untouched: the checkout itself and the refs,
  * {@link SHARED_CONTROL_CHANGE} and worktree registrations a linked worktree
- * shares with its source repository. Git always lists the main checkout first, so its
- * scratch root identifies concurrent host disposable checkouts, whose detached
+ * shares with its source repository. The shared build root identifies
+ * concurrent host disposable checkouts rooted at any worktree, whose detached
  * registrations are never attributed to setup; every other detached
  * registration added or removed by setup is reported.
  */
 async function preparationState(worktree: string): Promise<PreparationState> {
-  const [checkout, shared, guarded] = await Promise.all([
+  const [checkout, shared, guarded, hostScratch] = await Promise.all([
     checkoutSnapshot(worktree),
     sharedGitState(worktree),
     realOrListedPath(worktree),
+    sharedHostScratchRoot(),
   ])
-  const [main = guarded] = shared.worktrees.keys()
-  return { checkout, shared, guarded, hostScratch: await hostScratchRoot(main) }
+  return { checkout, shared, guarded, hostScratch }
 }
 
 /** Name what a setup command changed, or nothing when it stayed within ignored output. */

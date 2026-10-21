@@ -1,7 +1,7 @@
 import { createHash, type Hash } from "node:crypto"
 import { constants, type Stats } from "node:fs"
 import { open, readdir, readlink, realpath } from "node:fs/promises"
-import { basename, dirname, join, relative, sep } from "node:path"
+import { dirname, join, relative, sep } from "node:path"
 import { PLAN_BRANCH_PREFIX, PLANNING_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { buildDirectory } from "./execution.ts"
@@ -398,15 +398,6 @@ async function resolvedPath(path: string): Promise<{ path: string; missing: bool
 }
 
 /**
- * Real path of the build directory under which every host disposable scratch
- * checkout of `root` lives (see `withDisposableScratchCheckout`), for
- * {@link sharedGitStateChanges}; it stays literal until it first exists.
- */
-export function hostScratchRoot(root: string): Promise<string> {
-  return realOrListedPath(buildDirectory(root))
-}
-
-/**
  * Real path of the shared build root holding every checkout's build directory,
  * so {@link sharedGitStateChanges} also exempts host disposable checkouts rooted
  * at any other worktree of the repository (planning discovery, admission
@@ -422,17 +413,13 @@ export function sharedHostScratchRoot(): Promise<string> {
  * under `hostScratch`: `withDisposableScratchCheckout` places each one at a
  * named path inside a per-call `scratch-*` directory of a build directory,
  * which is any 64-hex key directory of the shared build root
- * ({@link sharedHostScratchRoot}), or `hostScratch` itself when it is one
- * checkout's build directory ({@link hostScratchRoot}).
+ * ({@link sharedHostScratchRoot}).
  */
 function hostScratchCheckout(hostScratch: string, path: string): boolean {
-  const components = relative(hostScratch, path).split(sep)
-  if (!BUILD_KEY.test(basename(hostScratch))) {
-    const key = components.shift()
-    if (key === undefined || !BUILD_KEY.test(key)) return false
-  }
-  const [scratch, ...checkout] = components
+  const [key, scratch, ...checkout] = relative(hostScratch, path).split(sep)
   return (
+    key !== undefined &&
+    BUILD_KEY.test(key) &&
     scratch !== undefined &&
     scratch.length > HOST_SCRATCH_PREFIX.length &&
     scratch.startsWith(HOST_SCRATCH_PREFIX) &&
@@ -485,9 +472,9 @@ async function controlDigest(commonDir: string): Promise<string> {
  * host namespace, it is `guarded` itself (whose own checkout guards police
  * it; a worktree registered beneath it is still reported), or it is a
  * detached checkout inside a per-call `scratch-*` directory of a checkout's
- * build directory under `hostScratch` ({@link sharedHostScratchRoot}, or a
- * single checkout's {@link hostScratchRoot}), where concurrent host disposable
- * checkouts live. A removal is also exempt when the first read
+ * build directory under the shared build root `hostScratch`
+ * ({@link sharedHostScratchRoot}), where concurrent host disposable checkouts
+ * live. A removal is also exempt when the first read
  * already saw the registration stale, since concurrent host disposals prune
  * those. Without `hostScratch` a caller cannot tell concurrent host disposable
  * checkouts apart, so detached registrations are not compared at all.

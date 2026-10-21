@@ -1567,16 +1567,6 @@ test("shared Git state comparison reports detached and removed worktrees outside
   ])
 })
 
-test("one checkout's build directory exempts only its own host scratch checkouts", () => {
-  const { before, after } = scratchReads()
-  expect(sharedGitStateChanges(before, after, "/witness", SCRATCH_DIR)).toEqual(
-    worktreeReport(
-      [...SCRATCH_REPORTED, `${SCRATCH_BUILD}/${OTHER_KEY}/scratch-e/batch`],
-      [...SCRATCH_REMOVED, `${SCRATCH_BUILD}/${OTHER_KEY}/scratch-d/planning`],
-    ),
-  )
-})
-
 test("a witness cannot leak a detached worktree or remove a foreign one unnoticed", async () => {
   const { root } = await fixture()
   const outside = await realpath(await mkdtemp(join(tmpdir(), "makina-outside-")))

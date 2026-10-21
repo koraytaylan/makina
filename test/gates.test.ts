@@ -3,8 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
-import { hostScratchRoot } from "../src/checkoutSnapshot.ts"
-import { removeBuildDirectory } from "../src/execution.ts"
+import { buildDirectory, removeBuildDirectory } from "../src/execution.ts"
 import { gateBlocker, runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
@@ -170,12 +169,45 @@ test("preparation that registers a detached worktree outside host scratch fails 
 test("a concurrent host scratch checkout registered during preparation is not attributed to it", async () => {
   const root = await checkout()
   try {
-    const scratch = join(await hostScratchRoot(root), "scratch-concurrent", "approval")
+    const scratch = join(buildDirectory(root), "scratch-concurrent", "approval")
     const command = `git worktree add -q --detach '${scratch}'`
     const gate: Gate = { name: "focused", command: "true", setup: [{ name: "install", command }] }
     const [result] = await runGates([gate], root, () => undefined)
     expect(result?.output).not.toContain("shared Git worktree")
     expect(result?.passed).toBe(true)
+  } finally {
+    await removeBuildDirectory(root)
+  }
+})
+
+test("a host scratch checkout rooted at another worktree of the repository is not attributed to preparation", async () => {
+  const root = await checkout()
+  const linked = join(await mkdtemp(join(tmpdir(), "makina-gates-linked-")), "linked")
+  roots.push(dirname(linked))
+  await gitOk(root, ["worktree", "add", "-q", "-b", "linked", linked])
+  try {
+    const scratch = join(buildDirectory(linked), "scratch-review", "batch")
+    const command = `git worktree add -q --detach '${scratch}'`
+    const gate: Gate = { name: "focused", command: "true", setup: [{ name: "install", command }] }
+    const [result] = await runGates([gate], root, () => undefined)
+    expect(result?.output).not.toContain("shared Git worktree")
+    expect(result?.passed).toBe(true)
+  } finally {
+    await removeBuildDirectory(linked)
+  }
+})
+
+test("a detached worktree in a build directory but outside a scratch directory is still reported", async () => {
+  const root = await checkout()
+  try {
+    const leak = join(buildDirectory(root), "not-scratch", "leak")
+    const command = `git worktree add -q --detach '${leak}'`
+    const gate: Gate = { name: "focused", command: "true", setup: [{ name: "install", command }] }
+    const [result] = await runGates([gate], root, () => undefined)
+    expect(result?.passed).toBe(false)
+    expect(result?.output).toContain(
+      `Preparation 'install' changed shared Git worktree ${await realpath(leak)}`,
+    )
   } finally {
     await removeBuildDirectory(root)
   }
