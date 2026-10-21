@@ -47,9 +47,9 @@ const WAIT_ATTEMPTS = 400
 const WAIT_INTERVAL_MS = 50
 /** Bounds how long a queued role stands in for model work before failing the test. */
 const QUEUED_ROLE_WAIT_ATTEMPTS = 100
-/** The complete refusal for a planning role model the host catalog does not offer. */
+/** The complete refusal for a factory.toml-pinned planning model the host catalog does not offer. */
 const UNAVAILABLE_PLANNING_MODEL =
-  /^refused: (?<roles>architect|reviewer|architect\/reviewer) model \S+ is unavailable; select an available main-chat model or \k<roles> override$/u
+  /^refused: factory\.toml models\.(architect|reviewer) = "[^"]+" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own$/u
 const SHA1_HEX_LENGTH = 40
 const EMPTY_PLANNING_REVIEW = JSON.stringify({ findings: [] })
 const packetPathPattern = /ONLY docs\/plans\/([^/]+)\/tasks\/([^\s.]+\.md)/u

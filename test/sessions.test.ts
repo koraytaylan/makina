@@ -1239,6 +1239,18 @@ test("role models read the main-chat selection only for inheriting roles and che
   ).rejects.toThrow(
     "refused: architect/reviewer model test/missing is unavailable; select an available main-chat model or architect/reviewer override",
   )
+  // An unavailable configured override names its factory.toml entry, not the main-chat remedy.
+  await expect(
+    resolveRoleModels({
+      api,
+      sessionId: "parent",
+      roles,
+      overrides: { architect: "test/missing", reviewer: "test/a" },
+      available,
+    }),
+  ).rejects.toThrow(
+    'refused: factory.toml models.architect = "test/missing" is not an available model in this opencode',
+  )
 })
 
 test("a malformed main-chat model is refused with the selection remedy, not a config error", async () => {
