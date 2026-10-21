@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { git, revParse } from "../src/git.ts"
@@ -301,6 +301,24 @@ describe("plan-record readiness", () => {
     await git(root, ["add", "--", join(PLAN_REL, "ARCHITECTURE.md")])
     await expect(verifyPlanRecordReadiness(root, fixturePlan(root))).rejects.toThrow(
       `approved plan document is not committed: ${PLAN_REL}/ARCHITECTURE.md`,
+    )
+  })
+
+  test("accepts a symlinked spelling of the checkout root", async () => {
+    const root = await makeRepo()
+    const link = `${root}-link`
+    roots.push(link)
+    await symlink(root, link)
+    await expect(verifyPlanRecordReadiness(link, fixturePlan(root))).resolves.toBeUndefined()
+    await expect(verifyPlanRecordReadiness(root, fixturePlan(link))).resolves.toBeUndefined()
+  })
+
+  test("refuses a plan directory outside the checkout by the containment rule", async () => {
+    const root = await makeRepo()
+    const outside = await makeRepo()
+    const dir = join(outside, PLAN_REL)
+    await expect(verifyPlanRecordReadiness(root, { ...fixturePlan(root), dir })).rejects.toThrow(
+      `plan record must be inside the checkout: ${dir}`,
     )
   })
 })

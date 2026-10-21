@@ -13,7 +13,12 @@ import {
   workstreamNumberPattern,
 } from "./patterns.ts"
 import { parsePlanChecks } from "./planChecks.ts"
-import { PLAN_DOCUMENTS, TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
+import {
+  PLAN_ARCHITECTURE_DOCUMENT,
+  PLAN_DOCUMENTS,
+  PLAN_SCOPE_DOCUMENT,
+  TASK_PACKETS_DIRECTORY,
+} from "./planPaths.ts"
 import { canonicalTouch, REPOSITORY_ROOT, touchesOverlap } from "./touchClaims.ts"
 import {
   isImplementationRole,
@@ -156,7 +161,7 @@ export function readFrontmatter(text: string): Frontmatter | undefined {
  * reported as invalid YAML, while valid YAML that is not a mapping (an empty or
  * comment-only block, a list) keeps its own message.
  */
-function frontmatterFailure(error: unknown): string {
+export function frontmatterFailure(error: unknown): string {
   return error instanceof PlanError
     ? errorMessage(error)
     : `frontmatter is not valid YAML: ${errorMessage(error)}`
@@ -182,7 +187,7 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
   try {
     document = readFrontmatter(text)
   } catch (error) {
-    return emptyPlanDocument([`PLAN.md: ${frontmatterFailure(error)}`])
+    return emptyPlanDocument([`${PLAN_SCOPE_DOCUMENT}: ${frontmatterFailure(error)}`])
   }
   if (!document) {
     return emptyPlanDocument()
@@ -192,22 +197,22 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
   const proofs = parseDocumentChecks(meta, issues)
   const status = meta.status === undefined ? "todo" : normalizePlanStatus(meta.status)
   if (!status) {
-    issues.push(`PLAN.md: status must be one of ${PLAN_STATUSES.join(", ")}`)
+    issues.push(`${PLAN_SCOPE_DOCUMENT}: status must be one of ${PLAN_STATUSES.join(", ")}`)
   }
   const dependsOn = meta.depends_on ?? []
   if (
     !Array.isArray(dependsOn) ||
     dependsOn.some((dep) => typeof dep !== "string" || !planDirectoryPattern.test(dep))
   ) {
-    issues.push("PLAN.md: depends_on must be a list of plan slugs")
+    issues.push(`${PLAN_SCOPE_DOCUMENT}: depends_on must be a list of plan slugs`)
   }
   if (Array.isArray(dependsOn) && new Set(dependsOn).size !== dependsOn.length) {
-    issues.push("PLAN.md: depends_on contains duplicate plan slugs")
+    issues.push(`${PLAN_SCOPE_DOCUMENT}: depends_on contains duplicate plan slugs`)
   }
   if (authoring) {
     issues.push(
       ...[...unknownKeyIssues(meta, PLAN_KEYS), ...proofEntryKeyIssues(meta, PLAN_GATE_FIELDS)].map(
-        (issue) => `PLAN.md: ${issue}`,
+        (issue) => `${PLAN_SCOPE_DOCUMENT}: ${issue}`,
       ),
     )
   }
@@ -238,7 +243,7 @@ function parseProofField<T>(
 }
 
 function parseDocumentChecks(meta: Record<string, unknown>, issues: string[]) {
-  const report = (message: string) => issues.push(`PLAN.md: ${message}`)
+  const report = (message: string) => issues.push(`${PLAN_SCOPE_DOCUMENT}: ${message}`)
   const checks = parseProofField(
     "checks",
     () => parsePlanChecks(meta.checks, "integration", "checks"),
@@ -318,9 +323,14 @@ export interface PlanValidation {
 /** How strictly `validatePlan` judges authoring heuristics. */
 export interface PlanValidationOptions {
   /**
-   * Apply authoring-time checks (default `true`): unknown frontmatter keys,
-   * normalized/glob-aware touch overlap, whole-repository claims and
-   * toolchain-neutral compound package proofs. Structural loading of an
+   * Apply authoring-time checks (default `true`): unknown PLAN.md and task
+   * frontmatter keys and misspelled keys inside proof entries
+   * (`proofEntryKeyIssues`); the strict lowercase-hyphenated packet filename id
+   * grammar; refusal of the reserved integration-checkout task id
+   * (`INTEGRATION_CHECKOUT_NAME`); at least one numbered step under Steps;
+   * canonical, glob-aware touch overlap; whole-repository touch claims; and
+   * toolchain-neutral compound package proofs (`PACKAGE_PROOF_PATTERN` rather
+   * than the Cargo-only pattern). Structural loading of an
    * already-approved record (`loadPlan`) passes `false`, so older contracts
    * remain loadable and repairable.
    */
@@ -353,16 +363,16 @@ export async function validatePlan(
       `plan has no ${TASK_PACKETS_DIRECTORY}/ directory — historical monolithic task-list plans are inert records, not executable inputs`,
     )
   }
-  const scope = entries.includes("PLAN.md")
-    ? await readPlanFile(planDir, "PLAN.md", issues)
+  const scope = entries.includes(PLAN_SCOPE_DOCUMENT)
+    ? await readPlanFile(planDir, PLAN_SCOPE_DOCUMENT, issues)
     : undefined
   const planDoc = scope === undefined ? emptyPlanDocument() : parsePlanText(scope, authoring)
   issues.push(...planDoc.issues)
   if (planDoc.dependsOn.includes(basename(planDir))) {
-    issues.push("PLAN.md: a plan cannot depend on itself")
+    issues.push(`${PLAN_SCOPE_DOCUMENT}: a plan cannot depend on itself`)
   }
-  const architectureText = entries.includes("ARCHITECTURE.md")
-    ? await readPlanFile(planDir, "ARCHITECTURE.md", issues)
+  const architectureText = entries.includes(PLAN_ARCHITECTURE_DOCUMENT)
+    ? await readPlanFile(planDir, PLAN_ARCHITECTURE_DOCUMENT, issues)
     : undefined
   // An absent or unreadable ARCHITECTURE.md already has its own issue; do not add missing-section noise.
   if (architectureText !== undefined) {
@@ -454,9 +464,9 @@ async function planLayoutIssues(planDir: string): Promise<string[]> {
 
 /** Plans are copied and later restored by the host; links and special files cannot be trusted. */
 async function unsafeLayoutIssues(path: string): Promise<string[]> {
-  const info = await lstat(path).catch(() => undefined)
-  if (!info) {
-    return [`plan path is unavailable: ${path}`]
+  const info = await lstat(path).catch((error: unknown) => errorCode(error))
+  if (typeof info === "string") {
+    return [`plan path is unavailable: ${path} (${info})`]
   }
   return entryLayoutIssues(path, info)
 }
@@ -643,7 +653,7 @@ function architectureIssues(architecture: string): string[] {
   const headings = proseLines(architecture).map(h2Name)
   return REQUIRED_ARCHITECTURE_SECTIONS.filter(
     (section) => !headings.some((heading) => namesSection(heading, section)),
-  ).map((section) => `ARCHITECTURE.md is missing the '## ${section}' declaration`)
+  ).map((section) => `${PLAN_ARCHITECTURE_DOCUMENT} is missing the '## ${section}' declaration`)
 }
 
 function invariantReferences(text: string): string[] {
@@ -661,7 +671,9 @@ function validateInvariantClosure(tasks: Task[], declared: Set<string>): string[
     const references = new Set(invariantReferences(task.body))
     for (const reference of references) {
       if (!declared.has(reference)) {
-        issues.push(`task '${task.id}' cites '${reference}' which ARCHITECTURE.md does not declare`)
+        issues.push(
+          `task '${task.id}' cites '${reference}' which ${PLAN_ARCHITECTURE_DOCUMENT} does not declare`,
+        )
       }
     }
   }

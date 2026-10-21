@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -89,6 +89,24 @@ async function makePlan(
   )
   return planDir
 }
+
+/** A directory that can be listed but whose entries cannot be inspected (read without search). */
+const LIST_ONLY_MODE = 0o600
+const DIRECTORY_MODE = 0o755
+
+test("a plan child that cannot be inspected is named with its error code", async () => {
+  const planDir = await makePlan([TASK("0101-a.md", "a")])
+  const notes = join(planDir, "notes")
+  await mkdir(notes)
+  await writeFile(join(notes, "draft.md"), "draft\n")
+  await chmod(notes, LIST_ONLY_MODE)
+  try {
+    const { issues } = await validatePlan(planDir)
+    expect(issues).toEqual([`plan path is unavailable: ${join(notes, "draft.md")} (EACCES)`])
+  } finally {
+    await chmod(notes, DIRECTORY_MODE)
+  }
+})
 
 test("loads a valid plan and validates the DAG", async () => {
   const planDir = await makePlan([

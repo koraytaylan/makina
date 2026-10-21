@@ -1,5 +1,5 @@
 /** Host-owned plan-record guard: restore and verify the plan documents a run must not rewrite. */
-import { relative } from "node:path"
+import { planRecordPrefix } from "./executionContract.ts"
 import { gitOk, revParse } from "./git.ts"
 import { frontmatterHeaderPattern } from "./patterns.ts"
 import {
@@ -12,6 +12,7 @@ import {
 } from "./plan.ts"
 import {
   PLAN_DOCUMENTS,
+  PLAN_SCOPE_DOCUMENT,
   PLAN_STATUS_DOCUMENT,
   TASK_PACKETS_DIRECTORY,
   taskPacketRelPath,
@@ -103,14 +104,17 @@ export async function planRecordEntries(
 
 /**
  * Prove that HEAD commits every plan document a run requires (PLAN.md,
- * ARCHITECTURE.md, STATUS.md and each task packet).
- * @throws {Error} When a required document is not committed at HEAD.
+ * ARCHITECTURE.md, STATUS.md and each task packet). The record's
+ * repository-relative path comes from the shared canonical containment rule,
+ * so a symlinked spelling of the checkout still names the same record.
+ * @throws {Error} When the plan directory is not inside the checkout, or a
+ *   required document is not committed at HEAD.
  */
 export async function verifyPlanRecordReadiness(
   root: string,
   plan: Pick<Plan, "dir"> & { tasks: readonly Pick<Task, "file">[] },
 ): Promise<void> {
-  const relPath = relative(root, plan.dir)
+  const relPath = (await planRecordPrefix(root, plan)).slice(0, -1)
   const base = await revParse(root, "HEAD")
   const files = await planRecordEntries(root, base, relPath)
   const required = [...PLAN_DOCUMENTS, ...plan.tasks.map((task) => taskPacketRelPath(task.file))]
@@ -141,7 +145,7 @@ type DocumentKind = "plan" | "status" | "task" | "other"
 
 /** Plan-level progress documents, by their name inside the plan directory. */
 const NAMED_KINDS = new Map<string, DocumentKind>([
-  ["PLAN.md", "plan"],
+  [PLAN_SCOPE_DOCUMENT, "plan"],
   [PLAN_STATUS_DOCUMENT, "status"],
 ])
 

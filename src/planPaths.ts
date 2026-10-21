@@ -15,12 +15,22 @@ export const PLAN_RECORDS_ROOT = "docs/plans"
  */
 export const PLAN_STATUS_DOCUMENT = "STATUS.md"
 /**
+ * File name of a plan's scope document inside its record directory: the
+ * frontmatter (status, dependencies, proofs) and the scope every role reads.
+ */
+export const PLAN_SCOPE_DOCUMENT = "PLAN.md"
+/**
+ * File name of a plan's architecture document inside its record directory,
+ * which declares the invariants and interfaces task packets cite.
+ */
+export const PLAN_ARCHITECTURE_DOCUMENT = "ARCHITECTURE.md"
+/**
  * Documents every plan record directory must hold, in the canonical review
  * order; task packets under {@link TASK_PACKETS_DIRECTORY} follow them.
  */
 export const PLAN_DOCUMENTS: readonly string[] = [
-  "PLAN.md",
-  "ARCHITECTURE.md",
+  PLAN_SCOPE_DOCUMENT,
+  PLAN_ARCHITECTURE_DOCUMENT,
   PLAN_STATUS_DOCUMENT,
 ]
 /** Directory, relative to a plan's record directory, that holds its task packets. */
