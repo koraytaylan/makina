@@ -10,6 +10,7 @@ import {
   IntegrationReviewStoppedError,
   implementingArchitectRules,
   persistStop,
+  promptVerdictWithFormatRetry,
   repairFactoryPlanRecord,
   resolvedOrchestratorModel,
   roleSessionLossLabel,
@@ -17,7 +18,7 @@ import {
   writeRunActivity,
 } from "../src/factoryContext.ts"
 import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
-import { SessionLostError, SessionNoReplyError } from "../src/sessions.ts"
+import { type SessionApi, SessionLostError, SessionNoReplyError } from "../src/sessions.ts"
 import type { Checkpoint, FactoryConfig } from "../src/types.ts"
 import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
 
@@ -202,4 +203,75 @@ test("an integration stop names itself in logs and persisted failure reasons", (
   expect(stopped.name).toBe("IntegrationReviewStoppedError")
   expect(errorMessage(stopped)).toBe("integration work stopped: a run stop was requested")
   expect(new IntegrationReviewStoppedError("custom stop").message).toBe("custom stop")
+})
+
+/** A session API whose single conversation answers each prompt with the next scripted reply. */
+function scriptedReplies(replies: string[], prompts: string[]): SessionApi {
+  const turns: unknown[] = []
+  return {
+    create: () => Promise.resolve({ id: "reviewer" }),
+    get: () => Promise.resolve({}),
+    remove: () => Promise.resolve(),
+    prompt: (input) => {
+      prompts.push(input.text)
+      turns.push({ id: input.id, type: "user", content: [{ type: "text", text: input.text }] })
+      const reply = replies.shift()
+      if (reply === undefined) return Promise.reject(new SessionNoReplyError("no scripted reply"))
+      turns.push({
+        id: `${input.id}-reply`,
+        type: "assistant",
+        content: [{ type: "text", text: reply }],
+      })
+      return Promise.resolve({ id: input.id })
+    },
+    wait: () => Promise.resolve(),
+    context: () => Promise.resolve(turns),
+  }
+}
+
+/** Parse a reply of the form `VERDICT <word>`; anything else is malformed. */
+function parseWord(text: string): string | null {
+  return text.startsWith("VERDICT ") ? text.slice("VERDICT ".length) : null
+}
+
+test.each([
+  { replies: ["VERDICT first"], prompts: ["packet"], verdict: "first" },
+  { replies: ["malformed", "VERDICT retried"], prompts: ["packet", "retry"], verdict: "retried" },
+  { replies: ["malformed", "still malformed"], prompts: ["packet", "retry"], verdict: null },
+])(
+  "a verdict turn retries the format once and announces only a parsed verdict ($verdict)",
+  async ({ replies, prompts, verdict }) => {
+    const sent: string[] = []
+    const announced: string[] = []
+    const result = await promptVerdictWithFormatRetry(
+      scriptedReplies([...replies], sent),
+      "reviewer",
+      {
+        packet: "packet",
+        retryPacket: "retry",
+        options: { retries: 0, backoffMs: 0 },
+        parse: parseWord,
+        announce: (word) => {
+          announced.push(word)
+          return Promise.resolve(word.toUpperCase())
+        },
+      },
+    )
+    expect(sent).toEqual([...prompts])
+    expect(result).toBe(verdict === null ? null : verdict.toUpperCase())
+    expect(announced).toEqual(verdict === null ? [] : [verdict])
+  },
+)
+
+test("a verdict turn propagates a missing reply instead of retrying the format", async () => {
+  const sent: string[] = []
+  const failure = promptVerdictWithFormatRetry(scriptedReplies([], sent), "reviewer", {
+    packet: "packet",
+    retryPacket: "retry",
+    options: { retries: 0, backoffMs: 0 },
+    parse: parseWord,
+    announce: (word) => Promise.resolve(word),
+  })
+  await expect(failure).rejects.toBeInstanceOf(SessionNoReplyError)
+  expect(sent).toEqual(["packet"])
 })

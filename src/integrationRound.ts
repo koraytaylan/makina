@@ -15,6 +15,7 @@ import {
   type IntegrationRound,
   type IntegrationRoundOptions,
   MAX_SCOPE_SESSION_RESTARTS,
+  promptVerdictWithFormatRetry,
   publishProgress,
   repairFactoryPlanRecord,
   resolvedRoleModel,
@@ -58,7 +59,7 @@ import {
   verdictRetryPacket,
 } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
-import { promptAndExtract, roleMilestone, SessionNoReplyError } from "./sessions.ts"
+import { roleMilestone, SessionNoReplyError } from "./sessions.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { Checkpoint, Finding, Gate, IntegrationProgress, Plan, Verdict } from "./types.ts"
 import { readOnlyArchitectRules } from "./verification.ts"
@@ -1067,26 +1068,18 @@ function integrationVerdict(options: {
 }
 
 /** One review conversation: full verdict, then the single bounded format correction. */
-async function integrationVerdictAttempt(
+function integrationVerdictAttempt(
   deps: FactoryDeps,
   sessionId: string,
   options: { round: number; packet: string; label?: string; id?: string; signal?: AbortSignal },
 ): Promise<IntegrationDecision | null> {
-  const { api } = deps
-  const { packet, signal } = options
-  const first = await promptAndExtract(api, sessionId, packet, roleTurnOptions(deps, signal))
-  const firstVerdict = parseIntegrationDecision(first, options.id)
-  if (firstVerdict !== null)
-    return announceIntegrationVerdict(deps, sessionId, options, firstVerdict)
-  const retry = await promptAndExtract(
-    api,
-    sessionId,
-    `${verdictRetryPacket()}${options.id ? `\n${integrationReceiptInstructions(options.id)}` : ""}`,
-    roleTurnOptions(deps, signal),
-  )
-  const retriedVerdict = parseIntegrationDecision(retry, options.id)
-  if (retriedVerdict === null) return null
-  return announceIntegrationVerdict(deps, sessionId, options, retriedVerdict)
+  return promptVerdictWithFormatRetry(deps.api, sessionId, {
+    packet: options.packet,
+    retryPacket: `${verdictRetryPacket()}${options.id ? `\n${integrationReceiptInstructions(options.id)}` : ""}`,
+    options: roleTurnOptions(deps, options.signal),
+    parse: (text) => parseIntegrationDecision(text, options.id),
+    announce: (decision) => announceIntegrationVerdict(deps, sessionId, options, decision),
+  })
 }
 
 /** Post one parsed integration verdict to the invoking chat, whichever reply produced it. */

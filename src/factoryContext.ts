@@ -18,6 +18,7 @@ import { createKeyedSerializer } from "./sequential.ts"
 import {
   finishRoleSession,
   type PromptOptions,
+  promptAndExtract,
   type SessionApi,
   SessionLostError,
   SessionNoReplyError,
@@ -212,6 +213,33 @@ export async function assertOwnedBranchCheckout(options: {
     )
   }
   return head
+}
+
+/**
+ * One review conversation's verdict with its single bounded format correction:
+ * prompt `packet` and parse the reply; when it does not parse, prompt
+ * `retryPacket` once in the same session and parse that reply. A parsed
+ * verdict, from either reply, is passed through `announce`.
+ * @returns The announced verdict, or null when neither reply parses.
+ * @throws Any prompt failure unchanged, including {@link SessionNoReplyError}
+ *   and {@link SessionLostError}, so the caller keeps its session recovery.
+ */
+export async function promptVerdictWithFormatRetry<T>(
+  api: SessionApi,
+  sessionId: string,
+  turn: {
+    packet: string
+    retryPacket: string
+    options: PromptOptions
+    parse: (text: string) => T | null
+    announce: (verdict: T) => Promise<T>
+  },
+): Promise<T | null> {
+  const { packet, retryPacket, options, parse, announce } = turn
+  const first = parse(await promptAndExtract(api, sessionId, packet, options))
+  if (first !== null) return announce(first)
+  const retried = parse(await promptAndExtract(api, sessionId, retryPacket, options))
+  return retried === null ? null : announce(retried)
 }
 
 /** Host capabilities and validated inputs for a run rooted on the configured base branch. */

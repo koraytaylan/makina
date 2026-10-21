@@ -20,6 +20,7 @@ import {
   implementingArchitectRules,
   isRecoverableRoleSession,
   MAX_ROLE_SESSION_RECOVERIES,
+  promptVerdictWithFormatRetry,
   resolvedOrchestratorModel,
   resolvedRoleModel,
   reviewerRules,
@@ -1119,24 +1120,19 @@ async function assertReadOnlyReview(worktree: string, pinned: CheckoutState): Pr
   }
 }
 
-async function taskReviewVerdict(
+function taskReviewVerdict(
   context: TaskRunContext,
   sessionId: string,
   packet: string,
 ): Promise<Verdict | null> {
   const { deps } = context
-  const text = await promptAndExtract(deps.api, sessionId, packet, taskTurnOptions(deps))
-  const verdict = parseVerdict(text)
-  if (verdict) return announceTaskVerdict(context, sessionId, verdict)
-  const retryText = await promptAndExtract(
-    deps.api,
-    sessionId,
-    verdictRetryPacket(),
-    taskTurnOptions(deps),
-  )
-  const retried = parseVerdict(retryText)
-  if (!retried) return null
-  return announceTaskVerdict(context, sessionId, retried)
+  return promptVerdictWithFormatRetry(deps.api, sessionId, {
+    packet,
+    retryPacket: verdictRetryPacket(),
+    options: taskTurnOptions(deps),
+    parse: parseVerdict,
+    announce: (verdict) => announceTaskVerdict(context, sessionId, verdict),
+  })
 }
 
 /** Report a parsed task verdict in the main chat, whether the first reply or its retry produced it. */
