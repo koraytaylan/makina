@@ -36,7 +36,7 @@ model, never its work turns).
 | `/makina-developer-model` | **TUI only**: the same model/variant selector, saving only `models.developer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
 | `/makina-reviewer-model` | **TUI only**: the same model/variant selector, saving only `models.reviewer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
 | `/makina-model-reset` | **TUI only**: removes every role model override (`orchestrator`, `developer`, `reviewer`, `architect`) in one edit, so all roles inherit the main chat's selected model; preserves other settings and never changes the chat model. |
-| `/makina-repair [what to check and how]` | Preserves the request in the main conversation and spawns a **repair orchestrator** that delegates repairs to an architect and independent read-only validation to another architect; the main chat announces the workflow and relays its verified outcome. Optional instructions focus the targeted plans, otherwise it audits published plan records. Missing implementation remains an explicit blocker, never fabricated completion; no implementation factory run is started. |
+| `/makina-repair [what to check and how]` | Preserves the request in the main conversation and spawns a **repair orchestrator** that delegates repairs to an architect and independent read-only validation to another architect; the main chat announces the workflow and relays its verified outcome. The host-verified repair targets are the plans the request names explicitly as `NNNN-slug` or `docs/plans/<slug>` (bare plan numbers and dates are not bound, and a named plan that does not exist is refused); if none are named, the targets are every published plan with an unlanded saved run. Missing implementation remains an explicit blocker, never fabricated completion; no implementation factory run is started. |
 
 No agent files are installed anywhere: everything ships in the plugin.
 Planning keeps the invoking model in its main-chat orchestrator role and uses
@@ -365,9 +365,10 @@ conversation shows real work even while no review subagent exists yet. The TUI
 footer reads a lightweight per-run activity snapshot and uses one progress bar:
 task completion until every task is accepted, then the current integration or
 review scope, with a live estimate of the remaining wall-clock time. Stage and
-scope names stay out of the footer; when no unit has completed, the total is
-unknown, or the estimate would exceed six hours, it shows `∞` instead of
-inventing a bound. The estimate is recomputed from completed units, elapsed
+scope names stay out of the footer; it shows `∞` instead of inventing a bound
+when the total is unknown, the stage has stalled, or the estimate would exceed
+six hours, and otherwise `estimating remaining` until the first unit of the
+current scope completes. The estimate is recomputed from completed units, elapsed
 work and time since the last completion on every poll. Interactive `/makina-stop` is a kill
 switch: it confirms the named running sessions (the current family plus live
 run families), then interrupts every one immediately through the host
@@ -453,9 +454,13 @@ The coordinator uses `models.orchestrator`; both repair and review use
 `models.architect` (or the main chat's selected model), with the same `build`
 agent used by implementation roles and no substitution; developer/reviewer
 overrides are not used for repair.
-Architect sessions have no plugin-imposed tool-permission restrictions and can
-run shell diagnostics and all configured gates; review scope remains read-only
-by contract, with host snapshots rejecting mutations before acceptance.
+Repair architects keep shell diagnostics, all configured gates and edit
+authority, but the host denies nested `makina_implement`, `makina_plan` and
+`makina_repair_feedback` runs; only `makina_repair` stays allowed for the locked
+recovery path. Repair review architects keep shell diagnostics and gates, but
+edits, subagent/`makina_task` delegation, nested lifecycle tools and
+`makina_config` settings changes are denied up front, and host snapshots still
+reject any mutation (for example via shell) before acceptance.
 Original requests and attachments remain visible in the main conversation and
 reach the coordinator and its nested workers.
 The command returns after spawning and handing off coordination, not after repair;
@@ -525,7 +530,7 @@ no repository runs to stop.
 /makina-implement docs/plans/0012-retry-budget
 /makina-implement 12
 /makina-repair                                        # orchestrated repair + independent review, feedback here
-/makina-repair check why plan 18 is blocked by 17; inspect Git history and run the relevant task proofs
+/makina-repair check why 0018-retry-metrics is blocked by 0012-retry-budget; inspect Git history and run the relevant task proofs
 ```
 
 Before approval, plan files and incremental worker commits already exist on the

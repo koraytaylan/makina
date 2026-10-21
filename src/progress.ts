@@ -123,7 +123,11 @@ export function formatDuration(durationMs: number): string {
   return `${hours}h ${minutes % MINUTES_PER_HOUR}m`
 }
 
-/** Human ETA label; ∞ means the remaining work is unknown or unreasonably large. */
+/**
+ * Human ETA label: `remaining ∞` when the total is unknown or the estimate is
+ * unavailable or unreasonably large, and `estimating remaining` while a known
+ * total has no completed unit yet to extrapolate from.
+ */
 export function formatRemaining(activity: FactoryActivity, now = Date.now()): string {
   if (activity.total <= 0) return "remaining ∞"
   if (activity.completed <= 0) return "estimating remaining"
