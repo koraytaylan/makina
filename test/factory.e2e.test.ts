@@ -1428,6 +1428,43 @@ test(
 )
 
 test(
+  "a reviewer whose post-spawn checkpoint save fails is still finished",
+  async () => {
+    let reviewer: string | undefined
+    const h = await harness("reviewer-save-failure", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const stateDir = join(h.root, ".makina", "factory", "0001-add-math-module")
+    const create = h.api.create.bind(h.api)
+    h.api.create = async (input) => {
+      const created = await create(input)
+      if (!reviewer && String(input?.title).startsWith("Reviewer: 0101-add-math-functions")) {
+        reviewer = created.id
+        // The checkpoint save that records the spawned reviewer fails before its turn.
+        await chmod(stateDir, READ_ONLY_DIRECTORY_MODE)
+      }
+      return created
+    }
+    const interrupt = h.api.interrupt.bind(h.api)
+    h.api.interrupt = async (input) => {
+      if (input.sessionID === reviewer) await chmod(stateDir, WRITABLE_DIRECTORY_MODE)
+      return interrupt(input)
+    }
+    try {
+      await h.run().catch(noop)
+    } finally {
+      await chmod(stateDir, WRITABLE_DIRECTORY_MODE)
+    }
+    if (!reviewer) throw new Error("no reviewer was created")
+    expect(h.api.interrupted).toContain(reviewer)
+    expect(h.api.promptsOf(reviewer)).toEqual([])
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "coordinator replacement draws from the same task-level session-recovery budget",
   async () => {
     let developers = 0

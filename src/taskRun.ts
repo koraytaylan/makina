@@ -1111,10 +1111,11 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
     verification: taskChecks(task, config),
     model,
   })
-  tstate.reviewerSessionID = reviewerSessionId
-  await saveCheckpoint(root, checkpoint)
+  // A failed save is the turn's terminal error, so the spawned reviewer is still finished.
   const turn = await settled(
     (async () => {
+      tstate.reviewerSessionID = reviewerSessionId
+      await saveCheckpoint(root, checkpoint)
       await assertReadOnlyReview(worktree, pinned)
       return taskReviewVerdict(context, reviewerSessionId, packet)
     })(),
