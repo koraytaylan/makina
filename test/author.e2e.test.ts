@@ -25,6 +25,10 @@ import { removeFixtures } from "./execution.ts"
 
 const AUTHORING_TEST_TIMEOUT_MS = 60_000
 const EXECUTABLE_HOOK_MODE = 0o755
+/** Readable and listable but not writable: removing the directory's entries fails. */
+const READ_ONLY_DIRECTORY_MODE = 0o555
+/** Owner-writable directory mode restored after a read-only test fixture. */
+const WRITABLE_DIRECTORY_MODE = 0o755
 
 const roots: string[] = []
 let stagingBases: string[] = []
@@ -676,6 +680,36 @@ test(
     const report = await approvePlan({ root, arg: "0004", log: noop })
     expect(report).toContain("approved: plan 0004-add-math-functions")
     expect(report).not.toContain("renumbered")
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a draft removal failure after the commit still reports success and names the leftover draft",
+  async () => {
+    stagingFor()
+    const root = await buildRepo("approve-leftover")
+    const name = "0004-add-math-functions"
+    const draft = await stageDraft(root, name)
+    const logged: string[] = []
+    await chmod(draft, READ_ONLY_DIRECTORY_MODE)
+    let report: string
+    try {
+      report = await approvePlan({ root, arg: "0004", log: (line) => logged.push(line) })
+    } finally {
+      await chmod(draft, WRITABLE_DIRECTORY_MODE)
+    }
+    expect(report).toContain(`approved: plan ${name}`)
+    expect(report).toContain(`the staged draft ${draft} could not be removed`)
+    expect(report).toContain("delete it by hand so it is not approved again")
+    expect(logged.some((line) => line.startsWith(`approved draft removal failed: ${draft}`))).toBe(
+      true,
+    )
+    expect(await existingPlans(root)).toEqual(["0003-existing-thing", name])
+    const subjects = await gitOk(root, ["log", "--format=%s"])
+    expect(subjects.split("\n").filter((line) => line.startsWith("docs(plans):"))).toEqual([
+      `docs(plans): publish legacy ${name}`,
+    ])
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )

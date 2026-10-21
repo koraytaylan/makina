@@ -1,7 +1,8 @@
 import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
 import { draftsDir, ensureDraftsDir, listDrafts, matchDraftName } from "./drafts.ts"
-import { gitOk, isGitRepo, revParse, shortOid } from "./git.ts"
+import { errorMessage } from "./errorMessage.ts"
+import { gitOk, isGitRepo, revParse, shortOid, WITHOUT_HOOKS } from "./git.ts"
 import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
 import { gatedTaskIssue, validatePlan } from "./plan.ts"
 import { existingPlans, nextPlanNumber, parsePlanNumber } from "./planNumbers.ts"
@@ -151,7 +152,7 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
     await verifyDraftPublication(publication, log, signal)
   signal?.throwIfAborted()
   const oid = await publishDraft(publication)
-  await rm(draftPath, { recursive: true, force: true })
+  const leftover = await removeApprovedDraft(draftPath, log)
   log(`approved: ${name} published as ${rel} (${shortOid(oid)})`)
 
   return [
@@ -165,7 +166,27 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
     ...plan.tasks.map((task) => `- ${task.id}: ${task.title}`),
     "",
     "Approval only publishes and commits the plan; implementation was not started.",
+    ...(leftover ? ["", leftover] : []),
   ].join("\n")
+}
+
+/**
+ * Remove the staged draft of a plan that is already committed. The commit stands either
+ * way, so a removal failure is logged and returned as a note for the success report
+ * instead of being thrown: a reported failure would invite a retry that publishes the
+ * still-staged draft again under a new number.
+ */
+async function removeApprovedDraft(
+  draftPath: string,
+  log: (message: string) => void,
+): Promise<string | undefined> {
+  try {
+    await rm(draftPath, { recursive: true, force: true })
+    return undefined
+  } catch (error) {
+    log(`approved draft removal failed: ${draftPath}: ${errorMessage(error)}`)
+    return `warning: the staged draft ${draftPath} could not be removed (${errorMessage(error)}); delete it by hand so it is not approved again`
+  }
 }
 
 /** Where a validated legacy draft is copied and committed in the user's checkout. */
@@ -273,7 +294,13 @@ async function verifyDraftPublication(
     const { plan, issues } = await validatePlan(dest)
     if (!plan) throw new Error(`invalid approval baseline: ${issues.join("; ")}`)
     await gitOk(directory, ["add", "--", relPath])
-    await gitOk(directory, ["commit", "-m", `docs(plans): verify legacy ${publishAs}`])
+    // Hooks are disabled, as for the checkout itself, so nothing rewrites the proved copy.
+    await gitOk(directory, [
+      ...WITHOUT_HOOKS,
+      "commit",
+      "-m",
+      `docs(plans): verify legacy ${publishAs}`,
+    ])
     // Legacy drafts predate execution checks; only declared witnesses are run.
     await proveApprovalReadiness(directory, plan, log, { requireExecutionChecks: false, signal })
   })
