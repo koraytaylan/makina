@@ -103,6 +103,11 @@ function validReceipt(
   )
 }
 
+function assertAcceptedReceipt(decision: IntegrationDecision | null, id: string): void {
+  if (decision?.verdict === "ACCEPT" && !validReceipt(decision, id))
+    throw new Error("Integration review acceptance has no valid bounded scope receipt")
+}
+
 /** Preserve the ordinary verdict parser, but fail closed on missing, stale or oversized batch receipts. */
 export function parseIntegrationDecision(text: string, id?: string): IntegrationDecision | null {
   const record = parseVerdictRecord(text)
@@ -206,8 +211,7 @@ async function decide(
       directory,
       ...(context.signal ? { signal: context.signal } : {}),
     })
-    if (decision?.verdict === "ACCEPT" && !validReceipt(decision, node.id))
-      throw new Error("Integration review acceptance has no valid bounded scope receipt")
+    assertAcceptedReceipt(decision, node.id)
     return decision
   }
   try {
@@ -232,8 +236,8 @@ async function receipt(
   node: ReviewNode,
   decision: IntegrationDecision,
 ): Promise<ReviewNode> {
-  if (decision.verdict !== "ACCEPT" || !validReceipt(decision, node.id))
-    throw new Error("Integration review acceptance has no valid scope receipt")
+  if (decision.verdict !== "ACCEPT") throw new Error("Integration review scope was not accepted")
+  assertAcceptedReceipt(decision, node.id)
   const material = JSON.stringify({
     review_id: node.id,
     start: node.start,
@@ -516,12 +520,7 @@ async function directReview(
     ...(input.receiptId === undefined ? {} : { id: input.receiptId }),
     ...(input.signal ? { signal: input.signal } : {}),
   })
-  if (
-    input.receiptId !== undefined &&
-    verdict?.verdict === "ACCEPT" &&
-    !validReceipt(verdict, input.receiptId)
-  )
-    throw new Error("Integration review acceptance has no valid bounded scope receipt")
+  if (input.receiptId !== undefined) assertAcceptedReceipt(verdict, input.receiptId)
   input.progress?.({ completed: 1, total: 1, label: DIRECT_REVIEW_LABEL })
   return verdict
 }

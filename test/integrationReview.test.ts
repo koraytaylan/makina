@@ -369,7 +369,7 @@ test.each(["missing", "wrong", "oversized", "blank"])(
             ]).get(kind) ?? SUMMARY,
         }
       }),
-    ).rejects.toThrow("scope receipt")
+    ).rejects.toThrow("Integration review acceptance has no valid bounded scope receipt")
     expect(calls).toBe(1)
   },
 )
