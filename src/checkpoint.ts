@@ -596,37 +596,24 @@ export async function acquireLock(root: string, slug: string): Promise<() => Pro
   }
 }
 
-/** Parse a run lock's owner pid, or undefined when the content names no valid owner. */
-function parseLockOwnerPid(text: string): number | undefined {
-  let owner: unknown
-  try {
-    owner = JSON.parse(text)
-  } catch {
-    return undefined
-  }
-  const pid = (owner as { pid?: unknown } | null)?.pid
-  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return undefined
-  return pid
-}
+/**
+ * A lock file's owner: its valid pid, the JSON parse failure, or content that parses
+ * but names no positive safe-integer pid. Callers keep the parse/ownerless
+ * difference to explain exactly why an owner cannot be determined.
+ */
+export type LockOwner = { pid: number } | { parseError: unknown } | { ownerless: true }
 
-/** Parse a run lock's owner pid, failing closed on unreadable or malformed content. */
-function lockOwnerPid(path: string, text: string): number {
+/** Parse a lock file's JSON owner record; the single owner-pid validation rule. */
+export function parseLockOwner(text: string): LockOwner {
   let owner: unknown
   try {
     owner = JSON.parse(text)
   } catch (error) {
-    throw new LockHeldError(
-      `refused: cannot parse owner of ${path} (${errorMessage(error)}); if no run is active, remove it`,
-      { cause: error },
-    )
+    return { parseError: error }
   }
   const pid = (owner as { pid?: unknown } | null)?.pid
-  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
-    throw new LockHeldError(
-      `refused: cannot determine owner of ${path}; if no run is active, remove it`,
-    )
-  }
-  return pid
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return { ownerless: true }
+  return { pid }
 }
 
 /**
@@ -635,7 +622,8 @@ function lockOwnerPid(path: string, text: string): number {
  * releases it immediately and a live owner never expires because a long task exceeded
  * the stale age. A lock without a parsable owner is live while younger than the stale
  * age, because its owner may still be writing it.
- * @throws {LockHeldError} When an old lock's owner cannot be parsed, so callers fail closed.
+ * @throws {LockHeldError} Always for a lock at or past the stale age with no parsable owner
+ *   pid, naming whether its JSON failed to parse or it names no valid pid, so callers fail closed.
  */
 export async function runLockIsLive(root: string, slug: string): Promise<boolean> {
   const path = runLockPath(root, slug)
@@ -648,10 +636,17 @@ export async function runLockIsLive(root: string, slug: string): Promise<boolean
   })
   // The owner may release the lock between the stat and the read.
   if (text === undefined) return false
-  const pid = parseLockOwnerPid(text)
-  if (pid !== undefined) return pidIsLive(pid)
+  const owner = parseLockOwner(text)
+  if ("pid" in owner) return pidIsLive(owner.pid)
   if (Date.now() - info.mtimeMs < LOCK_STALE_MS) return true
-  return pidIsLive(lockOwnerPid(path, text))
+  if ("parseError" in owner)
+    throw new LockHeldError(
+      `refused: cannot parse owner of ${path} (${errorMessage(owner.parseError)}); if no run is active, remove it`,
+      { cause: owner.parseError },
+    )
+  throw new LockHeldError(
+    `refused: cannot determine owner of ${path}; if no run is active, remove it`,
+  )
 }
 
 /**

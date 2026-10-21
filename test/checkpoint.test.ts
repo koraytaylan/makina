@@ -15,6 +15,7 @@ import {
   isStopRequestReason,
   loadCheckpoint,
   PLAN_BRANCH_PREFIX,
+  parseLockOwner,
   pidIsLive,
   planBranchName,
   requestStop,
@@ -484,6 +485,37 @@ test.each([
     await expect(acquireLock(root, "0001-a")).rejects.toThrow("refused: cannot")
   },
 )
+
+test("parseLockOwner keeps a valid pid, a JSON failure and an ownerless record distinct", () => {
+  expect(parseLockOwner(JSON.stringify({ pid: 42 }))).toEqual({ pid: 42 })
+  const corrupt = parseLockOwner("{not json")
+  expect("parseError" in corrupt && corrupt.parseError instanceof SyntaxError).toBe(true)
+  for (const text of ["null", "[]", '{"pid":0}', '{"pid":-1}', '{"pid":1.5}', '{"pid":"7"}'])
+    expect(parseLockOwner(text)).toEqual({ ownerless: true })
+  expect(parseLockOwner(JSON.stringify({ pid: Number.MAX_SAFE_INTEGER + 1 }))).toEqual({
+    ownerless: true,
+  })
+})
+
+test("an old indeterminate run lock throws its exact cause while a young one stays live", async () => {
+  await fixture()
+  const dir = slugDir(root, "0001-a")
+  await mkdir(dir, { recursive: true })
+  const lock = join(dir, "run.lock")
+  await writeFile(lock, "{not json")
+  expect(await runLockIsLive(root, "0001-a")).toBe(true)
+  await utimes(lock, OLD_LOCK_TIME, OLD_LOCK_TIME)
+  const parse = await runLockIsLive(root, "0001-a").catch((error: unknown) => error)
+  expect(parse).toBeInstanceOf(Error)
+  expect((parse as Error).message).toStartWith(`refused: cannot parse owner of ${lock} (`)
+  expect((parse as Error).message).toEndWith("); if no run is active, remove it")
+  expect((parse as Error).cause).toBeInstanceOf(SyntaxError)
+  await writeFile(lock, JSON.stringify({ pid: "none" }))
+  await utimes(lock, OLD_LOCK_TIME, OLD_LOCK_TIME)
+  await expect(runLockIsLive(root, "0001-a")).rejects.toThrow(
+    `refused: cannot determine owner of ${lock}; if no run is active, remove it`,
+  )
+})
 
 test("pidIsLive reports a running process as live and a reaped child as dead", async () => {
   expect(pidIsLive(process.pid)).toBe(true)
