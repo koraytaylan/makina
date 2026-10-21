@@ -12,7 +12,12 @@ import { runShell } from "./runShell.ts"
 import { findSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
 import { isUtf8Continuation } from "./utf8.ts"
-import { failureFingerprint, reusableProof, verifiedGate } from "./verification.ts"
+import {
+  failureFingerprint,
+  type GateExecution,
+  reusableProof,
+  verifiedGate,
+} from "./verification.ts"
 
 const MAX_GATE_OUTPUT_LINES = 40
 /** Byte bound on retained gate evidence, so one enormous line cannot flood prompts or checkpoints. */
@@ -126,7 +131,7 @@ async function preparedGate(
     () =>
       rejectCheckoutChanges
         ? checkedGate(gate, worktree, log, signal)
-        : executeGate(gate, worktree, log, signal),
+        : runGate(gate, worktree, log, signal),
     preparationRan || lookup.digest === undefined
       ? proof
       : { ...proof, precomputedDigest: lookup.digest },
@@ -168,9 +173,10 @@ async function checkedGate(
   worktree: string,
   log: (message: string) => void,
   signal?: AbortSignal,
-): Promise<GateResult> {
+): Promise<GateExecution> {
   const before = await gateGuardState(worktree)
-  const { result, basis } = await runGate(gate, worktree, log, signal)
+  const run = await runGate(gate, worktree, log, signal)
+  const { result, basis } = run
   const after = await gateGuardState(worktree)
   const violations = [
     ...(after.checkout === before.checkout ? [] : [await checkoutViolation(gate, worktree)]),
@@ -180,13 +186,17 @@ async function checkedGate(
           `gate '${gate.name}' changed the shared repository config, hooks or info; gates may write only ignored output.`,
         ]),
   ]
-  if (!violations.length) return result
+  if (!violations.length) return run
   log(`gate '${gate.name}': changed project files or Git state`)
+  const violationBasis = [basis, ...violations].join("\n")
   return {
-    ...result,
-    passed: false,
-    output: [result.output, ...violations].join("\n"),
-    fingerprint: failureFingerprint([basis, ...violations].join("\n")),
+    result: {
+      ...result,
+      passed: false,
+      output: [result.output, ...violations].join("\n"),
+      fingerprint: failureFingerprint(violationBasis),
+    },
+    basis: violationBasis,
   }
 }
 
@@ -240,27 +250,6 @@ function preparationViolation(
   return violations.length ? violations.join("; ") : undefined
 }
 
-/** Run one gate command and render its bounded evidence; see {@link runGate}. */
-async function executeGate(
-  gate: Gate,
-  worktree: string,
-  log: (message: string) => void,
-  signal?: AbortSignal,
-): Promise<GateResult> {
-  return (await runGate(gate, worktree, log, signal)).result
-}
-
-/** A gate's bounded evidence plus the unbounded text its failure identity is computed from. */
-interface GateRun {
-  result: GateResult
-  /**
-   * The gate header plus the line-bounded but not byte-bounded output tail, so a
-   * failure fingerprint never depends on where a byte cut fell or how many bytes it
-   * omitted, both of which shift with the width of normalized timing text.
-   */
-  basis: string
-}
-
 /**
  * Run one gate command, rendering byte-bounded evidence and fingerprinting a failure
  * from the line-bounded output before the byte bound applies.
@@ -271,7 +260,7 @@ async function runGate(
   worktree: string,
   log: (message: string) => void,
   signal?: AbortSignal,
-): Promise<GateRun> {
+): Promise<GateExecution> {
   log(`gate '${gate.name}': started in ${worktree}`)
   const started = Date.now()
   const result = await runShell(worktree, gate.command, signal, gate.timeoutMs)

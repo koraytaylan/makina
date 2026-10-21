@@ -263,6 +263,51 @@ test("reusableProof returns its digest, which verifiedGate uses only for the fir
   expect(hit).toMatchObject({ digest: miss.digest, proof: { passed: true, reused: true } })
 })
 
+test("inputs changing under a gate with byte-bounded output keep one failure identity across timing widths", async () => {
+  const h = await fixture()
+  h.gate.inputs = ["input"]
+  // More than the 64 KiB evidence bound on one line, then a duration whose width grows
+  // with the input, which this gate also mutates so every run changes its own inputs.
+  h.gate.command =
+    "head -c 70000 /dev/zero | tr '\\0' a; printf '\\ntook 1'; head -c \"$(wc -c < input)\" /dev/zero | tr '\\0' 0; printf ' ms\\n'; printf grow >> input"
+  const [first] = await h.run()
+  const [second] = await h.run()
+  expect(first?.passed).toBe(false)
+  expect(first?.output).toContain("earlier bytes omitted")
+  expect(first?.output).toContain("Declared verification inputs changed during execution")
+  expect(first?.output).not.toBe(second?.output)
+  expect(first?.fingerprint).toMatch(SHA256_HEX_PATTERN)
+  expect(second?.fingerprint).toBe(first?.fingerprint)
+})
+
+test("a declared input turned into a symlink during execution fails that proof instead of the sweep", async () => {
+  const h = await fixture()
+  h.gate.inputs = ["input"]
+  const result = await verifiedGate(h.gate, h.root, async () => {
+    await writeFile(join(h.root, "target"), "original")
+    await rm(join(h.root, "input"))
+    await symlink("target", join(h.root, "input"))
+    return { passed: true, output: "gate evidence" }
+  })
+  expect(result.passed).toBe(false)
+  expect(result.output).toStartWith("gate evidence\n")
+  expect(result.output).toContain(
+    "Declared verification inputs changed during execution: verification input 'input' is a symlink",
+  )
+  expect(result.fingerprint).toMatch(SHA256_HEX_PATTERN)
+  // The failed proof was never cached: restoring the original input proves it afresh.
+  await rm(join(h.root, "input"))
+  await writeFile(join(h.root, "input"), "original")
+  let executed = false
+  const fresh = await verifiedGate(h.gate, h.root, () => {
+    executed = true
+    return Promise.resolve({ passed: true, output: "fresh proof" })
+  })
+  expect(executed).toBe(true)
+  expect(fresh).toMatchObject({ passed: true, output: "fresh proof" })
+  expect(fresh.reused).toBeUndefined()
+})
+
 test("a caller retrying after a pending proof recomputes its digest rather than reusing the precomputed one", async () => {
   const h = await fixture()
   await writeFile(join(h.root, "config"), "settings")

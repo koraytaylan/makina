@@ -5,6 +5,7 @@ import { join, resolve, sep } from "node:path"
 import process from "node:process"
 import { hashRegularFile, RegularFileMismatchError } from "./checkoutSnapshot.ts"
 import { compareCodeUnits } from "./compare.ts"
+import { errorMessage } from "./errorMessage.ts"
 import type { GateResult } from "./gates.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { forEachSequentially } from "./sequential.ts"
@@ -45,6 +46,32 @@ export interface ProofOptions {
 export interface VerifiedGateOptions extends ProofOptions {
   precomputedDigest?: string
 }
+
+/**
+ * One gate execution: its published evidence plus `basis`, the host-internal text its
+ * failure identity derives from: the gate header and the line-bounded but not
+ * byte-bounded output tail (plus any violation the gate layer appended). A failure
+ * fingerprint therefore never depends on where a byte cut fell or how many bytes it
+ * omitted, both of which shift with the width of normalized timing text, and a
+ * failure this layer adds is fingerprinted like the gate's own. `basis` is never
+ * published or cached; only `result` is.
+ */
+export interface GateExecution {
+  result: GateResult
+  basis: string
+}
+
+/**
+ * Normalize an execution callback's outcome. A bare result carries no separate
+ * identity basis, so its rendered output stands in for one.
+ */
+function gateExecution(outcome: GateResult | GateExecution): GateExecution {
+  return "basis" in outcome ? outcome : { result: outcome, basis: outcome.output }
+}
+
+/** Why a proof cannot accept a checkout whose declared inputs changed while its gate ran. */
+const INPUTS_CHANGED_MESSAGE =
+  "Declared verification inputs changed during execution; this proof cannot accept the checkout."
 
 /** A {@link reusableProof} lookup: the reusable proof, if any, and the digest it was keyed by. */
 export interface ProofLookup {
@@ -249,13 +276,13 @@ export async function reusableProof(
 export async function verifiedGate(
   gate: Gate,
   directory: string,
-  execute: () => Promise<GateResult>,
+  execute: () => Promise<GateResult | GateExecution>,
   options: VerifiedGateOptions = {},
 ): Promise<GateResult> {
   const { precomputedDigest, ...proof } = options
   const { signal, checked = false } = proof
   signal?.throwIfAborted()
-  if (!gate.inputs) return execute()
+  if (!gate.inputs) return gateExecution(await execute()).result
   const digest = precomputedDigest ?? (await inputDigest(gate, directory, signal))
   signal?.throwIfAborted()
   const cached = cachedProof(acceptableKeys(digest, checked))
@@ -286,22 +313,36 @@ export async function verifiedGate(
   }
 }
 
+/**
+ * Execute a gate and re-digest its declared inputs. A proof whose inputs changed, or
+ * can no longer be digested (an input became a symlink or special file, or vanished),
+ * fails with the gate's evidence kept and is never cached; its fingerprint derives
+ * from the gate's identity basis, so a repeated identical failure keeps one identity
+ * however its output was byte-bounded. Only a passing, unchanged proof is cached.
+ * @throws The abort reason when `signal` aborts, never a recorded failure.
+ */
 async function executeVerified(
   gate: Gate,
   directory: string,
-  execute: () => Promise<GateResult>,
+  execute: () => Promise<GateResult | GateExecution>,
   options: { digest: string; key: string; signal?: AbortSignal },
 ): Promise<GateResult> {
   const { digest, key, signal } = options
-  const result = await execute()
+  const { result, basis } = gateExecution(await execute())
   signal?.throwIfAborted()
-  if ((await inputDigest(gate, directory, signal)) !== digest) {
-    const output = `${result.output}\nDeclared verification inputs changed during execution; this proof cannot accept the checkout.`
+  let change: string | undefined
+  try {
+    if ((await inputDigest(gate, directory, signal)) !== digest) change = INPUTS_CHANGED_MESSAGE
+  } catch (error) {
+    if (signal?.aborted) throw error
+    change = `Declared verification inputs changed during execution: ${errorMessage(error)}; this proof cannot accept the checkout.`
+  }
+  if (change !== undefined) {
     return {
       ...result,
       passed: false,
-      output,
-      fingerprint: failureFingerprint(output),
+      output: `${result.output}\n${change}`,
+      fingerprint: failureFingerprint(`${basis}\n${change}`),
     }
   }
   if (result.passed) storeProof(key, result)
