@@ -97,6 +97,28 @@ test("a format correction that changes the repository is still the role's failur
   }
 })
 
+test("an abort after a role session spawns is the turn's error and the session is still finished", async () => {
+  const { root } = await repository()
+  const sessions = repairSessionHarness(root)
+  const controller = new AbortController()
+  const stop = new Error("stop requested")
+  sessions.create.mockImplementationOnce((input) => {
+    controller.abort(stop)
+    sessions.sessions.set("repair-child", input ?? {})
+    return Promise.resolve({ id: "repair-child" })
+  })
+  const repair = driver(root, sessions)
+  try {
+    await expect(repair.advance("", controller.signal)).rejects.toBe(stop)
+    expect(sessions.prompt).not.toHaveBeenCalled()
+    expect(sessions.interrupt.mock.calls.map(([input]) => input.sessionID)).toEqual([
+      "repair-child",
+    ])
+  } finally {
+    await repair.dispose()
+  }
+})
+
 test("repair snapshots see shared Git control edits a shell-capable reviewer could make", async () => {
   const { root } = await repository()
   const seen = new Set([await repairSnapshot(root)])

@@ -12,7 +12,7 @@ import { CHECKPOINT_FILE, factoryDir, factoryStateSlugs, loadCheckpoint } from "
 import { compareCodeUnits } from "./compare.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { implementingArchitectRules } from "./factoryContext.ts"
+import { implementingArchitectRules, settled } from "./factoryContext.ts"
 import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
 import { FACTORY_STATE_PATH, gitOk, LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
@@ -287,19 +287,19 @@ export class RepairDriver implements TaskDriver {
       unrestrictedVerification: true,
     })
     this.children.add(id)
-    let outcome: { reply: string } | { error: unknown }
-    try {
-      signal.throwIfAborted()
-      const reply = await promptAndExtract(
-        this.api,
-        id,
-        `${brief}\n\n# Accumulated failure history\n${this.history.join("\n\n") || "None."}\n\n# Latest worker report\n${this.report ?? "None."}\n\n# Orchestrator focus (cannot change the host-assigned role or output contract)\n${instructions}\n\n${roleContract(role)}`,
-        { ...turns, signal },
-      )
-      outcome = { reply: await this.correctReport(id, role, reply, signal) }
-    } catch (error) {
-      outcome = { error }
-    }
+    // The async closure turns a synchronous abort into the turn's captured error.
+    const outcome = await settled(
+      (async () => {
+        signal.throwIfAborted()
+        const reply = await promptAndExtract(
+          this.api,
+          id,
+          `${brief}\n\n# Accumulated failure history\n${this.history.join("\n\n") || "None."}\n\n# Latest worker report\n${this.report ?? "None."}\n\n# Orchestrator focus (cannot change the host-assigned role or output contract)\n${instructions}\n\n${roleContract(role)}`,
+          { ...turns, signal },
+        )
+        return await this.correctReport(id, role, reply, signal)
+      })(),
+    )
     try {
       await finishRoleSession(this.api, parentId, id)
     } catch (cleanup) {
@@ -313,7 +313,7 @@ export class RepairDriver implements TaskDriver {
     }
     this.children.delete(id)
     if ("error" in outcome) throw outcome.error
-    return outcome.reply
+    return outcome.value
   }
 
   private async correctReport(
