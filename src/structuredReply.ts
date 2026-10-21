@@ -1,4 +1,5 @@
 import { jsonSpans } from "./jsonSpans.ts"
+import { isPlainRecord } from "./record.ts"
 
 /** A whole-line ``` or ```json fence; its content starts right after the opening line's newline. */
 const JSON_FENCE = /^```(?:json)?[^\S\n]*\r?\n([\s\S]*?)^```[^\S\n]*$/gmu
@@ -57,9 +58,7 @@ function replyPayload(text: string): unknown {
 export function structuredReply(text: string): Record<string, unknown> | null {
   try {
     const raw = replyPayload(text.trim())
-    return raw && typeof raw === "object" && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : null
+    return isPlainRecord(raw) ? raw : null
   } catch {
     return null
   }

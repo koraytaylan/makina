@@ -247,9 +247,8 @@ function parsedAcceptance(before: Record<string, unknown>): boolean {
 }
 
 /** Whether one raw finding already passes {@link planningFindings} validation. */
-function validFinding(raw: unknown, plans: PlanBrief[]): boolean {
-  if (!raw || typeof raw !== "object") return false
-  const finding = raw as Record<string, unknown>
+function validFinding(finding: unknown, plans: PlanBrief[]): boolean {
+  if (!isPlainRecord(finding)) return false
   if (finding.severity === "low") return true
   return (
     typeof finding.severity === "string" &&
@@ -307,10 +306,7 @@ function assertPreservedFindings(
 function blockingCount(findings: unknown): number {
   if (!Array.isArray(findings)) return 0
   return findings.filter(
-    (raw) =>
-      raw &&
-      typeof raw === "object" &&
-      BLOCKING_SEVERITIES.includes(String((raw as Record<string, unknown>).severity)),
+    (raw) => isPlainRecord(raw) && BLOCKING_SEVERITIES.includes(String(raw.severity)),
   ).length
 }
 
