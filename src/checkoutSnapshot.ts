@@ -1,10 +1,10 @@
 import { createHash, type Hash } from "node:crypto"
 import { constants, type Stats } from "node:fs"
 import { open, readdir, readlink, realpath } from "node:fs/promises"
-import { dirname, join, relative, sep } from "node:path"
+import { join, relative, sep } from "node:path"
 import { PLAN_BRANCH_PREFIX, PLANNING_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
-import { buildDirectory } from "./execution.ts"
+import { BUILD_KEY, buildRoot, SCRATCH_PREFIX } from "./execution.ts"
 import { isAbsentPathError, lstatIfPresent } from "./fsPath.ts"
 import { git, gitCommonDir, gitOk, revParse, statusClean } from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
@@ -295,10 +295,6 @@ const REF_FORMAT = `--format=${REF_FIELDS.map((field) => `%(${field})`).join(REF
 const WORKTREE_PATH_PREFIX = "worktree "
 const WORKTREE_BRANCH_PREFIX = "branch "
 const WORKTREE_PRUNABLE_PREFIX = "prunable"
-/** Directory-name prefix of each per-call scratch directory under a build directory. */
-const HOST_SCRATCH_PREFIX = "scratch-"
-/** One checkout's build-directory name under the shared build root: its SHA-256 hex key. */
-const BUILD_KEY = /^[0-9a-f]{64}$/
 
 /** One registered worktree as a shared-state read observed it. */
 export interface RegisteredWorktree {
@@ -401,18 +397,18 @@ async function resolvedPath(path: string): Promise<{ path: string; missing: bool
  * Real path of the shared build root holding every checkout's build directory,
  * so {@link sharedGitStateChanges} also exempts host disposable checkouts rooted
  * at any other worktree of the repository (planning discovery, admission
- * witnesses, review batches). Derived from {@link buildDirectory} itself so the
- * two layouts cannot drift; it stays literal until it first exists.
+ * witnesses, review batches). It is {@link buildRoot} itself, so the two
+ * layouts cannot drift; it stays literal until it first exists.
  */
 export function sharedHostScratchRoot(): Promise<string> {
-  return realOrListedPath(dirname(buildDirectory(sep)))
+  return realOrListedPath(buildRoot())
 }
 
 /**
  * Whether the detached registration at `path` is a host disposable checkout
  * under `hostScratch`: `withDisposableScratchCheckout` places each one at a
  * named path inside a per-call `scratch-*` directory of a build directory,
- * which is any 64-hex key directory of the shared build root
+ * which is any SHA-256 hex key directory of the shared build root
  * ({@link sharedHostScratchRoot}).
  */
 function hostScratchCheckout(hostScratch: string, path: string): boolean {
@@ -421,8 +417,8 @@ function hostScratchCheckout(hostScratch: string, path: string): boolean {
     key !== undefined &&
     BUILD_KEY.test(key) &&
     scratch !== undefined &&
-    scratch.length > HOST_SCRATCH_PREFIX.length &&
-    scratch.startsWith(HOST_SCRATCH_PREFIX) &&
+    scratch.length > SCRATCH_PREFIX.length &&
+    scratch.startsWith(SCRATCH_PREFIX) &&
     checkout.length > 0
   )
 }

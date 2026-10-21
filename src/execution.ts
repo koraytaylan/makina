@@ -3,10 +3,26 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { sha256Hex } from "./sha256.ts"
 
+/** Directory-name prefix of each per-call scratch directory under a build directory. */
+export const SCRATCH_PREFIX = "scratch-"
+
+/**
+ * One checkout's build-directory name under {@link buildRoot}: a lowercase SHA-256
+ * hex key, sized from {@link sha256Hex} itself so the pattern cannot drift from it.
+ */
+export const BUILD_KEY = new RegExp(`^[0-9a-f]{${sha256Hex("").length}}$`)
+
+/**
+ * Shared root holding every checkout's build directory. Read on each call because
+ * the home directory can change at runtime (tests override `HOME`).
+ */
+export function buildRoot(): string {
+  return join(homedir(), ".cache", "makina", "build")
+}
+
 /** Stable per-checkout artifacts shared by its sequential developer, gate, and reviewer. */
 export function buildDirectory(worktree: string): string {
-  const key = sha256Hex(resolve(worktree))
-  return join(homedir(), ".cache", "makina", "build", key)
+  return join(buildRoot(), sha256Hex(resolve(worktree)))
 }
 
 /**
@@ -30,7 +46,7 @@ export async function executionEnvironment(worktree: string): Promise<{
 }> {
   const directory = buildDirectory(worktree)
   await mkdir(directory, { recursive: true })
-  const scratch = await mkdtemp(join(directory, "scratch-"))
+  const scratch = await mkdtemp(join(directory, SCRATCH_PREFIX))
   return {
     variables: { CARGO_TARGET_DIR: join(directory, "target"), TMPDIR: scratch },
     scratch,
