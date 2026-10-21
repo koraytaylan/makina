@@ -5,7 +5,6 @@ import { removeBuildDirectory } from "./execution.ts"
 import {
   assertOwnedBranchCheckout,
   branchLabel,
-  commitAllWithoutHooks,
   type FactoryDeps,
   type FactoryExecutionState,
   type IntegrationAcceptance,
@@ -18,6 +17,7 @@ import { pathPresent } from "./fsPath.ts"
 import {
   branchHead,
   type CleanupStep,
+  commitAll,
   currentBranch,
   diffNameOnly,
   git,
@@ -304,7 +304,9 @@ async function recordPlanCompletion(
   )
   log(`updated the ${PLAN_ROLLUP_RECORD} roll-up row on the plan branch`)
   // Hook-free, so no repository hook can rewrite the accepted tree after acceptance.
-  return commitAllWithoutHooks(integrationWorktree, `chore: record completion of ${plan.slug}`)
+  return commitAll(integrationWorktree, `chore: record completion of ${plan.slug}`, {
+    withoutHooks: true,
+  })
 }
 
 /** What every landing-base refusal keeps, so the user knows nothing was discarded or landed. */

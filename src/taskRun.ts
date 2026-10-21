@@ -14,7 +14,6 @@ import { removeBuildDirectory } from "./execution.ts"
 import {
   assertOwnedBranchCheckout,
   branchLabel,
-  commitAllWithoutHooks,
   developerRules,
   type FactoryDeps,
   finishAfterTurn,
@@ -1079,7 +1078,7 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
   await writeTaskStatus(worktree, plan, task, { status: "in_review" })
   if (!(await statusClean(worktree))) {
     // Hook-free, so the snapshot the reviewer judges is exactly the tree the gates proved.
-    await commitAllWithoutHooks(worktree, `chore: submit task ${task.id} for review`)
+    await commitAll(worktree, `chore: submit task ${task.id} for review`, { withoutHooks: true })
   }
   tstate.stage = "review"
   await saveCheckpoint(root, checkpoint)

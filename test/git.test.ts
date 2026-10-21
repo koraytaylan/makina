@@ -291,6 +291,19 @@ test("commitAll commits the exact message streamed on standard input", async () 
   )
 })
 
+test("commitAll runs commit hooks by default and seals the staged tree without them on request", async () => {
+  const { root } = await repository()
+  const hook = join(root, ".git-hooks", "pre-commit")
+  await writeFile(hook, "#!/bin/sh\nprintf rewritten > tracked.txt && git add tracked.txt\n")
+  await chmod(hook, EXECUTABLE_MODE)
+  await writeFile(join(root, "tracked.txt"), "proven\n")
+  const sealed = await commitAll(root, "test: sealed", { withoutHooks: true })
+  expect(await gitOk(root, ["show", `${sealed}:tracked.txt`])).toBe("proven\n")
+  await writeFile(join(root, "tracked.txt"), "hooked\n")
+  const hooked = await commitAll(root, "test: hooked")
+  expect(await gitOk(root, ["show", `${hooked}:tracked.txt`])).toBe("rewritten")
+})
+
 test("commitTree creates a detached commit with ordered parents and moves no ref, index or file", async () => {
   const { root } = await repository()
   const base = await branchHead(root, "main")
