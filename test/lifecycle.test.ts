@@ -255,7 +255,6 @@ test("execution contracts cover every task and integration with matching roles a
     ]),
   ).toThrow("architect")
   const unique = "execution check tasks must be a nonempty list of unique task ids"
-  const operations = "execution operations must be a nonempty unique list of edit, copy or shell"
   const unsafe = "execution fixtures require safe source/target paths outside Git and factory state"
   const fixtureTo = (target: string) => ({ source: `${REL}/execution/probe.ts`, target })
   const base = { name: "bad", command: "git diff --check", tasks: ["bootstrap"], role: "architect" }
@@ -265,10 +264,6 @@ test("execution contracts cover every task and integration with matching roles a
   for (const [fields, message, where] of [
     [{ tasks: [] }, unique, check],
     [{ tasks: ["x", "x"] }, unique, check],
-    [{ tasks: [""] }, unique, check],
-    [{ operations: [] }, operations, check],
-    [{ operations: ["edit", "edit"] }, operations, check],
-    [{ operations: ["move"] }, operations, check],
     [{ role: "reviewer" }, "execution check role must be developer or architect", check],
     [{ inputs: ["."] }, "execution witnesses and actions must run uncached", check],
     [{ fixtures: [{ source: "../outside", target: "package.json" }] }, unsafe, first],
@@ -289,6 +284,24 @@ test("execution contracts cover every task and integration with matching roles a
     parseExecutionChecks([{ ...base, fixtures: [fixtureTo(".makina/lifecycle/probe.ts")] }])?.[0]
       ?.fixtures,
   ).toEqual([fixtureTo(".makina/lifecycle/probe.ts")])
+})
+
+test("execution task and operation lists must be nonempty, distinct and well-formed", () => {
+  const tasks = "execution check tasks must be a nonempty list of unique task ids"
+  const operations = "execution operations must be a nonempty unique list of edit, copy or shell"
+  const base = { name: "bad", command: "git diff --check", tasks: ["bootstrap"], role: "architect" }
+  for (const [fields, message] of [
+    [{ tasks: [""] }, tasks],
+    [{ operations: [] }, operations],
+    [{ operations: ["edit", "edit"] }, operations],
+    [{ operations: ["move"] }, operations],
+  ] as const) {
+    expect(() => parseExecutionChecks([{ ...base, ...fields }])).toThrow(
+      `execution_checks[0]: ${message}`,
+    )
+  }
+  const parsed = parseExecutionChecks([{ ...base, operations: ["shell", "edit"] }])
+  expect(parsed?.[0]?.operations).toEqual(["shell", "edit"])
 })
 
 test("only targets inside the lifecycle scratch directory escape the factory-state ban", () => {
