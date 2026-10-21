@@ -27,11 +27,13 @@ import {
   stopCause,
   writeRunActivity,
 } from "../src/factoryContext.ts"
+import { gitOk } from "../src/git.ts"
 import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
 import { parentAbortCause } from "../src/runControl.ts"
 import { type SessionApi, SessionLostError, SessionNoReplyError } from "../src/sessions.ts"
 import type { Checkpoint, FactoryConfig } from "../src/types.ts"
 import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
+import { initTestRepository } from "./execution.ts"
 import { retainingSessionApi } from "./sessionApi.ts"
 
 test("an interrupted stop cause is the exact prefixed abort reason", () => {
@@ -153,9 +155,8 @@ test("a plan-record repair failure names its cause and the preserved plan branch
   try {
     // An approved revision that does not exist cannot be inspected, so repair fails.
     const missing = "0000000000000000000000000000000000000000"
-    await Bun.$`git init -q -b main && git -c user.email=t@e.invalid -c user.name=test commit -q --allow-empty -m "chore: base"`
-      .cwd(root)
-      .quiet()
+    await initTestRepository(root)
+    await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "chore: base"])
     const deps = {
       root,
       plan: { slug: "record-repair", relPath: "docs/plans/record-repair" },

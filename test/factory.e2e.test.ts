@@ -33,7 +33,7 @@ import { buildDirectory } from "../src/execution.ts"
 import { type FactoryDeps, LOCK_RELEASE_FAILED_PREFIX, runFactory } from "../src/factory.ts"
 import { migrateLocalSettings } from "../src/factoryFinalize.ts"
 import { pathPresent } from "../src/fsPath.ts"
-import { gitOk, revParse, shortOid } from "../src/git.ts"
+import { commitAll, gitOk, revParse, shortOid } from "../src/git.ts"
 import { MAX_INTEGRATION_PACKET_BYTES } from "../src/integrationReview.ts"
 import { noop } from "../src/noop.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan, withFrontmatter } from "../src/plan.ts"
@@ -45,7 +45,7 @@ import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
 import { roleVerification } from "../src/verification.ts"
 import { completeReport, failedReport, planBlockerReport } from "./developerReport.ts"
-import { removeFixtures, sh } from "./execution.ts"
+import { initTestRepository, removeFixtures, sh } from "./execution.ts"
 import { runTaskModel } from "./taskModel.ts"
 import { pollUntil } from "./timing.ts"
 
@@ -655,10 +655,8 @@ async function buildRepo(
       VERIFY_MATHOPS.replaceAll("mathops", "other"),
     )
   }
-  await sh(
-    root,
-    "git init -q -b main && git config user.email t@e.invalid && git config user.name test && git add -A && git commit -qm 'chore: test repo with mathmod plan'",
-  )
+  await initTestRepository(root)
+  await commitAll(root, "chore: test repo with mathmod plan")
   return root
 }
 
@@ -5468,10 +5466,8 @@ async function writeDependencyFixture(
     await mkdir(join(base, "tasks"), { recursive: true })
     await writeFile(join(base, "STATUS.md"), "---\nstatus: completed\n---\n# Plan 0002 — base\n")
   }
-  await sh(
-    root,
-    "git init -q -b main && git config user.email t@e.invalid && git config user.name test && git add -A && git commit -qm 'chore: test repo with a dependent plan'",
-  )
+  await initTestRepository(root)
+  await commitAll(root, "chore: test repo with a dependent plan")
 }
 
 test(
