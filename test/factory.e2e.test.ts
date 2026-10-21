@@ -1101,14 +1101,15 @@ test(
       "unconfirmed-coordinator-tracked",
       "true",
       {
-        develop: async ({ prompt }) => {
-          if (prompt.includes("# Task 0102-")) {
-            // The independent task runs after 0101 failed with an unconfirmed coordinator finish.
-            const attempts = coordinatorInterrupts
-            await requestStop(h.root, "0001-add-math-module", "dashboard")
-            await pollUntil(() => coordinatorInterrupts > attempts, INTERRUPT_WAIT)
-          }
-          return devWork(prompt)
+        develop: ({ prompt }) => {
+          if (!prompt.includes("# Task 0102-")) return devWork(prompt)
+          // The independent task runs after 0101 failed with an unconfirmed coordinator finish.
+          // The stopped run stops waiting for it, so the test awaits its late write instead.
+          const attempts = coordinatorInterrupts
+          lateDevelopment = requestStop(h.root, "0001-add-math-module", "dashboard")
+            .then(() => pollUntil(() => coordinatorInterrupts > attempts, INTERRUPT_WAIT))
+            .then(() => devWork(prompt))
+          return lateDevelopment
         },
         review: async ({ prompt }) => {
           if (prompt.includes("0101-add-math-functions"))
@@ -1123,6 +1124,7 @@ test(
       { independent: true },
     )
     let coordinatorInterrupts = 0
+    let lateDevelopment = Promise.resolve("")
     const coordinators = (): string[] =>
       h.api.created.flatMap((entry, index) =>
         String(entry.title).startsWith("Task orchestrator: 0101-add-math-functions")
@@ -1140,6 +1142,7 @@ test(
       result = await h.run()
     } finally {
       stub.mockRestore()
+      await lateDevelopment.catch(noop)
     }
     expect(result).toStartWith("stopped safely:")
     expect(
