@@ -202,12 +202,12 @@ const CHANGED_REVIEW = "planning review format correction changed existing decis
  * explicit ACCEPT that is not negated, and no rejection or severity-labeled finding.
  */
 function explicitAcceptance(text: string): boolean {
-  return (
-    ACCEPT_DECISION.test(text) &&
-    !NEGATED_ACCEPT.test(text) &&
-    !REJECT_DECISION.test(text) &&
-    !LABELED_SEVERITY.test(text)
-  )
+  return ACCEPT_DECISION.test(text) && !nonAcceptanceSignal(text)
+}
+
+/** Whether review text states a rejection, a negated accept, or a severity-labeled finding. */
+function nonAcceptanceSignal(text: string): boolean {
+  return REJECT_DECISION.test(text) || NEGATED_ACCEPT.test(text) || LABELED_SEVERITY.test(text)
 }
 
 /**
@@ -216,13 +216,7 @@ function explicitAcceptance(text: string): boolean {
  * off-schema `issues`). Absent fields, as in the canonical `{"findings":[]}`, do not.
  */
 function rejectsOutsideFindings(rest: Record<string, unknown>): boolean {
-  const text = JSON.stringify(rest)
-  return (
-    REJECT_DECISION.test(text) ||
-    NEGATED_ACCEPT.test(text) ||
-    LABELED_SEVERITY.test(text) ||
-    hasNonEmptyArray(rest)
-  )
+  return nonAcceptanceSignal(JSON.stringify(rest)) || hasNonEmptyArray(rest)
 }
 
 /** Whether any review field outside findings is a non-empty array (such as off-schema issues). */
@@ -230,7 +224,10 @@ function hasNonEmptyArray(rest: Record<string, unknown>): boolean {
   return Object.values(rest).some((value) => Array.isArray(value) && value.length > 0)
 }
 
-/** Whether a parsed review value is a non-empty record of content (not absent or empty). */
+/**
+ * Whether a parsed review value is present and non-empty: a non-blank string, a
+ * non-empty array or object, `true`, or any number.
+ */
 function hasContent(value: unknown): boolean {
   if (value === undefined || value === null || value === false) return false
   if (typeof value === "string") return value.trim() !== ""
@@ -247,8 +244,8 @@ function hasContent(value: unknown): boolean {
 function parsedAcceptance(before: Record<string, unknown>): boolean {
   const { findings, ...rest } = before
   return (
-    explicitAcceptance(JSON.stringify(rest)) &&
-    !hasNonEmptyArray(rest) &&
+    ACCEPT_DECISION.test(JSON.stringify(rest)) &&
+    !rejectsOutsideFindings(rest) &&
     (Array.isArray(findings) || !hasContent(findings))
   )
 }
