@@ -587,16 +587,14 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
   return `Recovered ${plan.slug} at ${base}; preserved task progress and all prior commits${adoption}${mutations}; backup: ${backup}; implementation was not started.`
 }
 
+/** Callers first run {@link recoveryCheckoutPaths}, which refuses saved tasks absent from the plan. */
 async function verifyProgress(
   root: string,
   plan: Plan,
   checkpoint: Checkpoint,
   heads: { base: string; integration: string },
 ): Promise<void> {
-  const tasks = new Map(plan.tasks.map((task) => [task.id, task]))
   await forEachSequentially(Object.entries(checkpoint.tasks), async ([id, progress]) => {
-    const task = tasks.get(id)
-    if (!task) throw new Error(`refused: saved task ${id} is absent from the published plan`)
     if (progress.stage !== "done") return
     if (!progress.landingOid) {
       throw new Error(`refused: saved completion for ${id} has no landing OID`)
