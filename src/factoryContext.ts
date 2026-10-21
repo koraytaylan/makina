@@ -8,7 +8,7 @@ import {
   stopRequestReasonSync,
 } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { currentBranch, isAncestor, revParse, shortOid } from "./git.ts"
+import { currentBranch, gitOk, isAncestor, revParse, shortOid, WITHOUT_HOOKS } from "./git.ts"
 import { withFrontmatter } from "./plan.ts"
 import { integrationChecks } from "./planChecks.ts"
 import { taskPacketRelPath } from "./planPaths.ts"
@@ -380,6 +380,22 @@ export async function writeTaskStatus(
   const path = join(workdir, plan.relPath, taskPacketRelPath(task.file))
   const text = await readFile(path, "utf8")
   await writeFile(path, withFrontmatter(text, updates))
+}
+
+/**
+ * Stage every change and seal it in a host commit with all repository hooks
+ * disabled, returning the new HEAD. Used where the committed tree must be
+ * exactly the tree the host already proved (a task review snapshot after its
+ * gates, a plan's completion records after acceptance): a pre-commit,
+ * prepare-commit-msg or commit-msg hook could otherwise rewrite that content
+ * after the host validated it.
+ */
+export async function commitAllWithoutHooks(cwd: string, message: string): Promise<string> {
+  await gitOk(cwd, ["add", "-A"])
+  await gitOk(cwd, [...WITHOUT_HOOKS, "commit", "-F", "-"], {
+    input: message.endsWith("\n") ? message : `${message}\n`,
+  })
+  return revParse(cwd, "HEAD")
 }
 
 /** The session API and stop-monitor registration that tracked role sessions need. */

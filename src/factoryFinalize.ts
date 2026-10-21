@@ -5,6 +5,7 @@ import { removeBuildDirectory } from "./execution.ts"
 import {
   assertOwnedBranchCheckout,
   branchLabel,
+  commitAllWithoutHooks,
   type FactoryDeps,
   type FactoryExecutionState,
   type IntegrationAcceptance,
@@ -17,7 +18,6 @@ import { pathPresent } from "./fsPath.ts"
 import {
   branchHead,
   type CleanupStep,
-  commitAll,
   currentBranch,
   diffNameOnly,
   git,
@@ -29,7 +29,9 @@ import {
   serializedWorktree,
   shortOid,
   statusClean,
+  WITHOUT_HOOKS,
 } from "./git.ts"
+import { noop } from "./noop.ts"
 import { integrationChecks } from "./planChecks.ts"
 import {
   PLAN_ROLLUP_RECORD,
@@ -177,9 +179,7 @@ async function integrateAndLand(
   }
   const deps = { ...runDeps, plan: integration.plan }
   const { plan } = deps
-  log(
-    `integration review accepted; landing the plan on ${config.baseBranch}.`,
-  )
+  log(`integration review accepted; landing the plan on ${config.baseBranch}.`)
   const recordIssue = await planRecordIssue(plan, checkpoint, integrationWorktree)
   if (recordIssue) {
     checkpoint.phase = "failed"
@@ -238,9 +238,7 @@ async function stopBeforeIntegration(
       `Plan ${plan.slug}: all runnable tasks are landed; starting host-owned integration (approved gates, then independent review).`,
       { stage: "integrating" },
     )
-    deps.log(
-      `all runnable tasks landed; starting integration gates and review.`,
-    )
+    deps.log("all runnable tasks landed; starting integration gates and review.")
     return undefined
   }
   const cause = await persistStop(deps, checkpoint)
@@ -305,7 +303,8 @@ async function recordPlanCompletion(
     `${runnable.length}/${runnable.length}`,
   )
   log(`updated the ${PLAN_ROLLUP_RECORD} roll-up row on the plan branch`)
-  return commitAll(integrationWorktree, `chore: record completion of ${plan.slug}`)
+  // Hook-free, so no repository hook can rewrite the accepted tree after acceptance.
+  return commitAllWithoutHooks(integrationWorktree, `chore: record completion of ${plan.slug}`)
 }
 
 /** What every landing-base refusal keeps, so the user knows nothing was discarded or landed. */
@@ -379,6 +378,7 @@ async function landCompletedPlan(
     integration,
     taskLines,
   })
+  await assertLandedTree(root, integration.head)
   const landed = await revParse(root, "HEAD")
   // The base already holds the landing, so the landed phase is persisted
   // before any cleanup: a crash during cleanup can never leave a non-landed
@@ -410,7 +410,7 @@ async function cleanUpLandedPlan(
   planBranch: string,
   integrationWorktree: string,
 ): Promise<void> {
-  const { root, plan } = deps
+  const { root } = deps
   const steps: CleanupStep[] = [
     [
       "integration checkout removal",
@@ -478,17 +478,26 @@ async function mergePlan(options: {
   // The verified commit is merged, never the branch name, so the landing is exactly what was checked.
   const { head } = integration
   if (strategy === "merge") {
-    await gitOk(root, [
-      "merge",
-      "--no-ff",
-      head,
-      "-m",
-      `chore: merge plan ${plan.slug}`,
-      ...(followUps ? ["-m", followUps.trimEnd()] : []),
-    ])
+    await undoFailedLanding(
+      root,
+      ["merge", "--abort"],
+      gitOk(root, [
+        ...WITHOUT_HOOKS,
+        "merge",
+        "--no-ff",
+        head,
+        "-m",
+        `chore: merge plan ${plan.slug}`,
+        ...(followUps ? ["-m", followUps.trimEnd()] : []),
+      ]),
+    )
     return
   }
-  await gitOk(root, ["merge", "--squash", head])
+  await undoFailedLanding(
+    root,
+    SQUASH_UNDO,
+    gitOk(root, [...WITHOUT_HOOKS, "merge", "--squash", head]),
+  )
   await commitSquashedPlan(
     root,
     { planBranch, head },
@@ -529,5 +538,50 @@ async function commitSquashedPlan(
       `refusing to land ${planBranch}: the squash index does not match the plan branch${unexpected.length > 0 ? `; unexpected staged path(s): ${unexpected.join(", ")}` : ""}${missing.length > 0 ? `; missing plan path(s): ${missing.join(", ")}` : ""} — the base checkout keeps the uncommitted squash for inspection and the plan branch is preserved`,
     )
   }
-  await gitOk(root, ["commit", "-m", message])
+  await undoFailedLanding(
+    root,
+    SQUASH_UNDO,
+    gitOk(root, [...WITHOUT_HOOKS, "commit", "-m", message]),
+  )
+}
+
+/** Discards a failed squash landing's staged changes; the base checkout was clean before it. */
+const SQUASH_UNDO = ["reset", "--merge"]
+
+/**
+ * Await one base-landing Git step; when it fails, run `undo` (best effort, its
+ * own failure ignored) before rethrowing, so a refused landing never leaves
+ * MERGE_HEAD or a staged merge in the user's base checkout. Every landing
+ * command runs with hooks disabled, so this covers Git's own refusals.
+ */
+async function undoFailedLanding(
+  root: string,
+  undo: string[],
+  step: Promise<string>,
+): Promise<void> {
+  try {
+    await step
+  } catch (error) {
+    await git(root, undo).catch(noop)
+    throw error
+  }
+}
+
+/**
+ * The landing must reproduce the verified head's tree exactly: the base was
+ * pinned to the run's base before landing, so either strategy yields that
+ * tree, and any difference fails closed before the landed phase is recorded.
+ * @throws {Error} Naming the landing commit and the verified head when their trees differ.
+ */
+async function assertLandedTree(root: string, head: string): Promise<void> {
+  const [landed, verified] = await Promise.all([
+    revParse(root, "HEAD^{tree}"),
+    revParse(root, `${head}^{tree}`),
+  ])
+  if (landed !== verified) {
+    const landing = shortOid(await revParse(root, "HEAD"))
+    throw new Error(
+      `refused: the landing commit ${landing} on the base does not hold the verified tree of ${shortOid(head)}; the landing is left unrecorded for inspection and the plan branch is preserved`,
+    )
+  }
 }

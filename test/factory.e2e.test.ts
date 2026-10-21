@@ -28,6 +28,7 @@ import {
 } from "../src/checkpoint.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
+import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory } from "../src/execution.ts"
 import { type FactoryDeps, LOCK_RELEASE_FAILED_PREFIX, runFactory } from "../src/factory.ts"
 import { migrateLocalSettings } from "../src/factoryFinalize.ts"
@@ -37,6 +38,7 @@ import { MAX_INTEGRATION_PACKET_BYTES } from "../src/integrationReview.ts"
 import { noop } from "../src/noop.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan, withFrontmatter } from "../src/plan.ts"
 import { architectTaskChecks, taskChecks } from "../src/planChecks.ts"
+import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import { type SessionApi, SessionInterruptedError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
@@ -5428,7 +5430,8 @@ test("a squash index that drifts from the plan branch refuses to land and keeps 
   // Simulate a concurrent `git add` in the base checkout between the squash and its commit.
   const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
     const result = await original(cwd, args, options)
-    if (args[0] === "merge" && args[1] === "--squash") {
+    // The host's hook-free landing prefixes its own config, so match the subcommand anywhere.
+    if (args.includes("merge") && args.includes("--squash")) {
       squashes++
       await writeFile(join(cwd, "stray-staged.txt"), "not part of the plan\n")
       await original(cwd, ["add", "--", "stray-staged.txt"])
@@ -7063,6 +7066,133 @@ test("a landing merge a hook refuses to commit leaves no merge state in the plan
   const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
   expect(task?.stage).toBe("failed")
   expect(task?.failureReason).toStartWith("task landing failed")
+})
+
+/** A shell test that the commit being made stages `path`. */
+const stagesPath = (path: string): string => `git diff --cached --name-only | grep -qx '${path}'`
+
+/**
+ * Shell conditions selecting the one host commit a rewriting test hook targets:
+ * the base landing, a task's gated review snapshot, or the plan's completion
+ * records (the only commit that stages the cross-plan roll-up).
+ */
+const HOOK_TARGETS = {
+  base: (root: string) =>
+    `[ "$(git rev-parse --show-toplevel)" = '${root}' ] && ${stagesPath("src/mathmod.ts")}`,
+  task: () =>
+    `case "$(git rev-parse --show-toplevel)" in */wt/plan) false ;; */wt/*) true ;; *) false ;; esac && ${stagesPath("src/mathmod.ts")}`,
+  completion: () => stagesPath(PLAN_ROLLUP_RECORD),
+}
+
+test.each([
+  { strategy: "squash" as const, checkout: "base" as const },
+  { strategy: "merge" as const, checkout: "base" as const },
+  { strategy: "squash" as const, checkout: "task" as const },
+  { strategy: "squash" as const, checkout: "completion" as const },
+])(
+  "a rewriting hook on the $checkout commit cannot change the verified tree a $strategy landing seals",
+  async ({ strategy, checkout }) => {
+    const h = await harness(`rewriting-${checkout}-hook-${strategy}`, "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    h.config.landStrategy = strategy
+    // A formatter-style hook that rewrites an implementation file and stages it into the one
+    // host commit it targets, after the host proved that commit's tree.
+    const hooks = join(h.root, ".git", "makina-test-hooks")
+    await mkdir(hooks, { recursive: true })
+    const rewrite = `#!/bin/sh\nif ${HOOK_TARGETS[checkout](h.root)}; then\n  echo hooked >> src/mathmod.ts\n  git add src/mathmod.ts\nfi\n`
+    await Promise.all(
+      ["pre-commit", "pre-merge-commit"].map((hook) =>
+        writeFile(join(hooks, hook), rewrite, { mode: 0o755 }),
+      ),
+    )
+    await gitOk(h.root, ["config", "core.hooksPath", hooks])
+    const report = await h.run()
+    expect(report).toStartWith("completed:")
+    expect(await readFile(join(h.root, "src/mathmod.ts"), "utf8")).not.toContain("hooked")
+    expect(await gitOk(h.root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+    expect(await loadCheckpoint(h.root, PLAN_SLUG)).toMatchObject({ phase: "landed" })
+  },
+)
+
+test.each([
+  {
+    strategy: "squash" as const,
+    // Git refuses the squash commit after the squash is already staged.
+    refuse: (args: string[]) =>
+      args.includes("commit") && args.some((arg) => arg.startsWith("chore: land plan ")),
+  },
+  {
+    strategy: "merge" as const,
+    // Git stages the merge and records MERGE_HEAD, then refuses the merge commit.
+    refuse: (args: string[]) => args.includes("merge") && args.includes("--no-ff"),
+  },
+])(
+  "a refused $strategy base landing leaves the base checkout clean at its base",
+  async ({ strategy, refuse }) => {
+    const h = await harness(`refused-base-landing-${strategy}`, "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    h.config.landStrategy = strategy
+    const gitModule = await import("../src/git.ts")
+    const original = gitModule.gitOk
+    let refused = 0
+    const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
+      if (cwd !== h.root || !refuse(args)) return original(cwd, args, options)
+      refused++
+      if (strategy === "merge") {
+        const at = args.indexOf("--no-ff") + 1
+        await original(cwd, [...args.slice(0, at), "--no-commit", ...args.slice(at)], options)
+      }
+      throw new Error("simulated base landing refusal")
+    })
+    let outcome: string
+    try {
+      // A landing refusal fails the run, whether it settles as a report or a rejection.
+      outcome = await h.run().catch((error: unknown) => errorMessage(error))
+    } finally {
+      stub.mockRestore()
+    }
+    expect(refused).toBe(1)
+    expect(outcome).toContain("simulated base landing refusal")
+    const checkpoint = await loadCheckpoint(h.root, PLAN_SLUG)
+    expect(checkpoint?.phase).not.toBe("landed")
+    expect((await sh(h.root, "git rev-parse -q --verify MERGE_HEAD")).code).not.toBe(0)
+    expect(await gitOk(h.root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+    expect(await revParse(h.root, "HEAD")).toBe(checkpoint?.base ?? "")
+  },
+)
+
+test("a landing commit whose tree differs from the verified head is never recorded as landed", async () => {
+  const h = await harness("drifted-landing-tree", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const gitModule = await import("../src/git.ts")
+  const original = gitModule.gitOk
+  // Whatever rewrites it, a sealed landing commit that drifted from the verified tree fails closed.
+  const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
+    const output = await original(cwd, args, options)
+    if (cwd === h.root && args.some((arg) => arg.startsWith("chore: land plan "))) {
+      await writeFile(join(h.root, "drift.txt"), "unverified\n")
+      await original(cwd, ["add", "--", "drift.txt"])
+      await original(cwd, ["commit", "--amend", "--no-edit", "--quiet"])
+    }
+    return output
+  })
+  let outcome: string
+  try {
+    outcome = await h.run().catch((error: unknown) => errorMessage(error))
+  } finally {
+    stub.mockRestore()
+  }
+  expect(outcome).toContain("does not hold the verified tree")
+  expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).not.toBe("landed")
 })
 
 test("a failed landed-checkout cleanup cannot split the landing record from the checkpoint", async () => {
