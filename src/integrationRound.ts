@@ -36,6 +36,7 @@ import {
 import { integrationFix } from "./integrationFix.ts"
 import {
   assertIntegrationPacket,
+  type BoundedIntegrationReviewInput,
   boundedIntegrationReview,
   DIRECT_REVIEW_LABEL,
   type IntegrationDecision,
@@ -949,7 +950,7 @@ function boundedReviewOptions(
     worktree: string
     progress: (progress: IntegrationReviewProgress) => void
   },
-): Parameters<typeof boundedIntegrationReview>[0] {
+): BoundedIntegrationReviewInput {
   return {
     ...scope,
     authorizationPath: planAuthorizationPath(scope.worktree, deps.plan.relPath),
