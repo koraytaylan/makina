@@ -1063,6 +1063,11 @@ export class Planning {
       await this.commit(run, [path], `docs(plans): author ${plan.slug}/${file}`)
       run.packetFiles.add(path)
       return { file, result, committed: true }
+    } catch (error) {
+      // Abort before reacquiring, so a failed packet never queues behind other roles'
+      // slots (and their model spend) before its error can cancel the batch.
+      if (!(error instanceof CorrectablePlanningRequest)) run.controller.abort(error)
+      throw error
     } finally {
       binding.packets.delete(file)
       binding.nested -= 1

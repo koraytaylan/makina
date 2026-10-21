@@ -1,12 +1,13 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, beforeEach, expect, test } from "bun:test"
 import { writeFileSync } from "node:fs"
-import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
-import { approvalControlDir, liveApprovals } from "../src/approvalControl.ts"
+import { liveApprovals } from "../src/approvalControl.ts"
 import { buildDirectory, executionEnvironment } from "../src/execution.ts"
 import { currentBranch, gitOk, revParse, serializedWorktree, statusClean } from "../src/git.ts"
 import { ignoreRejection, noop } from "../src/noop.ts"
@@ -23,7 +24,6 @@ import {
   initialPlanningIssues,
   listPlanningRecords,
   numberPlanBriefs,
-  planningDirectory,
   planningRecordAtLocation,
   sameDependencies,
   savePlanningRecord,
@@ -46,6 +46,8 @@ const MISSING_OBJECT_ID = "ffffffffffffffffffffffffffffffffffffffff"
 const SERIALIZATION_OBSERVATION_MS = 200
 const WAIT_ATTEMPTS = 400
 const WAIT_INTERVAL_MS = 50
+/** Bounds how long a queued role stands in for model work before failing the test. */
+const QUEUED_ROLE_WAIT_ATTEMPTS = 100
 /** The complete refusal for a planning role model the host catalog does not offer. */
 const UNAVAILABLE_PLANNING_MODEL =
   /^refused: planning model \S+ is unavailable; select an available main-chat model or architect\/reviewer override$/u
@@ -70,15 +72,22 @@ const briefs: PlanBrief[] = [
   { slug: "math-ui", objective: "Display the addition result", dependsOn: ["math-core"] },
 ]
 
+const originalStateHome = process.env.XDG_STATE_HOME
+let stateHome = ""
+
+// Planning worktrees, records and approval locks live under a private state home, never the user's.
+// Resolved so worktree path checks hold behind a symlinked tmpdir.
+beforeEach(async () => {
+  stateHome = await realpath(await mkdtemp(join(tmpdir(), "planning-state-")))
+  process.env.XDG_STATE_HOME = stateHome
+})
+
 afterEach(async () => {
   await Promise.all(planners.splice(0).map((planner) => planner.dispose()))
-  await Promise.all(
-    roots.splice(0).map(async (root) => {
-      await removeFixtures([planningDirectory(root)])
-      await rm(approvalControlDir(root), { recursive: true, force: true })
-      await removeFixtures([root])
-    }),
-  )
+  // Walking the state home also removes its planning worktrees' build directories.
+  await removeFixtures([...roots.splice(0), stateHome])
+  if (originalStateHome === undefined) delete process.env.XDG_STATE_HOME
+  else process.env.XDG_STATE_HOME = originalStateHome
 })
 
 async function fixture(concurrency = 1): Promise<string> {
@@ -127,6 +136,8 @@ class PlanningApi implements SessionApi {
   discoveryStarted?: () => void
   discoveryDirectory?: string
   earlyRequests?: (sessionId: string) => Promise<void>
+  /** Runs when a packet author session is prompted, before it writes or replies. */
+  packetStarted?: (sessionId: string) => Promise<void>
   duplicatePacketResults: PromiseSettledResult<unknown>[] = []
   holdDiscovery?: () => Promise<void>
   correctionStarted?: () => void
@@ -251,6 +262,7 @@ class PlanningApi implements SessionApi {
     if (session.title.startsWith("Reviewer packet author:")) {
       const match = packetPathPattern.exec(text)
       if (!match) throw new Error("missing packet path")
+      await this.packetStarted?.(session.id)
       if (this.controls.has("failedDelegation")) throw new Error("packet author unavailable")
       if (this.controls.has("omitPacket")) return "COMPLETE"
       if (this.controls.has("blockedPacket")) return BLOCKED_PACKET_REPLY
@@ -1223,6 +1235,35 @@ test(
     ).toHaveLength(0)
     expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
     expect(await statusClean(root)).toBe(true)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a failed packet author aborts the batch before its architect queues behind another role's session",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("blockedPacket")
+    let firstPacket = ""
+    let queuedPacket = ""
+    // Concurrency one: whichever plan's packet author starts second was queued while the
+    // first ran, so it takes the slot the failed first author frees and stands in for a
+    // whole queued role session, which the batch abort must interrupt rather than outlast.
+    api.packetStarted = async (sessionId) => {
+      if (!firstPacket) {
+        firstPacket = sessionId
+        return
+      }
+      queuedPacket = sessionId
+      await waitFor(() => api.interrupted.includes(sessionId), QUEUED_ROLE_WAIT_ATTEMPTS)
+      throw new Error("queued packet author interrupted")
+    }
+    await expect(author(planner)).rejects.toThrow(
+      `/tasks/0101-addition.md: ${BLOCKED_PACKET_REPLY}`,
+    )
+    expect(queuedPacket).not.toBe("")
+    expect(api.interrupted).toContain(queuedPacket)
   },
   TEST_TIMEOUT_MS,
 )
