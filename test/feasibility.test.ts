@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { SHARED_CONTROL_CHANGE } from "../src/checkoutSnapshot.ts"
@@ -11,7 +11,6 @@ import {
   slugDir,
 } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
-import { buildDirectory } from "../src/execution.ts"
 import { runFactory } from "../src/factory.ts"
 import {
   configuredModelIssue,
@@ -28,7 +27,12 @@ import { gitOk } from "../src/git.ts"
 import { loadPlan } from "../src/plan.ts"
 import { verifyFactoryRunRecovery } from "../src/recover.ts"
 import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
-import { removeFixtures } from "./execution.ts"
+import {
+  initTestRepository,
+  LOCK_SCRATCH_COMMAND,
+  removeFixtures,
+  unlockScratch,
+} from "./execution.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
 const roots: string[] = []
@@ -72,9 +76,7 @@ async function fixture(command = "git diff --check") {
     join(path, "tasks/0101-proof.md"),
     "---\nid: proof\ntitle: Prove task\nworkstream: '0100'\nkind: task\ndepends_on: []\ngated: false\ntouches: [src/proof.ts]\nstatus: todo\nmerged_as: ''\nchecks: [{name: focused, command: 'test -f src/proof.ts'}]\n---\n# Proof\n\n**Steps:**\n1. Implement the task and its focused proof.\n\n- **Done when:** `test -f src/proof.ts` succeeds.\n",
   )
-  await gitOk(root, ["init", "-q", "-b", "main"])
-  await gitOk(root, ["config", "user.name", "Test"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
+  await initTestRepository(root)
   await gitOk(root, ["add", "."])
   await gitOk(root, ["commit", "-qm", "test: feasibility fixture"])
   return { root, plan: await loadPlan(path) }
@@ -288,26 +290,8 @@ test("preflight violations are named as preflight, not execution witness", async
   expect(rejected.message).not.toContain("Execution witness")
 })
 
-/** Owner read and execute only: the directory's entries cannot be deleted. */
-const UNDELETABLE_ENTRIES = 0o500
-/** Owner read, write and execute. */
-const OWNER_ALL = 0o700
-/** Radix of file mode notation. */
-const OCTAL = 8
-/** Preflight command that pins an undeletable entry beside its checkout in the scratch directory. */
-const LOCK_SCRATCH = `mkdir ../locked && touch ../locked/pinned.txt && chmod ${UNDELETABLE_ENTRIES.toString(OCTAL)} ../locked`
-
-/** Make every scratch entry {@link LOCK_SCRATCH} pinned under `root`'s build directory deletable again. */
-async function unlockScratch(root: string): Promise<void> {
-  const build = buildDirectory(root)
-  const entries = await readdir(build).catch(() => [])
-  await Promise.all(
-    entries.map((entry) => chmod(join(build, entry, "locked"), OWNER_ALL).catch(() => undefined)),
-  )
-}
-
 test("preflight cleanup failures reach planning, repair and admission sinks without changing the proof", async () => {
-  const { root, plan } = await fixture(LOCK_SCRATCH)
+  const { root, plan } = await fixture(LOCK_SCRATCH_COMMAND)
   const cleanupLine = "preflight checkout cleanup could not delete scratch: "
   try {
     const planning = await verifyPlanningExecution(root, plan)

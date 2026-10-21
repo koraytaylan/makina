@@ -26,7 +26,7 @@ import {
   withDisposableScratchCheckout,
   withDisposableWorktree,
 } from "../src/git.ts"
-import { initTestRepository, removeFixtures } from "./execution.ts"
+import { initTestRepository, OWNER_ALL, removeFixtures, UNDELETABLE_ENTRIES } from "./execution.ts"
 
 /** Larger than a pipe buffer, so Git exiting without reading stdin raises EPIPE. */
 const LARGE_INPUT_BYTES = 1_048_576
@@ -39,10 +39,6 @@ const SHA1_HEX_LENGTH = 40
 const MISSING_OBJECT = "0".repeat(SHA1_HEX_LENGTH)
 /** Owner-executable hook permissions. */
 const EXECUTABLE_MODE = 0o755
-/** Owner read and execute only: the directory's entries cannot be deleted. */
-const UNDELETABLE_ENTRIES = 0o500
-/** Owner read, write and execute. */
-const OWNER_ALL = 0o700
 const roots: string[] = []
 
 afterEach(async () => {

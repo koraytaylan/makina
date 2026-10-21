@@ -28,23 +28,23 @@ import {
   snapshotEntry,
 } from "../src/checkoutSnapshot.ts"
 import { gitOk, revParse } from "../src/git.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 
 const roots: string[] = []
-const IDENTITY = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"]
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await removeFixtures(roots.splice(0))
 })
 
 async function commitAll(root: string, message: string): Promise<void> {
   await gitOk(root, ["add", "-A"])
-  await gitOk(root, [...IDENTITY, "commit", "-q", "--no-verify", "-m", message])
+  await gitOk(root, ["commit", "-q", "--no-verify", "-m", message])
 }
 
 async function repository(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "makina-checkout-state-"))
   roots.push(root)
-  await gitOk(root, ["init", "-q", "-b", "main"])
+  await initTestRepository(root)
   await writeFile(join(root, ".gitignore"), "out/\n")
   await writeFile(join(root, "input"), "original\n")
   await commitAll(root, "test: seed the checkout")

@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import {
   chmod,
-  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -37,6 +36,7 @@ import {
   verifyPlanningExecution,
   verifyRepairFeasibility,
 } from "../src/feasibility.ts"
+import { pathPresent } from "../src/fsPath.ts"
 import { runGates } from "../src/gates.ts"
 import { gitOk, revParse } from "../src/git.ts"
 import {
@@ -61,7 +61,14 @@ import {
   verificationShellRestricted,
 } from "../src/verification.ts"
 import { completeReport } from "./developerReport.ts"
-import { removeFixtures } from "./execution.ts"
+import {
+  initTestRepository,
+  LOCK_SCRATCH_COMMAND,
+  OWNER_ALL,
+  removeFixtures,
+  UNDELETABLE_ENTRIES,
+  unlockScratch,
+} from "./execution.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
 const SLUG = "0001-lifecycle"
@@ -175,9 +182,7 @@ async function fixture() {
   await writeFile(join(root, REL, "execution/manifest.json"), '{"name":"fixture"}\n')
   await writeFile(join(root, REL, "execution/lock"), "fixture-lock")
   await writeFile(join(root, REL, "execution/probe.ts"), PROBE)
-  await gitOk(root, ["init", "-q", "-b", "main"])
-  await gitOk(root, ["config", "user.name", "test"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
+  await initTestRepository(root)
   return { root, plan: await manifest(root) }
 }
 
@@ -1026,9 +1031,7 @@ async function snapshotRepository(): Promise<string> {
   roots.push(root)
   const repository = join(root, "repository")
   await mkdir(repository)
-  await gitOk(repository, ["init", "-q", "-b", "main"])
-  await gitOk(repository, ["config", "user.name", "test"])
-  await gitOk(repository, ["config", "user.email", "test@example.invalid"])
+  await initTestRepository(repository)
   await writeFile(join(repository, "tracked.txt"), "base\n")
   await commit(repository)
   return repository
@@ -1740,15 +1743,8 @@ test("a witness that checks out a branch itself cannot create or reset it unnoti
   ).rejects.toThrow(
     "Execution witness checked out branch refs/heads/unguarded-witness in its disposable checkout",
   )
-  expect(await pathExists(directory)).toBe(false)
+  expect(await pathPresent(directory)).toBe(false)
 })
-
-async function pathExists(path: string): Promise<boolean> {
-  return await lstat(path).then(
-    () => true,
-    () => false,
-  )
-}
 
 test("disposable witness checkouts refuse new history and are removed even when the witness throws", async () => {
   const { root } = await fixture()
@@ -1756,7 +1752,7 @@ test("disposable witness checkouts refuse new history and are removed even when 
   const registered = await gitOk(root, ["worktree", "list", "--porcelain"])
   const settled = async (directory: string) => {
     expect(directory).not.toBe("")
-    expect(await pathExists(directory)).toBe(false)
+    expect(await pathPresent(directory)).toBe(false)
     expect(await gitOk(root, ["worktree", "list", "--porcelain"])).toBe(registered)
     expect(await revParse(root, "HEAD")).toBe(head)
     expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
@@ -1813,7 +1809,7 @@ test("a successful witness that commits and switches branches reports every viol
     "Execution witness changed Git history\nExecution witness checked out branch refs/heads/witness-branched in its disposable checkout",
   )
   await gitOk(root, ["branch", "-D", "witness-branched"])
-  expect(await pathExists(branched)).toBe(false)
+  expect(await pathPresent(branched)).toBe(false)
   expect(await gitOk(root, ["worktree", "list", "--porcelain"])).toBe(registered)
 })
 
@@ -1871,11 +1867,6 @@ test("a failing witness that also changed shared Git state reports both causes",
   await expect(guardSharedGitState(root, () => Promise.reject(failure))).rejects.toBe(failure)
 })
 
-/** Owner read and execute only: the directory's entries cannot be deleted. */
-const UNDELETABLE_ENTRIES = 0o500
-/** Owner read, write and execute. */
-const OWNER_ALL = 0o700
-
 test("failed witness scratch cleanup never replaces the witness's result or error", async () => {
   const { root } = await fixture()
   const locked: string[] = []
@@ -1911,8 +1902,8 @@ test("failed witness scratch cleanup never replaces the witness's result or erro
     // Cleanup still removed each checkout and kept only the scratch it failed to delete.
     const remaining = await Promise.all(
       locked.flatMap((entry) => [
-        pathExists(join(dirname(entry), "lifecycle")),
-        pathExists(join(entry, "pinned.txt")),
+        pathPresent(join(dirname(entry), "lifecycle")),
+        pathPresent(join(entry, "pinned.txt")),
       ]),
     )
     expect(remaining).toEqual([false, true, false, true])
@@ -1926,23 +1917,8 @@ test("failed witness scratch cleanup never replaces the witness's result or erro
   }
 })
 
-/** Radix of file mode notation. */
-const OCTAL = 8
 /** Architect action that pins an undeletable entry beside its checkout in the scratch directory. */
-const LOCK_SCRATCH: Gate = {
-  name: "lock-scratch",
-  command: `mkdir ../locked && touch ../locked/pinned.txt && chmod ${UNDELETABLE_ENTRIES.toString(OCTAL)} ../locked`,
-  scope: "task",
-}
-
-/** Make every scratch entry {@link LOCK_SCRATCH} pinned under `root`'s build directory deletable again. */
-async function unlockScratch(root: string): Promise<void> {
-  const build = buildDirectory(root)
-  const entries = await readdir(build).catch(() => [])
-  await Promise.all(
-    entries.map((entry) => chmod(join(build, entry, "locked"), OWNER_ALL).catch(() => undefined)),
-  )
-}
+const LOCK_SCRATCH: Gate = { name: "lock-scratch", command: LOCK_SCRATCH_COMMAND, scope: "task" }
 
 test("replay and repair witness cleanup failures reach their sinks without changing the proof", async () => {
   const { root } = await fixture()

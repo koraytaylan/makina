@@ -1,11 +1,19 @@
 import { execFile } from "node:child_process"
-import { readdir, rm } from "node:fs/promises"
+import { chmod, readdir, rm } from "node:fs/promises"
 import { join, sep } from "node:path"
-import { removeBuildDirectory } from "../src/execution.ts"
+import { buildDirectory, removeBuildDirectory } from "../src/execution.ts"
 import { gitOk } from "../src/git.ts"
 
 /** A path component naming Git metadata, which no gate ever runs inside. */
 const GIT_METADATA = ".git"
+/** Owner read and execute only: the directory's entries cannot be deleted. */
+export const UNDELETABLE_ENTRIES = 0o500
+/** Owner read, write and execute. */
+export const OWNER_ALL = 0o700
+/** Radix of file mode notation. */
+const OCTAL = 8
+/** Shell command that pins an undeletable entry beside its checkout in the scratch directory. */
+export const LOCK_SCRATCH_COMMAND = `mkdir ../locked && touch ../locked/pinned.txt && chmod ${UNDELETABLE_ENTRIES.toString(OCTAL)} ../locked`
 
 /**
  * Delete the per-checkout build directory (under `~/.cache/makina/build`) of a
@@ -31,6 +39,15 @@ export async function removeFixtures(roots: readonly string[]): Promise<void> {
       await removeFixtureBuildDirectories(root)
       await rm(root, { recursive: true, force: true })
     }),
+  )
+}
+
+/** Make every scratch entry {@link LOCK_SCRATCH_COMMAND} pinned under `root`'s build directory deletable again. */
+export async function unlockScratch(root: string): Promise<void> {
+  const build = buildDirectory(root)
+  const entries = await readdir(build).catch(() => [])
+  await Promise.all(
+    entries.map((entry) => chmod(join(build, entry, "locked"), OWNER_ALL).catch(() => undefined)),
   )
 }
 
