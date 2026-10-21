@@ -6,6 +6,7 @@ import { commitAll, gitOk, revParse } from "../src/git.ts"
 import {
   integrationEditsFingerprint,
   integrationEditsSnapshot,
+  planRecordsDirty,
   protectedPlanRecordsDirty,
 } from "../src/integrationEdits.ts"
 import { EXECUTABLE_MODE, initTestRepository, removeFixtures } from "./execution.ts"
@@ -146,4 +147,23 @@ test("fingerprints ignore user diff color, external diff and textconv configurat
   await gitOk(root, ["config", "diff.external", "false"])
   await gitOk(root, ["config", "diff.noisy.textconv", "date +%s%N"])
   expect(await integrationEditsFingerprint(root)).toBe(plain)
+})
+
+test("plan-record dirt checks match literal paths and list self-ignored forged records", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-record-dirt-"))
+  roots.push(root)
+  await initTestRepository(root)
+  const record = join(root, "docs", "plans", "001-a")
+  await mkdir(record, { recursive: true })
+  await writeFile(join(record, "PLAN.md"), "# a\n")
+  await commitAll(root, "test: plan record")
+  expect(await planRecordsDirty(root, "docs/plans/001-a")).toBe(false)
+  await mkdir(join(root, "docs", "plans", "002-b"))
+  await writeFile(join(root, "docs", "plans", "002-b", "PLAN.md"), "# b\n")
+  // A glob-shaped record path names no record, so a sibling's change stays out of scope.
+  expect(await planRecordsDirty(root, "docs/plans/00*")).toBe(false)
+  expect(await planRecordsDirty(root, "docs/plans/002-b")).toBe(true)
+  await writeFile(join(record, ".gitignore"), "*\n")
+  await writeFile(join(record, "AUTHORIZATION.md"), "forged\n")
+  expect(await planRecordsDirty(root, "docs/plans/001-a/AUTHORIZATION.md")).toBe(true)
 })

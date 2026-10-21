@@ -27,6 +27,7 @@ import {
   revParse,
   shortOid,
 } from "./git.ts"
+import { planRecordsDirty } from "./integrationEdits.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
 import { loadPlan } from "./plan.ts"
 import { inPathTree, planAuthorizationPath, planAuthorizationRelPath } from "./planPaths.ts"
@@ -321,7 +322,7 @@ async function settlePlanAmendment(
     const violation = `changed paths outside the plan record: ${outside.join(", ")}`
     return discardBoundaryViolation(integrationWorktree, before, report, violation)
   }
-  if (await authorizationRecordChanged(integrationWorktree, plan)) {
+  if (await planRecordsDirty(integrationWorktree, planAuthorizationRelPath(plan.relPath))) {
     await restorePlanRecord(integrationWorktree, plan.relPath)
     return {
       report,
@@ -370,22 +371,6 @@ async function loadAmendedPlan(
     }
   }
   return { plan: amended }
-}
-
-/** Whether the checkout's owner authorization record differs from HEAD in any way, staged or not. */
-async function authorizationRecordChanged(
-  worktree: string,
-  plan: Pick<Plan, "relPath">,
-): Promise<boolean> {
-  const status = await gitOk(worktree, [
-    "status",
-    "--porcelain",
-    "-z",
-    "--untracked-files=all",
-    "--",
-    planAuthorizationRelPath(plan.relPath),
-  ])
-  return status !== ""
 }
 
 /** Describe how the architect moved the checkout's branch or HEAD, or nothing when it did not. */

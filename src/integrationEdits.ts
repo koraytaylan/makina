@@ -5,13 +5,22 @@ import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 
 /**
  * Whether any staged, unstaged, untracked or ignored path exists under any of
- * `relPaths`. Ignored paths are listed too, so a self-ignoring nested
- * `.gitignore` cannot hide a forged record such as AUTHORIZATION.md from a
- * dirty check; plan records never hold legitimate ignored output.
+ * the literal `relPaths`. Explicit flags keep status.showUntrackedFiles or rename
+ * detection from hiding a change, and ignored paths are listed so a self-ignoring
+ * nested `.gitignore` cannot hide a forged record such as AUTHORIZATION.md;
+ * plan records never hold legitimate ignored output.
  */
 export async function planRecordsDirty(directory: string, ...relPaths: string[]): Promise<boolean> {
-  const flags = ["--porcelain", "--untracked-files=all", "--ignored=matching"]
-  return (await gitOk(directory, ["status", ...flags, "--", ...relPaths])).trim() !== ""
+  const flags = [
+    "--porcelain=v1",
+    "-z",
+    "--untracked-files=all",
+    "--ignored=matching",
+    "--no-renames",
+  ]
+  return (
+    (await gitOk(directory, ["--literal-pathspecs", "status", ...flags, "--", ...relPaths])) !== ""
+  )
 }
 
 /** Whether a checkout has any staged, unstaged, untracked or ignored change under the plan records. */

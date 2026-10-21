@@ -21,7 +21,8 @@ import {
 } from "./executionContract.ts"
 import { lstatIfPresent } from "./fsPath.ts"
 import { runGates } from "./gates.ts"
-import { type CleanupFailure, git, gitOk, revParse, withDisposableScratchCheckout } from "./git.ts"
+import { type CleanupFailure, git, revParse, withDisposableScratchCheckout } from "./git.ts"
+import { planRecordsDirty } from "./integrationEdits.ts"
 import { noop } from "./noop.ts"
 import { pendingTasks, taskChecks } from "./planChecks.ts"
 import { foldSequentially, forEachSequentially, mapSequentially } from "./sequential.ts"
@@ -408,16 +409,7 @@ function capitalized(scope: string): string {
 }
 
 async function assertWitnessRecord(directory: string, recordPrefix: string): Promise<void> {
-  // Explicit flags, so status.showUntrackedFiles, rename detection or a self-ignoring
-  // nested .gitignore cannot hide an addition such as a forged AUTHORIZATION.md.
-  const status = [
-    "status",
-    "--porcelain=v1",
-    "--untracked-files=all",
-    "--ignored=matching",
-    "--no-renames",
-  ]
-  if ((await gitOk(directory, ["--literal-pathspecs", ...status, "--", recordPrefix])) !== "")
+  if (await planRecordsDirty(directory, recordPrefix))
     throw new Error("Execution witness changed the approved plan record")
 }
 
