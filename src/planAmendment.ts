@@ -187,12 +187,7 @@ async function refundInterruptedEscalation(
     deps.signal?.aborted === true ||
     (await runStopRequested(deps))
   if (!interrupted) return
-  if (
-    !(
-      before.clean && (await restoreCheckout(integrationWorktree, before, { allowDetached: false }))
-    )
-  )
-    return
+  if (!(await restoreCheckout(integrationWorktree, before, { allowDetached: false }))) return
   progress.amendmentAttempts = Math.max(0, (progress.amendmentAttempts ?? 0) - 1)
   await saveCheckpoint(deps.root, checkpoint)
   deps.log(
@@ -442,7 +437,7 @@ async function discardBoundaryViolation(
   report: string,
   violation: string,
 ): Promise<PlanAmendmentResult> {
-  if (before.clean && (await restoreCheckout(worktree, before, { allowDetached: false }))) {
+  if (await restoreCheckout(worktree, before, { allowDetached: false })) {
     return {
       report,
       rejected: `the architect ${violation}, so the amendment was discarded uncommitted and the checkout restored to ${shortOid(before.head)}`,

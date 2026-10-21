@@ -414,7 +414,7 @@ async function assertReadOnlyConsultation(
   const after = await checkoutState(worktree)
   if (sameCheckout(before, after)) return
   const detail = `the read-only architect consultation changed the task checkout ${worktree} (HEAD ${shortOid(before.head)} -> ${shortOid(after.head)}${before.branch === after.branch ? "" : `, ${branchLabel(before.branch)} -> ${branchLabel(after.branch)}`})`
-  if (before.clean && (await restoreCheckout(worktree, before, { allowDetached: true }))) {
+  if (await restoreCheckout(worktree, before, { allowDetached: true })) {
     throw new Error(
       `refused: ${detail}; the host restored the pre-consultation checkout and its advice is not evidence`,
       { cause },

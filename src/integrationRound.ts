@@ -207,8 +207,7 @@ async function gateCheckoutMutation(
     gates,
     results,
     moved,
-    restore: async () =>
-      before.clean && (await restoreCheckout(worktree, before, { allowDetached: false })),
+    restore: () => restoreCheckout(worktree, before, { allowDetached: false }),
   })
 }
 
