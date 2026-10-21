@@ -35,8 +35,8 @@ import {
   branchExists,
   branchHead,
   currentBranch,
-  git,
   gitOk,
+  isAncestor,
   serializedWorktree,
   shortOid,
 } from "./git.ts"
@@ -570,9 +570,9 @@ async function runActiveFactory(
  * branch, so review diffs against that base contain only the run's own work.
  * @throws {Error} Before any task or review spend, when the plan branch must be
  * created but the base branch no longer points at the pinned base, or an
- * existing plan branch does not descend from that base: landing requires that
- * base, so the run needs stopped-run recovery instead of paying for work that
- * could only fail at landing.
+ * existing plan branch or attached plan checkout does not descend from that
+ * base: landing requires that base, so the run needs stopped-run recovery
+ * instead of paying for work that could only fail at landing.
  */
 async function registerIntegrationWorktree(
   deps: FactoryDeps,
@@ -590,13 +590,19 @@ async function registerIntegrationWorktree(
         `refused: integration checkout ${integrationWorktree} is on ${branch ? `branch ${branch}` : "a detached HEAD"}, not ${planBranch}; stopped-run recovery is required before the run can continue`,
       )
     }
+    // A plan branch rewritten off the pinned base could only fail at landing; refuse it now.
+    if (!(await isAncestor(integrationWorktree, base, "HEAD"))) {
+      throw new Error(
+        `refused: integration checkout ${integrationWorktree} on ${planBranch} does not descend from the run's pinned base ${shortOid(base)}; stopped-run recovery is required before the run can continue`,
+      )
+    }
     log(`resumed: integration worktree for ${planBranch} already attached`)
     return
   }
   if (await branchExists(root, planBranch)) {
     // A leftover branch that is not built on the pinned base could only fail
     // at landing after every task was paid for; refuse it before any spend.
-    if ((await git(root, ["merge-base", "--is-ancestor", base, planBranch])).code !== 0) {
+    if (!(await isAncestor(root, base, planBranch))) {
       throw new Error(
         `refused: existing plan branch ${planBranch} does not descend from the run's pinned base ${shortOid(base)}; stopped-run recovery is required before the run can continue`,
       )

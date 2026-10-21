@@ -5272,6 +5272,32 @@ test("an existing plan branch that is not built on the pinned base is refused be
   expect(await pathExists(checkpoint.integrationWorktree)).toBe(false)
 })
 
+test("an attached plan checkout that is not built on the pinned base is refused before any spend", async () => {
+  const h = await harness("stale-attached-plan-checkout", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  await migrateLocalSettings(h.root)
+  await writeFile(join(h.root, ".gitignore"), ".makina/factory/\n")
+  await sh(h.root, "git add .gitignore && git commit -qm 'chore: ignore factory state'")
+  await gitOk(h.root, ["branch", "plan/0001-add-math-module", "main"])
+  const stale = await revParse(h.root, "plan/0001-add-math-module")
+  // The base moves on after the attached plan checkout forked.
+  await gitOk(h.root, ["commit", "-q", "--allow-empty", "-m", "chore: the base moves on"])
+  const attached = join(h.root, ".makina", "factory", "0001-add-math-module", "wt", "plan")
+  await gitOk(h.root, ["worktree", "add", "-q", attached, "plan/0001-add-math-module"])
+  const report = await h.run().catch((error: unknown) => String(error))
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  if (!checkpoint) throw new Error("missing fixture checkpoint")
+  expect(checkpoint.base).not.toBe(stale)
+  expect(report).toContain(
+    `refused: integration checkout ${attached} on plan/0001-add-math-module does not descend from the run's pinned base ${shortOid(checkpoint.base)}`,
+  )
+  expect(h.api.created).toEqual([])
+  expect(await revParse(h.root, "plan/0001-add-math-module")).toBe(stale)
+})
+
 test("a leftover plan branch without a checkpoint defers the settings migration instead of moving the base", async () => {
   const h = await harness("settings-leftover-branch", "true", {
     develop: DEVELOP,
