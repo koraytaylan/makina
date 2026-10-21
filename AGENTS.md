@@ -32,7 +32,8 @@ OpenCode server itself; there is no separate build script.
 | Plan parsing, authoring validation, DAG and path resolution | `src/plan.ts`, `src/resolvePlanDir.ts`, `src/patterns.ts`, `src/types.ts` |
 | Complete execution contracts, fresh-checkout witnesses and original-blocker replay | `src/executionContract.ts`, `src/lifecycle.ts`, `src/feasibility.ts` |
 | Factory admission, scheduling, retries, conflict handling and landing | `src/factory.ts`, `src/factoryContext.ts`, `src/taskPool.ts`, `src/taskRun.ts`, `src/factoryFinalize.ts`, `src/taskOrchestrator.ts`, `src/sequential.ts` |
-| Native session adapter, role lifecycle, model selection and delivery | `src/pluginSessions.ts`, `src/sessions.ts`, `src/initSession.ts` |
+| Native session adapter, role lifecycle, model selection and delivery | `src/pluginSessions.ts`, `src/sessions.ts` |
+| Repository initialization (`/makina-init` scaffold and commit) | `src/init.ts`, `src/initSession.ts` |
 | Role packets and instruction discovery | `src/prompts.ts` |
 | Worker reports and independent review verdicts | `src/developerReport.ts`, `src/verdict.ts` |
 | Bounded integration review, complete packet coverage and synthesis | `src/integrationReview.ts`, `src/factoryIntegration.ts`, `src/integrationRound.ts`, `src/integrationFix.ts`, `src/planAmendment.ts`, `src/factoryReporters.ts` |
@@ -43,7 +44,7 @@ OpenCode server itself; there is no separate build script.
 | In-run record repair and stopped-run baseline/edit recovery | `src/repair.ts`, `src/recover.ts`, `src/integrationEdits.ts` |
 | Model-led repair workflow | `src/repairAgent.ts`, `src/repairDriver.ts` |
 | Factory settings and narrowly scoped config edits | `src/config.ts`, `src/configEdit.ts`, `src/configModelEdit.ts` |
-| Dashboard, draft review, role pickers and progress display | `src/dashboard.ts`, `src/tuiDashboard.tsx`, `src/tuiModel.ts`, `src/tuiProgress.ts`, `src/factoryProgress.ts`, `src/factoryProgressView.tsx` |
+| Dashboard, TUI command registration, draft review, role pickers and progress display | `src/dashboard.ts`, `src/tuiCommand.ts`, `src/tuiDashboard.tsx`, `src/tuiModel.ts`, `src/tuiProgress.ts`, `src/progress.ts`, `src/factoryProgress.ts`, `src/factoryProgressView.tsx` |
 
 Most modules have corresponding `test/<module>.test.ts` files; look at the
 directory before assuming an exact match.
