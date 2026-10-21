@@ -1286,6 +1286,7 @@ test("a UI failure after the run command was sent keeps the admission guard in p
     expect.objectContaining({
       title: "Makina run requested; follow-up UI failed",
       message: "tab focus failed",
+      duration: READABLE_TOAST_DURATION_MS,
     }),
   )
   // The command was sent, so a second press inside the admission window never sends another turn.
@@ -1303,7 +1304,11 @@ test("a failed run request releases the admission guard at once", async () => {
   harness.run("run")
   await settle()
   expect(services.toasts.at(-1)).toEqual(
-    expect.objectContaining({ title: "Could not start Makina run", message: "host offline" }),
+    expect.objectContaining({
+      title: "Could not start Makina run",
+      message: "host offline",
+      duration: READABLE_TOAST_DURATION_MS,
+    }),
   )
   services.created.mockImplementation(() => Promise.resolve({ id: "run-session" }))
   harness.run("run")
@@ -1616,6 +1621,7 @@ test("an unverified run lock is refused with its cause rather than claimed runni
       title: "Run lock unverified",
       message: `${SLUG} cannot start: corrupt lock`,
       variant: "info",
+      duration: READABLE_TOAST_DURATION_MS,
     }),
   ])
 })
@@ -1693,7 +1699,11 @@ test("a stop marker that cannot be written for a live run is reported as a failu
     harness.run("stop")
     await settleUntil(() => services.toasts.length > 0)
     expect(services.toasts).toEqual([
-      expect.objectContaining({ title: "Could not request stop", variant: "error" }),
+      expect.objectContaining({
+        title: "Could not request stop",
+        variant: "error",
+        duration: READABLE_TOAST_DURATION_MS,
+      }),
     ])
   } finally {
     await release()

@@ -1391,7 +1391,11 @@ async function startDashboardRun(options: {
   }
   const refusal = runRefusal(plan)
   if (refusal) {
-    props.context.ui.toast.show({ ...refusal, variant: "info" })
+    props.context.ui.toast.show({
+      ...refusal,
+      variant: "info",
+      duration: READABLE_TOAST_DURATION_MS,
+    })
     return
   }
   const pending = runAdmissions.get(key)
@@ -1460,6 +1464,7 @@ async function requestDashboardRun(
       title: sent ? "Makina run requested; follow-up UI failed" : "Could not start Makina run",
       message: errorMessage(cause),
       variant: "error",
+      duration: READABLE_TOAST_DURATION_MS,
     })
   }
   return sent
@@ -1564,6 +1569,7 @@ async function requestDashboardStop(options: {
         title: "Could not request stop",
         message: errorMessage(cause),
         variant: "error",
+        duration: READABLE_TOAST_DURATION_MS,
       })
       return
     }
