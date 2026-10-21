@@ -283,27 +283,30 @@ function amendApprovedPlan(options: {
       verification: integrationChecks(plan, config),
       unrestrictedVerification: true,
     })
+    let turn: { report: string } | { error: unknown }
     try {
-      const report = await promptAndExtract(
-        api,
-        sessionId,
-        packet,
-        roleTurnOptions(deps, deps.signal),
-      )
-      return await settlePlanAmendment(
-        { deps, checkpoint, integrationWorktree, round },
-        before,
-        report,
-      )
-    } catch (error) {
-      if (!isRecoverableRoleSession(error) || attempt >= MAX_SCOPE_SESSION_RESTARTS) throw error
-      log(
-        `Factory ${plan.slug}: plan amendment architect session ${roleSessionLossLabel(error)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh architect with the same findings`,
-      )
-      return REPEAT
+      turn = {
+        report: await promptAndExtract(api, sessionId, packet, roleTurnOptions(deps, deps.signal)),
+      }
+    } catch (failure) {
+      turn = { error: failure }
     } finally {
+      // Interrupt the shell-capable architect before judging the checkout so it cannot keep
+      // mutating it; an unconfirmed finish throws here, before any settle or commit.
       await finishTrackedSession(deps, invokingSessionID, sessionId)
     }
+    if ("report" in turn)
+      return settlePlanAmendment(
+        { deps, checkpoint, integrationWorktree, round },
+        before,
+        turn.report,
+      )
+    const { error } = turn
+    if (!isRecoverableRoleSession(error) || attempt >= MAX_SCOPE_SESSION_RESTARTS) throw error
+    log(
+      `Factory ${plan.slug}: plan amendment architect session ${roleSessionLossLabel(error)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh architect with the same findings`,
+    )
+    return REPEAT
   })
 }
 

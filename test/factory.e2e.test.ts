@@ -3572,6 +3572,59 @@ test("an owner-authorized protected-record finding escalates to one plan amendme
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeString()
 })
 
+test("an amendment architect whose finish is unconfirmed is never judged or committed", async () => {
+  let escalated = false
+  let approvedAtEscalation: string | undefined
+  const h = await harness("unconfirmed-amendment-finish", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: () =>
+      verdictReply("REJECT", [
+        {
+          title: "the approved criterion needs the owner's recorded amendment",
+          severity: "major",
+          file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
+        },
+      ]),
+    amendment: async ({ prompt }) => {
+      escalated = true
+      approvedAtEscalation = (await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved
+      const criterion = criterionFileOf(prompt)
+      await writeFile(
+        criterion,
+        `${await readFile(criterion, "utf8")}\nAmended approved criterion.\n`,
+      )
+      return "Applied the owner-authorized amendment; no implementation files changed."
+    },
+  })
+  await seedOwnerAuthorization(h.root)
+  const amendmentArchitects = (): string[] =>
+    h.api.created.flatMap((entry, index) =>
+      String(entry.title).startsWith("Architect: plan amendment") ? [`child-${index + 1}`] : [],
+    )
+  const interrupt = h.api.interrupt.bind(h.api)
+  const stub = spyOn(h.api, "interrupt").mockImplementation((input) =>
+    amendmentArchitects().includes(input.sessionID)
+      ? Promise.reject(new Error("amendment cancellation unavailable"))
+      : interrupt(input),
+  )
+  let report: string
+  try {
+    report = await h.run().catch((error: unknown) => String(error))
+  } finally {
+    stub.mockRestore()
+  }
+  expect(escalated).toBe(true)
+  expect(report).not.toStartWith("completed:")
+  expect(report).toContain("amendment cancellation unavailable")
+  expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
+    "record owner-authorized amendment",
+  )
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBe(
+    approvedAtEscalation,
+  )
+})
+
 test("later rounds and the landing run the amended plan's checks and criteria", async () => {
   // Only executing the command prints the computed marker; its text alone never contains it.
   const amendedCommand = "git diff --check && echo amended-proof-$((40 + 2))"
