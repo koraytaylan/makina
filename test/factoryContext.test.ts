@@ -321,6 +321,21 @@ test("a compacted astral note keeps whole code points and fits its limit with th
   expect(kept.slice(0, -1)).toBe("😀".repeat((PRIOR_FINDING_NOTE_LIMIT - 2) / 2))
 })
 
+test("a compacted note drops an astral character straddling the cut and keeps one ending on it", () => {
+  const cut = PRIOR_FINDING_NOTE_LIMIT - 1
+  // The pair occupies code units cut - 1 and cut, so the cut would leave its high half alone.
+  const straddling = `${"x".repeat(cut - 1)}😀tail`
+  // Shifted one unit left, the same pair ends exactly at the cut and is kept whole.
+  const ending = `${"x".repeat(cut - 2)}😀tail`
+  const [dropped, kept] = compactFindings([
+    { title: "a", severity: "major", note: straddling },
+    { title: "b", severity: "major", note: ending },
+  ])
+  expect(dropped?.note).toBe(`${"x".repeat(cut - 1)}…`)
+  expect(kept?.note).toBe(`${"x".repeat(cut - 2)}😀…`)
+  expect(kept?.note?.length).toBe(PRIOR_FINDING_NOTE_LIMIT)
+})
+
 test("a compacted ASCII note uses the whole limit and a note within it is kept unchanged", () => {
   const long = "x".repeat(PRIOR_FINDING_NOTE_LIMIT + 1)
   const exact = "y".repeat(PRIOR_FINDING_NOTE_LIMIT)

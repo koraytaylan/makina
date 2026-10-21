@@ -8,6 +8,7 @@ import {
   stopRequestReasonSync,
 } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { codePointPrefix } from "./excerpt.ts"
 import { currentBranch, isAncestor, revParse, shortOid } from "./git.ts"
 import { withFrontmatter } from "./plan.ts"
 import { integrationChecks } from "./planChecks.ts"
@@ -111,9 +112,6 @@ export const PRIOR_FINDING_NOTE_LIMIT = 1000
 
 /** Appended to a prior-finding note that was cut to {@link PRIOR_FINDING_NOTE_LIMIT}. */
 const PRIOR_FINDING_TRUNCATION_MARKER = "…"
-
-/** A high surrogate left alone at the end of a cut, whose low half was cut off. */
-const TRAILING_LONE_HIGH_SURROGATE = /[\uD800-\uDBFF]$/u
 
 /** Host states that require a fresh role conversation rather than another turn on the dead one. */
 export function isRecoverableRoleSession(error: unknown): boolean {
@@ -572,9 +570,10 @@ export function compactFindings(findings: Finding[]): Finding[] {
 
 /** Cut an over-long note on a code point boundary and mark the cut. */
 function compactNote(note: string): string {
-  const kept = note
-    .slice(0, PRIOR_FINDING_NOTE_LIMIT - PRIOR_FINDING_TRUNCATION_MARKER.length)
-    .replace(TRAILING_LONE_HIGH_SURROGATE, "")
+  const kept = codePointPrefix(
+    note,
+    PRIOR_FINDING_NOTE_LIMIT - PRIOR_FINDING_TRUNCATION_MARKER.length,
+  )
   return `${kept}${PRIOR_FINDING_TRUNCATION_MARKER}`
 }
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "../src/excerpt.ts"
+import { codePointPrefix, excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "../src/excerpt.ts"
 
 /** A small bound that still holds the omission marker and some kept text on each side. */
 const SMALL_LIMIT = 40
@@ -51,4 +51,17 @@ test("a pair wholly inside the kept head and tail is preserved", () => {
   expect(quoted).toStartWith(PAIR)
   expect(quoted).toEndWith(PAIR)
   expect(quoted.isWellFormed()).toBe(true)
+})
+
+test("codePointPrefix backs off one unit only when the cut would split a surrogate pair", () => {
+  const pair = "😀"
+  const text = `a${pair}b`
+  const pairStart = text.indexOf(pair)
+  const pairEnd = pairStart + pair.length
+  expect(codePointPrefix(text, 0)).toBe("")
+  expect(codePointPrefix(text, pairStart)).toBe("a")
+  expect(codePointPrefix(text, pairStart + 1)).toBe("a")
+  expect(codePointPrefix(text, pairEnd)).toBe(`a${pair}`)
+  expect(codePointPrefix(text, text.length)).toBe(text)
+  expect(codePointPrefix(text, text.length + 1)).toBe(text)
 })

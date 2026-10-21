@@ -33,6 +33,15 @@ function splitsSurrogatePair(text: string, index: number): boolean {
   )
 }
 
+/**
+ * The first `end` UTF-16 code units of `text`, one fewer when the cut would
+ * split a surrogate pair, so the prefix ends on a code point boundary and never
+ * leaves the pair's high half alone.
+ */
+export function codePointPrefix(text: string, end: number): string {
+  return text.slice(0, splitsSurrogatePair(text, end) ? end - 1 : end)
+}
+
 /** Bound on one role reply or report quoted in a host summary or tool result. */
 export const MAX_ROLE_SUMMARY_CHARACTERS = 4000
 
@@ -48,9 +57,9 @@ export function excerpt(text: string, limit: number): string {
   if (text.length <= limit) return text
   // The marker for the whole text's length is at least as long as the real one.
   const kept = Math.max(0, Math.floor((limit - omissionMarker(text.length).length) / EXCERPT_PARTS))
-  const headEnd = splitsSurrogatePair(text, kept) ? kept - 1 : kept
+  const head = codePointPrefix(text, kept)
   const tailStart = text.length - kept
   const tailFrom = splitsSurrogatePair(text, tailStart) ? tailStart + 1 : tailStart
-  const omitted = tailFrom - headEnd
-  return `${text.slice(0, headEnd)}${omissionMarker(omitted)}${text.slice(tailFrom)}`
+  const omitted = tailFrom - head.length
+  return `${head}${omissionMarker(omitted)}${text.slice(tailFrom)}`
 }
