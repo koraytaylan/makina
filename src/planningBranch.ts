@@ -17,6 +17,7 @@ import {
   isAncestor,
   listWorktrees,
   parseWorktreeListing,
+  resolveRevision,
   revParse,
   serializedWorktree,
   WITHOUT_HOOKS,
@@ -791,17 +792,10 @@ async function isRecordedLanding(
   const trees = await Promise.all(
     record.plans.map(async (plan) => {
       const path = planRecordDir(plan.slug)
-      const [landed, reviewed, previous] = await Promise.all([
-        git(root, ["rev-parse", "--verify", "--quiet", `${oid}:${path}`]),
-        git(root, ["rev-parse", "--verify", "--quiet", `${readyOid}:${path}`]),
-        git(root, ["rev-parse", "--verify", "--quiet", `${parent}:${path}`]),
-      ])
-      return (
-        landed.code === 0 &&
-        reviewed.code === 0 &&
-        previous.code !== 0 &&
-        landed.stdout.trim() === reviewed.stdout.trim()
+      const [landed, reviewed, previous] = await Promise.all(
+        [oid, readyOid, parent].map((commit) => resolveRevision(root, `${commit}:${path}`)),
       )
+      return landed !== undefined && landed === reviewed && previous === undefined
     }),
   )
   return trees.every(Boolean)

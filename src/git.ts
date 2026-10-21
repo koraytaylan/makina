@@ -566,10 +566,15 @@ export async function checkoutAt(
   return statusClean(dir)
 }
 
+/** The object id `rev` names in `cwd`, or undefined when it names no object. */
+export async function resolveRevision(cwd: string, rev: string): Promise<string | undefined> {
+  const result = await git(cwd, ["rev-parse", "--verify", "--quiet", rev])
+  return result.code === 0 ? result.stdout.trim() : undefined
+}
+
 /** Test a local branch reference, not a remote-tracking branch or tag. */
 export async function branchExists(cwd: string, branch: string): Promise<boolean> {
-  const result = await git(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])
-  return result.code === 0
+  return (await resolveRevision(cwd, `refs/heads/${branch}`)) !== undefined
 }
 
 /**

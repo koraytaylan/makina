@@ -2,7 +2,14 @@ import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/p
 import { dirname, join } from "node:path"
 import { assertDraftsOutsideRepository, draftsDir, listDrafts, matchDraftNames } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { git, gitOk, revParse, shortOid, tryRepositoryRoot, WITHOUT_HOOKS } from "./git.ts"
+import {
+  gitOk,
+  resolveRevision,
+  revParse,
+  shortOid,
+  tryRepositoryRoot,
+  WITHOUT_HOOKS,
+} from "./git.ts"
 import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
 import { validatePlan } from "./plan.ts"
 import { existingPlans, nextPlanNumber, parsePlanNumber } from "./planNumbers.ts"
@@ -233,7 +240,7 @@ async function publishDraft(
   proof?: PublicationProof,
 ): Promise<string> {
   const { root, name, draftPath, publishAs, rel, dest } = publication
-  const baseline = await headOid(root)
+  const baseline = await resolveRevision(root, "HEAD")
   if (proof && baseline !== proof.baseline)
     throw new Error(
       `refused: HEAD moved from the proved baseline ${shortOid(proof.baseline)} while proofs ran — nothing was committed; retry approval to prove the draft on the current HEAD`,
@@ -267,12 +274,6 @@ async function publishDraft(
   }
 }
 
-/** The commit HEAD names, or undefined on an unborn branch. */
-async function headOid(root: string): Promise<string | undefined> {
-  const head = await git(root, ["rev-parse", "--verify", "--quiet", "HEAD"])
-  return head.code === 0 ? head.stdout.trim() : undefined
-}
-
 /**
  * Check that the publication commit at HEAD is a single commit on `baseline` that
  * changes only `rel`, to exactly `tree`. A mismatching commit directly on the
@@ -290,7 +291,7 @@ async function publishedCommitIssue(
   const oid = await revParse(root, "HEAD")
   const [parents, published, paths] = await Promise.all([
     gitOk(root, ["rev-list", "--parents", "--max-count=1", oid]),
-    git(root, ["rev-parse", "--verify", "--quiet", `${oid}:${rel}`]),
+    resolveRevision(root, `${oid}:${rel}`),
     gitOk(root, ["diff-tree", "-r", "-z", "--no-commit-id", "--name-only", "--root", oid]),
   ])
   // A root commit is on the baseline exactly when the branch was unborn.
@@ -299,8 +300,7 @@ async function publishedCommitIssue(
     baseline === undefined ? parentIds.length === 0 : parentIds.join(" ") === baseline
   const exact =
     onBaseline &&
-    published.code === 0 &&
-    published.stdout.trim() === tree &&
+    published === tree &&
     paths
       .split("\0")
       .filter(Boolean)

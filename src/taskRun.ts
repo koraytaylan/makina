@@ -47,6 +47,7 @@ import {
   git,
   gitOk,
   mergeBranch,
+  resolveRevision,
   revParse,
   runCleanupSteps,
   serializedWorktree,
@@ -575,7 +576,7 @@ async function stopTask(context: TaskRunContext, cause: string): Promise<TaskOut
  */
 async function preserveInterruptedWork(context: TaskRunContext): Promise<void> {
   const { deps, task, worktree } = context
-  if ((await git(worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).code === 0) {
+  if ((await resolveRevision(worktree, "MERGE_HEAD")) !== undefined) {
     await gitOk(worktree, ["merge", "--abort"])
   }
   await restorePlanRecord(worktree, deps.plan.relPath)

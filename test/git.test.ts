@@ -22,6 +22,7 @@ import {
   mergeTree,
   parseWorktreeListing,
   repositoryRoot,
+  resolveRevision,
   revParse,
   runCleanupSteps,
   serializedWorktree,
@@ -280,6 +281,13 @@ test("untracked root host run state is local, while tracked or look-alike state 
   expect(await statusClean(root)).toBe(true)
   await writeFile(lock, "changed\n")
   expect(await statusClean(root)).toBe(false)
+})
+
+test("resolveRevision names an existing object and leaves a missing one undefined", async () => {
+  const { root } = await repository()
+  expect(await resolveRevision(root, "HEAD")).toBe(await revParse(root, "HEAD"))
+  expect(await resolveRevision(root, `${MISSING_OBJECT}^{commit}`)).toBeUndefined()
+  expect(await resolveRevision(root, "MERGE_HEAD")).toBeUndefined()
 })
 
 test("the repository root is found from a nested directory and refused outside a work tree", async () => {

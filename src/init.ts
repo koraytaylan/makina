@@ -3,7 +3,7 @@ import { homedir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { DEFAULT_BASE_BRANCH } from "./config.ts"
 import { isMissingFileError } from "./fsPath.ts"
-import { currentBranch, git, gitOk, MAKINA_DIR, tryRepositoryRoot } from "./git.ts"
+import { currentBranch, git, gitOk, MAKINA_DIR, resolveRevision, tryRepositoryRoot } from "./git.ts"
 import { PLAN_GUIDE } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
 
@@ -29,8 +29,7 @@ export async function initializeMakina(
   const { root, isRoot } = await initializationDirectory(directory, folder)
   // Explicit paths initialize that folder, not an enclosing repository.
   if (!isRoot) await gitOk(root, ["init", "-q", "-b", "main"])
-  const head = await git(root, ["rev-parse", "--verify", "HEAD"])
-  if (head.code !== 0) {
+  if ((await resolveRevision(root, "HEAD")) === undefined) {
     await gitOk(root, ["symbolic-ref", "HEAD", "refs/heads/main"])
     await gitOk(root, ["commit", "--allow-empty", "--only", "-m", "chore: initial commit"])
     await gitOk(root, ["switch", "-c", DEFAULT_BASE_BRANCH])

@@ -5,7 +5,7 @@ import {
   planRecordPrefix,
 } from "./executionContract.ts"
 import { lstatIfPresent } from "./fsPath.ts"
-import { git } from "./git.ts"
+import { git, resolveRevision } from "./git.ts"
 import { pendingTasks } from "./planChecks.ts"
 import { mapBounded } from "./sequential.ts"
 import type { ExecutionCheck, Plan } from "./types.ts"
@@ -58,7 +58,7 @@ export async function executionBaselineIssues(
     refs,
     INSPECTION_CONCURRENCY,
     async (ref) =>
-      (await git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{tree}`])).code === 0
+      (await resolveRevision(root, `${ref}^{tree}`)) !== undefined
         ? undefined
         : `execution baseline '${ref}' cannot be inspected; no cited source or fixture can be verified`,
     { parent: options.signal },
