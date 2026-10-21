@@ -5,7 +5,7 @@ import { join, relative, sep } from "node:path"
 import { PLAN_BRANCH_PREFIX, PLANNING_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { BUILD_KEY, buildRoot, SCRATCH_PREFIX } from "./execution.ts"
-import { isAbsentPathError, lstatIfPresent } from "./fsPath.ts"
+import { isAbsentPathError, lstatIfPresent, unlessAbsent } from "./fsPath.ts"
 import { git, gitCommonDir, gitOk, revParse, statusClean } from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
@@ -384,13 +384,11 @@ export async function realOrListedPath(path: string): Promise<string> {
   return (await resolvedPath(path)).path
 }
 
-async function resolvedPath(path: string): Promise<{ path: string; missing: boolean }> {
-  try {
-    return { path: await realpath(path), missing: false }
-  } catch (error) {
-    if (!isAbsentPathError(error)) throw error
-    return { path, missing: true }
-  }
+function resolvedPath(path: string): Promise<{ path: string; missing: boolean }> {
+  return unlessAbsent(
+    realpath(path).then((real) => ({ path: real, missing: false })),
+    { path, missing: true },
+  )
 }
 
 /**

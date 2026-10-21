@@ -1,7 +1,7 @@
 import type { Dirent, Stats } from "node:fs"
 import { readdir, stat } from "node:fs/promises"
 import { join, resolve } from "node:path"
-import { isAbsentPathError } from "./fsPath.ts"
+import { isAbsentPathError, unlessAbsent } from "./fsPath.ts"
 import { decimalArgumentPattern, PLAN_NUMBER_WIDTH, planDirectoryPattern } from "./patterns.ts"
 import { canonicalPlanNumber } from "./planNumbers.ts"
 import {
@@ -109,12 +109,7 @@ async function planDirectory(plansDir: string, entry: Dirent): Promise<boolean> 
 async function numberedPlan(root: string, arg: string): Promise<string | undefined> {
   const directory = plansDirPath(root)
   const wanted = canonicalPlanNumber(arg)
-  const entries = await readdir(directory, { withFileTypes: true }).catch((error: unknown) => {
-    if (isAbsentPathError(error)) {
-      return []
-    }
-    throw error
-  })
+  const entries = await unlessAbsent(readdir(directory, { withFileTypes: true }), [])
   const numbered = entries.filter(
     (entry) => canonicalPlanNumber(entry.name.slice(0, PLAN_NUMBER_WIDTH)) === wanted,
   )

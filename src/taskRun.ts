@@ -1,4 +1,4 @@
-import { lstat, readFile } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   type CheckoutState,
@@ -37,7 +37,7 @@ import {
   type TaskRunOptions,
   writeTaskStatus,
 } from "./factoryContext.ts"
-import { isAbsentPathError, pathPresent } from "./fsPath.ts"
+import { lstatIfPresent, pathPresent } from "./fsPath.ts"
 import { type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {
   branchExists,
@@ -1530,9 +1530,7 @@ async function conflictMarkerPaths(worktree: string, paths: string[]): Promise<s
  * is never decoded as text; every other read error propagates.
  */
 async function hasConflictMarkers(path: string): Promise<boolean> {
-  const info = await lstat(path).catch((error: unknown) => {
-    if (!isAbsentPathError(error)) throw error
-  })
+  const info = await lstatIfPresent(path)
   if (!info?.isFile()) return false
   const content = await readFile(path)
   if (content.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return false

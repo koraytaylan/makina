@@ -1,7 +1,7 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { errorCode } from "./errorMessage.ts"
-import { isAbsentPathError } from "./fsPath.ts"
+import { isAbsentPathError, unlessAbsent } from "./fsPath.ts"
 import {
   completeStatusPattern,
   factoryRunsHeadingPattern,
@@ -99,15 +99,8 @@ async function readRecordText(path: string): Promise<string | undefined | { unre
  * other failure (EACCES, EISDIR, EIO, ...) is rethrown so a writer never
  * overwrites a record it could not read.
  */
-async function readRecordOr<T>(path: string, fallback: T): Promise<string | T> {
-  try {
-    return await readFile(path, "utf8")
-  } catch (error) {
-    if (isAbsentPathError(error)) {
-      return fallback
-    }
-    throw error
-  }
+function readRecordOr<T>(path: string, fallback: T): Promise<string | T> {
+  return unlessAbsent(readFile(path, "utf8"), fallback)
 }
 
 /**

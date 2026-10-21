@@ -50,17 +50,25 @@ export function unlessMissing<T, F = undefined>(work: Promise<T>, fallback?: F):
 }
 
 /**
+ * Settle with `work`'s value, or with `fallback` (undefined when omitted) when
+ * it rejects with an error proving its path absent ({@link isAbsentPathError}:
+ * ENOENT or ENOTDIR); every other rejection, such as EACCES or EIO, propagates
+ * unchanged.
+ */
+export function unlessAbsent<T, F = undefined>(work: Promise<T>, fallback?: F): Promise<T | F> {
+  return work.catch((error: unknown) => {
+    if (!isAbsentPathError(error)) throw error
+    return fallback as F
+  })
+}
+
+/**
  * Status of `path` without following a final link, or undefined only when an
  * error proves it absent (`ENOENT`, or `ENOTDIR` for a non-directory parent
  * component); every other failure, such as `EACCES` or `EIO`, is rethrown.
  */
-export async function lstatIfPresent(path: string): Promise<Stats | undefined> {
-  try {
-    return await lstat(path)
-  } catch (error) {
-    if (isAbsentPathError(error)) return undefined
-    throw error
-  }
+export function lstatIfPresent(path: string): Promise<Stats | undefined> {
+  return unlessAbsent(lstat(path))
 }
 
 /**
@@ -69,14 +77,11 @@ export async function lstatIfPresent(path: string): Promise<Stats | undefined> {
  * "absent" branch on an unreadable path.
  * @throws {Error} Any other stat failure, such as EACCES or EIO.
  */
-export async function pathPresent(path: string): Promise<boolean> {
-  try {
-    await stat(path)
-    return true
-  } catch (error) {
-    if (isAbsentPathError(error)) return false
-    throw error
-  }
+export function pathPresent(path: string): Promise<boolean> {
+  return unlessAbsent(
+    stat(path).then(() => true),
+    false,
+  )
 }
 
 /**

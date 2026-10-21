@@ -8,6 +8,7 @@ import {
   isMissingFileError,
   PRIVATE_FILE_MODE,
   pathPresent,
+  unlessAbsent,
   unlessMissing,
   writeFileAtomic,
 } from "../src/fsPath.ts"
@@ -164,6 +165,21 @@ test("unlessMissing falls back only for a missing file and rethrows every other 
     })
     const denied = codedError("EACCES")
     await expect(unlessMissing(Promise.reject(denied), "")).rejects.toBe(denied)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("unlessAbsent falls back for a missing file or a non-directory parent and rethrows the rest", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-unless-absent-"))
+  try {
+    await writeFile(join(root, "present"), "content")
+    expect(await unlessAbsent(readFile(join(root, "present"), "utf8"), "")).toBe("content")
+    expect(await unlessAbsent(readFile(join(root, "absent"), "utf8"))).toBeUndefined()
+    // Unlike unlessMissing, a file used as a parent directory proves the path absent.
+    expect(await unlessAbsent(readdir(join(root, "present", "child")), [])).toEqual([])
+    const denied = codedError("EACCES")
+    await expect(unlessAbsent(Promise.reject(denied), "")).rejects.toBe(denied)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
