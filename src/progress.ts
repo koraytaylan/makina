@@ -67,9 +67,8 @@ export async function readFactoryActivity(
   }
 }
 
-function validActivity(value: unknown): value is FactoryActivity {
-  if (!isPlainRecord(value)) return false
-  const record = value
+function validActivity(record: unknown): record is FactoryActivity {
+  if (!isPlainRecord(record)) return false
   return (
     STAGES.has(String(record.stage)) &&
     typeof record.label === "string" &&

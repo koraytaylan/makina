@@ -216,14 +216,13 @@ function validateTaskGrain(value: unknown): void {
   }
 }
 
-function applyCaps(value: unknown, config: FactoryConfig): void {
-  if (value === undefined) {
+function applyCaps(caps: unknown, config: FactoryConfig): void {
+  if (caps === undefined) {
     return
   }
-  if (!isPlainRecord(value)) {
+  if (!isPlainRecord(caps)) {
     throw new ConfigError("factory.toml: caps must be a table")
   }
-  const caps = value
   for (const tomlKey of LEGACY_CAP_KEYS) {
     capValue(caps, tomlKey)
   }
@@ -253,10 +252,10 @@ export function parseGate(
   index: number,
   where = "factory.toml: gates",
 ): FactoryConfig["gates"][number] {
-  if (typeof gate !== "object" || gate === null) {
+  if (!isPlainRecord(gate)) {
     throw new ConfigError(`${where}[${index}] must be a table`)
   }
-  const { name, command, timeout_ms: timeoutMs, scope, inputs } = gate as Record<string, unknown>
+  const { name, command, timeout_ms: timeoutMs, scope, inputs } = gate
   if (typeof name !== "string" || name.trim() === "") {
     throw new ConfigError(`${where}[${index}] needs a non-empty name`)
   }
@@ -335,14 +334,13 @@ function applyGates(value: unknown, config: FactoryConfig): void {
   }
 }
 
-function applyModels(value: unknown, config: FactoryConfig): void {
-  if (value === undefined) {
+function applyModels(models: unknown, config: FactoryConfig): void {
+  if (models === undefined) {
     return
   }
-  if (!isPlainRecord(value)) {
+  if (!isPlainRecord(models)) {
     throw new ConfigError("factory.toml: models must be a table")
   }
-  const models = value
   // Legacy key: validated so a malformed value still fails closed, but implementation
   // roles always delegate, so its value is not retained.
   const spawn = models.spawn

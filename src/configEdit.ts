@@ -43,11 +43,10 @@ function validatedBaseBranch(value: unknown): string {
  * any value whose type could not be emitted as exactly one TOML scalar.
  * @throws {ConfigEditError} When the input is not an object of known, well-typed settings.
  */
-export function validatedConfigValues(values: unknown): ConfigValues {
-  if (!isPlainRecord(values)) {
+export function validatedConfigValues(input: unknown): ConfigValues {
+  if (!isPlainRecord(input)) {
     throw new ConfigEditError("settings must be an object")
   }
-  const input = values
   const unknown = Object.keys(input).find(
     (key) => !(CONFIG_EDIT_KEYS as readonly string[]).includes(key),
   )

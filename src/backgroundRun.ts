@@ -90,9 +90,8 @@ function autoResumePath(root: string, slug: string): string {
 /** Read a marker without treating malformed local state as a reason to resume. */
 export function readAutoResumeMarker(root: string, slug: string): AutoResumeMarker | undefined {
   try {
-    const value = JSON.parse(readFileSync(autoResumePath(root, slug), "utf8")) as unknown
-    if (!isPlainRecord(value)) return undefined
-    const record = value
+    const record = JSON.parse(readFileSync(autoResumePath(root, slug), "utf8")) as unknown
+    if (!isPlainRecord(record)) return undefined
     if (
       typeof record.at !== "number" ||
       !Number.isFinite(record.at) ||

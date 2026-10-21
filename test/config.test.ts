@@ -20,6 +20,7 @@ const modelsTableRefusal = /models must be a table/u
 const developerModelRefusal = /models\.developer must be a 'provider\/model' id/u
 const gateCommandRefusal = /needs a non-empty command/u
 const gateNameRefusal = /needs a non-empty name/u
+const gateTableRefusal = /^factory\.toml: gates\[0\] must be a table$/u
 const gateNulRefusal = /gates\[0\] \(proof\) command must not contain a NUL byte/u
 const invalidTomlRefusal = /is not valid TOML/u
 const reviewerIterationsCapRefusal = /caps\.reviewer_iterations must be an integer >= 1/u
@@ -322,4 +323,10 @@ test("a symlinked settings file is replaced at its real target, keeping the link
     expect(await readFactoryConfigText(root)).toBe("concurrency = 4\n")
     expect((await readdir(root)).sort()).toEqual([".makina", "shared.toml"])
   })
+})
+
+test("an array gate is refused as a non-table, not as a nameless gate", () => {
+  expect(() => parseFactoryConfig('gates = [["a", "b"]]')).toThrow(gateTableRefusal)
+  expect(() => parseGate(["a", "b"], 0)).toThrow(gateTableRefusal)
+  expect(() => parseGate(null, 0)).toThrow(gateTableRefusal)
 })
