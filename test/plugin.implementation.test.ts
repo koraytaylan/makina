@@ -687,7 +687,7 @@ test("a tool-call interruption does not abort the background run or discard its 
   expect(state.tasks.result.stage).toBe("done")
 })
 
-test("a dashboard stop request stops the background run at a boundary and resume completes", async () => {
+test("a dashboard stop request stops the background run and resume completes", async () => {
   await repository()
   const api = new CommandSessions()
   const { tool } = await command(api)
