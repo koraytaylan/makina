@@ -117,8 +117,7 @@ export async function startApprovalControl(
       disposed = true
       clearInterval(poll)
       parent.removeEventListener("abort", onParentAbort)
-      await removeApprovalFiles(repository, token, onCleanupFailure)
-      await pruneApprovalDirectory(repository)
+      await releaseApproval(repository, token, onCleanupFailure)
     },
   }
 }
@@ -176,7 +175,8 @@ export async function liveApprovals(checkout: string): Promise<ApprovalStopTarge
     tokens.map(async (token): Promise<ApprovalStopTarget | undefined> => {
       try {
         const state = await approvalLockState(repository, token)
-        if (state === "dead") await reapDeadApproval(repository, token)
+        // Only the owner writes its lock, so a dead owner's lock can never again be live.
+        if (state === "dead") await releaseApproval(repository, token, noop)
         return state === "live" ? { token } : undefined
       } catch (error) {
         return { token, lockError: errorMessage(error) }
@@ -215,30 +215,23 @@ export async function requestApprovalStop(checkout: string, token: string): Prom
 }
 
 /**
- * Best-effort removal of a dead owner's lock and marker. Only the owner writes its
- * lock, so a lock whose owner is gone can never again belong to a live approval.
- */
-async function reapDeadApproval(repository: string, token: string): Promise<void> {
-  await removeApprovalFiles(repository, token, noop)
-  await pruneApprovalDirectory(repository)
-}
-
-/**
  * Remove `token`'s lock, then its stop marker: the lock goes first (see
- * requestApprovalStop), and a failed step never skips the next one.
+ * requestApprovalStop), and a failed step never skips the next one. The
+ * per-repository directory is then pruned when no other approval keeps it.
  */
-function removeApprovalFiles(
+async function releaseApproval(
   repository: string,
   token: string,
   onCleanupFailure: CleanupFailure,
 ): Promise<void> {
-  return runCleanupSteps(
+  await runCleanupSteps(
     [
       ["remove approval lock", () => rm(lockPath(repository, token), { force: true })],
       ["remove stop marker", () => rm(approvalStopPath(repository, token), { force: true })],
     ],
     onCleanupFailure,
   )
+  await pruneApprovalDirectory(repository)
 }
 
 /** Leave no empty per-repository directory behind; another live approval's lock keeps it. */
