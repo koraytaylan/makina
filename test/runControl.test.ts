@@ -1,23 +1,43 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { stopRequestPath } from "../src/checkpoint.ts"
-import { parentAbortCause, startStopMonitor } from "../src/runControl.ts"
+import { compareCodeUnits } from "../src/compare.ts"
+import { parentAbortCause, type StopMonitor, startStopMonitor } from "../src/runControl.ts"
 import type { SessionApi } from "../src/sessions.ts"
+import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
-const dirs: string[] = []
+const SLUG = "0001-a"
+const scratch = scratchDirectories("makina-run-control-")
+/** Monitors started by the current test; disposal is idempotent, so a test may dispose early. */
+const monitors: StopMonitor[] = []
 
-afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+afterEach(() => {
+  for (const started of monitors.splice(0)) started.dispose()
 })
 
 async function fixture(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "makina-run-control-"))
-  dirs.push(root)
-  await mkdir(join(root, ".makina", "factory", "0001-a"), { recursive: true })
+  const root = await scratch()
+  await mkdir(join(root, ".makina", "factory", SLUG), { recursive: true })
   return root
+}
+
+/** Start a tracked monitor on {@link SLUG} with idle defaults that `overrides` replace. */
+function monitor(
+  root: string,
+  overrides: Partial<Parameters<typeof startStopMonitor>[0]> = {},
+): StopMonitor {
+  const started = startStopMonitor({
+    root,
+    slug: SLUG,
+    api: fakeApi([]),
+    sessions: new Set(),
+    log: () => undefined,
+    ...overrides,
+  })
+  monitors.push(started)
+  return started
 }
 
 function fakeApi(interrupts: string[]): SessionApi {
@@ -37,93 +57,56 @@ function aborted(signal: AbortSignal): Promise<void> {
 test("a chat stop marker interrupts every tracked session immediately and names its route", async () => {
   const root = await fixture()
   const interrupts: string[] = []
-  const sessions = new Set(["child-a", "child-b"])
-  const monitor = startStopMonitor({
-    root,
-    slug: "0001-a",
+  const { controller } = monitor(root, {
     api: fakeApi(interrupts),
-    sessions,
-    log: () => undefined,
+    sessions: new Set(["child-a", "child-b"]),
   })
-  try {
-    const stopped = aborted(monitor.controller.signal)
-    await writeFile(
-      stopRequestPath(root, "0001-a"),
-      `${JSON.stringify({ source: "chat", requestedAt: Date.now() })}\n`,
-    )
-    await within(stopped, "stop")
-    expect(interrupts.toSorted((left, right) => left.localeCompare(right))).toEqual([
-      "child-a",
-      "child-b",
-    ])
-    expect((monitor.controller.signal.reason as Error).message).toBe(
-      "stop requested from /makina-stop-plan",
-    )
-  } finally {
-    monitor.dispose()
-  }
+  const stopped = aborted(controller.signal)
+  await writeFile(
+    stopRequestPath(root, SLUG),
+    `${JSON.stringify({ source: "chat", requestedAt: Date.now() })}\n`,
+  )
+  await within(stopped, "stop")
+  expect(interrupts.toSorted(compareCodeUnits)).toEqual(["child-a", "child-b"])
+  expect((controller.signal.reason as Error).message).toBe("stop requested from /makina-stop-plan")
 })
 
 test("a legacy timestamp-only marker still stops the run without crediting the dashboard", async () => {
   const root = await fixture()
-  const monitor = startStopMonitor({
-    root,
-    slug: "0001-a",
-    api: fakeApi([]),
-    sessions: new Set(),
-    log: () => undefined,
-  })
-  try {
-    const stopped = aborted(monitor.controller.signal)
-    await writeFile(stopRequestPath(root, "0001-a"), "now\n")
-    await within(stopped, "stop")
-    expect((monitor.controller.signal.reason as Error).message).toBe(
-      "stop requested from an unattributed stop marker",
-    )
-  } finally {
-    monitor.dispose()
-  }
+  const { controller } = monitor(root)
+  const stopped = aborted(controller.signal)
+  await writeFile(stopRequestPath(root, SLUG), "now\n")
+  await within(stopped, "stop")
+  expect((controller.signal.reason as Error).message).toBe(
+    "stop requested from an unattributed stop marker",
+  )
 })
 
 test("a parent interruption interrupts sessions and preserves its cause", async () => {
   const root = await fixture()
   const interrupts: string[] = []
   const parent = new AbortController()
-  const sessions = new Set(["child-a"])
-  const monitor = startStopMonitor({
-    root,
-    slug: "0001-a",
+  const { controller } = monitor(root, {
     api: fakeApi(interrupts),
-    sessions,
+    sessions: new Set(["child-a"]),
     parentSignal: parent.signal,
-    log: () => undefined,
   })
-  try {
-    const stopped = aborted(monitor.controller.signal)
-    parent.abort(new Error("plugin unloaded"))
-    await within(stopped, "stop")
-    expect(interrupts).toEqual(["child-a"])
-    expect((monitor.controller.signal.reason as Error).message).toBe("plugin unloaded")
-  } finally {
-    monitor.dispose()
-  }
+  const stopped = aborted(controller.signal)
+  parent.abort(new Error("plugin unloaded"))
+  await within(stopped, "stop")
+  expect(interrupts).toEqual(["child-a"])
+  expect((controller.signal.reason as Error).message).toBe("plugin unloaded")
 })
 
 test("disposing a settled run stops observing new stop markers", async () => {
   const root = await fixture()
   const interrupts: string[] = []
-  const monitor = startStopMonitor({
-    root,
-    slug: "0001-a",
-    api: fakeApi(interrupts),
-    sessions: new Set(),
-    log: () => undefined,
-  })
-  monitor.dispose()
-  await writeFile(stopRequestPath(root, "0001-a"), "now\n")
+  const { controller, dispose } = monitor(root, { api: fakeApi(interrupts) })
+  dispose()
+  await writeFile(stopRequestPath(root, SLUG), "now\n")
   const observationWindowMs = 700
   await new Promise((resolve) => setTimeout(resolve, observationWindowMs))
-  expect(monitor.controller.signal.aborted).toBe(false)
+  expect(controller.signal.aborted).toBe(false)
   expect(interrupts).toEqual([])
 })
 
@@ -148,54 +131,31 @@ test("a hung host interrupt never defers aborting the run signal", async () => {
   } as unknown as SessionApi
   const sessions = new Set(["child-a", "child-b"])
   const parent = new AbortController()
-  const monitor = startStopMonitor({
-    root,
-    slug: "0001-a",
+  const { controller } = monitor(root, {
     api,
     sessions,
     parentSignal: parent.signal,
     log: (message) => logs.push(message),
     interruptTimeoutMs: HUNG_INTERRUPT_TIMEOUT_MS,
   })
-  try {
-    // Role cleanup untracks sessions once the signal aborts; the snapshot must already be taken.
-    monitor.controller.signal.addEventListener("abort", () => sessions.clear(), { once: true })
-    parent.abort(new Error("plugin unloaded"))
-    expect(monitor.controller.signal.aborted).toBe(true)
-    expect((monitor.controller.signal.reason as Error).message).toBe("plugin unloaded")
-    expect(interrupts.toSorted((left, right) => left.localeCompare(right))).toEqual([
-      "child-a",
-      "child-b",
-    ])
-    await new Promise((resolve) => setTimeout(resolve, HUNG_INTERRUPT_SETTLE_MS))
-    expect(cancelled.toSorted((left, right) => left.localeCompare(right))).toEqual([
-      "child-a",
-      "child-b",
-    ])
-    expect(logs.filter((line) => line.includes("timed out"))).toHaveLength(2)
-  } finally {
-    monitor.dispose()
-  }
+  // Role cleanup untracks sessions once the signal aborts; the snapshot must already be taken.
+  controller.signal.addEventListener("abort", () => sessions.clear(), { once: true })
+  parent.abort(new Error("plugin unloaded"))
+  expect(controller.signal.aborted).toBe(true)
+  expect((controller.signal.reason as Error).message).toBe("plugin unloaded")
+  expect(interrupts.toSorted(compareCodeUnits)).toEqual(["child-a", "child-b"])
+  await new Promise((resolve) => setTimeout(resolve, HUNG_INTERRUPT_SETTLE_MS))
+  expect(cancelled.toSorted(compareCodeUnits)).toEqual(["child-a", "child-b"])
+  expect(logs.filter((line) => line.includes("timed out"))).toHaveLength(2)
 })
 
 test("a parent string reason is preserved as the stop cause", async () => {
   const root = await fixture()
   const parent = new AbortController()
-  const monitor = startStopMonitor({
-    root,
-    slug: "0001-a",
-    api: fakeApi([]),
-    sessions: new Set(),
-    parentSignal: parent.signal,
-    log: () => undefined,
-  })
-  try {
-    parent.abort("host shutting down")
-    await within(aborted(monitor.controller.signal), "stop")
-    expect((monitor.controller.signal.reason as Error).message).toBe("host shutting down")
-  } finally {
-    monitor.dispose()
-  }
+  const { controller } = monitor(root, { parentSignal: parent.signal })
+  parent.abort("host shutting down")
+  await within(aborted(controller.signal), "stop")
+  expect((controller.signal.reason as Error).message).toBe("host shutting down")
 })
 
 test("an abort reason without a message still names a non-empty cause", () => {
