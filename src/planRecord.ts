@@ -9,7 +9,7 @@ import {
   readFrontmatter,
   withFrontmatter,
 } from "./plan.ts"
-import { TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
+import { PLAN_STATUS_DOCUMENT, TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { documentLineEnding, factoryRunsSections } from "./status.ts"
 import type { Checkpoint } from "./types.ts"
@@ -116,7 +116,7 @@ type DocumentKind = "plan" | "status" | "task" | "other"
 /** Plan-level progress documents, by their name inside the plan directory. */
 const NAMED_KINDS = new Map<string, DocumentKind>([
   ["PLAN.md", "plan"],
-  ["STATUS.md", "status"],
+  [PLAN_STATUS_DOCUMENT, "status"],
 ])
 
 /**

@@ -10,10 +10,19 @@ import { planDirectoryPattern } from "./patterns.ts"
 /** Repository-relative directory of every approved plan record; roles never write it during execution. */
 export const PLAN_RECORDS_ROOT = "docs/plans"
 /**
+ * File name of a plan's own status record inside its record directory; the
+ * cross-plan roll-up board inside {@link PLAN_RECORDS_ROOT} shares the name.
+ */
+export const PLAN_STATUS_DOCUMENT = "STATUS.md"
+/**
  * Documents every plan record directory must hold, in the canonical review
  * order; task packets under {@link TASK_PACKETS_DIRECTORY} follow them.
  */
-export const PLAN_DOCUMENTS: readonly string[] = ["PLAN.md", "ARCHITECTURE.md", "STATUS.md"]
+export const PLAN_DOCUMENTS: readonly string[] = [
+  "PLAN.md",
+  "ARCHITECTURE.md",
+  PLAN_STATUS_DOCUMENT,
+]
 /** Directory, relative to a plan's record directory, that holds its task packets. */
 export const TASK_PACKETS_DIRECTORY = "tasks"
 /** File name of one task packet, from the extension-free `file` a task carries. */
@@ -31,7 +40,7 @@ export function taskPacketRelPath(file: string): string {
  */
 export const PLAN_AUTHORIZATION_RECORD = "AUTHORIZATION.md"
 /** File name of the cross-plan completion roll-up board inside {@link PLAN_RECORDS_ROOT}. */
-const ROLLUP_FILE = "STATUS.md"
+const ROLLUP_FILE = PLAN_STATUS_DOCUMENT
 /** Repository-relative path of the cross-plan completion roll-up board. */
 export const PLAN_ROLLUP_RECORD = `${PLAN_RECORDS_ROOT}/${ROLLUP_FILE}`
 
@@ -48,6 +57,16 @@ export function plansDirPath(root: string): string {
 /** Absolute record directory of one plan in a checkout. */
 export function planDirPath(root: string, slug: string): string {
   return join(plansDirPath(root), slug)
+}
+
+/** Path of one plan's own status record inside its record directory `planDir`. */
+export function planStatusPath(planDir: string): string {
+  return join(planDir, PLAN_STATUS_DOCUMENT)
+}
+
+/** Repository-relative path of one plan's owner authorization record, with `/` separators. */
+export function planAuthorizationRelPath(relPath: string): string {
+  return `${relPath}/${PLAN_AUTHORIZATION_RECORD}`
 }
 
 /** Absolute path of one plan's owner authorization record, from its repository-relative directory. */

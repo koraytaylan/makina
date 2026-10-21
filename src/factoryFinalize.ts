@@ -13,6 +13,7 @@ import {
 import { integrationReview } from "./factoryIntegration.ts"
 import { pathPresent } from "./fsPath.ts"
 import {
+  type CleanupStep,
   commitAll,
   currentBranch,
   git,
@@ -20,13 +21,14 @@ import {
   LOCAL_FACTORY_SETTINGS,
   MAKINA_DIR,
   revParse,
+  runCleanupSteps,
   serializedWorktree,
   shortOid,
   statusClean,
 } from "./git.ts"
 import { integrationChecks } from "./planChecks.ts"
+import { PLAN_ROLLUP_RECORD, PLAN_STATUS_DOCUMENT, planStatusPath } from "./planPaths.ts"
 import { approvedPlanRef, planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
-import { forEachSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessions.ts"
 import { ROLLUP_COMPLETE, recordPlanRun, recordRollupRow, writeStatusMarker } from "./status.ts"
 import type { Checkpoint, FactoryConfig, Finding, Plan, Task } from "./types.ts"
@@ -231,7 +233,7 @@ async function recordPlanCompletion(
     join(integrationWorktree, plan.relPath),
     `completed ${runnable.length}/${runnable.length}${skipped.length > 0 ? `, ${skipped.length} gated skipped` : ""}; integration rounds ${integration.rounds}${followUps.length > 0 ? `; follow-ups (${followUps.length} minor integration finding(s)): ${followUps.join("; ")}` : ""}`,
   )
-  await writeStatusMarker(join(integrationWorktree, plan.relPath, "STATUS.md"), "completed")
+  await writeStatusMarker(planStatusPath(join(integrationWorktree, plan.relPath)), "completed")
   await writeStatusMarker(join(integrationWorktree, plan.relPath, "PLAN.md"), "completed")
   await recordRollupRow(
     integrationWorktree,
@@ -239,7 +241,7 @@ async function recordPlanCompletion(
     ROLLUP_COMPLETE,
     `${runnable.length}/${runnable.length}`,
   )
-  log("updated the docs/plans/STATUS.md roll-up row on the plan branch")
+  log(`updated the ${PLAN_ROLLUP_RECORD} roll-up row on the plan branch`)
   await commitAll(integrationWorktree, `chore: record completion of ${plan.slug}`)
 }
 
@@ -325,7 +327,7 @@ async function cleanUpLandedPlan(
   integrationWorktree: string,
 ): Promise<void> {
   const { root, plan } = deps
-  const steps: Array<[string, () => Promise<unknown>]> = [
+  const steps: CleanupStep[] = [
     [
       "integration checkout removal",
       () =>
@@ -338,13 +340,9 @@ async function cleanUpLandedPlan(
     ["integration build output cleanup", () => removeBuildDirectory(integrationWorktree)],
   ]
   // Branch deletion and worktree metadata pruning must follow the removal in order.
-  await forEachSequentially(steps, async ([label, step]) => {
-    try {
-      await step()
-    } catch (error) {
-      deps.log(`Factory ${plan.slug}: ${label} failed: ${errorMessage(error)}`)
-    }
-  })
+  await runCleanupSteps(steps, (label, error) =>
+    deps.log(`Factory ${plan.slug}: ${label} failed: ${errorMessage(error)}`),
+  )
 }
 
 /** One single-line `[severity] title (file)` entry per accepted minor finding, in review order. */
@@ -364,7 +362,7 @@ function singleLine(text: string): string {
 function followUpReport(findings: readonly Finding[], plan: Plan): string {
   const entries = followUpEntries(findings)
   if (entries.length === 0) return ""
-  return `; ${entries.length} minor follow-up(s) recorded in ${plan.relPath}/STATUS.md and the landing commit: ${entries.join("; ")}`
+  return `; ${entries.length} minor follow-up(s) recorded in ${plan.relPath}/${PLAN_STATUS_DOCUMENT} and the landing commit: ${entries.join("; ")}`
 }
 
 /** A landing commit body section listing accepted minor findings, or nothing when there are none. */

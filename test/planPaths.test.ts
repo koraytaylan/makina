@@ -5,6 +5,12 @@ import { join } from "node:path"
 import {
   canonicalCheckoutChild,
   PLAN_DOCUMENTS,
+  PLAN_ROLLUP_RECORD,
+  PLAN_STATUS_DOCUMENT,
+  planAuthorizationPath,
+  planAuthorizationRelPath,
+  planStatusPath,
+  rollupPath,
   TASK_PACKETS_DIRECTORY,
   taskPacketName,
   taskPacketRelPath,
@@ -68,4 +74,18 @@ test("task packets live as Markdown files directly under the plan's tasks direct
   expect(TASK_PACKETS_DIRECTORY).toBe("tasks")
   expect(taskPacketName("0101-add-proof")).toBe("0101-add-proof.md")
   expect(taskPacketRelPath("0101-add-proof")).toBe("tasks/0101-add-proof.md")
+})
+
+test("the plan status record, roll-up board and authorization record share one spelling each", () => {
+  expect(PLAN_STATUS_DOCUMENT).toBe("STATUS.md")
+  expect(PLAN_DOCUMENTS).toContain(PLAN_STATUS_DOCUMENT)
+  expect(PLAN_ROLLUP_RECORD).toBe("docs/plans/STATUS.md")
+  expect(planStatusPath(join("repo", "docs", "plans", "0001-a"))).toBe(
+    join("repo", "docs", "plans", "0001-a", "STATUS.md"),
+  )
+  expect(rollupPath("repo")).toBe(join("repo", "docs", "plans", "STATUS.md"))
+  expect(planAuthorizationRelPath("docs/plans/0001-a")).toBe("docs/plans/0001-a/AUTHORIZATION.md")
+  expect(planAuthorizationPath("repo", "docs/plans/0001-a")).toBe(
+    join("repo", "docs", "plans", "0001-a", "AUTHORIZATION.md"),
+  )
 })

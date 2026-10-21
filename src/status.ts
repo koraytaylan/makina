@@ -1,6 +1,5 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join } from "node:path"
 import { errorCode } from "./errorMessage.ts"
 import { isAbsentPathError } from "./fsPath.ts"
 import {
@@ -20,8 +19,10 @@ import {
 import { normalizePlanStatus, readFrontmatter, withFrontmatter } from "./plan.ts"
 import {
   PLAN_ROLLUP_RECORD,
+  PLAN_STATUS_DOCUMENT,
   planDirPath,
   planRecordDir,
+  planStatusPath,
   plansDirPath,
   rollupPath,
 } from "./planPaths.ts"
@@ -118,7 +119,7 @@ export function factoryRunsSections(text: string): FactoryRunsSections {
  * home-directory paths for portable records. Later sections stay untouched.
  */
 export async function recordPlanRun(planDir: string, line: string): Promise<void> {
-  const path = join(planDir, "STATUS.md")
+  const path = planStatusPath(planDir)
   let text = ""
   try {
     text = await readFile(path, "utf8")
@@ -194,7 +195,7 @@ function statusRecord(raw: string | undefined, status: PlanStatus | undefined): 
  * roll-up cell does; frontmatter values keep the canonical normalization.
  */
 export async function readPlanStatusRecord(planDir: string): Promise<PlanStatusRecord> {
-  const text = await readRecordText(join(planDir, "STATUS.md"))
+  const text = await readRecordText(planStatusPath(planDir))
   if (text === undefined) {
     return { kind: "absent" }
   }
@@ -226,17 +227,17 @@ export async function readPlanStatusMarker(planDir: string): Promise<PlanStatus 
 /** Why a plan's own STATUS.md yields no status, for a refusal; `undefined` when it does. */
 function planStatusRecordProblem(slug: string, record: PlanStatusRecord): string | undefined {
   if (record.kind === "unreadable") {
-    return `${slug}/STATUS.md is unreadable (${record.code})`
+    return `${slug}/${PLAN_STATUS_DOCUMENT} is unreadable (${record.code})`
   }
   if (record.kind !== "unrecognized") {
     return undefined
   }
   if (record.invalid === "frontmatter") {
-    return `${slug}/STATUS.md frontmatter is not valid YAML`
+    return `${slug}/${PLAN_STATUS_DOCUMENT} frontmatter is not valid YAML`
   }
   return record.raw === undefined
-    ? `${slug}/STATUS.md has no status`
-    : `${slug}/STATUS.md status '${record.raw}' is not a recognized plan status`
+    ? `${slug}/${PLAN_STATUS_DOCUMENT} has no status`
+    : `${slug}/${PLAN_STATUS_DOCUMENT} status '${record.raw}' is not a recognized plan status`
 }
 
 /**
@@ -442,7 +443,7 @@ export async function recordRollupRow(
   }
   // Board present but no row for this plan: add one inside the table so the
   // two records stay aligned at completion.
-  const row = `| ${number} | ${slug} | ${status} | ${tasks} | — | [status](${slug}/STATUS.md) |`
+  const row = `| ${number} | ${slug} | ${status} | ${tasks} | — | [status](${slug}/${PLAN_STATUS_DOCUMENT}) |`
   await writeFile(path, boardWithRow(text, row))
 }
 
@@ -487,7 +488,7 @@ export async function assessPlanCompletion(
     // an existing STATUS.md is never reported missing, only its unrecognized status.
     const absent: string[] = []
     if (record.kind === "absent") {
-      absent.push(`${slug}/STATUS.md`)
+      absent.push(`${slug}/${PLAN_STATUS_DOCUMENT}`)
     }
     if (location.kind === "missing") {
       absent.push(PLAN_ROLLUP_RECORD)
@@ -506,7 +507,7 @@ export async function assessPlanCompletion(
       own,
       rollup,
       completed: false,
-      detail: `${slug} is unaligned: STATUS.md says '${own}' but the roll-up row says '${rollup}'`,
+      detail: `${slug} is unaligned: ${PLAN_STATUS_DOCUMENT} says '${own}' but the roll-up row says '${rollup}'`,
     }
   }
   return { own, rollup, completed: own === "completed", detail: `${slug} is '${own}'` }

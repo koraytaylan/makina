@@ -1,6 +1,6 @@
 import { dirname, join, relative } from "node:path"
 import { pathPresent } from "./fsPath.ts"
-import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
+import { PLAN_AUTHORIZATION_RECORD, planAuthorizationPath } from "./planPaths.ts"
 import { canonicalTouch, REPOSITORY_ROOT } from "./touchClaims.ts"
 import {
   type Finding,
@@ -471,7 +471,7 @@ ${input.diff}
 # Plan documents (read them)
 - ${join(input.worktree, input.plan.relPath, "PLAN.md")}
 - ${join(input.worktree, input.plan.relPath, "ARCHITECTURE.md")}
-- ${join(input.worktree, input.plan.relPath, PLAN_AUTHORIZATION_RECORD)} (owner authorization record; read when present)
+- ${planAuthorizationPath(input.worktree, input.plan.relPath)} (owner authorization record; read when present)
 
 # Owner-authorized plan amendments
 The plan owner may explicitly authorize an amendment to a protected plan record through the invoking conversation; the host records the exact authorization in ${PLAN_AUTHORIZATION_RECORD} and aligns the saved baseline. An authorized amendment is part of the approved plan for this review and supersedes the earlier criterion it replaces. Do not report the amendment itself as a finding or demand the superseded criterion; verify the implementation against the amended record. If a required plan change is not covered there, stop for repair instead of inventing or waiving a criterion.

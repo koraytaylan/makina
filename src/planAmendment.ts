@@ -20,7 +20,7 @@ import { git, gitOk, revParse, shortOid } from "./git.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
 import { loadPlan } from "./plan.ts"
 import { integrationChecks } from "./planChecks.ts"
-import { PLAN_AUTHORIZATION_RECORD, planAuthorizationPath } from "./planPaths.ts"
+import { planAuthorizationPath, planAuthorizationRelPath } from "./planPaths.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import { planAmendmentPacket } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
@@ -72,7 +72,7 @@ export async function protectedRecordBlock(options: {
       deps,
       round,
       title,
-      `the approved plan revision ${shortOid(approved)} has no owner authorization record at ${planAuthorizationRelPath(deps.plan)}`,
+      `the approved plan revision ${shortOid(approved)} has no owner authorization record at ${planAuthorizationRelPath(deps.plan.relPath)}`,
     )
   }
   await recordAmendmentEscalation({ deps, checkpoint, round, progress }, title)
@@ -155,11 +155,6 @@ async function blockedPlanAmendment(
   return { kind: "blocked", detail }
 }
 
-/** The plan owner's authorization record, relative to the repository root. */
-function planAuthorizationRelPath(plan: Pick<Plan, "relPath">): string {
-  return `${plan.relPath}/${PLAN_AUTHORIZATION_RECORD}`
-}
-
 /**
  * Whether the approved plan revision already carries a non-blank owner
  * authorization record. Only the plan owner, through host-owned approval or
@@ -170,7 +165,10 @@ async function approvedAuthorizationExists(
   plan: Pick<Plan, "relPath">,
   approvedRef: string,
 ): Promise<boolean> {
-  const record = await git(worktree, ["show", `${approvedRef}:${planAuthorizationRelPath(plan)}`])
+  const record = await git(worktree, [
+    "show",
+    `${approvedRef}:${planAuthorizationRelPath(plan.relPath)}`,
+  ])
   return record.code === 0 && record.stdout.trim() !== ""
 }
 
@@ -276,7 +274,7 @@ async function settlePlanAmendment(
     await restorePlanRecord(integrationWorktree, plan.relPath)
     return {
       report,
-      rejected: `the architect edited the read-only owner authorization record ${planAuthorizationRelPath(plan)}, so the amendment was discarded uncommitted`,
+      rejected: `the architect edited the read-only owner authorization record ${planAuthorizationRelPath(plan.relPath)}, so the amendment was discarded uncommitted`,
     }
   }
   if (!(await stagePlanAmendment(integrationWorktree, plan.relPath))) return { report }
@@ -334,7 +332,7 @@ async function authorizationRecordChanged(
     "-z",
     "--untracked-files=all",
     "--",
-    planAuthorizationRelPath(plan),
+    planAuthorizationRelPath(plan.relPath),
   ])
   return status !== ""
 }
