@@ -1690,7 +1690,18 @@ test.each(["user plan edit", "advanced base", "switched branch"])(
         return verdictReply("ACCEPT")
       },
     })
-    await expect(h.run()).rejects.toThrow("Base checkout changed during implementation")
+    const refusal = await h.run().catch((error: unknown) => String(error))
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    if (!checkpoint) throw new Error("missing fixture checkpoint")
+    const refusals: Record<string, string> = {
+      "user plan edit": `refused: base checkout ${h.root} has uncommitted changes`,
+      "advanced base": `refused: main moved from the run's base ${shortOid(checkpoint.base)} to `,
+      "switched branch": `refused: base checkout ${h.root} is on branch user-branch, not main`,
+    }
+    const expected = refusals[kind] ?? `unknown landing-base case ${kind}`
+    expect(refusal).toContain(expected)
+    expect(refusal).toContain("preserving user work and the unlanded plan branch")
+    expect(checkpoint.failureReason).toContain(expected)
     if (kind === "user plan edit") {
       expect(await readFile(join(h.root, PLAN_RECORD_PATH, "PLAN.md"), "utf8")).toBe(
         "User edit: preserve me.\n",
@@ -1700,9 +1711,8 @@ test.each(["user plan edit", "advanced base", "switched branch"])(
       expect(await gitOk(h.root, ["log", "-1", "--format=%s"])).toContain("user advanced base")
     if (kind === "switched branch")
       expect(await gitOk(h.root, ["branch", "--show-current"])).toBe("user-branch\n")
-    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
-    expect(checkpoint?.phase).toBe("failed")
-    expect(Object.values(checkpoint?.tasks ?? {}).every((task) => task.stage === "done")).toBe(true)
+    expect(checkpoint.phase).toBe("failed")
+    expect(Object.values(checkpoint.tasks).every((task) => task.stage === "done")).toBe(true)
     expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
   },
 )

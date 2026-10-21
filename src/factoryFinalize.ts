@@ -124,8 +124,6 @@ async function taskPoolResult(
     await saveCheckpoint(root, checkpoint)
     return `failed: ${cause} — refusing to complete ${plan.slug}`
   }
-  checkpoint.failureReason = `task(s) ${failed.join(", ")} did not complete`
-  await saveCheckpoint(root, checkpoint)
   const blocked = runnable
     .filter((task) => statuses.get(task.id) !== "done" && !failed.includes(task.id))
     .map((task) => task.id)
@@ -133,7 +131,12 @@ async function taskPoolResult(
     const reason = checkpoint.tasks[id]?.failureReason
     return reason ? [`${id}: ${reason}`] : []
   })
-  return `failed: task(s) ${failed.join(", ")} did not complete${blocked.length > 0 ? `; task(s) ${blocked.join(", ")} were blocked by them` : ""} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerunning /makina-implement to retry the failed ones${reasons.length > 0 ? `\n${reasons.join("\n")}` : ""}`
+  // The checkpoint, dashboard and chat report name the same one-line cause; only the
+  // chat report adds the rerun advice.
+  const cause = `task(s) ${failed.join(", ")} did not complete${blocked.length > 0 ? `; task(s) ${blocked.join(", ")} were blocked by them` : ""}${reasons.length > 0 ? `; ${reasons.join("; ")}` : ""}`
+  checkpoint.failureReason = cause
+  await saveCheckpoint(root, checkpoint)
+  return `failed: ${cause} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerunning /makina-implement to retry the failed ones`
 }
 
 /**
@@ -296,15 +299,34 @@ async function recordPlanCompletion(
   return commitAll(integrationWorktree, `chore: record completion of ${plan.slug}`)
 }
 
-/** A long implementation must never discard user edits or land against a different base checkout. */
+/** What every landing-base refusal keeps, so the user knows nothing was discarded or landed. */
+const LANDING_BASE_PRESERVED = "preserving user work and the unlanded plan branch"
+
+/**
+ * A long implementation must never discard user edits or land against a
+ * different base checkout. Each condition is checked in turn and refused with
+ * its own cause, so the user knows whether to switch back, commit or stash
+ * edits, or start stopped-run recovery for a moved base.
+ * @throws {Error} When the base checkout is on another branch or a detached
+ * HEAD, has moved from the run's base, or has uncommitted changes.
+ */
 async function assertLandingBase(deps: FactoryDeps, checkpoint: Checkpoint): Promise<void> {
-  if (
-    (await currentBranch(deps.root)) !== deps.config.baseBranch ||
-    (await revParse(deps.root, "HEAD")) !== checkpoint.base ||
-    !(await statusClean(deps.root))
-  ) {
+  const { root, config } = deps
+  const branch = await currentBranch(root)
+  if (branch !== config.baseBranch) {
     throw new Error(
-      "Base checkout changed during implementation; preserving user work and the unlanded plan branch",
+      `refused: base checkout ${root} is on ${branch ? `branch ${branch}` : "a detached HEAD"}, not ${config.baseBranch}; ${LANDING_BASE_PRESERVED}`,
+    )
+  }
+  const head = await revParse(root, "HEAD")
+  if (head !== checkpoint.base) {
+    throw new Error(
+      `refused: ${config.baseBranch} moved from the run's base ${shortOid(checkpoint.base)} to ${shortOid(head)} during implementation; ${LANDING_BASE_PRESERVED}`,
+    )
+  }
+  if (!(await statusClean(root))) {
+    throw new Error(
+      `refused: base checkout ${root} has uncommitted changes; ${LANDING_BASE_PRESERVED}`,
     )
   }
 }
