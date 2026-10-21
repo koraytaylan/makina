@@ -1,0 +1,54 @@
+import { expect, test } from "bun:test"
+import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "../src/excerpt.ts"
+
+/** A small bound that still holds the omission marker and some kept text on each side. */
+const SMALL_LIMIT = 40
+const OMISSION_MARKER = /\.\.\.\[(\d+) characters omitted\]\.\.\./u
+const PAIR = "\u{1F600}"
+
+test("text within the bound is returned unchanged", () => {
+  expect(excerpt("", SMALL_LIMIT)).toBe("")
+  const exact = "x".repeat(SMALL_LIMIT)
+  expect(excerpt(exact, SMALL_LIMIT)).toBe(exact)
+  const summary = "COMPLETE ".repeat(MAX_ROLE_SUMMARY_CHARACTERS / "COMPLETE ".length)
+  expect(excerpt(summary, MAX_ROLE_SUMMARY_CHARACTERS)).toBe(summary)
+})
+
+test("over-limit text keeps an equal head and tail around an exact omission marker", () => {
+  const text = `${"h".repeat(SMALL_LIMIT)}${"m".repeat(SMALL_LIMIT)}${"t".repeat(SMALL_LIMIT)}`
+  const quoted = excerpt(text, SMALL_LIMIT)
+  expect(quoted.length).toBeLessThanOrEqual(SMALL_LIMIT)
+  const match = OMISSION_MARKER.exec(quoted)
+  expect(match).not.toBeNull()
+  const head = quoted.slice(0, match?.index)
+  const tail = quoted.slice((match?.index ?? 0) + (match?.[0].length ?? 0))
+  expect(head.length).toBeGreaterThan(0)
+  expect(head.length).toBe(tail.length)
+  expect(text.startsWith(head)).toBe(true)
+  expect(text.endsWith(tail)).toBe(true)
+  expect(Number(match?.[1])).toBe(text.length - head.length - tail.length)
+})
+
+test("a cut next to a surrogate pair omits the whole pair instead of splitting it", () => {
+  const plain = "a".repeat(SMALL_LIMIT * 2)
+  const kept = excerpt(plain, SMALL_LIMIT).indexOf("...")
+  // Put a pair across the head cut and another across the tail cut.
+  const text = `${"a".repeat(kept - 1)}${PAIR}${"b".repeat(SMALL_LIMIT * 2)}${PAIR}${"c".repeat(kept - 1)}`
+  const quoted = excerpt(text, SMALL_LIMIT)
+  expect(quoted.length).toBeLessThanOrEqual(SMALL_LIMIT)
+  expect(quoted).toStartWith("a".repeat(kept - 1))
+  expect(quoted).toEndWith("c".repeat(kept - 1))
+  expect(quoted).not.toContain(PAIR)
+  // No lone surrogate survives either cut.
+  expect(quoted.isWellFormed()).toBe(true)
+  const omitted = Number(OMISSION_MARKER.exec(quoted)?.[1])
+  expect(omitted).toBe(text.length - (kept - 1) * 2)
+})
+
+test("a pair wholly inside the kept head and tail is preserved", () => {
+  const text = `${PAIR}${"m".repeat(SMALL_LIMIT * 2)}${PAIR}`
+  const quoted = excerpt(text, SMALL_LIMIT)
+  expect(quoted).toStartWith(PAIR)
+  expect(quoted).toEndWith(PAIR)
+  expect(quoted.isWellFormed()).toBe(true)
+})

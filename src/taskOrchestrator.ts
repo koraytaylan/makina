@@ -5,6 +5,7 @@ import {
   sameCheckout,
 } from "./checkoutSnapshot.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { finishTrackedSession, spawnTrackedSession } from "./factoryContext.ts"
 import { shortOid } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
@@ -22,10 +23,8 @@ import {
 import type { Gate, TaskCheckpoint } from "./types.ts"
 import { readOnlyArchitectRules } from "./verification.ts"
 
-/** Bound supplemental coordinator instructions and role summaries independently of task duration. */
+/** Bound supplemental coordinator instructions independently of task duration. */
 export const TASK_INSTRUCTIONS_LIMIT = 4000
-/** Role summaries share the task coordinator's instruction bound. */
-export const MAX_ROLE_SUMMARY_CHARACTERS = TASK_INSTRUCTIONS_LIMIT
 
 /** An active task conversation that drives its own scoped tools and owns its role children. */
 export interface TaskOrchestrator {
@@ -330,7 +329,7 @@ async function consultArchitect(
   }
   await assertReadOnlyConsultation(entry, before, turnError)
   if ("error" in outcome) throw outcome.error
-  return outcome.reply.slice(0, MAX_ROLE_SUMMARY_CHARACTERS)
+  return excerpt(outcome.reply, MAX_ROLE_SUMMARY_CHARACTERS)
 }
 
 /** A settled promise's value, or its rejection as data. */
@@ -421,7 +420,7 @@ export async function finishTaskOrchestrator(
   await roleMilestone(
     task.api,
     task.parentId,
-    `Task ${task.slug} ${stage}: ${outcome.detail}\n${summary.slice(0, MAX_ROLE_SUMMARY_CHARACTERS)}${warnings.length > 0 ? `\nTask activity warning(s): ${warnings.join("; ")}` : ""}`,
+    `Task ${task.slug} ${stage}: ${outcome.detail}\n${excerpt(summary, MAX_ROLE_SUMMARY_CHARACTERS)}${warnings.length > 0 ? `\nTask activity warning(s): ${warnings.join("; ")}` : ""}`,
     { childSessionID: task.id, task: task.slug, role: "orchestrator", stage },
   )
 }

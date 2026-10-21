@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util"
 import { frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { excerpt } from "./excerpt.ts"
 import {
   EXECUTION_DIRECTORY,
   EXECUTION_FIXTURE_DIRECTORY,
@@ -81,8 +82,6 @@ const LABELED_SEVERITY = new RegExp(
 const CORRECTABLE_FINDING_KEYS = new Set(["severity", "plan"])
 // Bound a role reply quoted in an error; head and tail keep its opening and final status line.
 const MAX_REPLY_EXCERPT_CHARACTERS = 2000
-// An over-limit excerpt keeps two equal parts: the head and the tail.
-const EXCERPT_PARTS = 2
 
 /**
  * Quote a role reply in a host error without flooding the chat: replies within
@@ -90,10 +89,7 @@ const EXCERPT_PARTS = 2
  * tail (where the BLOCKED/COMPLETE status line usually is) around an explicit marker.
  */
 export function replyExcerpt(reply: string): string {
-  if (reply.length <= MAX_REPLY_EXCERPT_CHARACTERS) return reply
-  const kept = Math.floor(MAX_REPLY_EXCERPT_CHARACTERS / EXCERPT_PARTS)
-  const omitted = reply.length - kept * EXCERPT_PARTS
-  return `${reply.slice(0, kept)}...[${omitted} characters omitted]...${reply.slice(-kept)}`
+  return excerpt(reply, MAX_REPLY_EXCERPT_CHARACTERS)
 }
 
 /**

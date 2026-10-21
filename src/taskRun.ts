@@ -9,6 +9,7 @@ import {
 import { saveCheckpoint, taskBranchName, taskState, taskWorktreePath } from "./checkpoint.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { removeBuildDirectory } from "./execution.ts"
 import {
   assertOwnedBranchCheckout,
@@ -78,7 +79,6 @@ import {
 import {
   driveTaskOrchestrator,
   finishTaskOrchestrator,
-  MAX_ROLE_SUMMARY_CHARACTERS,
   orchestratorStage,
   type TaskDriver,
   type TaskOrchestrator,
@@ -430,7 +430,7 @@ async function developTask(
   await roleMilestone(
     api,
     invokingSessionID,
-    `${role === "architect" ? "Architect" : "Developer"} ${task.id}:\n${reply.slice(0, MAX_ROLE_SUMMARY_CHARACTERS)}`,
+    `${role === "architect" ? "Architect" : "Developer"} ${task.id}:\n${excerpt(reply, MAX_ROLE_SUMMARY_CHARACTERS)}`,
     {
       childSessionID: context.developerSessionId,
       task: task.id,

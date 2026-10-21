@@ -1,0 +1,56 @@
+/**
+ * Bounded quoting of model-authored text in host reports, errors and tool
+ * results: an over-limit text keeps both its opening and its end, where a
+ * role's BLOCKED/COMPLETE status line usually is, around an explicit marker.
+ */
+
+/** An over-limit excerpt keeps two equal parts: the head and the tail. */
+const EXCERPT_PARTS = 2
+const HIGH_SURROGATE_FIRST = 0xd8_00
+const HIGH_SURROGATE_LAST = 0xdb_ff
+const LOW_SURROGATE_FIRST = 0xdc_00
+const LOW_SURROGATE_LAST = 0xdf_ff
+
+function omissionMarker(omitted: number): string {
+  return `...[${omitted} characters omitted]...`
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= HIGH_SURROGATE_FIRST && code <= HIGH_SURROGATE_LAST
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= LOW_SURROGATE_FIRST && code <= LOW_SURROGATE_LAST
+}
+
+/** Whether a cut before UTF-16 index `index` of `text` would split a surrogate pair. */
+function splitsSurrogatePair(text: string, index: number): boolean {
+  return (
+    index > 0 &&
+    index < text.length &&
+    isHighSurrogate(text.charCodeAt(index - 1)) &&
+    isLowSurrogate(text.charCodeAt(index))
+  )
+}
+
+/** Bound on one role reply or report quoted in a host summary or tool result. */
+export const MAX_ROLE_SUMMARY_CHARACTERS = 4000
+
+/**
+ * Quote `text` within `limit` UTF-16 code units: text that fits is returned
+ * unchanged; longer text keeps an equal head and tail around a
+ * `...[N characters omitted]...` marker counting exactly the removed code
+ * units, so the whole excerpt, marker included, stays within `limit` whenever
+ * `limit` can hold the marker at all. A cut never splits a surrogate pair: the
+ * pair is omitted whole, so either part may be one code unit shorter.
+ */
+export function excerpt(text: string, limit: number): string {
+  if (text.length <= limit) return text
+  // The marker for the whole text's length is at least as long as the real one.
+  const kept = Math.max(0, Math.floor((limit - omissionMarker(text.length).length) / EXCERPT_PARTS))
+  const headEnd = splitsSurrogatePair(text, kept) ? kept - 1 : kept
+  const tailStart = text.length - kept
+  const tailFrom = splitsSurrogatePair(text, tailStart) ? tailStart + 1 : tailStart
+  const omitted = tailFrom - headEnd
+  return `${text.slice(0, headEnd)}${omissionMarker(omitted)}${text.slice(tailFrom)}`
+}

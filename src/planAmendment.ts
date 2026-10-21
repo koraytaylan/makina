@@ -3,6 +3,7 @@ import { type CheckoutState, checkoutState, restoreCheckout } from "./checkoutSn
 import { saveCheckpoint } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import {
   type FactoryDeps,
   finishTrackedSession,
@@ -26,7 +27,6 @@ import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import { planAmendmentPacket } from "./prompts.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { isSessionLostError, promptAndExtract, roleMilestone } from "./sessions.ts"
-import { MAX_ROLE_SUMMARY_CHARACTERS } from "./taskOrchestrator.ts"
 import type { Checkpoint, Finding, IntegrationProgress, Plan } from "./types.ts"
 import { findingPath } from "./verdict.ts"
 
@@ -108,7 +108,7 @@ export async function protectedRecordBlock(options: {
     deps,
     round,
     title,
-    `the architect made no authorized plan-record change${amended.report.trim() ? `: ${amended.report.slice(0, MAX_ROLE_SUMMARY_CHARACTERS)}` : ""}`,
+    `the architect made no authorized plan-record change${amended.report.trim() ? `: ${excerpt(amended.report, MAX_ROLE_SUMMARY_CHARACTERS)}` : ""}`,
   )
 }
 
