@@ -1064,6 +1064,64 @@ test("an unconfirmed coordinator finish keeps the verified task failure's record
   ).toBe(true)
 })
 
+test(
+  "an unconfirmed coordinator finish stays tracked so a later stop interrupts it again",
+  async () => {
+    const h = await harness(
+      "unconfirmed-coordinator-tracked",
+      "true",
+      {
+        develop: async ({ prompt }) => {
+          if (prompt.includes("# Task 0102-")) {
+            // The independent task runs after 0101 failed with an unconfirmed coordinator finish.
+            const attempts = coordinatorInterrupts
+            await requestStop(h.root, "0001-add-math-module", "dashboard")
+            await pollUntil(() => coordinatorInterrupts > attempts, Date.now() + INTERRUPT_WAIT_MS)
+          }
+          return devWork(prompt)
+        },
+        review: async ({ prompt }) => {
+          if (prompt.includes("0101-add-math-functions"))
+            await writeFile(
+              join(checkoutOf(prompt), "src/mathmod.ts"),
+              "unverified reviewer edit\n",
+            )
+          return verdictReply("ACCEPT")
+        },
+        integration: ACCEPT,
+      },
+      { independent: true },
+    )
+    let coordinatorInterrupts = 0
+    const coordinators = (): string[] =>
+      h.api.created.flatMap((entry, index) =>
+        String(entry.title).startsWith("Task orchestrator: 0101-add-math-functions")
+          ? [`child-${index + 1}`]
+          : [],
+      )
+    const interrupt = h.api.interrupt.bind(h.api)
+    const stub = spyOn(h.api, "interrupt").mockImplementation((input) => {
+      if (!coordinators().includes(input.sessionID)) return interrupt(input)
+      coordinatorInterrupts++
+      return Promise.reject(new Error("coordinator cancellation unavailable"))
+    })
+    let result: string
+    try {
+      result = await h.run()
+    } finally {
+      stub.mockRestore()
+    }
+    expect(result).toStartWith("stopped safely:")
+    expect(
+      (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]?.stage,
+    ).toBe("failed")
+    // The drive's own finish was unconfirmed, so the kill switch still targets the coordinator.
+    expect(coordinatorInterrupts).toBeGreaterThanOrEqual(2)
+    expect(h.logs).toContainEqual(expect.stringContaining("stop interrupt for "))
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 test("an unconfirmed coordinator finish after a landed task reaches the run instead of acceptance", async () => {
   const h = await harness("unconfirmed-coordinator-landed", "true", {
     develop: DEVELOP,

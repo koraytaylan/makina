@@ -372,7 +372,7 @@ test("a confirmed finish after a turn leaves the turn's outcome to its caller", 
   expect(untracked).toEqual(["role", "role"])
 })
 
-test("an unconfirmed finish after a successful turn rethrows the cleanup failure unchanged", async () => {
+test("an unconfirmed finish after a successful turn rethrows the cleanup failure and stays tracked", async () => {
   const { deps, untracked } = finishDeps(false)
   const failure = await finishAfterTurn(deps, "parent", "role", { value: "report" }).then(
     () => undefined,
@@ -380,7 +380,8 @@ test("an unconfirmed finish after a successful turn rethrows the cleanup failure
   )
   expect(failure).not.toBeInstanceOf(AggregateError)
   expect(errorMessage(failure)).toContain("host interrupt rejected")
-  expect(untracked).toEqual(["role"])
+  // A session whose finish is unconfirmed may still run, so a later stop must still interrupt it.
+  expect(untracked).toEqual([])
 })
 
 test("an unconfirmed finish after a failed turn names both causes without a recoverable cause", async () => {

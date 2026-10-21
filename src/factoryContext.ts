@@ -394,17 +394,18 @@ export async function spawnTrackedSession(
   return id
 }
 
-/** Finish and unregister a role session after its host turn is cancelled. */
+/**
+ * Finish a role session after its host turn is cancelled, unregistering it only
+ * once the finish is confirmed; an unconfirmed finish stays tracked so a later
+ * stop still interrupts a session that may be running.
+ */
 export async function finishTrackedSession(
   deps: TrackedSessionDeps,
   parentId: string,
   sessionId: string,
 ): Promise<void> {
-  try {
-    await finishRoleSession(deps.api, parentId, sessionId)
-  } finally {
-    deps.untrackSession?.(sessionId)
-  }
+  await finishRoleSession(deps.api, parentId, sessionId)
+  deps.untrackSession?.(sessionId)
 }
 
 /**

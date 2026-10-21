@@ -191,8 +191,9 @@ export async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promi
  * coordinator session with a fresh one bound to the persisted task stage.
  * Replacements draw from the same task-level session-recovery budget as stage
  * restarts, are parented to the invoking chat with the run-level session API,
- * and never start after a run stop. Each coordinator is untracked once its
- * drive settles, because the drive has already finished its session.
+ * and never start after a run stop. A coordinator is untracked only once its
+ * drive confirms the session finished; an unconfirmed finish stays in the stop
+ * monitor's set so a later kill switch still interrupts it.
  * @returns The verified outcome with any unconfirmed coordinator finish as its `cleanupError`.
  */
 function driveFreshOrchestrators(
@@ -211,14 +212,11 @@ function driveFreshOrchestrators(
     try {
       // An unconfirmed coordinator finish is returned with the verified outcome; runTask
       // keeps a recorded failure's cause and still fails a landed task closed.
-      return await driveTaskOrchestrator(orchestrator, createTaskDriver(context))
+      const result = await driveTaskOrchestrator(orchestrator, createTaskDriver(context))
+      if (result.cleanupError === undefined) deps.untrackSession?.(orchestrator.id)
+      return result
     } catch (caught) {
-      // A driver failure after a confirmed coordinator finish is judged and reported as
-      // itself; one whose finish also failed stays combined and is never recoverable.
-      const error =
-        caught instanceof TaskOrchestratorFailure && caught.coordinatorFinished
-          ? caught.cause
-          : caught
+      const error = confirmedDriveError(deps, orchestrator.id, caught)
       // A deleted coordinator is a host-state failure, not a task failure; a landed or
       // recorded-failed task is terminal and never restarts in a fresh coordinator.
       const recoveries = tstate.transientRetries + 1
@@ -239,10 +237,19 @@ function driveFreshOrchestrators(
       await removeDeveloper(context)
       context.deps = deps
       return REPEAT
-    } finally {
-      deps.untrackSession?.(orchestrator.id)
     }
   })
+}
+
+/**
+ * A coordinator drive failure to judge: one after a confirmed coordinator
+ * finish is untracked and judged as its driver error; one whose finish also
+ * failed stays combined, tracked for the stop monitor and never recoverable.
+ */
+function confirmedDriveError(deps: FactoryDeps, orchestratorId: string, caught: unknown): unknown {
+  if (!(caught instanceof TaskOrchestratorFailure && caught.coordinatorFinished)) return caught
+  deps.untrackSession?.(orchestratorId)
+  return caught.cause
 }
 
 /** Nest task workers under an explicitly titled coordinator, leaving plan-level work in the main chat. */
