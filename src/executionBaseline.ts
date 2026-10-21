@@ -1,11 +1,10 @@
-import { lstat } from "node:fs/promises"
 import { join } from "node:path"
+import { lstatIfPresent } from "./checkoutSnapshot.ts"
 import {
   applicableConstraints,
   INTEGRATION_EXECUTION,
   planRecordPrefix,
 } from "./executionContract.ts"
-import { isAbsentPathError } from "./fsPath.ts"
 import { git } from "./git.ts"
 import { pendingTasks } from "./planChecks.ts"
 import type { ExecutionCheck, Plan } from "./types.ts"
@@ -156,14 +155,7 @@ async function baselinePathIssue(
     // execution readiness in a fresh checkout never relies on an uncommitted tree.
     if (recordPrefix !== undefined && path.startsWith(recordPrefix)) {
       // ENOTDIR (a cited path under a record file) proves absence like ENOENT; other errors fail closed.
-      const draft = await lstat(join(root, path)).then(
-        (info) => info.isFile(),
-        (error: unknown) => {
-          if (isAbsentPathError(error)) return false
-          throw error
-        },
-      )
-      if (draft) return undefined
+      if ((await lstatIfPresent(join(root, path)))?.isFile() === true) return undefined
     }
     return `is absent at baseline '${ref}'; cite only files already tracked there and list future files under the task's touches`
   }

@@ -66,15 +66,15 @@ export function frameRecord(hash: Hash, value: string | Uint8Array): void {
 }
 
 /**
- * Status of `path` without following a final link, or undefined only when it
- * does not exist (`ENOENT`); every other failure, including a non-directory
- * parent component, is rethrown.
+ * Status of `path` without following a final link, or undefined only when an
+ * error proves it absent (`ENOENT`, or `ENOTDIR` for a non-directory parent
+ * component); every other failure, such as `EACCES` or `EIO`, is rethrown.
  */
 export async function lstatIfPresent(path: string): Promise<Stats | undefined> {
   try {
     return await lstat(path)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
+    if (isAbsentPathError(error)) return undefined
     throw error
   }
 }
@@ -88,9 +88,7 @@ export async function lstatIfPresent(path: string): Promise<Stats | undefined> {
 export async function snapshotEntry(root: string, path: string): Promise<SnapshotEntry> {
   const file = join(root, path)
   // A parent replaced by a file (`ENOTDIR`) vanished the entry just as `ENOENT` does.
-  const info = await lstat(file).catch((error: unknown) => {
-    if (!isAbsentPathError(error)) throw error
-  })
+  const info = await lstatIfPresent(file)
   if (!info) return { path, kind: "missing" }
   if (info.isSymbolicLink()) {
     const target = await readlink(file)
@@ -547,15 +545,18 @@ export function sameCheckout(left: CheckoutState, right: CheckoutState): boolean
  * Return a formerly clean checkout to its recorded branch (or, only when
  * `allowDetached`, its detached commit), discarding tracked and non-ignored
  * untracked changes while ignored dependency and build output survives.
+ * A checkout that was dirty in `before` is never touched.
  * @returns True only when a fresh read is verified identical to `before`;
- *   false for a detached checkout that may not be restored or on any failure.
+ *   false for a dirty `before`, a detached checkout that may not be restored,
+ *   or any failure.
  */
 export async function restoreCheckout(
   worktree: string,
   before: CheckoutState,
   options: { allowDetached: boolean },
 ): Promise<boolean> {
-  if (!(before.branch || options.allowDetached)) return false
+  // A checkout that was dirty in `before` holds work this restore must never discard.
+  if (!(before.clean && (before.branch || options.allowDetached))) return false
   try {
     await gitOk(
       worktree,

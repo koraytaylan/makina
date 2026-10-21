@@ -86,6 +86,20 @@ test("a detached checkout is restored only when detached restores are allowed", 
   expect(sameCheckout(before, await checkoutState(root))).toBe(true)
 })
 
+test("a checkout that was dirty before is never restored", async () => {
+  const root = await repository()
+  await writeFile(join(root, "input"), "uncommitted work\n")
+  const before = await checkoutState(root)
+  expect(before).toMatchObject({ branch: "main", clean: false })
+  await mutate(root)
+  const moved = await revParse(root, "HEAD")
+  expect(await restoreCheckout(root, before, { allowDetached: true })).toBe(false)
+  // The refusal leaves the mutated checkout, including its untracked file, untouched.
+  expect(await revParse(root, "HEAD")).toBe(moved)
+  expect((await checkoutState(root)).branch).toBe("elsewhere")
+  expect(await readFile(join(root, "stray"), "utf8")).toBe("untracked\n")
+})
+
 test("a restore that cannot reach the recorded branch reports failure", async () => {
   const root = await repository()
   const before = { ...(await checkoutState(root)), branch: "missing-branch" }
