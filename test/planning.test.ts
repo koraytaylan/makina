@@ -49,7 +49,7 @@ const WAIT_INTERVAL_MS = 50
 const QUEUED_ROLE_WAIT_ATTEMPTS = 100
 /** The complete refusal for a planning role model the host catalog does not offer. */
 const UNAVAILABLE_PLANNING_MODEL =
-  /^refused: planning model \S+ is unavailable; select an available main-chat model or architect\/reviewer override$/u
+  /^refused: (?<roles>architect|reviewer|architect\/reviewer) model \S+ is unavailable; select an available main-chat model or \k<roles> override$/u
 const SHA1_HEX_LENGTH = 40
 const EMPTY_PLANNING_REVIEW = JSON.stringify({ findings: [] })
 const packetPathPattern = /ONLY docs\/plans\/([^/]+)\/tasks\/([^\s.]+\.md)/u
@@ -2814,7 +2814,14 @@ test("discovery looks up each distinct role model once before any branch exists"
     )
   }
   const distinct: string[] = []
-  const separate = new Planning(new PlanningApi(root), (model) => {
+  // Both roles are pinned, so the invoking chat's missing selection must not refuse discovery.
+  const unselected = new PlanningApi(root)
+  const sessionInfo = unselected.get.bind(unselected)
+  unselected.get = async (input) => {
+    const { model: _selection, ...info } = await sessionInfo(input)
+    return info
+  }
+  const separate = new Planning(unselected, (model) => {
     distinct.push(model)
     return Promise.resolve(true)
   })

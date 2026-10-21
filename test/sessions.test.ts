@@ -20,6 +20,7 @@ import {
   SessionLostError,
   SessionNoReplyError,
   SessionTurnError,
+  resolveRoleModels,
   selectedSessionModel,
   sessionCheckoutRoot,
   sessionDirectoryOf,
@@ -1195,6 +1196,49 @@ test("selected parent models preserve variants and refuse missing selection", as
   expect(await selectedSessionModel(api, "parent")).toBe("openrouter/org/model#high")
   api.get = async () => ({})
   await expect(selectedSessionModel(api, "parent")).rejects.toThrow("select a model")
+})
+
+test("role models read the main-chat selection only for inheriting roles and check each model once", async () => {
+  const api = new Fake()
+  let reads = 0
+  api.get = () => {
+    reads += 1
+    return Promise.resolve({})
+  }
+  const checked: string[] = []
+  const available = (model: string) => {
+    checked.push(model)
+    return Promise.resolve(model !== "test/missing")
+  }
+  const roles = ["architect", "reviewer"] as const
+  // Fully pinned roles never consult the invoking chat, so a missing selection cannot refuse them.
+  const pinned = { architect: "test/a", reviewer: "test/a" }
+  expect(
+    await resolveRoleModels({ api, sessionId: "parent", roles, overrides: pinned, available }),
+  ).toEqual(pinned)
+  expect(reads).toBe(0)
+  expect(checked).toEqual(["test/a"])
+  await expect(
+    resolveRoleModels({ api, sessionId: "parent", roles, overrides: {}, available }),
+  ).rejects.toThrow("refused: select a model in the main chat")
+  expect(reads).toBe(1)
+  api.get = async () => ({ model: { providerID: "test", id: "missing" } })
+  await expect(
+    resolveRoleModels({
+      api,
+      sessionId: "parent",
+      roles,
+      overrides: { reviewer: "test/b" },
+      available,
+    }),
+  ).rejects.toThrow(
+    "refused: architect model test/missing is unavailable; select an available main-chat model or architect override",
+  )
+  await expect(
+    resolveRoleModels({ api, sessionId: "parent", roles, overrides: {}, available }),
+  ).rejects.toThrow(
+    "refused: architect/reviewer model test/missing is unavailable; select an available main-chat model or architect/reviewer override",
+  )
 })
 
 test("a malformed main-chat model is refused with the selection remedy, not a config error", async () => {

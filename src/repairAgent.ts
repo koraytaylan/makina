@@ -14,9 +14,9 @@ import {
 import {
   admitSessionPrompt,
   finishRoleSession,
+  resolveRoleModels,
   type SessionApi,
   type SpawnOptions,
-  selectedSessionModel,
   spawnSession,
 } from "./sessions.ts"
 import {
@@ -113,21 +113,14 @@ export class RepairAgents {
 
   private async spawn(parentId: string, run: RepairRun): Promise<void> {
     const config = await loadFactoryConfig(run.root)
-    const inherited = ROLES.some((role) => !config.models[role])
-      ? await selectedSessionModel(this.api, parentId)
-      : ""
     // Review passes run on the architect model; the factory reviewer override does not apply.
-    const models = Object.fromEntries(
-      ROLES.map((role) => [role, config.models[role] || inherited]),
-    ) as Record<RepairModelRole, string>
-    await Promise.all(
-      ROLES.map(async (role) => {
-        if (!(await this.modelExists(models[role], run.root, run.cancellation.signal)))
-          throw new Error(
-            `refused: ${role} model ${models[role]} is unavailable; fix its override or main-chat selection`,
-          )
-      }),
-    )
+    const models = await resolveRoleModels({
+      api: this.api,
+      sessionId: parentId,
+      roles: ROLES,
+      overrides: config.models,
+      available: (model) => this.modelExists(model, run.root, run.cancellation.signal),
+    })
     run.config = config
     run.models = models
     const instructions = commandArgument(run.prompt.text, repairCommandPrefixPattern)

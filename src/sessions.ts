@@ -378,6 +378,40 @@ export async function selectedSessionModel(api: SessionApi, sessionId: string): 
   return reference
 }
 
+/**
+ * Pin each listed role to its override, else the invoking chat's selected model
+ * (variant included). The selection is read only when some role inherits it, so a
+ * fully pinned set never refuses for a missing selection; each distinct model is
+ * checked once and no role ever falls back to a catalog default.
+ * @throws {Error} A `refused:` error for a missing selection or an unavailable model.
+ */
+export async function resolveRoleModels<Role extends string>(options: {
+  api: SessionApi
+  sessionId: string
+  roles: readonly Role[]
+  overrides: Partial<Record<Role, string>>
+  available: (model: string) => Promise<boolean>
+}): Promise<Record<Role, string>> {
+  const { roles, overrides } = options
+  const inherited = roles.some((role) => !overrides[role])
+    ? await selectedSessionModel(options.api, options.sessionId)
+    : ""
+  const models = Object.fromEntries(
+    roles.map((role) => [role, overrides[role] ?? inherited]),
+  ) as Record<Role, string>
+  await Promise.all(
+    [...new Set(roles.map((role) => models[role]))].map(async (model) => {
+      if (!(await options.available(model))) {
+        const named = roles.filter((role) => models[role] === model).join("/")
+        throw new Error(
+          `refused: ${named} model ${model} is unavailable; select an available main-chat model or ${named} override`,
+        )
+      }
+    }),
+  )
+  return models
+}
+
 /** Publish visible progress into the existing turn, never as separate queued model turns. */
 export async function roleMilestone(
   api: SessionApi,

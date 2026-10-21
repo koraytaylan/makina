@@ -1303,7 +1303,7 @@ test("a worker failure keeps its cause when the role cleanup also fails", async 
 const LOOP_FINISH = 1
 const RETRIED_FINISH = 2
 const ADMISSION_CLEANUP_FINISH = 1
-/** One model catalog lookup per pinned repair role at admission. */
+/** One model catalog lookup per distinct repair role model at admission. */
 const CATALOG_LOOKUPS = 2
 
 /** Reject exactly the given (1-based) coordinator interrupts, as a transient host failure would. */
@@ -1388,6 +1388,8 @@ test("a cleanup failure is appended to a failed repair outcome rather than repla
 
 test("a superseding repair cancels the previous admission's pending model catalog lookups", async () => {
   const h = await fixture()
+  // A pinned architect gives the two repair roles distinct models, so both are looked up.
+  await h.configure(["[models]", 'architect = "test/architect#careful"', ""].join("\n"))
   const pending = new Set<AbortSignal>()
   const lookups = Promise.withResolvers<void>()
   const hang = ((_input: unknown, options: { signal: AbortSignal }) => {
@@ -1397,7 +1399,7 @@ test("a superseding repair cancels the previous admission's pending model catalo
       options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true })
     })
   }) as unknown as Parameters<typeof h.models.mockImplementationOnce>[0]
-  // One catalog lookup per pinned repair role (orchestrator and architect), both left hanging.
+  // One catalog lookup per distinct role model (orchestrator and architect), both left hanging.
   h.models.mockImplementationOnce(hang).mockImplementationOnce(hang)
   const superseded = h.invoke()
   await lookups.promise

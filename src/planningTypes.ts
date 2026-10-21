@@ -39,7 +39,8 @@ export interface PlanningRun {
   repositoryKey: string
   record: PlanningRecord
   config: FactoryConfig
-  model: string
+  /** Pinned planning role models: each override, else the invoking chat's selection. */
+  models: Record<"architect" | "reviewer", string>
   pool: PlanningPool
   /** Packet paths successfully authored and committed through this run's nested workers. */
   packetFiles: Set<string>

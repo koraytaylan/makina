@@ -48,11 +48,10 @@ import { isPlainRecord } from "./record.ts"
 import { createKeyedSerializer, foldSequentially, forEachSequentially } from "./sequential.ts"
 import {
   finishRoleSession,
-  parseModelRef,
   promptAndExtract,
+  resolveRoleModels,
   roleMilestone,
   type SessionApi,
-  selectedSessionModel,
   sessionCheckoutRoot,
   spawnSession,
   taskRoleApi,
@@ -69,6 +68,8 @@ export type PlanningAction = (typeof PLANNING_ACTIONS)[number]
 // Checkpointable plan record paths, as listed to an architect: "A, B, C or D".
 const CHECKPOINT_PATHS = `${PLAN_DOCUMENTS.join(", ")} or ${EXECUTION_FIXTURE_DIRECTORY}`
 // Case-insensitive prefix: reject, rejects, rejected and rejection all record a rejection.
+/** Planning role models: packet authors run on the reviewer model, every other session on the architect model. */
+const PLANNING_ROLES = ["architect", "reviewer"] as const
 const REJECT_DECISION = /\breject/iu
 const ACCEPT_DECISION = /\bACCEPT\b/u
 // A negation within two words before an accept ("would not ACCEPT", "can't really accept")
@@ -535,20 +536,14 @@ export class Planning {
     signal: AbortSignal,
   ): Promise<PlanningRun> {
     const config = await loadFactoryConfig(root)
-    const model = await selectedSessionModel(this.api, sessionId)
-    await Promise.all(
-      // Identical role models are looked up once; every distinct model is still checked.
-      [...new Set([config.models.architect ?? model, config.models.reviewer ?? model])].map(
-        async (selected) => {
-          parseModelRef(selected)
-          // The injected lookup owns its host-request bound and honours cancellation.
-          if (!(await this.modelExists(selected, root, signal)))
-            throw new Error(
-              `refused: planning model ${selected} is unavailable; select an available main-chat model or architect/reviewer override`,
-            )
-        },
-      ),
-    )
+    const models = await resolveRoleModels({
+      api: this.api,
+      sessionId,
+      roles: PLANNING_ROLES,
+      overrides: config.models,
+      // The injected lookup owns its host-request bound and honours cancellation.
+      available: (model) => this.modelExists(model, root, signal),
+    })
     const run: PlanningRun = {
       attachments: this.requests.get(sessionId),
       repositoryKey,
@@ -561,7 +556,7 @@ export class Planning {
         plans: [],
       },
       config,
-      model,
+      models,
       pool: new PlanningPool(config.concurrency),
       packetFiles: new Set(),
       controller: new AbortController(),
@@ -963,8 +958,7 @@ export class Planning {
         title,
         directory,
         agent: "build",
-        model:
-          (reviewerModel ? run.config.models.reviewer : run.config.models.architect) ?? run.model,
+        model: run.models[reviewerModel ? "reviewer" : "architect"],
         // Only plan owners carry `plan`; packet authors and reviewers never delegate.
         permissions: planningPermissions(directory, files, Boolean(plan)),
       })
