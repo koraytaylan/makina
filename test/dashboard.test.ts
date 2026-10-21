@@ -343,6 +343,33 @@ async function writeDashboardFixtures(
   await writeFile(join(rootPath, ".makina", "factory", "0001-add-widget", "run.lock"), "active\n")
 }
 
+test("plan status follows the frontmatter the dependency gate reads, not a stale bullet", async () => {
+  root = join(tmpdir(), `makina-dashboard-status-${crypto.randomUUID()}`)
+  draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
+  process.env.MAKINA_DRAFTS_DIR = draftsBase
+  const statuses = {
+    "0001-authored": "---\nstatus: todo\n---\n# Plan 0001 — Authored\n",
+    "0002-landed": "---\nstatus: completed\n---\n# Plan 0002 — Landed\n- **Status:** Todo.\n",
+    "0003-legacy": "# Plan 0003 — Legacy\n- **Status:** ✅ Complete\n- **Outcome:** Shipped.\n",
+    "0004-custom": "---\nstatus: Paused\n---\n# Plan 0004 — Custom\n",
+    "0005-broken": "---\n- not a mapping\n---\n# Plan 0005 — Broken\n",
+    "0006-missing": "# Plan 0006 — Missing\n",
+  }
+  for (const [slug, text] of Object.entries(statuses)) {
+    await mkdir(join(root, "docs", "plans", slug), { recursive: true })
+    await writeFile(join(root, "docs", "plans", slug, "STATUS.md"), text)
+  }
+  const plans = await loadDashboardPlans(root)
+  expect(plans.map((plan) => [plan.slug, plan.status, plan.outcome])).toEqual([
+    ["0006-missing", "—", "—"],
+    ["0005-broken", "frontmatter must be a mapping", "—"],
+    ["0004-custom", "Paused", "—"],
+    ["0003-legacy", "completed", "Shipped"],
+    ["0002-landed", "completed", "—"],
+    ["0001-authored", "todo", "—"],
+  ])
+})
+
 test("lists published and staged plans with task and execution status", async () => {
   root = join(tmpdir(), `makina-dashboard-${crypto.randomUUID()}`)
   draftsBase = join(tmpdir(), `makina-dashboard-drafts-${crypto.randomUUID()}`)
@@ -365,7 +392,7 @@ test("lists published and staged plans with task and execution status", async ()
   ])
   expect(plans[1]).toMatchObject({
     title: "Add widget",
-    status: "In progress",
+    status: "in_progress",
     progress: "0/1 tasks",
     scope: "# Plan\nBuild the widget.\n",
     execution: "running",

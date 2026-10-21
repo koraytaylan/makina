@@ -37,6 +37,7 @@ import {
   TASK_PACKETS_DIRECTORY,
 } from "./planPaths.ts"
 import { repositoryIdentity } from "./stateHome.ts"
+import { type PlanStatusRecord, readPlanStatusRecord } from "./status.ts"
 import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
 
 /**
@@ -357,13 +358,14 @@ async function readPlan(
     ? planDirPath(source.directory, slug)
     : join(staged ? draftsDir(root) : plansDirPath(root), slug)
   let checkpointError: string | undefined
-  const [checkpoint, { files, readError }] = await Promise.all([
+  const [checkpoint, { files, readError }, statusRecord] = await Promise.all([
     staged
       ? undefined
       : loadCheckpoint(root, slug).catch((error: unknown): undefined => {
           checkpointError = errorMessage(error)
         }),
     readPlanFiles(dir),
+    staged ? undefined : readPlanStatusRecord(dir),
   ])
   const statusText = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)?.content ?? ""
   const heading = statusText.match(planTitlePattern)
@@ -376,7 +378,7 @@ async function readPlan(
   return {
     slug,
     title: heading?.[1]?.trim() || slug,
-    status: staged ? "Draft — staged" : statusField(statusText, "Status"),
+    status: statusRecord ? planStatusLabel(statusRecord) : "Draft — staged",
     progress: checkpoint
       ? formatTaskCompletionCounts(taskCompletionCounts(tasks, checkpoint.tasks))
       : statusField(statusText, "Progress"),
@@ -413,6 +415,23 @@ function formatTaskCompletionCounts(progress: TaskCompletionCounts): string {
   return `${progress.completed}/${progress.total} tasks`
 }
 
+/**
+ * The status the dependency gate reads (frontmatter first, then the legacy
+ * bullet), so the dashboard never contradicts what releases dependents; an
+ * unrecognized value shows as authored and an unreadable record names its code.
+ */
+function planStatusLabel(record: PlanStatusRecord): string {
+  if (record.kind === "status") {
+    return record.status
+  }
+  if (record.kind === "unreadable") {
+    return `unreadable (${record.code})`
+  }
+  const authored = record.kind === "unrecognized" ? (record.raw ?? record.invalid) : undefined
+  return authored ?? "—"
+}
+
+/** A free-text legacy `- **Name:**` bullet, without its trailing period. */
 function statusField(statusText: string, name: string): string {
   const match = statusText.match(new RegExp(`^- \\*\\*${name}:\\*\\*\\s*(.+)$`, "mu"))
   return match?.[1]?.trim().replace(trailingPeriodPattern, "") ?? "—"

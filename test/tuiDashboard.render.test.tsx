@@ -440,8 +440,7 @@ test("dashboard markdown renders using the active OpenTUI runtime", async () => 
   }
   for (const value of [
     "Plan:",
-    "Status:",
-    "Planned",
+    "Status: todo",
     "Execution:",
     "Progress:",
     "Ready",
@@ -699,7 +698,7 @@ test("terminal width 24 preserves sidebar clipping without a detail viewport or 
   await fixture([packet("a", "Ash"), packet("b", "Bee", "done", { dependencies: ["a"] })])
   const harness = await renderDashboard(SMALLEST_WIDTH)
   selectTimeline(harness)
-  const frame = await waitFrame([SLUG, "Planned", "↑↓ navigate"])
+  const frame = await waitFrame([SLUG, "todo", "↑↓ navigate"])
   expect(occurrences(frame, SLUG)).toBe(1)
   // The preserved 28-column sidebar exceeds the terminal; no detail content can fit.
   for (const detail of ["Outcome:", SUBTITLE, "W1", "W2", "Ash", "Bee", "Scope"]) {
