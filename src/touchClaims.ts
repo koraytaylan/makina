@@ -5,7 +5,8 @@
 import { posix } from "node:path"
 
 const GLOB_CHARACTER_PATTERN = /[*?[\]{}]/u
-const LEADING_CURRENT_DIRECTORY_PATTERN = /^(?:\.\/)+/u
+/** Any run of leading `./` segments, which name the same repository-relative path. */
+export const LEADING_CURRENT_DIRECTORY_PATTERN = /^(?:\.\/)+/u
 const TRAILING_SLASHES_PATTERN = /\/+$/u
 /** The canonical claim naming the whole repository. */
 export const REPOSITORY_ROOT = "."

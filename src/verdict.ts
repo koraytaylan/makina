@@ -1,12 +1,10 @@
 import { posix } from "node:path"
 import { jsonSpans } from "./jsonSpans.ts"
+import { LEADING_CURRENT_DIRECTORY_PATTERN } from "./touchClaims.ts"
 import type { Finding, Severity, Verdict } from "./types.ts"
 
 /** A finding's trailing `:12`, `:12:4` or `:12-20` locator, so findings group by file. */
 const FINDING_LOCATOR_PATTERN = /:\d+(?:[-:]\d+)*$/u
-
-/** Any run of leading `./` segments, which name the same repository-relative path. */
-const LEADING_CURRENT_DIRECTORY_PATTERN = /^(?:\.\/)+/u
 
 /** What `posix.normalize` returns for an empty path, which names no file. */
 const EMPTY_NORMALIZED_PATH = "."
