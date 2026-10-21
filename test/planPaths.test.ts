@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   canonicalCheckoutChild,
+  inPathTree,
   PLAN_DOCUMENTS,
   PLAN_ROLLUP_RECORD,
   PLAN_STATUS_DOCUMENT,
@@ -148,4 +149,14 @@ describe("review ordering", () => {
       "tasks/nested/y.md",
     ])
   })
+})
+
+test("inPathTree matches the root and paths beneath it by whole segments only", () => {
+  const root = "docs/plans/a"
+  expect(inPathTree(root, root)).toBe(true)
+  expect(inPathTree(`${root}/STATUS.md`, root)).toBe(true)
+  expect(inPathTree(`${root}/tasks/one.md`, root)).toBe(true)
+  expect(inPathTree("docs/plans/a-b/STATUS.md", root)).toBe(false)
+  expect(inPathTree("docs/plans/ab", root)).toBe(false)
+  expect(inPathTree("docs/plans", root)).toBe(false)
 })

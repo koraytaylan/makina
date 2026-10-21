@@ -109,6 +109,14 @@ export function planAuthorizationPath(root: string, relPath: string): string {
   return join(root, relPath, PLAN_AUTHORIZATION_RECORD)
 }
 
+/**
+ * Whether the `/`-separated path `path` is `root` itself or lies beneath it,
+ * comparing whole path segments: `docs/plans/a-b` is not inside `docs/plans/a`.
+ */
+export function inPathTree(path: string, root: string): boolean {
+  return path === root || path.startsWith(`${root}/`)
+}
+
 /** Absolute path of a checkout's cross-plan completion roll-up board. */
 export function rollupPath(root: string): string {
   return join(plansDirPath(root), ROLLUP_FILE)

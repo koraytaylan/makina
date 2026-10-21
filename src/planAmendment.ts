@@ -29,7 +29,7 @@ import {
 } from "./git.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
 import { loadPlan } from "./plan.ts"
-import { planAuthorizationPath, planAuthorizationRelPath } from "./planPaths.ts"
+import { inPathTree, planAuthorizationPath, planAuthorizationRelPath } from "./planPaths.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import { planAmendmentPacket } from "./prompts.ts"
 import { isSessionLostError, promptAndExtract, roleMilestone } from "./sessions.ts"
@@ -439,7 +439,7 @@ async function pathsOutsidePlanRecord(worktree: string, planRelPath: string): Pr
   ])
   return [...modified, ...untracked.split("\0")]
     .filter(Boolean)
-    .filter((path) => path !== planRelPath && !path.startsWith(`${planRelPath}/`))
+    .filter((path) => !inPathTree(path, planRelPath))
 }
 
 /** An order-independent key of a plan's task ids, or of its runnable (ungated) ids only. */
@@ -491,5 +491,5 @@ export function findingTouchesPlanRecord(
   const checkout = integrationWorktree?.replace(TRAILING_SEPARATOR_PATTERN, "")
   const relative =
     checkout && path.startsWith(`${checkout}/`) ? path.slice(checkout.length + 1) : path
-  return relative === planRelPath || relative.startsWith(`${planRelPath}/`)
+  return inPathTree(relative, planRelPath)
 }

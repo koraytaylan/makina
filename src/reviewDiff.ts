@@ -10,7 +10,7 @@ import {
   OBJECT_ID_PATTERN,
   revParse,
 } from "./git.ts"
-import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
+import { inPathTree, PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { foldSequentially } from "./sequential.ts"
 
 /** A pinned, complete implementation diff; protected plan records are independently restored and verified. */
@@ -92,5 +92,5 @@ async function mergeReviewBases(
 }
 
 function omittedReviewPath(path: string, planPath: string): boolean {
-  return path === planPath || path.startsWith(`${planPath}/`) || isLockfile(path)
+  return inPathTree(path, planPath) || isLockfile(path)
 }
