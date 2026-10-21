@@ -20,12 +20,15 @@ import { gitOk, repositoryRoot } from "../src/git.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
 import { registerStopCommand, stopOutcome, stopTitle } from "../src/tuiStop.ts"
 import type { Checkpoint } from "../src/types.ts"
+import { withStateHome } from "./env.ts"
 
 /** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */
 const SHA1_OID_LENGTH = 40
 /** A full object ID for on-disk checkpoint fixtures, which refuse abbreviated or symbolic bases. */
 const FIXTURE_BASE_OID = "c".repeat(SHA1_OID_LENGTH)
 const dirs: string[] = []
+/** Directory prefix of each stop test's private `XDG_STATE_HOME`. */
+const TUI_STOP_STATE_PREFIX = "makina-tui-stop-state-"
 /** One day: backdates a lock well past the factory's 30-minute stale age so its owner must be parsed. */
 const STALE_LOCK_AGE_MS = 86_400_000
 const FAILED_MARKER_PATTERN = /stop marker failed for 0002-b: .*EISDIR/u
@@ -383,11 +386,7 @@ test("names only the runs whose stop marker was written and the cause of each fa
 })
 
 test("a plan approval proving in the background is named and receives its stop marker", async () => {
-  const previousStateHome = process.env.XDG_STATE_HOME
-  const stateHome = await mkdtemp(join(tmpdir(), "makina-tui-stop-state-"))
-  dirs.push(stateHome)
-  process.env.XDG_STATE_HOME = stateHome
-  try {
+  await withStateHome(TUI_STOP_STATE_PREFIX, async () => {
     const h = await fixture({
       sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
       currentSessionID: "ses-b",
@@ -407,18 +406,11 @@ test("a plan approval proving in the background is named and receives its stop m
     } finally {
       await control.dispose()
     }
-  } finally {
-    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
-    else process.env.XDG_STATE_HOME = previousStateHome
-  }
+  })
 })
 
 test("an unreadable approval registry is named as a failed stop instead of nothing running", async () => {
-  const previousStateHome = process.env.XDG_STATE_HOME
-  const stateHome = await mkdtemp(join(tmpdir(), "makina-tui-stop-state-"))
-  dirs.push(stateHome)
-  process.env.XDG_STATE_HOME = stateHome
-  try {
+  await withStateHome(TUI_STOP_STATE_PREFIX, async () => {
     const h = await fixture({
       sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
       currentSessionID: "ses-b",
@@ -433,10 +425,7 @@ test("an unreadable approval registry is named as a failed stop instead of nothi
     expect(h.interrupts).toEqual([])
     expect(toast.variant).toBe("error")
     expect(toast.message).toMatch(UNREADABLE_REGISTRY_OUTCOME)
-  } finally {
-    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
-    else process.env.XDG_STATE_HOME = previousStateHome
-  }
+  })
 })
 
 test("the confirmation title names every non-empty stop scope", () => {
@@ -457,11 +446,7 @@ test("the confirmation title names every non-empty stop scope", () => {
 })
 
 test("a live run and a background plan approval are both named in the confirmation title", async () => {
-  const previousStateHome = process.env.XDG_STATE_HOME
-  const stateHome = await mkdtemp(join(tmpdir(), "makina-tui-stop-state-"))
-  dirs.push(stateHome)
-  process.env.XDG_STATE_HOME = stateHome
-  try {
+  await withStateHome(TUI_STOP_STATE_PREFIX, async () => {
     const h = await fixture({
       sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
       currentSessionID: "ses-b",
@@ -480,13 +465,7 @@ test("a live run and a background plan approval are both named in the confirmati
     } finally {
       await control.dispose()
     }
-  } finally {
-    if (previousStateHome === undefined) {
-      delete process.env.XDG_STATE_HOME
-    } else {
-      process.env.XDG_STATE_HOME = previousStateHome
-    }
-  }
+  })
 })
 
 test("a corrupt stale run lock still receives a stop marker and never blocks interrupts", async () => {
@@ -609,11 +588,7 @@ test("a run that ended while the confirmation was open is reported as already fi
 })
 
 test("a plan approval that finished while the confirmation was open is reported as already finished", async () => {
-  const previousStateHome = process.env.XDG_STATE_HOME
-  const stateHome = await mkdtemp(join(tmpdir(), "makina-tui-stop-state-"))
-  dirs.push(stateHome)
-  process.env.XDG_STATE_HOME = stateHome
-  try {
+  await withStateHome(TUI_STOP_STATE_PREFIX, async () => {
     let dispose: () => Promise<void> = () => Promise.resolve()
     const h = await fixture({
       sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
@@ -637,10 +612,7 @@ test("a plan approval that finished while the confirmation was open is reported 
     } finally {
       await control.dispose()
     }
-  } finally {
-    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
-    else process.env.XDG_STATE_HOME = previousStateHome
-  }
+  })
 })
 
 test("an already-finished target counts as neither success nor failure in the stop outcome", () => {

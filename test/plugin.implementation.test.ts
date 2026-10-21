@@ -29,6 +29,7 @@ import type { SessionApi } from "../src/sessions.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
 import { bindVerification, clearVerification } from "../src/verification.ts"
+import { withEnv, withStateHome } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
@@ -62,50 +63,6 @@ const COMMAND_STATE_PREFIX = "makina-command-state-"
 /** Unload hooks of every plugin instance a test set up; each runs at most once. */
 const disposers = new Set<() => Promise<void>>()
 let root = ""
-
-/**
- * Run `run` with each named environment variable set, or deleted when its value
- * is undefined, restoring every original value afterwards even when it throws.
- */
-async function withEnv<T>(
-  vars: Record<string, string | undefined>,
-  run: () => Promise<T>,
-): Promise<T> {
-  const previous = Object.entries(vars).map(([name]) => [name, process.env[name]] as const)
-  const assign = (name: string, value: string | undefined): void => {
-    if (value === undefined) {
-      delete process.env[name]
-    } else {
-      process.env[name] = value
-    }
-  }
-  try {
-    for (const [name, value] of Object.entries(vars)) {
-      assign(name, value)
-    }
-    return await run()
-  } finally {
-    for (const [name, value] of previous) {
-      assign(name, value)
-    }
-  }
-}
-
-/**
- * Run `run` against a fresh private `XDG_STATE_HOME`, restoring the previous
- * value and removing the directory afterwards even when it throws.
- */
-async function withStateHome<T>(
-  prefix: string,
-  run: (stateHome: string) => Promise<T>,
-): Promise<T> {
-  const stateHome = await mkdtemp(join(tmpdir(), prefix))
-  try {
-    return await withEnv({ XDG_STATE_HOME: stateHome }, () => run(stateHome))
-  } finally {
-    await rm(stateHome, { recursive: true, force: true })
-  }
-}
 
 afterEach(async () => {
   // Each instance's unload aborts and drains only the runs it owns.
