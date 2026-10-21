@@ -2062,6 +2062,36 @@ test("a discovery role that mutates its checkout fails closed and releases it", 
   expect(await statusClean(root)).toBe(true)
 })
 
+test("a failed discovery keeps routing a begin-admitted retry to the instance holding its files", async () => {
+  const root = await fixture()
+  const { planner, api } = plannerFor(root)
+  const peer = new Planning(api, () => Promise.resolve(true))
+  planners.push(peer)
+  planner.begin("main", { files: [{ uri: "file:///source/goal.md" }] })
+  api.controls.add("mutateDiscovery")
+  await expect(
+    planner.execute("main", { action: "discover", objective: "math" }, signal()),
+  ).rejects.toThrow("discovery architect mutated its read-only checkout")
+  api.controls.delete("mutateDiscovery")
+  const forwarded = api.files.length
+  await expect(
+    peer.execute("main", { action: "discover", objective: "math" }, signal()),
+  ).resolves.toBeDefined()
+  expect(api.files.slice(forwarded)).toEqual([
+    [{ uri: "file:///source/goal.md", mention: undefined }],
+  ])
+  // A tool-only discovery that never called begin leaves no owner behind after failing.
+  api.controls.add("mutateDiscovery")
+  await expect(
+    peer.execute("tool-only", { action: "discover", objective: "math" }, signal()),
+  ).rejects.toThrow("discovery architect mutated its read-only checkout")
+  await peer.dispose()
+  api.controls.delete("mutateDiscovery")
+  await expect(
+    planner.execute("tool-only", { action: "discover", objective: "math" }, signal()),
+  ).resolves.toBeDefined()
+})
+
 test(
   "first plan and integration reviews are full audits; only real prior findings frame a corrective pass",
   async () => {

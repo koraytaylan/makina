@@ -605,7 +605,10 @@ export class Planning {
       })
     } catch (error) {
       this.runs.delete(sessionId)
-      planningRegistry().owners.delete(sessionId)
+      // A begin-admitted request keeps routing here, where its attachments live, so a
+      // retried discovery forwards them; a tool-only discovery leaves no stale owner.
+      if (!this.requests.has(sessionId) && planningRegistry().owners.get(sessionId) === this)
+        planningRegistry().owners.delete(sessionId)
       throw error
     }
   }
