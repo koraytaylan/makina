@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
+import { registeredTask } from "../src/checkpoint.ts"
 import { taskCompletionCounts } from "../src/dashboard.ts"
 import { loadFactoryProgress, renderProgress } from "../src/factoryProgress.ts"
 import { writeFactoryActivity } from "../src/progress.ts"
@@ -198,15 +199,7 @@ function registerSessionProgressTest(): void {
           phase: "running",
           ...Object.fromEntries([["invokingSessionID", invokingSessionId]]),
           tasks: {
-            first: {
-              stage: "done",
-              transientRetries: 0,
-              gateAttempts: 0,
-              reviewAttempts: 0,
-              mergeAttempts: 0,
-              worktree: "",
-              branch: "",
-            },
+            first: { ...registeredTask(), stage: "done" },
           },
         }),
       )

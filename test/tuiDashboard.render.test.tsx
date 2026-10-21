@@ -8,7 +8,12 @@ import { MarkdownRenderable, RGBA, ScrollBoxRenderable, TextRenderable } from "@
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
-import { acquireLock, stopRequestPath, stopRequestReason } from "../src/checkpoint.ts"
+import {
+  acquireLock,
+  registeredTask,
+  stopRequestPath,
+  stopRequestReason,
+} from "../src/checkpoint.ts"
 import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
@@ -384,15 +389,7 @@ test("legacy gated packets stay visible, read as gated and reconcile every task 
 })
 
 function checkpointTask(stage: TaskCheckpoint["stage"], id: string): TaskCheckpoint {
-  return {
-    stage,
-    transientRetries: 0,
-    gateAttempts: 0,
-    reviewAttempts: 0,
-    mergeAttempts: 0,
-    worktree: root,
-    branch: `task/${id}`,
-  }
+  return { ...registeredTask(), stage, worktree: root, branch: `task/${id}` }
 }
 
 /** Exact substring occurrences; an empty needle would match everywhere and hide regressions. */

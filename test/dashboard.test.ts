@@ -3,7 +3,7 @@ import { chmod, mkdir, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
-import { requestStop } from "../src/checkpoint.ts"
+import { registeredTask, requestStop } from "../src/checkpoint.ts"
 import {
   checkoutRoot,
   type DashboardPlan,
@@ -319,15 +319,7 @@ async function writeDashboardFixtures(
       phase: "running",
       invokingSessionID: "run-session",
       tasks: {
-        widget: {
-          stage: "develop",
-          transientRetries: 0,
-          gateAttempts: 0,
-          reviewAttempts: 0,
-          mergeAttempts: 0,
-          worktree: "",
-          branch: "",
-        },
+        widget: { ...registeredTask(), stage: "develop" },
       },
     }),
   )

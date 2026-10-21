@@ -19,7 +19,7 @@ import {
   sharedGitStateChanges,
   sharedHostScratchRoot,
 } from "../src/checkoutSnapshot.ts"
-import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { loadCheckpoint, registeredTask, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { buildDirectory, removeBuildDirectory } from "../src/execution.ts"
@@ -720,16 +720,7 @@ async function acceptBootstrap(root: string): Promise<string> {
     startedAt: 0,
     updatedAt: 0,
     tasks: {
-      bootstrap: {
-        stage: "done",
-        landingOid,
-        worktree: "",
-        branch: "",
-        transientRetries: 0,
-        gateAttempts: 0,
-        reviewAttempts: 0,
-        mergeAttempts: 0,
-      },
+      bootstrap: { ...registeredTask(), stage: "done", landingOid },
     },
   })
   return path
@@ -925,13 +916,10 @@ async function savedBlocker(root: string): Promise<void> {
     updatedAt: 0,
     tasks: {
       bootstrap: {
+        ...registeredTask(),
         stage: "failed",
         worktree: taskPath,
         branch: `makina/${SLUG}/bootstrap`,
-        transientRetries: 0,
-        gateAttempts: 0,
-        reviewAttempts: 0,
-        mergeAttempts: 0,
         failureReason: "Plan contract blocker: dependency setup missing",
       },
     },

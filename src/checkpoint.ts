@@ -517,13 +517,9 @@ async function writeCheckpoint(dir: string, text: string): Promise<void> {
   })
 }
 
-/** Return mutable task state, registering it in the checkpoint when first accessed. */
-export function taskState(checkpoint: Checkpoint, taskId: string): TaskCheckpoint {
-  const existing = checkpoint.tasks[taskId]
-  if (existing) {
-    return existing
-  }
-  const state: TaskCheckpoint = {
+/** A newly registered task's state: no attempt spent and no checkout or branch assigned. */
+export function registeredTask(): TaskCheckpoint {
+  return {
     stage: "registered",
     transientRetries: 0,
     gateAttempts: 0,
@@ -532,6 +528,15 @@ export function taskState(checkpoint: Checkpoint, taskId: string): TaskCheckpoin
     worktree: "",
     branch: "",
   }
+}
+
+/** Return mutable task state, registering it in the checkpoint when first accessed. */
+export function taskState(checkpoint: Checkpoint, taskId: string): TaskCheckpoint {
+  const existing = checkpoint.tasks[taskId]
+  if (existing) {
+    return existing
+  }
+  const state = registeredTask()
   checkpoint.tasks[taskId] = state
   return state
 }

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { registeredTask } from "../src/checkpoint.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
 import { inspectRunPlanRecord, repairRunPlanRecord } from "../src/repair.ts"
 import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"
@@ -40,16 +41,7 @@ function landing(branch = TASK_BRANCH): TaskCheckpoint {
 }
 
 function done(landingOid?: string): TaskCheckpoint {
-  return {
-    stage: "done",
-    landingOid,
-    transientRetries: 0,
-    gateAttempts: 0,
-    reviewAttempts: 0,
-    mergeAttempts: 0,
-    worktree: "",
-    branch: "",
-  }
+  return { ...registeredTask(), stage: "done", landingOid }
 }
 
 test("healthy records need no repair or commit", async () => {

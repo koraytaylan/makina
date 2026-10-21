@@ -14,7 +14,13 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { acquireLock, loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import {
+  acquireLock,
+  loadCheckpoint,
+  registeredTask,
+  saveCheckpoint,
+  slugDir,
+} from "../src/checkpoint.ts"
 import { PERMISSION_MODULUS, parseFactoryConfig } from "../src/config.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { commitAll, gitOk, gitOkWithInput, revParse } from "../src/git.ts"
@@ -122,24 +128,12 @@ async function fixture() {
     startedAt: Date.now(),
     updatedAt: Date.now(),
     tasks: {
-      a: {
-        stage: "done",
-        landingOid: base,
-        worktree: "",
-        branch: "",
-        transientRetries: 0,
-        gateAttempts: 0,
-        reviewAttempts: 0,
-        mergeAttempts: 0,
-      },
+      a: { ...registeredTask(), stage: "done", landingOid: base },
       b: {
+        ...registeredTask(),
         stage: "failed",
         worktree: taskPath,
         branch: taskBranch,
-        transientRetries: 0,
-        gateAttempts: 0,
-        reviewAttempts: 0,
-        mergeAttempts: 0,
       },
     },
   }

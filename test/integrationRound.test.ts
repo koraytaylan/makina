@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import { loadCheckpoint } from "../src/checkpoint.ts"
+import { loadCheckpoint, registeredTask } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import type { FactoryDeps, IntegrationRoundOptions } from "../src/factoryContext.ts"
 import { gitOk, revParse } from "../src/git.ts"
@@ -208,11 +208,8 @@ async function landingDuringGates() {
     log(message)
     if (!message.startsWith("gate 'record': started")) return
     options.checkpoint.tasks["only-task"] = {
+      ...registeredTask(),
       stage: "done",
-      transientRetries: 0,
-      gateAttempts: 0,
-      reviewAttempts: 0,
-      mergeAttempts: 0,
       worktree: root,
       branch: "main",
       landingOid: landing,
