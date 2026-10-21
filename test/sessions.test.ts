@@ -845,6 +845,32 @@ test("explicit cancellation aborts a review request and interrupts the worker wi
   expect(api.prompts).toHaveLength(1)
 })
 
+test("cancellation during the retry backoff stops the turn without waiting or resubmitting", async () => {
+  const api = new Fake()
+  api.failNext = 1
+  const failed = Promise.withResolvers<void>()
+  const controller = new AbortController()
+  const sessionApi: SessionApi = api
+  const prompt = api.prompt.bind(api)
+  sessionApi.interrupt = () => Promise.resolve()
+  sessionApi.prompt = (input) => {
+    const result = prompt(input)
+    failed.resolve()
+    return result
+  }
+  const started = performance.now()
+  const turn = promptAndExtract(api, "developer", "work", {
+    retries: 1,
+    backoffMs: MAX_PROMPT_BACKOFF_MS,
+    signal: controller.signal,
+  })
+  await failed.promise
+  controller.abort()
+  await expect(turn).rejects.toThrow("session turn interrupted")
+  expect(performance.now() - started).toBeLessThan(MAX_PROMPT_BACKOFF_MS)
+  expect(api.prompts).toHaveLength(1)
+})
+
 test.each(["developer", "reviewer", "architect", "orchestrator"])(
   "%s turns renew expired wait requests by default without interrupting or resubmitting work",
   async (role) => {

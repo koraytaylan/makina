@@ -11,6 +11,7 @@
  * conversation's host-managed factory tool.
  */
 
+import { setTimeout as delay } from "node:timers/promises"
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"
@@ -1270,17 +1271,12 @@ export function promptBackoffMs(backoffMs: number, attempt: number): number {
   return Math.min(backoffMs * 2 ** (attempt - 1), MAX_PROMPT_BACKOFF_MS)
 }
 
+/**
+ * Waits `ms` unless `signal` aborts first; an abort (including one already
+ * signalled) rejects with the shared turn-interruption error so retry loops stop.
+ */
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
-    const abort = () => {
-      clearTimeout(timer)
-      reject(new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE))
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", abort)
-      resolve()
-    }, ms)
-    signal.addEventListener("abort", abort, { once: true })
+  return delay(ms, undefined, { signal }).catch(() => {
+    throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
   })
 }
