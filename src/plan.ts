@@ -994,8 +994,18 @@ function metadataIdentityIssues(options: {
   if (typeof meta.title !== "string" || meta.title.trim() === "") {
     issues.push(where("frontmatter needs a title"))
   }
-  if (typeof meta.workstream !== "string" || !workstreamNumberPattern.test(meta.workstream)) {
-    issues.push(where("frontmatter needs a four-digit workstream"))
+  // A number is never padded back: the leading zeros the author meant are already lost.
+  if (typeof meta.workstream === "number") {
+    issues.push(
+      where(
+        'frontmatter workstream must be a quoted four-digit string such as "0100" (YAML read it as a number)',
+      ),
+    )
+  } else if (
+    typeof meta.workstream !== "string" ||
+    !workstreamNumberPattern.test(meta.workstream)
+  ) {
+    issues.push(where('frontmatter needs a four-digit workstream string such as "0100"'))
   }
   if (!isTaskKind(meta.kind)) {
     issues.push(where("kind must be 'task' or 'chore'"))

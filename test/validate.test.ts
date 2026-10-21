@@ -114,6 +114,25 @@ test("reports every independent fault in one pass", async () => {
   ).toBe(true)
 })
 
+test("an unquoted workstream read as a number gets a quoting hint, never a padded value", async () => {
+  const { issues } = await validatePlan(
+    await planFixture([
+      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER({ workstream: "0100" }), body: BODY },
+      {
+        name: "0102-b.md",
+        frontmatter: BASE_FRONTMATTER({ id: "b", workstream: '"01"' }),
+        body: BODY,
+      },
+    ]),
+  )
+  expect(issues).toContain(
+    '0101-a.md: frontmatter workstream must be a quoted four-digit string such as "0100" (YAML read it as a number)',
+  )
+  expect(issues).toContain(
+    '0102-b.md: frontmatter needs a four-digit workstream string such as "0100"',
+  )
+})
+
 test("invariant closure: unreferenced and unknown ids", async () => {
   const planDir = await planFixture([
     {
