@@ -39,12 +39,8 @@ export const PERMISSION_MODULUS = 0o1_0000
  *   file is never treated as empty.
  */
 export async function readFactoryConfig(root: string): Promise<{ text: string; exists: boolean }> {
-  try {
-    return { text: await readFile(factoryConfigPath(root), "utf8"), exists: true }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-    return { text: "", exists: false }
-  }
+  const text = await unlessMissing(readFile(factoryConfigPath(root), "utf8"))
+  return text === undefined ? { text: "", exists: false } : { text, exists: true }
 }
 
 /** Only a missing config uses defaults; unreadable files must never be treated as empty. */
@@ -78,12 +74,7 @@ export async function writeFactoryConfigText(root: string, text: string): Promis
   const path = factoryConfigPath(root)
   await mkdir(dirname(path), { recursive: true })
   const target = await unlessMissing(realpath(path), path)
-  const mode = await stat(target).then(
-    (info): number | undefined => info.mode % PERMISSION_MODULUS,
-    (error: NodeJS.ErrnoException): undefined => {
-      if (error.code !== "ENOENT") throw error
-    },
-  )
+  const mode = await unlessMissing(stat(target).then((info) => info.mode % PERMISSION_MODULUS))
   // An existing file keeps its exact permissions; a new one gets the default creation mode.
   await writeFileAtomic(target, text.endsWith("\n") ? text : `${text}\n`, { mode })
 }

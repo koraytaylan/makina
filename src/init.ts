@@ -2,6 +2,7 @@ import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { DEFAULT_BASE_BRANCH } from "./config.ts"
+import { isMissingFileError } from "./fsPath.ts"
 import { currentBranch, git, gitOk, MAKINA_DIR, tryRepositoryRoot } from "./git.ts"
 import { PLAN_GUIDE } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
@@ -110,7 +111,7 @@ async function canonicalTarget(path: string): Promise<string> {
   try {
     return await realpath(path)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    if (!isMissingFileError(error)) throw error
     return join(await canonicalTarget(dirname(path)), basename(path))
   }
 }
