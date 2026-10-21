@@ -84,6 +84,7 @@ import {
   notifier,
   parseModelRef,
   type SessionApi,
+  sessionCheckoutRoot,
   sessionLocation,
   startActivityHeartbeat,
 } from "./sessions.ts"
@@ -1788,18 +1789,4 @@ async function reportApprovalFailure(
   const { api, log } = dependencies
   log(`plan approval failed: ${errorMessage(error)}`)
   await notifier(api, sessionId).notice(`Makina plan approval failed: ${errorMessage(error)}`)
-}
-
-/**
- * Resolve supported host location shapes to a checkout root; missing metadata
- * refuses the command. `signal` (a tool call's cancellation) abandons the
- * bounded host lookup at once instead of waiting out its timeout.
- * @throws {Error} When the lookup fails, times out or is cancelled, or the location is not in Git.
- */
-async function sessionCheckoutRoot(
-  api: SessionApi,
-  sessionId: string,
-  signal?: AbortSignal,
-): Promise<string> {
-  return repositoryRoot(await sessionLocation(api, sessionId, signal))
 }

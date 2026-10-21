@@ -17,6 +17,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"
+import { repositoryRoot } from "./git.ts"
 import { modelReferencePattern } from "./patterns.ts"
 import type { Gate, ModelRef, PermissionRule } from "./types.ts"
 import { bindVerification, clearVerification } from "./verification.ts"
@@ -882,6 +883,20 @@ export async function sessionLocation(
   const directory = sessionDirectoryOf(info.location) ?? sessionDirectoryOf(info.directory)
   if (!directory) throw new Error("cannot determine the session's repository directory")
   return directory
+}
+
+/**
+ * Resolve supported host location shapes to a checkout root; missing metadata
+ * refuses the command. `signal` (a tool call's cancellation) abandons the
+ * bounded host lookup at once instead of waiting out its timeout.
+ * @throws {Error} When the lookup fails, times out or is cancelled, or the location is not in Git.
+ */
+export async function sessionCheckoutRoot(
+  api: Pick<SessionApi, "get">,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  return repositoryRoot(await sessionLocation(api, sessionId, signal))
 }
 
 /**

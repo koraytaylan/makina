@@ -1,5 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { access } from "node:fs/promises"
+import { access, mkdir, mkdtemp, realpath } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { buildDirectory } from "../src/execution.ts"
 import { noop } from "../src/noop.ts"
 import {
@@ -19,12 +21,14 @@ import {
   SessionNoReplyError,
   SessionTurnError,
   selectedSessionModel,
+  sessionCheckoutRoot,
   sessionDirectoryOf,
   spawnSession,
   startActivityHeartbeat,
   takeActivityWarnings,
   taskRoleApi,
 } from "../src/sessions.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 
 const regexPattern1 = /model-less/u
 const regexPattern2 = /transient retries/u
@@ -1775,4 +1779,25 @@ test("session locations resolve from the string and struct forms only", () => {
   expect(sessionDirectoryOf({})).toBeUndefined()
   expect(sessionDirectoryOf(null)).toBeUndefined()
   expect(sessionDirectoryOf(undefined)).toBeUndefined()
+})
+
+test("a session's checkout root is the Git top level above its location, and a non-Git location is refused", async () => {
+  const scratch = await realpath(await mkdtemp(join(tmpdir(), "makina-session-root-")))
+  try {
+    const repo = join(scratch, "repo")
+    const nested = join(repo, "packages", "app")
+    const plain = join(scratch, "plain")
+    await mkdir(nested, { recursive: true })
+    await mkdir(plain)
+    await initTestRepository(repo)
+    const located = (directory: string) => ({
+      get: () => Promise.resolve({ location: { directory } }),
+    })
+    expect(await sessionCheckoutRoot(located(nested) as never, "test-session")).toBe(repo)
+    await expect(sessionCheckoutRoot(located(plain) as never, "test-session")).rejects.toThrow(
+      `refused: ${plain} is not a git repository`,
+    )
+  } finally {
+    await removeFixtures([scratch])
+  }
 })

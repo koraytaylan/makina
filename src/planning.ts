@@ -13,7 +13,7 @@ import {
 } from "./executionContract.ts"
 import { type ReadinessModelLookup, verifyPlanningExecution } from "./feasibility.ts"
 import { lstatIfPresent, unlessMissing } from "./fsPath.ts"
-import { gitCommonDir, gitOk, repositoryRoot, revParse, statusClean, WITHOUT_HOOKS } from "./git.ts"
+import { gitCommonDir, gitOk, revParse, statusClean, WITHOUT_HOOKS } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { jsonSpans } from "./jsonSpans.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
@@ -53,7 +53,7 @@ import {
   roleMilestone,
   type SessionApi,
   selectedSessionModel,
-  sessionLocation,
+  sessionCheckoutRoot,
   spawnSession,
   taskRoleApi,
 } from "./sessions.ts"
@@ -517,7 +517,7 @@ export class Planning {
     if (existing?.discovery) return existing.discovery
     if (existing)
       throw new Error("discovery already completed or active; use its proposed decomposition")
-    const root = await repositoryRoot(await sessionLocation(this.api, sessionId, signal))
+    const root = await sessionCheckoutRoot(this.api, sessionId, signal)
     const repositoryKey = await gitCommonDir(root)
     const { activeRepositories } = planningRegistry()
     if (activeRepositories.has(repositoryKey))
