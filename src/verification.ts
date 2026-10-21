@@ -271,7 +271,9 @@ export async function reusableProof(
  * and an unchecked caller reuses a cached checked pass or otherwise proves the gate
  * itself, because a checked failure may be a checkout change it tolerates.
  * Each retry after waiting recomputes the digest, because the inputs may have
- * changed meanwhile.
+ * changed meanwhile. Inputs that cannot be keyed before execution fail the proof
+ * without running it, so the caller receives a correctable gate failure.
+ * @throws When `signal` aborts.
  */
 export async function verifiedGate(
   gate: Gate,
@@ -283,7 +285,13 @@ export async function verifiedGate(
   const { signal, checked = false } = proof
   signal?.throwIfAborted()
   if (!gate.inputs) return gateExecution(await execute()).result
-  const digest = precomputedDigest ?? (await inputDigest(gate, directory, signal))
+  let digest: string
+  try {
+    digest = precomputedDigest ?? (await inputDigest(gate, directory, signal))
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return unkeyableInputs(error)
+  }
   signal?.throwIfAborted()
   const cached = cachedProof(acceptableKeys(digest, checked))
   if (cached) return reusedProof(cached)
@@ -311,6 +319,17 @@ export async function verifiedGate(
     // A waiter may already have replaced an abandoned entry with its own proof.
     if (state.pending.get(key) === running) state.pending.delete(key)
   }
+}
+
+/**
+ * Fail a proof whose declared inputs cannot be digested before execution (a symlink,
+ * special file or unreadable path in the closure). Nothing executes, is cached or is
+ * registered as pending, so the caller gets an ordinary correctable gate failure
+ * instead of a rejection that would abort the whole task or integration sweep.
+ */
+function unkeyableInputs(error: unknown): GateResult {
+  const output = `Declared verification inputs cannot be keyed: ${errorMessage(error)}; this proof cannot accept the checkout.`
+  return { passed: false, output, fingerprint: failureFingerprint(output) }
 }
 
 /**
@@ -395,11 +414,7 @@ async function adoptedFailure(
  * Wait until another caller's proof settles, whatever its outcome, without adopting it.
  * @throws When this caller's own `signal` aborts.
  */
-async function settledProof(
-  pending: Promise<GateResult> | undefined,
-  signal?: AbortSignal,
-): Promise<void> {
-  if (!pending) return
+async function settledProof(pending: Promise<GateResult>, signal?: AbortSignal): Promise<void> {
   try {
     await waitForProof(pending, signal)
   } catch (error) {

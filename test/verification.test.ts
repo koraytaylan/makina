@@ -144,10 +144,72 @@ test("concurrent requests coalesce, while input changes during a proof invalidat
   expect(await h.count()).toBe("xxx")
 })
 
+const UNKEYABLE_INPUTS = "Declared verification inputs cannot be keyed: verification input"
+
+/**
+ * Run a gate sweep whose declared inputs cannot be keyed and summarize its single
+ * result with the gate's execution log, so a test can assert it failed without running.
+ */
+async function unkeyableSweep(h: Awaited<ReturnType<typeof fixture>>, reason = "is a symlink") {
+  const results = await h.run()
+  const output = results[0]?.output ?? ""
+  return {
+    results: results.length,
+    passed: results[0]?.passed,
+    unkeyable: output.includes(UNKEYABLE_INPUTS) && output.includes(reason),
+    fingerprinted: SHA256_HEX_PATTERN.test(results[0]?.fingerprint ?? ""),
+    runs: await h.count().catch(() => ""),
+  }
+}
+
+/** The summary of an unkeyable sweep after the gate executed `runs` times before it. */
+function unkeyable(runs: string) {
+  return { results: 1, passed: false, unkeyable: true, fingerprinted: true, runs }
+}
+
 test("symlink inputs cannot hide dependencies outside the declared closure", async () => {
   const h = await fixture()
   await symlink(join(h.root, "input"), join(h.root, "config"))
-  await expect(h.run()).rejects.toThrow("symlink")
+  expect(await unkeyableSweep(h)).toEqual(unkeyable(""))
+  // The failure was neither cached nor left pending: removing the link proves it afresh.
+  await rm(join(h.root, "config"))
+  expect((await h.run())[0]?.passed).toBe(true)
+  expect(await h.count()).toBe("x")
+})
+
+test("an unkeyable declared input fails the sweep's gate after setup instead of rejecting", async () => {
+  const h = await fixture()
+  await gitOk(h.root, ["init", "-q", "-b", "main"])
+  await gitOk(h.root, ["add", "input"])
+  await gitOk(h.root, [
+    "-c",
+    "user.name=test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "-q",
+    "-m",
+    "test: track unkeyable fixture",
+  ])
+  await mkdir(join(h.root, ".git", "info"), { recursive: true })
+  await writeFile(join(h.root, ".git", "info", "exclude"), "config\nsetups\nruns\n")
+  await symlink(join(h.root, "input"), join(h.root, "config"))
+  h.gate.setup = [{ name: "prepare", command: "printf s >> setups" }]
+  expect(await unkeyableSweep(h)).toEqual(unkeyable(""))
+  expect(await readFile(join(h.root, "setups"), "utf8")).toBe("s")
+})
+
+test("unkeyable inputs fail a direct proof without executing it", async () => {
+  const h = await fixture()
+  await symlink(join(h.root, "input"), join(h.root, "config"))
+  let executed = false
+  const result = await verifiedGate(h.gate, h.root, () => {
+    executed = true
+    return Promise.resolve({ passed: true, output: "ran" })
+  })
+  expect(executed).toBe(false)
+  expect(result.passed).toBe(false)
+  expect(result.output).toStartWith(UNKEYABLE_INPUTS)
 })
 
 test("input closure matching includes hidden files and rejects symlink parents", async () => {
@@ -162,7 +224,7 @@ test("input closure matching includes hidden files and rejects symlink parents",
   expect(await h.count()).toBe("xx")
   await symlink(other.root, join(h.root, "linked"))
   h.gate.inputs = ["linked/input"]
-  await expect(h.run()).rejects.toThrow("symlink")
+  expect(await unkeyableSweep(h, "traverses a symlink")).toEqual(unkeyable("xx"))
 })
 
 test("cancelled callers cannot accept cached evidence or cancel another caller's proof", async () => {
@@ -365,7 +427,7 @@ test("a declared directory input covers edits, additions and deletions beneath i
   await h.run()
   expect(await h.count()).toBe("xxxx")
   await symlink(join(h.root, "input"), join(h.root, "dir", "linked"))
-  await expect(h.run()).rejects.toThrow("symlink")
+  expect(await unkeyableSweep(h)).toEqual(unkeyable("xxxx"))
 })
 
 /** A committed Git checkout whose gate rewrites a tracked file outside its declared inputs. */
@@ -550,13 +612,14 @@ test("an input swapped while its proof key is computed is named by its declared 
     throw new checkoutSnapshot.RegularFileMismatchError(path, await lstat(path))
   })
   try {
-    const failure = verifiedGate(h.gate, h.root, () =>
+    const failure = await verifiedGate(h.gate, h.root, () =>
       Promise.reject(new Error("must not execute")),
     )
-    await expect(failure).rejects.toThrow(
+    expect(failure.passed).toBe(false)
+    expect(failure.output).toContain(
       "verification input 'input' changed while its proof key was computed",
     )
-    await expect(failure).rejects.not.toThrow(h.root)
+    expect(failure.output).not.toContain(h.root)
   } finally {
     swapped.mockRestore()
   }
