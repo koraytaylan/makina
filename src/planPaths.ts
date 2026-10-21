@@ -169,7 +169,7 @@ export async function planRecordRelPath(root: string, plan: Pick<Plan, "dir">): 
  * resolving its own symlinks; a symlinked published entry is accepted, while
  * any other in-repo directory, or a missing entry, is not.
  */
-export async function isPublishedPlan(
+async function isPublishedPlan(
   root: string,
   plan: { dir: string; slug: string },
 ): Promise<boolean> {
