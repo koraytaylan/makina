@@ -34,7 +34,11 @@ async function repository() {
   return { root, settings: join(root, ".makina/factory.toml") }
 }
 
-function driver(root: string, sessions: ReturnType<typeof repairSessionHarness>) {
+function driver(
+  root: string,
+  sessions: ReturnType<typeof repairSessionHarness>,
+  config = parseFactoryConfig(""),
+) {
   return new RepairDriver({
     api: {
       ...sessions.api,
@@ -44,7 +48,7 @@ function driver(root: string, sessions: ReturnType<typeof repairSessionHarness>)
     root,
     parentId: "coordinator",
     brief: "Repair the targeted plan",
-    config: parseFactoryConfig(""),
+    config,
     models: { orchestrator: "test/main#high", architect: "test/main#high" },
     turns: { retries: 0, backoffMs: 0 },
     requiredTargets: [],
@@ -89,6 +93,47 @@ test("a format correction that changes the repository is still the role's failur
     expect(progress.evidence).toContain(
       "Role execution failed: Report format correction changed the repository",
     )
+  } finally {
+    await repair.dispose()
+  }
+})
+
+test("a repository change between repair and review is rejected before any reviewer spawns", async () => {
+  const { root } = await repository()
+  const sessions = repairSessionHarness(root)
+  sessions.setWorker(() => Promise.resolve(completeReport("Repair complete")))
+  const repair = driver(root, sessions)
+  const { signal } = new AbortController()
+  try {
+    expect(await repair.advance("", signal)).toMatchObject({ stage: "review" })
+    await writeFile(join(root, "drift.txt"), "changed after repair\n")
+    const progress = await repair.advance("", signal)
+    expect(progress.done).toBe(false)
+    expect(progress.evidence).toContain("Repository changed after repair; re-establish")
+    expect(sessions.create).toHaveBeenCalledTimes(1)
+  } finally {
+    await repair.dispose()
+  }
+})
+
+test("an escalation at the architect pass ceiling exhausts the repair budget", async () => {
+  const { root } = await repository()
+  const sessions = repairSessionHarness(root)
+  sessions.setWorker(() => Promise.resolve(completeReport("Repair complete")))
+  const repair = driver(root, sessions, {
+    ...parseFactoryConfig(""),
+    integrationReviewIterations: 1,
+  })
+  const { signal } = new AbortController()
+  try {
+    expect(await repair.advance("", signal)).toMatchObject({ stage: "review" })
+    expect(await repair.escalate("Take over directly", signal)).toMatchObject({
+      stage: "architect",
+    })
+    const progress = await repair.advance("", signal)
+    expect(progress).toMatchObject({ stage: "failed", done: true, outcome: { ok: false } })
+    expect(progress.evidence).toContain("Architect repair/review budget exhausted")
+    expect(sessions.create).toHaveBeenCalledTimes(1)
   } finally {
     await repair.dispose()
   }
