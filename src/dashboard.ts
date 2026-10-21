@@ -11,6 +11,7 @@ import { compareCodeUnits } from "./compare.ts"
 import type { WaveTask } from "./dashboardWaves.ts"
 import { draftsDir } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { isMissingFileError } from "./fsPath.ts"
 import { branchExists, tryRepositoryRoot } from "./git.ts"
 import { planDirectoryPattern, planTitlePattern, trailingPeriodPattern } from "./patterns.ts"
 import { normalizeTaskStatus, readFrontmatter } from "./plan.ts"
@@ -258,7 +259,7 @@ export async function readPlanTasks(planDir: string): Promise<PlanTaskRead> {
   try {
     entries = await readdir(tasksDir, { withFileTypes: true })
   } catch (error) {
-    if (!isMissing(error)) {
+    if (!isMissingFileError(error)) {
       failures.push(`${TASK_PACKETS_DIRECTORY}: ${errorMessage(error)}`)
     }
     entries = []
@@ -413,7 +414,7 @@ async function readDocument(
   try {
     return { content: await readFile(path, "utf8") }
   } catch (error) {
-    return isMissing(error) ? undefined : { content: "", unreadable: errorMessage(error) }
+    return isMissingFileError(error) ? undefined : { content: "", unreadable: errorMessage(error) }
   }
 }
 
@@ -439,7 +440,7 @@ async function readPlanFiles(dir: string): Promise<{ files: DashboardFile[]; rea
     try {
       entries = await readdir(absolute, { withFileTypes: true })
     } catch (error) {
-      if (!isMissing(error)) {
+      if (!isMissingFileError(error)) {
         failures.push(`${prefix || "."}: ${errorMessage(error)}`)
       }
       return
@@ -477,11 +478,6 @@ async function readPlanFiles(dir: string): Promise<{ files: DashboardFile[]; rea
 interface InvalidPlanningRecord {
   file: string
   cause: string
-}
-
-/** True for a missing directory, the only listing failure that means "nothing to show". */
-function isMissing(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException).code === "ENOENT"
 }
 
 /**
@@ -557,7 +553,7 @@ async function readPendingPlanningBase(
   } catch (error) {
     return {
       batches: [],
-      invalid: isMissing(error)
+      invalid: isMissingFileError(error)
         ? []
         : [unreadableDirectoryPlan(UNREADABLE_PLANNING_DIRECTORY, error)],
     }
@@ -673,7 +669,7 @@ async function listPlanDirectories(
   } catch (error) {
     return {
       slugs: [],
-      invalid: isMissing(error) ? [] : [unreadableDirectoryPlan(unreadable, error)],
+      invalid: isMissingFileError(error) ? [] : [unreadableDirectoryPlan(unreadable, error)],
     }
   }
 }

@@ -12,7 +12,7 @@ import { join } from "node:path"
 import process from "node:process"
 import { parseLockOwner, pidIsLive } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, pathPresent } from "./fsPath.ts"
+import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, pathPresent, unlessMissing } from "./fsPath.ts"
 import { type CleanupFailure, runCleanupSteps } from "./git.ts"
 import { noop } from "./noop.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
@@ -172,12 +172,7 @@ type ApprovalLockState = "live" | "vanished" | "dead"
  */
 export async function liveApprovals(checkout: string): Promise<ApprovalStopTarget[]> {
   const repository = await repositoryIdentity(checkout)
-  const entries = await readdir(approvalControlDir(repository)).catch(
-    (error: NodeJS.ErrnoException): string[] => {
-      if (error.code === "ENOENT") return []
-      throw error
-    },
-  )
+  const entries = await unlessMissing(readdir(approvalControlDir(repository)), [])
   const tokens = entries
     .filter((entry) => entry.endsWith(LOCK_SUFFIX))
     .map((entry) => entry.slice(0, -LOCK_SUFFIX.length))
@@ -242,9 +237,7 @@ async function reapDeadApproval(repository: string, token: string): Promise<void
  */
 async function approvalLockState(repository: string, token: string): Promise<ApprovalLockState> {
   const path = lockPath(repository, token)
-  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-  })
+  const text = await unlessMissing(readFile(path, "utf8"))
   if (text === undefined) return "vanished"
   const owner = parseLockOwner(text)
   if ("parseError" in owner)

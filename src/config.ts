@@ -2,7 +2,7 @@ import { mkdir, readFile, realpath, stat } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { parse } from "smol-toml"
 import { errorMessage } from "./errorMessage.ts"
-import { writeFileAtomic } from "./fsPath.ts"
+import { unlessMissing, writeFileAtomic } from "./fsPath.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { modelReferencePattern } from "./patterns.ts"
 import { isPlainRecord } from "./record.ts"
@@ -80,10 +80,7 @@ export function factoryConfigPath(root: string): string {
 export async function writeFactoryConfigText(root: string, text: string): Promise<void> {
   const path = factoryConfigPath(root)
   await mkdir(dirname(path), { recursive: true })
-  const target = await realpath(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-    return path
-  })
+  const target = await unlessMissing(realpath(path), path)
   const mode = await stat(target).then(
     (info): number | undefined => info.mode % PERMISSION_MODULUS,
     (error: NodeJS.ErrnoException): undefined => {

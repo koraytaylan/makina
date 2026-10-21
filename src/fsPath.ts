@@ -28,6 +28,28 @@ export function isAbsentPathError(error: unknown): boolean {
 }
 
 /**
+ * Whether a filesystem error is ENOENT alone: the path, or a parent directory
+ * of it, does not exist. Unlike {@link isAbsentPathError} an ENOTDIR (a parent
+ * that is not a directory) is not treated as missing, so callers that read
+ * host-owned state fail closed on that malformed layout.
+ */
+export function isMissingFileError(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
+}
+
+/**
+ * Settle with `work`'s value, or with `fallback` (undefined when omitted) when
+ * it rejects with ENOENT ({@link isMissingFileError}); every other rejection,
+ * such as EACCES, EIO or ENOTDIR, propagates unchanged.
+ */
+export function unlessMissing<T, F = undefined>(work: Promise<T>, fallback?: F): Promise<T | F> {
+  return work.catch((error: unknown) => {
+    if (!isMissingFileError(error)) throw error
+    return fallback as F
+  })
+}
+
+/**
  * Status of `path` without following a final link, or undefined only when an
  * error proves it absent (`ENOENT`, or `ENOTDIR` for a non-directory parent
  * component); every other failure, such as `EACCES` or `EIO`, is rethrown.

@@ -5,8 +5,10 @@ import { join } from "node:path"
 import process from "node:process"
 import {
   isAbsentPathError,
+  isMissingFileError,
   PRIVATE_FILE_MODE,
   pathPresent,
+  unlessMissing,
   writeFileAtomic,
 } from "../src/fsPath.ts"
 
@@ -133,6 +135,35 @@ test("a durable writeFileAtomic into a missing directory fails without creating 
       writeFileAtomic(join(root, "missing", "state.json"), "new", { durable: true }),
     ).rejects.toMatchObject({ code: "ENOENT" })
     expect(await readdir(root)).toEqual([])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("isMissingFileError accepts ENOENT alone", () => {
+  expect(isMissingFileError(codedError("ENOENT"))).toBe(true)
+  for (const code of ["ENOTDIR", "EACCES", "EIO"])
+    expect(isMissingFileError(codedError(code))).toBe(false)
+  expect(isMissingFileError(new Error("plain"))).toBe(false)
+  expect(isMissingFileError(undefined)).toBe(false)
+})
+
+test("unlessMissing falls back only for a missing file and rethrows every other failure", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-unless-missing-"))
+  try {
+    await writeFile(join(root, "present"), "content")
+    expect(await unlessMissing(readFile(join(root, "present"), "utf8"), "")).toBe("content")
+    expect(await unlessMissing(readFile(join(root, "absent"), "utf8"), "")).toBe("")
+    expect(await unlessMissing(readFile(join(root, "absent"), "utf8"))).toBeUndefined()
+    expect(await unlessMissing(readdir(join(root, "absent")), [])).toEqual([])
+    // A file used as a parent directory is ENOTDIR: malformed, not missing.
+    await expect(
+      unlessMissing(readFile(join(root, "present", "child"), "utf8")),
+    ).rejects.toMatchObject({
+      code: "ENOTDIR",
+    })
+    const denied = codedError("EACCES")
+    await expect(unlessMissing(Promise.reject(denied), "")).rejects.toBe(denied)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

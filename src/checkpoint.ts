@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 import process from "node:process"
 import { errorMessage } from "./errorMessage.ts"
-import { writeFileAtomic } from "./fsPath.ts"
+import { unlessMissing, writeFileAtomic } from "./fsPath.ts"
 import {
   FACTORY_STATE_PATH,
   git,
@@ -91,12 +91,7 @@ export function factoryDir(root: string): string {
  * @throws {Error} When the state directory exists but cannot be listed.
  */
 export async function factoryStateSlugs(root: string): Promise<string[]> {
-  const entries = await readdir(factoryDir(root), { withFileTypes: true }).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error
-      return []
-    },
-  )
+  const entries = await unlessMissing(readdir(factoryDir(root), { withFileTypes: true }), [])
   return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
 }
 
@@ -290,10 +285,7 @@ export async function ensureGitignore(root: string): Promise<boolean> {
   // the coverage probe below sees the repaired rules.
   const nestedChanged = await dropLegacySettingsException(root)
   const path = join(root, ".gitignore")
-  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-    return ""
-  })
+  const text = await unlessMissing(readFile(path, "utf8"), "")
   const rules = text.split("\n").map((line) => line.trim().replace(TRAILING_SLASH_PATTERN, ""))
   const tracked = await trackedIgnoreCoverage(root)
   // Git cannot re-include a file below an excluded directory, so a whole-directory
@@ -324,9 +316,7 @@ export async function ensureGitignore(root: string): Promise<boolean> {
 /** Remove a legacy `!/factory.toml` exception from `.makina/.gitignore`; true when it changed. */
 async function dropLegacySettingsException(root: string): Promise<boolean> {
   const nestedPath = join(root, MAKINA_DIR, ".gitignore")
-  const nested = await readFile(nestedPath, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-  })
+  const nested = await unlessMissing(readFile(nestedPath, "utf8"))
   if (nested === undefined) return false
   const lines = nested.split("\n")
   const filtered = lines.filter((line) => line.trim() !== "!/factory.toml")
@@ -380,9 +370,7 @@ async function trackedIgnoreCoverage(root: string): Promise<Set<string>> {
  */
 export async function loadCheckpoint(root: string, slug: string): Promise<Checkpoint | undefined> {
   const path = join(slugDir(root, slug), CHECKPOINT_FILE)
-  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-  })
+  const text = await unlessMissing(readFile(path, "utf8"))
   if (text === undefined) return undefined
   try {
     const value: unknown = JSON.parse(text)
@@ -624,13 +612,9 @@ export function parseLockOwner(text: string): LockOwner {
  */
 export async function runLockIsLive(root: string, slug: string): Promise<boolean> {
   const path = runLockPath(root, slug)
-  const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-  })
+  const info = await unlessMissing(stat(path))
   if (!info) return false
-  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-  })
+  const text = await unlessMissing(readFile(path, "utf8"))
   // The owner may release the lock between the stat and the read.
   if (text === undefined) return false
   const owner = parseLockOwner(text)

@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { errorMessage } from "./errorMessage.ts"
+import { unlessMissing } from "./fsPath.ts"
 import { git, gitOk, hasStagedChanges, isAncestor, revParse } from "./git.ts"
 import { planRecordsStatus } from "./integrationEdits.ts"
 import {
@@ -72,11 +73,7 @@ export async function inspectRunPlanRecord(
       checkpoint,
       head,
     })
-    const working = await readFile(join(worktree, path), "utf8").catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error
-      },
-    )
+    const working = await unlessMissing(readFile(join(worktree, path), "utf8"))
     documents.push({ path, text, changed: text !== working })
   })
   const dirty = await planRecordsStatus(worktree, plan.relPath)

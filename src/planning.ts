@@ -12,7 +12,7 @@ import {
   planRecordPrefix,
 } from "./executionContract.ts"
 import { type ReadinessModelLookup, verifyPlanningExecution } from "./feasibility.ts"
-import { lstatIfPresent } from "./fsPath.ts"
+import { lstatIfPresent, unlessMissing } from "./fsPath.ts"
 import { gitCommonDir, gitOk, repositoryRoot, revParse, statusClean, WITHOUT_HOOKS } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { jsonSpans } from "./jsonSpans.ts"
@@ -840,12 +840,7 @@ export class Planning {
       throw new Error(
         `planning author produced no task packets for ${plan.slug}: ${replyExcerpt(reply)}`,
       )
-    const files = await readdir(join(run.record.directory, directory)).catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error
-        return [] as string[]
-      },
-    )
+    const files = await unlessMissing(readdir(join(run.record.directory, directory)), [])
     const packets = files.filter((file) => file.endsWith(".md"))
     if (packets.length === 0)
       throw new Error(

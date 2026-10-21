@@ -7,7 +7,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
-import { isAbsentPathError, lstatIfPresent, writeFileAtomic } from "./fsPath.ts"
+import { isAbsentPathError, lstatIfPresent, unlessMissing, writeFileAtomic } from "./fsPath.ts"
 import {
   branchExists,
   currentBranch,
@@ -459,10 +459,7 @@ export async function planningRecordBases(root: string): Promise<PlanningRecordB
 
 /** Record files directly inside `base`; an absent directory lists none. */
 async function planningRecordFiles(base: string): Promise<string[]> {
-  const entries = await readdir(base).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-    return []
-  })
+  const entries = await unlessMissing(readdir(base), [])
   return entries
     .filter((entry) => entry.endsWith(PLANNING_RECORD_EXTENSION))
     .toSorted(compareCodeUnits)
