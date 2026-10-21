@@ -37,6 +37,8 @@ import { repairSessionHarness } from "./repairHarness.ts"
 const SLUG = "0004-recovery"
 const REL = `docs/plans/${SLUG}`
 const TWO_REPAIR_REVIEW_ROUNDS = 4
+/** The fixture's factory settings: its base branch is `develop`. */
+const DEVELOP_FACTORY_CONFIG = `base_branch = "develop"\n`
 /** Larger than any pipe buffer, so Git exits before consuming it. */
 const LARGE_INPUT_BYTES = 8_388_608
 const SHA1_HEX_LENGTH = 40
@@ -159,6 +161,12 @@ test("recovery accepts a symlinked published plan entry and refuses a plan outsi
   await mkdir(join(root, "archive"))
   await cp(join(root, REL), join(root, archived), { recursive: true })
   await expect(recoverFactoryRun(root, archived)).rejects.toThrow(
+    "refused: recovery requires the published plan under docs/plans",
+  )
+  // An in-checkout directory that is not a plan is refused for publication before it is parsed.
+  await mkdir(join(root, "src"))
+  await writeFile(join(root, "src", "index.ts"), "export {}\n")
+  await expect(recoverFactoryRun(root, "src")).rejects.toThrow(
     "refused: recovery requires the published plan under docs/plans",
   )
   const records = `records/${SLUG}`
@@ -986,32 +994,119 @@ test("recovery restarts a pending task with neither worktree nor branch", async 
   await verifyFactoryRunRecovery(h.root, SLUG)
 })
 
-test.each(["landed", "registered", "integration"])(
-  "recovery fails closed with the actual cause for a %s missing checkout",
+test.each(["unverified landing", "registered", "registered integration"])(
+  "recovery fails closed with the actual cause for a %s checkout",
   async (kind) => {
     const h = await fixture()
     const expected = {
-      landed: "task b is recorded as landed",
+      "unverified landing": `cannot recover task b: committed done record has unverified landing OID ${h.oldHead}; it must be the head of the task branch makina/${SLUG}/b`,
       registered: "still registered with Git",
-      integration: `checkout is missing: ${h.path}`,
+      "registered integration": `still registered with Git; prune the stale worktree before repair: ${h.path}`,
     }[kind]!
-    if (kind === "landed") {
+    if (kind === "unverified landing") {
+      // The claimed commit is reachable from the integration head but is not the task branch head.
       const record = join(h.path, REL, "tasks/0102-b.md")
       await writeFile(
         record,
         withFrontmatter(await readFile(record, "utf8"), { status: "done", merged_as: h.oldHead }),
       )
       await commit(h.path)
-      await gitOk(h.root, ["worktree", "remove", "--force", h.taskPath])
-      await gitOk(h.root, ["branch", "-D", `makina/${SLUG}/b`])
     }
     if (kind === "registered") await rm(h.taskPath, { recursive: true, force: true })
-    if (kind === "integration") await rm(h.path, { recursive: true, force: true })
+    if (kind === "registered integration") await rm(h.path, { recursive: true, force: true })
     const state = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
     await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(expected)
     expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(state)
   },
 )
+
+test("recovery adopts a crash-window landing that names the task branch head", async () => {
+  const h = await fixture()
+  await writeFile(join(h.taskPath, "b.ts"), "export const b = true\n")
+  const landing = await commit(h.taskPath)
+  await gitOk(h.path, ["merge", "-q", "--no-ff", "-m", "chore: merge b", `makina/${SLUG}/b`])
+  const record = join(h.path, REL, "tasks/0102-b.md")
+  await writeFile(
+    record,
+    withFrontmatter(await readFile(record, "utf8"), { status: "done", merged_as: landing }),
+  )
+  await commit(h.path)
+  expect(await recoverFactoryRun(h.root, "4")).toContain(
+    `adopted verified landing(s): b at ${landing}`,
+  )
+  const saved = (await loadCheckpoint(h.root, SLUG))!
+  expect(saved.tasks.b).toMatchObject({ stage: "done", landingOid: landing })
+  // The landed task's branch is evidence, never advanced as pending work.
+  expect(await revParse(h.root, `makina/${SLUG}/b`)).toBe(landing)
+  const records = await loadPlan(join(h.path, REL))
+  expect(records.tasks.find((task) => task.id === "b")).toMatchObject({
+    status: "done",
+    mergedAs: landing,
+  })
+  await verifyFactoryRunRecovery(h.root, SLUG)
+  expect(await recoverFactoryRun(h.root, "4")).toContain("already current")
+})
+
+test("recovery reattaches an unregistered integration checkout to its preserved plan branch", async () => {
+  const h = await fixture()
+  await gitOk(h.root, ["worktree", "remove", "--force", h.path])
+  expect(await recoverFactoryRun(h.root, "4")).toContain("Recovered")
+  expect(await gitOk(h.path, ["branch", "--show-current"])).toBe(`plan/${SLUG}\n`)
+  await gitOk(h.path, ["merge-base", "--is-ancestor", h.oldHead, "HEAD"])
+  await gitOk(h.path, ["merge-base", "--is-ancestor", h.published, "HEAD"])
+  const recovered = await revParse(h.path, "HEAD")
+  // Verification judges an absent checkout from its branch without reattaching it.
+  await gitOk(h.root, ["worktree", "remove", "--force", h.path])
+  await verifyFactoryRunRecovery(h.root, SLUG)
+  expect(await Bun.file(join(h.path, REL, "STATUS.md")).exists()).toBe(false)
+  const plan = await loadPlan(join(h.root, REL))
+  const config = parseFactoryConfig(DEVELOP_FACTORY_CONFIG)
+  const admission = await verifyFactoryRunAdmission(h.root, plan, config)
+  expect(admission.overlays.has(h.path)).toBe(false)
+  const release = await acquireLock(h.root, SLUG)
+  try {
+    expect(await preserveIntegrationEdits(h.root, plan, config)).toBeUndefined()
+  } finally {
+    await release()
+  }
+  const baseline = await verifiedExecutionBaseline(h.root, plan, config)
+  expect(baseline.ref).toBe(recovered)
+  await baseline.unchanged()
+  expect(await recoverFactoryRun(h.root, "4")).toContain("already current")
+  expect(await revParse(h.path, "HEAD")).toBe(recovered)
+})
+
+test("recovery creates a missing integration checkout and branch from the pinned base", async () => {
+  const h = await fixture()
+  await gitOk(h.root, ["worktree", "remove", "--force", h.path])
+  await gitOk(h.root, ["branch", "-D", `plan/${SLUG}`])
+  await gitOk(h.root, ["worktree", "remove", "--force", h.taskPath])
+  await gitOk(h.root, ["branch", "-D", `makina/${SLUG}/b`])
+  const saved = h.checkpoint
+  saved.tasks = { b: saved.tasks.b! }
+  await saveCheckpoint(h.root, saved)
+  const plan = await loadPlan(join(h.root, REL))
+  await expect(
+    verifyFactoryRunAdmission(h.root, plan, parseFactoryConfig(DEVELOP_FACTORY_CONFIG)),
+  ).rejects.toThrow("repair its saved run first")
+  expect(await recoverFactoryRun(h.root, "4")).toContain(`Recovered ${SLUG} at ${h.published}`)
+  expect(await gitOk(h.path, ["branch", "--show-current"])).toBe(`plan/${SLUG}\n`)
+  await gitOk(h.path, ["merge-base", "--is-ancestor", saved.base, "HEAD"])
+  await gitOk(h.path, ["merge-base", "--is-ancestor", h.published, "HEAD"])
+  expect(await revParse(h.path, "HEAD^{tree}")).toBe(await revParse(h.root, "HEAD^{tree}"))
+  await verifyFactoryRunRecovery(h.root, SLUG)
+})
+
+test("a missing integration checkout whose plan branch is checked out elsewhere is refused", async () => {
+  const h = await fixture()
+  await gitOk(h.root, ["worktree", "remove", "--force", h.path])
+  const elsewhere = join(slugDir(h.root, SLUG), "elsewhere")
+  await gitOk(h.root, ["worktree", "add", "-q", elsewhere, `plan/${SLUG}`])
+  await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(
+    `refused: owned branch plan/${SLUG} is checked out outside its factory checkout`,
+  )
+  expect(await Bun.file(h.path).exists()).toBe(false)
+})
 
 test.each([
   ["unparseable YAML", "---\nstatus: [done\n---\n# B\n"],

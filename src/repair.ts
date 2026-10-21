@@ -113,48 +113,60 @@ function taskClaim(text: string): { status?: string; mergedAs?: unknown } {
   return { status: normalizeTaskStatus(meta.status), mergedAs: meta.merged_as }
 }
 
+/** Which host operation is judging a committed landing, so its refusal names that operation. */
+export type LandingJudge = "repair" | "recover"
+
 /**
- * Verify a committed `done` record that the checkpoint does not confirm, as in
- * the crash window between a landing commit and its checkpoint save: its
- * `merged_as` must name a full commit OID reachable from HEAD. A claim carried
- * unchanged from the approved revision is approved content, not run progress.
+ * Judge a committed `done` record that the checkpoint does not confirm, as in the
+ * crash window between a task's landing commit and its checkpoint save. `text` is
+ * the record as the host projects it from the approved packet ({@link repairedPlanDocument}),
+ * so unreadable progress carries no claim. A claim carried unchanged from the
+ * approved revision is approved content, not run progress. A new claim is
+ * verified only when its `merged_as` is the full OID of the task's saved branch
+ * head (the revision the landing merged, which survives until after the
+ * checkpoint records it) and that commit is reachable from `head`.
+ * @returns The verified landing OID, or `undefined` when the record makes no new done claim.
  * @throws {Error} When the committed completion has no verifiable landing.
  */
-async function verifyCommittedLanding(options: {
+export async function verifiedCommittedLanding(options: {
   worktree: string
   id: string
   approved: string
   text: string
   head: string
-}): Promise<void> {
-  const { worktree, id, approved, text, head } = options
+  /** The task's saved branch; absent when the checkpoint never started the task. */
+  branch: string | undefined
+  judge: LandingJudge
+}): Promise<string | undefined> {
+  const { worktree, id, approved, text, head, branch, judge } = options
   const claim = taskClaim(text)
-  if (claim.status !== "done") return
+  if (claim.status !== "done") return undefined
   const original = taskClaim(approved)
-  if (original.status === "done" && Object.is(original.mergedAs, claim.mergedAs)) return
+  if (original.status === "done" && Object.is(original.mergedAs, claim.mergedAs)) return undefined
   if (claim.mergedAs !== undefined && claim.mergedAs !== null && typeof claim.mergedAs !== "string")
     throw new Error(
-      `cannot repair task ${id}: committed done record merged_as must be a quoted string (landing commit OID)`,
+      `cannot ${judge} task ${id}: committed done record merged_as must be a quoted string (landing commit OID)`,
     )
   const oid = claim.mergedAs ?? ""
-  const resolved =
-    oid === ""
-      ? undefined
-      : await git(worktree, [
-          "rev-parse",
-          "--verify",
-          "--quiet",
-          "--end-of-options",
-          `${oid}^{commit}`,
-        ])
-  if (
-    resolved?.code !== 0 ||
-    resolved.stdout.trim() !== oid ||
-    !(await isAncestor(worktree, oid, head))
-  )
+  const tip = branch ? await commitOid(worktree, `refs/heads/${branch}`) : undefined
+  // The branch head is a full commit OID, so equality also refuses abbreviated or symbolic names.
+  if (oid === "" || tip !== oid || !(await isAncestor(worktree, oid, head)))
     throw new Error(
-      `cannot repair task ${id}: committed done record has unverified landing OID ${oid === "" ? "(empty)" : oid}`,
+      `cannot ${judge} task ${id}: committed done record has unverified landing OID ${oid === "" ? "(empty)" : oid}; it must be the head of the task branch ${branch || "(none saved)"} and reachable from ${head}`,
     )
+  return oid
+}
+
+/** The commit `revision` peels to, or `undefined` when it names no commit. */
+async function commitOid(worktree: string, revision: string): Promise<string | undefined> {
+  const resolved = await git(worktree, [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "--end-of-options",
+    `${revision}^{commit}`,
+  ])
+  return resolved.code === 0 ? resolved.stdout.trim() : undefined
 }
 
 async function recoveredTaskProgress(options: {
@@ -171,7 +183,15 @@ async function recoveredTaskProgress(options: {
   const id = approvedTaskId(path, approved)
   const progress = checkpoint.tasks[id]
   if (progress?.stage !== "done") {
-    await verifyCommittedLanding({ worktree, id, approved, text, head })
+    await verifiedCommittedLanding({
+      worktree,
+      id,
+      approved,
+      text,
+      head,
+      branch: progress?.branch,
+      judge: "repair",
+    })
     return text
   }
   if (!progress.landingOid) {

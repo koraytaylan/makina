@@ -39,6 +39,13 @@ async function fixture(): Promise<{
   return { root, checkpoint: { base: await commit(root), tasks: {} } }
 }
 
+const TASK_BRANCH = `makina/${PLAN.slug}/a`
+
+/** A task the checkpoint saw land on `branch` but whose completion save was lost. */
+function landing(branch = TASK_BRANCH): TaskCheckpoint {
+  return { ...done(), stage: "land", landingOid: undefined, branch }
+}
+
 function done(landingOid?: string): TaskCheckpoint {
   return {
     stage: "done",
@@ -185,6 +192,8 @@ test("committed extra packets are removed by the scoped repair commit", async ()
 
 test("uncommitted drift preserves committed progress without leaving baseline status staged", async () => {
   const { root, checkpoint } = await fixture()
+  await gitOk(root, ["branch", TASK_BRANCH, checkpoint.base])
+  checkpoint.tasks.a = landing()
   const progress = TASK.replace("status: todo", "status: done").replace(
     'merged_as: ""',
     `merged_as: "${checkpoint.base}"`,
@@ -390,4 +399,25 @@ test("a plan directory under a tasks/ segment repairs PLAN.md and STATUS.md as p
   expect(repaired).toContain("status: done")
   expect(repaired).toContain(`merged_as: "${landingOid}"`)
   expect(await repairRunPlanRecord(root, plan, checkpoint)).toEqual({ changes: [] })
+})
+
+test("a crash-window done record verifies only against the task branch head", async () => {
+  const { root, checkpoint } = await fixture()
+  await writeFile(join(root, "a.ts"), "export const a = 1\n")
+  const taskHead = await commit(root)
+  await gitOk(root, ["branch", TASK_BRANCH, taskHead])
+  checkpoint.tasks.a = landing()
+  const claim = (oid: string) =>
+    TASK.replace("status: todo", "status: done").replace('merged_as: ""', `merged_as: "${oid}"`)
+  // A reachable commit that is not the task branch head proves no landing of this task.
+  await writeFile(join(root, TASK_PATH), claim(checkpoint.base))
+  const wrong = await commit(root)
+  await expect(repairRunPlanRecord(root, PLAN, checkpoint)).rejects.toThrow(
+    `cannot repair task a: committed done record has unverified landing OID ${checkpoint.base}; it must be the head of the task branch ${TASK_BRANCH}`,
+  )
+  expect(await revParse(root, "HEAD")).toBe(wrong)
+  await writeFile(join(root, TASK_PATH), claim(taskHead))
+  await commit(root)
+  expect(await repairRunPlanRecord(root, PLAN, checkpoint)).toEqual({ changes: [] })
+  expect(await readFile(join(root, TASK_PATH), "utf8")).toBe(claim(taskHead))
 })

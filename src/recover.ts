@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import {
   acquireLock,
   integrationCheckout,
@@ -33,13 +33,7 @@ import {
 } from "./integrationEdits.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
 import { planDirectoryPattern } from "./patterns.ts"
-import {
-  landedTaskUpdates,
-  loadPlan,
-  normalizeTaskStatus,
-  readFrontmatter,
-  withFrontmatter,
-} from "./plan.ts"
+import { landedTaskUpdates, loadPlan, withFrontmatter } from "./plan.ts"
 import {
   isPublishedPlan,
   PLAN_RECORDS_ROOT,
@@ -57,9 +51,10 @@ import {
   repairedPlanDocument,
   restorePlanRecord,
 } from "./planRecord.ts"
+import { verifiedCommittedLanding } from "./repair.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { forEachSequentially, mapSequentially } from "./sequential.ts"
-import type { Checkpoint, FactoryConfig, Plan, Task, TaskStatus } from "./types.ts"
+import type { Checkpoint, FactoryConfig, Plan, Task } from "./types.ts"
 
 type CheckoutPath = Pick<RecoveryCheckout, "path" | "branch">
 
@@ -164,7 +159,7 @@ export async function verifiedExecutionBaseline(
     }
   const checkout = admission.checkouts[0]!
   const overlay = await integrationOverlay(root, plan, admission)
-  const integration = await revParse(checkout.path, "HEAD")
+  const integration = await admittedIntegrationHead(root, checkout, checkpoint.base)
   await verifyProgress(root, plan, checkpoint, { base, integration })
   const approved = approvedPlanRef(checkpoint)
   // Every read below is pinned to the admitted integration OID, never the movable branch name.
@@ -177,7 +172,9 @@ export async function verifiedExecutionBaseline(
     ? undefined
     : await loadIntegratedPlan(root, checkout.path, checkpoint.planDir, {
         integration,
-        dirty: await protectedPlanRecordsDirty(checkout.path),
+        // An absent checkout has no working records; read the admitted commit's instead.
+        fromCommit:
+          !(await pathPresent(checkout.path)) || (await protectedPlanRecordsDirty(checkout.path)),
       })
   return {
     plan: executionProgressPlan(plan, checkpoint, integrated),
@@ -187,7 +184,7 @@ export async function verifiedExecutionBaseline(
       // Re-load and re-verify everything: this proves nothing changed after admission.
       await assertBaselineCheckout(root, config.baseBranch, base, "during readiness proof")
       if (
-        (await revParse(checkout.path, "HEAD")) !== integration ||
+        (await admittedIntegrationHead(root, checkout, checkpoint.base)) !== integration ||
         JSON.stringify(await loadCheckpoint(root, plan.slug)) !== JSON.stringify(checkpoint)
       )
         throw new Error("Saved execution baseline changed during readiness proof")
@@ -198,16 +195,24 @@ export async function verifiedExecutionBaseline(
   }
 }
 
-/** The admitted integration overlay, refusing a missing integration checkout explicitly. */
-function integrationOverlay(
+/**
+ * The admitted integration overlay. An absent integration checkout holds no
+ * overlay: resume reattaches it to its plan branch or creates it from the
+ * pinned base. A missing checkout Git still registers, or whose branch is
+ * checked out elsewhere, is refused; a checkout that appeared after admission
+ * is judged afresh.
+ */
+async function integrationOverlay(
   root: string,
   plan: Plan,
   admission: RunAdmission,
 ): Promise<string | undefined> {
   const checkout = admission.checkouts[0]!
-  if (admission.overlays.has(checkout.path))
-    return Promise.resolve(admission.overlays.get(checkout.path))
-  // Admission skips absent checkouts; the integration checkout must exist here.
+  if (admission.overlays.has(checkout.path)) return admission.overlays.get(checkout.path)
+  if (!(await pathPresent(checkout.path))) {
+    await assertWorktreeUnregistered(root, checkout)
+    return undefined
+  }
   return assertOwnedCheckout(
     root,
     checkout,
@@ -216,18 +221,37 @@ function integrationOverlay(
 }
 
 /**
+ * The integration head a read-only judgement pins: the checkout's HEAD when it
+ * exists, otherwise its preserved plan branch (which resume reattaches),
+ * otherwise the pinned base (from which resume creates the branch). A missing
+ * checkout Git still registers, or whose branch is checked out elsewhere, is refused.
+ */
+async function admittedIntegrationHead(
+  root: string,
+  checkout: CheckoutPath,
+  pinnedBase: string,
+): Promise<string> {
+  if (await pathPresent(checkout.path)) return revParse(checkout.path, "HEAD")
+  await assertWorktreeUnregistered(root, checkout)
+  return (await branchExists(root, checkout.branch))
+    ? revParse(root, `refs/heads/${checkout.branch}`)
+    : pinnedBase
+}
+
+/**
  * Read saved task records from the admitted integration commit when a lost fixer
- * left unauthorized plan-record edits. Read-only admission must judge the
- * committed record, never the dirty overlay that the host will discard under
- * its lock, and pins the read to the OID it admitted rather than the branch.
+ * left unauthorized plan-record edits, or when the integration checkout is absent.
+ * Read-only admission must judge the committed record, never the dirty overlay
+ * that the host will discard under its lock, and pins the read to the OID it
+ * admitted rather than the branch.
  */
 function loadIntegratedPlan(
   root: string,
   checkout: string,
   planDir: string,
-  committed: { integration: string; dirty: boolean },
+  committed: { integration: string; fromCommit: boolean },
 ): Promise<Plan> {
-  if (!committed.dirty) return loadPlan(join(checkout, planDir))
+  if (!committed.fromCommit) return loadPlan(join(checkout, planDir))
   return isolatedCheckout(
     root,
     committed.integration,
@@ -255,7 +279,7 @@ async function projectedExecutionRef(
   checkpoint: Checkpoint,
   head: string,
 ): Promise<string> {
-  const context = await recoveryContext(root, checkpoint.base, plan, checkpoint)
+  const context = await recoveryContext(root, plan, checkpoint, { base: checkpoint.base })
   const tree = await recoveryTree(
     root,
     { head, label: "the integration head" },
@@ -285,7 +309,10 @@ async function assertBaselineCheckout(
 
 /**
  * Refuse stale baselines or hijacked checkouts before ordinary resume can mutate saved work.
- * Absent checkouts are tolerated because the factory reattaches them on resume.
+ * Absent checkouts are tolerated here because the factory reattaches them on resume: the
+ * integration checkout to its plan branch, or created from the pinned base when no branch
+ * exists, enforcing base ancestry there; callers that read an absent integration checkout
+ * judge its branch or the pinned base instead and refuse a stale Git registration.
  * @returns What admission loaded, so the same admission pass need not reload it; callers must
  * re-verify before acting on it.
  */
@@ -457,24 +484,21 @@ async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise
   )
   if (issues.length)
     throw new Error(`Implementation records still need repair: ${issues.join("; ")}`)
-  // Pin resumable interrupted edits across the whole read-only proof.
-  if (
-    (await assertOwnedCheckout(
-      root,
-      integration,
-      resumableIntegrationEdits(plan, checkpoint, integration),
-    )) !== overlay
-  )
+  // Pin the integration head and resumable interrupted edits across the whole read-only proof.
+  const pinned = await ownedIntegration(root, plan, checkpoint, "verify")
+  if (pinned.head !== integration.head || pinned.overlay !== overlay)
     throw new Error("Interrupted integration edits changed during repair verification")
 }
 
 /** Recover stale run baselines without starting workers or discarding preserved implementation. */
 export async function recoverFactoryRun(directory: string, requested: string): Promise<string> {
   const root = await repositoryRoot(directory)
-  const plan = await loadPlan(await resolvePlanDir(root, requested))
-  if (!(await isPublishedPlan(root, plan))) {
+  const dir = await resolvePlanDir(root, requested)
+  // Publication is checked before the plan is parsed, as implementation admission does.
+  if (!(await isPublishedPlan(root, { dir, slug: basename(dir) }))) {
     throw new Error(`refused: recovery requires the published plan under ${PLAN_RECORDS_ROOT}`)
   }
+  const plan = await loadPlan(dir)
   const release = await acquireLock(root, plan.slug)
   try {
     return await recoverLocked(root, plan)
@@ -509,8 +533,15 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
     throw new Error(
       `refused: saved base ${checkpoint.base} is no longer an ancestor of HEAD ${base}`,
     )
-  const { checkouts } = await recoveryCheckouts(root, plan, checkpoint, { base, mode: "recover" })
-  if (checkpoint.base === base && (await checkoutsCurrent(root, checkouts, base)))
+  const { checkouts, adopted } = await recoveryCheckouts(root, plan, checkpoint, {
+    base,
+    mode: "recover",
+  })
+  if (
+    checkpoint.base === base &&
+    adopted.size === 0 &&
+    (await checkoutsCurrent(root, checkouts, base))
+  )
     return `Saved baseline for ${plan.slug} is already current.`
   const backup = join(slugDir(root, plan.slug), `recovery-${crypto.randomUUID()}.json`)
   await writeFile(backup, `${JSON.stringify({ checkpoint, checkouts }, null, 2)}\n`, { flag: "wx" })
@@ -520,6 +551,9 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
     await advanceCheckout(checkout, base, checkout.tree)
   })
   const advanced = checkpoint.base !== base
+  // A verified crash-window landing is adopted as the completion the checkpoint missed.
+  for (const [id, landingOid] of adopted)
+    checkpoint.tasks[id] = { ...checkpoint.tasks[id]!, stage: "done", landingOid }
   checkpoint.base = base
   if (advanced) {
     // A repaired baseline is a new approved contract: the previous integration
@@ -530,7 +564,10 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
       checkpoint.failureReason = `baseline recovered at ${base} (backup ${backup}); previous failure: ${checkpoint.failureReason}`
   }
   await saveCheckpoint(root, checkpoint)
-  return `Recovered ${plan.slug} at ${base}; preserved task progress and all prior commits; backup: ${backup}; implementation was not started.`
+  const adoption = adopted.size
+    ? `; adopted verified landing(s): ${[...adopted].map(([id, oid]) => `${id} at ${oid}`).join(", ")}`
+    : ""
+  return `Recovered ${plan.slug} at ${base}; preserved task progress and all prior commits${adoption}; backup: ${backup}; implementation was not started.`
 }
 
 async function verifyProgress(
@@ -566,36 +603,36 @@ async function verifyProgress(
 
 /**
  * Prove ownership of every saved checkout and build its recovered tree. In
- * "verify" mode a resumable integration overlay is pinned and a missing task
- * worktree is judged from its preserved branch; in "recover" mode the overlay
- * refuses recovery and a missing task worktree is reattached to its branch.
+ * "verify" mode a resumable integration overlay is pinned and a missing
+ * checkout is judged from its preserved branch (a missing integration branch
+ * from the pinned base); in "recover" mode the overlay refuses recovery and a
+ * missing checkout is reattached to its branch, the integration checkout
+ * being created from the pinned base when its branch is gone too. A pending
+ * task whose committed landing verifies is returned in `adopted` and judged
+ * as landed rather than as a checkout to advance.
  */
 async function recoveryCheckouts(
   root: string,
   plan: Plan,
   checkpoint: Checkpoint,
   options: { base: string; mode: "verify" | "recover" },
-): Promise<{ checkouts: RecoveryCheckout[]; overlay?: string }> {
+): Promise<{ checkouts: RecoveryCheckout[]; overlay?: string; adopted: Map<string, string> }> {
   const { base, mode } = options
   const { integration, pending } = recoveryCheckoutPaths(root, plan, checkpoint)
-  const overlay = await assertOwnedCheckout(
-    root,
-    integration,
-    resumableIntegrationEdits(plan, checkpoint, integration),
-  )
-  if (overlay !== undefined && mode === "recover")
-    throw new Error(
-      `refused: ${integration.path} holds resumable interrupted integration edits; resume implementation to preserve them before recovery`,
-    )
-  const integrationHead = await revParse(integration.path, "HEAD")
+  const { head: integrationHead, overlay } = await ownedIntegration(root, plan, checkpoint, mode)
   await verifyProgress(root, plan, checkpoint, { base, integration: integrationHead })
   const heads = [{ ...integration, head: integrationHead }]
+  const adopted = new Map<string, string>()
   await forEachSequentially(pending, async ({ task, checkout }) => {
-    await assertTaskNotLanded(root, checkpoint, task, integrationHead)
+    const landing = await committedLanding(root, checkpoint, task, integrationHead)
+    if (landing !== undefined) {
+      adopted.set(task.id, landing)
+      return
+    }
     const head = await pendingCheckoutHead(root, checkout, mode)
     if (head !== undefined) heads.push({ ...checkout, head })
   })
-  const context = await recoveryContext(root, base, plan, checkpoint)
+  const context = await recoveryContext(root, plan, checkpoint, { base, adopted })
   const checkouts = await mapSequentially(
     heads,
     async (checkout): Promise<RecoveryCheckout> => ({
@@ -608,7 +645,44 @@ async function recoveryCheckouts(
       ),
     }),
   )
-  return { checkouts, overlay }
+  return { checkouts, overlay, adopted }
+}
+
+/**
+ * Prove the integration checkout's ownership and return the head recovery
+ * judges with its resumable overlay. An absent checkout that Git no longer
+ * registers is judged from its plan branch, or from the pinned base when that
+ * branch is gone; "recover" mode reattaches it to the branch, or creates the
+ * branch there, under the held run lock before judging it like any checkout.
+ * @throws {Error} When the checkout is foreign, stale-registered, or holds an overlay recovery would discard.
+ */
+async function ownedIntegration(
+  root: string,
+  plan: Plan,
+  checkpoint: Checkpoint,
+  mode: "verify" | "recover",
+): Promise<{ head: string; overlay?: string }> {
+  const integration = integrationCheckout(root, plan.slug)
+  if (!(await pathPresent(integration.path))) {
+    if (mode === "verify")
+      return { head: await admittedIntegrationHead(root, integration, checkpoint.base) }
+    await assertWorktreeUnregistered(root, integration)
+    // The run lock is held, so no factory run registers this plan's worktrees concurrently.
+    const args = (await branchExists(root, integration.branch))
+      ? ["worktree", "add", integration.path, integration.branch]
+      : ["worktree", "add", "-b", integration.branch, integration.path, checkpoint.base]
+    await serializedWorktree(() => gitOk(root, args))
+  }
+  const overlay = await assertOwnedCheckout(
+    root,
+    integration,
+    resumableIntegrationEdits(plan, checkpoint, integration),
+  )
+  if (overlay !== undefined && mode === "recover")
+    throw new Error(
+      `refused: ${integration.path} holds resumable interrupted integration edits; resume implementation to preserve them before recovery`,
+    )
+  return { head: await revParse(integration.path, "HEAD"), overlay }
 }
 
 /**
@@ -648,33 +722,34 @@ async function assertWorktreeUnregistered(root: string, checkout: CheckoutPath):
 
 /**
  * Landing records a task done on the integration branch before saving its
- * completion; a crash between them leaves landing evidence the host never
- * verified. Fail closed rather than restarting or silently skipping that task.
+ * completion, so a crash between them leaves a done record the checkpoint
+ * lacks. The record is judged exactly as in-run record repair judges it: the
+ * host's projection of the approved packet, where unreadable progress carries
+ * no claim, and a new done claim must name the task branch head reachable from
+ * the integration head. A verified landing is adopted rather than restarted or
+ * skipped; an unverifiable one fails closed.
+ * @returns The verified landing OID, or `undefined` when the record makes no new done claim.
+ * @throws {Error} When the record claims a landing that cannot be verified.
  */
-async function assertTaskNotLanded(
+async function committedLanding(
   root: string,
   checkpoint: Checkpoint,
   task: Task,
   integrationHead: string,
-): Promise<void> {
+): Promise<string | undefined> {
   const file = `${checkpoint.planDir}/${taskPacketRelPath(task.file)}`
   if (!(await gitOk(root, ["ls-tree", integrationHead, "--", file])).trim()) return
-  if (recordedStatus(await gitOk(root, ["show", `${integrationHead}:${file}`])) === "done")
-    throw new Error(
-      `refused: task ${task.id} is recorded as landed on ${checkpoint.planBranch} but its saved completion is missing; the landing cannot be verified`,
-    )
-}
-
-/**
- * Read a task record's status through the shared packet frontmatter parser;
- * malformed frontmatter carries no landing evidence.
- */
-function recordedStatus(text: string): TaskStatus | undefined {
-  try {
-    return normalizeTaskStatus(readFrontmatter(text)?.meta.status)
-  } catch {
-    return undefined
-  }
+  const approved = await gitOk(root, ["show", `${approvedPlanRef(checkpoint)}:${file}`])
+  const current = await gitOk(root, ["show", `${integrationHead}:${file}`])
+  return verifiedCommittedLanding({
+    worktree: root,
+    id: task.id,
+    approved,
+    text: repairedPlanDocument(file, approved, current, checkpoint.planDir),
+    head: integrationHead,
+    branch: checkpoint.tasks[task.id]?.branch,
+    judge: "recover",
+  })
 }
 
 /**
@@ -710,13 +785,17 @@ function recoveryCheckoutPaths(root: string, plan: Plan, checkpoint: Checkpoint)
   }
 }
 
-/** Gather the approved inputs once per recovery; only merging and run notes depend on a checkout. */
+/**
+ * Gather the approved inputs once per recovery; only merging and run notes depend on a checkout.
+ * `adopted` holds verified crash-window landings recorded alongside the checkpoint's own completions.
+ */
 async function recoveryContext(
   root: string,
-  base: string,
   plan: Plan,
   checkpoint: Checkpoint,
+  options: { base: string; adopted?: ReadonlyMap<string, string> },
 ): Promise<RecoveryContext> {
+  const { base, adopted = new Map<string, string>() } = options
   // Recovery always refreshes records from the current published base unless an
   // owner-authorized amendment supplies a later approved revision.
   const approved = checkpoint.planApproved ?? base
@@ -733,21 +812,25 @@ async function recoveryContext(
       )
     }
   }
-  const recordPath = [...PLAN_RECORDS_ROOT.split("/"), plan.slug]
-  const directory = recordPath.join("/")
+  const directory = planRecordDir(plan.slug)
+  const recordPath = directory.split("/")
   const completed = new Map<string, string>()
-  const landed = plan.tasks.filter((task) => checkpoint.tasks[task.id]?.stage === "done")
+  const landed = plan.tasks.filter(
+    (task) => adopted.has(task.id) || checkpoint.tasks[task.id]?.stage === "done",
+  )
   await forEachSequentially(landed, async (task) => {
-    const name = taskPacketName(task.file)
     const text = await gitOk(root, [
       "show",
-      `${approved}:${directory}/${TASK_PACKETS_DIRECTORY}/${name}`,
+      `${approved}:${directory}/${taskPacketRelPath(task.file)}`,
     ])
-    const landingOid = checkpoint.tasks[task.id]?.landingOid
+    const landingOid = adopted.get(task.id) ?? checkpoint.tasks[task.id]?.landingOid
     // A done task without its landing commit cannot be recorded as landed; never write a guessed OID.
     if (!landingOid) throw new Error(`cannot recover task ${task.id}: missing landing OID`)
     const document = withFrontmatter(text, landedTaskUpdates(landingOid))
-    completed.set(name, await gitOkWithInput(root, ["hash-object", "-w", "--stdin"], document))
+    completed.set(
+      taskPacketName(task.file),
+      await gitOkWithInput(root, ["hash-object", "-w", "--stdin"], document),
+    )
   })
   return {
     recordPath,
