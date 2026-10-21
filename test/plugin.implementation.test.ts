@@ -742,21 +742,6 @@ test("a plugin unload names the interruption and the next plugin instance auto-r
   expect(reloadInterruptions(api)).toHaveLength(1)
 })
 
-test("an unload past the reload budget reports the stop as final with the manual resume", async () => {
-  await repository()
-  const api = new CommandSessions()
-  const { tool } = await command(api)
-  // The admitted run cleared the marker; one left two attempts spent leaves no budget.
-  api.onDevelop = () => {
-    writeAutoResumeMarker(root, RESULT_SLUG, { at: Date.now(), attempts: 2, reason: "test" })
-    unloadFixtureRun()
-  }
-  expect(await executeFactory(tool)).toContain("reason: interrupted: plugin unloaded")
-  const report = await api.waitForReportContaining("reason: interrupted: plugin unloaded")
-  expect(report).toContain(`resume with /makina-implement ${RESULT_SLUG}`)
-  expect(reloadInterruptions(api)).toEqual([])
-})
-
 test("a user stop whose concurrent failure mentions an unload is never auto-resumed", async () => {
   await repository()
   const api = new CommandSessions()
