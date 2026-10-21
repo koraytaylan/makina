@@ -47,17 +47,14 @@ export async function removeFixtures(roots: readonly string[]): Promise<void> {
 }
 
 /**
- * Register an `afterEach` that deletes every directory the returned factory made during
- * the test, and return that factory: each call creates a fresh `prefix`-named directory
- * under the system temporary directory. Call it once at a test file's top level.
+ * Register an `afterEach` that removes every fixture the returned factory made during
+ * the test, with its build directories, and return that factory: each call creates a
+ * fresh `prefix`-named directory under the system temporary directory. Call it once at
+ * a test file's top level; the list is private to that suite.
  */
 export function scratchDirectories(prefix: string): () => Promise<string> {
   const directories: string[] = []
-  afterEach(() =>
-    Promise.all(
-      directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
-    ),
-  )
+  afterEach(() => removeFixtures(directories.splice(0)))
   return async () => {
     const directory = await mkdtemp(join(tmpdir(), prefix))
     directories.push(directory)

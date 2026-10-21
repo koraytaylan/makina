@@ -1,7 +1,6 @@
-import { afterEach, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { execFile, execFileSync } from "node:child_process"
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import { loadCheckpoint, registeredTask } from "../src/checkpoint.ts"
@@ -12,7 +11,7 @@ import { integrationReviewRound } from "../src/integrationRound.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Checkpoint } from "../src/types.ts"
-import { initTestRepository, removeFixtures } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 const run = promisify(execFile)
 const PLAN_REL = join("docs", "plans", "0001-only-task")
@@ -45,11 +44,7 @@ const BYPRODUCT_GATE = `${BASE_CONFIG}\n[[gates]]\nname = "byproduct"\nscope = "
 /** Untracked work the host never authored, present before the gate sweep. */
 const FOREIGN_FILE = "foreign-edit.txt"
 
-const roots: string[] = []
-
-afterEach(async () => {
-  await removeFixtures(roots.splice(0))
-})
+const scratch = scratchDirectories("makina-integration-round-")
 
 /** A session API that fails every role request: no reviewer may start in these rounds. */
 function noSessionApi(spawned: string[]): SessionApi {
@@ -73,8 +68,7 @@ async function unchangedPlanBranch(configText = BASE_CONFIG): Promise<{
   spawned: string[]
   logs: string[]
 }> {
-  const root = await mkdtemp(join(tmpdir(), "makina-integration-round-"))
-  roots.push(root)
+  const root = await scratch()
   const planDir = join(root, PLAN_REL)
   await mkdir(join(planDir, "tasks"), { recursive: true })
   await writeFile(join(root, ".gitignore"), ".makina/\n")

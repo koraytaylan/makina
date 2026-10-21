@@ -1,6 +1,5 @@
-import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
 import { runGates } from "../src/gates.ts"
@@ -12,7 +11,7 @@ import {
   verificationIssue,
 } from "../src/planChecks.ts"
 import type { Plan } from "../src/types.ts"
-import { removeFixtures } from "./execution.ts"
+import { scratchDirectories } from "./execution.ts"
 import { taskFixture } from "./planFixture.ts"
 
 const task = taskFixture({
@@ -95,14 +94,9 @@ test("a task-scoped configured gate still conflicts with a same-command integrat
   )
 })
 
-const roots: string[] = []
-afterEach(async () => {
-  await removeFixtures(roots.splice(0))
-})
-
+const scratch = scratchDirectories("makina-plan-checks-")
 test("an undeclared integration packet proof reruns after a dependency outside its touches changes", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-plan-checks-"))
-  roots.push(root)
+  const root = await scratch()
   await mkdir(join(root, "src"))
   await writeFile(join(root, "src", "proof.ts"), "owned\n")
   await writeFile(join(root, "src", "dep.ts"), "before\n")

@@ -1,16 +1,5 @@
 import { expect, test } from "bun:test"
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  stat,
-  symlink,
-  writeFile,
-} from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   DEFAULT_BASE_BRANCH,
@@ -26,6 +15,9 @@ import {
 } from "../src/config.ts"
 import { GATE_TIMEOUT_RULE } from "../src/runShell.ts"
 import { LAND_STRATEGIES } from "../src/types.ts"
+import { scratchDirectories } from "./execution.ts"
+
+const scratch = scratchDirectories("makina-config-")
 
 const backoffCapRefusal = /caps\.agent_retry_backoff_ms must be an integer >= 1/u
 const emptyBaseBranchRefusal = /base_branch must not be empty/u
@@ -316,12 +308,8 @@ const PRIVATE_CONFIG_MODE = 0o600
 
 /** Run `body` in a fresh directory that is removed afterwards. */
 async function inTemporaryRoot(body: (root: string) => Promise<void>): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), "makina-config-"))
-  try {
-    await body(root)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  const root = await scratch()
+  await body(root)
 }
 
 test("writing factory settings creates the directory and ends the text with one newline", async () => {

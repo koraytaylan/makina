@@ -1,7 +1,6 @@
-import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { expect, test } from "bun:test"
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import process from "node:process"
 import { buildDirectory, removeBuildDirectory } from "../src/execution.ts"
 import { gateBlocker, runGates } from "../src/gates.ts"
@@ -9,22 +8,17 @@ import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import type { Gate } from "../src/types.ts"
 import { failureFingerprint } from "../src/verification.ts"
-import { initTestRepository, removeFixtures } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 const SHORT_GATE_TIMEOUT_MS = 30
 const ABORT_AFTER_MS = 100
 const RED = "\u001b[31m"
 const RESET = "\u001b[0m"
-const roots: string[] = []
-
-afterEach(async () => {
-  await removeFixtures(roots.splice(0))
-})
+const scratchDirectory = scratchDirectories("makina-gates-")
 
 /** A Git checkout whose `out/` directory is ignored preparation output. */
 async function checkout(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "makina-gates-"))
-  roots.push(root)
+  const root = await scratchDirectory()
   await initTestRepository(root)
   await writeFile(join(root, ".gitignore"), "out/\n")
   await writeFile(join(root, "input"), "original\n")
@@ -146,8 +140,7 @@ test("preparation that advances its own checkout's branch names that shared ref 
 
 test("preparation that registers a detached worktree outside host scratch fails its gate", async () => {
   const root = await checkout()
-  const elsewhere = join(await mkdtemp(join(tmpdir(), "makina-gates-detached-")), "checkout")
-  roots.push(dirname(elsewhere))
+  const elsewhere = join(await scratchDirectory(), "checkout")
   const command = `git worktree add -q --detach '${elsewhere}'`
   const gate: Gate = { name: "focused", command: "true", setup: [{ name: "install", command }] }
   const [result] = await runGates([gate], root, () => undefined)
@@ -173,8 +166,7 @@ test("a concurrent host scratch checkout registered during preparation is not at
 
 test("a host scratch checkout rooted at another worktree of the repository is not attributed to preparation", async () => {
   const root = await checkout()
-  const linked = join(await mkdtemp(join(tmpdir(), "makina-gates-linked-")), "linked")
-  roots.push(dirname(linked))
+  const linked = join(await scratchDirectory(), "linked")
   await gitOk(root, ["worktree", "add", "-q", "-b", "linked", linked])
   try {
     const scratch = join(buildDirectory(linked), "scratch-review", "batch")

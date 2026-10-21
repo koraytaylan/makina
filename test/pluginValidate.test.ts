@@ -4,8 +4,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/plugin.ts"
-import { initTestRepository } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
+
+const scratch = scratchDirectories("makina-plugin-validate-")
 
 let root = ""
 /** Unload hook of the plugin instance the latest {@link fixture} set up. */
@@ -186,24 +188,23 @@ execution_checks: ${JSON.stringify([
   )
 }
 
-const execution = (sessionID: string) => ({ sessionID, signal: new AbortController().signal })
+const execution = (sessionId: string) => ({
+  sessionID: sessionId,
+  signal: new AbortController().signal,
+})
 
 test("validate_plan resolves a relative path in the invoking session's checkout, not the server cwd", async () => {
   const tool = await fixture()
-  const worktree = await mkdtemp(join(tmpdir(), "makina-plugin-validate-worktree-"))
-  try {
-    await gitOk(worktree, ["init", "-q", "-b", "plans/other"])
-    await mkdir(join(worktree, "src"))
-    await writePlan(worktree, "0002-elsewhere")
-    sessionLocations["plan-author"] = join(worktree, "src")
-    const result = JSON.parse(
-      (await tool.execute({ path: "docs/plans/0002-elsewhere" }, execution("plan-author"))).content,
-    ) as { ok: boolean; slug: string }
-    expect(result.ok).toBe(true)
-    expect(result.slug).toBe("0002-elsewhere")
-  } finally {
-    await rm(worktree, { recursive: true, force: true })
-  }
+  const worktree = await scratch()
+  await gitOk(worktree, ["init", "-q", "-b", "plans/other"])
+  await mkdir(join(worktree, "src"))
+  await writePlan(worktree, "0002-elsewhere")
+  sessionLocations["plan-author"] = join(worktree, "src")
+  const result = JSON.parse(
+    (await tool.execute({ path: "docs/plans/0002-elsewhere" }, execution("plan-author"))).content,
+  ) as { ok: boolean; slug: string }
+  expect(result.ok).toBe(true)
+  expect(result.slug).toBe("0002-elsewhere")
 })
 
 test("validate_plan resolves a relative path against an explicit absolute root", async () => {

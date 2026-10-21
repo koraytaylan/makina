@@ -1,6 +1,5 @@
-import { afterEach, expect, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
 import {
@@ -9,18 +8,13 @@ import {
   planRecordsDirty,
   protectedPlanRecordsDirty,
 } from "../src/integrationEdits.ts"
-import { EXECUTABLE_MODE, initTestRepository, removeFixtures } from "./execution.ts"
+import { EXECUTABLE_MODE, initTestRepository, scratchDirectories } from "./execution.ts"
 
-const roots: string[] = []
+const scratch = scratchDirectories("makina-integration-edits-")
 const SHA256_HEX = /^[0-9a-f]{64}$/u
 
-afterEach(async () => {
-  await removeFixtures(roots.splice(0))
-})
-
 test("interrupted edit snapshots cover staged/unstaged binary bytes, deletions, modes, symlinks and unusual untracked paths without changing Git state", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-integration-edits-"))
-  roots.push(root)
+  const root = await scratch()
   await initTestRepository(root, "develop")
   await writeFile(join(root, "tracked.bin"), Buffer.from([0, 1]))
   await writeFile(join(root, "deleted.ts"), "will be removed\n")
@@ -63,8 +57,7 @@ test("interrupted edit snapshots cover staged/unstaged binary bytes, deletions, 
 })
 
 async function repository(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "makina-integration-edits-"))
-  roots.push(root)
+  const root = await scratch()
   await initTestRepository(root, "develop")
   await mkdir(join(root, "docs/plans/0001-plan"), { recursive: true })
   await writeFile(join(root, "docs/plans/0001-plan/PLAN.md"), "# Plan\n")
@@ -150,8 +143,7 @@ test("fingerprints ignore user diff color, external diff and textconv configurat
 })
 
 test("plan-record dirt checks match literal paths and list self-ignored forged records", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-record-dirt-"))
-  roots.push(root)
+  const root = await scratch()
   await initTestRepository(root)
   const record = join(root, "docs", "plans", "001-a")
   await mkdir(record, { recursive: true })

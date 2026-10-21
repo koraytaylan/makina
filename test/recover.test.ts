@@ -1,10 +1,9 @@
-import { afterEach, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import {
   appendFile,
   chmod,
   cp,
   mkdir,
-  mkdtemp,
   readdir,
   readFile,
   rename,
@@ -13,7 +12,6 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   acquireLock,
@@ -39,7 +37,7 @@ import { repairRunPlanRecord } from "../src/repair.ts"
 import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { completeReport } from "./developerReport.ts"
-import { EXECUTABLE_MODE, initTestRepository, removeFixtures } from "./execution.ts"
+import { EXECUTABLE_MODE, initTestRepository, scratchDirectories } from "./execution.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
@@ -53,15 +51,11 @@ const LARGE_INPUT_BYTES = 8_388_608
 const SHA1_HEX_LENGTH = 40
 /** A recovery merge conflict is refused by name, listing the conflicted path. */
 const CONFLICT_REFUSAL = /refused: .*conflicts.*implementation\.ts/u
-const roots: string[] = []
+const scratch = scratchDirectories("makina-recovery-")
 interface RepairTool {
   name: string
   execute: (input: unknown, execution: { sessionID: string }) => Promise<{ content: string }>
 }
-afterEach(async () => {
-  await removeFixtures(roots.splice(0))
-})
-
 const packet = (id: string) => `---
 id: ${id}
 title: Add ${id}
@@ -82,8 +76,7 @@ merged_as: ""
 `
 
 async function seed() {
-  const root = await mkdtemp(join(tmpdir(), "makina-recovery-"))
-  roots.push(root)
+  const root = await scratch()
   await mkdir(join(root, REL, "tasks"), { recursive: true })
   await writeFile(join(root, ".gitignore"), "/.makina/factory/\n")
   await writeFile(join(root, REL, "SCOPE.md"), "# Approved scope\n")

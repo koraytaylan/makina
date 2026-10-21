@@ -1,16 +1,5 @@
-import { afterEach, expect, test } from "bun:test"
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  realpath,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { chmod, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
   checkoutSnapshot,
@@ -67,7 +56,7 @@ import {
   initTestRepository,
   LOCK_SCRATCH_COMMAND,
   OWNER_ALL,
-  removeFixtures,
+  scratchDirectories,
   UNDELETABLE_ENTRIES,
   unlockScratch,
 } from "./execution.ts"
@@ -75,7 +64,7 @@ import { repairSessionHarness } from "./repairHarness.ts"
 
 const SLUG = "0001-lifecycle"
 const REL = `docs/plans/${SLUG}`
-const roots: string[] = []
+const scratchDirectory = scratchDirectories("makina-lifecycle-")
 const EXPECTED_EXECUTION_ROUTES = 3
 /** Repair evidence starts with one rerun baseline preflight block. */
 const PREFLIGHT_EVIDENCE = 1
@@ -104,10 +93,6 @@ const FROZEN: Gate = {
   command: `bun ${REL}/install.ts --frozen`,
   scope: "task",
 }
-
-afterEach(async () => {
-  await removeFixtures(roots.splice(0))
-})
 
 function packet(id: string, architect: boolean): string {
   return `---\nid: ${id}\ntitle: Prepare ${id}\nworkstream: '0100'\nkind: task\nrole: ${architect ? "architect" : "developer"}\ndepends_on: ${architect ? "[]" : "[bootstrap]"}\ngated: false\ntouches: ${architect ? "[package.json, bun.lock, tests/bootstrap.test.ts]" : "[tests/consumer.test.ts]"}\nstatus: todo\nmerged_as: ''\nchecks: [{name: focused, command: 'bun test ./tests/${id === "bootstrap" ? "bootstrap" : "consumer"}.test.ts'}]\n${architect ? "" : `setup_checks: ${JSON.stringify([FROZEN])}\n`}---\n# Prepare\n\n**Steps:**\n1. Implement and prove the owned outcome.\n\n- **Done when:** the owned dependency-linked Bun proof succeeds.\n`
@@ -160,8 +145,7 @@ async function manifest(root: string, checks: unknown = executionChecks()): Prom
 }
 
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), "makina-lifecycle-"))
-  roots.push(root)
+  const root = await scratchDirectory()
   await mkdir(join(root, REL, "tasks"), { recursive: true })
   await mkdir(join(root, REL, "execution"))
   await mkdir(join(root, ".makina"))
@@ -1033,8 +1017,7 @@ test("replayed task gates may write only ignored output, like the real task gate
 })
 
 async function snapshotRepository(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "makina-snapshot-"))
-  roots.push(root)
+  const root = await scratchDirectory()
   const repository = join(root, "repository")
   await mkdir(repository)
   await initTestRepository(repository)
@@ -1491,7 +1474,7 @@ const quietWitness = { onCleanupFailure: noop, scope: WITNESS_SCOPE }
 test("a witness cannot exempt a branch by creating it in a new worktree outside its checkout", async () => {
   const { root } = await fixture()
   const registered = await gitOk(root, ["worktree", "list", "--porcelain"])
-  const outside = await realpath(await mkdtemp(join(tmpdir(), "makina-outside-")))
+  const outside = await realpath(await scratchDirectory())
   const elsewhere = join(outside, "evil")
   try {
     await expect(
@@ -1508,7 +1491,6 @@ test("a witness cannot exempt a branch by creating it in a new worktree outside 
     await gitOk(root, ["worktree", "remove", "--force", elsewhere]).catch(() => undefined)
     await gitOk(root, ["worktree", "prune"])
     await gitOk(root, ["branch", "-D", "evil"]).catch(() => undefined)
-    await rm(outside, { recursive: true, force: true })
   }
   expect(await gitOk(root, ["worktree", "list", "--porcelain"])).toBe(registered)
 })
@@ -1585,7 +1567,7 @@ test("shared Git state comparison reports detached and removed worktrees outside
 
 test("a witness cannot leak a detached worktree or remove a foreign one unnoticed", async () => {
   const { root } = await fixture()
-  const outside = await realpath(await mkdtemp(join(tmpdir(), "makina-outside-")))
+  const outside = await realpath(await scratchDirectory())
   const detached = join(outside, "detached")
   const user = join(outside, "user")
   try {
@@ -1606,14 +1588,12 @@ test("a witness cannot leak a detached worktree or remove a foreign one unnotice
   } finally {
     await gitOk(root, ["worktree", "remove", "--force", detached]).catch(() => undefined)
     await gitOk(root, ["worktree", "prune"])
-    await rm(outside, { recursive: true, force: true })
   }
 })
 
 test("concurrent host disposable checkouts and prunes of stale registrations stay exempt", async () => {
   const { root } = await fixture()
-  const outside = await realpath(await mkdtemp(join(tmpdir(), "makina-outside-")))
-  roots.push(outside)
+  const outside = await realpath(await scratchDirectory())
   const stale = join(outside, "stale")
   await gitOk(root, ["worktree", "add", "-q", "--detach", stale])
   await rm(stale, { recursive: true, force: true })
@@ -1657,8 +1637,7 @@ test("concurrent host disposable checkouts and prunes of stale registrations sta
 
 test("a host scratch checkout rooted at another worktree of the repository is not attributed to a witness", async () => {
   const { root } = await fixture()
-  const outside = await realpath(await mkdtemp(join(tmpdir(), "makina-outside-")))
-  roots.push(outside)
+  const outside = await realpath(await scratchDirectory())
   // Another worktree of the same repository, such as a planning checkout, roots its own scratch.
   const sibling = join(outside, "sibling")
   await gitOk(root, ["worktree", "add", "-q", "--detach", sibling])
@@ -2006,8 +1985,7 @@ test("a constraint source whose parent an action replaced with a file is named a
 
 test("fixture seeding refuses a target reached through a committed link", async () => {
   const { root } = await fixture()
-  const outside = await mkdtemp(join(tmpdir(), "makina-link-target-"))
-  roots.push(outside)
+  const outside = await scratchDirectory()
   await symlink(outside, join(root, "tests"))
   const plan = await manifest(root)
   await expect(runExecutionChecks(root, plan, () => undefined)).rejects.toThrow(

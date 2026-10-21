@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { errorMessage } from "../src/errorMessage.ts"
@@ -32,9 +31,11 @@ import { parentAbortCause } from "../src/runControl.ts"
 import { type SessionApi, SessionLostError, SessionNoReplyError } from "../src/sessions.ts"
 import type { Checkpoint, FactoryConfig } from "../src/types.ts"
 import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
-import { initTestRepository } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { architectScopeDeps } from "./planFixture.ts"
 import { retainingSessionApi } from "./sessionApi.ts"
+
+const scratch = scratchDirectories("makina-factory-context-")
 
 test("an interrupted stop cause is the exact prefixed abort reason", () => {
   expect(interruptedCause("plugin unloaded")).toBe("interrupted: plugin unloaded")
@@ -117,70 +118,62 @@ test("a lost role session is worded by how the host lost it", () => {
 })
 
 test("a persisted stop names its actual cause with the suffix and saves the stopped phase", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-persist-stop-"))
-  try {
-    const controller = new AbortController()
-    controller.abort(new Error("tool call cancelled"))
-    const deps = {
-      root,
-      plan: { slug: "persist-stop" },
-      signal: controller.signal,
-    } as unknown as FactoryDeps
-    const checkpoint: Checkpoint = {
-      slug: "persist-stop",
-      planDir: "plans/persist-stop",
-      baseBranch: "main",
-      base: "0000000000000000000000000000000000000000",
-      phase: "running",
-      planBranch: "makina/persist-stop",
-      integrationWorktree: join(root, "integration"),
-      startedAt: 1,
-      updatedAt: 1,
-      tasks: {},
-    }
-    const cause = await persistStop(deps, checkpoint, "; concurrent failure: boom")
-    expect(cause).toBe("interrupted: tool call cancelled; concurrent failure: boom")
-    expect(cause).toStartWith(interruptedCause("tool call cancelled"))
-    expect(checkpoint.phase).toBe("stopped")
-    expect(checkpoint.stopReason).toBe(cause)
-    const saved = await loadCheckpoint(root, "persist-stop")
-    expect(saved?.phase).toBe("stopped")
-    expect(saved?.stopReason).toBe(cause)
-  } finally {
-    await rm(root, { recursive: true, force: true })
+  const root = await scratch()
+  const controller = new AbortController()
+  controller.abort(new Error("tool call cancelled"))
+  const deps = {
+    root,
+    plan: { slug: "persist-stop" },
+    signal: controller.signal,
+  } as unknown as FactoryDeps
+  const checkpoint: Checkpoint = {
+    slug: "persist-stop",
+    planDir: "plans/persist-stop",
+    baseBranch: "main",
+    base: "0000000000000000000000000000000000000000",
+    phase: "running",
+    planBranch: "makina/persist-stop",
+    integrationWorktree: join(root, "integration"),
+    startedAt: 1,
+    updatedAt: 1,
+    tasks: {},
   }
+  const cause = await persistStop(deps, checkpoint, "; concurrent failure: boom")
+  expect(cause).toBe("interrupted: tool call cancelled; concurrent failure: boom")
+  expect(cause).toStartWith(interruptedCause("tool call cancelled"))
+  expect(checkpoint.phase).toBe("stopped")
+  expect(checkpoint.stopReason).toBe(cause)
+  const saved = await loadCheckpoint(root, "persist-stop")
+  expect(saved?.phase).toBe("stopped")
+  expect(saved?.stopReason).toBe(cause)
 })
 
 test("a plan-record repair failure names its cause and the preserved plan branch", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-record-repair-"))
-  try {
-    // An approved revision that does not exist cannot be inspected, so repair fails.
-    const missing = "0000000000000000000000000000000000000000"
-    await initTestRepository(root)
-    await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "chore: base"])
-    const deps = {
-      root,
-      plan: { slug: "record-repair", relPath: "docs/plans/record-repair" },
-      log: () => undefined,
-    } as unknown as FactoryDeps
-    const checkpoint = {
-      base: missing,
-      planBranch: "plan/record-repair",
-      tasks: {},
-    } as unknown as Checkpoint
-    const failure = await repairFactoryPlanRecord(deps, checkpoint, root).then(
-      () => undefined,
-      (error: unknown) => error,
-    )
-    expect(failure).toBeInstanceOf(Error)
-    const { message, cause } = failure as Error
-    expect(message).toStartWith("failed: automatic plan-record repair failed: ")
-    expect(message).toEndWith(" — the plan branch plan/record-repair is preserved")
-    expect(cause).toBeInstanceOf(Error)
-    expect(message).toContain((cause as Error).message)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  const root = await scratch()
+  // An approved revision that does not exist cannot be inspected, so repair fails.
+  const missing = "0000000000000000000000000000000000000000"
+  await initTestRepository(root)
+  await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "chore: base"])
+  const deps = {
+    root,
+    plan: { slug: "record-repair", relPath: "docs/plans/record-repair" },
+    log: () => undefined,
+  } as unknown as FactoryDeps
+  const checkpoint = {
+    base: missing,
+    planBranch: "plan/record-repair",
+    tasks: {},
+  } as unknown as Checkpoint
+  const failure = await repairFactoryPlanRecord(deps, checkpoint, root).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  expect(failure).toBeInstanceOf(Error)
+  const { message, cause } = failure as Error
+  expect(message).toStartWith("failed: automatic plan-record repair failed: ")
+  expect(message).toEndWith(" — the plan branch plan/record-repair is preserved")
+  expect(cause).toBeInstanceOf(Error)
+  expect(message).toContain((cause as Error).message)
 })
 
 /** Units of work in each test activity snapshot. */
@@ -202,33 +195,26 @@ function activitySnapshot(label: string, completed: number): FactoryActivity {
 }
 
 test("overlapping activity updates apply in issue order, so a slow earlier snapshot never wins", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-activity-order-"))
-  try {
-    const owner = { root, plan: { slug: "0001-plan" } } as unknown as FactoryDeps
-    // A detached reporter snapshot is still in flight when the awaited publication is issued.
-    const detached = writeRunActivity(
-      owner,
-      activitySnapshot("x".repeat(LARGE_LABEL_CHARACTERS), 1),
-    )
-    const latest = activitySnapshot("final batch", 2)
-    await writeRunActivity(owner, latest)
-    await detached
-    expect(await readFactoryActivity(root, "0001-plan")).toEqual(latest)
-    // A failed update rejects only its caller; the queue keeps applying later updates.
-    const activityPath = join(slugDir(root, "0001-plan"), "activity.json")
-    await rm(activityPath)
-    await mkdir(activityPath)
-    await expect(writeRunActivity(owner, latest)).rejects.toThrow()
-    await rm(activityPath, { recursive: true })
-    const cleared = clearRunActivity(owner)
-    const stale = writeRunActivity(owner, activitySnapshot("after clear", ACTIVITY_UNITS))
-    await Promise.all([cleared, stale])
-    expect((await readFactoryActivity(root, "0001-plan"))?.label).toBe("after clear")
-    await clearRunActivity(owner)
-    expect(await readFactoryActivity(root, "0001-plan")).toBeUndefined()
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  const root = await scratch()
+  const owner = { root, plan: { slug: "0001-plan" } } as unknown as FactoryDeps
+  // A detached reporter snapshot is still in flight when the awaited publication is issued.
+  const detached = writeRunActivity(owner, activitySnapshot("x".repeat(LARGE_LABEL_CHARACTERS), 1))
+  const latest = activitySnapshot("final batch", 2)
+  await writeRunActivity(owner, latest)
+  await detached
+  expect(await readFactoryActivity(root, "0001-plan")).toEqual(latest)
+  // A failed update rejects only its caller; the queue keeps applying later updates.
+  const activityPath = join(slugDir(root, "0001-plan"), "activity.json")
+  await rm(activityPath)
+  await mkdir(activityPath)
+  await expect(writeRunActivity(owner, latest)).rejects.toThrow()
+  await rm(activityPath, { recursive: true })
+  const cleared = clearRunActivity(owner)
+  const stale = writeRunActivity(owner, activitySnapshot("after clear", ACTIVITY_UNITS))
+  await Promise.all([cleared, stale])
+  expect((await readFactoryActivity(root, "0001-plan"))?.label).toBe("after clear")
+  await clearRunActivity(owner)
+  expect(await readFactoryActivity(root, "0001-plan")).toBeUndefined()
 })
 
 test("an integration stop names itself in logs and persisted failure reasons", () => {
@@ -422,7 +408,7 @@ function scopeApi(directory: string, events: string[]): SessionApi {
 
 /** Run-scoped dependencies for an architect scope in a fresh, marker-free plan root. */
 async function scopeDeps(events: string[], logs: string[], signal?: AbortSignal) {
-  const root = await mkdtemp(join(tmpdir(), "makina-architect-scope-"))
+  const root = await scratch()
   const deps = architectScopeDeps({
     api: scopeApi(root, events),
     root,
@@ -464,71 +450,63 @@ test("an architect scope finishes each session before judging it and restarts on
   const events: string[] = []
   const logs: string[] = []
   const { root, deps } = await scopeDeps(events, logs)
-  try {
-    const silent = new SessionNoReplyError("no reply")
-    const result = await runArchitectScope(
-      deps,
-      scriptedScope(root, events, [silent, silent, "report"]),
-    )
-    expect(result).toBe("REPORT")
-    expect(events).toEqual([
-      "spawn 1",
-      "turn architect-1",
-      "finish architect-1",
-      "before restart",
-      "spawn 2",
-      "turn architect-2",
-      "finish architect-2",
-      "before restart",
-      "spawn 3",
-      "turn architect-3",
-      "finish architect-3",
-      "judge report",
-    ])
-    expect(logs).toEqual(["restart 1", "restart 2"])
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  const silent = new SessionNoReplyError("no reply")
+  const result = await runArchitectScope(
+    deps,
+    scriptedScope(root, events, [silent, silent, "report"]),
+  )
+  expect(result).toBe("REPORT")
+  expect(events).toEqual([
+    "spawn 1",
+    "turn architect-1",
+    "finish architect-1",
+    "before restart",
+    "spawn 2",
+    "turn architect-2",
+    "finish architect-2",
+    "before restart",
+    "spawn 3",
+    "turn architect-3",
+    "finish architect-3",
+    "judge report",
+  ])
+  expect(logs).toEqual(["restart 1", "restart 2"])
 })
 
 test("an architect scope bounds restarts and maps only the terminal failure", async () => {
   const events: string[] = []
   const logs: string[] = []
   const { root, deps } = await scopeDeps(events, logs)
-  try {
-    const silent = new SessionNoReplyError("no reply")
-    const outcomes = Array.from({ length: MAX_SCOPE_SESSION_RESTARTS + 2 }, () => silent)
-    const mapped = new Error("mapped terminal failure")
-    const failure = await runArchitectScope(deps, {
-      ...scriptedScope(root, events, outcomes),
-      onTerminal: (error) => Promise.resolve(error === silent ? mapped : error),
-    }).then(
-      () => undefined,
-      (error: unknown) => error,
-    )
-    expect(failure).toBe(mapped)
-    expect(events.filter((event) => event.startsWith("spawn"))).toHaveLength(
-      MAX_SCOPE_SESSION_RESTARTS + 1,
-    )
-    expect(logs).toHaveLength(MAX_SCOPE_SESSION_RESTARTS)
-    // A non-restartable failure ends the scope at once and is thrown unchanged without onTerminal.
-    events.length = 0
-    const fatal = new Error("fatal turn failure")
-    const unchanged = await runArchitectScope(deps, scriptedScope(root, events, [fatal])).then(
-      () => undefined,
-      (error: unknown) => error,
-    )
-    expect(unchanged).toBe(fatal)
-    // The same host keeps numbering sessions after the exhausted scope's spawns.
-    const next = `architect-${MAX_SCOPE_SESSION_RESTARTS + 2}`
-    expect(events).toEqual([
-      `spawn ${MAX_SCOPE_SESSION_RESTARTS + 2}`,
-      `turn ${next}`,
-      `finish ${next}`,
-    ])
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  const silent = new SessionNoReplyError("no reply")
+  const outcomes = Array.from({ length: MAX_SCOPE_SESSION_RESTARTS + 2 }, () => silent)
+  const mapped = new Error("mapped terminal failure")
+  const failure = await runArchitectScope(deps, {
+    ...scriptedScope(root, events, outcomes),
+    onTerminal: (error) => Promise.resolve(error === silent ? mapped : error),
+  }).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  expect(failure).toBe(mapped)
+  expect(events.filter((event) => event.startsWith("spawn"))).toHaveLength(
+    MAX_SCOPE_SESSION_RESTARTS + 1,
+  )
+  expect(logs).toHaveLength(MAX_SCOPE_SESSION_RESTARTS)
+  // A non-restartable failure ends the scope at once and is thrown unchanged without onTerminal.
+  events.length = 0
+  const fatal = new Error("fatal turn failure")
+  const unchanged = await runArchitectScope(deps, scriptedScope(root, events, [fatal])).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  expect(unchanged).toBe(fatal)
+  // The same host keeps numbering sessions after the exhausted scope's spawns.
+  const next = `architect-${MAX_SCOPE_SESSION_RESTARTS + 2}`
+  expect(events).toEqual([
+    `spawn ${MAX_SCOPE_SESSION_RESTARTS + 2}`,
+    `turn ${next}`,
+    `finish ${next}`,
+  ])
 })
 
 test("a stop observed before an architect scope spawns its session never spawns one", async () => {
@@ -536,21 +514,17 @@ test("a stop observed before an architect scope spawns its session never spawns 
   const run = new AbortController()
   run.abort(new Error("stop requested from the dashboard"))
   const { root, deps } = await scopeDeps(events, [], run.signal)
-  try {
-    // The run's stop surfaces as the integration stop even when the scope signal is live.
-    const stopped = runArchitectScope(deps, scriptedScope(root, events, ["report"]))
-    await expect(stopped).rejects.toBeInstanceOf(IntegrationReviewStoppedError)
-    // An aborted scope signal (a failed sibling scope) rethrows its own reason first.
-    const scope = new AbortController()
-    const sibling = new Error("sibling scope failed")
-    scope.abort(sibling)
-    const cancelled = runArchitectScope(deps, {
-      ...scriptedScope(root, events, ["report"]),
-      signal: scope.signal,
-    })
-    await expect(cancelled).rejects.toBe(sibling)
-    expect(events).toEqual([])
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  // The run's stop surfaces as the integration stop even when the scope signal is live.
+  const stopped = runArchitectScope(deps, scriptedScope(root, events, ["report"]))
+  await expect(stopped).rejects.toBeInstanceOf(IntegrationReviewStoppedError)
+  // An aborted scope signal (a failed sibling scope) rethrows its own reason first.
+  const scope = new AbortController()
+  const sibling = new Error("sibling scope failed")
+  scope.abort(sibling)
+  const cancelled = runArchitectScope(deps, {
+    ...scriptedScope(root, events, ["report"]),
+    signal: scope.signal,
+  })
+  await expect(cancelled).rejects.toBe(sibling)
+  expect(events).toEqual([])
 })

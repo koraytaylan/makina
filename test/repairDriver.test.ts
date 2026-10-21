@@ -1,28 +1,22 @@
-import { afterEach, expect, test } from "bun:test"
-import { appendFile, chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { appendFile, chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
 import { RepairDriver, repairSnapshot } from "../src/repairDriver.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { completeReport } from "./developerReport.ts"
-import { EXECUTABLE_MODE, removeFixtures } from "./execution.ts"
+import { EXECUTABLE_MODE, scratchDirectories } from "./execution.ts"
 import { repairSessionHarness, seedRepairRepository } from "./repairHarness.ts"
 
 /** No permissions: reading the protected factory settings fails, so the host snapshot fails. */
 const UNREADABLE_MODE = 0o000
 const READABLE_MODE = 0o644
 const FORMAT_CORRECTION = "Format correction only"
-const roots: string[] = []
-
-afterEach(async () => {
-  await removeFixtures(roots.splice(0))
-})
+const scratch = scratchDirectories("makina-repair-driver-")
 
 async function repository() {
-  const root = await mkdtemp(join(tmpdir(), "makina-repair-driver-"))
-  roots.push(root)
+  const root = await scratch()
   await seedRepairRepository(root)
   return { root, settings: join(root, ".makina/factory.toml") }
 }

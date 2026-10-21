@@ -1,17 +1,6 @@
-import { afterEach, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { lstat, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
   checkoutState,
@@ -28,17 +17,12 @@ import {
   snapshotEntry,
 } from "../src/checkoutSnapshot.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
-import { initTestRepository, removeFixtures } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 
-const roots: string[] = []
-
-afterEach(async () => {
-  await removeFixtures(roots.splice(0))
-})
+const scratchDirectory = scratchDirectories("makina-checkout-state-")
 
 async function repository(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "makina-checkout-state-"))
-  roots.push(root)
+  const root = await scratchDirectory()
   await initTestRepository(root)
   await writeFile(join(root, ".gitignore"), "out/\n")
   await writeFile(join(root, "input"), "original\n")
@@ -239,8 +223,7 @@ test("routine repack output leaves the control digest unchanged while info edits
 test("shared Git state records detached and stale worktrees and reports their changes", async () => {
   const root = await repository()
   const real = await realOrListedPath(root)
-  const parent = await mkdtemp(join(tmpdir(), "makina-registered-"))
-  roots.push(parent)
+  const parent = await scratchDirectory()
   const [user, detached, stale] = await Promise.all(
     ["user", "detached", "stale"].map(async (name) => join(await realOrListedPath(parent), name)),
   )
@@ -267,8 +250,7 @@ test("shared Git state records detached and stale worktrees and reports their ch
 test("sharedControlDigest equals sharedGitState's control from every linked worktree", async () => {
   const root = await repository()
   await writeNested(join(root, ".git"), "hooks/pre-commit", "#!/bin/sh\n")
-  const linked = `${root}-linked`
-  roots.push(linked)
+  const linked = join(await scratchDirectory(), "linked")
   await gitOk(root, ["worktree", "add", "-q", "-b", "linked", linked])
   const control = (await sharedGitState(root)).control
   expect(await sharedControlDigest(root)).toBe(control)
@@ -280,8 +262,7 @@ test("sharedControlDigest equals sharedGitState's control from every linked work
 })
 
 test("realOrListedPath resolves links, keeps absent paths literal and rethrows other failures", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-real-or-listed-"))
-  roots.push(root)
+  const root = await scratchDirectory()
   const real = await realOrListedPath(root)
   await writeFile(join(root, "file"), "content\n")
   await symlink(join(root, "file"), join(root, "link"))

@@ -1,6 +1,5 @@
-import { afterEach, expect, test } from "bun:test"
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { SHARED_CONTROL_CHANGE } from "../src/checkoutSnapshot.ts"
 import {
@@ -31,12 +30,12 @@ import { forEachSequentially } from "../src/sequential.ts"
 import {
   initTestRepository,
   LOCK_SCRATCH_COMMAND,
-  removeFixtures,
+  scratchDirectories,
   unlockScratch,
 } from "./execution.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
-const roots: string[] = []
+const scratchDirectory = scratchDirectories("makina-feasibility-")
 const SLUG = "0004-target"
 const REFUSAL_PREFIX = /^refused: /u
 const EXECUTION_LINE = /^execution_checks:.*\n/mu
@@ -50,13 +49,8 @@ const models = {
   orchestrator: "test/main",
 }
 
-afterEach(async () => {
-  await removeFixtures(roots.splice(0))
-})
-
 async function fixture(command = "git diff --check") {
-  const root = await mkdtemp(join(tmpdir(), "makina-feasibility-"))
-  roots.push(root)
+  const root = await scratchDirectory()
   const path = join(root, "docs/plans", SLUG)
   await mkdir(join(path, "tasks"), { recursive: true })
   await mkdir(join(root, ".makina"))
@@ -374,15 +368,11 @@ test("admission distinguishes refusal from nothing to run by kind, not message t
 test("the structural precheck refuses, finds nothing, or proceeds without any witness", async () => {
   const { root, plan } = await fixture()
   const config = parseFactoryConfig('base_branch="main"')
-  const outside = await mkdtemp(join(tmpdir(), "makina-precheck-outside-"))
-  try {
-    expect(await implementationPrecheck(outside, plan, config)).toMatchObject({
-      kind: "refused",
-      reason: expect.stringContaining(`refused: ${outside} is not a git repository`),
-    })
-  } finally {
-    await rm(outside, { recursive: true, force: true })
-  }
+  const outside = await scratchDirectory()
+  expect(await implementationPrecheck(outside, plan, config)).toMatchObject({
+    kind: "refused",
+    reason: expect.stringContaining(`refused: ${outside} is not a git repository`),
+  })
   expect(
     await implementationPrecheck(root, plan, parseFactoryConfig('base_branch="trunk"')),
   ).toMatchObject({ kind: "refused", reason: expect.stringContaining("base_branch is 'trunk'") })
@@ -632,8 +622,7 @@ async function fileAppears(path: string): Promise<void> {
 test(
   "a stop requested during the witness preflight cancels it and refuses admission",
   async () => {
-    const parent = await mkdtemp(join(tmpdir(), "makina-preflight-stop-"))
-    roots.push(parent)
+    const parent = await scratchDirectory()
     const started = join(parent, "witness-started")
     const { root, plan } = await fixture(`touch ${started} && sleep 120`)
     const h = repairSessionHarness(root)

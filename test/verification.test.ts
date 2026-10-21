@@ -1,6 +1,5 @@
-import { afterEach, expect, spyOn, test } from "bun:test"
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, spyOn, test } from "bun:test"
+import { chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { type GateResult, runGates } from "../src/gates.ts"
@@ -22,18 +21,14 @@ import {
   verificationShellRestricted,
   verifiedGate,
 } from "../src/verification.ts"
-import { EXECUTABLE_MODE, initTestRepository, removeFixtures } from "./execution.ts"
+import { EXECUTABLE_MODE, initTestRepository, scratchDirectories } from "./execution.ts"
 
-const roots: string[] = []
+const scratch = scratchDirectories("makina-proof-")
 const SHORT_PROOF_TIMEOUT_MS = 30
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/u
 const SHA256_HEX_LENGTH = 64
 /** Wrap a bare result as an execution whose rendered output is its identity basis. */
 const execution = (result: GateResult): GateExecution => ({ result, basis: result.output })
-afterEach(async () => {
-  await removeFixtures(roots.splice(0))
-})
-
 test("architect verification authority allows all gates and imposes no tool restrictions", () => {
   const gates: Gate[] = [{ name: "heavy", command: "true", scope: "integration" }]
   bindVerification("exempt-architect", "/repo", gates, true)
@@ -48,8 +43,7 @@ test("architect verification authority allows all gates and imposes no tool rest
 })
 
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), "makina-proof-cache-"))
-  roots.push(root)
+  const root = await scratch()
   await writeFile(join(root, "input"), "original")
   const gate: Gate = {
     name: "focused",
@@ -427,8 +421,7 @@ test("a declared directory input covers edits, additions and deletions beneath i
 
 /** A committed Git checkout whose gate rewrites a tracked file outside its declared inputs. */
 async function gitFixture() {
-  const root = await mkdtemp(join(tmpdir(), "makina-proof-mode-"))
-  roots.push(root)
+  const root = await scratch()
   await writeFile(join(root, "in.txt"), "input")
   await writeFile(join(root, "out.txt"), "tracked")
   await initTestRepository(root)

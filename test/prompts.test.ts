@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import process from "node:process"
 import {
   architectTakeoverPacket,
   collectInstructionFiles,
@@ -18,7 +18,10 @@ import {
 } from "../src/prompts.ts"
 import type { Finding, Plan } from "../src/types.ts"
 import { parseVerdict } from "../src/verdict.ts"
+import { scratchDirectories } from "./execution.ts"
 import { taskFixture } from "./planFixture.ts"
+
+const scratch = scratchDirectories("makina-instructions-")
 
 /** The generic frozen-record reference, rooted at the review root or the task worktree. */
 const FROZEN_RECORDS_LINE =
@@ -379,55 +382,47 @@ const OWNER_ACCESS_MODE = 0o700
 
 describe("collectInstructionFiles", () => {
   test("names ancestor agreements and nested READMEs, skipping missing files", async () => {
-    const root = await mkdtemp(join(tmpdir(), "makina-instructions-"))
-    try {
-      await mkdir(join(root, "src", "deep"), { recursive: true })
-      await writeFile(join(root, "AGENTS.md"), "root")
-      await writeFile(join(root, "README.md"), "root readme")
-      await writeFile(join(root, "src", "CONTRIBUTING.md"), "src")
-      await writeFile(join(root, "src", "README.md"), "src readme")
-      expect(await collectInstructionFiles(root, ["src/deep/file.ts"])).toEqual({
-        agreements: [join(root, "AGENTS.md"), join(root, "src", "CONTRIBUTING.md")],
-        readmes: [join(root, "src", "README.md")],
-      })
-    } finally {
-      await rm(root, { recursive: true, force: true })
-    }
+    const root = await scratch()
+    await mkdir(join(root, "src", "deep"), { recursive: true })
+    await writeFile(join(root, "AGENTS.md"), "root")
+    await writeFile(join(root, "README.md"), "root readme")
+    await writeFile(join(root, "src", "CONTRIBUTING.md"), "src")
+    await writeFile(join(root, "src", "README.md"), "src readme")
+    expect(await collectInstructionFiles(root, ["src/deep/file.ts"])).toEqual({
+      agreements: [join(root, "AGENTS.md"), join(root, "src", "CONTRIBUTING.md")],
+      readmes: [join(root, "src", "README.md")],
+    })
   })
 
   test("a directory claim reads its own directory's instructions, with or without a slash", async () => {
-    const root = await mkdtemp(join(tmpdir(), "makina-instructions-"))
-    try {
-      await mkdir(join(root, "src", "ui"), { recursive: true })
-      await writeFile(join(root, "src", "ui", "AGENTS.md"), "ui")
-      await writeFile(join(root, "src", "ui", "README.md"), "ui readme")
-      await writeFile(join(root, "src", "ui", "view.ts"), "export {}")
-      const own = {
-        agreements: [join(root, "src", "ui", "AGENTS.md")],
-        readmes: [join(root, "src", "ui", "README.md")],
-      }
-      const claims = ["src/ui", "src/ui/", "./src/ui//", "src/ui/**", "src/ui/*.ts"]
-      const found = await Promise.all(claims.map((claim) => collectInstructionFiles(root, [claim])))
-      for (const files of found) {
-        expect(files).toEqual(own)
-      }
-      // An existing file claim probes `<file>/AGENTS.md` as absent and still finds its ancestors.
-      expect(await collectInstructionFiles(root, ["src/ui/view.ts"])).toEqual(own)
-      expect(await collectInstructionFiles(root, ["src/x.ts"])).toEqual({
-        agreements: [],
-        readmes: [],
-      })
-      expect(await collectInstructionFiles(root, [".", "**/*.ts"])).toEqual({
-        agreements: [],
-        readmes: [],
-      })
-    } finally {
-      await rm(root, { recursive: true, force: true })
+    const root = await scratch()
+    await mkdir(join(root, "src", "ui"), { recursive: true })
+    await writeFile(join(root, "src", "ui", "AGENTS.md"), "ui")
+    await writeFile(join(root, "src", "ui", "README.md"), "ui readme")
+    await writeFile(join(root, "src", "ui", "view.ts"), "export {}")
+    const own = {
+      agreements: [join(root, "src", "ui", "AGENTS.md")],
+      readmes: [join(root, "src", "ui", "README.md")],
     }
+    const claims = ["src/ui", "src/ui/", "./src/ui//", "src/ui/**", "src/ui/*.ts"]
+    const found = await Promise.all(claims.map((claim) => collectInstructionFiles(root, [claim])))
+    for (const files of found) {
+      expect(files).toEqual(own)
+    }
+    // An existing file claim probes `<file>/AGENTS.md` as absent and still finds its ancestors.
+    expect(await collectInstructionFiles(root, ["src/ui/view.ts"])).toEqual(own)
+    expect(await collectInstructionFiles(root, ["src/x.ts"])).toEqual({
+      agreements: [],
+      readmes: [],
+    })
+    expect(await collectInstructionFiles(root, [".", "**/*.ts"])).toEqual({
+      agreements: [],
+      readmes: [],
+    })
   })
 
   test("fails closed on an unreadable directory instead of dropping its instructions", async () => {
-    const root = await mkdtemp(join(tmpdir(), "makina-instructions-"))
+    const root = await scratch()
     const locked = join(root, "locked")
     try {
       await mkdir(locked)
@@ -441,7 +436,6 @@ describe("collectInstructionFiles", () => {
       }
     } finally {
       await chmod(locked, OWNER_ACCESS_MODE).catch(() => undefined)
-      await rm(root, { recursive: true, force: true })
     }
   })
 })

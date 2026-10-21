@@ -1,6 +1,5 @@
-import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import {
@@ -43,7 +42,7 @@ import {
   DEVELOPER_FAILURE_STAGES,
   TASK_STAGES,
 } from "../src/types.ts"
-import { initTestRepository } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 /** Reason a legacy timestamp-only or unparsable stop marker yields. */
 const UNATTRIBUTED_STOP_REASON = "stop requested from an unattributed stop marker"
@@ -54,16 +53,11 @@ const CHECKPOINT_WRITES = 20
 const STOP_MARKER_WRITES = 50
 const COMMIT_OID_LENGTH = 40
 const SHA256_OID_LENGTH = 64
+const scratch = scratchDirectories("makina-checkpoint-")
 let root = ""
 
-afterEach(async () => {
-  if (root) {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
 async function fixture(): Promise<string> {
-  root = await mkdtemp(join(tmpdir(), "makina-checkpoint-"))
+  root = await scratch()
   return root
 }
 

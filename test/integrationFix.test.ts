@@ -1,13 +1,12 @@
-import { afterAll, expect, test } from "bun:test"
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { planBranchName } from "../src/checkpoint.ts"
 import { MAX_SCOPE_SESSION_RESTARTS } from "../src/factoryContext.ts"
 import { currentBranch, gitOk, revParse } from "../src/git.ts"
 import { integrationFix } from "../src/integrationFix.ts"
 import { isSessionLostError, type SessionApi, SessionLostError } from "../src/sessions.ts"
-import { initTestRepository, removeFixtures } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { architectScopeDeps } from "./planFixture.ts"
 import { retainingSessionApi } from "./sessionApi.ts"
 
@@ -16,16 +15,11 @@ const PLAN = "docs/plans/01-fix"
 /** The branch a misbehaving fixer switches the integration checkout to. */
 const STRAY_BRANCH = "stray-fix"
 
-const repositories: string[] = []
-
-afterAll(async () => {
-  await removeFixtures(repositories.splice(0))
-})
+const scratch = scratchDirectories("makina-integration-fix-")
 
 /** A committed integration checkout on the run's owned plan branch. */
 async function integrationCheckout(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "makina-integration-fix-"))
-  repositories.push(root)
+  const root = await scratch()
   await mkdir(join(root, PLAN), { recursive: true })
   await writeFile(join(root, ".gitignore"), ".makina/\n")
   await writeFile(join(root, PLAN, "PLAN.md"), "# Plan\n")

@@ -1,6 +1,5 @@
-import { afterAll, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { gitOk, revParse } from "../src/git.ts"
 import {
@@ -10,7 +9,7 @@ import {
 } from "../src/planAmendment.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Checkpoint, IntegrationProgress } from "../src/types.ts"
-import { initTestRepository, removeFixtures } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { architectScopeDeps } from "./planFixture.ts"
 import { recordTurn, retainingSessionApi } from "./sessionApi.ts"
 
@@ -21,18 +20,14 @@ const PRE_ESCALATION_EDIT = "pre-escalation.txt"
 /** The amendment architect's smuggled implementation edit outside the plan record. */
 const SMUGGLED_EDIT = "smuggled.ts"
 
-const repositories: string[] = []
-
-afterAll(async () => {
-  await removeFixtures(repositories.splice(0))
-})
+const scratch = scratchDirectories("makina-plan-amendment-")
 
 test.each([
   { file: `${PLAN}/PLAN.md`, expected: true },
   { file: `${PLAN}/tasks/0101-a.md:12-20`, expected: true },
   { file: `./${PLAN}/ARCHITECTURE.md:4:2`, expected: true },
-  { file: ` docs\\plans\\01-x\\PLAN.md `, expected: true },
-  { file: `docs//plans/01-x/PLAN.md`, expected: true },
+  { file: " docs\\plans\\01-x\\PLAN.md ", expected: true },
+  { file: "docs//plans/01-x/PLAN.md", expected: true },
   { file: PLAN, expected: true },
   { file: `${CHECKOUT}/${PLAN}/PLAN.md:3`, expected: true },
   { file: `${PLAN}y/PLAN.md`, expected: false },
@@ -78,8 +73,7 @@ test("several protected findings are counted and listed by title in host detail"
 
 /** A committed plan record whose approved revision carries an owner authorization record. */
 async function authorizedCheckout(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "makina-plan-amendment-"))
-  repositories.push(root)
+  const root = await scratch()
   await mkdir(join(root, PLAN), { recursive: true })
   // Host run state lives under the ignored .makina/ directory, as in a real checkout.
   await writeFile(join(root, ".gitignore"), ".makina/\n")

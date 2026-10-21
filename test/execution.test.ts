@@ -1,6 +1,5 @@
-import { afterEach, expect, test } from "bun:test"
-import { access, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { access, writeFile } from "node:fs/promises"
 import { join, relative, sep } from "node:path"
 import {
   BUILD_KEY,
@@ -10,21 +9,12 @@ import {
   removeBuildDirectory,
   SCRATCH_PREFIX,
 } from "../src/execution.ts"
+import { scratchDirectories } from "./execution.ts"
 
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(
-    roots.splice(0).map(async (root) => {
-      await removeBuildDirectory(root)
-      await rm(root, { recursive: true, force: true })
-    }),
-  )
-})
+const scratchDirectory = scratchDirectories("makina-execution-")
 
 test("removing a checkout's build directory deletes its target output and tolerates absence", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-execution-"))
-  roots.push(root)
+  const root = await scratchDirectory()
   const environment = await executionEnvironment(root)
   expect(environment.scratch).toBe(environment.variables.TMPDIR!)
   // Scratch sits where the shared-state guard recognizes host scratch: <root>/<key>/scratch-*.

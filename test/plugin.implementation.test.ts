@@ -35,10 +35,12 @@ import { repositoryIdentity } from "../src/stateHome.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
 import { bindVerification, clearVerification } from "../src/verification.ts"
 import { withEnv, withStateHome } from "./env.ts"
-import { initTestRepository, removeFixtures } from "./execution.ts"
+import { initTestRepository, removeFixtures, scratchDirectories } from "./execution.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
 import { pollUntil } from "./timing.ts"
+
+const scratch = scratchDirectories("makina-command-")
 
 const EXPECTED_ROLE_CHILDREN = 4
 const RESULT_SLUG = "0001-result"
@@ -1619,26 +1621,20 @@ test("the implementation command refuses an existing unpublished directory befor
 
 test("the implementation command refuses a session outside Git before admitting a model turn", async () => {
   await repository()
-  const outside = await mkdtemp(join(tmpdir(), "makina-outside-"))
-  try {
-    const api = new CommandSessions()
-    api.locate("parent", outside)
-    const { command: implement } = await command(api)
-    await implement.execute({
-      sessionID: "parent",
-      prompt: { text: "/makina-implement 1" },
-      delivery: "steer",
-    } as never)
-    // The not-a-git-repository refusal is a non-resuming notice: no prompt reaches the model.
-    expect(api.parentPrompts).toEqual([])
-    expect(api.lastNotice()).toBe(
-      `Makina implementation refused: ${outside} is not a git repository`,
-    )
-    expect(api.notices.at(-1)).toMatchObject({ resume: false, delivery: "steer" })
-    expect(api.children).toEqual([])
-  } finally {
-    await rm(outside, { recursive: true, force: true })
-  }
+  const outside = await scratch()
+  const api = new CommandSessions()
+  api.locate("parent", outside)
+  const { command: implement } = await command(api)
+  await implement.execute({
+    sessionID: "parent",
+    prompt: { text: "/makina-implement 1" },
+    delivery: "steer",
+  } as never)
+  // The not-a-git-repository refusal is a non-resuming notice: no prompt reaches the model.
+  expect(api.parentPrompts).toEqual([])
+  expect(api.lastNotice()).toBe(`Makina implementation refused: ${outside} is not a git repository`)
+  expect(api.notices.at(-1)).toMatchObject({ resume: false, delivery: "steer" })
+  expect(api.children).toEqual([])
 })
 
 /** Run one registered command by name as the parent conversation. */
@@ -1923,7 +1919,7 @@ function planningOwnerRegistered(sessionId: string): boolean {
 
 test("a plan command refused outside Git registers no request", async () => {
   await repository()
-  const outside = await mkdtemp(join(tmpdir(), "makina-outside-"))
+  const outside = await scratch()
   const api = new CommandSessions()
   api.locate("parent", outside)
   const { commands, dispose } = await command(api)
@@ -1937,7 +1933,6 @@ test("a plan command refused outside Git registers no request", async () => {
     expect(api.parentPrompts).toEqual([])
   } finally {
     await dispose()
-    await rm(outside, { recursive: true, force: true })
   }
 })
 

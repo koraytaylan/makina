@@ -1,7 +1,4 @@
 import { expect, test } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import type { KeymapCommand, ToastOptions } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { gitOk } from "../src/git.ts"
@@ -12,6 +9,9 @@ import {
   registerMakinaCommands,
   requireRepositoryRoot,
 } from "../src/tuiCommand.ts"
+import { scratchDirectories } from "./execution.ts"
+
+const scratch = scratchDirectories("makina-require-root-")
 
 function toastContext(): { context: TuiContext; toasts: Promise<ToastOptions> } {
   const shown = Promise.withResolvers<ToastOptions>()
@@ -110,27 +110,23 @@ test("the invoking location prefers the attached location over the host default"
 })
 
 test("the repository requirement resolves a checkout root and refuses anything else once", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "makina-require-root-"))
-  try {
-    const shown: ToastOptions[] = []
-    const context = {
-      location: { directory },
-      ui: { toast: { show: (toast: ToastOptions) => shown.push(toast) } },
-    } as unknown as TuiContext
-    expect(await requireRepositoryRoot(context, "Example refused")).toBeUndefined()
-    expect(shown).toEqual([
-      {
-        title: "Example refused",
-        message: `${directory} is not a git repository — the factory works inside git repositories only`,
-        variant: "error",
-        duration: READABLE_TOAST_DURATION_MS,
-      },
-    ])
-    await gitOk(directory, ["init", "-q", "-b", "main"])
-    const root = await requireRepositoryRoot(context, "Example refused")
-    expect(root).toBe((await gitOk(directory, ["rev-parse", "--show-toplevel"])).trim())
-    expect(shown).toHaveLength(1)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+  const directory = await scratch()
+  const shown: ToastOptions[] = []
+  const context = {
+    location: { directory },
+    ui: { toast: { show: (toast: ToastOptions) => shown.push(toast) } },
+  } as unknown as TuiContext
+  expect(await requireRepositoryRoot(context, "Example refused")).toBeUndefined()
+  expect(shown).toEqual([
+    {
+      title: "Example refused",
+      message: `${directory} is not a git repository — the factory works inside git repositories only`,
+      variant: "error",
+      duration: READABLE_TOAST_DURATION_MS,
+    },
+  ])
+  await gitOk(directory, ["init", "-q", "-b", "main"])
+  const root = await requireRepositoryRoot(context, "Example refused")
+  expect(root).toBe((await gitOk(directory, ["rev-parse", "--show-toplevel"])).trim())
+  expect(shown).toHaveLength(1)
 })

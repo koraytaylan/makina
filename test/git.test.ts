@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from "bun:test"
-import { chmod, lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { expect, test } from "bun:test"
+import { chmod, lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import process from "node:process"
@@ -37,7 +37,7 @@ import {
   EXECUTABLE_MODE,
   initTestRepository,
   OWNER_ALL,
-  removeFixtures,
+  scratchDirectories,
   UNDELETABLE_ENTRIES,
 } from "./execution.ts"
 
@@ -50,16 +50,11 @@ const DESCENDANT_HOLD_SECONDS = 5
 const SETTLE_BOUND_MS = 3000
 const SHA1_HEX_LENGTH = 40
 const MISSING_OBJECT = "0".repeat(SHA1_HEX_LENGTH)
-const roots: string[] = []
-
-afterEach(async () => {
-  await removeFixtures(roots.splice(0))
-})
+const scratchDirectory = scratchDirectories("makina-git-")
 
 /** A committed repository whose post-checkout hook drops a marker into every new checkout. */
 async function repository(): Promise<{ root: string; scratch: string }> {
-  const parent = await mkdtemp(join(tmpdir(), "makina-git-"))
-  roots.push(parent)
+  const parent = await scratchDirectory()
   const root = join(parent, "repository")
   await mkdir(join(root, ".git-hooks"), { recursive: true })
   await initTestRepository(root)
@@ -78,8 +73,7 @@ async function registeredWorktrees(root: string): Promise<number> {
 }
 
 test("checkoutAt requires the branch, the head when given, and a clean status", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-git-checkout-at-"))
-  roots.push(root)
+  const root = await scratchDirectory()
   await initTestRepository(root)
   await writeFile(join(root, "tracked.txt"), "base\n")
   await gitOk(root, ["add", "tracked.txt"])
@@ -297,8 +291,7 @@ test("the repository root is found from a nested directory and refused outside a
   await mkdir(nested, { recursive: true })
   expect(await tryRepositoryRoot(nested)).toBe(canonical)
   expect(await repositoryRoot(nested)).toBe(canonical)
-  const outside = await mkdtemp(join(tmpdir(), "makina-git-outside-"))
-  roots.push(outside)
+  const outside = await scratchDirectory()
   const directories = [outside, join(root, ".git")]
   expect(await Promise.all(directories.map(tryRepositoryRoot))).toEqual([undefined, undefined])
   await Promise.all(
@@ -496,8 +489,7 @@ test("every linked worktree reports one absolute common Git directory, refused o
   expect(await realpath(await gitCommonDir(linked))).toBe(common)
   expect(await gitCommonDir(linked)).toBe(await gitCommonDir(root))
   expect((await gitCommonDir(root)).endsWith("\n")).toBe(false)
-  const outside = await mkdtemp(join(tmpdir(), "makina-git-outside-"))
-  roots.push(outside)
+  const outside = await scratchDirectory()
   await expect(gitCommonDir(outside)).rejects.toThrow("--git-common-dir failed in")
 })
 

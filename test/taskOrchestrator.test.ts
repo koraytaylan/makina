@@ -1,6 +1,5 @@
-import { afterAll, expect, test } from "bun:test"
-import { mkdtemp, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { gitOk, revParse, statusClean } from "../src/git.ts"
@@ -17,7 +16,7 @@ import {
   type TaskProgress,
 } from "../src/taskOrchestrator.ts"
 import { roleVerification, verificationShellRestricted } from "../src/verification.ts"
-import { initTestRepository, removeFixtures } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { recordTurn, retainingSessionApi } from "./sessionApi.ts"
 
 const OVERSIZED_INSTRUCTIONS = 4001
@@ -33,16 +32,11 @@ const COMPLETE = {
   outcome: { ok: true, detail: "landed as abc" },
 } satisfies TaskProgress
 
-const repositories: string[] = []
-
-afterAll(async () => {
-  await removeFixtures(repositories.splice(0))
-})
+const scratchDirectory = scratchDirectories("makina-task-orchestrator-")
 
 /** A real committed checkout, so read-only consultation snapshots observe actual Git state. */
 async function repository(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "makina-task-orchestrator-"))
-  repositories.push(root)
+  const root = await scratchDirectory()
   await initTestRepository(root, "task")
   await writeFile(join(root, "README.md"), "# task\n")
   await gitOk(root, ["add", "README.md"])
