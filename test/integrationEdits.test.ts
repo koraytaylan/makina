@@ -8,10 +8,9 @@ import {
   integrationEditsSnapshot,
   protectedPlanRecordsDirty,
 } from "../src/integrationEdits.ts"
-import { initTestRepository, removeFixtures } from "./execution.ts"
+import { EXECUTABLE_MODE, initTestRepository, removeFixtures } from "./execution.ts"
 
 const roots: string[] = []
-const EXECUTABLE_MODE = 0o755
 const SHA256_HEX = /^[0-9a-f]{64}$/u
 
 afterEach(async () => {

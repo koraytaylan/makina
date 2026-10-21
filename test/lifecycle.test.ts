@@ -63,6 +63,7 @@ import {
 } from "../src/verification.ts"
 import { completeReport } from "./developerReport.ts"
 import {
+  EXECUTABLE_MODE,
   initTestRepository,
   LOCK_SCRATCH_COMMAND,
   OWNER_ALL,
@@ -78,7 +79,6 @@ const roots: string[] = []
 const EXPECTED_EXECUTION_ROUTES = 3
 /** Repair evidence starts with one rerun baseline preflight block. */
 const PREFLIGHT_EVIDENCE = 1
-const EXECUTABLE_MODE = 0o755
 const FROZEN_ARTIFACT_BYTES = 600_000
 const REGULAR_FILE_MODE = 0o10_0644
 const READ_WRITE_MODE = 0o644

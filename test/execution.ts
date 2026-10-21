@@ -12,6 +12,8 @@ const GIT_METADATA = ".git"
 export const UNDELETABLE_ENTRIES = 0o500
 /** Owner read, write and execute. */
 export const OWNER_ALL = 0o700
+/** Owner read/write/execute plus group and world read/execute: a runnable script or Git hook. */
+export const EXECUTABLE_MODE = 0o755
 /** Radix of file mode notation. */
 const OCTAL = 8
 /** Shell command that pins an undeletable entry beside its checkout in the scratch directory. */

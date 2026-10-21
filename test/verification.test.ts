@@ -22,10 +22,9 @@ import {
   verificationShellRestricted,
   verifiedGate,
 } from "../src/verification.ts"
-import { initTestRepository, removeFixtures } from "./execution.ts"
+import { EXECUTABLE_MODE, initTestRepository, removeFixtures } from "./execution.ts"
 
 const roots: string[] = []
-const EXECUTABLE_MODE = 0o755
 const SHORT_PROOF_TIMEOUT_MS = 30
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/u
 const SHA256_HEX_LENGTH = 64

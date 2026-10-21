@@ -7,14 +7,12 @@ import { gitOk } from "../src/git.ts"
 import { RepairDriver, repairSnapshot } from "../src/repairDriver.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { completeReport } from "./developerReport.ts"
-import { removeFixtures } from "./execution.ts"
+import { EXECUTABLE_MODE, removeFixtures } from "./execution.ts"
 import { repairSessionHarness, seedRepairRepository } from "./repairHarness.ts"
 
 /** No permissions: reading the protected factory settings fails, so the host snapshot fails. */
 const UNREADABLE_MODE = 0o000
 const READABLE_MODE = 0o644
-/** Owner read/write/execute plus group and world read/execute: a runnable Git hook. */
-const EXECUTABLE_MODE = 0o755
 const FORMAT_CORRECTION = "Format correction only"
 const roots: string[] = []
 

@@ -39,7 +39,7 @@ import { repairRunPlanRecord } from "../src/repair.ts"
 import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { completeReport } from "./developerReport.ts"
-import { initTestRepository, removeFixtures } from "./execution.ts"
+import { EXECUTABLE_MODE, initTestRepository, removeFixtures } from "./execution.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
@@ -51,8 +51,6 @@ const DEVELOP_FACTORY_CONFIG = `base_branch = "develop"\n`
 /** Larger than any pipe buffer, so Git exits before consuming it. */
 const LARGE_INPUT_BYTES = 8_388_608
 const SHA1_HEX_LENGTH = 40
-/** Owner read/write/execute plus group and world read/execute: a runnable Git hook. */
-const EXECUTABLE_MODE = 0o755
 /** A recovery merge conflict is refused by name, listing the conflicted path. */
 const CONFLICT_REFUSAL = /refused: .*conflicts.*implementation\.ts/u
 const roots: string[] = []

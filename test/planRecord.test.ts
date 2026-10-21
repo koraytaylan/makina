@@ -13,11 +13,10 @@ import {
   verifyPlanRecordReadiness,
 } from "../src/planRecord.ts"
 import { recordPlanRun } from "../src/status.ts"
-import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { EXECUTABLE_MODE, initTestRepository, scratchDirectories } from "./execution.ts"
 
 const PLAN_REL = join("docs", "plans", "0001-test")
 const TASK_FILE = join(PLAN_REL, "tasks", "0101-a.md")
-const EXECUTABLE_MODE = 0o755
 const SCALE_TEST_TIMEOUT_MS = 30_000
 const TASK_NUMBER_WIDTH = 4
 /** A Factory runs section up to the next section heading. */

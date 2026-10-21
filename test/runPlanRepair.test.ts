@@ -6,13 +6,12 @@ import { registeredTask } from "../src/checkpoint.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
 import { inspectRunPlanRecord, repairRunPlanRecord } from "../src/repair.ts"
 import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"
-import { initTestRepository, removeFixtures } from "./execution.ts"
+import { EXECUTABLE_MODE, initTestRepository, removeFixtures } from "./execution.ts"
 
 const PLAN = { slug: "0001-test", relPath: "docs/plans/0001-test" }
 const TASK_PATH = `${PLAN.relPath}/tasks/0101-a.md`
 const TASK = '---\nid: a\nstatus: todo\nmerged_as: ""\n---\n# Requirements\n\nRun the real proof.\n'
 const roots: string[] = []
-const EXECUTABLE_MODE = 0o755
 
 afterEach(async () => {
   await removeFixtures(roots.splice(0))
