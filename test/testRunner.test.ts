@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import process from "node:process"
 
 const RUNNER_TIMEOUT_MS = 10_000
 /** Exit status the coverage runner uses for a failed coverage gate. */
@@ -33,7 +34,7 @@ async function runFixture(options: {
     'import { expect, test } from "bun:test"\nimport { add } from "../src/math.ts"\ntest("add", () => expect(add(1, 1)).toBe(2))\n',
   )
   if (options.bunfig !== undefined) await writeFile(join(root, "bunfig.toml"), options.bunfig)
-  const result = Bun.spawnSync(["bun", "run", "scripts/test.ts"], {
+  const result = Bun.spawnSync([process.execPath, "run", "scripts/test.ts"], {
     cwd: root,
     stdout: "pipe",
     stderr: "pipe",
