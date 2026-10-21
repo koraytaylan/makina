@@ -1,5 +1,5 @@
 import { lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises"
-import { basename, dirname, join, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { parseFactoryConfig, readFactoryConfigText } from "./config.ts"
@@ -155,7 +155,10 @@ export async function createPlanningBranch(
   let attached = false
   try {
     await mkdir(dirname(directory), { recursive: true })
-    await serializedWorktree(() => gitOk(root, ["worktree", "add", directory, branch]))
+    // Hooks are disabled so a post-checkout hook cannot dirty the host-owned planning checkout.
+    await serializedWorktree(() =>
+      gitOk(root, [...WITHOUT_HOOKS, "worktree", "add", directory, branch]),
+    )
     attached = true
     await safePlanningParents(directory, PLAN_RECORDS_ROOT)
     await savePlanningRecord(record)
@@ -823,6 +826,21 @@ export async function proveApprovalReadiness(
 }
 
 /**
+ * Whether `directory` lies strictly inside the planning home and resolves to the
+ * same place beneath the canonical home: symlinks among the home's own ancestors
+ * (a symlinked `$HOME` or `XDG_STATE_HOME`, macOS `/var`) are accepted, while a
+ * symlinked key directory or worktree below the home is refused.
+ */
+async function canonicalPlanningCheckout(directory: string): Promise<boolean> {
+  const home = planningHome()
+  const inside = relative(home, directory)
+  if (inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside))
+    return false
+  const [actual, realHome] = await Promise.all([realpath(directory), realpath(home)])
+  return actual === join(realHome, inside)
+}
+
+/**
  * Check that the configured base is unchanged, the planning worktree is clean on
  * its branch, and the user checkout is clean on the base.
  */
@@ -832,8 +850,11 @@ async function assertApprovalPreconditions(root: string, record: PlanningRecord)
     throw new Error(
       "configured base branch changed since planning; re-review the batch against the intended base before approval",
     )
+  if (!(await canonicalPlanningCheckout(record.directory)))
+    throw new Error(
+      `planning checkout ${record.directory} is not a canonical path inside the planning home ${planningHome()}; a symlinked worktree or key directory is refused`,
+    )
   if (
-    (await realpath(record.directory)) !== resolve(record.directory) ||
     (await currentBranch(record.directory)) !== record.branch ||
     !(await statusClean(record.directory))
   )

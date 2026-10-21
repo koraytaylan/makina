@@ -2,12 +2,23 @@
  * Planning branch records, numbering and approval landing against real Git
  * fixtures: repository-wide records across linked worktrees, unrecorded-branch
  * cleanup, strict record reading, hook-proof approval commits and exact
- * branch-name collision detection. No model calls, no OpenCode server.
+ * branch-name collision detection, hookless planning worktrees and canonical
+ * planning-home checks. No model calls, no OpenCode server.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import process from "node:process"
 import { compareCodeUnits } from "../src/compare.ts"
 import { gitOk, revParse } from "../src/git.ts"
@@ -140,19 +151,62 @@ test(
   TEST_TIMEOUT_MS,
 )
 
+test(
+  "approval accepts a planning home reached through a symlinked state home",
+  async () => {
+    const real = await realpath(await mkdtemp(join(tmpdir(), "planning-branch-real-state-")))
+    const link = `${real}-link`
+    cleanup.push(real, link)
+    await symlink(real, link)
+    process.env.XDG_STATE_HOME = link
+    const root = await fixture()
+    const record = await reviewedBatch(
+      await createPlanningBranch(root, "math-tools", "main", [mathCore]),
+    )
+    expect(record.directory.startsWith(link)).toBe(true)
+    expect(await approvePlanningBranch(root, record.branch)).toContain(
+      "squash-merged 1 plan(s) into main",
+    )
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "approval refuses a planning checkout whose key directory below the planning home is a symlink",
+  async () => {
+    const root = await fixture()
+    const record = await reviewedBatch(
+      await createPlanningBranch(root, "math-tools", "main", [mathCore]),
+    )
+    const key = dirname(record.directory)
+    const moved = join(dirname(dirname(key)), "moved-key")
+    await rename(key, moved)
+    await symlink(moved, key)
+    await expect(approvePlanningBranch(root, record.branch)).rejects.toThrow(
+      "is not a canonical path inside the planning home",
+    )
+    expect(await revParse(root, "HEAD")).toBe(record.baseOid)
+  },
+  TEST_TIMEOUT_MS,
+)
+
 test("a failed record write removes the unrecorded branch and worktree so a retry reuses the name", async () => {
   const root = await fixture()
   const base = planningDirectory(root)
-  // Once the worktree exists, a directory appears where its record file belongs, so the
-  // record's atomic rename fails after the branch and worktree were created.
-  const hooks = join(root, ".git", "hooks")
-  await mkdir(hooks, { recursive: true })
-  const hook = join(hooks, "post-checkout")
-  await writeFile(hook, `#!/bin/sh\nmkdir "$(pwd)${PLANNING_RECORD_EXTENSION}"\n`)
-  await chmod(hook, EXECUTABLE_HOOK_MODE)
-  await gitOk(root, ["config", "core.hooksPath", hooks])
+  // Once the worktree is checked out, a directory appears where its record file belongs, so
+  // the record's atomic rename fails after the branch and worktree were created. Worktree
+  // registration runs without hooks, so a smudge filter (which runs at the checkout's top
+  // level) injects the failure instead.
+  await writeFile(join(root, ".gitattributes"), "README.md filter=block-record\n")
+  await gitOk(root, ["add", ".gitattributes"])
+  await gitOk(root, ["commit", "-qm", "chore: filter"])
+  await gitOk(root, [
+    "config",
+    "filter.block-record.smudge",
+    `mkdir "$(pwd)${PLANNING_RECORD_EXTENSION}"; cat`,
+  ])
   await expect(createPlanningBranch(root, "math-tools", "main", [mathCore])).rejects.toThrow()
-  await rm(hook)
+  await gitOk(root, ["config", "--unset", "filter.block-record.smudge"])
   expect(await gitOk(root, ["branch", "--list", "plans/*"])).toBe("")
   expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain(
     join(base, "math-tools"),
