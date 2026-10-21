@@ -8,6 +8,7 @@ import {
   stopRequested,
 } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
+import type { WaveTask } from "./dashboardWaves.ts"
 import { draftsDir } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { branchExists, tryRepositoryRoot } from "./git.ts"
@@ -31,20 +32,17 @@ import {
 } from "./planPaths.ts"
 import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
 
-/** Tolerant task display record; unknown status keeps malformed or historical packets visible. */
-export interface DashboardTask {
+/**
+ * Tolerant task display record; unknown status keeps malformed or historical
+ * packets visible. The loader guarantees that `dependsOn` holds the raw string
+ * dependency entries in source order (missing or non-array metadata becomes
+ * []), that `workstream` is present only for string metadata, preserved
+ * verbatim including empty or whitespace values, and that `gated` is present
+ * (true) only for legacy gated packets, which the factory never runs or counts.
+ */
+export interface DashboardTask extends WaveTask {
   /** Exact plan-relative packet path, including for duplicate or malformed IDs. */
   filePath: string
-  id: string
-  title: string
-  status: TaskStatus | "unknown"
-  stage?: string
-  /** Raw string dependency entries in source order; missing or non-array metadata becomes []. */
-  dependsOn: string[]
-  /** Present only for string metadata, preserved verbatim including empty or whitespace values. */
-  workstream?: string
-  /** Present (true) only for legacy gated packets, which the factory never runs or counts. */
-  gated?: boolean
 }
 
 /** Markdown document body paired with its plan-relative path for dashboard selection. */
@@ -121,7 +119,11 @@ export interface DashboardPlan {
    */
   invalidRecord?: true
   checkpoint?: Checkpoint
-  /** Unreadable host state (checkpoint or planning record), isolated to this entry. */
+  /**
+   * Unreadable host state isolated to this entry: an invalid factory
+   * checkpoint, an invalid planning record, or a plan directory listing that
+   * failed (several such causes are joined when invalid-record entries merge).
+   */
   checkpointError?: string
   /** Why the run lock's owner could not be verified, when execution is "lock unverified". */
   lockError?: string

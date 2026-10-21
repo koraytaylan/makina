@@ -13,6 +13,7 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import {
   isLandStrategy,
   isPositiveSafeInteger,
+  LAND_STRATEGIES,
   parseFactoryConfig,
   readFactoryConfigText,
   writeFactoryConfigText,
@@ -32,6 +33,12 @@ import { registerStopCommand } from "./tuiStop.ts"
 import type { FactoryConfig, LandStrategy } from "./types.ts"
 
 const MAX_CONCURRENCY_PROMPTS = 3
+
+/** /makina-config select descriptions, one per supported land strategy. */
+const LAND_STRATEGY_DESCRIPTIONS: Readonly<Record<LandStrategy, string>> = Object.freeze({
+  squash: "One commit on the base branch",
+  merge: "Keep the plan branch's commits with a merge commit",
+})
 
 /** TUI entrypoint for guided settings and the plan/factory dashboard. */
 export default Plugin.define({
@@ -130,18 +137,11 @@ async function promptSettings(
   const land = await context.ui.dialog.select({
     title: "Land strategy",
     current: config.landStrategy,
-    options: [
-      {
-        title: "squash",
-        value: "squash",
-        description: "One commit on the base branch",
-      },
-      {
-        title: "merge",
-        value: "merge",
-        description: "Keep the plan branch's commits with a merge commit",
-      },
-    ],
+    options: LAND_STRATEGIES.map((value) => ({
+      title: value,
+      value,
+      description: LAND_STRATEGY_DESCRIPTIONS[value],
+    })),
   })
   if (!isLandStrategy(land)) {
     return undefined

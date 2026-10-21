@@ -3,7 +3,12 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { parseFactoryConfig, readFactoryConfigText } from "../src/config.ts"
+import {
+  LAND_STRATEGIES,
+  MODEL_ROLES,
+  parseFactoryConfig,
+  readFactoryConfigText,
+} from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import plugin from "../src/tui.ts"
@@ -35,6 +40,7 @@ async function fixture(
   const alerts: unknown[] = []
   const created: unknown[] = []
   const routes: unknown[] = []
+  const selects: unknown[] = []
   const completion = Promise.withResolvers<unknown>()
   const context = {
     location: { directory },
@@ -74,7 +80,8 @@ async function fixture(
       },
       dialog: {
         prompt: () => Promise.resolve(answers.shift()),
-        select: async () => {
+        select: async (input: unknown) => {
+          selects.push(input)
           await onSelect?.()
           return "squash"
         },
@@ -86,7 +93,7 @@ async function fixture(
     },
   } as unknown as TuiContext
   cleanup = (await plugin.setup(context)) ?? undefined
-  return { commands, alerts, created, routes, completion: completion.promise }
+  return { commands, alerts, created, routes, selects, completion: completion.promise }
 }
 
 test("config picker rejects fractional and partially numeric concurrency", async () => {
@@ -131,6 +138,21 @@ test("config picker preserves edits made to factory.toml while its dialogs were 
   expect((await readdir(join(root, ".makina"))).filter((name) => name.endsWith(".tmp"))).toEqual([])
 })
 
+test("config picker offers exactly the supported land strategies, each described", async () => {
+  const h = await fixture(["main", "3"])
+  h.commands.get("makina.config")?.run()
+  await h.completion
+  expect(h.selects).toHaveLength(1)
+  const options = (
+    h.selects[0] as { options: Array<{ title: string; value: string; description: string }> }
+  ).options
+  expect(options.map((option) => option.value)).toEqual([...LAND_STRATEGIES])
+  for (const option of options) {
+    expect(option.title).toBe(option.value)
+    expect(option.description.length).toBeGreaterThan(0)
+  }
+})
+
 test("dashboard creation refuses to silently use the catalog default model", async () => {
   const h = await fixture()
   h.commands.get("makina.dashboard.open")?.run()
@@ -144,9 +166,10 @@ test("dashboard creation refuses to silently use the catalog default model", asy
 
 test("the TUI entry installs every role model command", async () => {
   const h = await fixture()
-  expect(h.commands.has("makina.architect-model")).toBe(true)
-  expect(h.commands.has("makina.developer-model")).toBe(true)
-  expect(h.commands.has("makina.reviewer-model")).toBe(true)
+  for (const role of MODEL_ROLES) {
+    expect(h.commands.has(`makina.${role}-model`)).toBe(true)
+  }
+  expect(h.commands.has("makina.model-reset")).toBe(true)
 })
 
 test("the TUI does not shadow the server's model-led repair command", async () => {
