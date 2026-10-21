@@ -2,8 +2,8 @@ import type { Dirent, Stats } from "node:fs"
 import { readdir, stat } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { isAbsentPathError, unlessAbsent } from "./fsPath.ts"
-import { decimalArgumentPattern, PLAN_NUMBER_WIDTH, planDirectoryPattern } from "./patterns.ts"
-import { canonicalPlanNumber } from "./planNumbers.ts"
+import { decimalArgumentPattern, planDirectoryPattern } from "./patterns.ts"
+import { canonicalPlanNumber, matchesPlanNumber } from "./planNumbers.ts"
 import {
   canonicalCheckoutChild,
   PLAN_RECORDS_ROOT,
@@ -108,11 +108,8 @@ async function planDirectory(plansDir: string, entry: Dirent): Promise<boolean> 
  */
 async function numberedPlan(root: string, arg: string): Promise<string | undefined> {
   const directory = plansDirPath(root)
-  const wanted = canonicalPlanNumber(arg)
   const entries = await unlessAbsent(readdir(directory, { withFileTypes: true }), [])
-  const numbered = entries.filter(
-    (entry) => canonicalPlanNumber(entry.name.slice(0, PLAN_NUMBER_WIDTH)) === wanted,
-  )
+  const numbered = entries.filter((entry) => matchesPlanNumber(entry.name, arg))
   const flags = await Promise.all(numbered.map((entry) => planDirectory(directory, entry)))
   // Default sort compares UTF-16 code units, which is locale-independent.
   const matches = numbered
