@@ -96,7 +96,6 @@ import {
   DEFAULT_FINDING_SEVERITY,
   type DeveloperFailure,
   type Gate,
-  type Task,
   type TaskCheckpoint,
   type Verdict,
 } from "./types.ts"
