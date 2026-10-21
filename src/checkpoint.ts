@@ -165,6 +165,11 @@ export function stopRequestPath(root: string, slug: string): string {
   return join(slugDir(root, slug), "stop.requested")
 }
 
+/** The per-run directory holding integration review and fix evidence. */
+export function reviewEvidenceDir(root: string, slug: string): string {
+  return join(slugDir(root, slug), "reviews")
+}
+
 /** Every route that can write a run's kill-switch marker. */
 export const STOP_SOURCES = ["dashboard", "chat", "kill-switch"] as const
 

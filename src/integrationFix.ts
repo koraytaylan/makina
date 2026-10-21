@@ -1,5 +1,5 @@
 import { join } from "node:path"
-import { planBranchName, slugDir } from "./checkpoint.ts"
+import { planBranchName, reviewEvidenceDir } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
   assertOwnedBranchCheckout,
@@ -95,7 +95,7 @@ async function runIntegrationFixBatches(
       packet: `${packet}\n\n${scope}`,
       worktree: integrationWorktree,
       round,
-      evidenceRoot: join(slugDir(deps.root, plan.slug), "reviews"),
+      evidenceRoot: reviewEvidenceDir(deps.root, plan.slug),
     })
     await runIntegrationFixer(deps, {
       integrationWorktree,

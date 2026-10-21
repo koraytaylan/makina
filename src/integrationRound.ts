@@ -1,11 +1,10 @@
-import { join } from "node:path"
 import {
   type CheckoutState,
   checkoutSnapshot,
   checkoutState,
   restoreCheckout,
 } from "./checkoutSnapshot.ts"
-import { saveCheckpoint, slugDir } from "./checkpoint.ts"
+import { reviewEvidenceDir, saveCheckpoint } from "./checkpoint.ts"
 import {
   blockingFindings,
   compactFindings,
@@ -951,7 +950,7 @@ function boundedReviewOptions(
   return {
     ...scope,
     authorizationPath: planAuthorizationPath(scope.worktree, deps.plan.relPath),
-    evidenceRoot: join(slugDir(deps.root, deps.plan.slug), "reviews"),
+    evidenceRoot: reviewEvidenceDir(deps.root, deps.plan.slug),
     signal: deps.signal,
     log: deps.log,
     concurrency: deps.config.concurrency,
