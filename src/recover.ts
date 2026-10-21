@@ -89,14 +89,18 @@ interface RecoveryCheckout {
  * What ordinary-resume admission loaded and proved, reusable within one admission pass; callers
  * re-verify (overlay fingerprint or `unchanged()`) before acting on it.
  */
-interface RunAdmission {
-  checkpoint?: Checkpoint
+type RunAdmission = {
   /** The base checkout's HEAD when admission ran. */
   base: string
-  /** Owned checkouts in recovery order; the integration checkout is first. */
-  checkouts: CheckoutPath[]
-  /** Overlay fingerprints (undefined when clean) of every checkout that exists. */
-  overlays: Map<string, string | undefined>
+} & ({ checkpoint?: Checkpoint; integration?: undefined; overlay?: undefined } | UnlandedAdmission)
+
+/** Admission of an unlanded saved run, which owns an integration checkout. */
+interface UnlandedAdmission {
+  checkpoint: Checkpoint
+  /** The integration checkout; every pending-task checkout was also proved owned and clean. */
+  integration: CheckoutPath
+  /** The integration overlay fingerprint (undefined when clean), present only when the checkout existed. */
+  overlay?: { value: string | undefined }
 }
 
 /** Checkout-independent approved inputs shared by every recovered checkout tree. */
@@ -145,19 +149,22 @@ export async function verifiedExecutionBaseline(
   config: FactoryConfig,
 ): Promise<{ plan: Plan; ref: string; approvalRef: string; unchanged: () => Promise<void> }> {
   const admission = await verifyFactoryRunAdmission(root, plan, config)
-  const { checkpoint, base } = admission
-  if (!checkpoint || checkpoint.phase === "landed")
+  const { base } = admission
+  if (!admission.integration)
     return {
       plan,
       ref: base,
       approvalRef: base,
       unchanged: async () => {
         await assertBaselineCheckout(root, config.baseBranch, base, "during readiness proof")
-        if (JSON.stringify(await loadCheckpoint(root, plan.slug)) !== JSON.stringify(checkpoint))
+        if (
+          JSON.stringify(await loadCheckpoint(root, plan.slug)) !==
+          JSON.stringify(admission.checkpoint)
+        )
           throw new Error("Execution baseline changed during readiness proof")
       },
     }
-  const checkout = admission.checkouts[0]!
+  const { checkpoint, integration: checkout } = admission
   const overlay = await integrationOverlay(root, plan, admission)
   const integration = await admittedIntegrationHead(root, checkout, checkpoint.base)
   await verifyProgress(root, plan, checkpoint, { base, integration })
@@ -189,7 +196,7 @@ export async function verifiedExecutionBaseline(
       )
         throw new Error("Saved execution baseline changed during readiness proof")
       const current = await verifyFactoryRunAdmission(root, plan, config)
-      if ((await integrationOverlay(root, plan, current)) !== overlay)
+      if (!current.integration || (await integrationOverlay(root, plan, current)) !== overlay)
         throw new Error("Interrupted integration edits changed during readiness proof")
     },
   }
@@ -205,10 +212,10 @@ export async function verifiedExecutionBaseline(
 async function integrationOverlay(
   root: string,
   plan: Plan,
-  admission: RunAdmission,
+  admission: UnlandedAdmission,
 ): Promise<string | undefined> {
-  const checkout = admission.checkouts[0]!
-  if (admission.overlays.has(checkout.path)) return admission.overlays.get(checkout.path)
+  const checkout = admission.integration
+  if (admission.overlay) return admission.overlay.value
   if (!(await pathPresent(checkout.path))) {
     await assertWorktreeUnregistered(root, checkout)
     return undefined
@@ -216,7 +223,7 @@ async function integrationOverlay(
   return assertOwnedCheckout(
     root,
     checkout,
-    resumableIntegrationEdits(plan, admission.checkpoint!, checkout),
+    resumableIntegrationEdits(plan, admission.checkpoint, checkout),
   )
 }
 
@@ -324,28 +331,28 @@ export async function verifyFactoryRunAdmission(
   await assertNoGitOperation(root)
   const checkpoint = await loadCheckpoint(root, plan.slug)
   const base = await revParse(root, "HEAD")
-  const overlays = new Map<string, string | undefined>()
-  if (!checkpoint || checkpoint.phase === "landed")
-    return { checkpoint, base, checkouts: [], overlays }
+  if (!checkpoint || checkpoint.phase === "landed") return { checkpoint, base }
   if (checkpoint.base !== base || checkpoint.baseBranch !== config.baseBranch) {
     throw new Error(
       `Implementation cannot resume safely for ${plan.slug}; repair its saved run first`,
     )
   }
   const { integration, pending } = recoveryCheckoutPaths(root, plan, checkpoint)
-  const checkouts = [integration, ...pending.map((entry) => entry.checkout)]
-  await forEachSequentially(checkouts, async (checkout) => {
-    if (!(await pathPresent(checkout.path))) return
-    overlays.set(
-      checkout.path,
-      await assertOwnedCheckout(
+  let overlay: UnlandedAdmission["overlay"]
+  await forEachSequentially(
+    [integration, ...pending.map((entry) => entry.checkout)],
+    async (checkout) => {
+      if (!(await pathPresent(checkout.path))) return
+      const value = await assertOwnedCheckout(
         root,
         checkout,
         resumableIntegrationEdits(plan, checkpoint, checkout),
-      ),
-    )
-  })
-  return { checkpoint, base, checkouts, overlays }
+      )
+      // Pending checkouts only prove ownership and cleanliness; only the integration overlay is kept.
+      if (checkout === integration) overlay = { value }
+    },
+  )
+  return { checkpoint, base, integration, overlay }
 }
 
 function resumableIntegrationEdits(
@@ -374,15 +381,15 @@ export async function preserveIntegrationEdits(
   log?: (message: string) => void,
 ): Promise<string | undefined> {
   const admission = await verifyFactoryRunAdmission(root, plan, config)
+  if (!admission.integration) return
   const { checkpoint } = admission
-  if (!checkpoint || checkpoint.phase === "landed") return
   await assertBaselineCheckout(
     root,
     config.baseBranch,
     checkpoint.base,
     "before preserving interrupted integration edits",
   )
-  const checkout = admission.checkouts[0]!
+  const checkout = admission.integration
   const overlay = await integrationOverlay(root, plan, admission)
   if (!overlay) return
   await verifyProgress(root, plan, checkpoint, {

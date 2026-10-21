@@ -1062,7 +1062,8 @@ test("recovery reattaches an unregistered integration checkout to its preserved 
   const plan = await loadPlan(join(h.root, REL))
   const config = parseFactoryConfig(DEVELOP_FACTORY_CONFIG)
   const admission = await verifyFactoryRunAdmission(h.root, plan, config)
-  expect(admission.overlays.has(h.path)).toBe(false)
+  expect(admission.integration?.path).toBe(h.path)
+  expect(admission.overlay).toBeUndefined()
   const release = await acquireLock(h.root, SLUG)
   try {
     expect(await preserveIntegrationEdits(h.root, plan, config)).toBeUndefined()
