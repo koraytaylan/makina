@@ -746,6 +746,49 @@ test.each(["unknown", undefined])(
   },
 )
 
+/** A fake whose admitted turn ends with one failed assistant reply, carrying `error` when given. */
+function failedTurnApi(error?: unknown): Fake {
+  const api = new Fake()
+  let admitted = false
+  api.prompt = (input) => {
+    api.prompts.push(input)
+    admitted = true
+    return Promise.resolve({ id: "submitted" })
+  }
+  api.context = () =>
+    Promise.resolve(
+      admitted
+        ? [
+            { type: "user", id: "submitted", text: "review" },
+            {
+              type: "assistant",
+              id: "failed",
+              finish: "error",
+              ...(error === undefined ? {} : { error }),
+            },
+          ]
+        : [],
+    )
+  return api
+}
+
+test.each([
+  ["no error field", undefined, "session.failed: host supplied no diagnostic"],
+  ["an empty error object", {}, "session.failed: host supplied no diagnostic"],
+  ["an empty error string", "", "session.failed: host supplied no diagnostic"],
+  ["a string error", "provider exploded", "session.failed: provider exploded"],
+])(
+  "a failed reply with %s renders one consistent diagnostic shape",
+  async (_label, error, text) => {
+    const turn = promptAndExtract(failedTurnApi(error), "reviewer", "review", {
+      retries: 0,
+      backoffMs: 1,
+    })
+    await expect(turn).rejects.toBeInstanceOf(SessionTurnError)
+    await expect(turn).rejects.toThrow(text)
+  },
+)
+
 test("a recovered assistant continuation supersedes an earlier failed provider attempt in the same turn", async () => {
   const api = new Fake()
   let admitted = false

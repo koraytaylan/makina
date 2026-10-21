@@ -1131,13 +1131,24 @@ function permanentProviderError(error: unknown): boolean {
   )
 }
 
+/** The type rendered for a host failure that names none. */
+const DEFAULT_TURN_ERROR_TYPE = "session.failed"
+
+/** The message rendered for a host failure that carries no diagnostic text. */
+const MISSING_TURN_DIAGNOSTIC = "host supplied no diagnostic"
+
+/**
+ * Render a host failure as `<type>[ (HTTP n)]: <message>`. A missing, string or
+ * diagnostic-free object error uses the same shape and fallbacks, so one host
+ * condition never surfaces in two spellings.
+ */
 function formatTurnError(error: unknown): string {
   if (!error || typeof error !== "object")
-    return `Session turn failed: ${typeof error === "string" ? error : "host supplied no diagnostic"}`
+    return `${DEFAULT_TURN_ERROR_TYPE}: ${typeof error === "string" && error ? error : MISSING_TURN_DIAGNOSTIC}`
   const value = error as { type?: unknown; message?: unknown; status?: unknown }
-  const type = typeof value.type === "string" ? value.type : "session.failed"
+  const type = typeof value.type === "string" ? value.type : DEFAULT_TURN_ERROR_TYPE
   const status = typeof value.status === "number" ? ` (HTTP ${value.status})` : ""
-  const message = typeof value.message === "string" ? value.message : "host supplied no diagnostic"
+  const message = typeof value.message === "string" ? value.message : MISSING_TURN_DIAGNOSTIC
   // Deliberately exclude response bodies, which may contain credentials or unrelated request data.
   return `${type}${status}: ${message}`
 }
