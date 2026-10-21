@@ -178,23 +178,83 @@ export function spliceTomlLines(
 }
 
 /**
- * Set one top-level key, replacing a bare or quoted declaration in place with
- * its trailing comment kept, or inserting it after the last non-blank line
- * before the first table. Every existing line keeps its own ending.
+ * Match the start of one key's declaration in its bare, basic-quoted or
+ * literal-quoted spelling. Callers pass only fixed identifier keys, so the key
+ * needs no regular-expression escaping.
+ */
+export function keyDeclarationPattern(key: string): RegExp {
+  return new RegExp(`^\\s*(?:${key}|"${key}"|'${key}')\\s*=`, "u")
+}
+
+/**
+ * The number of lines a declaration starting at `start` spans before `boundary`:
+ * the shortest prefix that parses as complete TOML, so a multiline string ends
+ * only at its closing quote; undefined when no prefix completes.
+ */
+function completeDeclarationLength(
+  lines: readonly string[],
+  start: number,
+  boundary: number,
+): number | undefined {
+  for (let end = start + 1; end <= boundary; end += 1) {
+    if (isCompleteToml(lines.slice(start, end).join("\n"))) {
+      return end - start
+    }
+  }
+  return undefined
+}
+
+/**
+ * The number of lines a complete declaration starting at `start` spans before `boundary`.
+ * @param label Names the declaration in the refusal, such as `architect model`.
+ * @throws {ConfigEditError} When no prefix before the boundary is a complete declaration.
+ */
+export function declarationLength(
+  lines: readonly string[],
+  start: number,
+  boundary: number,
+  label: string,
+): number {
+  const length = completeDeclarationLength(lines, start, boundary)
+  if (length === undefined) {
+    throw new ConfigEditError(`Cannot safely edit this ${label} declaration.`)
+  }
+  return length
+}
+
+/**
+ * The index just past the last non-blank line before `end`, where an appended
+ * declaration keeps a final newline final and an empty file gains no blank line.
+ */
+export function insertionBeforeTrailingBlanks(lines: readonly string[], end: number): number {
+  let insertAt = end
+  while (insertAt > 0 && lines[insertAt - 1].trim() === "") {
+    insertAt -= 1
+  }
+  return insertAt
+}
+
+/**
+ * Set one top-level key, replacing a bare or quoted declaration in place, a
+ * multiline value included, with its trailing comment kept, or inserting it
+ * after the last non-blank line before the first table. Every existing line
+ * keeps its own ending.
  */
 function setTopLevelKey(text: string, key: string, value: string): string {
   const split = splitTomlLines(text)
   const { lines } = split
   const boundary = tableBoundary(lines)
-  const pattern = new RegExp(`^\\s*(?:${key}|"${key}"|'${key}')\\s*=`, "u")
+  const pattern = keyDeclarationPattern(key)
   const declaration = `${key} = ${value}`
   const existing = lines.slice(0, boundary).findIndex((line) => pattern.test(line))
   if (existing === -1) {
-    let insertAt = boundary
-    while (insertAt > 0 && lines[insertAt - 1].trim() === "") insertAt -= 1
-    spliceTomlLines(split, insertAt, 0, [declaration])
+    spliceTomlLines(split, insertionBeforeTrailingBlanks(lines, boundary), 0, [declaration])
   } else {
-    lines[existing] = `${declaration}${trailingComment([lines[existing]])}`
+    // An incomplete declaration is invalid TOML that only its own line can
+    // repair; editedConfig still validates the whole result fail-closed.
+    const length = completeDeclarationLength(lines, existing, boundary) ?? 1
+    const comment = trailingComment(lines.slice(existing, existing + length))
+    spliceTomlLines(split, existing, length, [`${declaration}${comment}`])
   }
   return joinTomlLines(split)
 }

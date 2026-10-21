@@ -3,7 +3,10 @@ import { parse } from "smol-toml"
 import { MODEL_ROLES, type ModelRole, parseFactoryConfig } from "./config.ts"
 import {
   ConfigEditError,
+  declarationLength,
+  insertionBeforeTrailingBlanks,
   joinTomlLines,
+  keyDeclarationPattern,
   spliceTomlLines,
   splitTomlLines,
   type TomlLines,
@@ -30,10 +33,8 @@ function editedRoleModel(text: string, role: ModelRole, model: string | null): s
     if (parse(text).models !== undefined) {
       throw new ConfigEditError(`Use a [models] table before editing the ${role} model.`)
     }
-    // Append before trailing blank lines so a final newline stays final and an
-    // empty file gains no leading blank line; one blank line separates the table.
-    let insertAt = split.lines.length
-    while (insertAt > 0 && split.lines[insertAt - 1].trim() === "") insertAt -= 1
+    // One blank line separates the appended table from earlier content.
+    const insertAt = insertionBeforeTrailingBlanks(split.lines, split.lines.length)
     spliceTomlLines(split, insertAt, 0, [
       ...(insertAt > 0 ? [""] : []),
       "[models]",
@@ -71,7 +72,7 @@ function editModelTable(
   model: string | null,
 ): void {
   const { lines } = split
-  const keyPattern = new RegExp(`^\\s*(?:${role}|"${role}"|'${role}')\\s*=`, "u")
+  const keyPattern = keyDeclarationPattern(role)
   const relativeBoundary = lines
     .slice(header + 1)
     .findIndex((line) => tomlTableHeaderPattern.test(line))
@@ -84,28 +85,11 @@ function editModelTable(
     return
   }
   const key = header + 1 + relativeKey
-  const length = declarationLength(lines, key, boundary, role)
+  const length = declarationLength(lines, key, boundary, `${role} model`)
   // A removed override takes its comment with it; a replaced one keeps it.
   const comment = trailingComment(lines.slice(key, key + length))
   const replacement = model === null ? [] : [`${role} = ${JSON.stringify(model)}${comment}`]
   spliceTomlLines(split, key, length, replacement)
-}
-
-function declarationLength(
-  lines: string[],
-  start: number,
-  boundary: number,
-  role: ModelRole,
-): number {
-  for (let end = start + 1; end <= boundary; end += 1) {
-    try {
-      parse(lines.slice(start, end).join("\n"))
-      return end - start
-    } catch {
-      // A multiline string is not a complete declaration until its closing quote.
-    }
-  }
-  throw new ConfigEditError(`Cannot safely edit this ${role} model declaration.`)
 }
 
 /**

@@ -143,8 +143,6 @@ describe("factory.toml editor input validation", () => {
   })
 
   test("refuses an edit that would change settings outside the editor-owned keys", () => {
-    const multiline = 'base_branch = """\nmain"""\nconcurrency = 2\n'
-    expect(() => editedConfig(multiline, { base_branch: "develop" })).toThrow(ConfigEditError)
     const shadowed = 'notes = """\nconcurrency = 2\n"""\n'
     expect(() => editedConfig(shadowed, { concurrency: 3 })).toThrow(
       "refusing to write settings that change keys outside the editor",
@@ -232,6 +230,25 @@ describe("factory.toml editing preserves the file's own formatting", () => {
   test("an insertion before a table keeps its blank separator line", () => {
     expect(applyConfigValues("a = 1\n\n[caps]\ngate_iterations = 4\n", { concurrency: 3 })).toBe(
       "a = 1\nconcurrency = 3\n\n[caps]\ngate_iterations = 4\n",
+    )
+  })
+})
+
+describe("factory.toml editing of multiline declarations", () => {
+  test("replaces a complete multiline declaration as one line", () => {
+    expect(editedConfig('base_branch = """\nmain"""\n', { base_branch: "dev" }).text).toBe(
+      'base_branch = "dev"\n',
+    )
+    expect(
+      editedConfig("a = 1\r\nbase_branch = '''\r\nmain''' # trunk\r\nconcurrency = 2\r\n", {
+        base_branch: "dev",
+      }).text,
+    ).toBe('a = 1\r\nbase_branch = "dev" # trunk\r\nconcurrency = 2\r\n')
+  })
+
+  test("a declaration that never completes before the first table fails closed", () => {
+    expect(() => editedConfig('base_branch = """\n[caps]\n"""\n', { base_branch: "dev" })).toThrow(
+      "refusing to write settings that fail validation",
     )
   })
 })
