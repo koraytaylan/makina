@@ -36,15 +36,25 @@ interface ProgressPalette {
   success: Color
 }
 
-/** Pick the footer color for a phase: failure, attention and completion use feedback colors, live work the accent. */
-function progressColor(phase: RunState, accent: Color, palette: ProgressPalette): Color {
-  if (phase === "failed") {
+/**
+ * Pick the footer color for a run: failure, attention and completion use
+ * feedback colors and live work the accent, except that live counts read from
+ * an unreadable plan record need attention rather than looking healthy.
+ */
+function progressColor(
+  progress: Pick<FactoryProgressInfo, "phase" | "readError">,
+  accent: Color,
+  palette: ProgressPalette,
+): Color {
+  if (progress.phase === "failed") {
     return palette.error
   }
-  if (phase === "landed") {
+  if (progress.phase === "landed") {
     return palette.success
   }
-  return WARNING_PHASES.has(phase) ? palette.warning : accent
+  return WARNING_PHASES.has(progress.phase) || progress.readError !== undefined
+    ? palette.warning
+    : accent
 }
 
 /** Poll local session-owned state without letting overlapping or obsolete reads replace the display. */
@@ -116,7 +126,7 @@ function TaskProgressBar(props: {
 }) {
   return (
     <box paddingX={1}>
-      <text fg={progressColor(props.progress.phase, props.accent, props.palette)}>
+      <text fg={progressColor(props.progress, props.accent, props.palette)}>
         {progressLabel(props.progress)}
       </text>
     </box>
@@ -136,7 +146,10 @@ function progressLabel(progress: FactoryProgressInfo): string {
     progress.reason && REASON_PHASES.has(progress.phase)
       ? ` · ${truncateReason(progress.reason)}`
       : ""
-  return `${counts}${stage}${remaining}${reason}`
+  // Counts from an unreadable plan record are qualified in every phase.
+  const unreadable =
+    progress.readError === undefined ? "" : ` · unreadable: ${truncateReason(progress.readError)}`
+  return `${counts}${stage}${remaining}${reason}${unreadable}`
 }
 
 export { FactoryProgress, TaskProgressBar }

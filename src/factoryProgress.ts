@@ -18,6 +18,11 @@ export interface FactoryProgress extends TaskCompletionCounts {
   phase: RunState
   /** Last stop or failure cause, or why the run lock could not be verified. */
   reason?: string
+  /**
+   * Why plan documents or packets could not be read, in any phase: the counts
+   * then come from a partly unreadable record, which must never look healthy.
+   */
+  readError?: string
   /** Current host-only work, when a live run is doing something observable. */
   activity?: FactoryActivity
 }
@@ -54,13 +59,15 @@ export async function loadFactoryProgress(
   const activity = ACTIVE_PHASES.has(phase)
     ? await readFactoryActivity(root, checkpoint.slug)
     : undefined
-  // An unreadable packet is never silent: it is the cause when no run cause outranks it.
-  const reason = runReason(observed.lockError, checkpoint, readError)
+  // An unreadable packet is never silent, but it is reported on its own rather than
+  // folded into the run cause, so a live run never resurfaces a stale stop reason.
+  const reason = runReason(observed.lockError, checkpoint)
   return {
     ...taskCompletionCounts(tasks, checkpoint.tasks),
     slug: checkpoint.slug,
     phase,
     ...(reason === undefined ? {} : { reason }),
+    ...(readError === undefined ? {} : { readError }),
     ...(activity ? { activity } : {}),
   }
 }

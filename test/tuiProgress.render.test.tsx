@@ -379,3 +379,45 @@ test("names an unverifiable lock and truncates long causes by code point", async
   const kept = "é".repeat(REASON_LIMIT - 1)
   expect(setup.captureCharFrame()).toContain(`3/8 · lock unverified · ${kept}…`)
 })
+
+test.each([
+  ["running", "", PALETTE.warning],
+  ["integrating", "", PALETTE.warning],
+  ["landed", " · complete", PALETTE.success],
+  ["failed", " · failed", PALETTE.error],
+] as const)(
+  "qualifies %s counts read from an unreadable plan record",
+  async (phase, label, color) => {
+    const readError = "plan files unreadable: tasks/0101-first.md: EACCES: permission denied"
+    setup = await testRender(
+      () => (
+        <TaskProgressBar
+          progress={{ ...INITIAL_PROGRESS, phase, readError }}
+          accent={ACCENT}
+          palette={PALETTE}
+        />
+      ),
+      { width: WIDE_FRAME_WIDTH, height: 3 },
+    )
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain(`3/8${label} · unreadable: ${readError}`)
+    const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
+    const bar = spans.find((span) => span.text.includes("3/8"))
+    expect(bar?.fg.toInts()).toEqual(RGBA.fromHex(color).toInts())
+  },
+)
+
+test("names both a stop cause and an unreadable plan record", async () => {
+  setup = await testRender(
+    () => (
+      <TaskProgressBar
+        progress={{ ...INITIAL_PROGRESS, phase: "stopped", reason: "user", readError: "EACCES" }}
+        accent={ACCENT}
+        palette={PALETTE}
+      />
+    ),
+    { width: WIDE_FRAME_WIDTH, height: 3 },
+  )
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).toContain("3/8 · stopped · user · unreadable: EACCES")
+})

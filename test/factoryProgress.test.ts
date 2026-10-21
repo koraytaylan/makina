@@ -85,9 +85,10 @@ describe("factory task progress", () => {
   registerActivityProgressTest()
   registerNewestCheckpointTest()
   registerTolerantTaskTest()
+  registerUnreadablePacketTests()
 })
 
-function registerTolerantTaskTest(): void {
+function registerUnreadablePacketTests(): void {
   // Root bypasses permission bits, so the EACCES fixture only runs as a regular user.
   describe.skipIf(RUNS_AS_ROOT)("permission-denied packets", () => {
     test("names an unreadable packet as the cause instead of hiding it", async () => {
@@ -100,15 +101,37 @@ function registerTolerantTaskTest(): void {
         await chmod(packet, NO_ACCESS_MODE)
         const progress = await loadFactoryProgress(root, "session-1")
         expect(progress).toMatchObject({ slug, phase: "stopped", completed: 0, total: 2 })
-        expect(progress?.reason).toStartWith("plan files unreadable: tasks/0101-first.md: ")
-        expect(progress?.reason).toContain("EACCES")
+        expect(progress?.reason).toBeUndefined()
+        expect(progress?.readError).toStartWith("plan files unreadable: tasks/0101-first.md: ")
+        expect(progress?.readError).toContain("EACCES")
+      } finally {
+        await chmod(packet, FILE_MODE).catch(() => undefined)
+        await rm(root, { recursive: true, force: true })
+      }
+    })
+
+    test("names an unreadable packet of a live run without resurfacing a stale stop reason", async () => {
+      const root = await mkdtemp(join(tmpdir(), "makina-progress-unreadable-live-"))
+      const packet = join(root, "docs", "plans", "0001-progress", "tasks", "0101-first.md")
+      try {
+        const slug = "0001-progress"
+        const dir = await writeProgressFixture(root, slug)
+        await writeCheckpoint(root, slug, { stopReason: "stopped before the resume" })
+        await writeFile(join(dir, "run.lock"), "active\n")
+        await chmod(packet, NO_ACCESS_MODE)
+        const progress = await loadFactoryProgress(root, "session-1")
+        expect(progress).toMatchObject({ slug, phase: "running", completed: 0, total: 2 })
+        expect(progress?.readError).toStartWith("plan files unreadable: tasks/0101-first.md: ")
+        expect(progress?.readError).toContain("EACCES")
       } finally {
         await chmod(packet, FILE_MODE).catch(() => undefined)
         await rm(root, { recursive: true, force: true })
       }
     })
   })
+}
 
+function registerTolerantTaskTest(): void {
   test("keeps reporting progress when the plan no longer passes authoring validation", async () => {
     const root = await mkdtemp(join(tmpdir(), "makina-progress-tolerant-"))
     try {
