@@ -298,7 +298,8 @@ test("frameUntrackedEntries frames the sorted count and entries, visiting each b
   const expected = createHash("sha256")
   const paths = ["a.txt", "b.txt", "link"]
   frameRecord(expected, String(paths.length))
-  for (const path of paths) frameRecord(expected, JSON.stringify(await snapshotEntry(root, path)))
+  const entries = await Promise.all(paths.map((path) => snapshotEntry(root, path)))
+  for (const entry of entries) frameRecord(expected, JSON.stringify(entry))
   expect(hash.digest("hex")).toBe(expected.digest("hex"))
   expect(visited).toEqual(["a.txt:file", "b.txt:file", "link:symlink"])
 })
