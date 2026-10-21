@@ -104,6 +104,12 @@ const PACKAGE_PROOF_PATTERN =
   /\b(?:cargo (?:test|check) -p|go test \.\/|bun test |pytest |(?:npm|pnpm|yarn)\b[^`\n]*?\s(?:--filter|--workspace|-w)\b)/gu
 const WORD_CHARACTER_PATTERN = /[\p{L}\p{N}_]/u
 const REQUIRED_ARCHITECTURE_SECTIONS = ["Invariants", "State", "Untrusted inputs"]
+/**
+ * Packet candidates under `tasks/`, matched case-insensitively so a mis-cased
+ * extension (`.MD`) reaches the filename contract and fails loudly instead of
+ * silently dropping a task the dashboard still lists.
+ */
+const TASK_PACKET_CANDIDATE_PATTERN = /\.md$/iu
 
 /**
  * The task id a packet filename carries under the exact `WWSS-task-id.md`
@@ -324,7 +330,8 @@ export interface PlanValidation {
 /** How strictly `validatePlan` judges authoring heuristics. */
 export interface PlanValidationOptions {
   /**
-   * Apply authoring-time checks (default `true`): unknown PLAN.md and task
+   * Apply authoring-time checks (default `true`): no task may set
+   * `gated: true` (`gatedTaskIssue`); unknown PLAN.md and task
    * frontmatter keys and misspelled keys inside proof entries
    * (`proofEntryKeyIssues`); the strict lowercase-hyphenated packet filename id
    * grammar; refusal of the reserved integration-checkout task id
@@ -379,18 +386,21 @@ export async function validatePlan(
   if (architectureText !== undefined) {
     issues.push(...architectureIssues(architectureText))
   }
-  const architecture = architectureText ?? ""
   const taskLoad = await loadPlanTasks(planDir, entries.includes(TASK_PACKETS_DIRECTORY), authoring)
   issues.push(...taskLoad.issues)
   const tasks = taskLoad.tasks
-  issues.push(...validateTaskGraph(tasks))
-  issues.push(...validateInvariantClosure(tasks, invariantIds(architecture)))
+  issues.push(...validateTaskGraph(tasks, authoring))
+  // Without a readable ARCHITECTURE.md every citation would read as undeclared noise.
+  if (architectureText !== undefined) {
+    issues.push(...validateInvariantClosure(tasks, invariantIds(architectureText)))
+  }
   issues.push(...validateTaskGrain(tasks, authoring))
   issues.push(...validateTouchClaims(tasks, authoring))
   if (issues.length > 0 || scope === undefined) {
     return { issues }
   }
   // Metadata and scope come from the same bytes; execution readiness is contextual, not parsing.
+  const architecture = architectureText ?? ""
   return { plan: materializePlan({ planDir, planDoc, scope, architecture, tasks }), issues: [] }
 }
 
@@ -504,7 +514,7 @@ async function loadPlanTasks(
     return { tasks: [], issues: [`${TASK_PACKETS_DIRECTORY}/ is unreadable (${entries})`] }
   }
   const files = entries
-    .filter((name) => name.endsWith(".md"))
+    .filter((name) => TASK_PACKET_CANDIDATE_PATTERN.test(name))
     // Code-unit order, never locale collation: plan.tasks drives scheduling and listings on every host.
     .sort()
   const results = await Promise.all(
@@ -527,8 +537,11 @@ async function loadPlanTasks(
   return { tasks, issues }
 }
 
-function validateTaskGraph(tasks: Task[]): string[] {
+function validateTaskGraph(tasks: Task[], authoring: boolean): string[] {
   const issues: string[] = []
+  if (authoring) {
+    issues.push(...tasks.filter((task) => task.gated).map(gatedTaskMessage))
+  }
   const byId = new Map(tasks.map((task) => [task.id, task]))
   for (const task of tasks) {
     for (const dependency of task.dependsOn) {
@@ -807,9 +820,12 @@ function validateTouchClaims(tasks: Task[], authoring: boolean): string[] {
 /** New authored plans must be unattended factory implementation, never external gates. */
 export function gatedTaskIssue(plan: Plan): string | undefined {
   const gated = plan.tasks.find((task) => task.gated)
-  return gated
-    ? `task '${gated.id}' sets gated: true — authored plans may contain only unattended factory implementation, never an external owner, verifier, validator or approval gate; set gated: false and author the work as an implementable task`
-    : undefined
+  return gated ? gatedTaskMessage(gated) : undefined
+}
+
+/** The authoring refusal for one gated task, shared by `gatedTaskIssue` and authoring validation. */
+function gatedTaskMessage(task: Task): string {
+  return `task '${task.id}' sets gated: true — authored plans may contain only unattended factory implementation, never an external owner, verifier, validator or approval gate; set gated: false and author the work as an implementable task`
 }
 
 /**
@@ -853,17 +869,17 @@ async function parseTask(path: string, name: string, authoring: boolean): Promis
   }
   const { meta, body } = document
   // Every independent issue is collected; only a missing or unparsable header stops early.
-  const fileMatch = legacyPacketFilenamePattern.exec(name)
-  const issues = fileMatch ? [] : [where("task filename must be WWSS-task-id.md")]
+  const filenameId = packetFilenameId(name)
+  const issues = filenameId === undefined ? [where("task filename must be WWSS-task-id.md")] : []
   // Authoring holds new packets to the strict id grammar; structural loading keeps older names repairable.
-  if (authoring && fileMatch && !packetFilenamePattern.test(name)) {
+  if (authoring && filenameId !== undefined && !packetFilenamePattern.test(name)) {
     issues.push(
       where(
         "task filename id must be lowercase letters and digits in words joined by single hyphens",
       ),
     )
   }
-  const metadata = validateTaskMetadata(meta, fileMatch, where, authoring)
+  const metadata = validateTaskMetadata(meta, filenameId, where, authoring)
   const bodyValidation = validateTaskBody(body, where, authoring)
   const proofs = parseTaskProofs(meta, where)
   issues.push(...metadata.issues, ...bodyValidation.issues, ...proofs.issues)
@@ -925,7 +941,7 @@ type TaskMetadataFields = Pick<
 
 function validateTaskMetadata(
   meta: Record<string, unknown>,
-  fileMatch: RegExpExecArray | null,
+  filenameId: string | undefined,
   where: (message: string) => string,
   authoring: boolean,
 ): { fields?: TaskMetadataFields; issues: string[] } {
@@ -936,7 +952,7 @@ function validateTaskMetadata(
   const mergedAs = typeof meta.merged_as === "string" ? meta.merged_as : ""
   const kind = isTaskKind(meta.kind) ? meta.kind : undefined
   const issues = [
-    ...metadataIdentityIssues({ meta, id, filenameId: fileMatch?.groups?.id, where, authoring }),
+    ...metadataIdentityIssues({ meta, id, filenameId, where, authoring }),
     ...metadataStateIssues({ meta, status, dependsOn, touches, where }),
     ...mergedAsIssues(meta.merged_as, status, where),
   ]

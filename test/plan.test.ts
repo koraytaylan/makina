@@ -864,6 +864,8 @@ test("a missing ARCHITECTURE.md is one issue without missing-section noise", asy
   const { issues } = await validatePlan(planDir)
   expect(issues).toContain("plan is missing ARCHITECTURE.md")
   expect(issues.some((issue) => issue.startsWith("ARCHITECTURE.md is missing"))).toBe(false)
+  // The TASK fixture cites INV-1; an absent declaration source must not report it undeclared.
+  expect(issues.some((issue) => issue.includes("does not declare"))).toBe(false)
 })
 
 test("a packet filename id follows the exact WWSS-task-id.md contract", () => {

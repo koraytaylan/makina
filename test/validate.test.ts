@@ -423,3 +423,35 @@ test("a Steps section with only bulleted steps is unordered when authoring, load
   expect(structural.issues).toEqual([])
   expect(structural.plan?.tasks).toHaveLength(1)
 })
+
+describe("mis-cased packets and authored gated tasks", () => {
+  test("a mis-cased .MD packet fails validation instead of being silently dropped", async () => {
+    const planDir = await planFixture([
+      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+      { name: "0102-b.MD", frontmatter: BASE_FRONTMATTER({ id: "b" }, ["src/b.rs"]), body: BODY },
+    ])
+    const results = await Promise.all(
+      [true, false].map((authoring) => validatePlan(planDir, { authoring })),
+    )
+    for (const { plan, issues } of results) {
+      expect(plan).toBeUndefined()
+      expect(issues).toContain("0102-b.MD: task filename must be WWSS-task-id.md")
+    }
+  })
+
+  test("a gated task beside a normal one is refused when authoring but loads structurally", async () => {
+    const planDir = await planFixture([
+      { name: "0101-a.md", frontmatter: BASE_FRONTMATTER(), body: BODY },
+      {
+        name: "0102-b.md",
+        frontmatter: BASE_FRONTMATTER({ id: "b", gated: "true" }, ["src/b.rs"]),
+        body: BODY,
+      },
+    ])
+    const { plan, issues } = await validatePlan(planDir)
+    expect(plan).toBeUndefined()
+    expect(issues).toHaveLength(1)
+    expect(issues[0]).toStartWith("task 'b' sets gated: true — authored plans may contain only")
+    expect((await loadPlan(planDir)).tasks.map((task) => task.gated)).toEqual([false, true])
+  })
+})
