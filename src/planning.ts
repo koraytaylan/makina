@@ -15,7 +15,6 @@ import { gitCommonDir, gitOk, repositoryRoot, revParse, statusClean, WITHOUT_HOO
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { jsonSpans } from "./jsonSpans.ts"
 import { isolatedCheckout } from "./lifecycle.ts"
-import { noop } from "./noop.ts"
 import { packetFilenamePattern } from "./patterns.ts"
 import { validatePlan } from "./plan.ts"
 import {
@@ -43,7 +42,7 @@ import {
   planRecordDir,
   TASK_PACKETS_DIRECTORY,
 } from "./planPaths.ts"
-import { foldSequentially, forEachSequentially } from "./sequential.ts"
+import { createKeyedSerializer, foldSequentially, forEachSequentially } from "./sequential.ts"
 import {
   finishRoleSession,
   parseModelRef,
@@ -404,7 +403,7 @@ export class Planning {
    * serialize per repository so concurrent workers never race on the planning
    * worktree's index or on shared refs.
    */
-  private readonly commits = new Map<string, Promise<unknown>>()
+  private readonly commits = createKeyedSerializer()
   private readonly lifetime = new AbortController()
   private readonly requests = new Map<string, PlanningAttachments>()
 
@@ -1101,8 +1100,7 @@ export class Planning {
   }
 
   private commit(run: PlanningRun, paths: string[], message: string): Promise<unknown> {
-    const key = run.repositoryKey
-    const operation = (this.commits.get(key) ?? Promise.resolve()).then(async () => {
+    return this.commits.run(run.repositoryKey, async () => {
       run.controller.signal.throwIfAborted()
       const inspected = await Promise.all(
         paths.map((path) => inspectPlanningFile(run.record.directory, path)),
@@ -1131,12 +1129,6 @@ export class Planning {
           ...existing,
         ])
     })
-    // Drop the chain entry only when no later commit has queued behind this one.
-    const tail: Promise<void> = operation.then(noop, noop).then(() => {
-      if (this.commits.get(key) === tail) this.commits.delete(key)
-    })
-    this.commits.set(key, tail)
-    return operation
   }
 
   /** Cancel active roles, await cleanup, and retain branches, commits and transcripts. */

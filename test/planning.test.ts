@@ -34,6 +34,7 @@ import {
 import { PlanningPool } from "../src/planningPool.ts"
 import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
 import { setupMakina } from "../src/plugin.ts"
+import type { KeyedSerializer } from "../src/sequential.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { removeFixtures } from "./execution.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
@@ -2138,8 +2139,9 @@ test(
       "packet is already being authored: 0101-addition.md",
     )
     expect((await listPlanningRecords(root))[0].readyOid).toBe(result.reviewedCommit)
-    const commits = (planner as unknown as { commits: Map<string, Promise<unknown>> }).commits
-    await Promise.all(commits.values())
+    // Every settled commit queue removes itself once no later commit is queued behind it.
+    const commits = (planner as unknown as { commits: KeyedSerializer }).commits
+    await waitFor(() => commits.size === 0)
     expect(commits.size).toBe(0)
   },
   TEST_TIMEOUT_MS,

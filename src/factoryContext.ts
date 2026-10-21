@@ -9,12 +9,12 @@ import {
 } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { currentBranch, isAncestor, revParse, shortOid } from "./git.ts"
-import { ignoreRejection, noop } from "./noop.ts"
 import { withFrontmatter } from "./plan.ts"
 import { taskPacketRelPath } from "./planPaths.ts"
 import { clearFactoryActivity, type FactoryActivity, writeFactoryActivity } from "./progress.ts"
 import type { InstructionFiles } from "./prompts.ts"
 import { repairRunPlanRecord } from "./repair.ts"
+import { createKeyedSerializer } from "./sequential.ts"
 import {
   finishRoleSession,
   type PromptOptions,
@@ -357,8 +357,8 @@ export function factoryActivity(input: ActivityInput): FactoryActivity {
 /** The run fields that name one plan's activity snapshot. */
 type ActivityOwner = Pick<FactoryDeps, "root" | "plan">
 
-/** The settled tail of each plan's activity update queue; an idle queue removes itself. */
-const activityQueues = new Map<string, Promise<void>>()
+/** Each plan's activity update queue; an idle queue removes itself. */
+const activityQueues = createKeyedSerializer()
 
 /**
  * Apply one plan's activity updates strictly in issue order. Each write is
@@ -368,16 +368,7 @@ const activityQueues = new Map<string, Promise<void>>()
  * rejects only its own caller and never blocks the next one.
  */
 function queueActivityUpdate(owner: ActivityOwner, update: () => Promise<void>): Promise<void> {
-  const key = slugDir(owner.root, owner.plan.slug)
-  const run = (activityQueues.get(key) ?? Promise.resolve()).then(update)
-  const tail = run.catch(noop)
-  activityQueues.set(key, tail)
-  ignoreRejection(
-    tail.then(() => {
-      if (activityQueues.get(key) === tail) activityQueues.delete(key)
-    }),
-  )
-  return run
+  return activityQueues.run(slugDir(owner.root, owner.plan.slug), update)
 }
 
 /** Replace this plan's activity snapshot, in issue order with every other activity update. */

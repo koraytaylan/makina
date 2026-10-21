@@ -105,3 +105,42 @@ export function createSerializer(): <T>(fn: () => Promise<T>) => Promise<T> {
     return run
   }
 }
+
+/**
+ * Per-key serializers sharing one map of queue tails: steps submitted under one
+ * key run strictly in submission order, each starting only after the previous
+ * one settled, while different keys run independently.
+ */
+export interface KeyedSerializer {
+  /**
+   * Run `fn` after every step previously submitted under `key` settled; its
+   * rejection reaches only this caller and never blocks the key's later steps.
+   */
+  run<T>(key: string, fn: () => Promise<T>): Promise<T>
+  /** Number of keys with a queued or running step; an idle key removes itself. */
+  readonly size: number
+}
+
+/**
+ * Create a {@link KeyedSerializer}. Each step chains on its key's settled tail,
+ * and the key is dropped once its tail settles with no later step queued behind
+ * it, so memory stays bounded by the keys with pending work.
+ */
+export function createKeyedSerializer(): KeyedSerializer {
+  const tails = new Map<string, Promise<void>>()
+  return {
+    run<T>(key: string, fn: () => Promise<T>): Promise<T> {
+      const run = (tails.get(key) ?? Promise.resolve()).then(fn)
+      const tail = run.then(noop, noop)
+      tails.set(key, tail)
+      // The tail never rejects, so this cleanup cannot raise an unhandled rejection.
+      tail.then(() => {
+        if (tails.get(key) === tail) tails.delete(key)
+      })
+      return run
+    },
+    get size(): number {
+      return tails.size
+    },
+  }
+}

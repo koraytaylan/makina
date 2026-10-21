@@ -11,9 +11,9 @@ import {
   MAKINA_DIR,
   OBJECT_ID_PATTERN,
 } from "./git.ts"
-import { noop } from "./noop.ts"
 import { trailingNewlinesPattern } from "./patterns.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./plan.ts"
+import { createKeyedSerializer } from "./sequential.ts"
 import {
   CHECKPOINT_PHASES,
   type Checkpoint,
@@ -507,7 +507,8 @@ function validDeveloperFailure(value: unknown): boolean {
   )
 }
 
-const checkpointWrites = new Map<string, Promise<void>>()
+/** Serializes checkpoint writes per run directory; an idle run's queue removes itself. */
+const checkpointWrites = createKeyedSerializer()
 
 /**
  * Refresh updatedAt and capture the snapshot before queuing an atomic, durable file replacement.
@@ -517,14 +518,7 @@ export function saveCheckpoint(root: string, checkpoint: Checkpoint): Promise<vo
   const dir = slugDir(root, checkpoint.slug)
   checkpoint.updatedAt = Date.now()
   const text = `${JSON.stringify(checkpoint, null, 2)}\n`
-  const pending = (checkpointWrites.get(dir) ?? Promise.resolve()).then(() =>
-    writeCheckpoint(dir, text),
-  )
-  const tail = pending.catch(noop)
-  checkpointWrites.set(dir, tail)
-  return pending.finally(() => {
-    if (checkpointWrites.get(dir) === tail) checkpointWrites.delete(dir)
-  })
+  return checkpointWrites.run(dir, () => writeCheckpoint(dir, text))
 }
 
 /**

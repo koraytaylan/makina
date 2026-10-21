@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import {
+  createKeyedSerializer,
   createSerializer,
   findSequentially,
   foldSequentially,
@@ -175,4 +176,72 @@ test("createSerializer queues are independent", async () => {
   const right = createSerializer()
   await Promise.all([left(() => trace.run("left", 1)), right(() => trace.run("right", 2))])
   expect(trace.state.peak).toBe(2)
+})
+
+/** Wait until every settled step's detached idle-key cleanup has run. */
+const cleanupsSettled = (): Promise<void> => later(undefined)
+
+test("createKeyedSerializer runs one key's steps in submission order", async () => {
+  const trace = tracer()
+  const serializer = createKeyedSerializer()
+  const results = await Promise.all(
+    ["first", "second", "third"].map((label, index) =>
+      serializer.run("plan", () => trace.run(label, index)),
+    ),
+  )
+  expect(results).toEqual([0, 1, PIVOT])
+  expect(trace.state.peak).toBe(1)
+  expect(trace.state.events).toEqual([
+    "start first",
+    "end first",
+    "start second",
+    "end second",
+    "start third",
+    "end third",
+  ])
+})
+
+test("createKeyedSerializer isolates a failed step to its own caller", async () => {
+  const trace = tracer()
+  const serializer = createKeyedSerializer()
+  const failing = serializer.run("plan", async () => {
+    await trace.run("failing", 0)
+    throw new Error("step failed")
+  })
+  const synchronousThrow = serializer.run("plan", (): Promise<number> => {
+    throw new Error("sync failure")
+  })
+  const next = serializer.run("plan", () => trace.run("next", 1))
+  await expect(failing).rejects.toThrow("step failed")
+  await expect(synchronousThrow).rejects.toThrow("sync failure")
+  expect(await next).toBe(1)
+  expect(trace.state.events).toEqual(["start failing", "end failing", "start next", "end next"])
+})
+
+test("createKeyedSerializer runs different keys independently", async () => {
+  const trace = tracer()
+  const serializer = createKeyedSerializer()
+  await Promise.all([
+    serializer.run("left", () => trace.run("left", 1)),
+    serializer.run("right", () => trace.run("right", PIVOT)),
+  ])
+  expect(trace.state.peak).toBe(PIVOT)
+})
+
+test("createKeyedSerializer removes a key once its queue is idle, even after a failure", async () => {
+  const serializer = createKeyedSerializer()
+  const first = serializer.run("plan", () => later("first"))
+  const failing = serializer.run("plan", () => Promise.reject(new Error("step failed")))
+  serializer.run("other", () => later("other"))
+  expect(serializer.size).toBe(PIVOT)
+  expect(await first).toBe("first")
+  // A step still queued behind a settled one keeps its key registered.
+  expect(serializer.size).toBeGreaterThan(0)
+  await expect(failing).rejects.toThrow("step failed")
+  await cleanupsSettled()
+  expect(serializer.size).toBe(0)
+  // A key that went idle starts a fresh queue on its next step.
+  expect(await serializer.run("plan", () => later("again"))).toBe("again")
+  await cleanupsSettled()
+  expect(serializer.size).toBe(0)
 })
