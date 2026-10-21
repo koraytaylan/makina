@@ -202,10 +202,10 @@ test("the repair tool frames a missing plan and a failed session lookup as tool 
     ok: false,
     error: "plan is required",
   })
-  const outside = (await run({ plan: "0001" }, "outside-session")) as Record<string, unknown>
-  expect(outside.ok).toBe(false)
-  expect(typeof outside.error).toBe("string")
-  expect(Object.keys(outside).sort()).toEqual(["error", "ok"])
+  expect(await run({ plan: "0001" }, "outside-session")).toEqual({
+    ok: false,
+    error: expect.any(String),
+  })
 })
 
 test("every server tool registrar declares the shared makina namespace", async () => {
