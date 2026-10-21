@@ -18,6 +18,7 @@ import {
   frameRecord,
   hashRegularFile,
   RegularFileMismatchError,
+  realOrListedPath,
   restoreCheckout,
   sameCheckout,
   sharedControlDigest,
@@ -199,4 +200,19 @@ test("sharedControlDigest equals sharedGitState's control from every linked work
   await writeNested(join(root, ".git"), "info/exclude", "# changed\n")
   expect(await sharedControlDigest(linked)).not.toBe(control)
   expect(await sharedControlDigest(linked)).toBe((await sharedGitState(root)).control)
+})
+
+test("realOrListedPath resolves links, keeps absent paths literal and rethrows other failures", async () => {
+  const root = await mkdtemp(join(tmpdir(), "makina-real-or-listed-"))
+  roots.push(root)
+  const real = await realOrListedPath(root)
+  await writeFile(join(root, "file"), "content\n")
+  await symlink(join(root, "file"), join(root, "link"))
+  await symlink(join(root, "loop"), join(root, "loop"))
+  expect(await realOrListedPath(join(root, "link"))).toBe(join(real, "file"))
+  const missing = join(root, "missing")
+  expect(await realOrListedPath(missing)).toBe(missing)
+  const underFile = join(root, "file", "child")
+  expect(await realOrListedPath(underFile)).toBe(underFile)
+  await expect(realOrListedPath(join(root, "loop"))).rejects.toMatchObject({ code: "ELOOP" })
 })

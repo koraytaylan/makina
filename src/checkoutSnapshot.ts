@@ -4,6 +4,7 @@ import { lstat, open, readdir, readlink, realpath } from "node:fs/promises"
 import { join, sep } from "node:path"
 import { PLAN_BRANCH_PREFIX, PLANNING_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
+import { isAbsentPathError } from "./fsPath.ts"
 import { git, gitCommonDir, gitOk, revParse, statusClean } from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
@@ -330,8 +331,8 @@ async function branchWorktrees(listing: string): Promise<Map<string, string>> {
 
 /** Resolve `path` through links, keeping it literal when it no longer exists. */
 export async function realOrListedPath(path: string): Promise<string> {
-  return await realpath(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error
+  return await realpath(path).catch((error: unknown) => {
+    if (!isAbsentPathError(error)) throw error
     return path
   })
 }
