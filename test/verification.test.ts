@@ -20,7 +20,7 @@ import {
   verificationShellRestricted,
   verifiedGate,
 } from "../src/verification.ts"
-import { removeFixtures } from "./execution.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 
 const roots: string[] = []
 const EXECUTABLE_MODE = 0o755
@@ -182,18 +182,9 @@ test("symlink inputs cannot hide dependencies outside the declared closure", asy
 
 test("an unkeyable declared input fails the sweep's gate after setup instead of rejecting", async () => {
   const h = await fixture()
-  await gitOk(h.root, ["init", "-q", "-b", "main"])
+  await initTestRepository(h.root)
   await gitOk(h.root, ["add", "input"])
-  await gitOk(h.root, [
-    "-c",
-    "user.name=test",
-    "-c",
-    "user.email=test@example.invalid",
-    "commit",
-    "-q",
-    "-m",
-    "test: track unkeyable fixture",
-  ])
+  await gitOk(h.root, ["commit", "-q", "-m", "test: track unkeyable fixture"])
   await mkdir(join(h.root, ".git", "info"), { recursive: true })
   await writeFile(join(h.root, ".git", "info", "exclude"), "config\nsetups\nruns\n")
   await symlink(join(h.root, "input"), join(h.root, "config"))
@@ -439,18 +430,9 @@ async function gitFixture() {
   roots.push(root)
   await writeFile(join(root, "in.txt"), "input")
   await writeFile(join(root, "out.txt"), "tracked")
-  await gitOk(root, ["init", "-q", "-b", "main"])
+  await initTestRepository(root)
   await gitOk(root, ["add", "in.txt", "out.txt"])
-  await gitOk(root, [
-    "-c",
-    "user.name=test",
-    "-c",
-    "user.email=test@example.invalid",
-    "commit",
-    "-q",
-    "-m",
-    "test: track proof fixture",
-  ])
+  await gitOk(root, ["commit", "-q", "-m", "test: track proof fixture"])
   const gate: Gate = {
     name: "rewrite",
     command: "echo $RANDOM$RANDOM > out.txt",

@@ -43,6 +43,7 @@ import {
   DEVELOPER_FAILURE_STAGES,
   TASK_STAGES,
 } from "../src/types.ts"
+import { initTestRepository } from "./execution.ts"
 
 /** Reason a legacy timestamp-only or unparsable stop marker yields. */
 const UNATTRIBUTED_STOP_REASON = "stop requested from an unattributed stop marker"
@@ -653,21 +654,12 @@ const SCAFFOLD_IGNORE = "/*\n!/.gitignore\n"
 
 async function repository(): Promise<void> {
   await fixture()
-  await gitOk(root, ["init", "-q", "-b", "main"])
+  await initTestRepository(root)
 }
 
 async function commitAll(message: string): Promise<void> {
   await gitOk(root, ["add", "-A"])
-  await gitOk(root, [
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.com",
-    "commit",
-    "-q",
-    "-m",
-    message,
-  ])
+  await gitOk(root, ["commit", "-q", "-m", message])
 }
 
 test("a committed nested scaffold already covers factory state and settings", async () => {

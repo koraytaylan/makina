@@ -29,7 +29,7 @@ import { repositoryIdentity } from "../src/stateHome.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
 import { bindVerification, clearVerification } from "../src/verification.ts"
 import { withEnv, withStateHome } from "./env.ts"
-import { removeFixtures } from "./execution.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
 
@@ -113,9 +113,7 @@ checks: [{name: whitespace, command: "git diff --check"}]
 - **Done when:** \`test -f src/result.ts\` exits 0.
 `,
   )
-  await gitOk(root, ["init", "-q", "-b", "main"])
-  await gitOk(root, ["config", "user.name", "Test"])
-  await gitOk(root, ["config", "user.email", "test@example.com"])
+  await initTestRepository(root)
   await gitOk(root, ["add", "."])
   await gitOk(root, ["commit", "-qm", "chore: fixture"])
 }

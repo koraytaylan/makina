@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { gitOk } from "../src/git.ts"
+import { initTestRepository } from "./execution.ts"
 
 /** ARCHITECTURE.md of the one-task integer-addition plan the planning tests author. */
 export const MATH_ARCHITECTURE =
@@ -24,9 +25,7 @@ export async function mathRepository(root: string, factoryToml: string): Promise
     'import { add } from "../src/math.ts"; if (add(2, 3) !== 5) throw new Error("addition is incorrect");\n',
   )
   await writeFile(join(root, ".makina", "factory.toml"), factoryToml)
-  await gitOk(root, ["init", "-q", "-b", "main"])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
-  await gitOk(root, ["config", "user.name", "Test"])
+  await initTestRepository(root)
   await gitOk(root, ["add", "README.md", ".makina/factory.toml", "checks/math.ts"])
   await gitOk(root, ["commit", "-qm", "chore: fixture"])
 }

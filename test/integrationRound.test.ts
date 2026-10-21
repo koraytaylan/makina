@@ -12,7 +12,7 @@ import { integrationReviewRound } from "../src/integrationRound.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Checkpoint } from "../src/types.ts"
-import { removeFixtures } from "./execution.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 
 const run = promisify(execFile)
 const PLAN_REL = join("docs", "plans", "0001-only-task")
@@ -86,9 +86,7 @@ async function unchangedPlanBranch(configText = BASE_CONFIG): Promise<{
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")
   await writeFile(join(planDir, "tasks", "0101-only-task.md"), TASK)
   const git = (...args: string[]) => run("git", args, { cwd: root })
-  await git("init", "-q", "-b", "main")
-  await git("config", "user.email", "t@e.invalid")
-  await git("config", "user.name", "test")
+  await initTestRepository(root)
   await git("add", "-A")
   await git("commit", "-qm", "chore: plan fixture")
   const plan = await loadPlan(planDir)

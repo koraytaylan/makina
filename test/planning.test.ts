@@ -2111,10 +2111,6 @@ test("a discovery checkout violation is reported under the planning discovery sc
   api.holdDiscovery = async () => {
     const directory = api.discoveryDirectory ?? root
     await gitOk(directory, [
-      "-c",
-      "user.name=test",
-      "-c",
-      "user.email=test@example.invalid",
       "commit",
       "-q",
       "--no-verify",

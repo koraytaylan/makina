@@ -17,6 +17,7 @@ import {
   recordRollupRow,
   writeStatusMarker,
 } from "../src/status.ts"
+import { initTestRepository } from "./execution.ts"
 
 /** The runs section after a second entry joins the approved first one. */
 const RUNS_AFTER_SECOND = /^\n\n- 2026-01-01 00:00:00Z — first\n- \S+ \S+ — second\n\n$/u
@@ -394,18 +395,10 @@ describe("gitignore coverage", () => {
 
   test("local factory settings never mark a checkout dirty", async () => {
     const root = await scratch()
-    await gitOk(root, ["init", "-q", "-b", "main"])
+    await initTestRepository(root)
     await ensureGitignore(root)
     await gitOk(root, ["add", ".gitignore"])
-    await gitOk(root, [
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.com",
-      "commit",
-      "-qm",
-      "chore: ignore factory settings",
-    ])
+    await gitOk(root, ["commit", "-qm", "chore: ignore factory settings"])
     await mkdir(join(root, ".makina"), { recursive: true })
     await writeFile(join(root, ".makina", "factory.toml"), 'base_branch = "main"\n')
     expect(await statusClean(root)).toBe(true)

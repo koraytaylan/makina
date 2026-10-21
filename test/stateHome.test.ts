@@ -3,12 +3,13 @@
  * per-repository state beneath it.
  */
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdtemp, realpath, rm, symlink } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { gitOk } from "../src/git.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "../src/stateHome.ts"
+import { initTestRepository } from "./execution.ts"
 
 /** The fallback key of a root path whose basename is empty. */
 const ROOT_PATH_KEY = /^repo-[0-9a-f]{8}$/u
@@ -26,18 +27,9 @@ async function scratch(): Promise<string> {
 
 async function repository(parent: string): Promise<string> {
   const root = join(parent, "main")
-  await gitOk(parent, ["init", "-q", "-b", "main", root])
-  await gitOk(root, [
-    "-c",
-    "user.name=test",
-    "-c",
-    "user.email=test@example.invalid",
-    "commit",
-    "-q",
-    "--allow-empty",
-    "-m",
-    "test: seed",
-  ])
+  await mkdir(root)
+  await initTestRepository(root)
+  await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "test: seed"])
   return root
 }
 
