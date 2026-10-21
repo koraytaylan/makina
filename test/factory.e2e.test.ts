@@ -39,6 +39,7 @@ import { noop } from "../src/noop.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan, withFrontmatter } from "../src/plan.ts"
 import { architectTaskChecks, taskChecks } from "../src/planChecks.ts"
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
+import { recoverFactoryRun } from "../src/recover.ts"
 import { type SessionApi, SessionInterruptedError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
@@ -5495,7 +5496,20 @@ test("an existing plan branch that is not built on the pinned base is refused be
   )
   expect(h.api.created).toEqual([])
   expect(await revParse(h.root, "plan/0001-add-math-module")).toBe(stale)
+  expect(checkpoint.phase).toBe("failed")
   expect(await pathExists(checkpoint.integrationWorktree)).toBe(false)
+  // A resume meets the same ancestry refusal rather than a missing checkout.
+  const resumed = await h.run().catch((error: unknown) => String(error))
+  expect(resumed).toContain(
+    `refused: existing plan branch plan/0001-add-math-module does not descend from the run's pinned base ${shortOid(checkpoint.base)}`,
+  )
+  expect(resumed).not.toContain("checkout is missing")
+  expect(h.api.created).toEqual([])
+  // Stopped-run recovery advances the preserved plan branch onto the pinned base,
+  // after which the run completes normally.
+  await recoverFactoryRun(h.root, "0001-add-math-module")
+  await gitOk(h.root, ["merge-base", "--is-ancestor", checkpoint.base, "plan/0001-add-math-module"])
+  expect(await h.run()).toStartWith("completed: plan 0001-add-math-module")
 })
 
 test("an attached plan checkout that is not built on the pinned base is refused before any spend", async () => {
