@@ -4,11 +4,15 @@
  * before any raw git error escapes.
  */
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, rm } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { mkdir, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import process from "node:process"
 import { approvePlan, startPlanAuthor } from "../src/author.ts"
+import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
+import { draftsDir } from "../src/drafts.ts"
 import { runFactory } from "../src/factory.ts"
 import { noop } from "../src/noop.ts"
 import { loadPlan } from "../src/plan.ts"
@@ -31,6 +35,24 @@ async function plainDir(): Promise<string> {
     recursive: true,
   })
   return dir
+}
+
+/** Every entry below `root`, relative and sorted, so a refusal's side effects show as a diff. */
+async function treeSnapshot(root: string): Promise<string[]> {
+  return (await readdir(root, { recursive: true })).sort(compareCodeUnits)
+}
+
+/** Run `body` with plan drafts staged under `base`, restoring the setting and removing `base` after. */
+async function withDraftsBase(base: string, body: (base: string) => Promise<void>): Promise<void> {
+  const previous = process.env.MAKINA_DRAFTS_DIR
+  process.env.MAKINA_DRAFTS_DIR = base
+  try {
+    await body(base)
+  } finally {
+    if (previous === undefined) delete process.env.MAKINA_DRAFTS_DIR
+    else process.env.MAKINA_DRAFTS_DIR = previous
+    await rm(base, { recursive: true, force: true })
+  }
 }
 
 /** An api that records every touch — a refusal must not reach it. */
@@ -93,9 +115,15 @@ describe("non-repository refusals", () => {
 
   test("legacy approvePlan refuses before touching drafts or the directory", async () => {
     const root = await plainDir()
-    await expect(approvePlan({ root, arg: "", log: noop })).rejects.toThrow(
-      `refused: ${root} is not a git repository`,
-    )
+    await withDraftsBase(`${root}-drafts`, async (draftsBase) => {
+      const before = await treeSnapshot(root)
+      await expect(approvePlan({ root, arg: "", log: noop })).rejects.toThrow(
+        `refused: ${root} is not a git repository`,
+      )
+      expect(await treeSnapshot(root)).toEqual(before)
+      expect(existsSync(draftsDir(root))).toBe(false)
+      expect(existsSync(draftsBase)).toBe(false)
+    })
   })
 
   test("loadPlan does not refuse a non-repository root and reports the missing plan files", async () => {
