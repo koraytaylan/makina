@@ -1910,6 +1910,32 @@ test("fixture seeding refuses a target reached through a committed link", async 
   expect(await readdir(outside)).toEqual([])
 })
 
+for (const [shape, place, message] of [
+  [
+    "a committed file at its parent path",
+    (root: string) => writeFile(join(root, "tests"), "not a directory\n"),
+    "Execution fixture target traverses a non-directory: tests/bootstrap.test.ts",
+  ],
+  [
+    "a committed directory at its own path",
+    async (root: string) => {
+      await mkdir(join(root, "tests/consumer.test.ts"), { recursive: true })
+      await writeFile(join(root, "tests/consumer.test.ts/keep"), "")
+    },
+    "Execution fixture target is not a regular file: tests/consumer.test.ts",
+  ],
+] as const) {
+  test(`fixture seeding names ${shape} without the checkout path`, async () => {
+    const { root } = await fixture()
+    await place(root)
+    const plan = await manifest(root)
+    const failure = runExecutionChecks(root, plan, () => undefined)
+    await expect(failure).rejects.toThrow(message)
+    await expect(failure).rejects.not.toThrow(root)
+    expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+  })
+}
+
 for (const [edit, command, hideUntracked] of [
   ["rewrites", `printf tampered >> ${REL}/STATUS.md`, false],
   ["adds to", `printf extra > ${REL}/EXTRA.md`, false],

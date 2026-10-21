@@ -268,12 +268,24 @@ async function seedFixtures(check: ExecutionCheck, directory: string): Promise<v
   })
 }
 
+/**
+ * Refuse a fixture target that traverses a link, special file or regular file,
+ * or that names an existing directory; failures cite only the plan-relative
+ * target, never the disposable checkout path.
+ */
 async function safeTarget(directory: string, target: string): Promise<void> {
-  await foldSequentially(target.split("/"), directory, async (parent, part) => {
+  const parts = target.split("/")
+  await foldSequentially(parts, directory, async (parent, part, index) => {
     const path = join(parent, part)
     const info = await lstatIfPresent(path)
-    if (info?.isSymbolicLink() || (info && !info.isDirectory() && !info.isFile()))
+    if (!info) return path
+    if (info.isSymbolicLink() || !(info.isDirectory() || info.isFile()))
       throw new Error("Execution fixture target traverses a link or special file")
+    const last = index === parts.length - 1
+    if (!(last || info.isDirectory()))
+      throw new Error(`Execution fixture target traverses a non-directory: ${target}`)
+    if (last && !info.isFile())
+      throw new Error(`Execution fixture target is not a regular file: ${target}`)
     return path
   })
 }
