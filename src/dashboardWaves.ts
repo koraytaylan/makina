@@ -52,7 +52,7 @@ export interface WaveRow<T extends WaveTask = WaveTask> {
   wave?: number
   /** Unique blocking reasons in UNRESOLVED_REASONS order. */
   reasons: UnresolvedReason[]
-  /** Truncated label, padded only in chart mode. */
+  /** Truncated label, padded to the label column only for charted rows. */
   label: string
   /** Display column where the chart glyph run starts; 0 for rows without a bar. */
   barOffset: number
@@ -81,6 +81,8 @@ const WAVE_LABEL_FRAME = 2
 const LABEL_COLUMN_MIN = 12
 const LABEL_GUTTER = 1
 const COMPACT_LABEL_LIMIT = 26
+/** Separator between a row's wave or reason prefix and its label. */
+const LINE_SEPARATOR = " · "
 const REASON_LABEL_LIMIT = 80
 const ELLIPSIS = "…"
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
@@ -342,6 +344,8 @@ export function truncateReason(reason: string): string {
 }
 
 interface Geometry {
+  /** Normalized view width in display columns. */
+  width: number
   chart: boolean
   labelWidth: number
   waveColumnWidth: number
@@ -361,34 +365,50 @@ function geometry(width: number, waveCount: number): Geometry {
   const minColumn = minimumWaveColumn(waveCount)
   const chart = waveCount > 0 && w >= LABEL_COLUMN_MIN + LABEL_GUTTER + waveCount * minColumn
   if (!chart) {
-    return { chart, labelWidth: COMPACT_LABEL_LIMIT, waveColumnWidth: 0 }
+    return { width: w, chart, labelWidth: COMPACT_LABEL_LIMIT, waveColumnWidth: 0 }
   }
   const waveColumnWidth = Math.min(
     Math.max(WAVE_COLUMN_MAX, minColumn),
     Math.max(minColumn, Math.floor((w - LABEL_COLUMN_MIN - LABEL_GUTTER) / waveCount)),
   )
-  return { chart, labelWidth: w - LABEL_GUTTER - waveCount * waveColumnWidth, waveColumnWidth }
+  return {
+    width: w,
+    chart,
+    labelWidth: w - LABEL_GUTTER - waveCount * waveColumnWidth,
+    waveColumnWidth,
+  }
 }
 
+/**
+ * Display strings for one occurrence. A charted row pads its label to the label
+ * column so the bar starts at its absolute column. An unresolved row in chart
+ * mode has no bar, so its unpadded label is cut to the columns its reason
+ * prefix and state suffix leave, keeping the whole line within the view width.
+ * That cut never goes below the chart's minimum label column, the readability
+ * floor charted rows also keep: when the prefix and suffix alone leave less, the
+ * line wraps rather than erasing the task's identity.
+ */
 function displayRow<T extends WaveTask>(node: Node<T>, layout: Geometry): WaveRow<T> {
   const { task, wave } = node
   const stage = task.stage === undefined ? "" : ` (${task.stage})`
-  const raw = truncateLabel(`${taskTitleLabel(task)}${stage}`, layout.labelWidth)
-  const label = layout.chart ? padLabel(raw, layout.labelWidth) : raw
+  const full = `${taskTitleLabel(task)}${stage}`
   const reasons = UNRESOLVED_REASONS.filter((reason) => node.reasons.has(reason))
   const prefix = wave === undefined ? `! ${reasons.join(", ")}` : `W${wave + 1}`
+  const head = `${prefix}${LINE_SEPARATOR}`
+  const tail = ` [${taskStateLabel(task)}]`
   const charted = layout.chart && wave !== undefined
+  let label: string
+  if (charted) {
+    label = padLabel(truncateLabel(full, layout.labelWidth), layout.labelWidth)
+  } else if (layout.chart) {
+    const budget = layout.width - displayWidth(head) - displayWidth(tail)
+    label = truncateLabel(full, Math.max(LABEL_COLUMN_MIN, budget))
+  } else {
+    label = truncateLabel(full, layout.labelWidth)
+  }
   const barOffset = charted ? layout.labelWidth + LABEL_GUTTER + wave * layout.waveColumnWidth : 0
   const glyphs = charted ? WAVE_STATUS_GLYPHS[task.status].repeat(layout.waveColumnWidth) : ""
-  return {
-    task,
-    wave,
-    reasons,
-    label,
-    barOffset,
-    glyphs,
-    line: `${prefix} · ${label} [${taskStateLabel(task)}]`,
-  }
+  return { task, wave, reasons, label, barOffset, glyphs, line: `${head}${label}${tail}` }
 }
 
 /** Resolve every input occurrence, then lay out logical waves without I/O or mutation. */

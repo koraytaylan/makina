@@ -22,6 +22,16 @@ const WIDE_WIDTH = 63
 const COMPACT_WIDTH = 1
 const THREE_WAVE_THRESHOLD = 22
 const STATUS_WIDTH = 19
+/** A chart width wide enough for a reason prefix, state suffix and a cut long title. */
+const UNRESOLVED_FIT_WIDTH = 60
+/** Repeats of a five-column word, far wider than any label column. */
+const LONG_TITLE_REPEATS = 30
+/** The chart's minimum label column, the floor for an unresolved row's label. */
+const MIN_UNRESOLVED_LABEL = 12
+/** A title wider than the minimum label column, so its cut is visible. */
+const OVERWIDE_TITLE_LENGTH = 40
+/** Columns between the chart label column and the first wave column. */
+const CHART_LABEL_GUTTER = 1
 const DEEP_WAVE_COUNT = 20
 /** First wave count with two-digit labels, which need four-column waves. */
 const TWO_DIGIT_WAVE_COUNT = 11
@@ -222,12 +232,54 @@ describe("opaque and missing dependencies", () => {
     const inputs = [task("bad", ["absent"]), task("ok"), task("down", ["bad"])]
     const view = layoutTaskWaves(inputs, STATUS_WIDTH)
     expect(view.unresolved.map((row) => row.line)).toEqual([
-      "! unknown-dependency · bad: bad     [○ todo]",
-      "! upstream-unresolved · down: down   [○ todo]",
+      "! unknown-dependency · bad: bad [○ todo]",
+      "! upstream-unresolved · down: down [○ todo]",
     ])
+    expect(view.unresolved.map((row) => row.label)).toEqual(["bad: bad", "down: down"])
     expect(view.unresolved.map(bar)).toEqual(["", ""])
     expect(view.waves.flat().map((row) => row.line)).toEqual(["W1 · ok: ok       [○ todo]"])
     expect(conservationObservations(inputs, view)).not.toContain(false)
+  })
+})
+
+describe("chart-mode unresolved line width", () => {
+  test("chart-mode unresolved lines fit the view width, cutting only the label", () => {
+    const longTitle = "Long ".repeat(LONG_TITLE_REPEATS)
+    const inputs = [
+      task("ok"),
+      task("bad", ["absent"]),
+      task("long", ["absent"], longTitle),
+      task("down", ["long"], longTitle),
+    ]
+    const view = layoutTaskWaves(inputs, UNRESOLVED_FIT_WIDTH)
+    expect(view.mode).toBe("chart")
+    for (const row of view.unresolved) {
+      expect(displayWidth(row.line)).toBeLessThanOrEqual(UNRESOLVED_FIT_WIDTH)
+      expect(row.label).not.toEndWith(" ")
+      expect(row.line).toEndWith(" [○ todo]")
+    }
+    const lines = view.unresolved.map((row) => row.line)
+    expect(lines[0]).toBe("! unknown-dependency · bad: bad [○ todo]")
+    expect(lines[1]).toStartWith("! unknown-dependency · long: Long")
+    expect(lines[1]).toContain("…")
+    expect(displayWidth(lines[1] ?? "")).toBe(UNRESOLVED_FIT_WIDTH)
+    expect(lines[2]).toStartWith("! upstream-unresolved · down: Long")
+    expect(displayWidth(lines[2] ?? "")).toBe(UNRESOLVED_FIT_WIDTH)
+    // Charted rows keep their padded label so every bar starts at its column.
+    const [charted] = view.waves.flat()
+    expect(charted?.label).toBe(
+      `ok: ok${" ".repeat((charted?.barOffset ?? 0) - "ok: ok".length - CHART_LABEL_GUTTER)}`,
+    )
+    expect(conservationObservations(inputs, view)).not.toContain(false)
+  })
+
+  test("a reason prefix wider than the view keeps the minimum readable label", () => {
+    const title = "L".repeat(OVERWIDE_TITLE_LENGTH)
+    const view = layoutTaskWaves([task("ok"), task("long", ["absent"], title)], STATUS_WIDTH)
+    expect(view.mode).toBe("chart")
+    expect(view.unresolved.map((row) => row.line)).toEqual([
+      `! unknown-dependency · ${truncateLabel(`long: ${title}`, MIN_UNRESOLVED_LABEL)} [○ todo]`,
+    ])
   })
 })
 
@@ -354,7 +406,7 @@ describe("label geometry", () => {
     const chart = layoutTaskWaves(inputs, STATUS_WIDTH)
     expect(chart.waves.flat().map((row) => row.line)).toEqual(["W1 · id: aaaaaaa… [○ todo]"])
     expect(chart.unresolved.map((row) => row.line)).toEqual([
-      "! unknown-dependency · bad: bad     [○ todo]",
+      "! unknown-dependency · bad: bad [○ todo]",
     ])
   })
 })
