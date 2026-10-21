@@ -29,7 +29,6 @@ import {
 } from "./checkpoint.ts"
 import {
   factoryConfigPath,
-  LAND_STRATEGIES,
   loadFactoryConfig,
   parseFactoryConfig,
   readFactoryConfig,
@@ -90,7 +89,13 @@ import {
   startActivityHeartbeat,
 } from "./sessions.ts"
 import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
-import type { Checkpoint, FactoryConfig, ModelRef, Plan } from "./types.ts"
+import {
+  type Checkpoint,
+  type FactoryConfig,
+  LAND_STRATEGIES,
+  type ModelRef,
+  type Plan,
+} from "./types.ts"
 
 type ModelLookup = (ref: ModelRef, directory: string, signal?: AbortSignal) => Promise<boolean>
 type Log = (message: string) => void

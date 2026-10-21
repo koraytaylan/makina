@@ -9,7 +9,6 @@ import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { MAX_GATE_TIMEOUT_MS } from "./runShell.ts"
 import { type FactoryConfig, LAND_STRATEGIES, type LandStrategy } from "./types.ts"
 
-export type { LandStrategy }
 export { isPositiveSafeInteger, LAND_STRATEGIES }
 
 /** Refusal text naming every accepted `land_strategy`, shared by parsing and editing. */

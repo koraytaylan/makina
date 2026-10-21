@@ -3,15 +3,13 @@ import { parse } from "smol-toml"
 import {
   baseBranchProblem,
   isLandStrategy,
-  isPositiveSafeInteger,
   LAND_STRATEGY_REQUIREMENT,
-  type LandStrategy,
   parseFactoryConfig,
 } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { tomlTableHeaderPattern } from "./patterns.ts"
-import { isPlainRecord } from "./record.ts"
-import type { FactoryConfig } from "./types.ts"
+import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
+import type { FactoryConfig, LandStrategy } from "./types.ts"
 
 /** Refusal to persist settings whose resulting configuration fails validation. */
 export class ConfigEditError extends Error {}
