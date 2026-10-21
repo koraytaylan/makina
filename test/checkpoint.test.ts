@@ -35,7 +35,7 @@ import {
 } from "../src/checkpoint.ts"
 import { PERMISSION_MODULUS } from "../src/config.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
-import { gitOk } from "../src/git.ts"
+import { commitAll, gitOk } from "../src/git.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import {
   CHECKPOINT_PHASES,
@@ -174,18 +174,7 @@ test("a private lock's release cannot delete a replacement lock", async () => {
 
 test("concurrent checkpoint snapshots are atomic and ordered", async () => {
   await fixture()
-  const checkpoint: Checkpoint = {
-    slug: "0001-a",
-    planDir: "docs/plans/0001-a",
-    baseBranch: "main",
-    base: "c".repeat(COMMIT_OID_LENGTH),
-    phase: "running",
-    planBranch: "plan/0001-a",
-    integrationWorktree: join(root, "wt"),
-    startedAt: 0,
-    updatedAt: 0,
-    tasks: {},
-  }
+  const checkpoint = baseCheckpoint({ phase: "running" })
   const writes = Array.from({ length: CHECKPOINT_WRITES }, (_, index) => {
     checkpoint.startedAt = index
     return saveCheckpoint(root, checkpoint)
@@ -198,18 +187,7 @@ test("concurrent checkpoint snapshots are atomic and ordered", async () => {
 
 test("failure history and architect ownership persist, while older task checkpoints remain readable", async () => {
   await fixture()
-  const checkpoint: Checkpoint = {
-    slug: "0001-a",
-    planDir: "docs/plans/0001-a",
-    baseBranch: "main",
-    base: "c".repeat(COMMIT_OID_LENGTH),
-    phase: "running",
-    planBranch: "plan/0001-a",
-    integrationWorktree: join(root, "wt"),
-    startedAt: 0,
-    updatedAt: 0,
-    tasks: {},
-  }
+  const checkpoint = baseCheckpoint({ phase: "running" })
   const task = taskState(checkpoint, "a")
   await saveCheckpoint(root, checkpoint)
   expect((await loadCheckpoint(root, checkpoint.slug))?.tasks.a).toEqual(task)
@@ -236,16 +214,7 @@ test("failure history and architect ownership persist, while older task checkpoi
 
 test("integration review progress survives a snapshot round trip", async () => {
   await fixture()
-  const checkpoint: Checkpoint = {
-    slug: "0001-a",
-    planDir: "docs/plans/0001-a",
-    baseBranch: "main",
-    base: "c".repeat(COMMIT_OID_LENGTH),
-    phase: "stopped",
-    planBranch: "plan/0001-a",
-    integrationWorktree: join(root, "wt"),
-    startedAt: 0,
-    updatedAt: 0,
+  const checkpoint = baseCheckpoint({
     integration: {
       rounds: 2,
       stalled: 1,
@@ -257,8 +226,7 @@ test("integration review progress survives a snapshot round trip", async () => {
       openFindings: [{ title: "open finding", severity: "major", file: "src/a.ts" }],
       pendingFix: true,
     },
-    tasks: {},
-  }
+  })
   await saveCheckpoint(root, checkpoint)
   expect((await loadCheckpoint(root, "0001-a"))?.integration).toEqual({
     rounds: 2,
@@ -304,19 +272,7 @@ test.each([
   { integration: [] },
 ])("malformed integration progress is refused: %j", async (invalid) => {
   await fixture()
-  const checkpoint: Checkpoint = {
-    slug: "0001-a",
-    planDir: "docs/plans/0001-a",
-    baseBranch: "main",
-    base: "c".repeat(COMMIT_OID_LENGTH),
-    phase: "stopped",
-    planBranch: "plan/0001-a",
-    integrationWorktree: join(root, "wt"),
-    startedAt: 0,
-    updatedAt: 0,
-    tasks: {},
-    ...(invalid as unknown as Partial<Checkpoint>),
-  }
+  const checkpoint = baseCheckpoint(invalid as unknown as Partial<Checkpoint>)
   await saveCheckpoint(root, checkpoint)
   await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
 })
@@ -339,24 +295,14 @@ test.each([
   { orchestratorSessionID: {} },
 ])("malformed failure-aware checkpoint state is refused: %j", async (invalid) => {
   await fixture()
-  const checkpoint: Checkpoint = {
-    slug: "0001-a",
-    planDir: "docs/plans/0001-a",
-    baseBranch: "main",
-    base: "c".repeat(COMMIT_OID_LENGTH),
-    phase: "running",
-    planBranch: "plan/0001-a",
-    integrationWorktree: join(root, "wt"),
-    startedAt: 0,
-    updatedAt: 0,
-    tasks: {},
-  }
+  const checkpoint = baseCheckpoint({ phase: "running" })
   Object.assign(taskState(checkpoint, "a"), invalid)
   await saveCheckpoint(root, checkpoint)
   await expect(loadCheckpoint(root, checkpoint.slug)).rejects.toThrow("invalid factory checkpoint")
 })
 
-function baseCheckpoint(): Checkpoint {
+/** A valid stopped checkpoint for the fixture root, with `overrides` replacing its fields. */
+function baseCheckpoint(overrides: Partial<Checkpoint> = {}): Checkpoint {
   return {
     slug: "0001-a",
     planDir: "docs/plans/0001-a",
@@ -368,6 +314,7 @@ function baseCheckpoint(): Checkpoint {
     startedAt: 0,
     updatedAt: 0,
     tasks: {},
+    ...overrides,
   }
 }
 
@@ -375,7 +322,7 @@ test.each(["main", "abc1234", "-x"])(
   "a checkpoint base that is not a full object ID is refused: %s",
   async (base) => {
     await fixture()
-    await saveCheckpoint(root, { ...baseCheckpoint(), base })
+    await saveCheckpoint(root, baseCheckpoint({ base }))
     await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
   },
 )
@@ -657,16 +604,11 @@ async function repository(): Promise<void> {
   await initTestRepository(root)
 }
 
-async function commitAll(message: string): Promise<void> {
-  await gitOk(root, ["add", "-A"])
-  await gitOk(root, ["commit", "-q", "-m", message])
-}
-
 test("a committed nested scaffold already covers factory state and settings", async () => {
   await repository()
   await mkdir(join(root, ".makina"), { recursive: true })
   await writeFile(join(root, ".makina", ".gitignore"), SCAFFOLD_IGNORE)
-  await commitAll("chore: scaffold makina")
+  await commitAll(root, "chore: scaffold makina")
   expect(await ensureGitignore(root)).toBe(false)
   expect(await Bun.file(join(root, ".gitignore")).exists()).toBe(false)
 })
@@ -675,7 +617,7 @@ test("a legacy scaffold exception is repaired before coverage is evaluated", asy
   await repository()
   await mkdir(join(root, ".makina"), { recursive: true })
   await writeFile(join(root, ".makina", ".gitignore"), `${SCAFFOLD_IGNORE}!/factory.toml\n`)
-  await commitAll("chore: scaffold makina")
+  await commitAll(root, "chore: scaffold makina")
   expect(await ensureGitignore(root)).toBe(true)
   expect(await readFile(join(root, ".makina", ".gitignore"), "utf8")).toBe(SCAFFOLD_IGNORE)
   expect(await Bun.file(join(root, ".gitignore")).exists()).toBe(false)
@@ -706,7 +648,7 @@ test.each(["/.makina", ".makina", "/.makina/", ".makina/"])(
 test("a negated committed rule leaves the settings uncovered", async () => {
   await repository()
   await writeFile(join(root, ".gitignore"), "/.makina/factory/\n.makina/*\n!.makina/factory.toml\n")
-  await commitAll("chore: ignore rules")
+  await commitAll(root, "chore: ignore rules")
   expect(await ensureGitignore(root)).toBe(true)
   expect(await readFile(join(root, ".gitignore"), "utf8")).toEndWith("/.makina/factory.toml\n")
 })
