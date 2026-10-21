@@ -6,6 +6,7 @@
 import { realpath } from "node:fs/promises"
 import { isAbsolute, join, relative, sep } from "node:path"
 import { planDirectoryPattern } from "./patterns.ts"
+import type { Plan } from "./types.ts"
 
 /** Repository-relative directory of every approved plan record; roles never write it during execution. */
 export const PLAN_RECORDS_ROOT = "docs/plans"
@@ -112,6 +113,18 @@ export async function canonicalCheckoutChild(
     return undefined
   }
   return { canonicalPath, rel: rel.split(sep).join("/") }
+}
+
+/**
+ * Checkout-relative, `/`-joined plan-record directory derived from the
+ * canonical checkout and plan directory under {@link canonicalCheckoutChild},
+ * so plans resolved outside `docs/plans` are judged where they actually live.
+ * @throws {Error} When the plan directory is not strictly inside the checkout.
+ */
+export async function planRecordRelPath(root: string, plan: Pick<Plan, "dir">): Promise<string> {
+  const child = await canonicalCheckoutChild(root, plan.dir)
+  if (child === undefined) throw new Error(`plan record must be inside the checkout: ${plan.dir}`)
+  return child.rel
 }
 
 /**

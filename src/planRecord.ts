@@ -1,5 +1,4 @@
 /** Host-owned plan-record guard: restore and verify the plan documents a run must not rewrite. */
-import { planRecordPrefix } from "./executionContract.ts"
 import { gitOk, revParse } from "./git.ts"
 import { frontmatterHeaderPattern } from "./patterns.ts"
 import {
@@ -14,6 +13,7 @@ import {
   PLAN_DOCUMENTS,
   PLAN_SCOPE_DOCUMENT,
   PLAN_STATUS_DOCUMENT,
+  planRecordRelPath,
   TASK_PACKETS_DIRECTORY,
   taskPacketRelPath,
 } from "./planPaths.ts"
@@ -114,7 +114,7 @@ export async function verifyPlanRecordReadiness(
   root: string,
   plan: Pick<Plan, "dir"> & { tasks: readonly Pick<Task, "file">[] },
 ): Promise<void> {
-  const relPath = (await planRecordPrefix(root, plan)).slice(0, -1)
+  const relPath = await planRecordRelPath(root, plan)
   const base = await revParse(root, "HEAD")
   const files = await planRecordEntries(root, base, relPath)
   const required = [...PLAN_DOCUMENTS, ...plan.tasks.map((task) => taskPacketRelPath(task.file))]

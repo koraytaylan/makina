@@ -9,6 +9,7 @@ import {
   PLAN_STATUS_DOCUMENT,
   planAuthorizationPath,
   planAuthorizationRelPath,
+  planRecordRelPath,
   planStatusPath,
   rollupPath,
   TASK_PACKETS_DIRECTORY,
@@ -87,5 +88,19 @@ test("the plan status record, roll-up board and authorization record share one s
   expect(planAuthorizationRelPath("docs/plans/0001-a")).toBe("docs/plans/0001-a/AUTHORIZATION.md")
   expect(planAuthorizationPath("repo", "docs/plans/0001-a")).toBe(
     join("repo", "docs", "plans", "0001-a", "AUTHORIZATION.md"),
+  )
+})
+
+test("a plan record's relative path is its canonical child path, and an outside plan is refused", async () => {
+  const { repo, outside } = await scratch()
+  const dir = join(repo, "docs", "plans", "0001-a")
+  expect(await planRecordRelPath(repo, { dir })).toBe("docs/plans/0001-a")
+  await symlink(dir, join(outside, "linked"))
+  expect(await planRecordRelPath(repo, { dir: join(outside, "linked") })).toBe("docs/plans/0001-a")
+  await expect(planRecordRelPath(repo, { dir: repo })).rejects.toThrow(
+    `plan record must be inside the checkout: ${repo}`,
+  )
+  await expect(planRecordRelPath(repo, { dir: outside })).rejects.toThrow(
+    `plan record must be inside the checkout: ${outside}`,
   )
 })
