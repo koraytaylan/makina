@@ -203,6 +203,33 @@ test("saves a model id containing a provider tag such as ':'", async () => {
   )
 })
 
+test("orders picker options by code unit regardless of the host locale", async () => {
+  const model = (providerID: string, id: string, name: string) => ({
+    providerID,
+    id,
+    name,
+    enabled: true,
+    variants: [],
+  })
+  const h = await fixture({
+    catalog: [
+      model("alpha", "lower", "lower"),
+      model("Zeta", "b", "beta"),
+      model("Zeta", "a", "Beta"),
+      model("Zeta", "c", "Beta"),
+    ],
+  })
+  expect(await run(h)).toMatchObject({ message: "Cancelled — nothing written" })
+  // Locale collation would put "alpha" first and fold the case of "beta"/"Beta".
+  expect(h.dialogs[0]?.options.map((option) => option.value)).toEqual([
+    "inherit",
+    "Zeta/a",
+    "Zeta/c",
+    "Zeta/b",
+    "alpha/lower",
+  ])
+})
+
 test("cancelling the first selector creates no configuration", async () => {
   const h = await fixture()
   expect(await run(h)).toMatchObject({ message: "Cancelled — nothing written" })

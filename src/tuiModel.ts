@@ -1,5 +1,6 @@
 import type { DialogSelectOption, KeymapCommand } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { compareCodeUnits } from "./compare.ts"
 import {
   MODEL_ROLES,
   type ModelRole,
@@ -151,9 +152,9 @@ function modelReference(model: CatalogModel): string {
 
 function compareModels(left: CatalogModel, right: CatalogModel): number {
   return (
-    left.providerID.localeCompare(right.providerID) ||
-    left.name.localeCompare(right.name) ||
-    left.id.localeCompare(right.id)
+    compareCodeUnits(left.providerID, right.providerID) ||
+    compareCodeUnits(left.name, right.name) ||
+    compareCodeUnits(left.id, right.id)
   )
 }
 
