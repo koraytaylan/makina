@@ -9,9 +9,6 @@ import { isPlainRecord } from "./record.ts"
 import { MAX_GATE_TIMEOUT_MS } from "./runShell.ts"
 import { type FactoryConfig, LAND_STRATEGIES, type LandStrategy } from "./types.ts"
 
-/** Invalid TOML or a known setting that violates the factory configuration contract. */
-class ConfigError extends Error {}
-
 export type { LandStrategy }
 export { LAND_STRATEGIES }
 
@@ -160,7 +157,7 @@ function parseToml(text: string): Record<string, unknown> {
   try {
     return parse(text) as Record<string, unknown>
   } catch (error) {
-    throw new ConfigError(`factory.toml is not valid TOML: ${errorMessage(error)}`, {
+    throw new Error(`factory.toml is not valid TOML: ${errorMessage(error)}`, {
       cause: error,
     })
   }
@@ -206,7 +203,7 @@ function applyBaseBranch(value: unknown, config: FactoryConfig): void {
   }
   const problem = baseBranchProblem(value)
   if (problem !== undefined) {
-    throw new ConfigError(`factory.toml: ${problem}`)
+    throw new Error(`factory.toml: ${problem}`)
   }
   config.baseBranch = value as string
 }
@@ -216,7 +213,7 @@ function applyLandStrategy(value: unknown, config: FactoryConfig): void {
     return
   }
   if (!isLandStrategy(value)) {
-    throw new ConfigError(`factory.toml: ${LAND_STRATEGY_REQUIREMENT}`)
+    throw new Error(`factory.toml: ${LAND_STRATEGY_REQUIREMENT}`)
   }
   config.landStrategy = value
 }
@@ -226,7 +223,7 @@ function applyConcurrency(value: unknown, config: FactoryConfig): void {
     return
   }
   if (!isPositiveSafeInteger(value)) {
-    throw new ConfigError("factory.toml: concurrency must be an integer >= 1")
+    throw new Error("factory.toml: concurrency must be an integer >= 1")
   }
   config.concurrency = value
 }
@@ -237,7 +234,7 @@ function applyConcurrency(value: unknown, config: FactoryConfig): void {
  */
 function validateTaskGrain(value: unknown): void {
   if (value !== undefined && value !== "intern" && value !== "standard" && value !== "coarse") {
-    throw new ConfigError("factory.toml: task_grain must be 'intern', 'standard', or 'coarse'")
+    throw new Error("factory.toml: task_grain must be 'intern', 'standard', or 'coarse'")
   }
 }
 
@@ -246,7 +243,7 @@ function applyCaps(caps: unknown, config: FactoryConfig): void {
     return
   }
   if (!isPlainRecord(caps)) {
-    throw new ConfigError("factory.toml: caps must be a table")
+    throw new Error("factory.toml: caps must be a table")
   }
   for (const tomlKey of LEGACY_CAP_KEYS) {
     capValue(caps, tomlKey)
@@ -266,7 +263,7 @@ function capValue(caps: Record<string, unknown>, tomlKey: string): number | unde
     return undefined
   }
   if (!isPositiveSafeInteger(cap)) {
-    throw new ConfigError(`factory.toml: caps.${tomlKey} must be an integer >= 1`)
+    throw new Error(`factory.toml: caps.${tomlKey} must be an integer >= 1`)
   }
   return cap
 }
@@ -278,19 +275,19 @@ export function parseGate(
   where = "factory.toml: gates",
 ): FactoryConfig["gates"][number] {
   if (!isPlainRecord(gate)) {
-    throw new ConfigError(`${where}[${index}] must be a table`)
+    throw new Error(`${where}[${index}] must be a table`)
   }
   const { name, command, timeout_ms: timeoutMs, scope, inputs } = gate
   if (typeof name !== "string" || name.trim() === "") {
-    throw new ConfigError(`${where}[${index}] needs a non-empty name`)
+    throw new Error(`${where}[${index}] needs a non-empty name`)
   }
   if (typeof command !== "string" || command.trim() === "") {
-    throw new ConfigError(`${where}[${index}] needs a non-empty command`)
+    throw new Error(`${where}[${index}] needs a non-empty command`)
   }
   // A shell command cannot carry a NUL byte: the spawn would settle it as exit 127
   // at gate time, so the malformed gate is refused when the config loads instead.
   if (command.includes("\0")) {
-    throw new ConfigError(`${where}[${index}] (${name}) command must not contain a NUL byte`)
+    throw new Error(`${where}[${index}] (${name}) command must not contain a NUL byte`)
   }
   if (
     timeoutMs !== undefined &&
@@ -299,13 +296,13 @@ export function parseGate(
       timeoutMs < 1 ||
       timeoutMs > MAX_GATE_TIMEOUT_MS)
   ) {
-    throw new ConfigError(
+    throw new Error(
       `${where}[${index}].timeout_ms must be an integer from 1 to ${MAX_GATE_TIMEOUT_MS}`,
     )
   }
   validateGateScope(scope, index, where)
   if (inputs !== undefined && !validGateInputs(inputs)) {
-    throw new ConfigError(
+    throw new Error(
       `${where}[${index}].inputs must be non-empty repo-relative globs without parent traversal`,
     )
   }
@@ -324,7 +321,7 @@ function validateGateScope(
   where: string,
 ): asserts scope is "task" | "integration" | undefined {
   if (scope !== undefined && scope !== "task" && scope !== "integration") {
-    throw new ConfigError(`${where}[${index}].scope must be task or integration`)
+    throw new Error(`${where}[${index}].scope must be task or integration`)
   }
 }
 
@@ -351,11 +348,11 @@ function applyGates(value: unknown, config: FactoryConfig): void {
     return
   }
   if (!Array.isArray(value) || value.length === 0) {
-    throw new ConfigError("factory.toml: [[gates]] must be a non-empty array")
+    throw new Error("factory.toml: [[gates]] must be a non-empty array")
   }
   config.gates = value.map((gate, index) => parseGate(gate, index))
   if (new Set(config.gates.map((gate) => gate.name)).size !== config.gates.length) {
-    throw new ConfigError("factory.toml: gates must have unique names")
+    throw new Error("factory.toml: gates must have unique names")
   }
 }
 
@@ -364,13 +361,13 @@ function applyModels(models: unknown, config: FactoryConfig): void {
     return
   }
   if (!isPlainRecord(models)) {
-    throw new ConfigError("factory.toml: models must be a table")
+    throw new Error("factory.toml: models must be a table")
   }
   // Legacy key: validated so a malformed value still fails closed, but implementation
   // roles always delegate, so its value is not retained.
   const spawn = models.spawn
   if (spawn !== undefined && typeof spawn !== "boolean") {
-    throw new ConfigError("factory.toml: models.spawn must be a boolean")
+    throw new Error("factory.toml: models.spawn must be a boolean")
   }
   for (const role of MODEL_ROLES) {
     const model = models[role]
@@ -378,7 +375,7 @@ function applyModels(models: unknown, config: FactoryConfig): void {
       continue
     }
     if (typeof model !== "string" || !modelReferencePattern.test(model)) {
-      throw new ConfigError(
+      throw new Error(
         `factory.toml: models.${role} must be a 'provider/model' id (optional '#variant')`,
       )
     }
