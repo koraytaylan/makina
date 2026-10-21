@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { lstat, mkdir, readdir, rm } from "node:fs/promises"
+import { mkdir, readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
@@ -12,6 +12,7 @@ import {
   planRecordPrefix,
 } from "./executionContract.ts"
 import { type ReadinessModelLookup, verifyPlanningExecution } from "./feasibility.ts"
+import { lstatIfPresent } from "./fsPath.ts"
 import { gitCommonDir, gitOk, repositoryRoot, revParse, statusClean, WITHOUT_HOOKS } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { jsonSpans } from "./jsonSpans.ts"
@@ -353,21 +354,39 @@ export function assertReviewEvidence(
 
 /**
  * One architect pass: `origin` is the corrective feedback that started this plan's
- * authoring (empty for initial authoring) and `feedback` is this pass's own result.
+ * authoring (empty for initial authoring); `feedback` is what this pass's architect
+ * receives: the originating corrective findings on round 0, then the previous round's
+ * validation, readiness or review result; `reviewed` is the most recent independent
+ * plan review's findings JSON, empty until a review of this plan has rejected it.
  */
 interface PlanPass {
   origin: string
   feedback: string
+  reviewed: string
   round: number
 }
 
 /**
  * Feedback for a pass's architect and per-plan reviewer: every fresh session still
- * receives the originating corrective findings losslessly beside this pass's result.
+ * receives the originating corrective findings losslessly beside the latest feedback.
  */
 function passFeedback(pass: Pick<PlanPass, "origin" | "feedback">): string {
   if (!pass.origin || pass.origin === pass.feedback) return pass.feedback
   return `Corrective findings this plan must still resolve: ${pass.origin}\nThis pass: ${pass.feedback}`
+}
+
+/**
+ * Prior findings for a pass's per-plan reviewer. A plan no reviewer has audited yet,
+ * with no originating corrective findings, gets a full initial review even when host
+ * validation or readiness rejected an earlier pass: unaudited work is never "prior work"
+ * a corrective pass may trust. Otherwise the reviewer receives the architect's feedback
+ * plus the latest review findings a later host check would otherwise have displaced.
+ */
+function reviewFeedback(pass: PlanPass): string {
+  if (!(pass.origin || pass.reviewed)) return ""
+  const feedback = passFeedback(pass)
+  if (!pass.reviewed || pass.reviewed === pass.feedback) return feedback
+  return `${feedback}\nLatest independent review findings: ${pass.reviewed}`
 }
 
 /**
@@ -732,7 +751,12 @@ export class Planning {
       `${planRecordDir(plan.slug)}/${TASK_PACKETS_DIRECTORY}`,
     )
     await mkdir(join(path, TASK_PACKETS_DIRECTORY), { recursive: true })
-    await this.planPass(parent, run, plan, { origin: feedback, feedback, round: 0 })
+    await this.planPass(parent, run, plan, {
+      origin: feedback,
+      feedback,
+      reviewed: "",
+      round: 0,
+    })
   }
 
   private async planPass(
@@ -762,46 +786,52 @@ export class Planning {
       planDirPath(run.record.directory, plan.slug),
     )
     let feedback = ""
+    let reviewed = pass.reviewed
     if (!validated) feedback = `Structural validation failed: ${issues.join("; ")}`
     else if (sameDependencies(validated.dependsOn, plan.dependsOn)) {
       const initialIssues = await initialPlanningIssues(validated, run.config, run.record.directory)
       if (initialIssues.length > 0)
         feedback = `Static readiness failed:\n${initialIssues.join("\n")}`
-      else feedback = await this.readinessFeedback(parent, run, { plan, validated, pass })
+      else {
+        const outcome = await this.readinessFeedback(parent, run, { plan, validated, pass })
+        feedback = outcome.feedback
+        if (outcome.reviewed) reviewed = feedback
+      }
       if (!feedback) return
     } else feedback = `Restore agreed plan dependencies: ${JSON.stringify(plan.dependsOn)}`
     await this.planPass(parent, run, plan, {
       origin: pass.origin,
       feedback,
+      reviewed,
       round: pass.round + 1,
     })
   }
 
   /**
-   * Prove execution readiness, then review the plan with that evidence; an empty result
-   * accepts the plan. Only a readiness failure becomes authoring feedback: review
-   * infrastructure faults are host failures that propagate with their real cause
-   * instead of spending an architect round.
+   * Prove execution readiness, then review the plan with that evidence; empty feedback
+   * accepts the plan and `reviewed` says whether the feedback is review findings. Only a
+   * readiness failure becomes authoring feedback: review infrastructure faults are host
+   * failures that propagate with their real cause instead of spending an architect round.
    */
   private async readinessFeedback(
     parent: string,
     run: PlanningRun,
     context: { plan: PlanBrief; validated: Plan; pass: PlanPass },
-  ): Promise<string> {
+  ): Promise<{ feedback: string; reviewed: boolean }> {
     const { plan, validated, pass } = context
     let proof: string[]
     try {
       proof = await verifyPlanningExecution(run.record.directory, validated, run.controller.signal)
     } catch (error) {
       run.controller.signal.throwIfAborted()
-      return `Execution readiness failed: ${errorMessage(error)}`
+      return { feedback: `Execution readiness failed: ${errorMessage(error)}`, reviewed: false }
     }
     const findings = await this.review(parent, run, {
       plan,
-      feedback: passFeedback(pass),
+      feedback: reviewFeedback(pass),
       evidence: proof.join("\n"),
     })
-    return findings.length === 0 ? "" : JSON.stringify(findings)
+    return { feedback: findings.length === 0 ? "" : JSON.stringify(findings), reviewed: true }
   }
 
   private async requireDelegatedPackets(
@@ -1200,9 +1230,7 @@ export async function planningSnapshot(root: string, scope: string): Promise<str
 
 async function inspectPlanningFile(root: string, path: string): Promise<string | undefined> {
   await safePlanningParents(root, path.split("/").slice(0, -1).join("/"))
-  const info = await lstat(join(root, path)).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-  })
+  const info = await lstatIfPresent(join(root, path))
   if (info?.isSymbolicLink()) throw new Error(`unsafe planning file: ${path}`)
   if (info?.isFile()) return path
   // A directory without files falls through, so removed tracked contents still stage.

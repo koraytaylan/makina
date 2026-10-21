@@ -341,6 +341,12 @@ class PlanningApi implements SessionApi {
       const plan = await readFile(planPath, "utf8")
       await writeFile(planPath, plan.replace(groupChecksLinePattern, ""))
     }
+    // The initial authoring pass breaks static readiness the same way, before any review.
+    if (text.includes("Initial authoring pass.") && this.controls.delete("breakInitialAuthoring")) {
+      const planPath = join(path, "PLAN.md")
+      const plan = await readFile(planPath, "utf8")
+      await writeFile(planPath, plan.replace(groupChecksLinePattern, ""))
+    }
     if (this.controls.has("undelegatedPacket")) {
       await writeFile(join(path, "tasks", "0102-extra.md"), taskPacket())
     }
@@ -618,6 +624,13 @@ test(
     expect(uiPrompts).toHaveLength(2)
     expect(uiPrompts[0]).not.toContain(RESTORE_MATH_UI_DEPENDENCIES)
     expect(uiPrompts[1]).toContain(RESTORE_MATH_UI_DEPENDENCIES)
+    // The restored plan's first review audits it fully: no reviewer saw the drifted pass.
+    const uiReviews = api.prompts.filter((text) =>
+      text.includes("Review ONLY docs/plans/0002-math-ui/"),
+    )
+    expect(uiReviews).toHaveLength(1)
+    expect(uiReviews[0]).toContain("Initial independent review of this scope.")
+    expect(uiReviews[0]).not.toContain("corrective pass")
     const [record] = await listPlanningRecords(root)
     expect(record.readyOid).toBe(result.reviewedCommit)
     expect(
@@ -2173,6 +2186,51 @@ test(
     expect(integrationReviews[0]).toContain("Initial independent review of this scope.")
     expect(integrationReviews[1]).toContain("This is a corrective pass")
     expect(integrationReviews[1]).toContain("Clarify the public addition interface.")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a plan's first review after a failed host check is still a full audit",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("breakInitialAuthoring")
+    await author(planner, [briefs[0]])
+    const authoring = api.prompts.filter((text) => text.includes("You are the architect OWNER"))
+    expect(authoring).toHaveLength(2)
+    expect(authoring[1]).toContain("Static readiness failed")
+    const planReviews = api.prompts.filter((text) => text.includes("Review ONLY docs/plans/"))
+    expect(planReviews).toHaveLength(1)
+    expect(planReviews[0]).toContain("Initial independent review of this scope.")
+    expect(planReviews[0]).not.toContain("corrective pass")
+    expect(planReviews[0]).not.toContain("Static readiness failed")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "plan review findings stay in the next plan review after an intervening host check failure",
+  async () => {
+    const root = await fixture()
+    const path = join(root, ".makina/factory.toml")
+    const config = await readFile(path, "utf8")
+    await writeFile(
+      path,
+      config.replace("plan_critic_iterations = 2", "plan_critic_iterations = 3"),
+    )
+    await gitOk(root, ["add", ".makina/factory.toml"])
+    await gitOk(root, ["commit", "-qm", "test: three plan review rounds"])
+    const { planner, api } = plannerFor(root)
+    api.controls.add("rejectPlanOnce").add("breakFirstCorrection")
+    await author(planner, [briefs[0]])
+    const planReviews = api.prompts.filter((text) => text.includes("Review ONLY docs/plans/"))
+    expect(planReviews).toHaveLength(2)
+    expect(planReviews[0]).toContain("Initial independent review of this scope.")
+    expect(planReviews[1]).toContain("This is a corrective pass")
+    expect(planReviews[1]).toContain("Static readiness failed")
+    expect(planReviews[1]).toContain('Latest independent review findings: [{"severity":"medium"')
+    expect(planReviews[1]).toContain("Clarify the public addition interface.")
   },
   TEST_TIMEOUT_MS,
 )
