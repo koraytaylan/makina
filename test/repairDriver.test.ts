@@ -3,7 +3,12 @@ import { appendFile, chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
-import { RepairDriver, repairSnapshot } from "../src/repairDriver.ts"
+import {
+  numericRepairSpans,
+  RepairDriver,
+  repairRequiredTargets,
+  repairSnapshot,
+} from "../src/repairDriver.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { completeReport } from "./developerReport.ts"
 import { EXECUTABLE_MODE, scratchDirectories } from "./execution.ts"
@@ -64,6 +69,87 @@ test.each(["before", "after"] as const)(
     }
   },
 )
+
+/** A reviewer ACCEPT whose negative check omits its required expectedExitCode field. */
+const MALFORMED_ACCEPT = JSON.stringify({
+  verdict: "ACCEPT",
+  findings: [],
+  targets: ["0001-repair-target"],
+  checks: [
+    {
+      command: "git merge-base --is-ancestor missing HEAD",
+      exitCode: 1,
+      output: "",
+      note: "expectedExitCode: 1 explains the intentionally absent ancestor",
+    },
+  ],
+})
+
+test("a reviewer's malformed ACCEPT repeats the independent review, and never fails an unchanged repair", async () => {
+  const { root } = await repository()
+  const sessions = repairSessionHarness(root)
+  let reviews = 0
+  sessions.setWorker((role, text) => {
+    if (role === "architect") {
+      return Promise.resolve(completeReport("Repair complete"))
+    }
+    if (text.includes(FORMAT_CORRECTION)) {
+      return Promise.resolve(MALFORMED_ACCEPT)
+    }
+    reviews += 1
+    if (reviews === 1) {
+      return Promise.resolve(MALFORMED_ACCEPT)
+    }
+    return Promise.resolve("not a review")
+  })
+  const repair = driver(root, sessions, {
+    ...parseFactoryConfig(""),
+    integrationReviewIterations: 3,
+  })
+  const { signal } = new AbortController()
+  try {
+    expect(await repair.advance("", signal)).toMatchObject({ stage: "review" })
+    const first = await repair.advance("", signal)
+    expect(first).toMatchObject({ stage: "review", done: false })
+    expect(first.evidence).toContain("a fresh independent reviewer must verify it")
+    expect(first.evidence).toContain("no valid targeted-plan proof record")
+    expect(reviews).toBe(1)
+    const second = await repair.advance("", signal)
+    expect(second).toMatchObject({ stage: "review", done: false })
+    expect(reviews).toBe(2)
+    expect(second.evidence).toContain("Invalid independent review report")
+  } finally {
+    await repair.dispose()
+  }
+})
+
+test("malformed independent reviews exhaust the review budget instead of looping forever", async () => {
+  const { root } = await repository()
+  const sessions = repairSessionHarness(root)
+  sessions.setWorker((role, text) => {
+    if (role === "architect") {
+      return Promise.resolve(completeReport("Repair complete"))
+    }
+    if (text.includes(FORMAT_CORRECTION)) {
+      return Promise.resolve("still not a review")
+    }
+    return Promise.resolve(MALFORMED_ACCEPT)
+  })
+  const repair = driver(root, sessions, {
+    ...parseFactoryConfig(""),
+    integrationReviewIterations: 2,
+  })
+  const { signal } = new AbortController()
+  try {
+    expect(await repair.advance("", signal)).toMatchObject({ stage: "review" })
+    expect(await repair.advance("", signal)).toMatchObject({ stage: "review", done: false })
+    const progress = await repair.advance("", signal)
+    expect(progress).toMatchObject({ stage: "failed", done: true, outcome: { ok: false } })
+    expect(progress.evidence).toContain("Independent review budget exhausted")
+  } finally {
+    await repair.dispose()
+  }
+})
 
 test("a format correction that changes the repository is still the role's failure", async () => {
   const { root } = await repository()
@@ -190,4 +276,36 @@ test("repair snapshots frame a plan record hidden by a self-ignoring .gitignore"
   expect(forged).not.toBe(before)
   await writeFile(join(plan, "AUTHORIZATION.md"), "another forged amendment\n")
   expect(await repairSnapshot(root)).not.toBe(forged)
+})
+
+test("a numbered repair request binds every published plan it spans and refuses a span that matches none", async () => {
+  const root = await scratch()
+  await Promise.all(
+    ["0008-early", "0009-fluid", "0010-next", "0020-last"].map((plan) =>
+      mkdir(join(root, "docs/plans", plan), { recursive: true }),
+    ),
+  )
+  expect(await repairRequiredTargets(root, "repair plans 9 and onwards")).toEqual([
+    "0009-fluid",
+    "0010-next",
+    "0020-last",
+  ])
+  expect(await repairRequiredTargets(root, "plans 9-10")).toEqual(["0009-fluid", "0010-next"])
+  expect(await repairRequiredTargets(root, "repair 9+")).toEqual([
+    "0009-fluid",
+    "0010-next",
+    "0020-last",
+  ])
+  await expect(repairRequiredTargets(root, "plans 50 and onwards")).rejects.toThrow(
+    "no published plan under docs/plans matches",
+  )
+  await expect(repairRequiredTargets(root, "plans 12-9")).rejects.toThrow("empty plan range 12-9")
+})
+
+test("dates and slugs are never numeric repair spans", () => {
+  expect(numericRepairSpans("repair the 2026-10-22 report")).toEqual([])
+  expect(numericRepairSpans("repair 0009-fluid-transport")).toEqual([])
+  expect(numericRepairSpans("plan 9 and onwards")).toEqual(
+    expect.arrayContaining([{ from: 9 }, { from: 9, to: 9 }]),
+  )
 })

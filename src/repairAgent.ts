@@ -14,6 +14,7 @@ import {
   repairPermissions,
   repairRequiredTargets,
 } from "./repairDriver.ts"
+import { outcomePhase, recordOutcome, refusedRepairWithRecord, withNote } from "./repairRecord.ts"
 import {
   admitSessionPrompt,
   finishRoleSession,
@@ -117,15 +118,20 @@ export class RepairAgents {
     run.config = config
     run.models = models
     const instructions = commandArgument(run.prompt.text, repairCommandPrefixPattern)
-    const draft = await draftRepairScope(run.root, instructions)
-    if (draft && namedRepairPlans(instructions).length > 0)
-      throw new Error(
-        asRefusal(
-          "repair names both a planning batch and published plans; name one scope per repair",
-        ),
-      )
-    run.draft = draft?.record
-    run.targets = draft?.targets ?? (await repairRequiredTargets(run.root, instructions))
+    try {
+      const draft = await draftRepairScope(run.root, instructions)
+      if (draft && namedRepairPlans(instructions).length > 0) {
+        throw new Error(
+          asRefusal(
+            "repair names both a planning batch and published plans; name one scope per repair",
+          ),
+        )
+      }
+      run.draft = draft?.record
+      run.targets = draft?.targets ?? (await repairRequiredTargets(run.root, instructions))
+    } catch (error) {
+      throw await refusedRepairWithRecord(run.root, { request: run.prompt.text }, error)
+    }
     run.spawn = {
       parentID: parentId,
       title: "Repair orchestrator: Makina repair",
@@ -158,12 +164,22 @@ export class RepairAgents {
     try {
       result = await driveTaskOrchestrator(task, driver)
     } catch (caught) {
+      const recorded = await recordOutcome(run.root, {
+        request: run.prompt.text,
+        targets: run.targets,
+        phase: "error",
+        detail: errorMessage(caught),
+      })
       // The orchestrator throws only before the host reached a terminal outcome. A failure whose
       // coordinator finish was confirmed is reported as itself, and the coordinator is released so
       // cancelRun never finishes it twice; only an unconfirmed finish keeps it set for a retry.
       const finished = caught instanceof TaskOrchestratorFailure && caught.coordinatorFinished
       if (finished) run.child = undefined
-      throw await this.cleanupFailure(parentId, run, finished ? caught.cause : caught)
+      let primary = caught
+      if (finished) {
+        primary = caught.cause
+      }
+      throw await this.cleanupFailure(parentId, run, withNote(primary, recorded))
     }
     // An unconfirmed finish after the host's terminal outcome keeps the orchestrator's real
     // summary and the coordinator set so cancelRun retries the finish; a confirmed finish
@@ -173,9 +189,20 @@ export class RepairAgents {
       result.cleanupError === undefined
         ? ""
         : `\nRepair coordinator failed after the host's terminal outcome: ${errorMessage(result.cleanupError)}`
+    const recorded = await recordOutcome(run.root, {
+      request: run.prompt.text,
+      targets: run.targets,
+      phase: outcomePhase(result.outcome.ok),
+      detail: result.outcome.detail,
+      summary: result.summary,
+    })
     if (!result.outcome.ok)
-      throw await this.cleanupFailure(parentId, run, new Error(`${result.outcome.detail}${late}`))
-    const verified = `${result.outcome.detail}\n${result.summary}${late}`
+      throw await this.cleanupFailure(
+        parentId,
+        run,
+        new Error(`${result.outcome.detail}${late}${recorded}`),
+      )
+    const verified = `${result.outcome.detail}\n${result.summary}${late}${recorded}`
     // Cleanup failure cannot retract a host-verified repair, but it is reported, never swallowed.
     try {
       await this.cancelRun(parentId, run)

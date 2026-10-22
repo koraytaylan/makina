@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { saveCheckpoint } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
@@ -239,7 +239,20 @@ test.each(["architect", "reviewer"] as const)(
   },
 )
 
-test.each(["check plan 18 against 17", "/makina-repair check plan 18 against 17"])(
+test("a refused repair scope is reported and durably recorded with its reason", async () => {
+  const h = await fixture({ nested: true })
+  await h.invoke("repair plans 50 and onwards")
+  expect(lastNotice(h)).toContain("no published plan under docs/plans matches")
+  expect(h.create).not.toHaveBeenCalled()
+  const directory = join(h.root, ".makina", "factory", "repairs")
+  const records = await readdir(directory)
+  expect(records).toHaveLength(1)
+  const record = JSON.parse(await readFile(join(directory, records[0] ?? ""), "utf8"))
+  expect(record).toMatchObject({ phase: "refused" })
+  expect(record.detail).toContain("no published plan under docs/plans matches")
+})
+
+test.each(["check plan 4 against 17", "/makina-repair check plan 4 against 17"])(
   "repair forwards %j and original attachment offsets to the orchestrator and its workers",
   async (text) => {
     const h = await fixture()
@@ -427,7 +440,7 @@ test("prose-wrapped architect completion reaches a real independent reviewer wit
       `All verification passed.\n\`\`\`json\n${completeReport("Original refusal cleared")}\n\`\`\``,
     )
   })
-  await h.invoke("repair plan 11 and onwards")
+  await h.invoke("repair plan 4 and onwards")
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
     "Repair orchestrator: Makina repair · test/main#high",
@@ -485,7 +498,7 @@ test("an annotated negative proof is corrected by its original reviewer, not ano
     review.checks[1].expectedExitCode = 1
     return Promise.resolve(JSON.stringify(review))
   })
-  await h.invoke("11 and onwards")
+  await h.invoke("4 and onwards")
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
     "Repair orchestrator: Makina repair · test/main#high",

@@ -26,6 +26,7 @@ import {
 } from "./git.ts"
 import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
+import { existingPlans, parsePlanNumber } from "./planNumbers.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { PLAN_RECORDS_ROOT, planRecordDir, relativeInside } from "./planPaths.ts"
 import { isOptionalString, isPlainRecord } from "./record.ts"
@@ -107,6 +108,7 @@ export class RepairDriver implements TaskDriver {
   private readonly children = new Set<string>()
   private stage: TaskProgress["stage"] = "architect"
   private architectPasses = 0
+  private reviewPasses = 0
   private readonly history: string[] = []
   private report?: string
   private revision = ""
@@ -181,27 +183,28 @@ export class RepairDriver implements TaskDriver {
       "Repository changed after repair; re-establish and verify the repair before review",
     )
     if (afterRepair) return afterRepair
+    this.reviewPasses += 1
     const reply = await this.worker("reviewer", instructions, signal)
     const afterReview = await this.changedRejection(
       "Reviewer changed the repository; review is invalid and the changes must be investigated, not accepted",
     )
     if (afterReview) return afterReview
     const parsed = parseReview(reply)
-    if (!parsed)
-      return this.fail(
-        `Invalid independent review report; no repair audit was restarted.\n${reply}`,
-      )
+    // A reviewer's format error leaves the repair untouched, so only the review is repeated.
+    if (!parsed) {
+      return this.reviewAgain(`Invalid independent review report.\n${reply}`)
+    }
     const { review, verdict } = parsed
     if (verdict.verdict !== "ACCEPT")
       return this.reject(`Independent review did not accept:\n${reply}`)
     if (!reviewProofs(review))
-      return this.fail(
-        `Reviewer acceptance has no valid targeted-plan proof record: ${reviewProofIssue(review)}; no repair audit was restarted.\n${reply}`,
+      return this.reviewAgain(
+        `Reviewer acceptance has no valid targeted-plan proof record: ${reviewProofIssue(review)}.\n${reply}`,
       )
     const claimed = [...new Set(review.targets as string[])]
     const omitted = required.filter((target) => !claimed.includes(target))
     if (omitted.length)
-      return this.reject(
+      return this.reviewAgain(
         `Independent review omitted host-required targets ${omitted.join(", ")}; every plan the repair was admitted for must be independently reviewed and is verified by the host regardless of the reviewer's targets.\n${reply}`,
       )
     let executionEvidence: string[]
@@ -217,6 +220,20 @@ export class RepairDriver implements TaskDriver {
       )
     }
     return this.accept(executionEvidence, reply, signal)
+  }
+
+  /**
+   * A reviewer reply that cannot be accepted for its format alone: the repair is unchanged,
+   * so the next advance spawns a fresh independent reviewer, until the review budget runs out.
+   */
+  private reviewAgain(evidence: string): TaskProgress {
+    this.history.push(`review failure:\n${evidence}`)
+    if (this.reviewPasses >= this.options.config.integrationReviewIterations) {
+      return this.fail("Independent review budget exhausted")
+    }
+    return this.progress(
+      `${this.history.join("\n\n")}\nThe repair is unchanged and was not rejected; a fresh independent reviewer must verify it.`,
+    )
   }
 
   /**
@@ -589,6 +606,58 @@ export function namedRepairPlans(instructions: string): string[] {
   return [...new Set(slugs)]
 }
 
+/** An inclusive span of plan numbers; a span without `to` runs to the highest published plan. */
+export interface PlanNumberSpan {
+  from: number
+  to?: number
+}
+
+/** `9 and onwards`, `9+`, `9 onward`: a span open at the top. */
+const OPEN_PLAN_NUMBER_SPAN =
+  /(?<![\w.-])(\d{1,4})(?:\s*\+|\s+(?:and|&)\s+(?:onwards?|later|up|beyond|above|higher)\b|\s+onwards?\b)/gu
+/** `from 9`, `from plan 9`: the same open span, spelled as a start point. */
+const FROM_PLAN_NUMBER = /\bfrom\s+(?:plans?\s+)?(\d{1,4})\b/gu
+/** `plans 9-12`, `plan 9 to 12`: a bounded span; the plan keyword keeps dates out. */
+const BOUNDED_PLAN_NUMBERS = /\bplans?\s+(\d{1,4})\s*(?:-|–|—|to|through|\.\.)\s*(\d{1,4})\b/gu
+/** `plan 9`, `plans 9`: one plan number. */
+const SINGLE_PLAN_NUMBER = /\bplans?\s+(\d{1,4})\b/gu
+
+/**
+ * The numeric plan spans a free-text repair request names. Dates, slugs and
+ * bare numbers without a plan keyword are not spans, so they never bind plans.
+ */
+export function numericRepairSpans(instructions: string): PlanNumberSpan[] {
+  const spans: PlanNumberSpan[] = []
+  for (const [, from, to] of instructions.matchAll(BOUNDED_PLAN_NUMBERS)) {
+    spans.push({ from: Number(from), to: Number(to) })
+  }
+  for (const [, from] of instructions.matchAll(OPEN_PLAN_NUMBER_SPAN)) {
+    spans.push({ from: Number(from) })
+  }
+  for (const [, from] of instructions.matchAll(FROM_PLAN_NUMBER)) {
+    spans.push({ from: Number(from) })
+  }
+  for (const [, number] of instructions.matchAll(SINGLE_PLAN_NUMBER)) {
+    spans.push({ from: Number(number), to: Number(number) })
+  }
+  return spans
+}
+
+/** Whether a plan number lies inside any span. */
+function inSpans(number: number, spans: readonly PlanNumberSpan[]): boolean {
+  return spans.some((span) => number >= span.from && (span.to === undefined || number <= span.to))
+}
+
+function describeSpan(span: PlanNumberSpan): string {
+  if (span.to === undefined) {
+    return `${span.from} and onwards`
+  }
+  if (span.to === span.from) {
+    return `${span.from}`
+  }
+  return `${span.from}-${span.to}`
+}
+
 /**
  * The host-owned repair scope, fixed at admission: every plan the request names
  * explicitly, or, when it names none, every published plan with an unlanded saved
@@ -599,7 +668,21 @@ export function namedRepairPlans(instructions: string): string[] {
  */
 export async function repairRequiredTargets(root: string, instructions: string): Promise<string[]> {
   const named = namedRepairPlans(instructions)
-  if (!named.length) return interruptedPlans(root)
+  const spans = numericRepairSpans(instructions)
+  if (named.length === 0 && spans.length === 0) {
+    return interruptedPlans(root)
+  }
+  const empty = spans.find((span) => span.to !== undefined && span.to < span.from)
+  if (empty) {
+    throw new Error(`refused: repair names an empty plan range ${describeSpan(empty)}`)
+  }
+  // A numbered request binds every published plan it spans, and refuses rather than binding none.
+  const numbered = await numberedPlans(root, spans)
+  if (spans.length > 0 && numbered.length === 0) {
+    throw new Error(
+      `refused: repair names plans ${spans.map(describeSpan).join(", ")}, but no published plan under ${PLAN_RECORDS_ROOT} matches`,
+    )
+  }
   await forEachSequentially(named, async (slug) => {
     await resolvePlanDir(root, planRecordDir(slug)).catch((error: unknown) => {
       throw new Error(
@@ -608,7 +691,18 @@ export async function repairRequiredTargets(root: string, instructions: string):
       )
     })
   })
-  return named
+  return [...new Set([...numbered, ...named])]
+}
+
+/** Published plans whose number lies inside a span, in directory order. */
+async function numberedPlans(root: string, spans: readonly PlanNumberSpan[]): Promise<string[]> {
+  if (spans.length === 0) {
+    return []
+  }
+  return (await existingPlans(root)).filter((name) => {
+    const number = parsePlanNumber(name)
+    return number !== undefined && inSpans(number, spans)
+  })
 }
 
 async function interruptedPlans(root: string): Promise<string[]> {
