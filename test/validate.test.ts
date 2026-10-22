@@ -264,10 +264,15 @@ describe("touch claims are compared canonically at authoring time", () => {
   test.each([
     ["src/a.rs", "src/ab.rs"],
     ["src/a", "src/ab/c.rs"],
-    ["src/*.rs", "src/*.ts"],
     ["Cargo.lock", "./Cargo.lock"],
   ])("'%s' and '%s' do not conflict", async (left, right) => {
     expect((await validatePlan(await unordered(left, right))).issues).toEqual([])
+  })
+
+  test("sibling globs never overlap; their only authoring issue is that a glob is not one exact file", async () => {
+    const { issues } = await validatePlan(await unordered("src/*.rs", "src/*.ts"))
+    expect(issues.filter((issue) => issue.includes("overlapping"))).toEqual([])
+    expect(issues.filter((issue) => issue.includes("is not one exact file"))).toHaveLength(2)
   })
 
   test("structural loading keeps the historical exact comparison", async () => {
