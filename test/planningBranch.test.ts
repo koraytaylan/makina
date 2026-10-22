@@ -36,7 +36,7 @@ import {
 import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
 import { captureEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
-import { MATH_ARCHITECTURE, MATH_TASK_PACKET, mathRepository } from "./planFixture.ts"
+import { mathRepository, reviewedBatch } from "./planFixture.ts"
 
 const TEST_TIMEOUT_MS = 60_000
 const EXECUTABLE_HOOK_MODE = 0o755
@@ -73,31 +73,6 @@ async function linkedWorktree(root: string): Promise<string> {
   cleanup.push(linked)
   await gitOk(root, ["worktree", "add", "-q", "-b", "feature", linked])
   return linked
-}
-
-/** Author one valid plan in the batch's worktree, commit it and record it as reviewed. */
-async function reviewedBatch(record: PlanningRecord): Promise<PlanningRecord> {
-  const [plan] = record.plans
-  const relative = join("docs", "plans", plan.slug)
-  const path = join(record.directory, relative)
-  await mkdir(join(path, "tasks"), { recursive: true })
-  await mkdir(join(path, "execution"), { recursive: true })
-  await writeFile(
-    join(path, "PLAN.md"),
-    `---\nobjective: Add integer math\ndepends_on: []\nstatus: todo\npreflight_checks: [{name: baseline, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, operations: [edit], command: "bun run checks/math.ts", fixtures: [{source: "${relative}/execution/math.ts", target: "src/math.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Math\n\nImplement addition only.\n`,
-  )
-  await writeFile(
-    join(path, "execution/math.ts"),
-    "export function add(a: number, b: number): number { return a + b }\n",
-  )
-  await writeFile(join(path, "ARCHITECTURE.md"), MATH_ARCHITECTURE)
-  await writeFile(join(path, "STATUS.md"), "---\nstatus: todo\n---\n# Status\nNot started: 0/1\n")
-  await writeFile(join(path, "tasks", "0101-addition.md"), MATH_TASK_PACKET)
-  await gitOk(record.directory, ["add", "--", relative])
-  await gitOk(record.directory, ["commit", "-qm", `docs(plans): author ${plan.slug}`])
-  const reviewed = { ...record, readyOid: await revParse(record.directory, "HEAD") }
-  await savePlanningRecord(reviewed)
-  return reviewed
 }
 
 test(

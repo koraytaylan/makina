@@ -1,11 +1,14 @@
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { loadFactoryConfig } from "./config.ts"
 import { settleAll } from "./dispose.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { draftRepairScope } from "./draftRepair.ts"
+import { asRefusal, errorMessage } from "./errorMessage.ts"
 import type { ReadinessModelLookup } from "./feasibility.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
+import type { PlanningRecord } from "./planningTypes.ts"
 import { repairPacket } from "./prompts.ts"
 import {
+  namedRepairPlans,
   RepairDriver,
   type RepairModelRole,
   repairPermissions,
@@ -37,6 +40,8 @@ interface RepairRun {
   models?: Record<RepairModelRole, string>
   /** Plans the host verifies after review regardless of reviewer targets, fixed at admission. */
   targets?: string[]
+  /** The unapproved planning batch repaired in place of published plans, fixed at admission. */
+  draft?: PlanningRecord
   spawn?: SpawnOptions
   driver?: RepairDriver
 }
@@ -112,11 +117,19 @@ export class RepairAgents {
     run.config = config
     run.models = models
     const instructions = commandArgument(run.prompt.text, repairCommandPrefixPattern)
-    run.targets = await repairRequiredTargets(run.root, instructions)
+    const draft = await draftRepairScope(run.root, instructions)
+    if (draft && namedRepairPlans(instructions).length > 0)
+      throw new Error(
+        asRefusal(
+          "repair names both a planning batch and published plans; name one scope per repair",
+        ),
+      )
+    run.draft = draft?.record
+    run.targets = draft?.targets ?? (await repairRequiredTargets(run.root, instructions))
     run.spawn = {
       parentID: parentId,
       title: "Repair orchestrator: Makina repair",
-      directory: run.root,
+      directory: checkoutOf(run),
       agent: "build",
       model: models.orchestrator,
       permissions: repairPermissions("orchestrator"),
@@ -180,7 +193,7 @@ export class RepairAgents {
     signal: AbortSignal,
   ): { driver: RepairDriver; task: TaskOrchestrator } {
     const packet = repairPacket({
-      root: run.root,
+      root: checkoutOf(run),
       instructions: commandArgument(run.prompt.text, repairCommandPrefixPattern),
     })
     const notice = requiredTargetsNotice(run.targets)
@@ -206,6 +219,7 @@ export class RepairAgents {
       turns,
       modelExists: this.modelExists,
       requiredTargets: run.targets,
+      draft: run.draft,
     })
     run.driver = driver
     const task: TaskOrchestrator = {
@@ -214,7 +228,7 @@ export class RepairAgents {
       parentId,
       slug: "Makina repair",
       brief,
-      worktree: run.root,
+      worktree: checkoutOf(run),
       spawn: run.spawn,
       architectModel: run.models.architect,
       turns,
@@ -269,6 +283,11 @@ export class RepairAgents {
       (failed) => `repair subagent cleanup failed for ${failed} run(s)`,
     )
   }
+}
+
+/** The checkout repair roles work in: the planning batch's own checkout, else the invoking root. */
+function checkoutOf(run: Pick<RepairRun, "root" | "draft">): string {
+  return run.draft?.directory ?? run.root
 }
 
 /** Tell every role which plans the host itself will verify, whatever the reviewer names. */

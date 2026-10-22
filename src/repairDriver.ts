@@ -11,6 +11,7 @@ import { CHECKPOINT_FILE, factoryDir, factoryStateSlugs, loadCheckpoint } from "
 import { compareCodeUnits } from "./compare.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { settleAll } from "./dispose.ts"
+import { markDraftReviewed, verifyDraftRepair } from "./draftRepair.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { finishAfterTurn, implementingArchitectRules, settled } from "./factoryContext.ts"
 import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
@@ -25,6 +26,7 @@ import {
 } from "./git.ts"
 import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
+import type { PlanningRecord } from "./planningTypes.ts"
 import { PLAN_RECORDS_ROOT, planRecordDir, relativeInside } from "./planPaths.ts"
 import { isOptionalString, isPlainRecord } from "./record.ts"
 import { verifyFactoryRunRecovery } from "./recover.ts"
@@ -70,6 +72,11 @@ export interface RepairDriverOptions {
    * back to reviewer-chosen or silently re-derived scope.
    */
   requiredTargets: readonly string[]
+  /**
+   * The unapproved planning batch this repair fixes (see {@link draftRepairScope}):
+   * workers run in its planning checkout, and an ACCEPT marks that commit reviewed.
+   */
+  draft?: PlanningRecord
 }
 
 /**
@@ -110,6 +117,11 @@ export class RepairDriver implements TaskDriver {
     this.options = options
     this.required = [...new Set(options.requiredTargets)]
     this.api = taskRoleApi(options.api, options.parentId)
+  }
+
+  /** The checkout workers repair and snapshots: the draft's planning checkout, else the invoking root. */
+  private get checkout(): string {
+    return this.options.draft?.directory ?? this.options.root
   }
 
   /** Only the bound orchestrator advances workers; success requires a fresh, unchanged review snapshot. */
@@ -153,7 +165,7 @@ export class RepairDriver implements TaskDriver {
       )
     if (report.status !== "COMPLETE")
       return this.reject(`Repair attempt did not complete:\n${this.report}`)
-    this.revision = await hostRepairSnapshot(this.options.root)
+    this.revision = await hostRepairSnapshot(this.checkout)
     this.stage = "review"
     return this.progress(
       `Worker report (not acceptance):\n${this.report}\nAn independent reviewer must now verify the targeted plans and original refusal.`,
@@ -194,7 +206,8 @@ export class RepairDriver implements TaskDriver {
       )
     let executionEvidence: string[]
     try {
-      // The host verifies every required plan plus any extra reviewer target, each exactly once.
+      // A planning batch is proven as approval proves it; a published repair verifies every
+      // required plan plus any extra reviewer target, each exactly once.
       executionEvidence = await this.verifyTargets([...new Set([...required, ...claimed])], signal)
     } catch (error) {
       signal.throwIfAborted()
@@ -203,11 +216,35 @@ export class RepairDriver implements TaskDriver {
         `Host continuation proof failed after independent ACCEPT: ${errorMessage(error)}`,
       )
     }
+    return this.accept(executionEvidence, reply, signal)
+  }
+
+  /**
+   * Accept after an ACCEPT whose proofs passed: an unchanged repository is required, and a
+   * planning batch is then recorded as reviewed at that commit so approval can land it.
+   */
+  private async accept(
+    executionEvidence: readonly string[],
+    reply: string,
+    signal: AbortSignal,
+  ): Promise<TaskProgress> {
     const afterProof = await this.changedRejection(
       "Repository changed during the final continuation proof; obtain fresh review",
     )
     if (afterProof) return afterProof
-    const evidence = `Targeted plans repaired and independently verified.\n${executionEvidence.join("\n")}\n${this.report}\n${reply}`
+    let marked = ""
+    if (this.options.draft) {
+      try {
+        const readyOid = await markDraftReviewed(this.options.draft)
+        marked = `\nPlanning batch ${this.options.draft.branch} marked independently reviewed at ${readyOid}; approval can now land it.`
+      } catch (error) {
+        signal.throwIfAborted()
+        return this.fail(
+          `Host could not record the reviewed planning batch: ${errorMessage(error)}`,
+        )
+      }
+    }
+    const evidence = `Targeted plans repaired and independently verified.\n${executionEvidence.join("\n")}${marked}\n${this.report}\n${reply}`
     this.terminal = { stage: "done", done: true, evidence, outcome: { ok: true, detail: evidence } }
     return this.terminal
   }
@@ -219,12 +256,14 @@ export class RepairDriver implements TaskDriver {
    * reports that as the host's fault, never a role's.
    */
   private async changedRejection(changed: string): Promise<TaskProgress | undefined> {
-    const snapshot = await hostRepairSnapshot(this.options.root)
+    const snapshot = await hostRepairSnapshot(this.checkout)
     return snapshot === this.revision ? undefined : this.reject(changed)
   }
 
   /** Host-owned continuation and feasibility proofs for each target, in order. */
   private async verifyTargets(targets: string[], signal: AbortSignal): Promise<string[]> {
+    // A planning batch has no saved run; its proofs are approval's proofs for the whole batch.
+    if (this.options.draft) return verifyDraftRepair(this.options.draft, this.options.root, signal)
     const evidence: string[] = []
     await forEachSequentially(targets, async (target) => {
       await verifyFactoryRunRecovery(this.options.root, target)
@@ -270,11 +309,11 @@ export class RepairDriver implements TaskDriver {
     instructions: string,
     signal: AbortSignal,
   ): Promise<string> {
-    const { root, parentId, models, brief, turns } = this.options
+    const { parentId, models, brief, turns } = this.options
     const id = await spawnSession(this.api, {
       parentID: parentId,
       title: `Architect${role === "reviewer" ? " review" : ""}: Makina repair`,
-      directory: root,
+      directory: this.checkout,
       agent: "build",
       model: models.architect,
       permissions: repairPermissions(role),
@@ -310,7 +349,7 @@ export class RepairDriver implements TaskDriver {
   ): Promise<string> {
     const issue = reportFormatIssue(role, reply)
     if (!issue) return reply
-    const before = await hostRepairSnapshot(this.options.root)
+    const before = await hostRepairSnapshot(this.checkout)
     const corrected = await promptAndExtract(
       this.api,
       id,
@@ -318,7 +357,7 @@ export class RepairDriver implements TaskDriver {
       { ...this.options.turns, signal, attachments: undefined },
     )
     // A changed repository is the role's fault; only a failed snapshot is the host's.
-    if ((await hostRepairSnapshot(this.options.root)) !== before)
+    if ((await hostRepairSnapshot(this.checkout)) !== before)
       throw new Error("Report format correction changed the repository")
     if (role === "reviewer" && !sameReviewEvidence(reply, corrected)) return reply
     if (role === "architect" && !sameArchitectEvidence(reply, corrected)) return reply

@@ -2,7 +2,9 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
 import type { FactoryDeps } from "../src/factoryContext.ts"
-import { gitOk } from "../src/git.ts"
+import { gitOk, revParse } from "../src/git.ts"
+import { savePlanningRecord } from "../src/planningBranch.ts"
+import type { PlanningRecord } from "../src/planningTypes.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Plan, Task } from "../src/types.ts"
 import { initTestRepository } from "./execution.ts"
@@ -142,4 +144,29 @@ export function architectScopeDeps(options: {
     log: (line) => logs.push(line),
     ...(signal ? { signal } : {}),
   }
+}
+
+/** Author the math plan in the batch's worktree, commit it and record the commit as reviewed. */
+export async function reviewedBatch(record: PlanningRecord): Promise<PlanningRecord> {
+  const [plan] = record.plans
+  const relative = join("docs", "plans", plan.slug)
+  const path = join(record.directory, relative)
+  await mkdir(join(path, "tasks"), { recursive: true })
+  await mkdir(join(path, "execution"), { recursive: true })
+  await writeFile(
+    join(path, "PLAN.md"),
+    `---\nobjective: Add integer math\ndepends_on: []\nstatus: todo\npreflight_checks: [{name: baseline, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, operations: [edit], command: "bun run checks/math.ts", fixtures: [{source: "${relative}/execution/math.ts", target: "src/math.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Math\n\nImplement addition only.\n`,
+  )
+  await writeFile(
+    join(path, "execution/math.ts"),
+    "export function add(a: number, b: number): number { return a + b }\n",
+  )
+  await writeFile(join(path, "ARCHITECTURE.md"), MATH_ARCHITECTURE)
+  await writeFile(join(path, "STATUS.md"), "---\nstatus: todo\n---\n# Status\nNot started: 0/1\n")
+  await writeFile(join(path, "tasks", "0101-addition.md"), MATH_TASK_PACKET)
+  await gitOk(record.directory, ["add", "--", relative])
+  await gitOk(record.directory, ["commit", "-qm", `docs(plans): author ${plan.slug}`])
+  const reviewed = { ...record, readyOid: await revParse(record.directory, "HEAD") }
+  await savePlanningRecord(reviewed)
+  return reviewed
 }

@@ -1,0 +1,212 @@
+import { afterEach, expect, test } from "bun:test"
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { parseFactoryConfig } from "../src/config.ts"
+import { draftRepairScope, markDraftReviewed, verifyDraftRepair } from "../src/draftRepair.ts"
+import { revParse } from "../src/git.ts"
+import {
+  createPlanningBranch,
+  listPlanningRecords,
+  savePlanningRecord,
+} from "../src/planningBranch.ts"
+import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
+import { RepairDriver } from "../src/repairDriver.ts"
+import { completeReport } from "./developerReport.ts"
+import { withStateHome } from "./env.ts"
+import { removeFixtures } from "./execution.ts"
+import { mathRepository, reviewedBatch } from "./planFixture.ts"
+import { repairSessionHarness } from "./repairHarness.ts"
+
+const TEST_TIMEOUT_MS = 60_000
+const STATE_PREFIX = "draft-repair-state-"
+const mathCore: PlanBrief = {
+  slug: "math-core",
+  objective: "Provide integer addition",
+  dependsOn: [],
+}
+const cleanup: string[] = []
+
+afterEach(async () => {
+  await removeFixtures(cleanup.splice(0))
+})
+
+/** A committed repository on `main` whose execution witness needs the seeded fixture. */
+async function fixture(): Promise<string> {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "draft-repair-")))
+  cleanup.push(root)
+  await mathRepository(root, 'base_branch = "main"\n')
+  return root
+}
+
+/** The batch record as the host lists it now, so every assertion reads saved state. */
+async function savedBatch(root: string, branch: string): Promise<PlanningRecord> {
+  const record = (await listPlanningRecords(root)).find((candidate) => candidate.branch === branch)
+  if (!record) {
+    throw new Error(`no saved planning batch ${branch}`)
+  }
+  return record
+}
+
+test(
+  "a request without a planning reference names no batch, and a bare plan number never names one",
+  async () => {
+    await withStateHome(STATE_PREFIX, async (stateHome) => {
+      cleanup.push(stateHome)
+      const root = await fixture()
+      const record = await createPlanningBranch(root, "math-tools", "main", [mathCore])
+      expect(await draftRepairScope(root, "repair the batch")).toBeUndefined()
+      expect(await draftRepairScope(root, `repair ${record.plans[0].slug}`)).toBeUndefined()
+      expect(await draftRepairScope(root, "repair 2")).toBeUndefined()
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a planning reference names its batch and every plan the batch must make approvable",
+  async () => {
+    await withStateHome(STATE_PREFIX, async (stateHome) => {
+      cleanup.push(stateHome)
+      const root = await fixture()
+      const record = await createPlanningBranch(root, "math-tools", "main", [mathCore])
+      const scope = await draftRepairScope(
+        root,
+        `repair planning:math-tools/${record.plans[0].slug}, please`,
+      )
+      expect(scope?.record.branch).toBe(record.branch)
+      expect(scope?.targets).toEqual(record.plans.map((brief) => brief.slug))
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a planning reference that names no batch, a malformed plan, a plan outside its batch, several batches or an approved batch is refused",
+  async () => {
+    await withStateHome(STATE_PREFIX, async (stateHome) => {
+      cleanup.push(stateHome)
+      const root = await fixture()
+      const record = await createPlanningBranch(root, "math-tools", "main", [mathCore])
+      const other = await createPlanningBranch(root, "other-tools", "main", [mathCore])
+      const plan = record.plans[0].slug
+      await expect(draftRepairScope(root, `repair planning:absent/${plan}`)).rejects.toThrow(
+        "refused: planning:absent/",
+      )
+      await expect(draftRepairScope(root, "repair planning:math-tools/core")).rejects.toThrow(
+        "does not name a plan as NNNN-slug",
+      )
+      await expect(
+        draftRepairScope(root, `repair planning:math-tools/${other.plans[0].slug}`),
+      ).rejects.toThrow("is not a plan of plans/math-tools")
+      await expect(
+        draftRepairScope(
+          root,
+          `repair planning:math-tools/${plan} and planning:other-tools/${other.plans[0].slug}`,
+        ),
+      ).rejects.toThrow("repair names several planning batches")
+      await savePlanningRecord({ ...record, approvedOid: record.baseOid })
+      await expect(draftRepairScope(root, `repair planning:math-tools/${plan}`)).rejects.toThrow(
+        "plans/math-tools is already approved",
+      )
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "marking a planning batch reviewed refuses an uncommitted checkout and records the clean HEAD",
+  async () => {
+    await withStateHome(STATE_PREFIX, async (stateHome) => {
+      cleanup.push(stateHome)
+      const root = await fixture()
+      const record = await createPlanningBranch(root, "math-tools", "main", [mathCore])
+      const dirty = join(record.directory, "scratch.txt")
+      await writeFile(dirty, "uncommitted\n")
+      await expect(markDraftReviewed(record)).rejects.toThrow(
+        "has uncommitted changes; nothing was marked reviewed",
+      )
+      expect((await savedBatch(root, record.branch)).readyOid).toBeUndefined()
+      await rm(dirty)
+      const readyOid = await markDraftReviewed(record)
+      expect(readyOid).toBe(await revParse(record.directory, "HEAD"))
+      expect((await savedBatch(root, record.branch)).readyOid).toBe(readyOid)
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "the batch proofs are approval's proofs: a valid batch passes and an unauthored batch is refused",
+  async () => {
+    await withStateHome(STATE_PREFIX, async (stateHome) => {
+      cleanup.push(stateHome)
+      const root = await fixture()
+      const unauthored = await createPlanningBranch(root, "bare-tools", "main", [mathCore])
+      await expect(verifyDraftRepair(unauthored, root)).rejects.toThrow(
+        `invalid plan ${unauthored.plans[0].slug}`,
+      )
+      const reviewed = await reviewedBatch(
+        await createPlanningBranch(root, "math-tools", "main", [mathCore]),
+      )
+      const evidence = await verifyDraftRepair(reviewed, root)
+      expect(evidence.length).toBeGreaterThan(0)
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "an accepted planning batch repair is proven as approval proves it and marked reviewed at its repaired commit",
+  async () => {
+    await withStateHome(STATE_PREFIX, async (stateHome) => {
+      cleanup.push(stateHome)
+      const root = await fixture()
+      const reviewed = await reviewedBatch(
+        await createPlanningBranch(root, "math-tools", "main", [mathCore]),
+      )
+      // A stale reviewed commit: the repair must replace it with the repaired HEAD.
+      await savePlanningRecord({ ...reviewed, readyOid: reviewed.baseOid })
+      const sessions = repairSessionHarness(root)
+      const accept = JSON.stringify({
+        verdict: "ACCEPT",
+        findings: [],
+        targets: reviewed.plans.map((brief) => brief.slug),
+        checks: [{ command: "git diff --check", exitCode: 0, output: "" }],
+      })
+      sessions.setWorker((role) => {
+        if (role === "reviewer") {
+          return Promise.resolve(accept)
+        }
+        return Promise.resolve(completeReport("Repair complete"))
+      })
+      const repair = new RepairDriver({
+        api: {
+          ...sessions.api,
+          environment: () => Promise.resolve(),
+          clearEnvironment: () => Promise.resolve(),
+        },
+        root,
+        parentId: "coordinator",
+        brief: "Repair the planning batch",
+        config: parseFactoryConfig(""),
+        models: { orchestrator: "test/main#high", architect: "test/main#high" },
+        turns: { retries: 0, backoffMs: 0 },
+        requiredTargets: reviewed.plans.map((brief) => brief.slug),
+        draft: reviewed,
+      })
+      const { signal } = new AbortController()
+      try {
+        expect(await repair.advance("", signal)).toMatchObject({ stage: "review" })
+        const progress = await repair.advance("", signal)
+        const head = await revParse(reviewed.directory, "HEAD")
+        expect(progress).toMatchObject({ stage: "done", done: true, outcome: { ok: true } })
+        expect(progress.evidence).toContain(`marked independently reviewed at ${head}`)
+        expect((await savedBatch(root, reviewed.branch)).readyOid).toBe(head)
+      } finally {
+        await repair.dispose()
+      }
+    })
+  },
+  TEST_TIMEOUT_MS,
+)

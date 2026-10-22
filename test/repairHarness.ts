@@ -36,6 +36,8 @@ interface MockRepairState {
   earlySummary?: string
   earlyOnce?: boolean
   takeover: boolean
+  /** Directory each session was last moved to; sessions start in the invoking root. */
+  locations: Map<string, string>
 }
 
 async function simulateRepairTurn(
@@ -108,9 +110,14 @@ function repairMockApi(
     ...methods,
     get: ({ sessionID }) =>
       Promise.resolve(
-        state.sessions.has(sessionID) ? { location: { directory: root } } : state.info,
+        state.sessions.has(sessionID)
+          ? { location: { directory: state.locations.get(sessionID) ?? root } }
+          : state.info,
       ),
-    move: () => Promise.resolve(),
+    move: ({ sessionID, directory }) => {
+      state.locations.set(sessionID, directory)
+      return Promise.resolve()
+    },
     remove: () => Promise.resolve(),
   }
 }
@@ -125,6 +132,7 @@ export function repairSessionHarness(root: string) {
     info: modelInfo(root),
     worker,
     takeover: false,
+    locations: new Map(),
   }
   const create = mock<SessionApi["create"]>((input) => {
     const id = sessions.size ? `repair-role-${sessions.size}` : "repair-child"

@@ -42,7 +42,7 @@ Keep this table current per Change discipline.
 | Immediate stop control, background runs and auto-resume markers | `src/runControl.ts`, `src/backgroundRun.ts`, `src/tuiStop.ts`, `src/plugin.ts`; approval stops in `src/approvalControl.ts` |
 | Approved plan integrity and completion roll-up | `src/planRecord.ts`, `src/status.ts` |
 | In-run record repair and stopped-run baseline/edit recovery | `src/repair.ts`, `src/recover.ts`, `src/integrationEdits.ts` |
-| Model-led repair workflow | `src/repairAgent.ts`, `src/repairDriver.ts` |
+| Model-led repair workflow, including unapproved planning-batch repairs | `src/repairAgent.ts`, `src/repairDriver.ts`, `src/draftRepair.ts` |
 | Repository initialization (`/makina-init` scaffold, commit and session move) | `src/init.ts`, `src/initSession.ts` |
 | Factory settings and narrowly scoped config edits | `src/config.ts`, `src/configEdit.ts`, `src/configModelEdit.ts` |
 | Dashboard data, layout and TUI commands | `src/dashboard.ts`, `src/dashboardLayout.ts`, `src/dashboardTree.ts`, `src/dashboardWaves.ts`, `src/dashboardTaskStatus.ts`, `src/tuiDashboard.tsx`, `src/tuiCommand.ts`, `src/tuiModel.ts` (role model pickers) |
