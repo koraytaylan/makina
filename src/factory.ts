@@ -1,4 +1,5 @@
 import { join } from "node:path"
+import { recordNote, writeAttemptRecord } from "./attemptRecord.ts"
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
 import {
   acquireLock,
@@ -6,6 +7,7 @@ import {
   loadCheckpoint,
   planBranchName,
   saveCheckpoint,
+  slugDir,
 } from "./checkpoint.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
 import {
@@ -158,7 +160,7 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     const admission = await admissionDecision(deps, monitor.controller.signal)
     if (admission.kind === "refused") {
       await abandonAdmission(deps, monitor, release)
-      return admission
+      return { kind: "refused", message: await recordedAdmissionRefusal(deps, admission.message) }
     }
     runDeps = await admitLockedRun(deps, admission.roleDeps, monitor, sessions)
   } catch (error) {
@@ -264,6 +266,20 @@ function reservedTaskIdRefusal(plan: Plan): string | undefined {
   const task = plan.tasks.find((candidate) => candidate.id === INTEGRATION_CHECKOUT_NAME)
   if (!task) return
   return `refused: task ${task.file} uses the reserved id "${INTEGRATION_CHECKOUT_NAME}", which names the run's integration checkout; rename the task id before implementation`
+}
+
+/**
+ * An admission refusal, recorded under the plan so its reason outlives the chat
+ * session that reported it; a failed record write is appended to the refusal.
+ */
+async function recordedAdmissionRefusal(deps: FactoryDeps, message: string): Promise<string> {
+  const note = await recordNote(() =>
+    writeAttemptRecord(join(slugDir(deps.root, deps.plan.slug), "admissions"), {
+      phase: "refused",
+      reason: message,
+    }),
+  )
+  return `${message}${note}`
 }
 
 /** Dispose the monitor and release the lock of a run that was never admitted. */

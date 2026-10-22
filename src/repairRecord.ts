@@ -1,27 +1,11 @@
-import { randomUUID } from "node:crypto"
-import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
+import { recordNote, writeAttemptRecord } from "./attemptRecord.ts"
 import { factoryDir } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 
-/** Durable records of repair attempts under the factory state, so a refusal or outcome outlives its chat. */
-
-/**
- * Durable record of one repair attempt: every admission refusal, terminal outcome and
- * driver error is written under the factory state, so its reason outlives the chat.
- */
-export async function recordRepairAttempt(
-  root: string,
-  record: Record<string, unknown>,
-): Promise<void> {
-  const directory = join(factoryDir(root), "repairs")
-  await mkdir(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-  await writeFileAtomic(
-    join(directory, `${randomUUID()}.json`),
-    `${JSON.stringify({ ...record, at: new Date().toISOString() }, null, 2)}\n`,
-    { mode: PRIVATE_FILE_MODE, durable: true },
-  )
+/** Durable record of one repair attempt under the factory state. */
+export function recordRepairAttempt(root: string, record: Record<string, unknown>): Promise<void> {
+  return writeAttemptRecord(join(factoryDir(root), "repairs"), record)
 }
 
 /** The record phase of a terminal outcome. */
@@ -32,12 +16,9 @@ export function outcomePhase(ok: boolean): string {
   return "failed"
 }
 
-/** Record an outcome; a write failure is returned as a note, never allowed to hide the outcome. */
+/** Record an outcome; a failed write is returned as a note, never allowed to hide the outcome. */
 export function recordOutcome(root: string, record: Record<string, unknown>): Promise<string> {
-  return recordRepairAttempt(root, record).then(
-    () => "",
-    (persist: unknown) => `\nRepair record could not be written: ${errorMessage(persist)}`,
-  )
+  return recordNote(() => recordRepairAttempt(root, record))
 }
 
 /** The error with a note appended to its message, keeping the original as its cause. */

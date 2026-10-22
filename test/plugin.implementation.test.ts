@@ -18,6 +18,7 @@ import {
   acquireLock,
   LOCK_STALE_MS,
   requestStop,
+  slugDir,
   stopRequestPath,
   stopRequestReason,
 } from "../src/checkpoint.ts"
@@ -888,6 +889,22 @@ test("a refused auto-resume names its cause to the invoking conversation", async
     "The saved run is preserved; resume it manually with /makina-implement docs/plans/0001-result.",
   )
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+})
+
+test("a refused implementation admission is durably recorded under its plan with the same reason", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  await writeFile(join(root, "stray.txt"), "uncommitted\n")
+  await command(api)
+  expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
+  const directory = join(slugDir(root, RESULT_SLUG), "admissions")
+  const records = readdirSync(directory)
+  expect(records).toHaveLength(1)
+  const record = JSON.parse(await readFile(join(directory, records[0] ?? ""), "utf8"))
+  expect(record).toMatchObject({ phase: "refused" })
+  expect(record.reason).toContain("the working tree is not clean")
+  expect(resumeNotice(api)).toContain(record.reason)
 })
 
 test("a factory-returned auto-resume refusal names its cause once", async () => {
