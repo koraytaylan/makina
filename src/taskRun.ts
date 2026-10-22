@@ -71,7 +71,12 @@ import {
   reviewBriefPacket,
   verdictRetryPacket,
 } from "./prompts.ts"
-import { taskReviewDiff } from "./reviewDiff.ts"
+import {
+  AmbiguousReviewBaseline,
+  restartTaskBranch,
+  reviewBaseline,
+  taskReviewDiff,
+} from "./reviewDiff.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import {
   type PromptOptions,
@@ -340,9 +345,56 @@ async function prepareTask(deps: FactoryDeps, options: TaskRunOptions): Promise<
   tstate.branch = context.taskBranch
   await saveCheckpoint(root, checkpoint)
   await attachTaskWorktree(context)
+  await ensureReviewableBaseline(context)
   await claimTask(context)
   context.instructions = await collectInstructionFiles(context.worktree, task.touches)
   return context
+}
+
+/**
+ * Restart a task branch whose history cannot form one review baseline with the
+ * plan tip, before any role runs. Repaired plans reattach branches that merged
+ * an older lineage and a newer base; those bases conflict outside the plan
+ * record, so review would fail only after the developer had finished. The
+ * branch's prior commits (and any uncommitted work) stay on a preserved ref,
+ * and the task restarts from the plan tip with fresh retry counters.
+ */
+async function ensureReviewableBaseline(context: TaskRunContext): Promise<void> {
+  const { deps, checkpoint, task, worktree, tstate, serialized } = context
+  const { root, plan, log } = deps
+  try {
+    await reviewBaseline(worktree, { planBranch: checkpoint.planBranch, planPath: plan.relPath })
+    return
+  } catch (error) {
+    if (!(error instanceof AmbiguousReviewBaseline)) {
+      throw error
+    }
+  }
+  const planTip = await serialized(() => branchHead(root, checkpoint.planBranch))
+  const prior = await restartTaskBranch({
+    root,
+    worktree,
+    planTip,
+    preservedRef: (oid) => `refs/makina/preserved/${plan.slug}/${task.id}/${oid}`,
+    message: `chore: preserve task ${task.id} before restart`,
+  })
+  Object.assign(tstate, {
+    stage: "registered",
+    transientRetries: 0,
+    gateAttempts: 0,
+    gateFailureFingerprint: undefined,
+    reviewAttempts: 0,
+    mergeAttempts: 0,
+    developerFailureCount: 0,
+    developerFailures: undefined,
+    implementation: undefined,
+    architectTakenOver: false,
+    failureReason: undefined,
+  })
+  await saveCheckpoint(root, checkpoint)
+  log(
+    `task ${task.id}: restarted from ${shortOid(planTip)} because its review baseline was ambiguous; prior commits preserved at refs/makina/preserved/${plan.slug}/${task.id}/${prior}`,
+  )
 }
 
 /**

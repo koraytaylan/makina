@@ -1,45 +1,20 @@
 import { executionPath } from "./executionContract.ts"
 import {
   branchHead,
+  commitAll,
   commitTree,
   diffOmittingLockfiles,
   exitFailure,
   git,
+  gitOk,
   isLockfile,
   mergeTree,
   NO_MERGE_BASE_EXIT_CODE,
   revParse,
+  statusClean,
 } from "./git.ts"
 import { inPathTree, PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { foldSequentially } from "./sequential.ts"
-
-/** A pinned, complete implementation diff; protected plan records are independently restored and verified. */
-export interface TaskReviewDiff {
-  head: string
-  base: string
-  bases: string[]
-  diff: string
-}
-
-/**
- * Combine ALL best ancestors, never guess a smaller diff or filter changes to the worker's touches hints.
- * The integration side is the local branch `planBranch` by its full ref, so a same-named tag never replaces it.
- */
-export async function taskReviewDiff(
-  worktree: string,
-  input: { planBranch: string; planPath: string; head?: string },
-): Promise<TaskReviewDiff> {
-  const { planBranch, planPath } = input
-  if (!(executionPath(planPath) && planPath.startsWith(`${PLAN_RECORDS_ROOT}/`)))
-    throw new Error("Review requires a safe published plan record path")
-  const head = await revParse(worktree, input.head ?? "HEAD")
-  const integration = await branchHead(worktree, planBranch)
-  const bases = await mergeBases(worktree, integration, head)
-  const base = await foldSequentially(bases.slice(1), bases[0]!, (left, right) =>
-    mergeReviewBases(worktree, left, right, planPath),
-  )
-  return { head, base, bases, diff: await diffOmittingLockfiles(worktree, base, head, [planPath]) }
-}
 
 /**
  * Every best common ancestor of `left` and `right`, sorted.
@@ -70,7 +45,7 @@ async function mergeReviewBases(
     code !== 0 &&
     (!conflicts.length || conflicts.some((path) => !omittedReviewPath(path, planPath)))
   ) {
-    throw new Error(
+    throw new AmbiguousReviewBaseline(
       `Cannot construct an unambiguous review baseline from inherited changes: ${conflicts.join(", ")}`,
     )
   }
@@ -79,4 +54,87 @@ async function mergeReviewBases(
 
 function omittedReviewPath(path: string, planPath: string): boolean {
   return inPathTree(path, planPath) || isLockfile(path)
+}
+
+/** A pinned, complete implementation diff; protected plan records are independently restored and verified. */
+export interface TaskReviewDiff {
+  head: string
+  base: string
+  bases: string[]
+  diff: string
+}
+
+/**
+ * Raised when the best common ancestors of a review cannot be combined into one
+ * baseline without a conflict outside the plan record, so no review diff exists.
+ */
+export class AmbiguousReviewBaseline extends Error {}
+
+/** A review baseline: the virtual base every review diff is measured from, and the bases it merges. */
+export interface ReviewBaseline {
+  head: string
+  base: string
+  bases: string[]
+}
+
+/**
+ * Combine ALL best ancestors of the plan integration tip and `head` into one
+ * virtual base, without computing a diff; the review's provenance is this base.
+ * The integration side is the local branch `planBranch` by its full ref, so a same-named tag never replaces it.
+ * @throws {AmbiguousReviewBaseline} When the bases conflict outside the plan record.
+ */
+export async function reviewBaseline(
+  worktree: string,
+  input: { planBranch: string; planPath: string; head?: string },
+): Promise<ReviewBaseline> {
+  const { planBranch, planPath } = input
+  if (!(executionPath(planPath) && planPath.startsWith(`${PLAN_RECORDS_ROOT}/`)))
+    throw new Error("Review requires a safe published plan record path")
+  const head = await revParse(worktree, input.head ?? "HEAD")
+  const integration = await branchHead(worktree, planBranch)
+  const bases = await mergeBases(worktree, integration, head)
+  const base = await foldSequentially(bases.slice(1), bases[0]!, (left, right) =>
+    mergeReviewBases(worktree, left, right, planPath),
+  )
+  return { head, base, bases }
+}
+
+/**
+ * Move a task branch's worktree onto `planTip` after preserving every commit it
+ * held, including uncommitted work, under `preservedRef`. Nothing is discarded:
+ * the old head stays reachable from the ref, so the restart is recoverable.
+ * @returns The prior head that `preservedRef` now names.
+ */
+export async function restartTaskBranch(input: {
+  root: string
+  worktree: string
+  planTip: string
+  preservedRef: (prior: string) => string
+  message: string
+}): Promise<string> {
+  const { root, worktree, planTip } = input
+  if (!(await statusClean(worktree))) {
+    await commitAll(worktree, input.message, { withoutHooks: true })
+  }
+  const prior = await revParse(worktree, "HEAD")
+  await gitOk(root, ["update-ref", input.preservedRef(prior), prior])
+  await gitOk(worktree, ["reset", "--hard", planTip])
+  return prior
+}
+
+/**
+ * Combine ALL best ancestors, never guess a smaller diff or filter changes to the worker's touches hints.
+ * The integration side is the local branch `planBranch` by its full ref, so a same-named tag never replaces it.
+ */
+export async function taskReviewDiff(
+  worktree: string,
+  input: { planBranch: string; planPath: string; head?: string },
+): Promise<TaskReviewDiff> {
+  const { head, base, bases } = await reviewBaseline(worktree, input)
+  return {
+    head,
+    base,
+    bases,
+    diff: await diffOmittingLockfiles(worktree, base, head, [input.planPath]),
+  }
 }

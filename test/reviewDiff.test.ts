@@ -3,7 +3,12 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { commitAll, diffOmittingLockfiles, git, gitOk, revParse } from "../src/git.ts"
-import { taskReviewDiff } from "../src/reviewDiff.ts"
+import {
+  AmbiguousReviewBaseline,
+  restartTaskBranch,
+  reviewBaseline,
+  taskReviewDiff,
+} from "../src/reviewDiff.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 const PLAN_PATH = "docs/plans/0001-review"
@@ -125,6 +130,34 @@ test("single-base histories retain the normal diff and unsafe record exclusions 
   await expect(
     taskReviewDiff(root, { planBranch: "plan", planPath: "docs/plans/../.." }),
   ).rejects.toThrow("safe published plan")
+})
+
+test("an unresolvable criss-cross baseline is refused, and restarting the branch preserves its work and yields one unique base", async () => {
+  const { root } = await fixture({ conflictingSource: true })
+  const prior = await revParse(root, "HEAD")
+  await expect(reviewBaseline(root, { planBranch: "plan", planPath: PLAN_PATH })).rejects.toThrow(
+    AmbiguousReviewBaseline,
+  )
+  await write(root, "unsaved.ts", "uncommitted developer work\n")
+  const planTip = await revParse(root, "plan")
+  const restarted = await restartTaskBranch({
+    root,
+    worktree: root,
+    planTip,
+    preservedRef: (oid) => `refs/makina/preserved/test/${oid}`,
+    message: "chore: preserve task before restart",
+  })
+  // The uncommitted work is committed first, so the preserved head is that commit atop the prior one.
+  expect(await revParse(root, `${restarted}^`)).toBe(prior)
+  expect(await revParse(root, "HEAD")).toBe(planTip)
+  expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
+  expect(await revParse(root, `refs/makina/preserved/test/${restarted}`)).toBe(restarted)
+  expect(await gitOk(root, ["show", `${restarted}:unsaved.ts`])).toBe(
+    "uncommitted developer work\n",
+  )
+  const baseline = await reviewBaseline(root, { planBranch: "plan", planPath: PLAN_PATH })
+  expect(baseline.bases).toEqual([planTip])
+  expect(baseline.base).toBe(planTip)
 })
 
 test("a tag sharing the plan branch's short name never replaces the integration side", async () => {
