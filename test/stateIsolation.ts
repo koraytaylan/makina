@@ -1,15 +1,24 @@
 /**
  * Test preload: every test process keeps its host state (attempt records, planning
  * records, locks) in a private scratch state home under the task cache, never in the
- * developer's own state, and removes it when the process exits.
+ * developer's own state. Stale homes from earlier processes are pruned at start, since
+ * bun test workers do not reliably run exit hooks.
  */
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import process from "node:process"
 
+const SECONDS_PER_MINUTE = 60
+const MILLISECONDS_PER_SECOND = 1000
+const MINUTES_PER_HOUR = 60
+/** Test homes older than an hour belong to finished processes. */
+const STALE_MS = MINUTES_PER_HOUR * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
 const cache = join(homedir(), ".cache", "makina-test-state")
 mkdirSync(cache, { recursive: true })
-const stateHome = mkdtempSync(join(cache, "run-"))
-process.env.XDG_STATE_HOME = stateHome
-process.on("exit", () => rmSync(stateHome, { recursive: true, force: true }))
+for (const name of readdirSync(cache)) {
+  const path = join(cache, name)
+  if (Date.now() - statSync(path).mtimeMs > STALE_MS) {
+    rmSync(path, { recursive: true, force: true })
+  }
+}
+Bun.env.XDG_STATE_HOME = mkdtempSync(join(cache, "run-"))
