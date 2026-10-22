@@ -7,6 +7,7 @@ import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { ToolContext, Info as ToolInfo } from "@opencode/plugin/promise/tool"
 import { approvalControlDir, liveApprovals } from "../src/approvalControl.ts"
+import { attemptRecordDirectory } from "../src/attemptRecord.ts"
 import {
   abortBackgroundRun,
   backgroundRunKey,
@@ -898,7 +899,7 @@ test("a refused implementation admission is durably recorded under its plan with
   await writeFile(join(root, "stray.txt"), "uncommitted\n")
   await command(api)
   expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
-  const directory = join(slugDir(root, RESULT_SLUG), "admissions")
+  const directory = attemptRecordDirectory(root, RESULT_SLUG, "admissions")
   const records = readdirSync(directory)
   expect(records).toHaveLength(1)
   const record = JSON.parse(await readFile(join(directory, records[0] ?? ""), "utf8"))

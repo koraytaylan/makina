@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { attemptRecordDirectory } from "../src/attemptRecord.ts"
 import { saveCheckpoint } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
 import { repairPacket } from "../src/prompts.ts"
@@ -244,7 +245,7 @@ test("a refused repair scope is reported and durably recorded with its reason", 
   await h.invoke("repair plans 50 and onwards")
   expect(lastNotice(h)).toContain("no published plan under docs/plans matches")
   expect(h.create).not.toHaveBeenCalled()
-  const directory = join(h.root, ".makina", "factory", "repairs")
+  const directory = attemptRecordDirectory(h.root, "repairs")
   const records = await readdir(directory)
   expect(records).toHaveLength(1)
   const record = JSON.parse(await readFile(join(directory, records[0] ?? ""), "utf8"))

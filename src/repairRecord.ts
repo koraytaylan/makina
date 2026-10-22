@@ -1,11 +1,9 @@
-import { join } from "node:path"
-import { recordNote, writeAttemptRecord } from "./attemptRecord.ts"
-import { factoryDir } from "./checkpoint.ts"
+import { attemptRecordDirectory, recordNote, writeAttemptRecord } from "./attemptRecord.ts"
 import { errorMessage } from "./errorMessage.ts"
 
 /** Durable record of one repair attempt under the factory state. */
 export function recordRepairAttempt(root: string, record: Record<string, unknown>): Promise<void> {
-  return writeAttemptRecord(join(factoryDir(root), "repairs"), record)
+  return writeAttemptRecord(attemptRecordDirectory(root, "repairs"), record)
 }
 
 /** The record phase of a terminal outcome. */

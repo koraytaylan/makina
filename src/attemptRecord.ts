@@ -3,11 +3,20 @@ import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import { errorMessage } from "./errorMessage.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
+import { makinaStateHome, repoKey } from "./stateHome.ts"
 
 /**
  * Durable, append-only records of factory attempts (repairs, implementation admissions),
  * so a refusal or outcome survives the chat session that reported it.
  */
+
+/**
+ * Where a repository's attempt records live: per-user host state, never the checkout, so a
+ * refused attempt leaves the repository's files, index and history exactly as they were.
+ */
+export function attemptRecordDirectory(root: string, ...parts: string[]): string {
+  return join(makinaStateHome(), "attempts", repoKey(root), ...parts)
+}
 
 /** Write one attempt record as a new, uniquely named file in `directory`, with its timestamp. */
 export async function writeAttemptRecord(

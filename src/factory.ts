@@ -1,5 +1,5 @@
 import { join } from "node:path"
-import { recordNote, writeAttemptRecord } from "./attemptRecord.ts"
+import { attemptRecordDirectory, recordNote, writeAttemptRecord } from "./attemptRecord.ts"
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
 import {
   acquireLock,
@@ -7,7 +7,6 @@ import {
   loadCheckpoint,
   planBranchName,
   saveCheckpoint,
-  slugDir,
 } from "./checkpoint.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
 import {
@@ -274,7 +273,7 @@ function reservedTaskIdRefusal(plan: Plan): string | undefined {
  */
 async function recordedAdmissionRefusal(deps: FactoryDeps, message: string): Promise<string> {
   const note = await recordNote(() =>
-    writeAttemptRecord(join(slugDir(deps.root, deps.plan.slug), "admissions"), {
+    writeAttemptRecord(attemptRecordDirectory(deps.root, deps.plan.slug, "admissions"), {
       phase: "refused",
       reason: message,
     }),
