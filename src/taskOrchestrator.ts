@@ -138,9 +138,16 @@ function taskRequest(input: unknown): { action: "advance" | "architect"; instruc
     throw new Error("refused: task action must be advance or architect")
   }
   const instructions = request.instructions ?? ""
-  if (typeof instructions !== "string" || instructions.length > TASK_INSTRUCTIONS_LIMIT) {
+  const remedy =
+    "; the host already forwards the complete failure history and role evidence, so send only a short corrective direction, never pasted reports, logs or code (code belongs in the checkout)"
+  if (typeof instructions !== "string") {
     throw new Error(
-      `refused: task instructions must be a string of at most ${TASK_INSTRUCTIONS_LIMIT} characters`,
+      `refused: task instructions must be a string of at most ${TASK_INSTRUCTIONS_LIMIT} characters${remedy}`,
+    )
+  }
+  if (instructions.length > TASK_INSTRUCTIONS_LIMIT) {
+    throw new Error(
+      `refused: task instructions must be a string of at most ${TASK_INSTRUCTIONS_LIMIT} characters (received ${instructions.length})${remedy}`,
     )
   }
   return { action: request.action, instructions }
@@ -264,9 +271,9 @@ async function driveBoundTask(entry: ActiveTask) {
 Call makina_task with action="advance" to run the next host-authorized stage, then read its evidence and call it again until done=true; remain in this model/tool loop and do not end your turn before a terminal result.
 The tool spawns and awaits YOUR developer/reviewer children, runs gates, and lands accepted work; the main chat only schedules tasks and waits for your final report.
 Before a developer pass, optionally call makina_task with action="architect" and a focused question for one read-only architecture consultation.
-When a developer fails, read its reason, attempted approaches, and failed checks; include that evidence and a specific corrective direction in instructions for the fresh developer, never blindly repeat the previous request.
+When a developer fails, read its reason, attempted approaches, and failed checks, then send a specific corrective direction in instructions for the fresh developer, never blindly repeat the previous request; never copy that evidence, reports, logs or code into instructions, because the host forwards the complete failure history on every retry.
 The host retains and forwards the complete failure history on every retry; stage="architect" means action="advance" delegates implementation directly to the assigned architect (from the start for architect-owned packets, immediately for reported plan/authority blockers, repeated/deadline gate failures or exhausted review delivery, or after developer retries for takeover), who must address the task itself rather than advise or spawn another developer. Architect authority permits in-scope resolution, never silent plan amendments, model substitution, self-approval or gate bypass; a genuinely contradictory contract must stop with evidence for authorized stopped-run repair.
-Use instructions to focus each role on the approved packet and actual findings; never implement, edit, run shell commands, spawn native subagents, or claim acceptance yourself.
+Keep instructions to a short focus on the approved packet and actual findings, at most ${TASK_INSTRUCTIONS_LIMIT} characters; never implement, edit, run shell commands, spawn native subagents, or claim acceptance yourself.
 After done=true, report the verified outcome concisely upwards and stop; do not rerun a terminal task.
 
 # Initial stage

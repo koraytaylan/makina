@@ -1293,7 +1293,8 @@ function addTaskTool(editor: ToolEditor, api: SessionApi): void {
         instructions: {
           type: "string",
           maxLength: TASK_INSTRUCTIONS_LIMIT,
-          description: "Focused worker instructions, or a question for the architect",
+          description:
+            "A short corrective direction for the worker, or a brief question for the architect; never paste reports, logs or code, since the host forwards the evidence itself",
         },
       },
       required: ["action"],

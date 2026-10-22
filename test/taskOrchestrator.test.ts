@@ -137,7 +137,9 @@ test("the task orchestrator's own model invokes its scoped tool and returns the 
   expect(actions).toEqual(["Prove the approved task."])
   expect(h.prompts[0]?.text).toContain("do not end your turn before a terminal result")
   expect(h.prompts[0]?.text).toContain(h.task.brief)
-  expect(h.prompts[0]?.text).toContain("include that evidence and a specific corrective direction")
+  expect(h.prompts[0]?.text).toContain(
+    "never copy that evidence, reports, logs or code into instructions",
+  )
   expect(h.prompts[0]?.text).toContain('stage="architect" means action="advance"')
   expect(h.interrupted).toEqual(["orchestrator"])
   await expect(
@@ -393,6 +395,31 @@ test.each([
     h.task,
     driver(() => {
       advances++
+      return Promise.resolve(COMPLETE)
+    }),
+  )
+  expect(advances).toBe(1)
+})
+
+test("oversized task instructions are refused with their length and the remedy, never forwarded", async () => {
+  let advances = 0
+  const h = fixture(async (_text, id) => {
+    await expect(
+      executeTaskAction(
+        id,
+        { action: "advance", instructions: "x".repeat(OVERSIZED_INSTRUCTIONS) },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(
+      `refused: task instructions must be a string of at most 4000 characters (received ${OVERSIZED_INSTRUCTIONS}); the host already forwards the complete failure history`,
+    )
+    await executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    return "done"
+  })
+  await driveTaskOrchestrator(
+    h.task,
+    driver(() => {
+      advances += 1
       return Promise.resolve(COMPLETE)
     }),
   )
