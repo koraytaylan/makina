@@ -160,15 +160,33 @@ function planRecordRules(plan: Plan): PermissionRule[] {
   ]
 }
 
-/** Developers build, but never edit the plan record and never write git history. */
-export function developerRules(plan: Plan): PermissionRule[] {
+/**
+ * Developers build, but never edit the plan record and never write git history.
+ * A developer of a known task edits only that task's exact touches: a junior task
+ * is bounded to the files it names, so any other edit is refused by the host.
+ */
+export function developerRules(plan: Plan, task?: Task): PermissionRule[] {
   return [
     { action: "*", resource: "*", effect: "deny" },
-    ...["read", "grep", "glob", "edit", "execute", "external_directory"].map(
+    ...["read", "grep", "glob", "execute", "external_directory"].map(
       (action): PermissionRule => ({ action, resource: "*", effect: "allow" }),
     ),
+    ...taskEditRules(task),
     ...ROLE_TOOL_RULES,
     ...planRecordRules(plan),
+  ]
+}
+
+/** Edits allowed everywhere without a task; with one, denied everywhere except its exact touches. */
+function taskEditRules(task: Task | undefined): PermissionRule[] {
+  if (task === undefined) {
+    return [{ action: "edit", resource: "*", effect: "allow" }]
+  }
+  return [
+    { action: "edit", resource: "*", effect: "deny" },
+    ...task.touches.map(
+      (touch): PermissionRule => ({ action: "edit", resource: touch, effect: "allow" }),
+    ),
   ]
 }
 

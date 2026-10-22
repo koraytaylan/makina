@@ -10,8 +10,11 @@ import {
   repairCommandPrefixPattern,
 } from "../src/patterns.ts"
 import {
+  juniorTaskIssues,
   landedTaskUpdates,
   loadPlan,
+  MAX_TASK_BODY_CHARACTERS,
+  MAX_TASK_TOUCHES,
   normalizePlanStatus,
   packetFilenameId,
   readFrontmatter,
@@ -26,6 +29,7 @@ import {
   type PacketFile,
   packetBody,
   packetFrontmatter,
+  taskFixture,
   writePlanDirectory,
 } from "./planFixture.ts"
 
@@ -950,4 +954,32 @@ describe("authoring holds packet filenames to the strict id grammar", () => {
     expect(structural.plan?.tasks.map((loaded) => loaded.id)).toEqual(["-a-"])
     expect(packetFilenameId("0101--a-.md")).toBe("-a-")
   })
+})
+
+test("junior-task bounds refuse broad, globbed, directory and oversized task packets", () => {
+  const broad = taskFixture({
+    id: "broad",
+    touches: ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts", "g.ts"],
+  })
+  const globbed = taskFixture({ id: "globbed", touches: ["src/*.ts"] })
+  const directory = taskFixture({ id: "directory", touches: ["src/core/"] })
+  const oversized = taskFixture({ id: "oversized", body: "x".repeat(MAX_TASK_BODY_CHARACTERS + 1) })
+  const exact = taskFixture({
+    id: "exact",
+    touches: ["src/a.ts"],
+    body: "x".repeat(MAX_TASK_BODY_CHARACTERS),
+  })
+  expect(juniorTaskIssues([exact])).toEqual([])
+  expect(juniorTaskIssues([broad])).toEqual([
+    `task 'broad' claims 7 touches — more than ${MAX_TASK_TOUCHES} is too broad for one developer; split it`,
+  ])
+  expect(juniorTaskIssues([globbed])).toEqual([
+    "task 'globbed' touch 'src/*.ts' is not one exact file; name each file the task edits",
+  ])
+  expect(juniorTaskIssues([directory])).toEqual([
+    "task 'directory' touch 'src/core/' is not one exact file; name each file the task edits",
+  ])
+  expect(juniorTaskIssues([oversized])).toEqual([
+    `task 'oversized' body is ${MAX_TASK_BODY_CHARACTERS + 1} characters — more than ${MAX_TASK_BODY_CHARACTERS} is too much for one developer; split it`,
+  ])
 })

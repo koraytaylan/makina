@@ -6,6 +6,7 @@ import { errorMessage } from "../src/errorMessage.ts"
 import {
   clearRunActivity,
   compactFindings,
+  developerRules,
   type FactoryDeps,
   finishAfterTurn,
   IntegrationReviewStoppedError,
@@ -29,10 +30,10 @@ import { gitOk } from "../src/git.ts"
 import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
 import { parentAbortCause } from "../src/runControl.ts"
 import { type SessionApi, SessionLostError, SessionNoReplyError } from "../src/sessions.ts"
-import type { Checkpoint, FactoryConfig } from "../src/types.ts"
+import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
 import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
-import { architectScopeDeps } from "./planFixture.ts"
+import { architectScopeDeps, taskFixture } from "./planFixture.ts"
 import { retainingSessionApi } from "./sessionApi.ts"
 
 const scratch = scratchDirectories("makina-factory-context-")
@@ -527,4 +528,31 @@ test("a stop observed before an architect scope spawns its session never spawns 
   })
   await expect(cancelled).rejects.toBe(sibling)
   expect(events).toEqual([])
+})
+
+test("a developer of a known task may edit only that task's exact touches, never the plan record", () => {
+  const plan = {
+    slug: "0001-scope",
+    relPath: "docs/plans/0001-scope",
+    tasks: [],
+  } as unknown as Plan
+  const task = taskFixture({ touches: ["src/a.ts", "src/b.ts"] })
+  const rules = developerRules(plan, task)
+  const edits = rules.filter((rule) => rule.action === "edit")
+  expect(edits.filter((rule) => rule.effect === "allow").map((rule) => rule.resource)).toEqual([
+    "src/a.ts",
+    "src/b.ts",
+  ])
+  expect(edits).toContainEqual({ action: "edit", resource: "*", effect: "deny" })
+  expect(rules.at(-1)).toEqual({
+    action: "edit",
+    resource: "**/docs/plans/0001-scope/**",
+    effect: "deny",
+  })
+  // Without a task there is no per-file scope, so the plan-level edit allowance stays.
+  expect(developerRules(plan).filter((rule) => rule.action === "edit")).toContainEqual({
+    action: "edit",
+    resource: "*",
+    effect: "allow",
+  })
 })

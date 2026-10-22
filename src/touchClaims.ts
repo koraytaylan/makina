@@ -72,3 +72,28 @@ export function touchesOverlap(left: string, right: string): boolean {
     globCovers(right, left)
   )
 }
+
+/**
+ * Whether a claim names exactly one file: no glob metacharacter and no directory
+ * form, so a developer's edit scope is that file and nothing wider.
+ */
+export function isExactFileTouch(touch: string): boolean {
+  if (GLOB_CHARACTER_PATTERN.test(touch) || TRAILING_SLASHES_PATTERN.test(touch)) {
+    return false
+  }
+  return canonicalTouch(touch) !== REPOSITORY_ROOT
+}
+
+/**
+ * The changed paths no exact task touch claims, excluding paths the host protects
+ * itself (`exempt`). Each path is compared canonically, and the result is sorted.
+ */
+export function unclaimedChanges(
+  changed: readonly string[],
+  touches: readonly string[],
+  exempt: (path: string) => boolean,
+): string[] {
+  const claimed = new Set(touches.map(canonicalTouch))
+  const outside = changed.filter((path) => !(exempt(path) || claimed.has(canonicalTouch(path))))
+  return [...new Set(outside)].sort()
+}

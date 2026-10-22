@@ -44,8 +44,11 @@ import {
   branchHead,
   type CleanupStep,
   commitAll,
+  diffNameOnly,
   git,
   gitOk,
+  isLockfile,
+  MAKINA_DIR,
   mergeBranch,
   resolveRevision,
   revParse,
@@ -53,13 +56,14 @@ import {
   serializedWorktree,
   shortOid,
   statusClean,
+  uncommittedPaths,
 } from "./git.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { landedTaskUpdates } from "./plan.ts"
 import { architectTaskChecks, taskChecks } from "./planChecks.ts"
-import { PLAN_ARCHITECTURE_DOCUMENT, PLAN_SCOPE_DOCUMENT } from "./planPaths.ts"
+import { inPathTree, PLAN_ARCHITECTURE_DOCUMENT, PLAN_SCOPE_DOCUMENT } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import {
   architectTakeoverPacket,
@@ -97,10 +101,14 @@ import {
   TaskOrchestratorFailure,
   type TaskProgress,
 } from "./taskOrchestrator.ts"
+import { unclaimedChanges } from "./touchClaims.ts"
 import {
   DEFAULT_FINDING_SEVERITY,
   type DeveloperFailure,
   type Gate,
+  type PermissionRule,
+  type Plan,
+  type Task,
   type TaskCheckpoint,
   type Verdict,
 } from "./types.ts"
@@ -568,7 +576,7 @@ async function developTask(
       title: `${role === "architect" ? "Architect" : "Developer"}: ${task.file}${titleSuffix ?? (role === "architect" && task.role !== "architect" ? " — takeover" : "")}`,
       directory: worktree,
       agent: "build",
-      permissions: role === "architect" ? implementingArchitectRules() : developerRules(plan),
+      permissions: implementationPermissions(role, plan, task),
       verification: implementationChecks(context, role),
       unrestrictedVerification: role === "architect",
       model,
@@ -1080,6 +1088,41 @@ async function advanceTaskReview(
  * build output excepted) turns the sweep into a failed proof, so gate-produced
  * edits are never committed as the reviewed snapshot.
  */
+/** Architect implementation keeps its authority; a developer is confined to its task's touches. */
+function implementationPermissions(role: string, plan: Plan, task: Task): PermissionRule[] {
+  if (role === "architect") {
+    return implementingArchitectRules()
+  }
+  return developerRules(plan, task)
+}
+
+/**
+ * Changes a developer made outside its task's exact touches, against the review
+ * baseline plus the uncommitted checkout. The plan record, Makina's own state and
+ * lockfiles are host-protected and never count. Architect takeover is exempt: an
+ * architect owns the implementation it takes over.
+ */
+async function outOfScopeChanges(context: TaskRunContext): Promise<string[]> {
+  const { deps, checkpoint, task, worktree, tstate } = context
+  if (tstate.architectTakenOver) {
+    return []
+  }
+  const { base } = await reviewBaseline(worktree, {
+    planBranch: checkpoint.planBranch,
+    planPath: deps.plan.relPath,
+  })
+  const changed = [
+    ...(await diffNameOnly(worktree, [base, "HEAD"])),
+    ...(await uncommittedPaths(worktree)),
+  ]
+  return unclaimedChanges(
+    changed,
+    task.touches,
+    (path) =>
+      inPathTree(path, deps.plan.relPath) || inPathTree(path, MAKINA_DIR) || isLockfile(path),
+  )
+}
+
 async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   const { config } = context.deps
   const { tstate, checkpoint, worktree } = context
@@ -1099,6 +1142,13 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   if (recordsDirty || (await revParse(worktree, "HEAD")) !== gateHead) {
     await restorePlanRecord(worktree, context.deps.plan.relPath)
     throw new Error("Task gate changed the approved plan record; its proof is invalid")
+  }
+  const outside = await outOfScopeChanges(context)
+  if (outside.length > 0) {
+    results.push({
+      passed: false,
+      output: `Changes outside this task's touches are refused: ${outside.join(", ")}. Edit only the exact files in touches (${context.task.touches.join(", ")}); a task that needs another file is under-scoped, so report it as a blocker.`,
+    })
   }
   // Each executed gate already fails itself on a checkout change; this sweep-wide check only
   // catches a change no gate was charged with, so one cause never yields two failures.

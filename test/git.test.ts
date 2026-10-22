@@ -28,6 +28,7 @@ import {
   showIfPresent,
   statusClean,
   tryRepositoryRoot,
+  uncommittedPaths,
   withDisposableScratchCheckout,
   withDisposableWorktree,
   writeBlob,
@@ -570,4 +571,19 @@ test("hasStagedChanges reports only index changes under the named path", async (
   expect(await hasStagedChanges(root, "record")).toBe(false)
   await gitOk(root, ["add", "--", "record"])
   expect(await hasStagedChanges(root, "record")).toBe(true)
+})
+
+test("uncommitted paths are listed NUL-delimited, untracked and spaced names included", async () => {
+  const root = await scratchDirectory()
+  await initTestRepository(root)
+  await writeFile(join(root, "tracked.ts"), "one\n")
+  await commitAll(root, "test: tracked baseline")
+  await writeFile(join(root, "tracked.ts"), "two\n")
+  await writeFile(join(root, "new file é.ts"), "new\n")
+  await mkdir(join(root, "nested"), { recursive: true })
+  await writeFile(join(root, "nested", "inner.ts"), "inner\n")
+  const listed = await uncommittedPaths(root)
+  expect(listed.toSorted(compareCodeUnits)).toEqual(
+    ["new file é.ts", "nested/inner.ts", "tracked.ts"].toSorted(compareCodeUnits),
+  )
 })

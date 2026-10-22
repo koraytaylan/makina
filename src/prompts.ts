@@ -280,7 +280,7 @@ ${input.task.body.trim()}
 ${planContext(input.plan, input.worktree)}
 
 # Rules
-- The \`touches\` list is a hint, not a limit; stay within the task's intent.
+- ${touchesRule(architect)}
 - Make the Done when pass after finishing related edits; ${architect ? "run the necessary proof yourself or request any configured gate with makina_verify." : "use makina_verify to list and request its approved lightweight check."}
 ${architect ? architectExecutionRules() : developerExecutionRules()}
 - Do NOT run any git command that writes (add, commit, stash, branch, checkout, merge, rebase, reset, worktree) — the host owns the task branch and does the committing.
@@ -368,9 +368,18 @@ function sharedExecutionRules(): string {
 - Verify the expected named tests actually ran rather than accepting a zero-test success.`
 }
 
+/** The touches rule: architects may roam within intent, developers are held to their exact files. */
+function touchesRule(architect: boolean): string {
+  if (architect) {
+    return "The `touches` list is a hint, not a limit; stay within the task's intent."
+  }
+  return "Your edits are limited to the exact files in `touches`: the host refuses any other edit and fails the gate for any changed path outside them. A change that needs another file means the task is under-scoped; report it as a blocker."
+}
+
 /** Developer rules: edit-tool implementation plus the shared shell-free execution boundary. */
 function developerExecutionRules(): string {
   return `- Use read/grep/glob and edit tools for implementation; finish related edits before requesting the focused task proof.
+- Run every command in the foreground to completion within its timeout. Never start a background process, poll it, sleep, or wait on a job; a check you did not wait for is not evidence, and a report that a check is still running is a failure.
 ${sharedExecutionRules()}`
 }
 

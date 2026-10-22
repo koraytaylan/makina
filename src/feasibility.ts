@@ -1,7 +1,9 @@
+import { join } from "node:path"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { loadFactoryConfig, MODEL_ROLES, type ModelRole } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
+import { lstatIfPresent } from "./fsPath.ts"
 import {
   type CleanupFailure,
   currentBranch,
@@ -20,13 +22,13 @@ import {
   WITNESS_SCOPE,
 } from "./lifecycle.ts"
 import { noop } from "./noop.ts"
-import { loadPlan } from "./plan.ts"
+import { juniorTaskIssues, loadPlan } from "./plan.ts"
 import { pendingTasks, verificationIssue } from "./planChecks.ts"
 import { planDirPath } from "./planPaths.ts"
 import { verifyPlanRecordReadiness } from "./planRecord.ts"
 import { verifiedExecutionBaseline } from "./recover.ts"
 import { planStatusError } from "./status.ts"
-import type { Checkpoint, FactoryConfig, Plan } from "./types.ts"
+import type { Checkpoint, FactoryConfig, Plan, Task } from "./types.ts"
 
 const FEASIBILITY_SECTION = /^## Feasibility\s*\n([\s\S]*?)(?=^## |$(?![\s\S]))/mu
 const TABLE_COLUMNS = 4
@@ -338,6 +340,12 @@ export async function implementationPrecheck(
   }
   const dependencyError = await planStatusError(root, plan.slug, plan.dependsOn)
   if (dependencyError) return refused(dependencyError)
+  const bounds = await juniorBoundIssues(root, pendingTasks(plan))
+  if (bounds.length > 0) {
+    return refused(
+      `refused: pending tasks exceed the junior-task bounds: ${bounds.join("; ")}; re-plan them as smaller tasks with exact file touches`,
+    )
+  }
   const saved = await loadCheckpoint(root, plan.slug)
   if ((!saved || saved.phase === "landed") && pendingTasks(plan).length === 0) {
     return {
@@ -346,6 +354,30 @@ export async function implementationPrecheck(
     }
   }
   return { kind: "proceed", saved }
+}
+
+/**
+ * Junior-task bound violations among tasks about to run: the authored bounds, plus
+ * any touch that names an existing directory rather than one file.
+ */
+async function juniorBoundIssues(root: string, tasks: readonly Task[]): Promise<string[]> {
+  const directories = await Promise.all(
+    tasks.flatMap((task) => task.touches.map((touch) => existingDirectoryIssue(root, task, touch))),
+  )
+  return [...juniorTaskIssues(tasks), ...directories.filter((issue) => issue !== undefined)]
+}
+
+/** A touch that names an existing directory rather than one file, if it does. */
+async function existingDirectoryIssue(
+  root: string,
+  task: Task,
+  touch: string,
+): Promise<string | undefined> {
+  const stat = await lstatIfPresent(join(root, touch))
+  if (stat?.isDirectory()) {
+    return `task '${task.id}' touch '${touch}' is an existing directory; name its files`
+  }
+  return undefined
 }
 
 /**

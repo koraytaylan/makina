@@ -25,7 +25,7 @@ import {
 } from "./planPaths.ts"
 import { isPlainRecord } from "./record.ts"
 import { dependencyAncestors } from "./taskGraph.ts"
-import { canonicalTouch, REPOSITORY_ROOT, touchesOverlap } from "./touchClaims.ts"
+import { canonicalTouch, isExactFileTouch, REPOSITORY_ROOT, touchesOverlap } from "./touchClaims.ts"
 import {
   isImplementationRole,
   isTaskKind,
@@ -47,6 +47,10 @@ class PlanError extends Error {}
 export const INTEGRATION_CHECKOUT_NAME = "plan"
 
 const MAX_TASK_STEPS = 6
+/** Most files one task may claim; a larger claim is several tasks. */
+export const MAX_TASK_TOUCHES = 6
+/** Longest task body a junior developer can hold in one pass, in UTF-16 code units. */
+export const MAX_TASK_BODY_CHARACTERS = 8000
 const MINIMUM_DONE_WHEN_LENGTH = 8
 /** Every frontmatter key the task packet contract defines; anything else is an authoring typo. */
 const TASK_KEYS = new Set([
@@ -735,6 +739,9 @@ function taskGrainIssues(task: Task, authoring: boolean): string[] {
   if (task.kind === "chore") {
     return issues
   }
+  if (authoring) {
+    issues.push(...juniorTaskIssues([task]))
+  }
   for (const touch of task.touches) {
     if (touch.includes("/**") || (authoring && isWholeRepositoryClaim(touch))) {
       issues.push(
@@ -749,6 +756,36 @@ function taskGrainIssues(task: Task, authoring: boolean): string[] {
     )
   }
   return issues
+}
+
+/**
+ * The junior-task bounds that let a developer stay inside one task: a bounded
+ * body, a few touches, and each touch naming one exact file (never a glob or a
+ * directory). Applied when authoring a plan and again before implementation
+ * admission, so tasks that exceed them are split or repaired before any run.
+ */
+export function juniorTaskIssues(tasks: readonly Task[]): string[] {
+  return tasks.flatMap((task) => {
+    const issues: string[] = []
+    if (task.touches.length > MAX_TASK_TOUCHES) {
+      issues.push(
+        `task '${task.id}' claims ${task.touches.length} touches — more than ${MAX_TASK_TOUCHES} is too broad for one developer; split it`,
+      )
+    }
+    for (const touch of task.touches) {
+      if (!isExactFileTouch(touch)) {
+        issues.push(
+          `task '${task.id}' touch '${touch}' is not one exact file; name each file the task edits`,
+        )
+      }
+    }
+    if (task.body.length > MAX_TASK_BODY_CHARACTERS) {
+      issues.push(
+        `task '${task.id}' body is ${task.body.length} characters — more than ${MAX_TASK_BODY_CHARACTERS} is too much for one developer; split it`,
+      )
+    }
+    return issues
+  })
 }
 
 /** The first conflicting claim pair, compared exactly (structural) or canonically (authoring). */

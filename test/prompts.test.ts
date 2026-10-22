@@ -439,3 +439,10 @@ describe("collectInstructionFiles", () => {
     }
   })
 })
+
+test("developer packets confine edits to exact touches and forbid background waiting", () => {
+  const developer = developBriefPacket(input)
+  expect(developer).toContain("Your edits are limited to the exact files in `touches`")
+  expect(developer).toContain("Never start a background process")
+  expect(developer).not.toContain("The `touches` list is a hint, not a limit")
+})

@@ -151,6 +151,7 @@ depends_on: []
 gated: false
 touches:
   - src/mathmod.ts
+  - .gate-magic
 status: todo
 merged_as: ""
 ${PACKET_PROOF_LINE}---
@@ -621,6 +622,8 @@ async function buildRepo(
     join(root, "README.md"),
     "# mathmod\n\n## Quality gates\n\n- `bun run checks/verify-mathmod.ts` must pass (exit 0).\n",
   )
+  // The shared lockfile is the one file parallel tasks may both change, so conflicts stay reachable.
+  await writeFile(join(root, "bun.lock"), "lock base\n")
   await writeFile(
     join(root, ".makina", "factory.toml"),
     `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "${gateCommand === "true" ? "git diff --check" : gateCommand}"\n`,
@@ -5441,6 +5444,8 @@ async function writeDependencyFixture(
     join(root, "README.md"),
     "# mathmod\n\n## Quality gates\n\n- `bun run checks/verify-mathmod.ts` must pass (exit 0).\n",
   )
+  // The shared lockfile is the one file parallel tasks may both change, so conflicts stay reachable.
+  await writeFile(join(root, "bun.lock"), "lock base\n")
   await writeFile(
     join(root, ".makina", "factory.toml"),
     `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "bun run checks/verify-mathmod.ts"\n`,
@@ -6785,14 +6790,14 @@ test("parallel conflicts are replayed and staged by the host without losing task
       develop: async ({ prompt }) => {
         const reply = await devWork(prompt)
         await writeFile(
-          join(checkoutOf(prompt), "README.md"),
+          join(checkoutOf(prompt), "bun.lock"),
           `# ${prompt.includes("0101-") ? "mathmod" : "mathops"}\n`,
         )
         return reply
       },
       review: ACCEPT,
       resolve: async ({ prompt }) => {
-        await writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod and mathops\n")
+        await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod and mathops\n")
         return "Resolved without git writes."
       },
       integration: ACCEPT,
@@ -6825,7 +6830,7 @@ test(
         develop: async ({ prompt }) => {
           const reply = await devWork(prompt)
           await writeFile(
-            join(checkoutOf(prompt), "README.md"),
+            join(checkoutOf(prompt), "bun.lock"),
             `# ${prompt.includes("0101-") ? "mathmod" : "mathops"}\n`,
           )
           return reply
@@ -6839,7 +6844,7 @@ test(
           return verdictReply("ACCEPT")
         },
         resolve: async ({ prompt }) => {
-          await writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod and mathops\n")
+          await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod and mathops\n")
           return "Resolved without git writes."
         },
         integration: ACCEPT,
@@ -6867,7 +6872,7 @@ test.each(["report", "markers"])(
         develop: async ({ prompt }) => {
           const reply = await devWork(prompt)
           await writeFile(
-            join(checkoutOf(prompt), "README.md"),
+            join(checkoutOf(prompt), "bun.lock"),
             `# ${prompt.includes("0101-") ? "mathmod" : "mathops"}\n`,
           )
           return reply
@@ -6879,7 +6884,7 @@ test.each(["report", "markers"])(
               ? failedReport(
                   "Cannot reconcile the headings",
                   ["Inspected both headings"],
-                  ["Conflicting README.md headings remain"],
+                  ["Conflicting bun.lock headings remain"],
                 )
               : "Claimed to fix it but left the markers."
           expect(prompt).toContain("Address this task yourself")
@@ -6887,9 +6892,9 @@ test.each(["report", "markers"])(
           expect(prompt).toContain(
             failureKind === "report"
               ? "Cannot reconcile the headings"
-              : "Unresolved conflict markers remain in: README.md",
+              : "Unresolved conflict markers remain in: bun.lock",
           )
-          await writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod and mathops\n")
+          await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod and mathops\n")
           return "Resolved both headings; proof passes."
         },
         integration: ACCEPT,
@@ -6906,7 +6911,7 @@ test.each(["report", "markers"])(
           String(entry.title).includes("— conflict resolution · "),
       ),
     ).toHaveLength(1)
-    expect(await Bun.file(join(h.root, "README.md")).text()).toBe("# mathmod and mathops\n")
+    expect(await Bun.file(join(h.root, "bun.lock")).text()).toBe("# mathmod and mathops\n")
     expect(h.api.interrupted).toHaveLength(h.api.created.length)
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -6914,13 +6919,13 @@ test.each(["report", "markers"])(
 
 const PLAN_SLUG = "0001-add-math-module"
 
-/** Two independent tasks whose README edits conflict when the second one lands. */
+/** Two independent tasks whose lockfile edits conflict when the second one lands. */
 async function conflictingReadmeHarness(
   name: string,
   resolve: ScriptHandler,
   readme: (prompt: string) => Promise<void> = (prompt) =>
     writeFile(
-      join(checkoutOf(prompt), "README.md"),
+      join(checkoutOf(prompt), "bun.lock"),
       `# ${prompt.includes("0101-") ? "mathmod" : "mathops"}\n`,
     ),
 ): Promise<Harness> {
@@ -6950,14 +6955,14 @@ test(
     const h = await conflictingReadmeHarness("conflict-setext", async ({ prompt }) => {
       resolutions++
       await writeFile(
-        join(checkoutOf(prompt), "README.md"),
+        join(checkoutOf(prompt), "bun.lock"),
         "mathmod and mathops\n=======\n\nBoth modules.\n",
       )
       return "Resolved with a setext heading."
     })
     expect(await h.run()).toStartWith("completed:")
     expect(resolutions).toBe(1)
-    expect(await Bun.file(join(h.root, "README.md")).text()).toContain("=======\n")
+    expect(await Bun.file(join(h.root, "bun.lock")).text()).toContain("=======\n")
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -6970,17 +6975,17 @@ test(
       "conflict-delete",
       async ({ prompt }) => {
         resolutions++
-        await rm(join(checkoutOf(prompt), "README.md"), { force: true })
-        return "Resolved by deleting README.md."
+        await rm(join(checkoutOf(prompt), "bun.lock"), { force: true })
+        return "Resolved by deleting bun.lock."
       },
       (prompt) =>
         prompt.includes("0101-")
-          ? writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod revised\n")
-          : rm(join(checkoutOf(prompt), "README.md")),
+          ? writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod revised\n")
+          : rm(join(checkoutOf(prompt), "bun.lock")),
     )
     expect(await h.run()).toStartWith("completed:")
     expect(resolutions).toBe(1)
-    expect(await pathPresent(join(h.root, "README.md"))).toBe(false)
+    expect(await pathPresent(join(h.root, "bun.lock"))).toBe(false)
     const tasks = Object.values((await loadCheckpoint(h.root, PLAN_SLUG))?.tasks ?? {})
     expect(tasks.every((task) => (task.developerFailureCount ?? 0) === 0)).toBe(true)
   },
@@ -6994,7 +6999,7 @@ test(
       "conflict-lost-worker",
       async ({ prompt, ordinal }) => {
         if (ordinal === 1) throw new Error("Session.NotFoundError: conflict worker deleted")
-        await writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod and mathops\n")
+        await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod and mathops\n")
         return "Resolved without git writes."
       },
     )
@@ -7018,7 +7023,7 @@ test(
       resolve: async ({ prompt }) => {
         resolutions++
         if (resolutions === 2) throw new Error("Session.NotFoundError: conflict worker deleted")
-        await writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod resolved\n")
+        await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod resolved\n")
         return "Resolved without git writes."
       },
       integration: ACCEPT,
@@ -7038,7 +7043,7 @@ test(
             code: 1,
             stdout: "",
             stderr: "CONFLICT (simulated)",
-            conflicts: ["README.md"],
+            conflicts: ["bun.lock"],
           })
       }
       if (branch.startsWith("plan/") && planMerges <= 2)
@@ -7046,7 +7051,7 @@ test(
           code: 1,
           stdout: "",
           stderr: "CONFLICT (simulated)",
-          conflicts: ["README.md"],
+          conflicts: ["bun.lock"],
         })
       return originalMerge(cwd, branch, message)
     })
@@ -7085,7 +7090,7 @@ test(
             ["The contract forbids both"],
           )
         expect(prompt).toContain("Both headings are frozen by the contract")
-        await writeFile(join(checkoutOf(prompt), "README.md"), "# mathmod and mathops\n")
+        await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod and mathops\n")
         return "Resolved both headings within the contract."
       },
     )
@@ -7165,7 +7170,7 @@ async function simulateLandingConflicts(
     if (cwd === integration && isTaskLandingMerge(message)) {
       merges++
       await hooks.onPlanMerge?.(merges)
-      return { code: 1, stdout: "", stderr: "CONFLICT (simulated)", conflicts: ["README.md"] }
+      return { code: 1, stdout: "", stderr: "CONFLICT (simulated)", conflicts: ["bun.lock"] }
     }
     if (branch.startsWith("plan/")) {
       return hooks.replay
@@ -8297,3 +8302,31 @@ test("a task worker that switches its checkout to another branch fails closed be
   )
   expect(await lastBaseSubject(h.root)).not.toStartWith("chore: land plan")
 })
+
+test(
+  "a developer edit outside the task's exact touches fails the gate, and the retry removes it",
+  async () => {
+    const h = await harness("scope-gate", "true", {
+      develop: async ({ task, ordinal, prompt }) => {
+        if (task !== "0101-add-math-functions") {
+          return devWork(prompt)
+        }
+        if (ordinal === 1) {
+          await writeFile(join(checkoutOf(prompt), "notes.md"), "stray\n")
+          return devWork(prompt)
+        }
+        await rm(join(checkoutOf(prompt), "notes.md"), { force: true })
+        return devWork(prompt)
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    expect(await h.run()).toStartWith("completed:")
+    expect(
+      h.api.prompts.some((prompt) =>
+        prompt.includes("Changes outside this task's touches are refused: notes.md"),
+      ),
+    ).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)

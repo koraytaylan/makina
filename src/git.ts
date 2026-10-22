@@ -10,6 +10,7 @@ import { PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { noop } from "./noop.ts"
 import { createSerializer, forEachSequentially } from "./sequential.ts"
 
+const STATUS_PATH_OFFSET = 3
 const MAX_GIT_BUFFER_BYTES = 67_108_864
 /** Repository-relative directory holding Makina's local settings and runtime state. */
 export const MAKINA_DIR = ".makina"
@@ -680,6 +681,24 @@ export async function commitAll(
  */
 export async function diffNameOnly(cwd: string, args: readonly string[]): Promise<string[]> {
   return (await gitOk(cwd, ["diff", "--name-only", "-z", ...args])).split("\0").filter(Boolean)
+}
+
+/**
+ * Every path with an uncommitted change in the checkout, untracked files included,
+ * read NUL-delimited so no path is quoted, split or renamed by Git's porcelain output.
+ */
+export async function uncommittedPaths(cwd: string): Promise<string[]> {
+  const status = await gitOk(cwd, [
+    "status",
+    "--porcelain=v1",
+    "-z",
+    "--untracked-files=all",
+    "--no-renames",
+  ])
+  return status
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => entry.slice(STATUS_PATH_OFFSET))
 }
 
 /** Whether the index holds any change under `path` relative to `HEAD`. */
