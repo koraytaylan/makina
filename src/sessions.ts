@@ -20,6 +20,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"
 import { configuredModelRefusal } from "./feasibility.ts"
 import { repositoryRoot } from "./git.ts"
+import { noop } from "./noop.ts"
 import { modelReferencePattern } from "./patterns.ts"
 import type { Gate, ModelRef, PermissionRule } from "./types.ts"
 import { bindVerification, clearVerification } from "./verification.ts"
@@ -462,11 +463,16 @@ export function startActivityHeartbeat(
     intervalMs?: number
     progress?: (update: Record<string, unknown>) => Promise<void>
     notify?: boolean
+    /** Told once per refresh failure, so a location that cannot be kept active is never silent. */
+    onRefreshFailure?: (message: string) => void
   } = {},
 ): () => void {
   let stopped = false
   let reporting = false
-  const titles = options.notify ? activityTitleWriter(api, sessionId) : undefined
+  let titles: ReturnType<typeof activityTitleWriter>
+  if (options.notify) {
+    titles = activityTitleWriter(api, sessionId, options.onRefreshFailure)
+  }
   const progress = (): void => {
     options.progress?.({ status: "running", detail: text }).catch(() => undefined)
   }
@@ -496,6 +502,32 @@ export function startActivityHeartbeat(
   }
 }
 
+/** The session's original title, read once; a failed read reports why the session cannot be renamed. */
+function readOriginalTitle(
+  read: (signal: AbortSignal) => Promise<Record<string, unknown>>,
+  onFailure: (message: string) => void,
+): Promise<string | null> {
+  return boundedHostRequest(read, HOST_REQUEST_TIMEOUT_MS).then(
+    (info) => originalTitle(info, onFailure),
+    (error: unknown) => {
+      onFailure(`the session could not be read: ${errorMessage(error)}`)
+      return null
+    },
+  )
+}
+
+/** The session's title as read, or `undefined` after reporting why it cannot be renamed. */
+function originalTitle(
+  info: Record<string, unknown>,
+  onFailure: (message: string) => void,
+): string | null {
+  if (typeof info.title === "string") {
+    return info.title
+  }
+  onFailure("the session has no readable title")
+  return null
+}
+
 /**
  * Serialize one session's heartbeat title writes on a single bounded chain.
  * At most one refresh is pending at a time, `restore` is ordered after every
@@ -506,22 +538,23 @@ export function startActivityHeartbeat(
 function activityTitleWriter(
   api: SessionApi,
   sessionId: string,
+  onFailure: (message: string) => void = noop,
 ): { refresh: () => void; restore: () => void } | undefined {
   const update = api.update?.bind(api)
-  if (!update) return undefined
+  if (!update) {
+    onFailure("the host offers no session title update")
+    return undefined
+  }
   let refreshing = false
   let refreshEnqueued = false
   let renamed = false
   let restored = false
   // Read lazily: a heartbeat that stops before its first rename spends no host request.
-  let original: Promise<string | undefined> | undefined
-  const readOriginal = (): Promise<string | undefined> => {
-    original ??= boundedHostRequest(
+  let original: Promise<string | null> | undefined
+  const readOriginal = (): Promise<string | null> => {
+    original ??= readOriginalTitle(
       (signal) => api.get({ sessionID: sessionId }, { signal }),
-      HOST_REQUEST_TIMEOUT_MS,
-    ).then(
-      (info) => (typeof info.title === "string" ? info.title : undefined),
-      () => undefined,
+      onFailure,
     )
     return original
   }
@@ -530,14 +563,21 @@ function activityTitleWriter(
     writes = writes
       .then(async () => {
         const known = await readOriginal()
-        const title = known === undefined ? undefined : compose(known)
-        if (title === undefined) return
+        if (known === null) {
+          return
+        }
+        const title = compose(known)
+        if (title === undefined) {
+          return
+        }
         await boundedHostRequest(
           (signal) => update({ sessionID: sessionId, title }, { signal }),
           HOST_REQUEST_TIMEOUT_MS,
         )
       })
-      .catch(() => undefined)
+      .catch((error: unknown) =>
+        onFailure(`the session title could not be refreshed: ${errorMessage(error)}`),
+      )
     return writes
   }
   return {

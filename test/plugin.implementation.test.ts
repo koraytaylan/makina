@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -149,6 +149,8 @@ class CommandSessions implements SessionApi {
   onDevelop?: () => void | Promise<void>
   /** When set, the parent's informational activity milestones fail, as during a host unload. */
   failActivity = false
+  /** Runs once, when a preflight milestone is delivered: the admission is then in flight. */
+  onPreflight?: () => void | Promise<void>
   taskTool?: ToolInfo
   private readonly turns = new Map<string, unknown[]>([["parent", []]])
   private readonly directories = new Map<string, string>()
@@ -301,6 +303,15 @@ class CommandSessions implements SessionApi {
     return Promise.resolve(this.turns.get(sessionID) ?? [])
   }
   synthetic(input: Record<string, unknown>): Promise<unknown> {
+    const preflight = this.onPreflight
+    if (
+      preflight &&
+      input.sessionID === "parent" &&
+      String(input.text).includes("validating the plan")
+    ) {
+      this.onPreflight = undefined
+      Promise.resolve(preflight()).catch(() => undefined)
+    }
     if (
       input.sessionID === "parent" &&
       this.failActivity &&
@@ -392,7 +403,10 @@ async function command(
     model: { list: catalog },
   })
   const hooks = withPluginHooks(context)
+  const instance = Promise.withResolvers<() => Promise<void>>()
+  latestInstanceUnload = instance.promise
   const unload = await setupMakina(hooks.context, setup)
+  instance.resolve(unload)
   let unloading: Promise<void> | undefined
   const dispose = (): Promise<void> => {
     unloading ??= unload()
@@ -773,6 +787,29 @@ test("a plugin unload names the interruption and the next plugin instance auto-r
   expect(reloadInterruptions(api)).toHaveLength(1)
 })
 
+test("an unload during auto-resume admission keeps the marker for the next plugin instance", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  // The resuming instance unloads while its preflight is in flight, so admission sees the unload.
+  api.onPreflight = async () => {
+    const unload = await latestInstanceUnload
+    await unload?.()
+  }
+  await command(api)
+  const admissions = attemptRecordDirectory(root, RESULT_SLUG, "admissions")
+  const refusedByUnload = () =>
+    existsSync(admissions) &&
+    readdirSync(admissions).some(
+      (name) =>
+        JSON.parse(readFileSync(join(admissions, name), "utf8")).reason ===
+        "stopped safely before admission: plugin unloaded",
+    )
+  expect(await eventually(refusedByUnload)).toBe(true)
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+  expect(resumeNotice(api)).toBeUndefined()
+})
+
 test("a user stop whose concurrent failure mentions an unload is never auto-resumed", async () => {
   await repository()
   const api = new CommandSessions()
@@ -837,6 +874,9 @@ const reloadInterruptions = (api: CommandSessions) =>
     (notice) =>
       notice.sessionID === "parent" && String(notice.description).includes(RELOAD_INTERRUPTION),
   )
+
+/** The unload of the most recently created plugin instance, resolved once its setup returns. */
+let latestInstanceUnload: Promise<() => Promise<void>> | undefined
 
 /** Abort the fixture plan's run exactly as its owning plugin instance's unload would. */
 function unloadFixtureRun(): void {

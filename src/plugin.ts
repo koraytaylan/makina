@@ -583,6 +583,7 @@ function deliverRunReport(
   const { api, log, root } = deps
   const { relPath: planPath, slug } = deps.plan
   const notify = notifier(api, deps.invokingSessionID)
+  let refreshReported = false
   const stopActivity = startActivityHeartbeat(
     api,
     deps.invokingSessionID,
@@ -590,6 +591,19 @@ function deliverRunReport(
     {
       notify: true,
       intervalMs: activityIntervalMs,
+      onRefreshFailure: (message) => {
+        log(`makina keep-alive for ${slug} failed: ${message}`)
+        // Reported once per run: without a refresh, OpenCode evicts this idle location.
+        if (refreshReported) {
+          return
+        }
+        refreshReported = true
+        ignoreRejection(
+          notify.notice(
+            `Makina keep-alive for ${planPath} could not refresh this location: ${message}. OpenCode evicts a location idle for 60 minutes, which interrupts the run; it then resumes automatically once the location reloads.`,
+          ),
+        )
+      },
     },
   )
   const settled = async (text: string): Promise<void> => {

@@ -1886,3 +1886,35 @@ test("a session's checkout root is the Git top level above its location, and a n
     await removeFixtures([scratch])
   }
 })
+
+test("a keep-alive whose session title cannot be read reports the failure instead of staying silent", async () => {
+  const failures: string[] = []
+  const api = {
+    get: () => Promise.reject(new Error("session lookup refused")),
+    update: () => Promise.resolve(),
+    synthetic: () => Promise.resolve(),
+  } as unknown as SessionApi
+  const stop = startActivityHeartbeat(api, "main", "working", {
+    intervalMs: HEARTBEAT_INTERVAL_MS,
+    notify: true,
+    onRefreshFailure: (message) => failures.push(message),
+  })
+  await Bun.sleep(HEARTBEAT_QUEUE_MS)
+  stop()
+  expect(failures).toEqual(["the session could not be read: session lookup refused"])
+})
+
+test("a keep-alive on a host without title updates reports that it cannot refresh the location", () => {
+  const failures: string[] = []
+  const api = {
+    get: () => Promise.resolve({ title: "Original" }),
+    synthetic: () => Promise.resolve(),
+  } as unknown as SessionApi
+  const stop = startActivityHeartbeat(api, "main", "working", {
+    intervalMs: HEARTBEAT_INTERVAL_MS,
+    notify: true,
+    onRefreshFailure: (message) => failures.push(message),
+  })
+  stop()
+  expect(failures).toEqual(["the host offers no session title update"])
+})
