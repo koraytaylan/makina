@@ -49,7 +49,7 @@ export async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
   const api = deps.api
   if ((await tryRepositoryRoot(root)) === undefined) {
     throw new Error(
-      `refused: ${root} is not a git repository — /makina-plan authors plans that /makina-plan-approve publishes and /makina-implement lands inside git; run it inside a git repository`,
+      `refused: ${root} is not a git repository — /makina-plan authors plans that /makina-approve publishes and /makina-implement lands inside git; run it inside a git repository`,
     )
   }
   await admitSessionPrompt(api, {
@@ -128,7 +128,7 @@ export async function preselectLegacyDraft(root: string, arg: string): Promise<s
 }
 
 /**
- * Legacy draft publication for `/makina-plan-approve legacy/<N>`: validate a
+ * Legacy draft publication for `/makina-approve legacy/<N>`: validate a
  * staged external draft fail-closed, copy it into docs/plans/ (renumbering when
  * its number was taken since drafting), and commit only the plan directory.
  * Any failure after the copy starts removes the partially published directory.
@@ -144,7 +144,7 @@ export async function approvePlan(deps: ApproveDeps): Promise<string> {
   signal?.throwIfAborted()
   if ((await tryRepositoryRoot(root)) === undefined) {
     throw new Error(
-      `refused: ${root} is not a git repository — /makina-plan-approve publishes drafts into docs/plans/ and commits them; run it inside a git repository`,
+      `refused: ${root} is not a git repository — /makina-approve publishes drafts into docs/plans/ and commits them; run it inside a git repository`,
     )
   }
   // Selection only reads; a listed draft proves staging exists before its location is checked.
@@ -454,19 +454,19 @@ async function copyDraft(
 function selectDraft(drafts: string[], arg: string, staging: string): string {
   if (drafts.length === 0)
     throw new Error(
-      `nothing to approve: no legacy plan drafts are staged for this repository (${staging}) — approve a planning batch with /makina-plan-approve <branch | N>`,
+      `nothing to approve: no legacy plan drafts are staged for this repository (${staging}) — approve a planning batch with /makina-approve <branch | N>`,
     )
   if (arg === "") {
     if (drafts.length > 1)
       throw new Error(
-        `several drafts are staged — approve one by number or name:\n${drafts.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-plan-approve legacy/<N | name>`,
+        `several drafts are staged — approve one by number or name:\n${drafts.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-approve legacy/<N | name>`,
       )
     return drafts[0]
   }
   const matches = matchDraftNames(drafts, arg, staging)
   if (matches.length > 1)
     throw new Error(
-      `several staged drafts match '${arg}' — approve one by name:\n${matches.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-plan-approve legacy/<N | name>`,
+      `several staged drafts match '${arg}' — approve one by name:\n${matches.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-approve legacy/<N | name>`,
     )
   if (matches[0] === undefined)
     throw new Error(

@@ -1712,7 +1712,7 @@ type ApprovalDependencies = Pick<PluginWorkflows, "api" | "log" | "lifetime">
 
 function addApprovalCommand(editor: CommandEditor, dependencies: ApprovalDependencies): void {
   editor.add({
-    name: "makina-plan-approve",
+    name: "makina-approve",
     description:
       "Approve a reviewed planning branch by squash-merging its entire plan batch into the configured base branch, retaining the planning branch; never starts implementation. Proofs run in the background and the report arrives when they settle; /makina-stop cancels them before anything lands.",
     execute: (input) => approvalCommand(dependencies, input),

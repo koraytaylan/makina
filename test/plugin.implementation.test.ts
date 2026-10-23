@@ -1771,7 +1771,7 @@ test("bare command names report usage instead of admitting their name as an argu
       expect(api.lastNotice()).toContain("Usage: /makina-implement <plan-dir>")
       await runCommand(commands, "makina-plan", { text: "/makina-plan " })
       expect(api.lastNotice()).toContain("Usage: /makina-plan <objective>")
-      await runCommand(commands, "makina-plan-approve", { text: "/makina-plan-approve" })
+      await runCommand(commands, "makina-approve", { text: "/makina-approve" })
       // A selection refusal is reported directly; nothing was admitted, so nothing "started".
       expect(api.lastNotice()).toBe(
         "Makina plan approval failed: select one planning branch: none available",
@@ -1850,8 +1850,8 @@ test("a plugin unload cancels a background plan approval before anything lands",
     disposeInstance = dispose
     const failure = "Makina plan approval failed: plugin unloaded"
     const descriptions = () => api.notices.map((notice) => String(notice.description))
-    await runCommand(commands, "makina-plan-approve", {
-      text: `/makina-plan-approve plans/${APPROVAL_SLUG}`,
+    await runCommand(commands, "makina-approve", {
+      text: `/makina-approve plans/${APPROVAL_SLUG}`,
     })
     expect(await eventually(() => unloading !== undefined)).toBe(true)
     await unloading
@@ -1866,8 +1866,8 @@ test("a plugin unload cancels a background plan approval before anything lands",
     expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain("approval")
     // A later command against the unloaded instance is refused before anything starts.
     const before = api.notices.length
-    await runCommand(commands, "makina-plan-approve", {
-      text: `/makina-plan-approve plans/${APPROVAL_SLUG}`,
+    await runCommand(commands, "makina-approve", {
+      text: `/makina-approve plans/${APPROVAL_SLUG}`,
     })
     expect(descriptions().slice(before)).toEqual([failure])
     expect(await revParse(root, "HEAD")).toBe(base)
@@ -1904,8 +1904,8 @@ test("an approval is registered with the kill switch before its started notice i
       setup: { log: (message: string) => logs.push(message) },
     })
     try {
-      await runCommand(commands, "makina-plan-approve", {
-        text: `/makina-plan-approve plans/${APPROVAL_SLUG}`,
+      await runCommand(commands, "makina-approve", {
+        text: `/makina-approve plans/${APPROVAL_SLUG}`,
       })
       // A /makina-stop prompted by the notice therefore always finds the approval.
       expect(api.locksAtStart).toHaveLength(1)
@@ -1945,8 +1945,8 @@ test("a failed approval cleanup step is logged without replacing the approval ou
       },
     })
     try {
-      await runCommand(commands, "makina-plan-approve", {
-        text: `/makina-plan-approve plans/${APPROVAL_SLUG}`,
+      await runCommand(commands, "makina-approve", {
+        text: `/makina-approve plans/${APPROVAL_SLUG}`,
       })
       expect(await eventually(() => logs.some((line) => line.startsWith("plan approval ")))).toBe(
         true,
@@ -1979,8 +1979,8 @@ test("a legacy approval with no staged drafts reports failure, never a finished 
         setup: { log: (message: string) => logs.push(message) },
       })
       try {
-        await runCommand(commands, "makina-plan-approve", {
-          text: "/makina-plan-approve legacy/9999",
+        await runCommand(commands, "makina-approve", {
+          text: "/makina-approve legacy/9999",
         })
         const failure = await api.waitForNoticeContaining("Makina plan approval failed")
         expect(String(failure.description)).toStartWith(
@@ -2005,7 +2005,7 @@ test("a legacy approval selection refusal is reported before anything starts or 
       const api = new CommandSessions()
       const { commands, dispose } = await command(api)
       try {
-        await runCommand(commands, "makina-plan-approve", { text: "/makina-plan-approve legacy/" })
+        await runCommand(commands, "makina-approve", { text: "/makina-approve legacy/" })
         // The refusal is already posted when the command returns: nothing was admitted.
         expect(api.lastNotice()).toStartWith("Makina plan approval failed: nothing to approve")
         expect(

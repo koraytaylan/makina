@@ -494,10 +494,10 @@ describe("command prefixes", () => {
     [implementCommandPrefixPattern, "makina-implement 12", "12"],
     [planCommandPrefixPattern, "/makina-plan", ""],
     [planCommandPrefixPattern, "/makina-plan add retries", "add retries"],
-    [approveCommandPrefixPattern, "/makina-plan-approve", ""],
-    [approveCommandPrefixPattern, "/makina-plan-approve plans/x", "plans/x"],
-    [approveCommandPrefixPattern, "/makina-plan-approvefoo", "/makina-plan-approvefoo"],
-    [planCommandPrefixPattern, "/makina-plan-approve plans/x", "/makina-plan-approve plans/x"],
+    [approveCommandPrefixPattern, "/makina-approve", ""],
+    [approveCommandPrefixPattern, "/makina-approve plans/x", "plans/x"],
+    [approveCommandPrefixPattern, "/makina-approvefoo", "/makina-approvefoo"],
+    [planCommandPrefixPattern, "/makina-approve plans/x", "/makina-approve plans/x"],
     [implementCommandPrefixPattern, "/makina-implementx", "/makina-implementx"],
   ])("%p strips %p to %p", (pattern, text, argument) => {
     expect(commandArgument(text, pattern)).toBe(argument)

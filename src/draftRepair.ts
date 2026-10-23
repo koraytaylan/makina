@@ -2,7 +2,7 @@
  * Repair scope for unapproved planning batches: a request names a batch with
  * `planning:<branch-slug>/<NNNN-slug>`, the repair runs in that batch's planning
  * checkout, and an independent ACCEPT marks the repaired commit as reviewed so
- * `/makina-plan-approve` can land it. The proofs are approval's own proofs.
+ * `/makina-approve` can land it. The proofs are approval's own proofs.
  */
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { asRefusal } from "./errorMessage.ts"

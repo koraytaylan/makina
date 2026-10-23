@@ -51,7 +51,7 @@ const workstreamNumberPattern = /^\d{4}$/u
 // Every command prefix ends at whitespace or end of input, so a bare command yields an empty argument.
 const implementCommandPrefixPattern = /^\/?makina-implement(?:\s+|$)/iu
 const planCommandPrefixPattern = /^\/?makina-plan(?:\s+|$)/iu
-const approveCommandPrefixPattern = /^\/?makina-plan-approve(?:\s+|$)/iu
+const approveCommandPrefixPattern = /^\/?makina-approve(?:\s+|$)/iu
 const repairCommandPrefixPattern = /^\/?makina-repair(?:\s+|$)/iu
 const stopPlanCommandPrefixPattern = /^\/?makina-stop-plan(?:\s+|$)/iu
 const initCommandPrefixPattern = /^\/?makina-init(?:\s+|$)/iu

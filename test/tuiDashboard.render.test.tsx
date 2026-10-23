@@ -1403,8 +1403,8 @@ test("a staged copy sharing a published slug expands separately and names its ap
   await settle()
   expect(services.created).not.toHaveBeenCalled()
   expect(services.toasts.map((toast) => toast.message)).toEqual([
-    `Legacy draft pending approval: run /makina-plan-approve legacy/${SLUG}`,
-    "Pending approval: run /makina-plan-approve plans/widget",
+    `Legacy draft pending approval: run /makina-approve legacy/${SLUG}`,
+    "Pending approval: run /makina-approve plans/widget",
   ])
 })
 

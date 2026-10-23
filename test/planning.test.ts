@@ -1697,7 +1697,7 @@ test(
     const wired = await pluginFixture(root)
     try {
       const command = wired.commands.get("makina-plan")
-      const approve = wired.commands.get("makina-plan-approve")
+      const approve = wired.commands.get("makina-approve")
       if (!(command && approve)) throw new Error("planning commands were not registered")
       await command.execute({
         sessionID: "main",

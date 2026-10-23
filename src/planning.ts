@@ -692,7 +692,7 @@ export class Planning {
         plans: run.record.plans,
         reviewedCommit: run.record.readyOid,
         review: "ACCEPT; no medium-or-higher findings",
-        next: `/makina; /makina-plan-approve ${run.record.branch}`,
+        next: `/makina; /makina-approve ${run.record.branch}`,
         implemented: false,
       }
       // Keep the reviewed branch visible even when an outer Code Mode wrapper drops
@@ -700,7 +700,7 @@ export class Planning {
       await roleMilestone(
         this.api,
         sessionId,
-        `Planning branch ${run.record.branch} is ready at ${reviewedHead} with ${run.record.plans.length} plan(s); reviewed with no medium-or-higher findings. Approve with /makina-plan-approve ${run.record.branch}. Plans: ${run.record.plans.map((plan) => `${plan.slug} (depends on ${JSON.stringify(plan.dependsOn)})`).join("; ")}.`,
+        `Planning branch ${run.record.branch} is ready at ${reviewedHead} with ${run.record.plans.length} plan(s); reviewed with no medium-or-higher findings. Approve with /makina-approve ${run.record.branch}. Plans: ${run.record.plans.map((plan) => `${plan.slug} (depends on ${JSON.stringify(plan.dependsOn)})`).join("; ")}.`,
         { action: "planning-author" },
       )
       return result

@@ -20,7 +20,7 @@ task packets, and durable progress records; it is not a monolithic checklist.
    plans live under docs/plans/NNNN-slug/ and reserve numbers across pending batches.
    The invoking checkout and configured base branch stay unchanged while authoring.
 4. Inspect the planning batch in the /makina dashboard, then explicitly run
-   /makina-plan-approve <branch or number> to validate and squash-merge the exact
+   /makina-approve <branch or number> to validate and squash-merge the exact
    independently reviewed batch into configured base_branch; the invoking checkout
    must be clean and on that branch; approval never implements or deletes the planning
    branch, and unapproved branches may remain idle indefinitely without rejection.

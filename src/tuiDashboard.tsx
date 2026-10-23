@@ -739,7 +739,7 @@ function dashboardDetail(options: {
     `# ${plan.title}`,
     `**Plan:** ${plan.slug}`,
     plan.planningBranch ? `**Planning branch:** ${plan.planningBranch}` : "",
-    plan.planningBranch ? `**Approve:** /makina-plan-approve ${plan.planningBranch}` : "",
+    plan.planningBranch ? `**Approve:** /makina-approve ${plan.planningBranch}` : "",
     `**Status:** ${plan.status}`,
     `**Execution:** ${executionLabel(plan)}`,
     `**Progress:** ${plan.progress}`,
@@ -1466,12 +1466,12 @@ function runRefusal(plan: DashboardPlan): { title?: string; message: string } | 
 /** Name the exact approval command for a proposal, or why an invalid record cannot run. */
 function proposalRefusal(plan: DashboardPlan): string {
   if (plan.planningBranch) {
-    return `Pending approval: run /makina-plan-approve ${plan.planningBranch}`
+    return `Pending approval: run /makina-approve ${plan.planningBranch}`
   }
   if (plan.checkpointError) {
     return `Not runnable: ${truncateReason(plan.checkpointError)}`
   }
-  return `Legacy draft pending approval: run /makina-plan-approve legacy/${plan.slug}`
+  return `Legacy draft pending approval: run /makina-approve legacy/${plan.slug}`
 }
 
 /**

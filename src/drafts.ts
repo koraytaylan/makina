@@ -9,7 +9,7 @@ import { makinaStateHome, repoKey } from "./stateHome.ts"
 
 /**
  * Legacy external draft staging, outside every repository: drafts staged here
- * are only published under docs/plans/ by `/makina-plan-approve legacy/<N>`;
+ * are only published under docs/plans/ by `/makina-approve legacy/<N>`;
  * current planning commits on `plans/<slug>` branches instead.
  */
 export function draftsBase(): string {

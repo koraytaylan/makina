@@ -32,7 +32,7 @@ test("initializes a plain folder with an empty conventional commit and develop f
   for (const term of [
     "ARCHITECTURE.md",
     "Done when",
-    "makina-plan-approve",
+    "makina-approve",
     "makina-implement",
     "merged_as",
     "roll-up",

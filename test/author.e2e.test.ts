@@ -869,7 +869,7 @@ test(
     const head = await gitOk(root, ["rev-parse", "HEAD"])
     const report = await refusal(approvePlan({ root, arg: "4", log: noop }))
     expect(report).toBe(
-      "several staged drafts match '4' — approve one by name:\n- 0004-alpha\n- 0004-beta\n\nUsage: /makina-plan-approve legacy/<N | name>",
+      "several staged drafts match '4' — approve one by name:\n- 0004-alpha\n- 0004-beta\n\nUsage: /makina-approve legacy/<N | name>",
     )
     expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
     expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
