@@ -13,6 +13,7 @@ import {
   backgroundRunKey,
   backgroundRunOutcome,
   readAutoResumeMarker,
+  trackBackgroundRun,
   writeAutoResumeMarker,
 } from "../src/backgroundRun.ts"
 import {
@@ -785,6 +786,26 @@ test("a plugin unload names the interruption and the next plugin instance auto-r
   expect(factoryReports(api)).toHaveLength(1)
   expect(factoryReports(api)[0]).toContain("completed: plan 0001-result")
   expect(reloadInterruptions(api)).toHaveLength(1)
+})
+
+test("a successor waits for an unloaded predecessor still draining here, then resumes the run", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  // Stand in for the predecessor: its run is aborted for the unload but has not settled yet.
+  const draining = Promise.withResolvers<string>()
+  const predecessor = new AbortController()
+  const planKey = backgroundRunKey(root, RESULT_SLUG)
+  trackBackgroundRun({ root, slug: RESULT_SLUG }, predecessor, draining.promise, { owner: {} })
+  abortBackgroundRun(planKey)
+  await command(api)
+  await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
+  // Abandoning here would leave the marker for a reload that may never come.
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+  expect(resumeNotice(api)).toBeUndefined()
+  draining.resolve("stopped")
+  expect(await eventually(() => readAutoResumeMarker(root, RESULT_SLUG) === undefined)).toBe(true)
+  expect(await eventually(() => backgroundRunOutcome(planKey) !== draining.promise)).toBe(true)
 })
 
 test("an unload during auto-resume admission keeps the marker for the next plugin instance", async () => {

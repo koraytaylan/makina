@@ -19,6 +19,7 @@ import {
   LOCAL_FACTORY_SETTINGS,
   listWorktrees,
   mergeTree,
+  owningCheckoutRoot,
   parseWorktreeListing,
   repositoryRoot,
   resolveRevision,
@@ -281,6 +282,24 @@ test("resolveRevision names an existing object and leaves a missing one undefine
   expect(await resolveRevision(root, "HEAD")).toBe(await revParse(root, "HEAD"))
   expect(await resolveRevision(root, `${MISSING_OBJECT}^{commit}`)).toBeUndefined()
   expect(await resolveRevision(root, "MERGE_HEAD")).toBeUndefined()
+})
+
+test("a linked factory worktree resolves to the checkout that owns its factory state", async () => {
+  const { root } = await repository()
+  const canonical = await realpath(root)
+  const worktree = join(root, ".makina", "factory", "0001-owned", "wt", "task")
+  await mkdir(dirname(worktree), { recursive: true })
+  await gitOk(root, ["worktree", "add", "-q", "-b", "owned-task", worktree])
+  expect(await tryRepositoryRoot(worktree)).toBe(
+    join(canonical, ".makina", "factory", "0001-owned", "wt", "task"),
+  )
+  expect(await owningCheckoutRoot(worktree)).toBe(canonical)
+  await mkdir(join(root, "a"), { recursive: true })
+  expect(await owningCheckoutRoot(join(root, "a"))).toBe(canonical)
+  const outside = await scratchDirectory()
+  await expect(owningCheckoutRoot(outside)).rejects.toThrow(
+    `refused: ${outside} is not a git repository`,
+  )
 })
 
 test("the repository root is found from a nested directory and refused outside a work tree", async () => {

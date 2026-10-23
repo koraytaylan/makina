@@ -426,6 +426,20 @@ export async function repositoryRoot(cwd: string): Promise<string> {
   return root
 }
 
+/**
+ * The checkout that owns a directory's factory state. A linked worktree (a
+ * factory task or integration checkout under `.makina/factory/<slug>/wt`) shares
+ * its owner's `.git` directory, so the owner is the parent of the common Git
+ * directory; any other layout falls back to the work tree root.
+ * @throws {Error} `refused: <cwd> is not a git repository` outside a work tree.
+ */
+export async function owningCheckoutRoot(cwd: string): Promise<string> {
+  const result = await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+  const common = result.stdout.trim()
+  if (result.code === 0 && posix.basename(common) === ".git") return posix.dirname(common)
+  return repositoryRoot(cwd)
+}
+
 /** `git merge-base --is-ancestor` reports a definite "not an ancestor" with this exit code. */
 const NOT_ANCESTOR_EXIT_CODE = 1
 

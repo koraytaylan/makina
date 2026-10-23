@@ -49,7 +49,7 @@ import {
 import { interruptedCause, STOP_CAUSE_SUFFIX_SEPARATOR } from "./factoryContext.ts"
 import { manualResumeAdvice, STOPPED_REPORT_SEPARATOR } from "./factoryFinalize.ts"
 import type { ReadinessModelLookup } from "./feasibility.ts"
-import { repositoryRoot, tryRepositoryRoot } from "./git.ts"
+import { owningCheckoutRoot, repositoryRoot, tryRepositoryRoot } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { initializeMakina } from "./init.ts"
 import { moveInitializedSession } from "./initSession.ts"
@@ -300,7 +300,8 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
   const directory = location?.directory
   if (!directory) return
   // A folder outside Git cannot own a factory run.
-  const root = await repositoryRoot(directory).catch(() => undefined)
+  // A factory worktree location resolves to the checkout that owns its factory state.
+  const root = await owningCheckoutRoot(directory).catch(() => undefined)
   if (!root) return
   await Promise.allSettled(
     (await factoryStateSlugs(root).catch(() => [])).map(async (slug) => {
@@ -413,9 +414,9 @@ type LockWaitResult = { kind: ResumeOutcome } | { kind: "held"; message: string 
  * config loading per attempt and the marker is kept. If the lock is contested
  * between that liveness probe and startFactory's acquireLock, the resulting
  * LockHeldError is thrown before any preflight runs and spends the same retry
- * budget. It abandons without starting when
- * the plugin unloads, the plan becomes active here, or another run claimed the
- * marker; lock retries never spend the host-reload attempt budget.
+ * budget. It abandons without starting when the plugin unloads or another run
+ * claimed the marker; an unloaded predecessor still draining in this process is
+ * awaited within that budget. Lock retries never spend the host-reload attempt budget.
  */
 async function startWhenLockReleases(
   input: ResumeInput,
@@ -425,12 +426,14 @@ async function startWhenLockReleases(
   const { root, slug } = input
   const signal = input.lifetime.signal
   if (attempt > 0) await abortableDelay(lockRetryDelay(input.lockWait, attempt), signal)
-  if (
-    signal.aborted ||
-    backgroundRunActive(backgroundRunKey(root, slug)) ||
-    !readAutoResumeMarker(root, slug)
-  ) {
-    return { kind: "abandoned" }
+  if (signal.aborted || !readAutoResumeMarker(root, slug)) return { kind: "abandoned" }
+  // The unloaded predecessor still drains in this process: wait for its outcome within the same
+  // bounded budget as a held lock, then judge the marker; abandoning here would never resume.
+  if (backgroundRunActive(backgroundRunKey(root, slug))) {
+    if (attempt >= input.lockWait.retries) {
+      return { kind: "held", message: `the unloaded run for plan '${slug}' is still draining` }
+    }
+    return startWhenLockReleases(input, loaded, attempt + 1)
   }
   let message = `a makina run appears active for plan '${slug}'`
   try {
