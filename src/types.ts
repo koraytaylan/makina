@@ -227,6 +227,8 @@ export interface TaskCheckpoint {
   implementation?: TaskImplementation
   /** Once true, no further developer is authorized until an explicit retry of the failed task. */
   architectTakenOver?: boolean
+  /** Plan-amendment escalations this task spent; reset only by an explicit retry of the failed task. */
+  amendmentAttempts?: number
   /**
    * Task-cumulative, resume-surviving budget of fresh-session restarts used for
    * lost or silent role sessions and coordinators, reset only by an explicit
@@ -259,7 +261,7 @@ export interface Checkpoint {
   /** Approved starting revision used to detect unauthorized plan-record changes. */
   base: string
   /**
-   * Latest owner-authorized plan-record revision. Absent for a run that has not
+   * Latest authorized plan-record revision. Absent for a run that has not
    * amended the approved plan; recovery and record repair then use `base`.
    */
   planApproved?: string

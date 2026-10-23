@@ -554,14 +554,19 @@ async function runActiveFactory(
   const pool = createTaskPool(activePlan, checkpoint)
   // Serialize only host-owned plan-branch mutations; role children have independent turns.
   const serialized: LandingSerializer = createSerializer()
-  await runTaskWorkers(deps, { pool, checkpoint, serialized })
-  return finalizeFactoryRun(deps, {
-    ...pool,
-    checkpoint,
-    serialized,
-    planBranch,
-    integrationWorktree,
-  })
+  const contract = { plan: activePlan }
+  await runTaskWorkers(deps, { pool, checkpoint, serialized, contract })
+  // A task's plan amendment moved the approved contract the integration judges.
+  return finalizeFactoryRun(
+    { ...deps, plan: contract.plan },
+    {
+      ...pool,
+      checkpoint,
+      serialized,
+      planBranch,
+      integrationWorktree,
+    },
+  )
 }
 
 /**

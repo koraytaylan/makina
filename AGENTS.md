@@ -33,7 +33,7 @@ Keep this table current per Change discipline.
 | Execution contracts, fresh-checkout witnesses, readiness/admission and original-blocker replay | `src/executionContract.ts`, `src/executionBaseline.ts`, `src/lifecycle.ts`, `src/feasibility.ts` |
 | Factory run entry, shared run context, stop/failure persistence, durable admission and attempt records, final integration and landing reports | `src/factory.ts`, `src/factoryContext.ts`, `src/factoryFinalize.ts`, `src/attemptRecord.ts` |
 | Task scheduling, develop/gate/review/land retries, merge budget and conflict resolution | `src/taskPool.ts`, `src/taskRun.ts`, `src/taskOrchestrator.ts` (task-scoped coordinator, also driven by repair) |
-| Integration review rounds, convergence budget, bounded batch review, fixes and owner-authorized amendments | `src/factoryIntegration.ts`, `src/integrationRound.ts`, `src/integrationReview.ts`, `src/integrationFix.ts`, `src/planAmendment.ts`, `src/factoryReporters.ts` |
+| Integration review rounds, convergence budget, bounded batch review, fixes and architect-recorded plan amendments (integration findings and task plan blockers) | `src/factoryIntegration.ts`, `src/integrationRound.ts`, `src/integrationReview.ts`, `src/integrationFix.ts`, `src/planAmendment.ts`, `src/factoryReporters.ts` |
 | Native session adapter, role lifecycle, model pinning, prompt delivery and structured-reply extraction | `src/sessions.ts`, `src/pluginSessions.ts`, `src/structuredReply.ts`, `src/jsonSpans.ts` |
 | Role packets and instruction discovery | `src/prompts.ts` |
 | Worker reports and independent review verdicts | `src/developerReport.ts`, `src/verdict.ts` |

@@ -340,11 +340,21 @@ export interface TaskPoolState {
 /** Serialize host-owned plan-branch mutations behind one per-run landing chain. */
 export type LandingSerializer = <T>(fn: () => Promise<T>) => Promise<T>
 
+/**
+ * The run's current approved plan, shared by every task worker: a task's plan
+ * amendment replaces it, so tasks claimed later and the integration judge the
+ * amended contract.
+ */
+export interface PlanContract {
+  plan: Plan
+}
+
 /** Shared worker-pool state each task worker claims from. */
 export interface TaskPoolContext {
   pool: TaskPoolState
   checkpoint: Checkpoint
   serialized: LandingSerializer
+  contract: PlanContract
 }
 
 /** The checkpoint, task and landing chain one task landing or conflict replay mutates. */
@@ -361,6 +371,7 @@ export interface TaskLandingOptions {
  */
 export interface TaskRunOptions extends TaskLandingOptions {
   statuses: Map<string, TaskStatus>
+  contract: PlanContract
 }
 
 /** Completed worker-pool state and serialization hooks carried into integration and landing. */
@@ -378,6 +389,7 @@ export interface TaskRunContext {
   task: Task
   statuses: Map<string, TaskStatus>
   serialized: LandingSerializer
+  contract: PlanContract
   tstate: TaskCheckpoint
   worktree: string
   taskBranch: string
@@ -708,7 +720,7 @@ export type IntegrationRound =
   | { kind: "blocked"; detail: string }
   | { kind: "retry"; detail: string }
   /**
-   * A committed owner-authorized amendment. `plan` is the amended contract,
+   * A committed authorized amendment. `plan` is the amended contract,
    * reloaded from the integration checkout, that every later round, the
    * completion records and the landing must judge against.
    */

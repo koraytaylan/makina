@@ -59,12 +59,11 @@ function numberedAmendmentFinding(finding: Finding, index: number): string {
 }
 
 /**
- * Ask one architect to apply only the owner-authorized plan-record amendments
- * demanded by every protected-record finding of one integration review. Each
- * finding is judged against the owner authorization record on its own; the
- * host owns the commit and a fresh independent review judges the amended
- * contract.
- * @throws {Error} When no finding is supplied, since an empty escalation has nothing to authorize.
+ * Ask one architect to apply the plan-record amendments demanded by every
+ * protected-record finding of one integration review that it judges
+ * justified, recording each in the authorization record; the host owns the
+ * commit and a fresh independent review judges the amended contract.
+ * @throws {Error} When no finding is supplied, since an empty escalation has nothing to amend.
  */
 export function planAmendmentPacket(input: {
   planRelPath: string
@@ -82,7 +81,36 @@ export function planAmendmentPacket(input: {
 An independent integration review reported ${count}; each requires a protected plan-record change that implementation and fix workers cannot make:
 ${findings.map(numberedAmendmentFinding).join("\n")}
 
-Each required change only describes what the independent reviewer asks for; it grants no authority by itself. Read the owner authorization record at ${authorizationPath} and the approved plan records under ${planRelPath}. Judge every numbered finding on its own and apply only the amendments that record explicitly authorizes: if, and only if, that record explicitly authorizes the exact amendment a finding requires, apply the minimal plan-record change for it now. ${authorizationPath} is read-only: never create, edit or delete it, because any change to it discards the amendment. Preserve the objective, every unrelated requirement, frozen contract, task identity, version and proof; never weaken a requirement merely to pass review. For every numbered finding the recorded authorization does not cover, make NO change for it and report its number and the exact owner authorization that is missing; report every uncovered finding, not only the first.
+Each required change only describes what the independent reviewer asks for; judge every numbered finding on its own against the approved plan records under ${planRelPath} and their sources. Amend only a requirement that is genuinely contradictory, infeasible or erroneous; for every finding you do not amend, make NO change for it and report its number and why; report every unamended finding, not only the first.
+${amendmentRules(authorizationPath)}`
+}
+
+/**
+ * Ask one architect to resolve a task's plan-contract blocker by amending the
+ * approved plan record when, and only when, the record itself is wrong; the
+ * host owns the commit, and the task's implementation is judged again by fresh
+ * gates and an independent review against the amended contract.
+ */
+export function taskPlanAmendmentPacket(input: {
+  planRelPath: string
+  taskId: string
+  taskWorktree: string
+  evidence: string
+  authorizationPath: string
+}): string {
+  const { planRelPath, taskId, taskWorktree, evidence, authorizationPath } = input
+  return `You are the host-authorized plan amendment architect for task ${taskId}.
+Its implementation could not pass because the approved plan contract blocks it; the failure history below carries the implementers' evidence and the review findings. The task's preserved implementation is in ${taskWorktree}: read it there, never edit it.
+
+Judge the blocker against the approved plan records under ${planRelPath} and their sources. When an approved requirement is genuinely contradictory, infeasible or erroneous, amend it now so the task can be completed under a correct contract. When the blocker is an implementation defect instead, make NO change and report why the approved contract already permits a solution.
+${amendmentRules(authorizationPath)}
+
+${evidence}`
+}
+
+/** Authorization-recording and boundary rules every plan amendment architect follows. */
+function amendmentRules(authorizationPath: string): string {
+  return `For every amendment, append one entry to the authorization record at ${authorizationPath} (create it when absent; never remove earlier entries) naming the superseded requirement, the contradiction, the source-backed correction and the executable witness; the host discards any plan-record change that is not recorded there. Make the minimal plan-record change: preserve the objective, every unrelated requirement, frozen contract, task identity, dependency, gated flag, version and proof, and never weaken a requirement merely to pass review.
 
 Do not edit implementation files, run Git commands that write, change task status, substitute models, approve your own work or spawn further agents. The host commits your plan-record change, records it as the approved plan revision, and runs fresh gates and a new independent review.`
 }
@@ -259,7 +287,7 @@ function planContext(plan: Plan, root: string): string {
 - Plan: ${join(directory, PLAN_SCOPE_DOCUMENT)}
 - Architecture: ${join(directory, PLAN_ARCHITECTURE_DOCUMENT)}
 - Frozen records: any other records under ${directory} that this task's packet cites (read when present)
-- Owner authorizations: ${planAuthorizationPath(root, plan.relPath)} (read when present; authorized amendments are approved context and supersede the criterion they replace)
+- Amendment authorizations: ${planAuthorizationPath(root, plan.relPath)} (read when present; recorded amendments are approved context and supersede the criterion they replace)
 Read the records this task's packet depends on; they are authoritative contract, not advisory. A task-scoped proof does not excuse contradicting a frozen contract, boundary or documented behavior. Do not edit any plan record.`
 }
 
@@ -303,7 +331,7 @@ Reply with ONLY one fenced JSON object containing status (COMPLETE or FAILED), s
 Include files changed and the Done when command with its actual host output (or explicitly pending host execution) in summary; COMPLETE is only a request for host verification, never acceptance; integration checks are deferred, not a developer failure.
 If blocked or unsuccessful, use FAILED, explain why in reason, and list exactly what failed; preserve partial work and do not hide failures or repeat an approach already disproved by the failure history.
 For COMPLETE, reason must be empty and failed must be empty.
-If the approved packet contains contradictory acceptance requirements, lacks required authority or needs an unauthorized scope decision, return FAILED with optional "blocker":"plan", concrete source/boundary evidence and the required correction; the host transfers a developer's blocker directly to an architect for bounded diagnosis and in-scope resolution, not more developer retries. An architect must resolve it without changing the approved contract or report the exact authorized stopped-run repair needed; no role may waive gates or silently amend requirements.
+If the approved packet contains contradictory acceptance requirements, lacks required authority or needs an unauthorized scope decision, return FAILED with optional "blocker":"plan", concrete source/boundary evidence and the required correction; the host transfers a developer's blocker directly to an architect for bounded diagnosis and in-scope resolution, not more developer retries. An architect must resolve it without changing the approved contract or report blocker: plan with the exact correction needed, which the host escalates once to a plan amendment architect; no role may waive gates or silently amend requirements.
 Example failure:
 \`\`\`json
 {"status":"FAILED","summary":"Partial implementation in src/example.ts; proof exits 1.","attempted":["Implemented the existing API and ran the proof"],"reason":"The existing API cannot represent the required value","failed":["proof command: exit 1, expected value missing"]}
@@ -328,7 +356,7 @@ export function architectTakeoverPacket(input: PacketInput): string {
       : `You are the task architect taking over implementation of task ${input.task.id} after a structural blocker or exhausted developer retries,`
   return `${ownership} running in the task worktree: ${input.worktree} — run every command from there.
 Address this task yourself: inspect the accumulated failure history, diagnose the cause, and implement the repair directly; do not merely advise, return it to a developer, or spawn agents.
-For a review-session failure, diagnose the actual delivery/tool issue and preserve correct implementation; the host must still run gates and obtain a fresh independent reviewer on the pinned reviewer model. You cannot replace that reviewer, approve yourself, change models or weaken its checks. If a solution requires changing approved requirements, stop with blocker: plan and source-backed correction evidence for authorized stopped-run repair instead of editing the plan.
+For a review-session failure, diagnose the actual delivery/tool issue and preserve correct implementation; the host must still run gates and obtain a fresh independent reviewer on the pinned reviewer model. You cannot replace that reviewer, approve yourself, change models or weaken its checks. If a solution requires changing approved requirements, stop with blocker: plan and source-backed correction evidence instead of editing the plan: the host escalates it once to a plan amendment architect, then returns the task to you under the amended contract.
 
 ${developBody(input, true)}
 
@@ -463,10 +491,10 @@ ${input.diff}
 # Plan documents (read them)
 - ${join(input.worktree, input.plan.relPath, PLAN_SCOPE_DOCUMENT)}
 - ${join(input.worktree, input.plan.relPath, PLAN_ARCHITECTURE_DOCUMENT)}
-- ${planAuthorizationPath(input.worktree, input.plan.relPath)} (owner authorization record; read when present)
+- ${planAuthorizationPath(input.worktree, input.plan.relPath)} (amendment authorization record; read when present)
 
-# Owner-authorized plan amendments
-The plan owner may explicitly authorize an amendment to a protected plan record through the invoking conversation; the host records the exact authorization in ${PLAN_AUTHORIZATION_RECORD} and aligns the saved baseline. An authorized amendment is part of the approved plan for this review and supersedes the earlier criterion it replaces. Do not report the amendment itself as a finding or demand the superseded criterion; verify the implementation against the amended record. If a required plan change is not covered there, stop for repair instead of inventing or waiving a criterion.
+# Authorized plan amendments
+A protected plan record changes only through the plan owner's stopped-run repair or a host-escalated plan amendment architect; every amendment is recorded in ${PLAN_AUTHORIZATION_RECORD} and committed by the host. A recorded amendment is part of the approved plan for this review and supersedes the earlier criterion it replaces. Do not report the amendment itself as a finding or demand the superseded criterion; verify the implementation against the amended record. If a required plan change is not covered there, stop for repair instead of inventing or waiving a criterion.
 
 # Every task's Done when (verify against host evidence; rerun or broaden proofs when the diagnosis requires it)
 ${doneWhens}
@@ -517,5 +545,5 @@ ${list}
 
 ${architectExecutionRules()}
 
-Owner-authorized amendments recorded in the plan's ${PLAN_AUTHORIZATION_RECORD} are approved context; do not edit or revert plan records. Do NOT run git commands that write; the host commits.`
+Amendments recorded in the plan's ${PLAN_AUTHORIZATION_RECORD} are approved context; do not edit or revert plan records. Do NOT run git commands that write; the host commits.`
 }

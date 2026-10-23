@@ -33,7 +33,7 @@ import { buildDirectory } from "../src/execution.ts"
 import { type FactoryDeps, LOCK_RELEASE_FAILED_PREFIX, runFactory } from "../src/factory.ts"
 import { migrateLocalSettings } from "../src/factoryFinalize.ts"
 import { pathPresent } from "../src/fsPath.ts"
-import { commitAll, gitOk, revParse, shortOid } from "../src/git.ts"
+import { commitAll, git, gitOk, revParse, shortOid } from "../src/git.ts"
 import { MAX_INTEGRATION_PACKET_BYTES } from "../src/integrationReview.ts"
 import { noop } from "../src/noop.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan, withFrontmatter } from "../src/plan.ts"
@@ -93,7 +93,7 @@ const BOUNDED_REVIEW_PREFIX = "You are the integration reviewer for a host-parti
 const BOUNDED_BATCH_NUMBER = /; batch (\d+)\/(\d+);/u
 const EXHAUSTIVE_BATCHES = /; (\d+) exhaustive batches;/u
 const FIX_EVIDENCE_MANIFEST = /preserved losslessly in (.+?manifest\.json)/u
-const AUTHORIZATION_PATH = /Read the owner authorization record at (\S+)/u
+const AUTHORIZATION_PATH = /append one entry to the authorization record at (\S+)/u
 /** A host "Task <id> failed" milestone, after any activity banner line. */
 const TASK_FAILED_MILESTONE = /(?:^|\n)Task \S+ failed: /u
 /** The host's task failure log line, after the admitted run's plan prefix. */
@@ -2129,31 +2129,269 @@ test("a missing task-proof route refuses before workers, branches, or checkpoint
   expect(await gitOk(h.root, ["branch", "--list", "plan/*", "task/*"])).toBe("")
 })
 
-test("an explicit plan-contract blocker transfers directly to one architect before requiring authorized repair", async () => {
+test("an explicit plan-contract blocker transfers to one architect, then one declined amendment before requiring authorized repair", async () => {
   const blocked = () =>
     planBlockerReport(
       "A 24-column frame cannot contain a 28-column sidebar and visible detail",
       ["Derived source dimensions"],
       ["Available detail columns are zero"],
     )
+  let amendments = 0
   const h = await harness("terminal-plan-blocker", "git diff --check", {
     develop: blocked,
     takeover: ({ prompt }) => {
       expect(prompt).toContain("Available detail columns are zero")
       return blocked()
     },
+    amendment: ({ prompt }) => {
+      amendments += 1
+      expect(prompt).toStartWith(
+        "You are the host-authorized plan amendment architect for task add-math-functions",
+      )
+      expect(prompt).toContain("Available detail columns are zero")
+      return "The approved frame is correct; the implementation must narrow the sidebar."
+    },
   })
-  expect(await h.run()).toContain("Plan contract blocker")
+  const report = await h.run()
+  expect(report).toContain("Plan contract blocker")
+  expect(report).toContain(
+    "Plan amendment not applied: the architect made no authorized plan-record change: The approved frame is correct",
+  )
+  expect(amendments).toBe(1)
   expect(
     h.api.created.filter((entry) => String(entry.title).startsWith("Developer:")),
   ).toHaveLength(1)
   expect(
-    h.api.created.filter((entry) => String(entry.title).startsWith("Architect:")),
+    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
   ).toHaveLength(1)
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  expect(checkpoint?.tasks["add-math-functions"].developerFailures).toHaveLength(2)
+  expect(checkpoint?.tasks["add-math-functions"].amendmentAttempts).toBe(1)
+  // A declined amendment leaves the approved revision and the plan branch untouched.
+  expect(checkpoint?.planApproved).toBeUndefined()
+  expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
+    "record architect-authorized amendment",
+  )
+})
+
+test("an architect's plan blocker is unblocked by one recorded plan amendment and the task lands under it", async () => {
+  const amendedCriterion = "the architect-amended mathmod criterion holds"
+  let amendments = 0
+  const h = await harness("task-plan-amendment", "git diff --check", {
+    develop: blockTask0101(() =>
+      planBlockerReport("The criterion contradicts its source", ["Read the source"], ["bound"]),
+    ),
+    takeover: ({ prompt, ordinal }) => {
+      if (ordinal === 1) {
+        return planBlockerReport(
+          "The approved bound is below what the source permits",
+          ["Measured the source bound"],
+          ["bound 5 < measured 7"],
+        )
+      }
+      // The architect resumes under the amended contract, merged into its task branch.
+      expect(prompt).toContain(amendedCriterion)
+      return devWork(prompt)
+    },
+    amendment: async ({ prompt }) => {
+      amendments += 1
+      expect(prompt).toContain("bound 5 < measured 7")
+      const criterion = criterionFileOf(prompt)
+      await writeFile(
+        criterion,
+        (await readFile(criterion, "utf8")).replace(
+          "- **Done when:**",
+          `- **Done when:** ${amendedCriterion}, and`,
+        ),
+      )
+      await recordAmendmentAuthorization(prompt)
+      return "Amended the contradictory criterion and recorded why."
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  expect(amendments).toBe(1)
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: plan amendment")),
+  ).toHaveLength(1)
+  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+  expect(checkpoint?.planApproved).toBeString()
+  const landed = join(h.root, PLAN_RECORD_PATH)
+  expect(await readFile(join(landed, "tasks", "0101-add-math-functions.md"), "utf8")).toContain(
+    amendedCriterion,
+  )
+  expect(await readFile(join(landed, "AUTHORIZATION.md"), "utf8")).toContain(
+    "The approved criterion contradicts its source.",
+  )
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0102")),
+  ).toHaveLength(0)
+})
+
+test("a second plan blocker after a task's amendment fails the task instead of amending again", async () => {
+  let amendments = 0
+  const h = await harness("repeated-task-amendment", "git diff --check", {
+    develop: blockTask0101(() =>
+      planBlockerReport("The criterion contradicts", ["Read"], ["bound"]),
+    ),
+    takeover: () =>
+      planBlockerReport("The amended criterion still contradicts", ["Read"], ["bound"]),
+    amendment: async ({ prompt }) => {
+      amendments += 1
+      const criterion = criterionFileOf(prompt)
+      await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmendment ${amendments}.\n`)
+      await recordAmendmentAuthorization(prompt)
+      return "Amended the criterion and recorded why."
+    },
+  })
+  const report = await h.run()
+  expect(report).toContain(
+    "Plan amendment not applied: the task already spent its one architect-authorized amendment escalation",
+  )
+  expect(amendments).toBe(1)
   expect(
     (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
-      .developerFailures,
-  ).toHaveLength(2)
+      .amendmentAttempts,
+  ).toBe(1)
+})
+
+test("an amendment that conflicts with the task's own record edits adopts the approved record", async () => {
+  const h = await harness("conflicting-task-amendment", "git diff --check", {
+    develop: blockTask0101(() =>
+      planBlockerReport("The task needs one more file", ["Read"], ["touches"]),
+    ),
+    takeover: ({ prompt, ordinal }) => {
+      if (ordinal === 1) {
+        return planBlockerReport("The task still needs one more file", ["Read"], ["touches"])
+      }
+      return devWork(prompt)
+    },
+    amendment: async ({ prompt }) => {
+      const criterion = criterionFileOf(prompt)
+      // The added touch abuts the status line the task branch already rewrote.
+      await writeFile(
+        criterion,
+        (await readFile(criterion, "utf8")).replace(
+          "  - .gate-magic\n",
+          "  - .gate-magic\n  - src/mathmod-extra.ts\n",
+        ),
+      )
+      await recordAmendmentAuthorization(prompt)
+      return "Widened the touches and recorded why."
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  expect(await h.run()).toStartWith("completed:")
+  expect(
+    await readFile(join(h.root, PLAN_RECORD_PATH, "tasks", "0101-add-math-functions.md"), "utf8"),
+  ).toContain("  - src/mathmod-extra.ts\n")
+})
+
+test("an amendment the task branch cannot merge outside the plan record fails the task with the merge abandoned", async () => {
+  const h = await harness(
+    "foreign-conflict-task-amendment",
+    "git diff --check",
+    {
+      develop: ({ prompt }) => {
+        if (prompt.includes("# Task 0102-")) {
+          return planBlockerReport("The negate criterion contradicts", ["Read"], ["bound"])
+        }
+        return devWork(prompt)
+      },
+      takeover: async ({ prompt }) => {
+        // The architect's preserved work collides with the module task 0101 lands meanwhile.
+        await mkdir(join(checkoutOf(prompt), "src"), { recursive: true })
+        await writeFile(join(checkoutOf(prompt), "src", "mathmod.ts"), "export const clash = 1\n")
+        const landed = await pollUntil(
+          () => h.logs.some((line) => line.includes("add-math-functions landed")),
+          { attempts: 400, intervalMs: 25 },
+        )
+        if (!landed) {
+          throw new Error("task 0101 never landed")
+        }
+        return planBlockerReport("The negate criterion still contradicts", ["Read"], ["bound"])
+      },
+      amendment: async ({ prompt }) => {
+        const criterion = join(criterionFileOf(prompt), "..", "0102-add-negate-function.md")
+        await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmended criterion.\n`)
+        await recordAmendmentAuthorization(prompt)
+        return "Amended the negate criterion and recorded why."
+      },
+      review: ACCEPT,
+    },
+    { independent: true, configText: `base_branch = "main"\nconcurrency = 2\n` },
+  )
+  const report = await h.run()
+  expect(report).toContain("task add-negate-function could not adopt the amended plan revision")
+  expect(report).toContain("conflicts in src/mathmod.ts")
+  const worktree = join(
+    h.root,
+    ".makina",
+    "factory",
+    "0001-add-math-module",
+    "wt",
+    "add-negate-function",
+  )
+  expect(await git(worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).toMatchObject({
+    code: 1,
+  })
+})
+
+test("an amendment whose authorization record is left blank is refused uncommitted", async () => {
+  const h = await harness("blank-task-amendment", "git diff --check", {
+    develop: blockTask0101(() =>
+      planBlockerReport("The criterion contradicts", ["Read"], ["bound"]),
+    ),
+    takeover: () => planBlockerReport("The criterion still contradicts", ["Read"], ["bound"]),
+    amendment: async ({ prompt }) => {
+      const path = AUTHORIZATION_PATH.exec(prompt)?.[1]
+      if (!path) {
+        throw new Error("amendment packet did not name the authorization record")
+      }
+      const criterion = criterionFileOf(prompt)
+      await writeFile(criterion, `${await readFile(criterion, "utf8")}\nWeakened criterion.\n`)
+      await writeFile(path, "  \n")
+      return "Amended with a blank record."
+    },
+  })
+  await seedOwnerAuthorization(h.root)
+  const report = await h.run()
+  expect(report).toContain(
+    `Plan amendment not applied: the architect left the authorization record ${PLAN_RECORD_PATH}/AUTHORIZATION.md blank or removed`,
+  )
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeUndefined()
+  const integration = join(h.root, ".makina", "factory", "0001-add-math-module", "wt", "plan")
+  expect(await gitOk(integration, ["status", "--porcelain", "--", PLAN_RECORD_PATH])).toBe("")
+})
+
+test("a task plan amendment that is not recorded is refused uncommitted and fails the task", async () => {
+  const h = await harness("unrecorded-task-amendment", "git diff --check", {
+    develop: blockTask0101(() =>
+      planBlockerReport("The criterion contradicts", ["Read"], ["bound"]),
+    ),
+    takeover: () => planBlockerReport("The criterion still contradicts", ["Read"], ["bound"]),
+    amendment: async ({ prompt }) => {
+      const criterion = criterionFileOf(prompt)
+      await writeFile(criterion, `${await readFile(criterion, "utf8")}\nWeakened criterion.\n`)
+      return "Weakened the criterion without recording why."
+    },
+  })
+  const report = await h.run()
+  expect(report).toContain(
+    `Plan amendment not applied: the architect changed the plan record without recording the amendment in ${PLAN_RECORD_PATH}/AUTHORIZATION.md`,
+  )
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeUndefined()
+  const integration = join(h.root, ".makina", "factory", "0001-add-math-module", "wt", "plan")
+  expect(await gitOk(integration, ["status", "--porcelain", "--", PLAN_RECORD_PATH])).toBe("")
+  expect(
+    await readFile(
+      join(integration, PLAN_RECORD_PATH, "tasks", "0101-add-math-functions.md"),
+      "utf8",
+    ),
+  ).not.toContain("Weakened criterion.")
 })
 
 test("a missing developer operation is resolved by architect takeover with gates and independent review", async () => {
@@ -3779,7 +4017,7 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
-test("a review finding on the protected plan record blocks for authorized repair instead of looping", async () => {
+test("a protected review finding the amendment architect declines blocks for authorized repair instead of looping", async () => {
   let fixes = 0
   const h = await harness("protected-review-finding", "true", {
     develop: DEVELOP,
@@ -3796,21 +4034,22 @@ test("a review finding on the protected plan record blocks for authorized repair
       fixes++
       return "Cannot change the protected plan record."
     },
+    amendment: () => "The frozen policy is correct; the implementation must change instead.",
   })
   const report = await h.run()
   expect(report).toStartWith("failed: integration review did not close")
   expect(report).toContain("protected plan-record change")
   expect(report).toContain(
-    `has no owner authorization record at ${PLAN_RECORD_PATH}/AUTHORIZATION.md`,
+    "the architect made no authorized plan-record change: The frozen policy is correct",
   )
   expect(fixes).toBe(0)
   expect(
     h.api.created.some((entry) => String(entry.title).startsWith("Architect: integration fixes")),
   ).toBe(false)
-  // Absent authorization fails closed before any amendment architect is spent.
+  // The one escalation is spent; the declined amendment leaves the approved revision in place.
   expect(
     h.api.created.filter((entry) => String(entry.title).startsWith("Architect: plan amendment")),
-  ).toHaveLength(0)
+  ).toHaveLength(1)
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeUndefined()
 })
 
@@ -3823,6 +4062,29 @@ async function seedOwnerAuthorization(root: string): Promise<void> {
   await sh(root, `git add ${PLAN_RECORD_PATH}/AUTHORIZATION.md && git commit -qm 'docs: authorize'`)
 }
 
+/** A develop handler that reports `blocker` for task 0101 and implements every other task. */
+function blockTask0101(blocker: () => string): ScriptHandler {
+  return ({ prompt }) => {
+    if (prompt.includes("# Task 0101-")) {
+      return blocker()
+    }
+    return devWork(prompt)
+  }
+}
+
+/** Append the amendment architect's own entry to the authorization record a packet names. */
+async function recordAmendmentAuthorization(prompt: string): Promise<void> {
+  const path = AUTHORIZATION_PATH.exec(prompt)?.[1]
+  if (!path) {
+    throw new Error("amendment packet did not name the authorization record")
+  }
+  const earlier = await readFile(path, "utf8").catch(() => "")
+  await writeFile(
+    path,
+    `${earlier}\n## Amendment\n\nThe approved criterion contradicts its source.\n`,
+  )
+}
+
 /** The task criterion file beside the authorization record a packet names. */
 function criterionFileOf(prompt: string): string {
   const path = AUTHORIZATION_PATH.exec(prompt)?.[1]
@@ -3830,7 +4092,7 @@ function criterionFileOf(prompt: string): string {
   return join(path, "..", "tasks", "0101-add-math-functions.md")
 }
 
-test("an owner-authorized protected-record finding escalates to one plan amendment architect", async () => {
+test("a protected-record finding escalates to one plan amendment architect that records its authorization", async () => {
   let amendments = 0
   const h = await harness("authorized-plan-amendment", "true", {
     develop: DEVELOP,
@@ -3856,7 +4118,8 @@ test("an owner-authorized protected-record finding escalates to one plan amendme
       )
       // A non-ASCII record name must be judged literally, never as Git's quoted display form.
       await writeFile(join(criterion, "..", "..", "amendment-notes-ü.md"), "Amendment basis.\n")
-      return "Applied the owner-authorized amendment; no implementation files changed."
+      await recordAmendmentAuthorization(prompt)
+      return "Applied the recorded amendment; no implementation files changed."
     },
   })
   await seedOwnerAuthorization(h.root)
@@ -3871,9 +4134,10 @@ test("an owner-authorized protected-record finding escalates to one plan amendme
   expect(await readFile(join(h.root, PLAN_RECORD_PATH, "amendment-notes-ü.md"), "utf8")).toBe(
     "Amendment basis.\n",
   )
-  expect(await readFile(join(h.root, PLAN_RECORD_PATH, "AUTHORIZATION.md"), "utf8")).toContain(
-    "The owner authorizes amending the 0101 approved criterion.",
-  )
+  const authorization = await readFile(join(h.root, PLAN_RECORD_PATH, "AUTHORIZATION.md"), "utf8")
+  // The architect appends its own entry and keeps every earlier one.
+  expect(authorization).toContain("The owner authorizes amending the 0101 approved criterion.")
+  expect(authorization).toContain("The approved criterion contradicts its source.")
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeString()
 })
 
@@ -3899,7 +4163,8 @@ test("an amendment architect whose finish is unconfirmed is never judged or comm
         criterion,
         `${await readFile(criterion, "utf8")}\nAmended approved criterion.\n`,
       )
-      return "Applied the owner-authorized amendment; no implementation files changed."
+      await recordAmendmentAuthorization(prompt)
+      return "Applied the recorded amendment; no implementation files changed."
     },
   })
   await seedOwnerAuthorization(h.root)
@@ -3923,7 +4188,7 @@ test("an amendment architect whose finish is unconfirmed is never judged or comm
   expect(report).not.toStartWith("completed:")
   expect(report).toContain("amendment cancellation unavailable")
   expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
-    "record owner-authorized amendment",
+    "record architect-authorized amendment",
   )
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBe(
     approvedAtEscalation,
@@ -3976,7 +4241,8 @@ test("later rounds and the landing run the amended plan's checks and criteria", 
           )
           .replace("- **Done when:**", `- **Done when:** ${amendedCriterion}, and`),
       )
-      return "Applied the owner-authorized amendment to the packet check and criterion."
+      await recordAmendmentAuthorization(prompt)
+      return "Applied the recorded amendment to the packet check and criterion."
     },
   })
   await seedOwnerAuthorization(h.root)
@@ -4006,6 +4272,7 @@ test("an amendment that changes the plan's runnable task set is refused uncommit
       const criterion = criterionFileOf(prompt)
       const text = await readFile(criterion, "utf8")
       await writeFile(criterion, text.replace("gated: false", "gated: true"))
+      await recordAmendmentAuthorization(prompt)
       return "Gated the task instead of amending its criterion."
     },
   })
@@ -4015,14 +4282,14 @@ test("an amendment that changes the plan's runnable task set is refused uncommit
   expect(report).toContain("changed the plan's task ids or its gated/runnable task set")
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeUndefined()
   expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
-    "record owner-authorized amendment",
+    "record architect-authorized amendment",
   )
   const integration = join(h.root, ".makina", "factory", "0001-add-math-module", "wt", "plan")
   expect(await gitOk(integration, ["status", "--porcelain", "--", PLAN_RECORD_PATH])).toBe("")
 })
 
-test("an amendment architect that edits the owner authorization record is refused uncommitted", async () => {
-  const h = await harness("tampered-plan-authorization", "true", {
+test("an amendment that is not recorded in the authorization record is refused uncommitted", async () => {
+  const h = await harness("unrecorded-plan-amendment", "true", {
     develop: DEVELOP,
     review: ACCEPT,
     integration: () =>
@@ -4034,21 +4301,20 @@ test("an amendment architect that edits the owner authorization record is refuse
         },
       ]),
     amendment: async ({ prompt }) => {
-      const path = AUTHORIZATION_PATH.exec(prompt)?.[1]
-      if (!path) throw new Error("amendment packet did not name the authorization record")
       const criterion = criterionFileOf(prompt)
       await writeFile(criterion, `${await readFile(criterion, "utf8")}\nWeakened criterion.\n`)
-      await writeFile(path, "# Owner authorization\n\nAlso authorizes weakening every criterion.\n")
-      return "Recorded a broader authorization and amended the criterion."
+      return "Amended the criterion without recording why."
     },
   })
   await seedOwnerAuthorization(h.root)
   const report = await h.run()
   expect(report).toStartWith("failed: integration review did not close")
-  expect(report).toContain("edited the read-only owner authorization record")
+  expect(report).toContain(
+    `changed the plan record without recording the amendment in ${PLAN_RECORD_PATH}/AUTHORIZATION.md`,
+  )
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeUndefined()
   expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
-    "record owner-authorized amendment",
+    "record architect-authorized amendment",
   )
   const integration = join(h.root, ".makina", "factory", "0001-add-math-module", "wt", "plan")
   expect(await gitOk(integration, ["status", "--porcelain", "--", PLAN_RECORD_PATH])).toBe("")
@@ -4060,7 +4326,7 @@ test("an amendment architect that edits the owner authorization record is refuse
   ).not.toContain("Weakened criterion.")
 })
 
-/** A protected-record finding the owner authorization record covers. */
+/** A protected-record finding that requires a plan amendment. */
 const PROTECTED_CRITERION_REJECT = () =>
   verdictReply("REJECT", [
     {
@@ -4076,7 +4342,7 @@ async function amendmentState(root: string) {
   return {
     planApproved: (await loadCheckpoint(root, "0001-add-math-module"))?.planApproved,
     committed: (await gitOk(root, ["log", "--all", "--format=%s"])).includes(
-      "record owner-authorized amendment",
+      "record architect-authorized amendment",
     ),
     recordStatus: await gitOk(integration, ["status", "--porcelain", "--", PLAN_RECORD_PATH]),
   }
@@ -4147,6 +4413,7 @@ test("an amended plan record that does not load is discarded uncommitted", async
     integration: PROTECTED_CRITERION_REJECT,
     amendment: async ({ prompt }) => {
       await writeFile(criterionFileOf(prompt), "no frontmatter and no task contract\n")
+      await recordAmendmentAuthorization(prompt)
       return "Rewrote the criterion."
     },
   })
@@ -4187,7 +4454,8 @@ test("a vanished amendment architect is replaced with the same finding and the a
       if (amendments === 1) throw new Error("Session.NotFoundError: amendment architect deleted")
       const criterion = criterionFileOf(prompt)
       await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmended criterion.\n`)
-      return "Applied the owner-authorized amendment."
+      await recordAmendmentAuthorization(prompt)
+      return "Applied the recorded amendment."
     },
   })
   await seedOwnerAuthorization(h.root)
@@ -4249,9 +4517,9 @@ test("an amendment architect that edits outside the plan record fails closed unc
   expect(await gitOk(integration, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
   // A rerun has nothing to preserve, so the smuggled edits never enter any history.
   const rerun = await h.run()
-  expect(rerun).toContain("the run already spent its one owner-authorized amendment escalation")
+  expect(rerun).toContain("the run already spent its one plan amendment escalation")
   const subjects = await gitOk(h.root, ["log", "--all", "--format=%s"])
-  expect(subjects).not.toContain("record owner-authorized amendment")
+  expect(subjects).not.toContain("record architect-authorized amendment")
   expect(subjects).not.toContain("chore: preserve unaccepted interrupted integration edits")
   expect(await gitOk(h.root, ["log", "--all", "--format=%H", "--", "smuggled-evidence.txt"])).toBe(
     "",
@@ -4289,7 +4557,7 @@ test("an amendment architect's staged move out of the implementation is judged b
     "the architect changed paths outside the plan record: src/mathmod.ts, so the amendment was discarded uncommitted",
   )
   expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
-    "record owner-authorized amendment",
+    "record architect-authorized amendment",
   )
   const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
   expect(await gitOk(integration, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
@@ -4354,13 +4622,14 @@ test("a repeated protected-record finding does not spend a second amendment", as
       amendments++
       const criterion = criterionFileOf(prompt)
       await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmendment ${amendments}.\n`)
+      await recordAmendmentAuthorization(prompt)
       return "Applied the amendment."
     },
   })
   await seedOwnerAuthorization(h.root)
   const report = await h.run()
   expect(report).toStartWith("failed: integration review did not close")
-  expect(report).toContain("already spent its one owner-authorized amendment escalation")
+  expect(report).toContain("already spent its one plan amendment escalation")
   expect(amendments).toBe(1)
 })
 
@@ -4394,13 +4663,14 @@ test("every protected-record finding of one review rides the single amendment es
       await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmended criterion.\n`)
       const architecture = join(criterion, "..", "..", "ARCHITECTURE.md")
       await writeFile(architecture, `${await readFile(architecture, "utf8")}\nAmended bound.\n`)
-      return "Applied both owner-authorized amendments."
+      await recordAmendmentAuthorization(prompt)
+      return "Applied both recorded amendments."
     },
   })
   await seedOwnerAuthorization(h.root)
   const report = await h.run()
   expect(report).toStartWith("completed:")
-  expect(report).not.toContain("already spent its one owner-authorized amendment escalation")
+  expect(report).not.toContain("already spent its one plan amendment escalation")
   expect(packets).toHaveLength(1)
   const [packet] = packets
   expect(packet).toContain("2 protected plan-record findings")
@@ -8259,7 +8529,8 @@ test("an amendment architect that loses every replacement session refunds the es
         throw new Error("Session.NotFoundError: amendment architect deleted")
       const criterion = criterionFileOf(prompt)
       await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmended criterion.\n`)
-      return "Applied the owner-authorized amendment."
+      await recordAmendmentAuthorization(prompt)
+      return "Applied the recorded amendment."
     },
   })
   await seedOwnerAuthorization(h.root)

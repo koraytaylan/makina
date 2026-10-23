@@ -14,6 +14,7 @@ import {
   repairPacket,
   resolveConflictPacket,
   reviewBriefPacket,
+  taskPlanAmendmentPacket,
   verdictRetryPacket,
 } from "../src/prompts.ts"
 import type { Finding, Plan } from "../src/types.ts"
@@ -96,7 +97,7 @@ test("developer plan records and instruction references resolve under the task w
   expect(developer).toContain("do not read unless needed): src/README.md")
 })
 
-test("plan amendment packets carry the reviewer's severity and required change under authorization-only rules", () => {
+test("plan amendment packets carry the reviewer's severity and required change and require a recorded authorization", () => {
   const packet = planAmendmentPacket({
     planRelPath: "docs/plans/0001-add-proof",
     round: 2,
@@ -112,22 +113,36 @@ test("plan amendment packets carry the reviewer's severity and required change u
   expect(packet).toContain("   File: docs/plans/0001-add-proof/ARCHITECTURE.md")
   expect(packet).toContain("   Required change: Lower the INV-1 bound to the inner width")
   expect(packet).toContain("   Finding: INV-1 bound exceeds the frame")
-  expect(packet).toContain("grants no authority by itself")
-  expect(packet).toContain("apply only the amendments that record explicitly authorizes")
   expect(packet).toContain(
-    "if, and only if, that record explicitly authorizes the exact amendment a finding requires",
+    "Amend only a requirement that is genuinely contradictory, infeasible or erroneous",
   )
+  expect(packet).toContain("for every finding you do not amend, make NO change for it")
   expect(packet).toContain(
-    "make NO change for it and report its number and the exact owner authorization that is missing",
+    "append one entry to the authorization record at docs/plans/0001-add-proof/AUTHORIZATION.md",
   )
-  expect(packet).toContain(
-    "Read the owner authorization record at docs/plans/0001-add-proof/AUTHORIZATION.md",
-  )
-  expect(packet).toContain(
-    "docs/plans/0001-add-proof/AUTHORIZATION.md is read-only: never create, edit or delete it, because any change to it discards the amendment",
-  )
+  expect(packet).toContain("the host discards any plan-record change that is not recorded there")
   expect(packet).toContain("Do not edit implementation files, run Git commands that write")
-  expect(packet).not.toContain("record the authorization basis")
+})
+
+test("task plan amendment packets carry the blocker evidence and the preserved implementation", () => {
+  const packet = taskPlanAmendmentPacket({
+    planRelPath: "docs/plans/0001-add-proof",
+    taskId: "add-proof",
+    taskWorktree: "/runs/0001/wt/add-proof",
+    evidence: "Plan contract blocker: the bound contradicts the frozen frame",
+    authorizationPath: "docs/plans/0001-add-proof/AUTHORIZATION.md",
+  })
+  expect(packet).toStartWith(
+    "You are the host-authorized plan amendment architect for task add-proof",
+  )
+  expect(packet).toContain(
+    "The task's preserved implementation is in /runs/0001/wt/add-proof: read it there, never edit it",
+  )
+  expect(packet).toContain("When the blocker is an implementation defect instead, make NO change")
+  expect(packet).toContain(
+    "append one entry to the authorization record at docs/plans/0001-add-proof/AUTHORIZATION.md",
+  )
+  expect(packet).toEndWith("Plan contract blocker: the bound contradicts the frozen frame")
 })
 
 test("plan amendment packets number every protected finding with all of its fields", () => {
@@ -152,7 +167,7 @@ test("plan amendment packets number every protected finding with all of its fiel
       "   Required change: not specified",
     ].join("\n"),
   )
-  expect(packet).toContain("report every uncovered finding, not only the first")
+  expect(packet).toContain("report every unamended finding, not only the first")
 })
 
 test("plan amendment packets refuse an empty escalation", () => {
@@ -228,17 +243,16 @@ test("the final integration review names minor findings as its only follow-up ch
   expect(final).not.toContain("recorded follow-ups, not blockers")
 })
 
-test("integration review treats a recorded owner authorization as approved plan context", () => {
+test("integration review treats a recorded amendment as approved plan context", () => {
   expect(packets.integration).toContain(
-    "- /repo/docs/plans/0001-add-proof/AUTHORIZATION.md (owner authorization record; read when present)",
+    "- /repo/docs/plans/0001-add-proof/AUTHORIZATION.md (amendment authorization record; read when present)",
   )
   expect(packets.integration).toContain(
-    "the host records the exact authorization in AUTHORIZATION.md and aligns the saved baseline",
+    "every amendment is recorded in AUTHORIZATION.md and committed by the host",
   )
   expect(integrationFixPacket([], 1, "/repo")).toContain(
-    "Owner-authorized amendments recorded in the plan's AUTHORIZATION.md are approved context",
+    "Amendments recorded in the plan's AUTHORIZATION.md are approved context",
   )
-  expect(packets.integration).toContain("Owner-authorized")
   expect(packets.integration).toContain("supersedes the earlier criterion")
   expect(packets.integration).toContain("Do not report the amendment itself as a finding")
 })

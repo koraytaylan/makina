@@ -207,7 +207,7 @@ async function taskPoolResult(
 /**
  * Require integration acceptance and plan-record integrity before recording
  * and landing completion. Completion records and the landing use the plan the
- * acceptance was judged against, including an owner-authorized amendment.
+ * acceptance was judged against, including an authorized amendment.
  */
 async function integrateAndLand(
   runDeps: FactoryDeps,

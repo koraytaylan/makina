@@ -811,7 +811,7 @@ async function recoveryContext(
 ): Promise<RecoveryContext> {
   const { base, adopted = new Map<string, string>() } = options
   // Recovery always refreshes records from the current published base unless an
-  // owner-authorized amendment supplies a later approved revision.
+  // authorized amendment supplies a later approved revision.
   const approved = checkpoint.planApproved ?? base
   if (checkpoint.planApproved) {
     const drift = await planRecordIntegrityIssues(

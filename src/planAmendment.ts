@@ -11,6 +11,7 @@ import {
   type IntegrationRound,
   implementingArchitectRules,
   isRecoverableRoleSession,
+  type LandingSerializer,
   MAX_SCOPE_SESSION_RESTARTS,
   resolvedRoleModel,
   roleSessionLossLabel,
@@ -27,20 +28,21 @@ import {
   revParse,
   shortOid,
 } from "./git.ts"
-import { planRecordsDirty } from "./integrationEdits.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
 import { loadPlan } from "./plan.ts"
 import { inPathTree, planAuthorizationPath, planAuthorizationRelPath } from "./planPaths.ts"
-import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
-import { planAmendmentPacket } from "./prompts.ts"
+import { restorePlanRecord } from "./planRecord.ts"
+import { planAmendmentPacket, taskPlanAmendmentPacket } from "./prompts.ts"
 import { isSessionLostError, promptAndExtract, roleMilestone } from "./sessions.ts"
-import type { Checkpoint, Finding, IntegrationProgress, Plan } from "./types.ts"
+import type { Checkpoint, Finding, IntegrationProgress, Plan, TaskCheckpoint } from "./types.ts"
 import { findingPath } from "./verdict.ts"
 
 /**
- * One owner-authorized amendment escalation per run. That escalation carries
- * every protected-record finding of the review that triggered it, so a later
- * review's protected-record finding fails closed instead of escalating again.
+ * One architect-authorized amendment escalation per run's integration, and one
+ * per task. The integration escalation carries every protected-record finding
+ * of the review that triggered it, so a later review's protected-record finding
+ * fails closed instead of escalating again; a task's escalation carries its
+ * whole failure history, so a second plan blocker on the same task fails it.
  */
 const MAX_PLAN_AMENDMENT_ATTEMPTS = 1
 
@@ -49,7 +51,7 @@ const TRAILING_SEPARATOR_PATTERN = /\/+$/u
 
 /**
  * Escalate every protected-record finding of one review, together, once to an
- * owner-authorized plan amendment architect.
+ * authorized plan amendment architect.
  */
 export async function protectedRecordBlock(options: {
   deps: FactoryDeps
@@ -70,53 +72,144 @@ export async function protectedRecordBlock(options: {
       deps,
       round,
       title,
-      "the run already spent its one owner-authorized amendment escalation",
-    )
-  }
-  const approved = approvedPlanRef(checkpoint)
-  if (!(await approvedAuthorizationExists(integrationWorktree, deps.plan, approved))) {
-    // Absent authorization fails closed without spending an architect session.
-    return blockedPlanAmendment(
-      deps,
-      round,
-      title,
-      `the approved plan revision ${shortOid(approved)} has no owner authorization record at ${planAuthorizationRelPath(deps.plan.relPath)}`,
+      "the run already spent its one plan amendment escalation",
     )
   }
   const before = await checkoutState(integrationWorktree)
   await recordAmendmentEscalation({ deps, checkpoint, round, progress }, title)
-  let amended: PlanAmendmentResult
-  try {
-    amended = await amendApprovedPlan({
-      deps,
-      checkpoint,
-      integrationWorktree,
-      round,
-      findings: protectedFindings,
-      before,
-    })
-  } catch (error) {
-    await refundInterruptedEscalation(
-      { deps, checkpoint, integrationWorktree, progress },
-      before,
-      error,
-    )
-    throw error
-  }
+  const packet = planAmendmentPacket({
+    planRelPath: deps.plan.relPath,
+    round,
+    findings: protectedFindings,
+    authorizationPath: planAuthorizationPath(integrationWorktree, deps.plan.relPath),
+  })
+  assertIntegrationPacket(packet)
+  const amended = await amendWithRefund(
+    { deps, checkpoint, integrationWorktree, before },
+    {
+      title: `Architect: plan amendment — round ${round}`,
+      packet,
+      commitMessage: `docs(plan): record architect-authorized amendment for round ${round}`,
+      subject: "findings",
+    },
+    () => {
+      progress.amendmentAttempts = Math.max(0, (progress.amendmentAttempts ?? 0) - 1)
+    },
+  )
   if (amended.rejected) return blockedPlanAmendment(deps, round, title, amended.rejected)
   if (amended.plan) {
     return {
       kind: "amend",
-      detail: `round ${round}: architect recorded an owner-authorized plan-record amendment for "${title}"; fresh gates and independent review follow`,
+      detail: `round ${round}: architect recorded an authorized plan-record amendment for "${title}"; fresh gates and independent review follow`,
       plan: amended.plan,
     }
   }
-  return blockedPlanAmendment(
-    deps,
-    round,
-    title,
-    `the architect made no authorized plan-record change${amended.report.trim() ? `: ${excerpt(amended.report, MAX_ROLE_SUMMARY_CHARACTERS)}` : ""}`,
+  return blockedPlanAmendment(deps, round, title, noAmendmentReason(amended.report))
+}
+
+/** Why an escalation ended without an amendment, quoting the architect's bounded report. */
+function noAmendmentReason(report: string): string {
+  return `the architect made no authorized plan-record change${report.trim() ? `: ${excerpt(report, MAX_ROLE_SUMMARY_CHARACTERS)}` : ""}`
+}
+
+/** The outcome of a task's plan-amendment escalation: the amended contract, or why none applies. */
+export type TaskPlanAmendment = { plan: Plan } | { blocked: string }
+
+/**
+ * Escalate a task's plan-contract blocker, once per task, to a fresh
+ * plan-amendment architect in the integration checkout. The architect judges
+ * the blocker against the approved records and either records its own
+ * authorization and amends the record, or leaves it untouched. The host judges
+ * the amendment exactly as an integration amendment, commits it on the plan
+ * branch inside the landing chain and moves the approved plan revision to it.
+ */
+export async function amendPlanForTask(options: {
+  deps: FactoryDeps
+  checkpoint: Checkpoint
+  taskId: string
+  taskWorktree: string
+  tstate: TaskCheckpoint
+  evidence: string
+  serialized: LandingSerializer
+}): Promise<TaskPlanAmendment> {
+  const { deps, checkpoint, taskId, taskWorktree, tstate, evidence, serialized } = options
+  if ((tstate.amendmentAttempts ?? 0) >= MAX_PLAN_AMENDMENT_ATTEMPTS) {
+    return { blocked: "the task already spent its one architect-authorized amendment escalation" }
+  }
+  const { integrationWorktree } = checkpoint
+  const escalation = `task ${taskId}: the approved plan contract blocks the task; escalating one plan amendment to the architect`
+  tstate.amendmentAttempts = (tstate.amendmentAttempts ?? 0) + 1
+  await saveCheckpoint(deps.root, checkpoint)
+  deps.log(escalation)
+  await roleMilestone(deps.api, deps.invokingSessionID, escalation, {
+    task: taskId,
+    stage: "architect",
+    amendment: true,
+  })
+  const packet = taskPlanAmendmentPacket({
+    planRelPath: deps.plan.relPath,
+    taskId,
+    taskWorktree,
+    evidence,
+    authorizationPath: planAuthorizationPath(integrationWorktree, deps.plan.relPath),
+  })
+  const amended = await serialized(async () =>
+    amendWithRefund(
+      {
+        deps,
+        checkpoint,
+        integrationWorktree,
+        before: await checkoutState(integrationWorktree),
+      },
+      {
+        title: `Architect: plan amendment — task ${taskId}`,
+        packet,
+        commitMessage: `docs(plan): record architect-authorized amendment for task ${taskId}`,
+        subject: "blocker",
+      },
+      () => {
+        tstate.amendmentAttempts = Math.max(0, (tstate.amendmentAttempts ?? 0) - 1)
+      },
+    ),
   )
+  if (amended.rejected) {
+    return { blocked: amended.rejected }
+  }
+  if (amended.plan) {
+    deps.log(`task ${taskId}: architect recorded an authorized plan-record amendment`)
+    return { plan: amended.plan }
+  }
+  return { blocked: noAmendmentReason(amended.report) }
+}
+
+/** One escalation's packet, session title, host commit message and replacement-log subject. */
+interface AmendmentRequest {
+  title: string
+  packet: string
+  commitMessage: string
+  subject: string
+}
+
+/** The integration checkout one escalation amends and its clean pre-escalation state. */
+interface AmendmentScope {
+  deps: FactoryDeps
+  checkpoint: Checkpoint
+  integrationWorktree: string
+  before: CheckoutState
+}
+
+/** Run one amendment architect, refunding the spent escalation when its result was never judged. */
+async function amendWithRefund(
+  scope: AmendmentScope,
+  request: AmendmentRequest,
+  refund: () => void,
+): Promise<PlanAmendmentResult> {
+  try {
+    return await amendApprovedPlan(scope, request)
+  } catch (error) {
+    await refundInterruptedEscalation(scope, error, refund)
+    throw error
+  }
 }
 
 /**
@@ -133,7 +226,7 @@ async function recordAmendmentEscalation(
   title: string,
 ): Promise<void> {
   const { deps, checkpoint, round, progress } = options
-  const escalation = `round ${round}: review requires a protected plan-record change (${title}); escalating one owner-authorized amendment to the architect`
+  const escalation = `round ${round}: review requires a protected plan-record change (${title}); escalating one plan amendment to the architect`
   progress.amendmentAttempts = (progress.amendmentAttempts ?? 0) + 1
   progress.lastDetail = escalation
   await saveCheckpoint(deps.root, checkpoint)
@@ -167,16 +260,11 @@ class PlanAmendmentBoundaryError extends Error {
  * still holds and a misbehaving architect cannot loop.
  */
 async function refundInterruptedEscalation(
-  options: {
-    deps: FactoryDeps
-    checkpoint: Checkpoint
-    integrationWorktree: string
-    progress: IntegrationProgress
-  },
-  before: CheckoutState,
+  scope: AmendmentScope,
   error: unknown,
+  refund: () => void,
 ): Promise<void> {
-  const { deps, checkpoint, integrationWorktree, progress } = options
+  const { deps, checkpoint, integrationWorktree, before } = scope
   if (error instanceof PlanAmendmentBoundaryError) return
   const interrupted =
     isSessionLostError(error) ||
@@ -184,7 +272,7 @@ async function refundInterruptedEscalation(
     (await runStopRequested(deps))
   if (!interrupted) return
   if (!(await restoreCheckout(integrationWorktree, before, { allowDetached: false }))) return
-  progress.amendmentAttempts = Math.max(0, (progress.amendmentAttempts ?? 0) - 1)
+  refund()
   await saveCheckpoint(deps.root, checkpoint)
   deps.log(
     `amendment escalation interrupted before the architect's result was judged (${errorMessage(error)}); the escalation is refunded and the checkout restored to ${shortOid(before.head)}`,
@@ -203,7 +291,7 @@ export function protectedFindingsTitle(findings: Finding[]): string {
   return `${findings.length} protected plan-record findings: ${findings.map((finding) => finding.title).join("; ")}`
 }
 
-/** Leave the plan untouched and require a stopped-run repair with the missing owner authorization. */
+/** Leave the plan untouched and require a stopped-run repair for the change the architect could not make. */
 async function blockedPlanAmendment(
   deps: FactoryDeps,
   round: number,
@@ -221,23 +309,6 @@ async function blockedPlanAmendment(
 }
 
 /**
- * Whether the approved plan revision already carries a non-blank owner
- * authorization record. Only the plan owner, through host-owned approval or
- * stopped-run repair, can establish it; an amendment architect never can.
- */
-async function approvedAuthorizationExists(
-  worktree: string,
-  plan: Pick<Plan, "relPath">,
-  approvedRef: string,
-): Promise<boolean> {
-  const record = await git(worktree, [
-    "show",
-    `${approvedRef}:${planAuthorizationRelPath(plan.relPath)}`,
-  ])
-  return record.code === 0 && record.stdout.trim() !== ""
-}
-
-/**
  * An amendment architect's result: `plan` is the committed amended contract,
  * absent when nothing changed; `rejected` names a refused edit that was
  * discarded uncommitted.
@@ -250,70 +321,49 @@ interface PlanAmendmentResult {
 
 /**
  * Run one architect in the integration checkout and commit only an authorized
- * plan-record change. The owner authorization record is read-only: any edit to
- * it discards the whole uncommitted amendment and leaves the approved revision
- * where it was. Every replacement architect is judged against the same
+ * plan-record change. Every replacement architect is judged against the same
  * pre-escalation checkout `before`, so a commit by a lost predecessor is
  * still caught.
  */
-function amendApprovedPlan(options: {
-  deps: FactoryDeps
-  checkpoint: Checkpoint
-  integrationWorktree: string
-  round: number
-  findings: Finding[]
-  before: CheckoutState
-}): Promise<PlanAmendmentResult> {
-  const { deps, checkpoint, integrationWorktree, round, findings, before } = options
-  const { api, plan, config } = deps
-  const archModel = resolvedRoleModel(config, "architect")
-  const packet = planAmendmentPacket({
-    planRelPath: plan.relPath,
-    round,
-    findings,
-    authorizationPath: planAuthorizationPath(integrationWorktree, plan.relPath),
-  })
-  assertIntegrationPacket(packet)
-  // A vanished amendment architect is replaced with the same findings. The
+function amendApprovedPlan(
+  scope: AmendmentScope,
+  request: AmendmentRequest,
+): Promise<PlanAmendmentResult> {
+  const { deps, integrationWorktree } = scope
+  // A vanished amendment architect is replaced with the same request. The
   // shell-capable architect is interrupted before its checkout is judged, so it
   // cannot keep mutating it; an unconfirmed finish fails before any settle or commit.
   return runArchitectScope(deps, {
     signal: deps.signal,
-    title: `Architect: plan amendment — round ${round}`,
+    title: request.title,
     directory: integrationWorktree,
     permissions: implementingArchitectRules(),
-    model: archModel,
+    model: resolvedRoleModel(deps.config, "architect"),
     turn: (sessionId) =>
-      promptAndExtract(api, sessionId, packet, roleTurnOptions(deps, deps.signal)),
-    onSuccess: (report) =>
-      settlePlanAmendment({ deps, checkpoint, integrationWorktree, round }, before, report),
+      promptAndExtract(deps.api, sessionId, request.packet, roleTurnOptions(deps, deps.signal)),
+    onSuccess: (report) => settlePlanAmendment(scope, request.commitMessage, report),
     restartable: isRecoverableRoleSession,
     restartLog: (error, attempt) =>
-      `plan amendment architect session ${roleSessionLossLabel(error)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh architect with the same findings`,
+      `plan amendment architect session ${roleSessionLossLabel(error)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh architect with the same ${request.subject}`,
   })
 }
 
 /**
  * Judge an amendment architect's finished turn against the host boundaries:
  * the branch and HEAD must not move, edits must stay inside the plan record,
- * the owner authorization record must be untouched, and the amended record
- * must load with the same task ids and runnable set; only then does the host
+ * every amendment must be recorded in a non-blank authorization record, and
+ * the amended record must load with the same task ids and runnable set; only then does the host
  * commit the change, move the approved plan revision to it and return the
  * amended plan that later rounds must judge against. A moved checkout or an
  * edit outside the record is discarded by restoring `before` and refused
  * uncommitted, so no smuggled edit survives for a later resume to preserve.
  */
 async function settlePlanAmendment(
-  options: {
-    deps: FactoryDeps
-    checkpoint: Checkpoint
-    integrationWorktree: string
-    round: number
-  },
-  before: CheckoutState,
+  scope: AmendmentScope,
+  commitMessage: string,
   report: string,
 ): Promise<PlanAmendmentResult> {
-  const { deps, checkpoint, integrationWorktree, round } = options
+  const { deps, checkpoint, integrationWorktree, before } = scope
   const { plan } = deps
   const moved = await movedCheckout(integrationWorktree, before)
   if (moved) return discardBoundaryViolation(integrationWorktree, before, report, moved)
@@ -322,20 +372,18 @@ async function settlePlanAmendment(
     const violation = `changed paths outside the plan record: ${outside.join(", ")}`
     return discardBoundaryViolation(integrationWorktree, before, report, violation)
   }
-  if (await planRecordsDirty(integrationWorktree, planAuthorizationRelPath(plan.relPath))) {
-    await restorePlanRecord(integrationWorktree, plan.relPath)
-    return {
-      report,
-      rejected: `the architect edited the read-only owner authorization record ${planAuthorizationRelPath(plan.relPath)}, so the amendment was discarded uncommitted`,
-    }
-  }
   if (!(await stagePlanAmendment(integrationWorktree, plan.relPath))) return { report }
+  const unrecorded = await unrecordedAmendment(integrationWorktree, plan.relPath)
+  if (unrecorded) {
+    await restorePlanRecord(integrationWorktree, plan.relPath)
+    return { report, rejected: unrecorded }
+  }
   const amended = await loadAmendedPlan(integrationWorktree, plan)
   if ("rejected" in amended) {
     await restorePlanRecord(integrationWorktree, plan.relPath)
     return { report, rejected: amended.rejected }
   }
-  await commitPlanAmendment(integrationWorktree, plan.relPath, round)
+  await commitPlanAmendment(integrationWorktree, plan.relPath, commitMessage)
   checkpoint.planApproved = await revParse(integrationWorktree, "HEAD")
   await saveCheckpoint(deps.root, checkpoint)
   return { plan: amended.plan, report }
@@ -442,20 +490,33 @@ async function stagePlanAmendment(worktree: string, planRelPath: string): Promis
   return await hasStagedChanges(worktree, planRelPath)
 }
 
+/**
+ * Why a staged amendment is silent, or nothing when it records itself: the
+ * authorization record must be part of the staged change and stay non-blank,
+ * so no plan requirement changes without its recorded basis.
+ */
+async function unrecordedAmendment(
+  worktree: string,
+  planRelPath: string,
+): Promise<string | undefined> {
+  const authorization = planAuthorizationRelPath(planRelPath)
+  if (!(await hasStagedChanges(worktree, authorization))) {
+    return `the architect changed the plan record without recording the amendment in ${authorization}, so the amendment was discarded uncommitted`
+  }
+  const recorded = await git(worktree, ["show", `:${authorization}`])
+  if (recorded.code === 0 && recorded.stdout.trim() !== "") {
+    return undefined
+  }
+  return `the architect left the authorization record ${authorization} blank or removed, so the amendment was discarded uncommitted`
+}
+
 /** Commit the staged, validated plan-record amendment. */
 async function commitPlanAmendment(
   worktree: string,
   planRelPath: string,
-  round: number,
+  message: string,
 ): Promise<void> {
-  await gitOk(worktree, [
-    "commit",
-    "--only",
-    "-m",
-    `docs(plan): record owner-authorized amendment for round ${round}`,
-    "--",
-    planRelPath,
-  ])
+  await gitOk(worktree, ["commit", "--only", "-m", message, "--", planRelPath])
 }
 
 /**

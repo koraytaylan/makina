@@ -175,7 +175,7 @@ async function settleAcceptedRound(
 /**
  * Keep reviewing and fixing while rounds converge, so a plan reaches ACCEPT
  * without a fresh invocation; fail closed on repeated non-converging rounds.
- * After a committed owner-authorized amendment every later round runs against
+ * After a committed authorized amendment every later round runs against
  * the amended plan, never the caller's superseded copy, and an acceptance
  * returns the plan it was accepted against for completion and landing.
  */

@@ -47,6 +47,7 @@ test("a reported plan blocker escalates with its reason and every failed check",
   expect(classifyWorkerReply(reply, MISSING)).toEqual({
     route: "escalate",
     evidence: "Plan contract blocker: Criteria contradict\ngate A vs gate B",
+    planBlocker: true,
   })
 })
 

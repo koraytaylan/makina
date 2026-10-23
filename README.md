@@ -306,14 +306,20 @@ it does not carry the superseded campaign's rounds or findings forward.
 Reported plan/authority blockers, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the
-approved contract. When an integration review finding requires a protected
-plan-record change, the factory escalates once to a plan-amendment architect;
-that architect may amend the record only within an explicit owner authorization
-already recorded in `<plan>/AUTHORIZATION.md`. The host commits the amendment,
-records it as the approved plan revision, and a fresh complete independent review
-judges the amended contract. A second protected-record finding, or an amendment
-without recorded authorization, stops with evidence for authorized stopped-run
-repair. The plan owner may also authorize a broader correction through the repair
+approved contract. When that architect itself reports that the approved plan
+contract blocks the task, the factory escalates once per task to a
+plan-amendment architect in the plan checkout; when an integration review
+finding requires a protected plan-record change, it escalates once per run.
+That architect judges whether the approved requirement is genuinely
+contradictory, infeasible or erroneous, amends the record minimally, and records
+each amendment's superseded requirement, contradiction, source-backed correction
+and witness in `<plan>/AUTHORIZATION.md`. The host commits the amendment on the
+plan branch and records it as the approved plan revision; an amended task
+returns to its architect with the amended record merged into its branch, and
+fresh gates and a fresh independent review judge the amended contract. A second
+plan blocker on the same task, a second protected-record finding, or an
+amendment not recorded in `AUTHORIZATION.md` stops with evidence for authorized
+stopped-run repair. The plan owner may also authorize a broader correction through the repair
 workflow, where the host records the exact authorization and aligns the saved
 baseline. Implementation workers never edit a plan record directly. Review
 delivery recovery still uses the pinned reviewer model in a fresh independent

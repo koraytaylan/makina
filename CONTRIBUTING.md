@@ -325,20 +325,21 @@ reviewers must check these manually:
   checkpoint state, and completion records; do not move authority into prompts
   or let model reports directly mark work accepted or complete.
 - No role authors the evidence that judges it: the host pins the plans a repair
-  must fix, and an amendment's owner authorization must already exist outside
-  the amending role's write scope.
+  must fix, and a plan amendment architect that records its own amendment's
+  authorization never judges it; fresh host gates and an independent review do.
 - Persist an irreversible outcome (landing OID, landed phase, completion record,
   approval) right after the Git action that makes it true, before any cleanup; a
   later cleanup error is a warning, never a failed/stopped rewrite or a retry.
-- Approved plan requirements are immutable during execution except an explicit
-  plan-owner authorization recorded in the plan's `AUTHORIZATION.md` and applied
-  either through one host-committed in-run amendment escalation for a
-  protected-record review finding or through host-owned stopped-run repair and
+- Approved plan requirements are immutable during execution except an amendment
+  whose authorization is recorded in the plan's `AUTHORIZATION.md` and applied
+  either through a host-committed in-run amendment escalation (once per run for
+  protected-record integration review findings, once per task for an
+  architect-owned plan blocker) or through host-owned stopped-run repair and
   baseline recovery.
 - The recorded amendment is approved context for independent review, which must
   not demand the superseded criterion.
-- Absent authorization fails closed, and implementation workers never edit a
-  plan record directly.
+- An amendment not recorded in `AUTHORIZATION.md` fails closed, and
+  implementation workers never edit a plan record directly.
 - Plan-record cleanliness checks and restores include ignored and untracked
   files, so a self-ignoring `.gitignore` cannot hide a forged record.
 - Host commits, merges, squash landings and `worktree add` use `WITHOUT_HOOKS`
@@ -394,7 +395,8 @@ reviewers must check these manually:
 ## Safety: roles, sessions and budgets
 
 - Reported plan/authority blockers and exhausted review delivery must reach one
-  bounded architect resolution attempt.
+  bounded architect resolution attempt, and that architect's own plan blocker
+  must reach one bounded plan amendment escalation before the task fails.
 - Architects cannot silently amend plans, substitute models, waive gates or
   approve their own work.
 - Role and planning prompts stay generic and match the receiving role's tool

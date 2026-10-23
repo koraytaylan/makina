@@ -916,7 +916,7 @@ async function finalIntegrationVerdict(input: {
 
 /**
  * Options shared by every bounded review of one pinned integration head: the
- * plan's owner authorization record, the run's review evidence directory, the
+ * plan's amendment authorization record, the run's review evidence directory, the
  * run signal and log, the worker cap, and disposable checkouts at that head.
  */
 function boundedReviewOptions(

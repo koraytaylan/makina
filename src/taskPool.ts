@@ -52,7 +52,7 @@ export async function runTaskWorkers(deps: FactoryDeps, context: TaskPoolContext
 
 /** Claim dependency-ready tasks until stop or exhaustion; already claimed work finishes safely. */
 async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promise<void> {
-  const { pool, checkpoint, serialized } = context
+  const { pool, checkpoint, serialized, contract } = context
   // A worker must recheck the stop flag before claiming each task.
   await repeatSequentially(async () => {
     if (await runStopRequested(deps)) return
@@ -64,7 +64,7 @@ async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promi
     }
     pool.queue.splice(pool.queue.indexOf(task), 1)
     pool.active += 1
-    await executePoolTask(deps, { pool, checkpoint, serialized, task })
+    await executePoolTask(deps, { pool, checkpoint, serialized, contract, task })
     return REPEAT
   })
 }
@@ -106,17 +106,24 @@ async function executeQueuedTask(
   context: TaskPoolContext & { task: Task },
 ): Promise<void> {
   const { log } = deps
-  const { pool, checkpoint, serialized, task } = context
-  const retryTask =
+  const { pool, checkpoint, serialized, contract, task } = context
+  // A task claimed after another task's plan amendment runs under the amended contract.
+  const { plan } = contract
+  const current = plan.tasks.find((candidate) => candidate.id === task.id) ?? task
+  const status =
     task.status === "failed" || checkpoint.tasks[task.id]?.stage === "failed"
-      ? { ...task, status: "failed" as const }
-      : task
-  const outcome = await runTask(deps, {
-    checkpoint,
-    task: retryTask,
-    statuses: pool.statuses,
-    serialized,
-  })
+      ? ("failed" as const)
+      : task.status
+  const outcome = await runTask(
+    { ...deps, plan },
+    {
+      checkpoint,
+      task: { ...current, status },
+      statuses: pool.statuses,
+      serialized,
+      contract,
+    },
+  )
   if (!(outcome.ok || outcome.stopped)) {
     pool.failed.push(task.id)
   }

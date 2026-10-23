@@ -46,7 +46,7 @@ const TASK_PACKET_RELATIVE = new RegExp(`^${TASK_PACKETS_DIRECTORY}/[^/]+\\.md$`
  */
 const NO_FRONTMATTER = "\u0000no-frontmatter\n"
 
-/** The latest owner-authorized plan revision; runs without an amendment use the saved base. */
+/** The latest authorized plan revision; runs without an amendment use the saved base. */
 export function approvedPlanRef(checkpoint: Pick<Checkpoint, "base" | "planApproved">): string {
   return checkpoint.planApproved ?? checkpoint.base
 }

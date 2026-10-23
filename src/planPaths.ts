@@ -99,12 +99,12 @@ export function planStatusPath(planDir: string): string {
   return join(planDir, PLAN_STATUS_DOCUMENT)
 }
 
-/** Repository-relative path of one plan's owner authorization record, with `/` separators. */
+/** Repository-relative path of one plan's amendment authorization record, with `/` separators. */
 export function planAuthorizationRelPath(relPath: string): string {
   return `${relPath}/${PLAN_AUTHORIZATION_RECORD}`
 }
 
-/** Absolute path of one plan's owner authorization record, from its repository-relative directory. */
+/** Absolute path of one plan's amendment authorization record, from its repository-relative directory. */
 export function planAuthorizationPath(root: string, relPath: string): string {
   return join(root, relPath, PLAN_AUTHORIZATION_RECORD)
 }

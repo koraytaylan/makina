@@ -62,9 +62,10 @@ import { planRecordsDirty } from "./integrationEdits.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { landedTaskUpdates } from "./plan.ts"
+import { amendPlanForTask } from "./planAmendment.ts"
 import { architectTaskChecks, taskChecks } from "./planChecks.ts"
 import { inPathTree, PLAN_ARCHITECTURE_DOCUMENT, PLAN_SCOPE_DOCUMENT } from "./planPaths.ts"
-import { restorePlanRecord } from "./planRecord.ts"
+import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import {
   architectTakeoverPacket,
   collectInstructionFiles,
@@ -324,7 +325,7 @@ function taskTurnOptions(deps: FactoryDeps): PromptOptions {
 
 /** Refuse checkpoint paths outside task ownership, then attach and claim the task's checkout. */
 async function prepareTask(deps: FactoryDeps, options: TaskRunOptions): Promise<TaskRunContext> {
-  const { checkpoint, task, statuses, serialized } = options
+  const { checkpoint, task, statuses, serialized, contract } = options
   const tstate = taskState(checkpoint, task.id)
   const { root, plan } = deps
   const worktree = taskWorktreePath(root, plan.slug, task.id)
@@ -343,6 +344,7 @@ async function prepareTask(deps: FactoryDeps, options: TaskRunOptions): Promise<
     task,
     statuses,
     serialized,
+    contract,
     tstate,
     worktree,
     taskBranch,
@@ -461,6 +463,7 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   tstate.transientRetries = 0
   tstate.developerFailureCount = 0
   tstate.architectTakenOver = false
+  tstate.amendmentAttempts = 0
   tstate.implementation = undefined
   await writeTaskStatus(worktree, plan, task, { status: "in_progress" })
   // A failed run whose failure record was never committed already carries the claim.
@@ -494,6 +497,8 @@ function implementationBrief(context: TaskRunContext): string {
 export interface WorkerReroute {
   route: "escalate" | "retry"
   evidence: string
+  /** Set when the worker reported the approved plan contract itself as the blocker. */
+  planBlocker?: true
 }
 
 /**
@@ -513,7 +518,7 @@ export function classifyWorkerReply(
   if (!report) return { route: "retry", evidence: missingReportEvidence }
   const detail = `${report.reason}\n${report.failed.join("\n")}`
   if (report.blocker === "plan") {
-    return { route: "escalate", evidence: `Plan contract blocker: ${detail}` }
+    return { route: "escalate", evidence: `Plan contract blocker: ${detail}`, planBlocker: true }
   }
   if (report.status === "FAILED") return { route: "retry", evidence: detail }
   return undefined
@@ -893,7 +898,7 @@ async function advanceTaskImplementation(
 /** Send a failed implementation turn to its classified escalation or retry path. */
 function rerouteTask(state: TaskDriveState, reroute: WorkerReroute): Promise<TaskProgress> {
   return reroute.route === "escalate"
-    ? escalateTaskBlocker(state, "develop", reroute.evidence)
+    ? escalateTaskBlocker(state, "develop", reroute.evidence, reroute.planBlocker)
     : retryTaskImplementation(state, "develop", reroute.evidence)
 }
 
@@ -930,16 +935,21 @@ async function enterTaskStage(
   await taskStage(context.deps, stage)
 }
 
-/** Structural blockers get one editable architect owner, never another developer or implicit plan amendment. */
+/**
+ * Structural blockers get one editable architect owner, never another
+ * developer; only that architect's own plan blocker escalates to a plan amendment.
+ */
 async function escalateTaskBlocker(
   state: TaskDriveState,
   stage: DeveloperFailure["stage"],
   evidence: string,
+  planBlocker = false,
 ): Promise<TaskProgress> {
   const { context } = state
   const { tstate } = context
   recordDeveloperFailure(tstate, stage, evidence)
   if (implementationRole(context) === "architect") {
+    if (planBlocker) return amendTaskPlan(state, evidence)
     return terminalTaskProgress(
       await failTask(
         context,
@@ -957,9 +967,98 @@ async function escalateTaskBlocker(
   )
 }
 
-async function collectFailureDiagnosis(context: TaskRunContext, evidence: string): Promise<void> {
+/**
+ * Escalate an architect-owned plan blocker to one plan amendment. An applied
+ * amendment returns the task to its architect under the amended contract; a
+ * declined, refused or already spent escalation fails the task with its cause.
+ */
+async function amendTaskPlan(state: TaskDriveState, evidence: string): Promise<TaskProgress> {
+  const { context } = state
+  const { deps, checkpoint, task, tstate, worktree, serialized } = context
+  const result = await amendPlanForTask({
+    deps,
+    checkpoint,
+    taskId: task.id,
+    taskWorktree: worktree,
+    tstate,
+    evidence: `${evidence}\n${failureHistoryPacket(tstate)}`,
+    serialized,
+  })
+  if ("blocked" in result) {
+    return terminalTaskProgress(
+      await failTask(
+        context,
+        `Plan amendment not applied: ${result.blocked}; authorized stopped-run repair is required if the approved contract must change.\n${evidence}\n${failureHistoryPacket(tstate)}`,
+      ),
+    )
+  }
+  await adoptAmendedPlan(context, result.plan)
+  state.accepted = false
+  state.acceptedHead = undefined
+  await enterTaskStage(state, "architect")
+  return taskProgress(
+    state,
+    `The plan amendment architect amended the approved plan record and recorded it in the plan's authorization record; implement the task under the amended contract.\n${failureHistoryPacket(tstate)}`,
+  )
+}
+
+/**
+ * Make an amended plan this task's and every later task's contract, and bring
+ * the amended record into the task branch by merging the approved revision.
+ * Conflicts confined to the plan record resolve to the approved revision, since
+ * the host owns that record; any other conflict fails closed with the merge abandoned.
+ */
+async function adoptAmendedPlan(context: TaskRunContext, plan: Plan): Promise<void> {
+  const { checkpoint, worktree } = context
+  const amended = plan.tasks.find((candidate) => candidate.id === context.task.id)
+  if (!amended) {
+    throw new Error(`refused: the amended plan no longer defines task ${context.task.id}`)
+  }
+  context.contract.plan = plan
+  context.deps = { ...context.deps, plan }
+  context.task = { ...amended, status: context.task.status }
+  const { task } = context
+  await restorePlanRecord(worktree, plan.relPath)
+  if (!(await statusClean(worktree))) {
+    await commitAll(worktree, `chore: preserve work on task ${task.id} before the plan amendment`)
+  }
+  const approved = approvedPlanRef(checkpoint)
+  const message = `chore: adopt amended plan record for task ${task.id}`
+  const merge = await mergeBranch(worktree, approved, message)
+  if (merge.code !== 0) {
+    const refuse = async (cause: string): Promise<never> => {
+      await git(worktree, ["merge", "--abort"]).catch(noop)
+      throw new Error(
+        `task ${task.id} could not adopt the amended plan revision ${shortOid(approved)}: ${cause}`,
+      )
+    }
+    const foreign = merge.conflicts.filter((path) => !inPathTree(path, plan.relPath))
+    if (merge.conflicts.length === 0) {
+      await refuse(merge.stderr || merge.stdout)
+    }
+    if (foreign.length > 0) {
+      await refuse(`conflicts in ${foreign.join(", ")}`)
+    }
+    await restorePlanRecord(worktree, plan.relPath, approved)
+    await commitAll(worktree, message)
+  }
+  await writeTaskStatus(worktree, plan, task, { status: "in_progress" })
+  if (!(await statusClean(worktree))) {
+    await commitAll(worktree, `chore: claim task ${task.id} under the amended plan`)
+  }
+}
+
+/**
+ * Append the failed implementer's diagnosis to its report.
+ * @returns Whether that diagnosis names the approved plan contract as the blocker.
+ */
+async function collectFailureDiagnosis(
+  context: TaskRunContext,
+  evidence: string,
+): Promise<boolean> {
   const { developerSessionId, deps, tstate } = context
-  if (!(developerSessionId && tstate.implementation)) return
+  if (!(developerSessionId && tstate.implementation)) return false
+  let planBlocker = false
   let diagnosis: string
   try {
     const reply = await promptAndExtract(
@@ -969,6 +1068,7 @@ async function collectFailureDiagnosis(context: TaskRunContext, evidence: string
       taskTurnOptions(deps),
     )
     const report = parseDeveloperReport(reply)
+    planBlocker = report?.status === "FAILED" && report.blocker === "plan"
     diagnosis =
       report?.status === "FAILED" ? reply : `Invalid failure diagnosis (expected FAILED):\n${reply}`
   } catch (error) {
@@ -976,6 +1076,7 @@ async function collectFailureDiagnosis(context: TaskRunContext, evidence: string
     diagnosis = `Failure diagnosis unavailable: ${errorMessage(error)}`
   }
   tstate.implementation.report += `\n\nFailure diagnosis:\n${diagnosis}`
+  return planBlocker
 }
 
 /** Retire the failed worker, persist its complete diagnostics, and enforce a shared task retry budget. */
@@ -986,7 +1087,15 @@ async function retryTaskImplementation(
 ): Promise<TaskProgress> {
   const { context } = state
   const { deps, tstate, checkpoint } = context
-  if (stage !== "develop") await collectFailureDiagnosis(context, evidence)
+  if (stage !== "develop" && (await collectFailureDiagnosis(context, evidence))) {
+    // A diagnosed plan blocker reaches the architect, and the architect's reaches an amendment.
+    return escalateTaskBlocker(
+      state,
+      stage,
+      `Plan contract blocker at ${stage}:\n${evidence}`,
+      true,
+    )
+  }
   recordDeveloperFailure(tstate, stage, evidence)
   if (context.task.role === "architect") {
     return retryAssignedArchitect(state, evidence)
@@ -1356,13 +1465,14 @@ function taskReviewPacket(context: TaskRunContext, diff: string, instructions: s
  */
 async function acceptTaskReview(state: TaskDriveState): Promise<TaskOutcome> {
   const { context } = state
-  const { task, statuses, deps, checkpoint, serialized } = context
+  const { task, statuses, deps, checkpoint, serialized, contract } = context
   await removeDeveloper(context)
   const landed = await landTask(deps, {
     checkpoint,
     task,
     serialized,
     statuses,
+    contract,
     onReplayAccepted: (head) => {
       state.acceptedHead = head
     },
@@ -1678,13 +1788,14 @@ async function replayTaskContext(
   deps: FactoryDeps,
   options: TaskRunOptions,
 ): Promise<TaskRunContext> {
-  const { checkpoint, task, serialized, statuses } = options
+  const { checkpoint, task, serialized, statuses, contract } = options
   const tstate = checkpoint.tasks[task.id]
   return {
     deps,
     checkpoint,
     task,
     serialized,
+    contract,
     tstate,
     worktree: tstate.worktree,
     taskBranch: tstate.branch,
