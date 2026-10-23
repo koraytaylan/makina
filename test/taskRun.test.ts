@@ -11,8 +11,10 @@ test("a failure summary keeps the cause behind a header line on one bounded line
   const summary = failureSummary(detail)
   expect(summary).toContain("raw float boundary")
   expect(summary).not.toContain("\n")
-  const long = failureSummary(`cause ${"x".repeat(2000)} tail`)
-  expect(long.length).toBeLessThanOrEqual(400)
+  const limit = 400
+  const overlong = 2000
+  const long = failureSummary(`cause ${"x".repeat(overlong)} tail`)
+  expect(long.length).toBeLessThanOrEqual(limit)
   expect(long.startsWith("cause ")).toBe(true)
   expect(long.endsWith(" tail")).toBe(true)
 })
