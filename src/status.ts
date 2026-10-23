@@ -582,6 +582,39 @@ export async function planStatusError(
 }
 
 /**
+ * Evidence that a plan waits only on dependencies that are readable, record-aligned
+ * and not yet completed. Any missing, unreadable, misaligned or completed-but-
+ * unaligned dependency returns undefined, so it stays a refusal.
+ */
+export async function unfinishedDependencyEvidence(
+  root: string,
+  slug: string,
+  dependsOn: string[],
+): Promise<string | undefined> {
+  if (dependsOn.length === 0) return undefined
+  const states = await Promise.all(
+    dependsOn.map(async (dep) => {
+      if ((await planDirectoryState(root, dep)) !== "directory") return null
+      return { dep, assessment: await assessPlanCompletion(root, dep) }
+    }),
+  )
+  const known = states.flatMap((state) => (state === null ? [] : [state]))
+  if (known.length !== dependsOn.length) return undefined
+  const unfinished = known.filter((state) => !state.assessment.completed)
+  if (unfinished.length === 0) return undefined
+  if (
+    unfinished.some(
+      ({ assessment }) => assessment.own === undefined || assessment.own !== assessment.rollup,
+    )
+  ) {
+    return undefined
+  }
+  const names = unfinished.map(({ dep }) => dep).join(", ")
+  const details = unfinished.map(({ assessment }) => assessment.detail).join("; ")
+  return `${slug} waits on ${names} (${details}); its feasibility proof runs when they complete`
+}
+
+/**
  * Whether a dependency's plan directory exists, without listing it. Only a
  * provably absent path, or a non-directory at that path, is missing; any other
  * stat failure (EACCES, EIO, ...) is reported by its error code, so an

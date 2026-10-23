@@ -771,3 +771,38 @@ test("planning execution refuses a plan without preflight checks instead of prov
     verifyPlanningExecution(root, { ...plan, preflightChecks: undefined }),
   ).rejects.toThrow(`plan ${SLUG} must declare baseline-only preflight_checks`)
 })
+
+/** The frontmatter line a previous dependency rewrite left in the fixture plan. */
+const DEPENDS_ON_LINE = /^depends_on:.*\n/mu
+
+/** Rewrites the fixture plan to depend on one plan, then records that plan's own and roll-up status. */
+async function withDependency(root: string, dependency: string, rollupCell: string, own: string) {
+  const planPath = join(root, "docs/plans", SLUG, "PLAN.md")
+  const planText = (await readFile(planPath, "utf8")).replace(DEPENDS_ON_LINE, "")
+  await writeFile(
+    planPath,
+    planText.replace("status: todo\n", `status: todo\ndepends_on: [${dependency}]\n`),
+  )
+  const depDir = join(root, "docs/plans", dependency)
+  await mkdir(depDir, { recursive: true })
+  await writeFile(join(depDir, "STATUS.md"), `---\nstatus: ${own}\n---\nPending\n`)
+  await writeFile(
+    join(root, "docs/plans/STATUS.md"),
+    `# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| ${dependency.split("-")[0]} | Dep | ${rollupCell} | 0/1 | pending | [status](${dependency}/STATUS.md) |\n`,
+  )
+  await commitAll(root, "test: repair dependency fixture")
+}
+
+test("a repair defers a target waiting on an unfinished dependency, and refuses any other dependency problem", async () => {
+  const { root } = await fixture()
+  const dependency = "0003-dep"
+  await withDependency(root, dependency, "📋 Planned", "todo")
+  const deferred = await verifyRepairFeasibility(root, SLUG)
+  expect(deferred).toHaveLength(1)
+  expect(deferred[0]).toContain(`${SLUG} waits on ${dependency}`)
+  expect(deferred[0]).toContain("runs when they complete")
+
+  // A dependency whose own and roll-up records disagree is not provably unfinished, so it stays refused.
+  await withDependency(root, dependency, "📋 Planned", "completed")
+  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("cannot start yet")
+})

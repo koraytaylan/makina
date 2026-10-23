@@ -432,7 +432,11 @@ before accepting any targeted plan, including a plan refused before a saved run
 exists, the host reruns the same repository admission checks as implementation:
 available configured role models, configured base branch, clean checkout,
 completed dependencies, executable proof authority and baseline feasibility
-witnesses; missing targets fail closed.
+witnesses; missing targets fail closed. A targeted plan whose only unmet
+requirement is dependencies that are readable, consistent and not yet completed
+is reported as deferred evidence and proved at its own admission, since its
+baseline cannot exist before those dependencies land; missing, unreadable or
+inconsistent dependencies still refuse the repair.
 For a targeted saved run, the host also independently verifies its current
 baseline, owned clean checkouts, preserved accepted task work, and plan records.
 It also verifies every pending packet's feasibility, including unstarted tasks,

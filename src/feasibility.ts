@@ -27,7 +27,7 @@ import { pendingTasks, verificationIssue } from "./planChecks.ts"
 import { planDirPath } from "./planPaths.ts"
 import { verifyPlanRecordReadiness } from "./planRecord.ts"
 import { verifiedExecutionBaseline } from "./recover.ts"
-import { planStatusError } from "./status.ts"
+import { planStatusError, unfinishedDependencyEvidence } from "./status.ts"
 import type { Checkpoint, FactoryConfig, Plan, Task } from "./types.ts"
 
 const FEASIBILITY_SECTION = /^## Feasibility\s*\n([\s\S]*?)(?=^## |$(?![\s\S]))/mu
@@ -455,7 +455,9 @@ export async function implementationReadiness(
  * Prove admission even when refusal happened before a checkpoint could be
  * created. Gate output stays quiet, but every failed proof checkout cleanup
  * reaches the returned host evidence or the thrown proof error (see
- * {@link withCleanupEvidence}).
+ * {@link withCleanupEvidence}). A plan waiting only on unfinished dependencies
+ * cannot be proved against the baseline yet, so its proof is deferred to its own
+ * admission and reported as evidence instead of a failed repair.
  */
 export async function verifyRepairFeasibility(
   root: string,
@@ -464,6 +466,8 @@ export async function verifyRepairFeasibility(
   modelExists?: ReadinessModelLookup,
 ): Promise<string[]> {
   const plan = await loadPlan(planDirPath(root, slug))
+  const waiting = await unfinishedDependencyEvidence(root, plan.slug, plan.dependsOn)
+  if (waiting) return [waiting]
   const config = await loadFactoryConfig(root)
   return await withCleanupEvidence(async (note) => {
     const outcome = await implementationAdmission(root, plan, config, {
