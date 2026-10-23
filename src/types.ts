@@ -1,5 +1,7 @@
 /** Shared types for the Makina factory. */
 
+import type { TokenTotals } from "./tokenUsage.ts"
+
 /** Every task packet kind; the single source for {@link TaskKind}. */
 export const TASK_KINDS = ["task", "chore"] as const
 
@@ -248,6 +250,12 @@ export interface TaskCheckpoint {
   branch: string
   /** The task commit OID recorded in merged_as at landing. */
   landingOid?: string
+  /** Unix time in milliseconds the task first started; kept across resumes and retries. */
+  startedAt?: number
+  /** Unix time in milliseconds the task last landed or failed; absent while it is live or stopped. */
+  finishedAt?: number
+  /** Tokens spent by this task's role sessions, cumulative across retries and resumes. */
+  tokens?: TokenTotals
   reviewerSessionID?: string
   /** Latest task coordinator; retries create a fresh conversation while retaining prior transcripts. */
   orchestratorSessionID?: string
@@ -280,6 +288,8 @@ export interface Checkpoint {
   failureReason?: string
   /** Integration review effort persisted across interruptions and resumes. */
   integration?: IntegrationProgress
+  /** Tokens spent by integration review, fix and amendment sessions, cumulative across resumes. */
+  integrationTokens?: TokenTotals
   tasks: Record<string, TaskCheckpoint>
 }
 

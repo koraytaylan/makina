@@ -11,9 +11,12 @@ import {
   isTaskPacketPath,
   loadDashboardPlans,
   readPlanTasks,
+  runElapsedMs,
   runReason,
+  runTokens,
   sameDashboardPlans,
   taskCompletionCounts,
+  taskElapsedMs,
 } from "../src/dashboard.ts"
 import { gitOk } from "../src/git.ts"
 import {
@@ -22,6 +25,8 @@ import {
   savePlanningRecord,
 } from "../src/planningBranch.ts"
 import { repoKey } from "../src/stateHome.ts"
+import { emptyTokens, type TokenTotals } from "../src/tokenUsage.ts"
+import type { Checkpoint } from "../src/types.ts"
 import { captureEnv } from "./env.ts"
 import { initTestRepository } from "./execution.ts"
 
@@ -521,6 +526,128 @@ test("judges liveness by the lock owner alone, never by the invoking chat's acti
   expect((await loadDashboardPlans(root))[1]?.execution).toBe("running")
 })
 
+const TASK_START_MS = 1_000_000
+const TASK_SPAN_MS = 90_000
+const SMALL_SPAN_MS = 5
+const RUN_START_MS = 900_000
+const LAST_SAVE_MS = 2_000_000
+const TASK_TOKENS: TokenTotals = {
+  input: 100,
+  output: 20,
+  reasoning: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+}
+const INTEGRATION_TOKENS: TokenTotals = { ...emptyTokens(), output: 7 }
+
+/** Rewrite the fixture run's checkpoint with `edit` applied to its parsed content. */
+async function editRunCheckpoint(
+  runDir: string,
+  edit: (checkpoint: Checkpoint) => void,
+): Promise<void> {
+  const path = join(runDir, "state.json")
+  const checkpoint = (await Bun.file(path).json()) as Checkpoint
+  edit(checkpoint)
+  await writeFile(path, JSON.stringify(checkpoint))
+}
+
+test("projects task and run time and token spend from the checkpoint", async () => {
+  const runDir = await useDashboardFixtures("metrics")
+  const lock = join(runDir, "run.lock")
+  await writeFile(lock, JSON.stringify({ pid: DEAD_PID }))
+  await utimes(lock, STALE_LOCK_TIME, STALE_LOCK_TIME)
+  await editRunCheckpoint(runDir, (checkpoint) => {
+    checkpoint.startedAt = RUN_START_MS
+    checkpoint.updatedAt = LAST_SAVE_MS
+    checkpoint.integrationTokens = INTEGRATION_TOKENS
+    Object.assign(checkpoint.tasks.widget, {
+      startedAt: TASK_START_MS,
+      tokens: TASK_TOKENS,
+    })
+  })
+  const plan = (await loadDashboardPlans(root))[1]
+  expect(plan?.execution).toBe("interrupted")
+  // A run that is not live is timed to its last save, never to the reader's clock.
+  expect(plan?.elapsedMs).toBe(LAST_SAVE_MS - RUN_START_MS)
+  expect(plan?.tasks[0]).toMatchObject({
+    elapsedMs: LAST_SAVE_MS - TASK_START_MS,
+    tokens: TASK_TOKENS,
+  })
+  expect(plan?.tokens).toEqual({
+    ...TASK_TOKENS,
+    output: TASK_TOKENS.output + INTEGRATION_TOKENS.output,
+  })
+})
+
+test("times a live run to the reader's clock and omits spend nobody reported", async () => {
+  const runDir = await useDashboardFixtures("metrics-live")
+  const before = Date.now()
+  await editRunCheckpoint(runDir, (checkpoint) => {
+    checkpoint.startedAt = before - TASK_SPAN_MS
+    Object.assign(checkpoint.tasks.widget, { startedAt: before - TASK_SPAN_MS })
+  })
+  const plan = (await loadDashboardPlans(root))[1]
+  expect(plan?.execution).toBe("running")
+  expect(plan?.elapsedMs).toBeGreaterThanOrEqual(TASK_SPAN_MS)
+  expect(plan?.tasks[0]?.elapsedMs).toBeGreaterThanOrEqual(TASK_SPAN_MS)
+  expect(plan?.tokens).toBeUndefined()
+  expect(plan?.tasks[0]?.tokens).toBeUndefined()
+})
+
+describe("task timing", () => {
+  const base = {
+    transientRetries: 0,
+    gateAttempts: 0,
+    reviewAttempts: 0,
+    mergeAttempts: 0,
+    worktree: "",
+    branch: "",
+  }
+
+  test("a settled task is timed from start to finish; an unsettled one to the clock end", () => {
+    const state = { ...base, startedAt: TASK_START_MS }
+    expect(
+      taskElapsedMs(
+        { ...state, stage: "done", finishedAt: TASK_START_MS + TASK_SPAN_MS },
+        LAST_SAVE_MS,
+      ),
+    ).toBe(TASK_SPAN_MS)
+    expect(taskElapsedMs({ ...state, stage: "review" }, TASK_START_MS + SMALL_SPAN_MS)).toBe(
+      SMALL_SPAN_MS,
+    )
+  })
+
+  test("has no time before the task started or for a settled task that never recorded its finish", () => {
+    expect(taskElapsedMs({ ...base, stage: "develop" }, LAST_SAVE_MS)).toBeUndefined()
+    expect(
+      taskElapsedMs({ ...base, stage: "done", startedAt: TASK_START_MS }, LAST_SAVE_MS),
+    ).toBeUndefined()
+    expect(
+      taskElapsedMs({ ...base, stage: "failed", startedAt: TASK_START_MS }, LAST_SAVE_MS),
+    ).toBeUndefined()
+  })
+
+  test("never reports a negative span from a clock that moved back", () => {
+    expect(
+      taskElapsedMs({ ...base, stage: "develop", startedAt: LAST_SAVE_MS }, TASK_START_MS),
+    ).toBe(0)
+    expect(runElapsedMs({ startedAt: LAST_SAVE_MS }, TASK_START_MS)).toBe(0)
+  })
+
+  test("run tokens sum tasks and integration, and are absent while nothing was spent", () => {
+    expect(runTokens({ tasks: {}, integrationTokens: undefined })).toBeUndefined()
+    expect(
+      runTokens({
+        tasks: {
+          a: { ...base, stage: "done", tokens: TASK_TOKENS },
+          b: { ...base, stage: "done" },
+        },
+        integrationTokens: INTEGRATION_TOKENS,
+      }),
+    ).toEqual({ ...TASK_TOKENS, output: TASK_TOKENS.output + INTEGRATION_TOKENS.output })
+  })
+})
+
 test("reports an unverifiable lock owner with its cause instead of a dead run", async () => {
   const runDir = await useDashboardFixtures("unverified")
   const lock = join(runDir, "run.lock")
@@ -684,7 +811,10 @@ test("reads packets only from the exact tasks directory, like the footer", async
 })
 
 test("compares polled snapshots structurally", async () => {
-  await useDashboardFixtures("snapshot")
+  const runDir = await useDashboardFixtures("snapshot")
+  // A live run's elapsed time advances between polls; a settled run's polls are identical.
+  await writeFile(join(runDir, "run.lock"), JSON.stringify({ pid: DEAD_PID }))
+  await utimes(join(runDir, "run.lock"), STALE_LOCK_TIME, STALE_LOCK_TIME)
   const first = await loadDashboardPlans(root)
   const second = await loadDashboardPlans(root)
   expect(second).not.toBe(first)

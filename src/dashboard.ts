@@ -38,6 +38,7 @@ import {
 } from "./planPaths.ts"
 import { repositoryIdentity } from "./stateHome.ts"
 import { type PlanStatusRecord, planStatusRecordFromText } from "./status.ts"
+import { sumTokens, type TokenTotals, totalTokens } from "./tokenUsage.ts"
 import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
 
 /**
@@ -130,6 +131,10 @@ export interface DashboardPlan {
    */
   invalidRecord?: true
   checkpoint?: Checkpoint
+  /** Wall-clock time since the run first started, frozen at its last save once it is no longer live. */
+  elapsedMs?: number
+  /** Tokens spent by every task and integration role of the run, once any turn reported usage. */
+  tokens?: TokenTotals
   /**
    * Unreadable host state isolated to this entry: an invalid factory
    * checkpoint, an invalid planning record, or a plan directory listing that
@@ -224,7 +229,12 @@ const stageStatus: Record<TaskCheckpoint["stage"], TaskStatus> = {
 }
 
 /** Tolerant display record of one packet; unlike the strict plan loader it never throws. */
-function displayTask(file: string, text: string, checkpoint?: Checkpoint): DashboardTask {
+function displayTask(
+  file: string,
+  text: string,
+  checkpoint?: Checkpoint,
+  end?: number,
+): DashboardTask {
   let frontmatter: Record<string, unknown> = {}
   try {
     frontmatter = readFrontmatter(text)?.meta ?? {}
@@ -235,7 +245,9 @@ function displayTask(file: string, text: string, checkpoint?: Checkpoint): Dashb
     typeof frontmatter.id === "string"
       ? frontmatter.id
       : file.replace(markdownFileCandidatePattern, "")
-  const runStage = checkpoint?.tasks[id]?.stage
+  const taskRecord = checkpoint?.tasks[id]
+  const runStage = taskRecord?.stage
+  const elapsedMs = taskRecord && end !== undefined ? taskElapsedMs(taskRecord, end) : undefined
   const publishedStatus = taskStatus(frontmatter.status)
   return {
     id,
@@ -243,6 +255,10 @@ function displayTask(file: string, text: string, checkpoint?: Checkpoint): Dashb
     title: typeof frontmatter.title === "string" ? frontmatter.title : file,
     status: publishedStatus === "done" || !runStage ? publishedStatus : stageStatus[runStage],
     ...(runStage ? { stage: runStage } : {}),
+    ...(elapsedMs === undefined ? {} : { elapsedMs }),
+    ...(taskRecord?.tokens && totalTokens(taskRecord.tokens) > 0
+      ? { tokens: taskRecord.tokens }
+      : {}),
     dependsOn: Array.isArray(frontmatter.depends_on)
       ? frontmatter.depends_on.filter((entry) => typeof entry === "string")
       : [],
@@ -252,14 +268,18 @@ function displayTask(file: string, text: string, checkpoint?: Checkpoint): Dashb
 }
 
 /** Parse the direct `tasks/*.md` packets among a plan's documents in filename order. */
-function packetTasks(files: readonly DashboardFile[], checkpoint?: Checkpoint): DashboardTask[] {
+function packetTasks(
+  files: readonly DashboardFile[],
+  checkpoint?: Checkpoint,
+  end?: number,
+): DashboardTask[] {
   return files
     .flatMap((document) => {
       const file = taskPacketFile(document.path)
       return file === undefined ? [] : [{ file, content: document.content }]
     })
     .toSorted((left, right) => compareCodeUnits(left.file, right.file))
-    .map(({ file, content }) => displayTask(file, content, checkpoint))
+    .map(({ file, content }) => displayTask(file, content, checkpoint, end))
 }
 
 /** Display tasks plus why some packets could not be read, so a partial read is never silent. */
@@ -291,6 +311,51 @@ export function taskCompletionCounts(
       (task) => task.status === "done" || checkpointTasks[task.id]?.stage === "done",
     ).length,
     total: runnable.length,
+  }
+}
+
+/**
+ * Wall-clock time a task has been worked on: first start to landing or failure,
+ * or to `end` (now for a live run, the last checkpoint save otherwise) while it
+ * is unsettled. A settled task from before timing was recorded has none.
+ */
+export function taskElapsedMs(state: TaskCheckpoint, end: number): number | undefined {
+  if (state.startedAt === undefined) return undefined
+  const settled = state.stage === "done" || state.stage === "failed"
+  const finish = state.finishedAt ?? (settled ? undefined : end)
+  return finish === undefined ? undefined : Math.max(0, finish - state.startedAt)
+}
+
+/** Wall-clock time since the run first started, to `end` (see {@link taskElapsedMs}). */
+export function runElapsedMs(checkpoint: Pick<Checkpoint, "startedAt">, end: number): number {
+  return Math.max(0, end - checkpoint.startedAt)
+}
+
+/** Tokens spent by every task and by the integration roles, or undefined while none were reported. */
+export function runTokens(
+  checkpoint: Pick<Checkpoint, "tasks" | "integrationTokens">,
+): TokenTotals | undefined {
+  const sum = sumTokens([
+    ...Object.values(checkpoint.tasks).map((task) => task.tokens),
+    checkpoint.integrationTokens,
+  ])
+  return totalTokens(sum) > 0 ? sum : undefined
+}
+
+/**
+ * The clock end tasks are timed to (now while the run may be live, its last
+ * save otherwise) and the plan-level time and token fields of a loaded run.
+ */
+function runMetrics(
+  checkpoint: Checkpoint | undefined,
+  execution: RunStateLabel,
+): { end: number; metrics: Pick<DashboardPlan, "elapsedMs" | "tokens"> } {
+  if (!checkpoint) return { end: Date.now(), metrics: {} }
+  const end = executionMayBeLive(execution) ? Date.now() : checkpoint.updatedAt
+  const tokens = runTokens(checkpoint)
+  return {
+    end,
+    metrics: { elapsedMs: runElapsedMs(checkpoint, end), ...(tokens ? { tokens } : {}) },
   }
 }
 
@@ -357,8 +422,10 @@ async function readPlan(
   const statusFile = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)
   const statusText = statusFile?.content ?? ""
   const heading = statusText.match(planTitlePattern)
-  const tasks = packetTasks(files, checkpoint)
   const observed = staged ? undefined : await observeRunState(root, slug, checkpoint)
+  const execution = planExecution(observed?.state, checkpoint, checkpointError)
+  const { end, metrics } = runMetrics(checkpoint, execution)
+  const tasks = packetTasks(files, checkpoint, end)
   return {
     slug,
     title: heading?.[1]?.trim() || slug,
@@ -374,10 +441,11 @@ async function readPlan(
     // A planning-branch proposal awaits approval rather than sitting as a legacy staged draft.
     ...(source ? { planningBranch: source.branch, status: "Pending approval" } : {}),
     checkpoint,
+    ...metrics,
     ...(checkpointError ? { checkpointError } : {}),
     ...(observed?.lockError ? { lockError: observed.lockError } : {}),
     ...(readError ? { readError } : {}),
-    execution: planExecution(observed?.state, checkpoint, checkpointError),
+    execution,
   }
 }
 

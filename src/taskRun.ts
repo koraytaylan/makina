@@ -102,6 +102,7 @@ import {
   TaskOrchestratorFailure,
   type TaskProgress,
 } from "./taskOrchestrator.ts"
+import { tokenRecorder } from "./tokenUsage.ts"
 import { unclaimedChanges } from "./touchClaims.ts"
 import {
   DEFAULT_FINDING_SEVERITY,
@@ -339,7 +340,7 @@ async function prepareTask(deps: FactoryDeps, options: TaskRunOptions): Promise<
     )
   }
   const context: TaskRunContext = {
-    deps,
+    deps: { ...deps, recordTokens: tokenRecorder(tstate, "tokens") },
     checkpoint,
     task,
     statuses,
@@ -353,6 +354,8 @@ async function prepareTask(deps: FactoryDeps, options: TaskRunOptions): Promise<
   }
   tstate.worktree = context.worktree
   tstate.branch = context.taskBranch
+  tstate.startedAt ??= Date.now()
+  tstate.finishedAt = undefined
   await saveCheckpoint(root, checkpoint)
   await attachTaskWorktree(context)
   await ensureReviewableBaseline(context)
@@ -673,6 +676,7 @@ async function failTask(context: TaskRunContext, detail: string): Promise<TaskOu
   await writeTaskStatus(worktree, plan, task, { status: "failed" }).catch(recordLost)
   await commitAll(worktree, `chore: mark task ${task.id} failed`).catch(recordLost)
   tstate.stage = "failed"
+  tstate.finishedAt = Date.now()
   tstate.failureReason = failureSummary(detail)
   await saveCheckpoint(root, checkpoint)
   log(`task ${task.id}: failed — ${tstate.failureReason}`)
@@ -1634,6 +1638,7 @@ async function finishTaskLanding(
   await writeTaskStatus(integrationWorktree, plan, task, landedTaskUpdates(taskOid))
   await commitAll(integrationWorktree, `chore: record landing of ${task.id}`)
   tstate.stage = "done"
+  tstate.finishedAt = Date.now()
   tstate.landingOid = taskOid
   await saveCheckpoint(root, checkpoint)
   log(`task ${task.id}: landed on ${checkpoint.planBranch} as ${shortOid(taskOid)}`)

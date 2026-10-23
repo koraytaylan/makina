@@ -27,6 +27,7 @@ import {
   isPositiveSafeInteger,
 } from "./record.ts"
 import { createKeyedSerializer } from "./sequential.ts"
+import { validTokenTotals } from "./tokenUsage.ts"
 import {
   CHECKPOINT_PHASES,
   type Checkpoint,
@@ -73,6 +74,11 @@ function memberOf(set: ReadonlySet<string>, value: unknown): boolean {
 /** An optional persisted counter: absent, or a safe non-negative integer. */
 function optionalCount(value: unknown): boolean {
   return value === undefined || isNonNegativeSafeInteger(value)
+}
+
+/** An optional persisted token tally: absent, or whole non-negative counters only. */
+function optionalTokens(value: unknown): boolean {
+  return value === undefined || validTokenTotals(value)
 }
 
 /** An optional persisted Git object ID: absent, or a full SHA-1 or SHA-256 hex ID. */
@@ -411,6 +417,7 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     isPlainRecord(record.tasks) &&
     isOptionalString(record.stopReason) &&
     isOptionalString(record.failureReason) &&
+    optionalTokens(record.integrationTokens) &&
     optionalOid(record.planApproved) &&
     optionalSessionId(record.invokingSessionID) &&
     validIntegrationProgress(record.integration) &&
@@ -458,6 +465,10 @@ function validTaskCheckpoint(value: unknown): boolean {
     isOptionalString(record.gateFailureFingerprint) &&
     isOptionalString(record.failureReason) &&
     optionalOid(record.landingOid) &&
+    ["startedAt", "finishedAt"].every(
+      (key) => record[key] === undefined || isFiniteNumber(record[key]),
+    ) &&
+    optionalTokens(record.tokens) &&
     optionalSessionId(record.reviewerSessionID) &&
     optionalSessionId(record.orchestratorSessionID) &&
     counters.every((key) => isNonNegativeSafeInteger(record[key]))

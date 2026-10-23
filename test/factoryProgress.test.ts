@@ -19,6 +19,8 @@ const OLD_LOCK_TIME = new Date(0)
 /** Exceeds every valid pid, so the liveness probe deterministically reports a dead owner. */
 const DEAD_PID = 2_147_483_647
 const NEWER_RUN_TIME = 100
+const RUN_STARTED_MS = 1000
+const RUN_SAVED_MS = 61_000
 const ACTIVITY_START_AGO_MS = 60_000
 const ACTIVITY_LAST_AGO_MS = 1000
 /** No permission bits: reading fails with EACCES for any non-root owner. */
@@ -84,6 +86,7 @@ describe("factory task progress", () => {
   registerCountingTests()
   registerSessionProgressTest()
   registerInactiveProgressTests()
+  registerMetricsProgressTests()
   registerLockProgressTests()
   registerActivityProgressTest()
   registerNewestCheckpointTest()
@@ -149,6 +152,7 @@ function registerTolerantTaskTest(): void {
       phase: "running",
       completed: 0,
       total: 3,
+      elapsedMs: expect.any(Number),
     })
   })
 }
@@ -206,6 +210,7 @@ function registerSessionProgressTest(): void {
       phase: "running",
       completed: 1,
       total: 2,
+      elapsedMs: expect.any(Number),
     })
   })
 }
@@ -272,6 +277,34 @@ function registerInactiveProgressTests(): void {
       phase: "stopped",
       reason: "stop requested from the dashboard",
     })
+  })
+}
+
+function registerMetricsProgressTests(): void {
+  test("reports a settled run's time to its last save and the tokens its tasks spent", async () => {
+    const root = await scratch()
+    const slug = "0001-progress"
+    await writeProgressFixture(root, slug)
+    const spent = { input: 3, output: 4, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
+    await writeCheckpoint(root, slug, {
+      phase: "stopped",
+      startedAt: RUN_STARTED_MS,
+      updatedAt: RUN_SAVED_MS,
+      integrationTokens: spent,
+      tasks: { first: { ...registeredTask(), tokens: spent } },
+    })
+    expect(await loadFactoryProgress(root, "session-1")).toMatchObject({
+      elapsedMs: RUN_SAVED_MS - RUN_STARTED_MS,
+      tokens: { input: spent.input * 2, output: spent.output * 2 },
+    })
+  })
+
+  test("omits tokens while no turn reported usage", async () => {
+    const root = await scratch()
+    const slug = "0001-progress"
+    await writeProgressFixture(root, slug)
+    await writeCheckpoint(root, slug, { phase: "stopped" })
+    expect((await loadFactoryProgress(root, "session-1"))?.tokens).toBeUndefined()
   })
 }
 

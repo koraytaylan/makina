@@ -376,7 +376,10 @@ scope names stay out of the footer; it shows `∞` instead of inventing a bound
 when the total is unknown, the stage has stalled, or the estimate would exceed
 six hours, and otherwise `estimating remaining` until the first unit of the
 current scope completes. The estimate is recomputed from completed units, elapsed
-work and time since the last completion on every poll. Interactive `/makina-stop` is a kill
+work and time since the last completion on every poll. The footer also shows the
+run's elapsed wall-clock time since it first started (frozen at its last save once
+it stops) and, once any role turn has reported usage, the tokens the run's roles
+spent. Interactive `/makina-stop` is a kill
 switch: it confirms the named running sessions (the current family plus live
 run families), then interrupts every one immediately through the host
 cancellation API, cancels in-flight gates and aborts prompts rather than
@@ -513,7 +516,14 @@ The sidebar groups packets under **Tasks → Workstream → Task**, using **No w
 for ungrouped tasks, with plan documents alongside Tasks and Timeline.
 Task statuses are shown as readable labels in both the sidebar and timeline,
 including processing/review stages; ← on an already-collapsed sidebar plan closes
-the dashboard.
+the dashboard. Each sidebar task also shows the wall-clock time it has taken since
+its first start (to its landing or failure once settled, and only for runs that
+recorded it) and the tokens its role sessions spent (input, output, reasoning and
+cache, as the provider reported them, summed across retries and resumes). A plan's
+line shows the run's elapsed time and total tokens, including the integration
+review, fix and amendment roles, and the plan details break the total down by
+token kind. A run that is not live is timed to its last checkpoint save, and
+elapsed time includes any time a stopped run sat idle before it was resumed.
 
 ## Use
 

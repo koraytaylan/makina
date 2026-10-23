@@ -31,6 +31,7 @@ import {
   spawnSession,
 } from "./sessions.ts"
 import type { TaskOrchestrator } from "./taskOrchestrator.ts"
+import type { TokenTotals } from "./tokenUsage.ts"
 import {
   type Checkpoint,
   type FactoryConfig,
@@ -81,13 +82,14 @@ export const MAX_SCOPE_SESSION_RESTARTS = 3
  * implicitly; an absent signal stays absent.
  */
 export function roleTurnOptions(
-  deps: Pick<FactoryDeps, "config">,
+  deps: Pick<FactoryDeps, "config" | "recordTokens">,
   signal: AbortSignal | undefined,
 ): PromptOptions {
   return {
     retries: deps.config.agentRetries,
     backoffMs: deps.config.agentRetryBackoffMs,
     signal,
+    ...(deps.recordTokens ? { onUsage: deps.recordTokens } : {}),
   }
 }
 
@@ -308,6 +310,8 @@ export interface FactoryDeps {
   trackSession?: (sessionId: string) => void
   untrackSession?: (sessionId: string) => void
   log: (message: string) => void
+  /** Tally the tokens role turns spend: the run's integration roles, or the task a task-scoped copy belongs to. */
+  recordTokens?: (tokens: TokenTotals) => void
   /**
    * Reports whether a model is available to this opencode instance in the
    * given directory. When provided, every configured role model is checked

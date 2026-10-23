@@ -6,11 +6,14 @@ import {
   observeRunState,
   type RunState,
   readPlanTasks,
+  runElapsedMs,
   runReason,
+  runTokens,
   type TaskCompletionCounts,
   taskCompletionCounts,
 } from "./dashboard.ts"
 import { type FactoryActivity, readFactoryActivity } from "./progress.ts"
+import type { TokenTotals } from "./tokenUsage.ts"
 import type { Checkpoint } from "./types.ts"
 
 /** Most recent session-owned local run, including terminal and interrupted state. */
@@ -26,6 +29,10 @@ export interface FactoryProgressSnapshot extends TaskCompletionCounts {
   readError?: string
   /** Current host-only work, when a live run is doing something observable. */
   activity?: FactoryActivity
+  /** Wall-clock time since the run first started, frozen at its last save once it is no longer live. */
+  elapsedMs?: number
+  /** Tokens the run's roles have spent, once any turn reported usage. */
+  tokens?: TokenTotals
 }
 
 /**
@@ -62,6 +69,7 @@ export async function loadFactoryProgress(
   // An unreadable packet is never silent, but it is reported on its own rather than
   // folded into the run cause, so a live run never resurfaces a stale stop reason.
   const reason = runReason(observed.lockError, checkpoint)
+  const tokens = runTokens(checkpoint)
   return {
     ...taskCompletionCounts(tasks, checkpoint.tasks),
     slug: checkpoint.slug,
@@ -69,6 +77,11 @@ export async function loadFactoryProgress(
     ...(reason === undefined ? {} : { reason }),
     ...(readError === undefined ? {} : { readError }),
     ...(activity ? { activity } : {}),
+    elapsedMs: runElapsedMs(
+      checkpoint,
+      LIVE_RUN_STATES.has(phase) ? Date.now() : checkpoint.updatedAt,
+    ),
+    ...(tokens ? { tokens } : {}),
   }
 }
 

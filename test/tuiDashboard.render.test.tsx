@@ -1019,7 +1019,9 @@ test("a live run names every in-flight task, not only the first", async () => {
   )
   await writeFile(join(directory, "run.lock"), "running-session")
   await renderDashboard()
-  const frame = await waitFrame("Execution: running · b (develop), c (review)")
+  // The run's elapsed time follows the live label, so only its stable parts are matched.
+  const frame = await waitFrame("b (develop), c (review)")
+  expect(frame).toContain("Execution: running · ")
   expect(frame).not.toContain("a (done)")
   expect(frame).not.toContain("running · running")
 })
@@ -1048,7 +1050,8 @@ test("a live run keeps a checkpoint phase that differs from its execution label"
   )
   await writeFile(join(directory, "run.lock"), "running-session")
   await renderDashboard()
-  await waitFrame("Execution: running · integrating")
+  const frame = await waitFrame("· integrating")
+  expect(frame).toContain("Execution: running · ")
 })
 
 test("a stopping run does not repeat its stop phase after the stop label", async () => {
@@ -1075,9 +1078,52 @@ test("a stopping run does not repeat its stop phase after the stop label", async
   )
   await writeFile(join(directory, "run.lock"), "running-session")
   await renderDashboard()
-  const frame = await waitFrame("Execution: stop requested · b (develop)")
+  const frame = await waitFrame("b (develop)")
+  expect(frame).toContain("Execution: stop requested · ")
   expect(frame).not.toContain("stopping")
 })
+
+test("a plan shows its run's elapsed time and token total, with the breakdown in its details", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) =>
+    plans.map((plan) => ({
+      ...plan,
+      execution: "stopped",
+      elapsedMs: RUN_ELAPSED_MS,
+      tokens: RUN_TOKENS,
+    })),
+  )
+  await renderDashboard()
+  const frame = await waitFrame("Execution: stopped · 3m 12s · 12.3k tok")
+  expect(frame).toContain(
+    "Tokens: in 10.0k · out 2.0k · reasoning 0 · cache read 300 · cache write 0",
+  )
+})
+
+test("a task shows the time and tokens its work has taken beside its status", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) =>
+    plans.map((plan) => ({
+      ...plan,
+      tasks: plan.tasks.map((task) => ({
+        ...task,
+        stage: "develop",
+        status: "in_progress",
+        elapsedMs: RUN_ELAPSED_MS,
+        tokens: RUN_TOKENS,
+      })),
+    })),
+  )
+  const harness = await renderDashboard()
+  harness.run("tree.expand.right")
+  harness.run("plan.next")
+  harness.run("plan.next")
+  // The Tasks branch details list every task with the same status label the sidebar rows carry.
+  await waitFrame("▶ processing (develop) · 3m 12s · 12.3k tok")
+})
+
+const RUN_ELAPSED_MS = 192_000
+const RUN_TOKENS = { input: 10_000, output: 2000, reasoning: 0, cacheRead: 300, cacheWrite: 0 }
 
 /** Let pending promise callbacks and a few render frames run. */
 async function settle(frames = 10, frame = 0): Promise<void> {

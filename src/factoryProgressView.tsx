@@ -2,6 +2,7 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import type { RGBA } from "@opentui/core"
 import { createEffect, createSignal, onCleanup, Show } from "solid-js"
 import { checkoutRoot, LIVE_RUN_STATES, RUN_STATE_LABELS, type RunState } from "./dashboard.ts"
+import { metricsLabel } from "./dashboardTaskStatus.ts"
 import { truncateReason } from "./dashboardWaves.ts"
 import {
   type FactoryProgressSnapshot,
@@ -147,7 +148,8 @@ function progressLabel(progress: FactoryProgressSnapshot): string {
   // Counts from an unreadable plan record are qualified in every phase.
   const unreadable =
     progress.readError === undefined ? "" : ` · unreadable: ${truncateReason(progress.readError)}`
-  return `${counts}${stage}${remaining}${reason}${unreadable}`
+  const metrics = metricsLabel(progress)
+  return `${counts}${metrics === "" ? "" : ` · ${metrics}`}${stage}${remaining}${reason}${unreadable}`
 }
 
 export { FactoryProgress, TaskProgressBar }

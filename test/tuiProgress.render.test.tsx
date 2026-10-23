@@ -24,6 +24,8 @@ const LAST_PROGRESS_AGO_MS = 1000
 const REASON_LIMIT = 80
 const LONG_REASON_CHARS = 100
 const WIDE_FRAME_WIDTH = 140
+const ELAPSED_MS = 3_700_000
+const SPENT_TOKENS = { input: 10_000, output: 2000, reasoning: 0, cacheRead: 500, cacheWrite: 0 }
 
 const INITIAL_PROGRESS: FactoryProgressSnapshot = {
   slug: "0001-progress",
@@ -126,6 +128,21 @@ test.each([
   const frame = setup.captureCharFrame()
   expect(frame).toContain(`███░░░░░░░ 3/8${label}`)
   expect(frame).not.toContain("integration review")
+})
+
+test("renders the run's elapsed time and token total beside its counts", async () => {
+  setup = await testRender(
+    () => (
+      <TaskProgressBar
+        progress={{ ...INITIAL_PROGRESS, elapsedMs: ELAPSED_MS, tokens: SPENT_TOKENS }}
+        accent={ACCENT}
+        palette={PALETTE}
+      />
+    ),
+    { width: 80, height: 3 },
+  )
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).toContain("███░░░░░░░ 3/8 · 1h 1m · 12.5k tok")
 })
 
 test.each([

@@ -295,6 +295,42 @@ test.each([
   await expect(loadCheckpoint(root, checkpoint.slug)).rejects.toThrow("invalid factory checkpoint")
 })
 
+const TOKEN_TALLY = { input: 1, output: 2, reasoning: 3, cacheRead: 4, cacheWrite: 5 }
+
+test.each([
+  { startedAt: "yesterday" },
+  { finishedAt: Number.NaN },
+  { tokens: { ...TOKEN_TALLY, input: -1 } },
+  { tokens: { ...TOKEN_TALLY, output: 1.5 } },
+  { tokens: { input: 1 } },
+  { tokens: [] },
+])("malformed task timing or token state is refused: %j", async (invalid) => {
+  await fixture()
+  const checkpoint = baseCheckpoint({ phase: "running" })
+  Object.assign(taskState(checkpoint, "a"), invalid)
+  await saveCheckpoint(root, checkpoint)
+  await expect(loadCheckpoint(root, checkpoint.slug)).rejects.toThrow("invalid factory checkpoint")
+})
+
+test.each([{ integrationTokens: { ...TOKEN_TALLY, cacheWrite: -1 } }, { integrationTokens: 7 }])(
+  "malformed integration token state is refused: %j",
+  async (invalid) => {
+    await fixture()
+    await saveCheckpoint(root, baseCheckpoint(invalid as unknown as Partial<Checkpoint>))
+    await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
+  },
+)
+
+test("task timing and token tallies survive a snapshot round trip", async () => {
+  await fixture()
+  const checkpoint = baseCheckpoint({ integrationTokens: TOKEN_TALLY })
+  Object.assign(taskState(checkpoint, "a"), { startedAt: 5, finishedAt: 9, tokens: TOKEN_TALLY })
+  await saveCheckpoint(root, checkpoint)
+  const loaded = await loadCheckpoint(root, "0001-a")
+  expect(loaded?.tasks.a).toMatchObject({ startedAt: 5, finishedAt: 9, tokens: TOKEN_TALLY })
+  expect(loaded?.integrationTokens).toEqual(TOKEN_TALLY)
+})
+
 /** A valid stopped checkpoint for the fixture root, with `overrides` replacing its fields. */
 function baseCheckpoint(overrides: Partial<Checkpoint> = {}): Checkpoint {
   return {

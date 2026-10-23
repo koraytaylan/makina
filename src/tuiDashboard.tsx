@@ -32,6 +32,7 @@ import {
 import {
   chartTaskStatus,
   dashboardTaskStatus,
+  metricsLabel,
   TASK_STATUS_WIDTH,
   taskCountWithGated,
   taskTitleLabel,
@@ -58,6 +59,7 @@ import {
 } from "./dashboardWaves.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { ignoreRejection } from "./noop.ts"
+import { formatTokenBreakdown } from "./tokenUsage.ts"
 import {
   invokingLocation,
   READABLE_TOAST_DURATION_MS,
@@ -289,6 +291,7 @@ function executionLabel(plan: DashboardPlan): string {
       .map(([id, state]) => `${id} (${state.stage})`)
     const parts = [
       plan.execution,
+      ...runMetricsPart(plan),
       ...(phase && !phaseRepeatsExecution(plan.execution, phase) ? [phase] : []),
       ...(active.length > 0 ? [active.join(", ")] : []),
       ...(plan.checkpointError
@@ -302,9 +305,16 @@ function executionLabel(plan: DashboardPlan): string {
   const reason = primary ?? plan.readError
   return [
     plan.execution,
+    ...runMetricsPart(plan),
     ...(reason ? [truncateReason(reason)] : []),
     ...(primary === undefined ? [] : unreadableRecordPart(plan.readError)),
   ].join(" · ")
+}
+
+/** The execution-label part giving the run's elapsed time and token total, if any are known. */
+function runMetricsPart(plan: DashboardPlan): string[] {
+  const metrics = metricsLabel(plan)
+  return metrics === "" ? [] : [metrics]
 }
 
 /** The execution-label part flagging an unreadable plan record, if any. */
@@ -743,6 +753,7 @@ function dashboardDetail(options: {
     `**Status:** ${plan.status}`,
     `**Execution:** ${executionLabel(plan)}`,
     `**Progress:** ${plan.progress}`,
+    plan.tokens ? `**Tokens:** ${formatTokenBreakdown(plan.tokens)}` : "",
     plan.outcome === "—" ? "" : `**Outcome:** ${plan.outcome}`,
     plan.readError ? `**Unreadable:** ${plan.readError}` : "",
   ]

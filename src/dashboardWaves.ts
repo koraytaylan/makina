@@ -1,4 +1,5 @@
 import { taskStateLabel, taskTitleLabel } from "./dashboardTaskStatus.ts"
+import type { TokenTotals } from "./tokenUsage.ts"
 import type { TaskStatus } from "./types.ts"
 
 /** Canonical task statuses plus the loader's visible fallback for malformed status. */
@@ -36,6 +37,10 @@ export interface WaveTask {
   status: WaveStatus
   /** Optional display suffix; an empty but present stage is retained. */
   stage?: string
+  /** Wall-clock time spent on the task so far, when the run recorded when it started. */
+  elapsedMs?: number
+  /** Tokens the task's role sessions have spent, once any turn reported usage. */
+  tokens?: TokenTotals
   /** Opaque prerequisite identifiers; repeated strings denote the same edge. */
   dependsOn: string[]
   /** Verbatim optional presentation metadata; absent or trim-blank values use the fallback group. */

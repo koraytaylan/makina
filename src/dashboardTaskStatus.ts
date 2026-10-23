@@ -1,4 +1,6 @@
 import type { WaveStatus, WaveTask } from "./dashboardWaves.ts"
+import { formatDuration } from "./progress.ts"
+import { formatTokenTotal, type TokenTotals, totalTokens } from "./tokenUsage.ts"
 
 const STATUS_LABELS: Record<WaveStatus, string> = {
   todo: "○ todo",
@@ -42,10 +44,22 @@ export function taskTitleLabel(task: WaveTask): string {
   return `${task.id}: ${task.title}${task.gated ? GATED_TITLE_SUFFIX : ""}`
 }
 
-/** Readable status in addition to color, including the host's current execution stage. */
+/** `3m 12s · 120.3k tok`: whichever of elapsed time and token total are known, or "" when neither is. */
+export function metricsLabel(metrics: { elapsedMs?: number; tokens?: TokenTotals }): string {
+  return [
+    ...(metrics.elapsedMs === undefined ? [] : [formatDuration(metrics.elapsedMs)]),
+    ...(metrics.tokens && totalTokens(metrics.tokens) > 0
+      ? [formatTokenTotal(metrics.tokens)]
+      : []),
+  ].join(" · ")
+}
+
+/** Readable status in addition to color, including the host's current stage, time and token spend. */
 export function dashboardTaskStatus(task: WaveTask): string {
   const label = taskStateLabel(task)
-  return task.stage === undefined ? label : `${label} (${task.stage})`
+  const staged = task.stage === undefined ? label : `${label} (${task.stage})`
+  const metrics = metricsLabel(task)
+  return metrics === "" ? staged : `${staged} · ${metrics}`
 }
 
 /** Chart status never includes variable-length stages; the task label already carries those. */

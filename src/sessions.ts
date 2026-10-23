@@ -22,6 +22,7 @@ import { configuredModelRefusal } from "./feasibility.ts"
 import { repositoryRoot } from "./git.ts"
 import { noop } from "./noop.ts"
 import { modelReferencePattern } from "./patterns.ts"
+import { newMessageTokens, type TokenTotals, totalTokens } from "./tokenUsage.ts"
 import type { Gate, ModelRef, PermissionRule } from "./types.ts"
 import { bindVerification, clearVerification } from "./verification.ts"
 
@@ -1062,6 +1063,8 @@ export interface PromptOptions {
   requestTimeoutMs?: number
   /** Explicit role-tool cancellation; workers otherwise continue until completion. */
   signal?: AbortSignal
+  /** Receives the tokens each turn's new messages report, once per message even across retries. */
+  onUsage?: (tokens: TokenTotals) => void
 }
 
 /**
@@ -1128,6 +1131,7 @@ export function promptAndExtract(
       submitted: false,
       baselineCaptured: false,
       previousIds: new Set(),
+      countedIds: new Set(),
     },
   })
 }
@@ -1143,6 +1147,8 @@ interface TurnContext {
     submitted: boolean
     baselineCaptured: boolean
     previousIds: Set<string | undefined>
+    /** Messages whose token usage `onUsage` already received. */
+    countedIds: Set<string>
   }
 }
 
@@ -1156,6 +1162,7 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       options.signal ?? new AbortController().signal,
     )
     const turnMessages = turnWindow(messages, text, state.admitted?.id)
+    reportTurnUsage(context, turnMessages)
     assertTurnSucceeded(context, turnMessages)
     return freshReplyText(turnMessages && extractAssistantText(turnMessages), state)
   } catch (error) {
@@ -1173,6 +1180,15 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       { cause: error },
     )
   }
+}
+
+/** Hand the tokens a turn's new messages report to `onUsage`, including those of a failed turn. */
+function reportTurnUsage(context: TurnContext, turnMessages?: readonly unknown[]): void {
+  const { onUsage } = context.options
+  if (!(onUsage && turnMessages)) return
+  const fresh = turnMessages.filter((raw) => !context.state.previousIds.has((raw as Message).id))
+  const tokens = newMessageTokens(fresh, context.state.countedIds)
+  if (totalTokens(tokens) > 0) onUsage(tokens)
 }
 
 /**

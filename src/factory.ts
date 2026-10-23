@@ -58,6 +58,7 @@ import {
 } from "./sessions.ts"
 import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
 import { cleanUpLandedTask } from "./taskRun.ts"
+import { tokenRecorder } from "./tokenUsage.ts"
 import type { Checkpoint, Plan } from "./types.ts"
 
 /** Refusal for a run whose caller was interrupted before the run was admitted. */
@@ -549,7 +550,7 @@ async function runActiveFactory(
   await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
   const activePlan = await loadPlan(join(integrationWorktree, plan.relPath))
   activePlan.relPath = plan.relPath
-  deps = { ...deps, plan: activePlan }
+  deps = { ...deps, plan: activePlan, recordTokens: tokenRecorder(checkpoint, "integrationTokens") }
   await adoptCommittedLandings(deps, checkpoint, integrationWorktree)
   const pool = createTaskPool(activePlan, checkpoint)
   // Serialize only host-owned plan-branch mutations; role children have independent turns.
@@ -601,7 +602,7 @@ async function adoptCommittedLandings(
   })
   if (adopted.length === 0) return
   for (const { task, entry, oid } of adopted) {
-    checkpoint.tasks[task.id] = { ...entry, stage: "done", landingOid: oid }
+    checkpoint.tasks[task.id] = { ...entry, stage: "done", landingOid: oid, finishedAt: Date.now() }
   }
   await saveCheckpoint(root, checkpoint)
   await forEachSequentially(adopted, async ({ task, oid }) => {

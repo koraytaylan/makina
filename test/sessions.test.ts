@@ -29,6 +29,7 @@ import {
   takeActivityWarnings,
   taskRoleApi,
 } from "../src/sessions.ts"
+import type { TokenTotals } from "../src/tokenUsage.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
 
 const MODEL_LESS_PATTERN = /model-less/u
@@ -329,6 +330,68 @@ test("retries transient failures with backoff and then succeeds", async () => {
   })
   expect(reply).toBe("reply to: do a thing")
   expect(api.prompts).toHaveLength(EXPECTED_PROMPTS_PER_RETRY_FLOW)
+})
+
+const TURN_USAGE = {
+  input: 100,
+  output: 20,
+  reasoning: 5,
+  cache: { read: 1000, write: 50 },
+}
+
+test("reports the tokens a turn's new messages spent exactly once across a re-read", async () => {
+  const api = new Fake()
+  const baseContext = api.context.bind(api)
+  api.context = async () => {
+    const messages = [...(await baseContext())] as Record<string, unknown>[]
+    return messages.map((message, index) =>
+      message.type === "assistant" && index === 1
+        ? { ...message, id: "msg-reply", tokens: TURN_USAGE }
+        : message,
+    )
+  }
+  let waits = 0
+  api.wait = () => {
+    waits++
+    return waits === 1 ? Promise.reject(new Error("wait transport failed")) : Promise.resolve()
+  }
+  const reported: TokenTotals[] = []
+  await promptAndExtract(api, "s1", "do a thing", {
+    retries: 1,
+    backoffMs: 1,
+    onUsage: (tokens) => reported.push(tokens),
+  })
+  expect(reported).toEqual([
+    { input: 100, output: 20, reasoning: 5, cacheRead: 1000, cacheWrite: 50 },
+  ])
+})
+
+test("reports the tokens of a turn that failed, since the provider still charged them", async () => {
+  const api = new Fake()
+  api.context = () =>
+    Promise.resolve(
+      api.prompts.length === 0
+        ? []
+        : [
+            { id: "u1", type: "user", content: [{ type: "text", text: "do a thing" }] },
+            {
+              id: "a1",
+              type: "assistant",
+              error: { type: "x", message: "boom" },
+              tokens: TURN_USAGE,
+            },
+          ],
+    )
+  const reported: TokenTotals[] = []
+  await expect(
+    promptAndExtract(api, "s1", "do a thing", {
+      retries: 0,
+      backoffMs: 1,
+      onUsage: (tokens) => reported.push(tokens),
+    }),
+  ).rejects.toThrow(SessionTurnError)
+  expect(reported).toHaveLength(1)
+  expect(reported[0]?.output).toBe(TURN_USAGE.output)
 })
 
 test("gives up after exhausting retries", async () => {

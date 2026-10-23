@@ -28,6 +28,7 @@ import {
 } from "../src/checkpoint.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
+import { runTokens } from "../src/dashboard.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory } from "../src/execution.ts"
 import { type FactoryDeps, LOCK_RELEASE_FAILED_PREFIX, runFactory } from "../src/factory.ts"
@@ -42,6 +43,7 @@ import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import { recoverFactoryRun } from "../src/recover.ts"
 import { type SessionApi, SessionInterruptedError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
+import { emptyTokens, totalTokens } from "../src/tokenUsage.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
 import { roleVerification } from "../src/verification.ts"
 import { completeReport, failedReport, planBlockerReport } from "./developerReport.ts"
@@ -258,6 +260,10 @@ interface Script {
   integrationFix?: ScriptHandler
   amendment?: ScriptHandler
 }
+
+/** Usage the fake host reports on every assistant turn. */
+const E2E_TURN_USAGE = { input: 10, output: 2, reasoning: 0, cache: { read: 100, write: 0 } }
+const E2E_TURN_TOTAL = 112
 
 /** One scripted conversation: the invoking session or a spawned role subagent. */
 interface FakeSession {
@@ -602,6 +608,7 @@ class FakeApi implements SessionApi {
         type: turn.role,
         id: `msg-${index}`,
         content: [{ type: "text", text: turn.text }],
+        ...(turn.role === "assistant" ? { tokens: E2E_TURN_USAGE } : {}),
       })),
     )
   }
@@ -2770,6 +2777,35 @@ test(
     expect(activity).toContainEqual(expect.stringContaining("Integration gates passed: 4/4"))
     expect(activity).toContainEqual(
       expect.stringContaining("starting an independent complete review"),
+    )
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "records each task's time and token spend and the integration roles' spend",
+  async () => {
+    const h = await harness("metrics", "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const before = Date.now()
+    await h.run()
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    const tasks = Object.values(checkpoint?.tasks ?? {})
+    expect(tasks).toHaveLength(2)
+    for (const task of tasks) {
+      expect(task.startedAt).toBeGreaterThanOrEqual(before)
+      expect(task.finishedAt).toBeGreaterThanOrEqual(task.startedAt ?? Number.POSITIVE_INFINITY)
+      // Developer, reviewer and coordinator turns each report whole multiples of the fake usage.
+      expect(totalTokens(task.tokens ?? emptyTokens()) % E2E_TURN_TOTAL).toBe(0)
+      expect(totalTokens(task.tokens ?? emptyTokens())).toBeGreaterThan(0)
+    }
+    expect(totalTokens(checkpoint?.integrationTokens ?? emptyTokens())).toBeGreaterThan(0)
+    const run = checkpoint ? runTokens(checkpoint) : undefined
+    expect(run ? totalTokens(run) : 0).toBeGreaterThan(
+      totalTokens(checkpoint?.integrationTokens ?? emptyTokens()),
     )
   },
   FACTORY_TEST_TIMEOUT_MS,
