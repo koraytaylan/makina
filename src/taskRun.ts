@@ -644,6 +644,18 @@ async function preserveInterruptedWork(context: TaskRunContext): Promise<void> {
   }
 }
 
+/** Bound on the one-line cause a failed task keeps in its checkpoint, plan summary and log. */
+const FAILURE_SUMMARY_CHARACTERS = 400
+
+/**
+ * The one-line cause a failed task records: whitespace collapsed and bounded.
+ * A header line such as "Architect takeover failed at review:" names no cause on
+ * its own, so the summary carries the evidence that follows it.
+ */
+export function failureSummary(detail: string): string {
+  return excerpt(detail.replace(/\s+/gu, " ").trim(), FAILURE_SUMMARY_CHARACTERS)
+}
+
 /** Preserve failed work, record failure in the scheduler and checkpoint, and release its developer. */
 async function failTask(context: TaskRunContext, detail: string): Promise<TaskOutcome> {
   const { deps, task, statuses, worktree, checkpoint, tstate } = context
@@ -656,9 +668,9 @@ async function failTask(context: TaskRunContext, detail: string): Promise<TaskOu
   await writeTaskStatus(worktree, plan, task, { status: "failed" }).catch(recordLost)
   await commitAll(worktree, `chore: mark task ${task.id} failed`).catch(recordLost)
   tstate.stage = "failed"
-  tstate.failureReason = detail.split("\n")[0]
+  tstate.failureReason = failureSummary(detail)
   await saveCheckpoint(root, checkpoint)
-  log(`task ${task.id}: failed — ${detail.split("\n")[0]}`)
+  log(`task ${task.id}: failed — ${tstate.failureReason}`)
   await roleMilestone(deps.api, deps.invokingSessionID, `Task ${task.id} failed: ${detail}`, {
     task: task.id,
     stage: "failed",

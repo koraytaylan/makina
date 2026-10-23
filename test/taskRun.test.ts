@@ -1,9 +1,21 @@
 import { expect, test } from "bun:test"
 import { SessionLostError, SessionTurnError } from "../src/sessions.ts"
-import { classifyWorkerError, classifyWorkerReply } from "../src/taskRun.ts"
+import { classifyWorkerError, classifyWorkerReply, failureSummary } from "../src/taskRun.ts"
 import { completeReport, failedReport, planBlockerReport } from "./developerReport.ts"
 
 const MISSING = "Worker did not return a valid report."
+
+test("a failure summary keeps the cause behind a header line on one bounded line", () => {
+  const detail =
+    "Architect takeover failed at review:\nFiles to commit (fix these findings):\n- crates/a.rs: raw float boundary"
+  const summary = failureSummary(detail)
+  expect(summary).toContain("raw float boundary")
+  expect(summary).not.toContain("\n")
+  const long = failureSummary(`cause ${"x".repeat(2000)} tail`)
+  expect(long.length).toBeLessThanOrEqual(400)
+  expect(long.startsWith("cause ")).toBe(true)
+  expect(long.endsWith(" tail")).toBe(true)
+})
 
 test("a complete worker report needs no reroute", () => {
   expect(classifyWorkerReply(completeReport("proof passed: 1 passed"), MISSING)).toBeUndefined()
