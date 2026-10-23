@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto"
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { slugDir } from "./checkpoint.ts"
+import { appendDiagnostic } from "./diagnostics.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { noop } from "./noop.ts"
@@ -227,6 +228,10 @@ export function abortBackgroundRun(key: string): void {
   const marker = { at: Date.now(), attempts, reason: UNLOAD_REASON }
   if (writeAutoResumeMarker(run.root, run.slug, marker)) {
     run.resumeAttempts = attempts
+  } else {
+    appendDiagnostic(
+      `could not record the resume marker for ${run.slug}; its run stops without automatic resume`,
+    )
   }
   run.reloadAborted = true
   run.controller.abort(new Error(UNLOAD_REASON))

@@ -1918,3 +1918,21 @@ test("a keep-alive on a host without title updates reports that it cannot refres
   stop()
   expect(failures).toEqual(["the host offers no session title update"])
 })
+
+test("each applied title refresh reports success so the keep-alive is observable", async () => {
+  const refreshed: string[] = []
+  const api = {
+    get: () => Promise.resolve({ title: "Original" }),
+    update: () => Promise.resolve(),
+    synthetic: () => Promise.resolve(),
+  } as unknown as SessionApi
+  const stop = startActivityHeartbeat(api, "main", "working", {
+    intervalMs: HEARTBEAT_INTERVAL_MS,
+    notify: true,
+    onRefreshed: () => refreshed.push("refreshed"),
+  })
+  await Bun.sleep(HEARTBEAT_QUEUE_MS)
+  stop()
+  await Bun.sleep(HEARTBEAT_QUEUE_MS)
+  expect(refreshed.length).toBeGreaterThan(0)
+})

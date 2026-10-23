@@ -18,9 +18,11 @@ import {
   readAutoResumeMarker,
   trackBackgroundRun,
   UNLOAD_REASON,
+  writeAutoResumeMarker,
 } from "./backgroundRun.ts"
 import {
   factoryStateSlugs,
+  INVALID_CHECKPOINT_REFUSAL,
   LockHeldError,
   loadCheckpoint,
   requestStop,
@@ -35,6 +37,7 @@ import {
   writeFactoryConfigText,
 } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
+import { appendDiagnostic } from "./diagnostics.ts"
 import { disposeInOrder, failAfterCleanup } from "./dispose.ts"
 import { asRefusal, errorMessage, isRefusal, refusalReason } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
@@ -166,7 +169,7 @@ export async function setupMakina(
   const sessions = await pluginSessions(context)
   const api = sessions.api
   const { activityIntervalMs, autoResumeLockWait = DEFAULT_LOCK_WAIT } = options
-  const log: Log = options.log ?? noop
+  const log: Log = options.log ?? appendDiagnostic
   // One stateless catalog lookup shared by planning, repair and every factory admission.
   const lookup = modelLookup(context)
   const modelExists: ReadinessModelLookup = (model, root, signal) =>
@@ -295,16 +298,24 @@ interface AutoResumeScope {
  * in a subdirectory scans the same root that implementation commands use.
  */
 async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> {
+  const { log } = scope
   // Older hosts and fixtures may omit the location even though the type requires it.
   const location: PluginContext["location"] | undefined = scope.context.location
   const directory = location?.directory
   if (!directory) return
   // A folder outside Git cannot own a factory run.
   // A factory worktree location resolves to the checkout that owns its factory state.
-  const root = await owningCheckoutRoot(directory).catch(() => undefined)
+  const root = await owningCheckoutRoot(directory).catch((error: unknown) => {
+    if (!isRefusal(errorMessage(error)))
+      log(`auto-resume skipped for ${directory}: ${errorMessage(error)}`)
+  })
   if (!root) return
+  const slugs = await factoryStateSlugs(root).catch((error: unknown) => {
+    log(`auto-resume could not list saved runs under ${root}: ${errorMessage(error)}`)
+    return []
+  })
   await Promise.allSettled(
-    (await factoryStateSlugs(root).catch(() => [])).map(async (slug) => {
+    slugs.map(async (slug) => {
       const key = backgroundRunKey(root, slug)
       const guard = autoResumeGuard()
       if (guard.has(key)) return
@@ -336,14 +347,16 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
       return
     }
     if (result.kind === "started") log(`makina auto-resumed ${slug} after a host plugin reload`)
+    else log(`makina auto-resume for ${slug} ended without starting: ${result.kind}`)
   } catch (error) {
     // An unload mid-admission keeps the marker so the next plugin instance retries the run.
     if (input.lifetime.signal.aborted) {
       log(`makina auto-resume for ${slug} abandoned during unload: ${errorMessage(error)}`)
       return
     }
-    // Every failure other than a held lock, including an unreadable checkpoint, is not retryable.
-    clearAutoResumeMarker(root, slug)
+    // A refusal keeps the marker for a later load; every other failure is not retryable.
+    if (isRetainableRefusal(errorMessage(error))) retainRefusedMarker(root, slug)
+    else clearAutoResumeMarker(root, slug)
     const cause = resumeFailureCause(errorMessage(error))
     const { checkpoint } = loaded
     if (checkpoint) await noticeResumeNotStarted({ ...input, checkpoint }, cause)
@@ -395,6 +408,29 @@ async function noticeResumeHeld(input: ResumeInput, message: string): Promise<vo
  */
 function heldResumeAdvice(planDir: string): string {
   return `The saved run and its resume marker are preserved; the next host reload retries it, or once the lock is released you can resume it manually with /makina-implement ${planDir}.`
+}
+
+/**
+ * Keep a refused resume's marker for the next makina load, spending one reload
+ * attempt, so a corrected plan or configuration resumes without manual action
+ * while MAX_AUTO_RESUME_ATTEMPTS still bounds the retries.
+ */
+function isRetainableRefusal(message: string): boolean {
+  return isRefusal(message) && !message.startsWith(INVALID_CHECKPOINT_REFUSAL)
+}
+
+function retainRefusedMarker(root: string, slug: string): void {
+  const prior = readAutoResumeMarker(root, slug)?.attempts ?? 0
+  writeAutoResumeMarker(root, slug, { at: Date.now(), attempts: prior + 1, reason: UNLOAD_REASON })
+}
+
+/** Advice for a refused resume whose marker is kept: the next load retries it, or the user can start it now. */
+function retainedResumeAdvice(planDir: string, attempts: number | undefined): string {
+  const spent =
+    attempts === undefined
+      ? ""
+      : ` (${attempts} of ${MAX_AUTO_RESUME_ATTEMPTS} reload attempts used)`
+  return `The saved run and its resume marker are kept${spent}: the next makina load of this repository retries it once the cause above is fixed; to start it now, run /makina-implement ${planDir}.`
 }
 
 /** Advice for an auto-resume that cleared its marker: only a manual start resumes the run. */
@@ -555,10 +591,19 @@ async function startResumedRun(
     return "abandoned"
   }
   if (admission.kind === "refused") {
-    clearAutoResumeMarker(root, slug)
     // A kill-switch stop during preflight returns like a refusal but is labelled as the stop it is.
-    const cause = isRefusal(admission.message) ? asRefusal(admission.message) : admission.message
-    await noticeResumeNotStarted({ api, log, checkpoint, slug }, cause)
+    const refused = isRetainableRefusal(admission.message)
+    if (refused) retainRefusedMarker(root, slug)
+    else clearAutoResumeMarker(root, slug)
+    const cause = refused ? asRefusal(admission.message) : admission.message
+    const attempts = readAutoResumeMarker(root, slug)?.attempts
+    await noticeResumeNotStarted(
+      { api, log, checkpoint, slug },
+      cause,
+      refused
+        ? retainedResumeAdvice(checkpoint.planDir, attempts)
+        : clearedResumeAdvice(checkpoint.planDir),
+    )
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
@@ -594,7 +639,9 @@ function deliverRunReport(
     {
       notify: true,
       intervalMs: activityIntervalMs,
+      onRefreshed: () => appendDiagnostic(`keep-alive refreshed the location of ${slug}`),
       onRefreshFailure: (message) => {
+        appendDiagnostic(`keep-alive for ${slug} could not refresh its location: ${message}`)
         log(`makina keep-alive for ${slug} failed: ${message}`)
         // Reported once per run: without a refresh, OpenCode evicts this idle location.
         if (refreshReported) {
@@ -682,7 +729,7 @@ export function autoResumePendingNotice(planPath: string, slug: string, text: st
   const warnings = text.slice(notesAt)
   const manualResume = `${STOPPED_REPORT_SEPARATOR}${manualResumeAdvice(slug)}`
   const body = report.endsWith(manualResume) ? report.slice(0, -manualResume.length) : report
-  return `Makina factory run for ${planPath} was interrupted by a host plugin reload: ${body}; the next plugin instance will resume this run automatically and deliver its final report to this conversation.${warnings}`
+  return `Makina factory run for ${planPath} was interrupted by a host plugin reload: ${body}; makina keeps a resume marker. If no makina load of this repository follows, run /makina-implement ${planPath} to continue it; otherwise the next load resumes the run automatically and deliver its final report to this conversation.${warnings}`
 }
 
 /** Why a pending admission was cancelled before the run was admitted. */
@@ -1366,8 +1413,11 @@ async function implementTool(
   try {
     // The tool signal abandons the bounded host session lookup at once.
     const root = await sessionCheckoutRoot(api, execution.sessionID, execution.signal)
-    const invokingSessionID = execution.sessionID
-    const deps = await runDependencies({ api, log, root, invokingSessionID }, input.plan.trim())
+    const invokingSessionId = execution.sessionID
+    const deps = await runDependencies(
+      { api, log, root, invokingSessionID: invokingSessionId },
+      input.plan.trim(),
+    )
     const planPath = deps.plan.relPath
     const framed = (text: string) => ({
       content: `Makina factory report for ${planPath}:\n\n${text}`,

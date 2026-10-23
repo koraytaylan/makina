@@ -39,6 +39,8 @@ import {
 
 /** The checkpoint file name inside each plan's factory state directory. */
 export const CHECKPOINT_FILE = "state.json"
+/** Refusal prefix of a checkpoint that cannot be read; no later load repairs it, so it never keeps a resume marker. */
+export const INVALID_CHECKPOINT_REFUSAL = "refused: invalid factory checkpoint"
 /** Branch namespace of each plan's integration branch, `plan/<slug>`. */
 export const PLAN_BRANCH_PREFIX = "plan/"
 /** Branch namespace for isolated planning branches, `plans/<slug>`. */
@@ -386,7 +388,7 @@ export async function loadCheckpoint(root: string, slug: string): Promise<Checkp
     }
     return value as Checkpoint
   } catch (error) {
-    throw new Error(`refused: invalid factory checkpoint at ${path}: ${errorMessage(error)}`, {
+    throw new Error(`${INVALID_CHECKPOINT_REFUSAL} at ${path}: ${errorMessage(error)}`, {
       cause: error,
     })
   }

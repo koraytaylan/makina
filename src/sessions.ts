@@ -465,13 +465,15 @@ export function startActivityHeartbeat(
     notify?: boolean
     /** Told once per refresh failure, so a location that cannot be kept active is never silent. */
     onRefreshFailure?: (message: string) => void
+    /** Told once per successful title refresh, the write that keeps the location active. */
+    onRefreshed?: () => void
   } = {},
 ): () => void {
   let stopped = false
   let reporting = false
   let titles: ReturnType<typeof activityTitleWriter>
   if (options.notify) {
-    titles = activityTitleWriter(api, sessionId, options.onRefreshFailure)
+    titles = activityTitleWriter(api, sessionId, options.onRefreshFailure, options.onRefreshed)
   }
   const progress = (): void => {
     options.progress?.({ status: "running", detail: text }).catch(() => undefined)
@@ -539,6 +541,7 @@ function activityTitleWriter(
   api: SessionApi,
   sessionId: string,
   onFailure: (message: string) => void = noop,
+  onRefreshed: () => void = noop,
 ): { refresh: () => void; restore: () => void } | undefined {
   const update = api.update?.bind(api)
   if (!update) {
@@ -563,17 +566,13 @@ function activityTitleWriter(
     writes = writes
       .then(async () => {
         const known = await readOriginal()
-        if (known === null) {
-          return
-        }
-        const title = compose(known)
-        if (title === undefined) {
-          return
-        }
+        const title = known === null ? undefined : compose(known)
+        if (title === undefined) return
         await boundedHostRequest(
           (signal) => update({ sessionID: sessionId, title }, { signal }),
           HOST_REQUEST_TIMEOUT_MS,
         )
+        onRefreshed()
       })
       .catch((error: unknown) =>
         onFailure(`the session title could not be refreshed: ${errorMessage(error)}`),

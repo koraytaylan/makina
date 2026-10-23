@@ -62,7 +62,7 @@ const LOCK_HOLD_MS = 800
 /** Heartbeat interval the implementation activity test injects through the setup seam. */
 const ACTIVITY_TICK_MS = 5
 /** Longest the activity test holds a run waiting for a heartbeat before failing on the missing one. */
-const ACTIVITY_HOLD_LIMIT_MS = 5_000
+const ACTIVITY_HOLD_LIMIT_MS = 5000
 /** Width of the numeric prefix that names a plan's workstream. */
 const PLAN_NUMBER_LENGTH = 4
 /** Global planning owner registry shared by every plugin instance in this process. */
@@ -647,7 +647,11 @@ test("an invalid auto-resume target is labelled a refusal, not a failure", async
   await command(api)
   expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
   expect(resumeNotice(api)).toContain("auto-resume refused: factory.toml is not valid TOML")
-  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+  // A refusal keeps the marker with one reload attempt spent, so a corrected plan resumes.
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toMatchObject({
+    attempts: 2,
+    reason: "plugin unloaded",
+  })
 })
 
 test.each([
@@ -772,7 +776,7 @@ test("a plugin unload names the interruption and the next plugin instance auto-r
   const interruption = await api.waitForNoticeContaining(RELOAD_INTERRUPTION)
   expect(String(interruption.description)).toContain("reason: interrupted: plugin unloaded")
   expect(String(interruption.description)).toContain("0/1 task(s) landed")
-  expect(String(interruption.description)).toContain("will resume this run automatically")
+  expect(String(interruption.description)).toContain("resumes the run automatically")
   expect(String(interruption.description)).not.toContain("resume with /makina-implement")
 
   api.onDevelop = undefined
@@ -950,7 +954,11 @@ test("a refused auto-resume names its cause to the invoking conversation", async
   expect(resumeNotice(api)).toContain(
     "The saved run is preserved; resume it manually with /makina-implement docs/plans/0001-result.",
   )
-  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+  // A refusal keeps the marker with one reload attempt spent, so a corrected plan resumes.
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toMatchObject({
+    attempts: 2,
+    reason: "plugin unloaded",
+  })
 })
 
 test("a refused implementation admission is durably recorded under its plan with the same reason", async () => {
@@ -981,7 +989,11 @@ test("a factory-returned auto-resume refusal names its cause once", async () => 
   expect(resumeNotice(api)).toContain("auto-resume refused: the working tree is not clean")
   expect(resumeNotice(api)).not.toContain("refused: refused")
   expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
-  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+  // A refusal keeps the marker with one reload attempt spent, so a corrected plan resumes.
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toMatchObject({
+    attempts: 2,
+    reason: "plugin unloaded",
+  })
 })
 
 test("a stop during a resumed run's preflight is reported as the stop, not a refusal", async () => {
