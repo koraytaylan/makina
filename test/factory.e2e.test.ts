@@ -34,7 +34,7 @@ import { buildDirectory } from "../src/execution.ts"
 import { type FactoryDeps, LOCK_RELEASE_FAILED_PREFIX, runFactory } from "../src/factory.ts"
 import { migrateLocalSettings } from "../src/factoryFinalize.ts"
 import { pathPresent } from "../src/fsPath.ts"
-import { commitAll, git, gitOk, revParse, shortOid } from "../src/git.ts"
+import { commitAll, gitOk, revParse, shortOid } from "../src/git.ts"
 import { MAX_INTEGRATION_PACKET_BYTES } from "../src/integrationReview.ts"
 import { noop } from "../src/noop.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan, withFrontmatter } from "../src/plan.ts"
@@ -2364,7 +2364,8 @@ test("an amendment that conflicts with the task's own record edits adopts the ap
   ).toContain("  - src/mathmod-extra.ts\n")
 })
 
-test("an amendment the task branch cannot merge outside the plan record fails the task with the merge abandoned", async () => {
+test("an amendment the task branch cannot merge outside the plan record adopts the record and leaves the conflict to the landing", async () => {
+  let blocked = false
   const h = await harness(
     "foreign-conflict-task-amendment",
     "git diff --check",
@@ -2375,7 +2376,15 @@ test("an amendment the task branch cannot merge outside the plan record fails th
         }
         return devWork(prompt)
       },
+      resolve: async ({ prompt }) => {
+        await writeFile(join(checkoutOf(prompt), "src", "mathmod.ts"), MATHMOD_TS)
+        return "Resolved the conflict. Files: src/mathmod.ts."
+      },
       takeover: async ({ prompt }) => {
+        if (blocked) {
+          return devWork(prompt)
+        }
+        blocked = true
         // The architect's preserved work collides with the module task 0101 lands meanwhile.
         await mkdir(join(checkoutOf(prompt), "src"), { recursive: true })
         await writeFile(join(checkoutOf(prompt), "src", "mathmod.ts"), "export const clash = 1\n")
@@ -2395,23 +2404,17 @@ test("an amendment the task branch cannot merge outside the plan record fails th
         return "Amended the negate criterion and recorded why."
       },
       review: ACCEPT,
+      integration: ACCEPT,
     },
     { independent: true, configText: `base_branch = "main"\nconcurrency = 2\n` },
   )
   const report = await h.run()
-  expect(report).toContain("task add-negate-function could not adopt the amended plan revision")
-  expect(report).toContain("conflicts in src/mathmod.ts")
-  const worktree = join(
-    h.root,
-    ".makina",
-    "factory",
-    "0001-add-math-module",
-    "wt",
-    "add-negate-function",
-  )
-  expect(await git(worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).toMatchObject({
-    code: 1,
-  })
+  expect(report).not.toContain("could not adopt")
+  expect(report).toStartWith("completed:")
+  expect(
+    await readFile(join(h.root, PLAN_RECORD_PATH, "tasks", "0102-add-negate-function.md"), "utf8"),
+  ).toContain("Amended criterion.")
+  expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
 })
 
 test("an amendment whose authorization record is left blank is refused uncommitted", async () => {

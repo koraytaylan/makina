@@ -326,7 +326,9 @@ contradictory, infeasible or erroneous, amends the record minimally, and records
 each amendment's superseded requirement, contradiction, source-backed correction
 and witness in `<plan>/AUTHORIZATION.md`. The host commits the amendment on the
 plan branch and records it as the approved plan revision; an amended task
-returns to its architect with the amended record merged into its branch, and
+returns to its architect with the amended record merged into its branch (when
+the branch shares source conflicts with tasks landed since it forked, only the
+amended record is adopted and the landing resolves those conflicts), and
 fresh gates and a fresh independent review judge the amended contract. A second
 plan blocker on the same task, a second protected-record finding, or an
 amendment not recorded in `AUTHORIZATION.md` stops with evidence for authorized

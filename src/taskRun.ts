@@ -1041,7 +1041,10 @@ async function amendTaskPlan(state: TaskDriveState, evidence: string): Promise<T
  * Make an amended plan this task's and every later task's contract, and bring
  * the amended record into the task branch by merging the approved revision.
  * Conflicts confined to the plan record resolve to the approved revision, since
- * the host owns that record; any other conflict fails closed with the merge abandoned.
+ * the host owns that record. A conflict in any other path is real work the task
+ * shares with tasks landed since it forked: the merge is abandoned and only the
+ * approved record is adopted, leaving that conflict to the landing's own
+ * resolution, replay and fresh gates and review.
  */
 async function adoptAmendedPlan(context: TaskRunContext, plan: Plan): Promise<void> {
   const { checkpoint, worktree } = context
@@ -1061,18 +1064,14 @@ async function adoptAmendedPlan(context: TaskRunContext, plan: Plan): Promise<vo
   const message = `chore: adopt amended plan record for task ${task.id}`
   const merge = await mergeBranch(worktree, approved, message)
   if (merge.code !== 0) {
-    const refuse = async (cause: string): Promise<never> => {
+    if (merge.conflicts.length === 0) {
       await git(worktree, ["merge", "--abort"]).catch(noop)
       throw new Error(
-        `task ${task.id} could not adopt the amended plan revision ${shortOid(approved)}: ${cause}`,
+        `task ${task.id} could not adopt the amended plan revision ${shortOid(approved)}: ${merge.stderr || merge.stdout}`,
       )
     }
-    const foreign = merge.conflicts.filter((path) => !inPathTree(path, plan.relPath))
-    if (merge.conflicts.length === 0) {
-      await refuse(merge.stderr || merge.stdout)
-    }
-    if (foreign.length > 0) {
-      await refuse(`conflicts in ${foreign.join(", ")}`)
+    if (merge.conflicts.some((path) => !inPathTree(path, plan.relPath))) {
+      await gitOk(worktree, ["merge", "--abort"])
     }
     await restorePlanRecord(worktree, plan.relPath, approved)
     await commitAll(worktree, message)
