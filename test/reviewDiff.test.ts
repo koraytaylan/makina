@@ -166,7 +166,13 @@ test("a tag sharing the plan branch's short name never replaces the integration 
   // An unqualified `plan` now resolves to this tag, whose single base would hide the recovery.
   await gitOk(root, ["tag", "plan", accepted])
   expect(await revParse(root, "plan")).toBe(accepted)
-  expect(await taskReviewDiff(root, { planBranch: "plan", planPath: PLAN_PATH })).toEqual(expected)
+  const actual = await taskReviewDiff(root, { planBranch: "plan", planPath: PLAN_PATH })
+  // The virtual base is a fresh commit whose object ID follows the clock, so its identity is its parents.
+  expect({ ...actual, base: "" }).toEqual({ ...expected, base: "" })
+  const parents = (base: string) => gitOk(root, ["rev-list", "--parents", "-n", "1", base])
+  expect((await parents(actual.base)).split(" ").slice(1)).toEqual(
+    (await parents(expected.base)).split(" ").slice(1),
+  )
   expect(expected.bases).toHaveLength(2)
 })
 
