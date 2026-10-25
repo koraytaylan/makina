@@ -176,6 +176,10 @@ approval always targets a branch unless `legacy/` is explicitly requested.
    the orchestrator forwards to each fresh retry along with corrective instructions.
 4. Only a verified terminal outcome lets the task orchestrator finish and report
    upwards to the main chat; the main chat never takes over its task execution.
+   Once the outcome is verified, the host gives the orchestrator's model two
+   minutes to send its final report and then interrupts its turn, adopting the
+   verified outcome without a summary, so a model that keeps looping after a
+   terminal result cannot run (and consume host memory) indefinitely.
 5. The main orchestrator selects the next available task until none remain, then
    runs plan-level integration and landing.
 

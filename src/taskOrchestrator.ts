@@ -32,6 +32,13 @@ import { readOnlyArchitectRules } from "./verification.ts"
 /** Bound supplemental coordinator instructions independently of task duration. */
 export const TASK_INSTRUCTIONS_LIMIT = 4000
 
+/**
+ * How long the coordinator's model may keep its turn open after the task reached a verified
+ * terminal outcome. The outcome is already authoritative, so the turn is only owed a final
+ * report; past this bound the host interrupts it instead of waiting for a model that never ends.
+ */
+export const TERMINAL_SUMMARY_GRACE_MS = 120_000
+
 /** An active task conversation that drives its own scoped tools and owns its role children. */
 export interface TaskOrchestrator {
   api: SessionApi
@@ -47,6 +54,8 @@ export interface TaskOrchestrator {
   /** Configured gates available without worker scope restrictions during architect diagnostics. */
   architectGates?: Gate[]
   turns: PromptOptions
+  /** Overrides {@link TERMINAL_SUMMARY_GRACE_MS}. */
+  summaryGraceMs?: number
   /** Repair coordinators reuse the scoped driver with a workflow-specific contract. */
   protocol?: string
   /**
@@ -82,6 +91,9 @@ interface ActiveTask {
   busy: boolean
   consulted: boolean
   controller: AbortController
+  /** Aborts the coordinator's model turn once its grace after a terminal outcome has expired. */
+  turnExpiry: AbortController
+  summaryTimer?: ReturnType<typeof setTimeout>
   pending?: Promise<TaskProgress>
   /**
    * Set when a read-only consultation mutated the checkout beyond host
@@ -123,7 +135,22 @@ export async function executeTaskAction(
     return await pending
   } finally {
     entry.busy = false
+    if (entry.progress.done) {
+      startSummaryGrace(entry)
+    }
   }
+}
+
+/** Arm, once, the bound after which the coordinator's turn is interrupted despite a verified terminal outcome. */
+function startSummaryGrace(entry: ActiveTask): void {
+  if (entry.summaryTimer !== undefined) {
+    return
+  }
+  entry.summaryTimer = setTimeout(
+    () => entry.turnExpiry.abort(),
+    entry.task.summaryGraceMs ?? TERMINAL_SUMMARY_GRACE_MS,
+  )
+  entry.summaryTimer.unref?.()
 }
 
 function taskRequest(input: unknown): { action: "advance" | "architect"; instructions: string } {
@@ -231,9 +258,11 @@ export async function driveTaskOrchestrator(
     busy: false,
     consulted: false,
     controller: new AbortController(),
+    turnExpiry: new AbortController(),
   }
   entries.set(task.id, entry)
   const driven = await settled(driveBoundTask(entry))
+  clearTimeout(entry.summaryTimer)
   entry.controller.abort()
   const cleanup = await settled(finishRoleSession(task.api, task.parentId, task.id))
   // Cancellation must settle the tool's host work before its binding or checkout can be released.
@@ -285,13 +314,21 @@ ${entry.progress.evidence}
 # Approved task context
 ${task.brief}`
   // A prompt failure after a verified outcome reaches settledTerminalResult, which adopts it.
-  let summary = await promptAndExtract(task.api, task.id, prompt, task.turns)
+  const turns = {
+    ...task.turns,
+    signal: AbortSignal.any(
+      [task.turns.signal, entry.turnExpiry.signal].filter(
+        (candidate): candidate is AbortSignal => candidate !== undefined,
+      ),
+    ),
+  }
+  let summary = await promptAndExtract(task.api, task.id, prompt, turns)
   if (!entry.progress.done) {
     summary = await promptAndExtract(
       task.api,
       task.id,
       `Your task is still at ${entry.progress.stage}, not finished; continue calling makina_task(action="advance") until done=true, then report its verified outcome.`,
-      { ...task.turns, attachments: undefined },
+      { ...turns, attachments: undefined },
     )
   }
   if (!(entry.progress.done && entry.progress.outcome)) {

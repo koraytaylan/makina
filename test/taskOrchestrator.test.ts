@@ -18,10 +18,13 @@ import {
 import { roleVerification, verificationShellRestricted } from "../src/verification.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { recordTurn, retainingSessionApi } from "./sessionApi.ts"
+import { within } from "./timing.ts"
 
 const OVERSIZED_INSTRUCTIONS = 4001
 /** An unconfirmed interrupt over an unrestorable mutation names both causes, in order. */
 const BOTH_REFUSAL_REASONS = /could not be confirmed stopped .*; also .*host could not restore it/u
+/** A grace short enough to expire inside one test, long enough to follow the terminal outcome. */
+const SHORT_SUMMARY_GRACE_MS = 20
 const RELOAD_PROOF = "test/taskOrchestrator.reload.ts"
 /** A fresh Bun process, its preload and both module instances load well within this bound. */
 const RELOAD_PROOF_TIMEOUT_MS = 30_000
@@ -883,4 +886,33 @@ test("a stopped task reports a resumable stopped stage, never a failure", async 
   expect(h.notices.at(-1)?.description).toStartWith(
     "Task add-result stopped: stopped at gate: stop requested from the dashboard",
   )
+})
+
+test("a coordinator turn that outlives a verified terminal outcome is interrupted and the outcome adopted", async () => {
+  const hung = Promise.withResolvers<void>()
+  const h = fixture(() => "unused")
+  h.task.summaryGraceMs = SHORT_SUMMARY_GRACE_MS
+  h.api.wait = ({ sessionID }, options) => {
+    if (sessionID !== h.task.id) {
+      return Promise.resolve()
+    }
+    return new Promise<void>((_resolve, reject) => {
+      options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
+        once: true,
+      })
+    })
+  }
+  h.api.prompt = ({ sessionID, id }) => {
+    // The model finishes the task, then never ends its turn.
+    executeTaskAction(sessionID, { action: "advance" }, new AbortController().signal).then(
+      () => hung.resolve(),
+      () => hung.resolve(),
+    )
+    return Promise.resolve({ id })
+  }
+  const result = await within(driveTaskOrchestrator(h.task, driver()), "the coordinator drive")
+  await hung.promise
+  expect(result.outcome).toEqual(COMPLETE.outcome)
+  expect(result.summary).toContain("Orchestrator summary unavailable")
+  expect(h.interrupted).toContain(h.task.id)
 })
