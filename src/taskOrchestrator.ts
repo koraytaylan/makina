@@ -15,6 +15,7 @@ import {
 import { shortOid } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { isPlainRecord } from "./record.ts"
+import { REPEAT, repeatSequentially } from "./sequential.ts"
 import {
   finishRoleSession,
   forwardActivityWarnings,
@@ -39,6 +40,17 @@ export const TASK_INSTRUCTIONS_LIMIT = 4000
  */
 export const TERMINAL_SUMMARY_GRACE_MS = 120_000
 
+/**
+ * How long a non-terminal coordinator may go without any `makina_task` action in flight
+ * before its turn is interrupted and re-prompted. A model driving the task calls the tool
+ * continuously; one that waits or polls on its own (for example a busy loop in a code tool
+ * running inside the host) only burns host resources.
+ */
+export const TASK_IDLE_LIMIT_MS = 600_000
+
+/** Idle interruptions tolerated per coordinator before the task fails rather than re-prompt again. */
+export const MAX_IDLE_RESTARTS = 2
+
 /** An active task conversation that drives its own scoped tools and owns its role children. */
 export interface TaskOrchestrator {
   api: SessionApi
@@ -56,6 +68,8 @@ export interface TaskOrchestrator {
   turns: PromptOptions
   /** Overrides {@link TERMINAL_SUMMARY_GRACE_MS}. */
   summaryGraceMs?: number
+  /** Overrides {@link TASK_IDLE_LIMIT_MS}. */
+  idleLimitMs?: number
   /** Repair coordinators reuse the scoped driver with a workflow-specific contract. */
   protocol?: string
   /**
@@ -94,6 +108,8 @@ interface ActiveTask {
   /** Aborts the coordinator's model turn once its grace after a terminal outcome has expired. */
   turnExpiry: AbortController
   summaryTimer?: ReturnType<typeof setTimeout>
+  /** Aborts the current coordinator turn when no action has been in flight for the idle limit. */
+  idle?: { controller: AbortController; timer?: ReturnType<typeof setTimeout> }
   pending?: Promise<TaskProgress>
   /**
    * Set when a read-only consultation mutated the checkout beyond host
@@ -129,6 +145,7 @@ export async function executeTaskAction(
   )
   for (const candidate of signals) candidate.throwIfAborted()
   entry.busy = true
+  disarmIdleWatch(entry)
   const pending = performTaskAction(entry, request, AbortSignal.any(signals))
   entry.pending = pending
   try {
@@ -137,8 +154,30 @@ export async function executeTaskAction(
     entry.busy = false
     if (entry.progress.done) {
       startSummaryGrace(entry)
+    } else {
+      armIdleWatch(entry)
     }
   }
+}
+
+function disarmIdleWatch(entry: ActiveTask): void {
+  if (entry.idle) {
+    clearTimeout(entry.idle.timer)
+  }
+}
+
+/** (Re)start the idle clock of the current coordinator turn; it runs only while no action is in flight. */
+function armIdleWatch(entry: ActiveTask): void {
+  const { idle } = entry
+  if (!idle || idle.controller.signal.aborted) {
+    return
+  }
+  clearTimeout(idle.timer)
+  idle.timer = setTimeout(
+    () => idle.controller.abort(),
+    entry.task.idleLimitMs ?? TASK_IDLE_LIMIT_MS,
+  )
+  idle.timer.unref?.()
 }
 
 /** Arm, once, the bound after which the coordinator's turn is interrupted despite a verified terminal outcome. */
@@ -314,21 +353,11 @@ ${entry.progress.evidence}
 # Approved task context
 ${task.brief}`
   // A prompt failure after a verified outcome reaches settledTerminalResult, which adopts it.
-  const turns = {
-    ...task.turns,
-    signal: AbortSignal.any(
-      [task.turns.signal, entry.turnExpiry.signal].filter(
-        (candidate): candidate is AbortSignal => candidate !== undefined,
-      ),
-    ),
-  }
-  let summary = await promptAndExtract(task.api, task.id, prompt, turns)
+  let summary = await coordinatorTurn(entry, prompt, task.turns.attachments)
   if (!entry.progress.done) {
-    summary = await promptAndExtract(
-      task.api,
-      task.id,
+    summary = await coordinatorTurn(
+      entry,
       `Your task is still at ${entry.progress.stage}, not finished; continue calling makina_task(action="advance") until done=true, then report its verified outcome.`,
-      { ...turns, attachments: undefined },
     )
   }
   if (!(entry.progress.done && entry.progress.outcome)) {
@@ -337,6 +366,57 @@ ${task.brief}`
     )
   }
   return { outcome: entry.progress.outcome, summary }
+}
+
+/**
+ * One coordinator model turn, bounded by the run signal, the terminal-outcome grace and the
+ * idle limit. An idle turn is interrupted and re-prompted to drive the tool, at most
+ * {@link MAX_IDLE_RESTARTS} times.
+ * @throws {Error} When the coordinator stayed idle through every restart.
+ */
+function coordinatorTurn(
+  entry: ActiveTask,
+  text: string,
+  attachments?: PromptOptions["attachments"],
+): Promise<string> {
+  const { task } = entry
+  let prompt = text
+  let turnAttachments = attachments
+  return repeatSequentially(async (restarts) => {
+    const idle: NonNullable<ActiveTask["idle"]> = { controller: new AbortController() }
+    entry.idle = idle
+    armIdleWatch(entry)
+    const signals = [task.turns.signal, entry.turnExpiry.signal, idle.controller.signal].filter(
+      (candidate): candidate is AbortSignal => candidate !== undefined,
+    )
+    try {
+      return await promptAndExtract(task.api, task.id, prompt, {
+        ...task.turns,
+        attachments: turnAttachments,
+        signal: AbortSignal.any(signals),
+      })
+    } catch (error) {
+      const idled =
+        idle.controller.signal.aborted &&
+        !entry.progress.done &&
+        !task.turns.signal?.aborted &&
+        !entry.turnExpiry.signal.aborted
+      if (!idled) {
+        throw error
+      }
+      if (restarts >= MAX_IDLE_RESTARTS) {
+        throw new Error(
+          `task ${task.slug}: orchestrator made no makina_task call for ${task.idleLimitMs ?? TASK_IDLE_LIMIT_MS} ms, ${restarts + 1} times`,
+          { cause: error },
+        )
+      }
+      prompt = `You made no makina_task call for ${task.idleLimitMs ?? TASK_IDLE_LIMIT_MS} ms and were interrupted. Your task is at ${entry.progress.stage}; do not wait, poll or sleep: call makina_task(action="advance") now.`
+      turnAttachments = undefined
+      return REPEAT
+    } finally {
+      clearTimeout(idle.timer)
+    }
+  })
 }
 
 /** Advertise the current task stage both in the subagent list and to the main coordinator. */

@@ -25,6 +25,7 @@ const OVERSIZED_INSTRUCTIONS = 4001
 const BOTH_REFUSAL_REASONS = /could not be confirmed stopped .*; also .*host could not restore it/u
 /** A grace short enough to expire inside one test, long enough to follow the terminal outcome. */
 const SHORT_SUMMARY_GRACE_MS = 20
+const IDLE_EXHAUSTED = /made no makina_task call for 20 ms, 3 times/u
 const RELOAD_PROOF = "test/taskOrchestrator.reload.ts"
 /** A fresh Bun process, its preload and both module instances load well within this bound. */
 const RELOAD_PROOF_TIMEOUT_MS = 30_000
@@ -915,4 +916,50 @@ test("a coordinator turn that outlives a verified terminal outcome is interrupte
   expect(result.outcome).toEqual(COMPLETE.outcome)
   expect(result.summary).toContain("Orchestrator summary unavailable")
   expect(h.interrupted).toContain(h.task.id)
+})
+
+/** Make the orchestrator's `wait` hang until the turn is interrupted, as a looping model's turn would. */
+function hangOrchestratorTurns(h: ReturnType<typeof fixture>): void {
+  h.api.wait = ({ sessionID }, options) => {
+    if (sessionID !== h.task.id) {
+      return Promise.resolve()
+    }
+    return new Promise<void>((_resolve, reject) => {
+      options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
+        once: true,
+      })
+    })
+  }
+}
+
+test("an idle coordinator turn is interrupted and re-prompted to drive the tool", async () => {
+  const h = fixture(() => "unused")
+  h.task.idleLimitMs = SHORT_SUMMARY_GRACE_MS
+  hangOrchestratorTurns(h)
+  const texts: string[] = []
+  h.api.prompt = ({ sessionID, id, text }) => {
+    texts.push(text)
+    // Only the re-prompt after the idle interruption drives the task, then ends its turn.
+    if (texts.length > 1) {
+      h.api.wait = () => Promise.resolve()
+      executeTaskAction(sessionID, { action: "advance" }, new AbortController().signal).catch(
+        () => undefined,
+      )
+    }
+    return Promise.resolve({ id })
+  }
+  const result = await within(driveTaskOrchestrator(h.task, driver()), "the coordinator drive")
+  expect(result.outcome).toEqual(COMPLETE.outcome)
+  expect(texts[1]).toContain("do not wait, poll or sleep")
+  expect(h.interrupted).toContain(h.task.id)
+})
+
+test("a coordinator idle through every restart fails the task naming the idle bound", async () => {
+  const h = fixture(() => "unused")
+  h.task.idleLimitMs = SHORT_SUMMARY_GRACE_MS
+  hangOrchestratorTurns(h)
+  h.api.prompt = ({ id }) => Promise.resolve({ id })
+  await expect(
+    within(driveTaskOrchestrator(h.task, driver()), "the coordinator drive"),
+  ).rejects.toThrow(IDLE_EXHAUSTED)
 })

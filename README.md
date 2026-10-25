@@ -180,6 +180,10 @@ approval always targets a branch unless `legacy/` is explicitly requested.
    minutes to send its final report and then interrupts its turn, adopting the
    verified outcome without a summary, so a model that keeps looping after a
    terminal result cannot run (and consume host memory) indefinitely.
+   Likewise, a task orchestrator that makes no `makina_task` call for ten minutes
+   is interrupted and told to call the tool (at most twice more; then the task
+   fails naming the idle bound), so a model that waits or polls on its own cannot
+   spin inside the host.
 5. The main orchestrator selects the next available task until none remain, then
    runs plan-level integration and landing.
 
