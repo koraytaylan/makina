@@ -15,6 +15,10 @@ const MAX_TIMER_DELAY_MS = 2_147_483_647
 const OUTPUT_LIMIT_EXIT_CODE = 124
 const OUTPUT_LIMIT_BYTES = 67_108_864
 const EXPECTED_FAILURE_CODE = 7
+const OMITTED_NOTE = /^\[\d+ earlier output bytes omitted\]\n/u
+/** The retained tail plus one pipe chunk and the note, far below the 64 MiB run bound. */
+const RETAINED_LIMIT_BYTES = 5_000_000
+const SCALAR_RUN_LENGTH = 1024
 /** Shell convention for a command that could not be started. */
 const SPAWN_ERROR_EXIT_CODE = 127
 const INTERRUPTED_EXIT_CODE = 130
@@ -54,7 +58,8 @@ test("gate output overflow stays bounded", async () => {
   expect(result.code).toBe(OUTPUT_LIMIT_EXIT_CODE)
   const diagnostic = `\ngate output exceeded ${OUTPUT_LIMIT_BYTES} bytes; process group terminated`
   expect(result.output.endsWith(diagnostic)).toBe(true)
-  expect(result.output.length).toBe(OUTPUT_LIMIT_BYTES + diagnostic.length)
+  expect(result.output).toMatch(OMITTED_NOTE)
+  expect(result.output.length).toBeLessThan(RETAINED_LIMIT_BYTES)
 })
 
 test("output truncated inside a multibyte scalar drops the partial scalar", async () => {
@@ -62,7 +67,7 @@ test("output truncated inside a multibyte scalar drops the partial scalar", asyn
   const result = await runShell(process.cwd(), command)
   expect(result.code).toBe(OUTPUT_LIMIT_EXIT_CODE)
   expect(result.output).not.toContain(REPLACEMENT_CHARACTER)
-  expect(result.output.startsWith("a".repeat(OUTPUT_LIMIT_BYTES - 1))).toBe(true)
+  expect(result.output).toContain("a".repeat(SCALAR_RUN_LENGTH))
 })
 
 test("a UTF-8 scalar split across pipe reads decodes intact", async () => {
