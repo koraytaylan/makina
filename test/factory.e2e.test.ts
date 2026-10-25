@@ -2237,6 +2237,73 @@ test("an architect's plan blocker is unblocked by one recorded plan amendment an
   ).toHaveLength(0)
 })
 
+/** Edit task 0101's packet in the checkout a prompt names, then claim success as a worker that never noticed the host would discard it. */
+async function editPacketAndClaimSuccess(prompt: string): Promise<string> {
+  const packet = join(checkoutOf(prompt), PLAN_RECORD_PATH, "tasks", "0101-add-math-functions.md")
+  await writeFile(packet, `${await readFile(packet, "utf8")}\nA forged unrecorded criterion.\n`)
+  return devWork(prompt)
+}
+
+test("a developer's plan-record edit is discarded and reaches the architect instead of a review", async () => {
+  const h = await harness("developer-record-edit", "git diff --check", {
+    develop: ({ prompt }) => {
+      if (prompt.includes("# Task 0101-")) {
+        return editPacketAndClaimSuccess(prompt)
+      }
+      return devWork(prompt)
+    },
+    takeover: ({ prompt }) => {
+      expect(prompt).toContain("edited protected plan record(s)")
+      expect(prompt).toContain("0101-add-math-functions.md")
+      return devWork(prompt)
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  expect(await h.run()).toStartWith("completed:")
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
+  ).toHaveLength(1)
+  const landed = await readFile(
+    join(h.root, PLAN_RECORD_PATH, "tasks", "0101-add-math-functions.md"),
+    "utf8",
+  )
+  expect(landed).not.toContain("A forged unrecorded criterion.")
+})
+
+test("an architect's plan-record edit escalates to the one recorded plan amendment rather than a review of unauthorized work", async () => {
+  let amendments = 0
+  const h = await harness("architect-record-edit", "git diff --check", {
+    develop: blockTask0101(() =>
+      planBlockerReport("The criterion contradicts", ["Read"], ["bound"]),
+    ),
+    takeover: ({ prompt, ordinal }) => {
+      if (ordinal === 1) {
+        return editPacketAndClaimSuccess(prompt)
+      }
+      return devWork(prompt)
+    },
+    amendment: async ({ prompt }) => {
+      amendments += 1
+      expect(prompt).toContain("edited protected plan record(s)")
+      const criterion = criterionFileOf(prompt)
+      await writeFile(criterion, `${await readFile(criterion, "utf8")}\nThe recorded amendment.\n`)
+      await recordAmendmentAuthorization(prompt)
+      return "Amended the contradictory criterion and recorded why."
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  expect(await h.run()).toStartWith("completed:")
+  expect(amendments).toBe(1)
+  const landed = await readFile(
+    join(h.root, PLAN_RECORD_PATH, "tasks", "0101-add-math-functions.md"),
+    "utf8",
+  )
+  expect(landed).toContain("The recorded amendment.")
+  expect(landed).not.toContain("A forged unrecorded criterion.")
+})
+
 test("a second plan blocker after a task's amendment fails the task instead of amending again", async () => {
   let amendments = 0
   const h = await harness("repeated-task-amendment", "git diff --check", {

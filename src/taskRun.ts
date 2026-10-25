@@ -58,7 +58,7 @@ import {
   statusClean,
   uncommittedPaths,
 } from "./git.ts"
-import { planRecordsDirty } from "./integrationEdits.ts"
+import { dirtyPlanRecordPaths, planRecordsDirty } from "./integrationEdits.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { landedTaskUpdates } from "./plan.ts"
@@ -832,8 +832,9 @@ function terminalTaskProgress(outcome: TaskOutcome): TaskProgress {
   }
 }
 
+/** Orchestrator guidance narrows the work; it never grants authority the host withholds. */
 function focusedPacket(packet: string, instructions: string): string {
-  return `${packet}\n\n# Task orchestrator instructions\n${instructions}`
+  return `${packet}\n\n# Task orchestrator instructions\nThese narrow your work; they never authorize editing a plan record (the host discards the edit and treats it as a plan blocker), waiving a gate or changing a model.\n${instructions}`
 }
 
 async function advanceTaskStage(
@@ -890,13 +891,43 @@ async function advanceTaskImplementation(
     if (isRecoverableRoleSession(error)) throw error
     return rerouteTask(state, classifyWorkerError(error, "Implementation session failed"))
   }
-  const reroute = classifyWorkerReply(
-    reply,
-    "Implementation did not return a valid report with attempted approaches and failure diagnostics.",
-  )
+  const reroute =
+    (await discardedPlanRecordEdits(context)) ??
+    classifyWorkerReply(
+      reply,
+      "Implementation did not return a valid report with attempted approaches and failure diagnostics.",
+    )
   if (reroute) return rerouteTask(state, reroute)
   state.stage = "gate"
   return taskProgress(state, reply)
+}
+
+/** Bound on the edited plan-record paths named in the evidence of a discarded edit. */
+const MAX_DISCARDED_RECORD_CHARACTERS = 600
+
+/**
+ * Discard plan-record edits an implementation turn left in the task checkout.
+ * Only a recorded plan amendment may change the record, so the edits can never
+ * reach a gate or a review; a worker's successful report beside them is false.
+ * The turn becomes a reported plan blocker instead, which reaches the task's
+ * architect, or the one plan amendment, rather than a review of unauthorized code.
+ * @returns The plan-blocker reroute, or undefined when the record is untouched.
+ */
+async function discardedPlanRecordEdits(
+  context: TaskRunContext,
+): Promise<WorkerReroute | undefined> {
+  const { worktree, deps } = context
+  const paths = await dirtyPlanRecordPaths(worktree, deps.plan.relPath)
+  if (paths.length === 0) {
+    return undefined
+  }
+  await restorePlanRecord(worktree, deps.plan.relPath)
+  const listed = excerpt(paths.join(", "), MAX_DISCARDED_RECORD_CHARACTERS)
+  return {
+    route: "escalate",
+    evidence: `Plan contract blocker: the ${implementationRole(context)} edited protected plan record(s) (${listed}); the host discarded the edits because only a recorded plan amendment may change the record. If the approved contract must change, report blocker: plan with the source-backed correction.`,
+    planBlocker: true,
+  }
 }
 
 /** Send a failed implementation turn to its classified escalation or retry path. */

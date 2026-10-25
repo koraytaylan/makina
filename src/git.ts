@@ -538,6 +538,11 @@ function porcelainEntries(output: string): PorcelainEntry[] {
   return entries
 }
 
+/** The destination path of every record in a `git status --porcelain=v1 -z` listing, in listing order. */
+export function porcelainPaths(output: string): string[] {
+  return porcelainEntries(output).flatMap(({ paths }) => paths.slice(0, 1))
+}
+
 /**
  * Whether a status record is host-local state rather than a change: the exact
  * root `.makina/factory.toml` settings file, or an untracked file under the

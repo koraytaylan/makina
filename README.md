@@ -332,7 +332,9 @@ plan blocker on the same task, a second protected-record finding, or an
 amendment not recorded in `AUTHORIZATION.md` stops with evidence for authorized
 stopped-run repair. The plan owner may also authorize a broader correction through the repair
 workflow, where the host records the exact authorization and aligns the saved
-baseline. Implementation workers never edit a plan record directly. Review
+baseline. Implementation workers never edit a plan record directly: the host
+discards any such edit and treats the turn as a reported plan blocker, so it
+reaches the architect, or the one plan amendment, instead of a review. Review
 delivery recovery still uses the pinned reviewer model in a fresh independent
 session after host gates; architect self-approval and silent model substitution
 remain prohibited.

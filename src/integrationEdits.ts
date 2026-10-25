@@ -1,26 +1,41 @@
 import { createHash } from "node:crypto"
 import { DIRTY_STREAMS, frameRecord, frameUntrackedEntries } from "./checkoutSnapshot.ts"
-import { gitOk } from "./git.ts"
+import { gitOk, porcelainPaths } from "./git.ts"
 import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 
+/** Status flags that list every staged, unstaged, untracked and ignored path without rename folding. */
+const RECORD_STATUS_FLAGS = [
+  "--porcelain=v1",
+  "-z",
+  "--untracked-files=all",
+  "--ignored=matching",
+  "--no-renames",
+]
+
 /**
- * Whether any staged, unstaged, untracked or ignored path exists under any of
- * the literal `relPaths`. Explicit flags keep status.showUntrackedFiles or rename
+ * Every staged, unstaged, untracked or ignored path under any of the literal
+ * `relPaths`. Explicit flags keep status.showUntrackedFiles or rename
  * detection from hiding a change, and ignored paths are listed so a self-ignoring
  * nested `.gitignore` cannot hide a forged record such as AUTHORIZATION.md;
  * plan records never hold legitimate ignored output.
  */
+export async function dirtyPlanRecordPaths(
+  directory: string,
+  ...relPaths: string[]
+): Promise<string[]> {
+  const listing = await gitOk(directory, [
+    "--literal-pathspecs",
+    "status",
+    ...RECORD_STATUS_FLAGS,
+    "--",
+    ...relPaths,
+  ])
+  return porcelainPaths(listing)
+}
+
+/** Whether any path under any of the literal `relPaths` is dirty ({@link dirtyPlanRecordPaths}). */
 export async function planRecordsDirty(directory: string, ...relPaths: string[]): Promise<boolean> {
-  const flags = [
-    "--porcelain=v1",
-    "-z",
-    "--untracked-files=all",
-    "--ignored=matching",
-    "--no-renames",
-  ]
-  return (
-    (await gitOk(directory, ["--literal-pathspecs", "status", ...flags, "--", ...relPaths])) !== ""
-  )
+  return (await dirtyPlanRecordPaths(directory, ...relPaths)).length > 0
 }
 
 /** Whether a checkout has any staged, unstaged, untracked or ignored change under the plan records. */
