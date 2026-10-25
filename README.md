@@ -184,6 +184,9 @@ approval always targets a branch unless `legacy/` is explicitly requested.
    is interrupted and told to call the tool (at most twice more; then the task
    fails naming the idle bound), so a model that waits or polls on its own cannot
    spin inside the host.
+   Every other role turn (developer, reviewer, architect) is bounded at four
+   hours: past that the session is interrupted and the turn fails with a
+   message naming the bound, instead of looping unattended.
 5. The main orchestrator selects the next available task until none remain, then
    runs plan-level integration and landing.
 

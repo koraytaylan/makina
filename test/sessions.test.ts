@@ -1999,3 +1999,62 @@ test("each applied title refresh reports success so the keep-alive is observable
   await Bun.sleep(HEARTBEAT_QUEUE_MS)
   expect(refreshed.length).toBeGreaterThan(0)
 })
+
+class HungTurn extends Fake {
+  interrupts = 0
+
+  override wait(_input?: unknown, options?: { signal?: AbortSignal }): Promise<unknown> {
+    return new Promise((_resolve, reject) => {
+      options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
+        once: true,
+      })
+    })
+  }
+
+  interrupt(): Promise<void> {
+    this.interrupts += 1
+    return Promise.resolve()
+  }
+}
+
+test("a prompt that outlives its turn limit is interrupted and fails terminally", async () => {
+  const api = new HungTurn()
+  const failure = await promptAndExtract(api, "s1", "loop forever", {
+    retries: 3,
+    backoffMs: 1,
+    turnLimitMs: SHORT_TURN_TIMEOUT_MS,
+  }).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(SessionTurnError)
+  expect((failure as Error).message).toContain(`exceeded ${SHORT_TURN_TIMEOUT_MS} ms`)
+  expect(api.interrupts).toBe(1)
+})
+
+test("a caller's own stop is not reported as a turn-limit expiry", async () => {
+  const api = new HungTurn()
+  const stop = new AbortController()
+  const turn = promptAndExtract(api, "s1", "loop forever", {
+    retries: 0,
+    backoffMs: 1,
+    signal: stop.signal,
+  }).catch((error: unknown) => error)
+  stop.abort()
+  const failure = await turn
+  expect(failure).not.toBeInstanceOf(SessionTurnError)
+  expect((failure as Error).message).toContain("interrupted")
+})
+
+test("a failing environment clear still removes the role's private scratch", async () => {
+  let scratch = ""
+  const api = setupApi({
+    get: () => Promise.resolve({ location: { directory: "/wt" } }),
+    environment: (input: { variables: Record<string, string> }) => {
+      scratch = input.variables.TMPDIR
+      return Promise.reject(new Error("environment unavailable"))
+    },
+    clearEnvironment: () => Promise.reject(new Error("clear failed")),
+    remove: () => Promise.resolve(),
+  })
+  await spawnSession(api, spawnOptions).catch(() => undefined)
+  expect(scratch).not.toBe("")
+  await expect(access(scratch)).rejects.toThrow()
+})

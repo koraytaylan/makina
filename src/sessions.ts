@@ -931,10 +931,14 @@ async function isolateRoleEnvironment(
 
 async function disposeRoleEnvironment(api: SessionApi, sessionId: string): Promise<void> {
   clearVerification(sessionId)
-  await api.clearEnvironment?.({ sessionID: sessionId })
-  const environments = roleEnvironments.get(api)
-  await environments?.get(sessionId)?.()
-  environments?.delete(sessionId)
+  try {
+    await api.clearEnvironment?.({ sessionID: sessionId })
+  } finally {
+    // The registry entry goes first, so a failing host call or dispose callback never leaks it.
+    const dispose = roleEnvironments.get(api)?.get(sessionId)
+    roleEnvironments.get(api)?.delete(sessionId)
+    await dispose?.()
+  }
 }
 
 /**
@@ -1061,8 +1065,14 @@ export interface PromptOptions {
   delivery?: "steer" | "queue"
   /** Individual host requests and long-poll slices stay bounded, never the worker's execution. */
   requestTimeoutMs?: number
-  /** Explicit role-tool cancellation; workers otherwise continue until completion. */
+  /** Explicit role-tool cancellation; workers otherwise continue until the turn limit. */
   signal?: AbortSignal
+  /**
+   * Wall-clock bound for the whole prompt, retries included; expiry interrupts the session and
+   * fails the turn terminally. Defaults to {@link ROLE_TURN_LIMIT_MS}; `null` lifts it for a
+   * coordinator whose turn legitimately spans its entire task.
+   */
+  turnLimitMs?: number | null
   /** Receives the tokens each turn's new messages report, once per message even across retries. */
   onUsage?: (tokens: TokenTotals) => void
 }
@@ -1105,6 +1115,9 @@ export async function boundedHostRequest<T>(
   }
 }
 
+/** Default bound on one role prompt: a model still looping after this long is not converging. */
+export const ROLE_TURN_LIMIT_MS = 14_400_000
+
 /**
  * Submit a prompt to a session, wait for the turn to end, and return the
  * reply that answers it (see extractReplyAfter), never a pre-existing reply.
@@ -1115,7 +1128,35 @@ export async function boundedHostRequest<T>(
  * @throws {TransientError} When the initial attempt and all retries fail.
  * @throws {SessionTurnError} When the host reports a terminal turn failure or rejects a permanent request.
  */
-export function promptAndExtract(
+export async function promptAndExtract(
+  api: SessionApi,
+  sessionId: string,
+  text: string,
+  options: PromptOptions,
+): Promise<string> {
+  if (options.turnLimitMs === null) {
+    return promptTurn(api, sessionId, text, options)
+  }
+  const limitMs = options.turnLimitMs ?? ROLE_TURN_LIMIT_MS
+  const limit = AbortSignal.timeout(limitMs)
+  const signals = [limit]
+  if (options.signal) {
+    signals.push(options.signal)
+  }
+  const signal = AbortSignal.any(signals)
+  try {
+    return await promptTurn(api, sessionId, text, { ...options, signal })
+  } catch (error) {
+    if (error instanceof SessionInterruptedError && limit.aborted && !options.signal?.aborted) {
+      throw new SessionTurnError(`session turn exceeded ${limitMs} ms and was interrupted`, {
+        cause: error,
+      })
+    }
+    throw error
+  }
+}
+
+function promptTurn(
   api: SessionApi,
   sessionId: string,
   text: string,

@@ -392,6 +392,7 @@ function coordinatorTurn(
     try {
       return await promptAndExtract(task.api, task.id, prompt, {
         ...task.turns,
+        turnLimitMs: null,
         attachments: turnAttachments,
         signal: AbortSignal.any(signals),
       })
