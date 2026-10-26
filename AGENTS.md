@@ -163,4 +163,7 @@ requires you to search and reuse.
 
 1. Review `git status --short` against the changes you noted at start, then
    stage and commit per Commits.
-2. Report per Required checks.
+2. When the user's OpenCode loads a commit snapshot (`README.md`, "Install"),
+   run `bun run deploy` once after the verified group is committed, so the
+   change goes live in one deliberate reload instead of on every saved edit.
+3. Report per Required checks.

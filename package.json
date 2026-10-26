@@ -8,6 +8,7 @@
   },
   "scripts": {
     "test": "bun run scripts/test.ts",
+    "deploy": "bun scripts/plugin-snapshot.ts refresh",
     "check": "biome check .",
     "lint": "biome lint .",
     "format": "biome format --write ."

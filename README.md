@@ -670,6 +670,24 @@ dashboard, interactive `/makina-stop`, the role model pickers with
 `/makina-model-reset`, and the progress footer. (The project keeps its own
 `node_modules`; the `file://` imports resolve through the real path.)
 
+OpenCode reloads a plugin whenever a module it loaded changes, and a reload
+interrupts every active factory run (which then resumes automatically). Loading
+the checkout directly therefore interrupts runs on every saved edit and can load
+a half-written or mixed set of modules. While you change this checkout and run
+plans at the same time, pin the entries to a commit snapshot instead:
+
+```sh
+bun run deploy                      # snapshot HEAD and point the loader entries at it
+bun scripts/plugin-snapshot.ts live # point them back at the working tree
+```
+
+`bun run deploy` exports the committed `HEAD` (never uncommitted edits) into its
+own directory under `~/.local/share/makina/plugin-snapshot/<commit>/`, rewrites
+the `index.ts` and `tui.ts` loader entries under
+`~/.config/opencode/plugins/makina/` to load it, and keeps only that snapshot and
+the one it replaced. Each deploy reloads the plugin exactly once, under new
+module paths, so it never mixes versions; edits in between stay inert.
+
 ## Factory config
 
 `.makina/factory.toml` (absent → defaults) is local repository configuration and
