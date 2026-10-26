@@ -144,6 +144,8 @@ console.log("mathops verified")
 `
 
 /** Each packet's approved proof, which its legacy execution witness must execute. */
+/** Opening of the host's one corrective turn for a refused plan amendment. */
+const AMENDMENT_CORRECTION_PREFIX = "The host refused your plan amendment"
 const PACKET_PROOF_LINE = 'checks: [{name: whitespace, command: "git diff --check"}]\n'
 const TASK_0101 = `---
 id: add-math-functions
@@ -313,7 +315,10 @@ function integrationDispatch(
   // The verdict retry answers whichever review asked for it in this session.
   if (prompt.startsWith("Your reply was not a valid verdict"))
     return { kind: lastKind, handler: script[lastKind] }
-  if (prompt.startsWith("You are the host-authorized plan amendment architect"))
+  if (
+    prompt.startsWith("You are the host-authorized plan amendment architect") ||
+    prompt.startsWith(AMENDMENT_CORRECTION_PREFIX)
+  )
     return { kind: "amendment", handler: script.amendment }
   if (prompt.includes("Integration review round"))
     return { kind: "integrationFix", handler: script.integrationFix }
@@ -4363,36 +4368,80 @@ test("later rounds and the landing run the amended plan's checks and criteria", 
   )
 })
 
-test("an amendment that changes the plan's runnable task set is refused uncommitted", async () => {
+/** An integration review that asks for one protected-record amendment of the task packet. */
+const PROTECTED_RECORD_REJECTION = () =>
+  verdictReply("REJECT", [
+    {
+      title: "the approved criterion needs an amendment",
+      severity: "major",
+      file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
+    },
+  ])
+
+/** Gate the task packet instead of amending its criterion: a task-set change the host refuses. */
+async function gateTheTask(criterion: string, prompt: string): Promise<string> {
+  const text = await readFile(criterion, "utf8")
+  await writeFile(criterion, text.replace("gated: false", "gated: true"))
+  await recordAmendmentAuthorization(prompt)
+  return "Gated the task instead of amending its criterion."
+}
+
+test("an amendment that changes the plan's runnable task set is refused uncommitted after one correction", async () => {
+  const seen: { correction?: string } = {}
   const h = await harness("amendment-task-set", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: () =>
-      verdictReply("REJECT", [
-        {
-          title: "the approved criterion needs an amendment",
-          severity: "major",
-          file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
-        },
-      ]),
-    amendment: async ({ prompt }) => {
-      const criterion = criterionFileOf(prompt)
-      const text = await readFile(criterion, "utf8")
-      await writeFile(criterion, text.replace("gated: false", "gated: true"))
-      await recordAmendmentAuthorization(prompt)
-      return "Gated the task instead of amending its criterion."
+    integration: PROTECTED_RECORD_REJECTION,
+    amendment: ({ prompt }) => {
+      if (prompt.startsWith(AMENDMENT_CORRECTION_PREFIX)) {
+        seen.correction = prompt
+      }
+      expect(prompt).toContain("adds, removes or renames a task, or changes which tasks are gated")
+      return gateTheTask(criterionFileOf(prompt), prompt)
     },
   })
   await seedOwnerAuthorization(h.root)
   const report = await h.run()
+  expect(seen.correction).toContain(
+    "changed the plan's task set (newly gated task(s) add-math-functions), which only",
+  )
   expect(report).toStartWith("failed: integration review did not close")
-  expect(report).toContain("changed the plan's task ids or its gated/runnable task set")
+  expect(report).toContain("changed the plan's task set (newly gated task(s) add-math-functions")
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeUndefined()
   expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
     "record architect-authorized amendment",
   )
   const integration = join(h.root, ".makina", "factory", "0001-add-math-module", "wt", "plan")
   expect(await gitOk(integration, ["status", "--porcelain", "--", PLAN_RECORD_PATH])).toBe("")
+})
+
+test("a refused task-set amendment corrected in the same session is committed and the run lands", async () => {
+  const h = await harness("amendment-task-set-corrected", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ({ ordinal }) => {
+      if (ordinal === 1) {
+        return PROTECTED_RECORD_REJECTION()
+      }
+      return verdictReply("ACCEPT")
+    },
+    amendment: async ({ prompt }) => {
+      if (!prompt.startsWith(AMENDMENT_CORRECTION_PREFIX)) {
+        return gateTheTask(criterionFileOf(prompt), prompt)
+      }
+      const criterion = criterionFileOf(prompt)
+      const text = await readFile(criterion, "utf8")
+      expect(text).toContain("gated: false")
+      await writeFile(criterion, text.replace("- **Done when:**", "- **Done when:** amended, and"))
+      await recordAmendmentAuthorization(prompt)
+      return "Amended the criterion and kept the task set."
+    },
+  })
+  await seedOwnerAuthorization(h.root)
+  expect(await h.run()).toStartWith("completed:")
+  expect(
+    await readFile(join(h.root, PLAN_RECORD_PATH, "tasks", "0101-add-math-functions.md"), "utf8"),
+  ).toContain("- **Done when:** amended, and")
 })
 
 test("an amendment that is not recorded in the authorization record is refused uncommitted", async () => {

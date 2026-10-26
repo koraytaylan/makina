@@ -32,7 +32,11 @@ import { assertIntegrationPacket } from "./integrationReview.ts"
 import { loadPlan } from "./plan.ts"
 import { inPathTree, planAuthorizationPath, planAuthorizationRelPath } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
-import { planAmendmentPacket, taskPlanAmendmentPacket } from "./prompts.ts"
+import {
+  amendmentCorrectionPacket,
+  planAmendmentPacket,
+  taskPlanAmendmentPacket,
+} from "./prompts.ts"
 import { isSessionLostError, promptAndExtract, roleMilestone } from "./sessions.ts"
 import type { Checkpoint, Finding, IntegrationProgress, Plan, TaskCheckpoint } from "./types.ts"
 import { findingPath } from "./verdict.ts"
@@ -339,8 +343,17 @@ function amendApprovedPlan(
     directory: integrationWorktree,
     permissions: implementingArchitectRules(),
     model: resolvedRoleModel(deps.config, "architect"),
-    turn: (sessionId) =>
-      promptAndExtract(deps.api, sessionId, request.packet, roleTurnOptions(deps, deps.signal)),
+    turn: async (sessionId) => {
+      const options = roleTurnOptions(deps, deps.signal)
+      const report = await promptAndExtract(deps.api, sessionId, request.packet, options)
+      const rejected = await correctableRejection(scope)
+      if (rejected === undefined) {
+        return report
+      }
+      const authorization = planAuthorizationPath(integrationWorktree, deps.plan.relPath)
+      const correction = amendmentCorrectionPacket(rejected, authorization)
+      return promptAndExtract(deps.api, sessionId, correction, options)
+    },
     onSuccess: (report) => settlePlanAmendment(scope, request.commitMessage, report),
     restartable: isRecoverableRoleSession,
     restartLog: (error, attempt) =>
@@ -352,7 +365,8 @@ function amendApprovedPlan(
  * Judge an amendment architect's finished turn against the host boundaries:
  * the branch and HEAD must not move, edits must stay inside the plan record,
  * every amendment must be recorded in a non-blank authorization record, and
- * the amended record must load with the same task ids and runnable set; only then does the host
+ * the amended record must load with the same task ids and runnable set (see
+ * {@link judgeStagedAmendment}); only then does the host
  * commit the change, move the approved plan revision to it and return the
  * amended plan that later rounds must judge against. A moved checkout or an
  * edit outside the record is discarded by restoring `before` and refused
@@ -372,21 +386,66 @@ async function settlePlanAmendment(
     const violation = `changed paths outside the plan record: ${outside.join(", ")}`
     return discardBoundaryViolation(integrationWorktree, before, report, violation)
   }
-  if (!(await stagePlanAmendment(integrationWorktree, plan.relPath))) return { report }
-  const unrecorded = await unrecordedAmendment(integrationWorktree, plan.relPath)
-  if (unrecorded) {
-    await restorePlanRecord(integrationWorktree, plan.relPath)
-    return { report, rejected: unrecorded }
+  const amended = await judgeStagedAmendment(scope)
+  if (amended === undefined) {
+    return { report }
   }
-  const amended = await loadAmendedPlan(integrationWorktree, plan)
   if ("rejected" in amended) {
-    await restorePlanRecord(integrationWorktree, plan.relPath)
     return { report, rejected: amended.rejected }
   }
   await commitPlanAmendment(integrationWorktree, plan.relPath, commitMessage)
   checkpoint.planApproved = await revParse(integrationWorktree, "HEAD")
   await saveCheckpoint(deps.root, checkpoint)
   return { plan: amended.plan, report }
+}
+
+/**
+ * Stage and judge the architect's plan-record change without committing it:
+ * undefined when nothing changed, the amended plan when it may be committed,
+ * or why it is refused, with the plan record already restored to its approved
+ * state. A change must record itself in the authorization record, load, and
+ * keep the run's task set.
+ */
+async function judgeStagedAmendment(
+  scope: AmendmentScope,
+): Promise<{ plan: Plan } | { rejected: string } | undefined> {
+  const { deps, integrationWorktree } = scope
+  const { plan } = deps
+  if (!(await stagePlanAmendment(integrationWorktree, plan.relPath))) {
+    return undefined
+  }
+  const unrecorded = await unrecordedAmendment(integrationWorktree, plan.relPath)
+  if (unrecorded) {
+    await restorePlanRecord(integrationWorktree, plan.relPath)
+    return { rejected: unrecorded }
+  }
+  const amended = await loadAmendedPlan(integrationWorktree, plan)
+  if ("rejected" in amended) {
+    await restorePlanRecord(integrationWorktree, plan.relPath)
+  }
+  return amended
+}
+
+/**
+ * Why the architect's finished first turn would be refused for a reason it can
+ * still correct in the same session (an unrecorded, unloadable or task-set
+ * changing amendment), with the refused edit already discarded; undefined when
+ * settlement may judge it as is. A moved checkout or an edit outside the plan
+ * record is a boundary violation that settlement discards without a second turn.
+ */
+async function correctableRejection(scope: AmendmentScope): Promise<string | undefined> {
+  const { deps, integrationWorktree, before } = scope
+  if (await movedCheckout(integrationWorktree, before)) {
+    return undefined
+  }
+  if ((await pathsOutsidePlanRecord(integrationWorktree, deps.plan.relPath)).length > 0) {
+    return undefined
+  }
+  const judged = await judgeStagedAmendment(scope)
+  if (judged === undefined || !("rejected" in judged)) {
+    return undefined
+  }
+  return judged.rejected
 }
 
 /**
@@ -408,17 +467,41 @@ async function loadAmendedPlan(
     }
   }
   amended.relPath = previous.relPath
-  if (
-    amended.slug !== previous.slug ||
-    taskIdKey(amended, false) !== taskIdKey(previous, false) ||
-    taskIdKey(amended, true) !== taskIdKey(previous, true)
-  ) {
+  const changes = taskSetChanges(previous, amended)
+  if (changes.length > 0) {
     return {
-      rejected:
-        "the amendment changed the plan's task ids or its gated/runnable task set, which only a stopped-run repair may change, so it was discarded uncommitted",
+      rejected: `the amendment changed the plan's task set (${changes.join("; ")}), which only a stopped-run repair may change, so it was discarded uncommitted`,
     }
   }
   return { plan: amended }
+}
+
+/** How `amended` changes `previous`'s slug, task ids or gated tasks, naming every affected id. */
+function taskSetChanges(previous: Plan, amended: Plan): string[] {
+  const ids = (plan: Plan, gated?: boolean): Set<string> =>
+    new Set(
+      plan.tasks
+        .filter((task) => gated === undefined || task.gated === gated)
+        .map((task) => task.id),
+    )
+  const listed = (label: string, from: Set<string>, without: Set<string>): string[] => {
+    const missing = [...from].filter((id) => !without.has(id)).toSorted(compareCodeUnits)
+    if (missing.length === 0) {
+      return []
+    }
+    return [`${label} ${missing.join(", ")}`]
+  }
+  const changes: string[] = []
+  if (amended.slug !== previous.slug) {
+    changes.push(`renamed the plan ${previous.slug} to ${amended.slug}`)
+  }
+  return [
+    ...changes,
+    ...listed("removed or renamed task(s)", ids(previous), ids(amended)),
+    ...listed("added task(s)", ids(amended), ids(previous)),
+    ...listed("newly gated task(s)", ids(amended, true), ids(previous, true)),
+    ...listed("newly runnable task(s)", ids(amended, false), ids(previous, false)),
+  ]
 }
 
 /** Describe how the architect moved the checkout's branch or HEAD, or nothing when it did not. */
@@ -473,15 +556,6 @@ async function pathsOutsidePlanRecord(worktree: string, planRelPath: string): Pr
   return [...modified, ...untracked.split("\0")]
     .filter(Boolean)
     .filter((path) => !inPathTree(path, planRelPath))
-}
-
-/** An order-independent key of a plan's task ids, or of its runnable (ungated) ids only. */
-function taskIdKey(plan: Plan, runnableOnly: boolean): string {
-  return plan.tasks
-    .filter((task) => !(runnableOnly && task.gated))
-    .map((task) => task.id)
-    .toSorted(compareCodeUnits)
-    .join("\0")
 }
 
 /** Stage the architect's plan-record change and report whether anything is staged. */

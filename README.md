@@ -332,9 +332,14 @@ plan branch and records it as the approved plan revision; an amended task
 returns to its architect with the amended record merged into its branch (when
 the branch shares source conflicts with tasks landed since it forked, only the
 amended record is adopted and the landing resolves those conflicts), and
-fresh gates and a fresh independent review judge the amended contract. A second
+fresh gates and a fresh independent review judge the amended contract. The
+amendment may not rename the plan, add, remove or rename a task, or change which
+tasks are gated, since the running factory's records are keyed by that task set;
+the architect is told so up front, and an amendment the host refuses as
+unrecorded, unloadable or task-set changing (naming every affected task id) is
+discarded and gets one corrective turn in the same architect session. A second
 plan blocker on the same task, a second protected-record finding, or an
-amendment not recorded in `AUTHORIZATION.md` stops with evidence for authorized
+amendment still refused after that turn stops with evidence for authorized
 stopped-run repair. The plan owner may also authorize a broader correction through the repair
 workflow, where the host records the exact authorization and aligns the saved
 baseline. Implementation workers never edit a plan record directly: the host
