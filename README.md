@@ -244,6 +244,11 @@ role, preserving that evidence across observation/admission retries and clearing
 at role cleanup. Reply recovery requires a fresh completed compaction and exclusive
 admission evidence; old replies, summary prose, tool-only continuations and another
 user's turn cannot substitute for completion, and terminal failures still propagate.
+When a compaction hides the request and no admission evidence proves the turn
+either the role's or another user's, the host does not adopt the hidden reply or
+restart the role: it asks the same session once, as a fresh visible request, for
+that turn's final report and correlates the answer by that request; an observed
+admission from anyone else still leaves the turn without a reply.
 If a failed/stopped run has accepted every runnable task but an interrupted
 integration architect left implementation edits, resume fingerprints those edits
 without changing them during admission, then checkpoints them as **unaccepted**

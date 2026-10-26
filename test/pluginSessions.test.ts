@@ -86,10 +86,12 @@ test("a native plugin without session.environment starts roles and isolates real
   expect(after.content).toBe(`${process.env.TMPDIR ?? ""}|${process.env.CARGO_TARGET_DIR ?? ""}`)
 })
 
-test("compaction correlation requires the exact latest native admission in a bound role", async () => {
+test("compaction correlation requires the exact latest native admission and names a foreign one", async () => {
   const h = await fixture()
   const id = await h.spawn()
   const owns = h.isolated.api.ownsCompactedTurn!
+  const foreign = h.isolated.api.foreignAdmission ?? (() => false)
+  const request = { sessionID: id, promptID: "request" }
   const prompt = spyOn(h.native.api, "prompt").mockImplementation((input) =>
     Promise.resolve({ id: input.id }),
   )
@@ -97,16 +99,18 @@ test("compaction correlation requires the exact latest native admission in a bou
     prompt.mockRestore()
     return Promise.resolve()
   })
-  expect(owns({ sessionID: id, promptID: "request" })).toBe(false)
+  expect(owns(request)).toBe(false)
   await h.isolated.api.prompt({ sessionID: id, id: "request", text: "repair" })
   await h.hooks.admit(id, "request")
-  expect(owns({ sessionID: id, promptID: "request" })).toBe(true)
+  expect(owns(request)).toBe(true)
+  expect(foreign(request)).toBe(false)
   expect(owns({ sessionID: "unbound", promptID: "request" })).toBe(false)
   await h.hooks.admit(id, "interjection")
-  expect(owns({ sessionID: id, promptID: "request" })).toBe(false)
+  expect(owns(request)).toBe(false)
+  expect(foreign(request)).toBe(true)
   expect(owns({ sessionID: id, promptID: "interjection" })).toBe(false)
   await h.isolated.api.prompt({ sessionID: id, id: "request", text: "repair" })
-  expect(owns({ sessionID: id, promptID: "request" })).toBe(false)
+  expect(owns(request)).toBe(false)
   await h.isolated.api.prompt({ sessionID: id, id: "next-request", text: "repair again" })
   await h.hooks.admit(id, "next-request")
   expect(owns({ sessionID: id, promptID: "next-request" })).toBe(true)

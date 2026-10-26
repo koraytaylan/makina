@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { buildDirectory } from "../src/execution.ts"
 import { noop } from "../src/noop.ts"
 import {
+  COMPACTED_REPORT_REQUEST,
   extractReplyAfter,
   finishRoleSession,
   isSessionLostError,
@@ -507,13 +508,57 @@ test.each(["failed", "interrupted"])(
   },
 )
 
-test("missing admission evidence never falls back to an uncorrelated compacted answer", async () => {
+/** Answer one report-recovery request after the compaction, visibly correlated by its own admission. */
+function answerReportRecovery(h: ReturnType<typeof compactedTurn>, report: string): string[] {
+  const texts: string[] = []
+  const admit = h.api.prompt
+  h.api.prompt = async (input, options) => {
+    await admit(input, options)
+    texts.push(String(input.text))
+    if (texts.length > 1) {
+      h.compacted.push(
+        { type: "user", id: input.id, text: input.text },
+        {
+          type: "assistant",
+          id: "report",
+          finish: "stop",
+          content: [{ type: "text", text: report }],
+        },
+        { type: "idle", id: "report-idle", outcome: "succeeded" },
+      )
+    }
+    return { id: input.id }
+  }
+  return texts
+}
+
+test("missing admission evidence never adopts the compacted answer and asks once for the report", async () => {
   const h = compactedTurn()
   h.api.ownsCompactedTurn = undefined
+  const texts = answerReportRecovery(h, "recovered repair report")
+  expect(
+    await promptAndExtract(h.api, "architect", h.request.text, { retries: 0, backoffMs: 1 }),
+  ).toBe("recovered repair report")
+  expect(texts).toEqual([h.request.text, COMPACTED_REPORT_REQUEST])
+})
+
+test("a report request hidden by another compaction fails without a third request", async () => {
+  const h = compactedTurn()
+  h.api.ownsCompactedTurn = undefined
+  let prompts = 0
+  const admit = h.api.prompt
+  h.api.prompt = async (input, options) => {
+    await admit(input, options)
+    prompts += 1
+    if (prompts > 1) {
+      h.compacted.unshift({ type: "compaction", id: "again", status: "completed" })
+    }
+    return { id: input.id }
+  }
   await expect(
     promptAndExtract(h.api, "architect", h.request.text, { retries: 0, backoffMs: 1 }),
   ).rejects.toThrow("no assistant reply")
-  expect(h.prompts()).toBe(1)
+  expect(prompts).toBe(2)
 })
 
 test("post-compaction observation retries preserve the original admission", async () => {
@@ -535,9 +580,11 @@ test("post-compaction observation retries preserve the original admission", asyn
 test("a later prompt hidden by compaction invalidates admission correlation", async () => {
   const h = compactedTurn()
   h.api.ownsCompactedTurn = () => false
+  h.api.foreignAdmission = () => true
   await expect(
     promptAndExtract(h.api, "architect", h.request.text, { retries: 0, backoffMs: 1 }),
   ).rejects.toThrow("no assistant reply")
+  expect(h.prompts()).toBe(1)
 })
 
 test("a surviving later user request cannot supply a compacted turn's answer", async () => {

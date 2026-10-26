@@ -16,6 +16,7 @@
 import { setTimeout as delay } from "node:timers/promises"
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import type { ModelRole } from "./config.ts"
+import { appendDiagnostic } from "./diagnostics.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"
 import { configuredModelRefusal } from "./feasibility.ts"
@@ -78,6 +79,8 @@ export interface SessionApi {
   ) => Promise<readonly unknown[]>
   /** Adapter-owned admission evidence, not a model claim or native SessionDomain method. */
   ownsCompactedTurn?: (input: { sessionID: string; promptID: string }) => boolean
+  /** Whether the admission hook observed another request than the queried prompt for this session. */
+  foreignAdmission?: SessionApi["ownsCompactedTurn"]
   /** Record a visible milestone without waking the orchestrator's model loop. */
   synthetic?: (
     input: {
@@ -287,6 +290,9 @@ function throwIfSessionLost(error: unknown, sessionId: string): void {
     throw asSessionLost(error, `role session ${sessionId} no longer exists`)
 }
 
+/** The one report-recovery request for a turn whose admitted request a compaction hid. */
+export const COMPACTED_REPORT_REQUEST =
+  "This conversation was compacted while your previous turn ran, so the host cannot match that turn's final reply to its request. Do not start new work. Reply now with only the final report your previous turn ended with, in exactly the format its request required."
 /** Bound for one host session request (lookup, move, admission); it never bounds role work itself. */
 export const HOST_REQUEST_TIMEOUT_MS = 30_000
 const HOST_REQUEST_TIMEOUT_MESSAGE = "host request timed out"
@@ -1165,11 +1171,22 @@ function promptTurn(
   text: string,
   options: PromptOptions,
 ): Promise<string> {
-  return promptAttempt({
+  return promptAttempt(freshTurn(api, sessionId, text, options))
+}
+
+/** A not yet admitted turn with its own idempotent admission key. */
+function freshTurn(
+  api: SessionApi,
+  sessionId: string,
+  text: string,
+  options: PromptOptions,
+): TurnContext {
+  return {
     api,
     sessionId,
     text,
     options,
+    recovery: false,
     state: {
       admissionId: `msg_${crypto.randomUUID()}`,
       submitted: false,
@@ -1177,7 +1194,7 @@ function promptTurn(
       previousIds: new Set(),
       countedIds: new Set(),
     },
-  })
+  }
 }
 
 interface TurnContext {
@@ -1185,6 +1202,8 @@ interface TurnContext {
   sessionId: string
   text: string
   options: PromptOptions
+  /** Set on the one report-recovery turn, which never starts another. */
+  recovery: boolean
   state: {
     admissionId: string
     admitted?: { id?: string }
@@ -1193,6 +1212,11 @@ interface TurnContext {
     previousIds: Set<string | undefined>
     /** Messages whose token usage `onUsage` already received. */
     countedIds: Set<string>
+    /**
+     * A fresh completed compaction hid the admitted request and no admission
+     * evidence proves the turn ours or another's, so its reply cannot be correlated.
+     */
+    hiddenByCompaction?: boolean
   }
 }
 
@@ -1218,12 +1242,26 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       throw error
     }
     if (attempt < options.retries) return promptAttempt(context, attempt + 1)
-    if (error instanceof SessionNoReplyError) throw error
+    return exhaustedTurn(context, error)
+  }
+}
+
+/**
+ * Settle a turn whose retries are spent: a reply a compaction hid without
+ * admission evidence gets its one report recovery, any other missing reply
+ * stays a no-reply, and every other failure becomes a transient failure.
+ */
+function exhaustedTurn(context: TurnContext, error: unknown): Promise<string> {
+  if (!(error instanceof SessionNoReplyError)) {
     throw new TransientError(
-      `session failed after ${options.retries} transient retries: ${describeHostError(error)}`,
+      `session failed after ${context.options.retries} transient retries: ${describeHostError(error)}`,
       { cause: error },
     )
   }
+  if (context.state.hiddenByCompaction && !context.recovery) {
+    return recoverCompactedReport(context)
+  }
+  throw error
 }
 
 /** Hand the tokens a turn's new messages report to `onUsage`, including those of a failed turn. */
@@ -1384,6 +1422,23 @@ async function readTurnMessages(
   return compactedTurnMessages(context, messages, promptId)
 }
 
+/**
+ * Ask the session once, as a fresh admission, for the final report of a turn
+ * whose request a compaction hid without admission evidence. The new request
+ * is visible after the compaction, so its reply correlates by its own admission;
+ * the hidden turn's reply is never adopted and its work is never resubmitted.
+ */
+function recoverCompactedReport(context: TurnContext): Promise<string> {
+  const { api, sessionId, options } = context
+  appendDiagnostic(
+    `role session ${sessionId}: a compaction hid the admitted request and no admission evidence correlated its reply; requesting the final report once`,
+  )
+  return promptAttempt({
+    ...freshTurn(api, sessionId, COMPACTED_REPORT_REQUEST, options),
+    recovery: true,
+  })
+}
+
 /** Restore only a host-proven boundary; never treat summary prose or a merely new reply as correlation. */
 function compactedTurnMessages(
   context: TurnContext,
@@ -1399,12 +1454,14 @@ function compactedTurnMessages(
       !context.state.previousIds.has(message.id)
     )
   })
-  if (
-    compacted === -1 ||
-    messages.some((raw) => (raw as Message).type === "user") ||
-    !context.api.ownsCompactedTurn?.({ sessionID: context.sessionId, promptID: promptId })
-  )
+  if (compacted === -1 || messages.some((raw) => (raw as Message).type === "user")) {
     return messages
+  }
+  const admission = { sessionID: context.sessionId, promptID: promptId }
+  if (!context.api.ownsCompactedTurn?.(admission)) {
+    context.state.hiddenByCompaction = !context.api.foreignAdmission?.(admission)
+    return messages
+  }
   // The native admission hook observed this exact prompt and no subsequent prompt;
   // the fresh completed compaction therefore replaced its boundary, not another turn's.
   return [{ type: "user", id: promptId, text: context.text }, ...messages.slice(compacted)]

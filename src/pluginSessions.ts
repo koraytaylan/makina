@@ -142,6 +142,14 @@ function registerAdmissions(context: PluginContext, registry: EnvironmentRegistr
   })
 }
 
+/** Whether the admission hook observed a request other than the queried prompt in that session. */
+function foreignAdmission(
+  registry: EnvironmentRegistry,
+): NonNullable<SessionApi["foreignAdmission"]> {
+  return (input) =>
+    [...(registry.prompts.get(input.sessionID)?.observed ?? [])].some((id) => id !== input.promptID)
+}
+
 function sessionAdapter(
   context: PluginContext,
   registry: EnvironmentRegistry,
@@ -158,6 +166,9 @@ function sessionAdapter(
             admission.observed.has(input.promptID)
           )
         }
+      if (key === "foreignAdmission") {
+        return foreignAdmission(registry)
+      }
       if (key === "prompt")
         return (input: Parameters<SessionApi["prompt"]>[0], options?: { signal?: AbortSignal }) => {
           if (
