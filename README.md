@@ -942,9 +942,10 @@ headlessly with OpenTUI's test renderer (`test/tuiDashboard.render.test.tsx`).
   summaries appear there, while full transcripts remain in the retained child
   sessions; the dashboard and footer currently require local filesystem access.
 
-All worker turns have no overall deadline: task orchestration, development,
-reviews, architect consultations and takeover, conflict resolution, and integration
-may continue until completion or explicit interruption. Host-run gates are
+Task orchestrator turns have no overall deadline, but are nudged after ten idle
+minutes as described above; every other role turn (development, reviews,
+architect consultations and takeover, conflict resolution, and integration) is
+interrupted after four hours with a failure naming that bound. Host-run gates are
 bounded: each defaults to a one-hour deadline that a gate's `timeout_ms`
 overrides; Git commands have no fixed execution cutoff.
 Wait requests renew in bounded 30-second slices without interrupting the worker
