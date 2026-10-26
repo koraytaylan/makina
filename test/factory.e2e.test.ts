@@ -43,6 +43,7 @@ import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import { recoverFactoryRun } from "../src/recover.ts"
 import { type SessionApi, SessionInterruptedError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
+import { MAX_TAKEOVER_MINOR_CORRECTIONS } from "../src/taskRun.ts"
 import { emptyTokens, totalTokens } from "../src/tokenUsage.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
 import { roleVerification } from "../src/verification.ts"
@@ -5655,6 +5656,51 @@ test("an architect takeover cannot approve itself even when gates pass", async (
     "plan/0001-add-math-module",
   )
 })
+
+test(
+  "an architect takeover rejected with minor findings only is corrected and re-reviewed",
+  async () => {
+    const h = await harness("takeover-minor-correction", "true", {
+      develop: DEVELOP,
+      review: ({ ordinal }) => {
+        if (ordinal > 2) {
+          return verdictReply("ACCEPT")
+        }
+        return verdictReply("REJECT", [{ title: "doc wording drifts", severity: "minor" }])
+      },
+      takeover: ({ prompt }) => devWork(prompt),
+      integration: ACCEPT,
+    })
+    h.config.developerRetries = 0
+    expect(await h.run()).toStartWith("completed:")
+    const tasks = Object.values((await loadCheckpoint(h.root, PLAN_SLUG))?.tasks ?? {})
+    expect(tasks.every((task) => task.stage === "done")).toBe(true)
+    const corrections = tasks.map((task) => task.architectMinorCorrections ?? 0)
+    expect(corrections.reduce((sum, count) => sum + count, 0)).toBeGreaterThan(0)
+    expect(Math.max(...corrections)).toBeLessThanOrEqual(MAX_TAKEOVER_MINOR_CORRECTIONS)
+    expect(h.logs.some((entry) => entry.includes("Architect takeover failed"))).toBe(false)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "an architect takeover whose minor-only corrections are exhausted fails the task",
+  async () => {
+    const h = await harness("takeover-minor-exhausted", "true", {
+      develop: DEVELOP,
+      review: () => verdictReply("REJECT", [{ title: "doc wording drifts", severity: "minor" }]),
+      takeover: ({ prompt }) => devWork(prompt),
+      integration: ACCEPT,
+    })
+    h.config.developerRetries = 0
+    expect(await h.run()).toStartWith("failed:")
+    const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
+    expect(task?.stage).toBe("failed")
+    expect(task?.architectMinorCorrections).toBe(MAX_TAKEOVER_MINOR_CORRECTIONS)
+    expect(h.logs.some((entry) => entry.includes("Architect takeover failed at review"))).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 test.each(["report", "gate", "session"])(
   "an unsuccessful architect %s stops without another developer loop",

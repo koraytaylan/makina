@@ -218,8 +218,10 @@ Once exhausted, the task orchestrator advances to an editable architect child on
 `models.architect`, which must implement the task itself rather than offer advice
 or redelegate; gates and a fresh independent reviewer still must accept its work.
 An unsuccessful architect takeover fails the task with the full failure history,
-instead of starting another developer loop; explicitly rerunning a failed task
-renews its budget while preserving the previous diagnostics.
+instead of starting another developer loop, except that a review rejecting the
+takeover with minor findings only returns it to the same architect for up to two
+fix-and-re-review passes (a blocker or major finding fails it at once);
+explicitly rerunning a failed task renews its budget while preserving the previous diagnostics.
 Task worktree registration shares the landing queue so Git never scans another
 task's half-written worktree registration; model execution remains concurrent.
 Task review combines all best common ancestors into a disposable virtual base,

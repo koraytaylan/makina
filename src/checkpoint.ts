@@ -476,7 +476,13 @@ function validTaskCheckpoint(value: unknown): boolean {
 }
 
 function validDeveloperState(record: Record<string, unknown>): boolean {
-  if (!(optionalCount(record.developerFailureCount) && optionalCount(record.amendmentAttempts)))
+  if (
+    !(
+      optionalCount(record.developerFailureCount) &&
+      optionalCount(record.amendmentAttempts) &&
+      optionalCount(record.architectMinorCorrections)
+    )
+  )
     return false
   if (record.architectTakenOver !== undefined && typeof record.architectTakenOver !== "boolean")
     return false
