@@ -29,6 +29,8 @@ import {
   serializedWorktree,
   showIfPresent,
   statusClean,
+  type TreeEntry,
+  treeEntries,
   writeBlob,
 } from "./git.ts"
 import {
@@ -119,13 +121,6 @@ interface RecoveryContext {
   status: string
   /** Approved done-task packet blobs carrying host landing evidence, keyed by file name. */
   completed: Map<string, string>
-}
-
-interface TreeEntry {
-  mode: string
-  type: string
-  oid: string
-  name: string
 }
 
 interface TreeEdit {
@@ -950,7 +945,7 @@ async function editTree(
   const entries = tree ? await treeEntries(root, tree) : []
   if (path.length === 0) return writeTree(root, applyTreeEdits(entries, edits))
   const [name, ...rest] = path as [string, ...string[]]
-  const existing = entries.find((entry) => entry.name === name)
+  const existing = entries.find((entry) => entry.path === name)
   if (existing && existing.mode !== TREE_MODE)
     throw new Error(`refused: plan record path is not a tree: ${name}`)
   const oid = await editTree(root, existing?.oid, rest, edits)
@@ -960,9 +955,9 @@ async function editTree(
 function applyTreeEdits(entries: TreeEntry[], edits: Map<string, TreeEdit>): TreeEntry[] {
   const result = [...entries]
   for (const [name, edit] of edits) {
-    const index = result.findIndex((candidate) => candidate.name === name)
+    const index = result.findIndex((candidate) => candidate.path === name)
     if (index < 0) {
-      result.push({ mode: edit.type === "tree" ? TREE_MODE : BLOB_MODE, ...edit, name })
+      result.push({ mode: edit.type === "tree" ? TREE_MODE : BLOB_MODE, ...edit, path: name })
       continue
     }
     const entry = result[index]!
@@ -975,20 +970,9 @@ function applyTreeEdits(entries: TreeEntry[], edits: Map<string, TreeEdit>): Tre
   return result
 }
 
-async function treeEntries(root: string, tree: string): Promise<TreeEntry[]> {
-  return (await gitOk(root, ["ls-tree", "-z", tree]))
-    .split("\0")
-    .filter(Boolean)
-    .map((line) => {
-      const tab = line.indexOf("\t")
-      const [mode, type, oid] = line.slice(0, tab).split(" ") as [string, string, string]
-      return { mode, type, oid, name: line.slice(tab + 1) }
-    })
-}
-
 /** `git mktree` sorts entries itself, so appended entries need no ordering. */
 function writeTree(root: string, entries: TreeEntry[]): Promise<string> {
-  const input = entries.map((entry) => `${entry.mode} ${entry.type} ${entry.oid}\t${entry.name}\0`)
+  const input = entries.map((entry) => `${entry.mode} ${entry.type} ${entry.oid}\t${entry.path}\0`)
   return gitOkWithInput(root, ["mktree", "-z"], input.join(""))
 }
 

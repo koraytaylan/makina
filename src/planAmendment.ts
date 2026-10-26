@@ -1,4 +1,5 @@
-import { join } from "node:path"
+import { extname, join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { type CheckoutState, checkoutState, restoreCheckout } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
@@ -25,8 +26,12 @@ import {
   git,
   gitOk,
   hasStagedChanges,
+  REGULAR_FILE_MODES,
   revParse,
   shortOid,
+  type TreeEntry,
+  treeEntries,
+  WITHOUT_HOOKS,
 } from "./git.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
 import { loadPlan } from "./plan.ts"
@@ -37,6 +42,7 @@ import {
   planAmendmentPacket,
   taskPlanAmendmentPacket,
 } from "./prompts.ts"
+import { mapBounded } from "./sequential.ts"
 import { isSessionLostError, promptAndExtract, roleMilestone } from "./sessions.ts"
 import type { Checkpoint, Finding, IntegrationProgress, Plan, TaskCheckpoint } from "./types.ts"
 import { findingPath } from "./verdict.ts"
@@ -52,6 +58,21 @@ const MAX_PLAN_AMENDMENT_ATTEMPTS = 1
 
 /** Trailing separators on a checkout path, so a finding inside it is relativized exactly once. */
 const TRAILING_SEPARATOR_PATTERN = /\/+$/u
+
+/** Largest tracked JSON file the host parses when matching it against a plan-record file. */
+const MAX_RECORD_COPY_JSON_BYTES = 1_048_576
+
+/** Bounded Git fan-out while matching record copies: a repository may track thousands of files. */
+const RECORD_COPY_CONCURRENCY = 8
+
+/** Extension of files compared as JSON values, so a differently formatted copy still matches. */
+const JSON_EXTENSION = ".json"
+
+/** Marks a blob that does not parse as JSON. */
+const NOT_JSON = Symbol("not JSON")
+
+/** Git's literal-pathspec switch: repository paths are never read as glob patterns. */
+const LITERAL_PATHSPECS = "--literal-pathspecs"
 
 /**
  * Escalate every protected-record finding of one review, together, once to an
@@ -363,8 +384,10 @@ function amendApprovedPlan(
 
 /**
  * Judge an amendment architect's finished turn against the host boundaries:
- * the branch and HEAD must not move, edits must stay inside the plan record,
- * every amendment must be recorded in a non-blank authorization record, and
+ * the branch and HEAD must not move, edits must stay inside the plan record
+ * and its tracked copies (see {@link amendmentBoundary}), every amendment must
+ * be recorded in a non-blank authorization record, every copy must keep
+ * matching its source, and
  * the amended record must load with the same task ids and runnable set (see
  * {@link judgeStagedAmendment}); only then does the host
  * commit the change, move the approved plan revision to it and return the
@@ -381,67 +404,88 @@ async function settlePlanAmendment(
   const { plan } = deps
   const moved = await movedCheckout(integrationWorktree, before)
   if (moved) return discardBoundaryViolation(integrationWorktree, before, report, moved)
-  const outside = await pathsOutsidePlanRecord(integrationWorktree, plan.relPath)
-  if (outside.length > 0) {
-    const violation = `changed paths outside the plan record: ${outside.join(", ")}`
-    return discardBoundaryViolation(integrationWorktree, before, report, violation)
+  const boundary = await amendmentBoundary(integrationWorktree, plan.relPath)
+  if ("violation" in boundary) {
+    return discardBoundaryViolation(integrationWorktree, before, report, boundary.violation)
   }
-  const amended = await judgeStagedAmendment(scope)
+  const amended = await judgeStagedAmendment(scope, boundary.copies)
   if (amended === undefined) {
     return { report }
   }
   if ("rejected" in amended) {
     return { report, rejected: amended.rejected }
   }
-  await commitPlanAmendment(integrationWorktree, plan.relPath, commitMessage)
+  await commitPlanAmendment(
+    integrationWorktree,
+    [plan.relPath, ...boundary.copies.keys()],
+    commitMessage,
+  )
   checkpoint.planApproved = await revParse(integrationWorktree, "HEAD")
   await saveCheckpoint(deps.root, checkpoint)
   return { plan: amended.plan, report }
 }
 
 /**
- * Stage and judge the architect's plan-record change without committing it:
- * undefined when nothing changed, the amended plan when it may be committed,
- * or why it is refused, with the plan record already restored to its approved
- * state. A change must record itself in the authorization record, load, and
- * keep the run's task set.
+ * Stage and judge the architect's plan-record change and its `copies` without
+ * committing them: undefined when the record did not change, the amended plan
+ * when it may be committed, or why it is refused, with the plan record and its
+ * copies already restored to their approved state. A change must record
+ * itself in the authorization record, keep every tracked copy matching, load,
+ * and keep the run's task set.
  */
 async function judgeStagedAmendment(
   scope: AmendmentScope,
+  copies: RecordCopies,
 ): Promise<{ plan: Plan } | { rejected: string } | undefined> {
   const { deps, integrationWorktree } = scope
   const { plan } = deps
-  if (!(await stagePlanAmendment(integrationWorktree, plan.relPath))) {
+  const paths = [...copies.keys()]
+  if (!(await stagePlanAmendment(integrationWorktree, plan.relPath, paths))) {
+    await restoreRecordCopies(integrationWorktree, paths)
     return undefined
   }
-  const unrecorded = await unrecordedAmendment(integrationWorktree, plan.relPath)
-  if (unrecorded) {
-    await restorePlanRecord(integrationWorktree, plan.relPath)
-    return { rejected: unrecorded }
+  const rejected =
+    (await unrecordedAmendment(integrationWorktree, plan.relPath)) ??
+    (await staleRecordCopies(integrationWorktree, plan.relPath, copies))
+  if (rejected !== undefined) {
+    await discardStagedAmendment(integrationWorktree, plan.relPath, paths)
+    return { rejected }
   }
   const amended = await loadAmendedPlan(integrationWorktree, plan)
   if ("rejected" in amended) {
-    await restorePlanRecord(integrationWorktree, plan.relPath)
+    await discardStagedAmendment(integrationWorktree, plan.relPath, paths)
   }
   return amended
+}
+
+/** Restore the plan record and its record copies to the approved revision. */
+async function discardStagedAmendment(
+  worktree: string,
+  planRelPath: string,
+  copies: string[],
+): Promise<void> {
+  await restorePlanRecord(worktree, planRelPath)
+  await restoreRecordCopies(worktree, copies)
 }
 
 /**
  * Why the architect's finished first turn would be refused for a reason it can
  * still correct in the same session (an unrecorded, unloadable or task-set
- * changing amendment), with the refused edit already discarded; undefined when
- * settlement may judge it as is. A moved checkout or an edit outside the plan
- * record is a boundary violation that settlement discards without a second turn.
+ * changing amendment, or a stale record copy), with the refused edit already
+ * discarded; undefined when settlement may judge it as is. A moved checkout or
+ * an edit outside the plan record and its copies is a boundary violation that
+ * settlement discards without a second turn.
  */
 async function correctableRejection(scope: AmendmentScope): Promise<string | undefined> {
   const { deps, integrationWorktree, before } = scope
   if (await movedCheckout(integrationWorktree, before)) {
     return undefined
   }
-  if ((await pathsOutsidePlanRecord(integrationWorktree, deps.plan.relPath)).length > 0) {
+  const boundary = await amendmentBoundary(integrationWorktree, deps.plan.relPath)
+  if ("violation" in boundary) {
     return undefined
   }
-  const judged = await judgeStagedAmendment(scope)
+  const judged = await judgeStagedAmendment(scope, boundary.copies)
   if (judged === undefined || !("rejected" in judged)) {
     return undefined
   }
@@ -542,10 +586,9 @@ async function discardBoundaryViolation(
 }
 
 /**
- * Every path a plan amendment changed outside the plan record: it may not
- * smuggle in implementation or evidence edits. Paths are read NUL-delimited
- * and untrimmed, so quoted or whitespace-bearing names are judged literally
- * rather than as Git's display form.
+ * Every path a plan amendment changed outside the plan record. Paths are read
+ * NUL-delimited and untrimmed, so quoted or whitespace-bearing names are judged
+ * literally rather than as Git's display form.
  */
 async function pathsOutsidePlanRecord(worktree: string, planRelPath: string): Promise<string[]> {
   const [modified, untracked] = await Promise.all([
@@ -558,10 +601,208 @@ async function pathsOutsidePlanRecord(worktree: string, planRelPath: string): Pr
     .filter((path) => !inPathTree(path, planRelPath))
 }
 
-/** Stage the architect's plan-record change and report whether anything is staged. */
-async function stagePlanAmendment(worktree: string, planRelPath: string): Promise<boolean> {
-  await gitOk(worktree, ["add", "-A", "--", planRelPath])
+/**
+ * Each tracked copy of a plan-record file, keyed by path, with every record
+ * file it copied at the approved revision.
+ */
+type RecordCopies = Map<string, string[]>
+
+/**
+ * The outside-record paths an amendment changed, all of them tracked copies of
+ * a plan-record file, or the boundary it crossed. A copy is a tracked regular
+ * file whose approved content equals a record file's, byte for byte or as the
+ * same JSON value: a derived artifact, such as a check manifest the project's
+ * own gates read, that must change with its source. Any other path outside the
+ * record would smuggle in implementation or evidence edits.
+ */
+async function amendmentBoundary(
+  worktree: string,
+  planRelPath: string,
+): Promise<{ copies: RecordCopies } | { violation: string }> {
+  const outside = await pathsOutsidePlanRecord(worktree, planRelPath)
+  if (outside.length === 0) {
+    return { copies: new Map() }
+  }
+  const head = await recordCopyTree(worktree, planRelPath)
+  const changed = new Set(outside)
+  const copies = await recordCopySources(
+    head.outside.filter((entry) => changed.has(entry.path)),
+    head.record,
+    head.sameContent,
+  )
+  const smuggled = outside.filter((path) => !copies.has(path))
+  if (smuggled.length > 0) {
+    return { violation: `changed paths outside the plan record: ${smuggled.join(", ")}` }
+  }
+  return { copies }
+}
+
+/** The approved tree's regular files, split at the plan record, and a content matcher over them. */
+interface RecordCopyTree {
+  record: TreeEntry[]
+  outside: TreeEntry[]
+  sameContent: (left: TreeEntry | undefined, right: TreeEntry | undefined) => Promise<boolean>
+}
+
+/** List the approved revision's regular files for record-copy matching. */
+async function recordCopyTree(worktree: string, planRelPath: string): Promise<RecordCopyTree> {
+  const files = (await treeEntries(worktree, "HEAD", { recursive: true, sizes: true })).filter(
+    regularFile,
+  )
+  return {
+    record: files.filter((entry) => inPathTree(entry.path, planRelPath)),
+    outside: files.filter((entry) => !inPathTree(entry.path, planRelPath)),
+    sameContent: contentMatcher(worktree),
+  }
+}
+
+/** Whether a tree entry is a regular file blob rather than a symlink, submodule or tree. */
+function regularFile(entry: TreeEntry): boolean {
+  return entry.type === "blob" && REGULAR_FILE_MODES.has(entry.mode)
+}
+
+/**
+ * Compare two entries' contents: absent only matches absent, and otherwise
+ * they match byte for byte, or as the same JSON value when both are bounded
+ * `.json` files; each JSON blob is read and parsed at most once.
+ */
+function contentMatcher(worktree: string): RecordCopyTree["sameContent"] {
+  const values = new Map<string, Promise<unknown>>()
+  const value = (oid: string): Promise<unknown> => {
+    const known = values.get(oid)
+    if (known) {
+      return known
+    }
+    const parsed = gitOk(worktree, ["cat-file", "blob", oid]).then(parsedJson)
+    values.set(oid, parsed)
+    return parsed
+  }
+  return async (left, right) => {
+    if (left === undefined || right === undefined) {
+      return left === right
+    }
+    if (left.oid === right.oid) {
+      return true
+    }
+    if (!(boundedJson(left) && boundedJson(right))) {
+      return false
+    }
+    const [first, second] = await Promise.all([value(left.oid), value(right.oid)])
+    return first !== NOT_JSON && isDeepStrictEqual(first, second)
+  }
+}
+
+/** Whether an entry is a `.json` file small enough to parse for a semantic comparison. */
+function boundedJson(entry: TreeEntry): boolean {
+  return (
+    extname(entry.path) === JSON_EXTENSION &&
+    entry.size !== undefined &&
+    entry.size <= MAX_RECORD_COPY_JSON_BYTES
+  )
+}
+
+/** The JSON value of `text`, or {@link NOT_JSON} when it is not JSON. */
+function parsedJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return NOT_JSON
+    }
+    throw error
+  }
+}
+
+/** Every candidate that copies at least one of `sources`, with all the sources it copies. */
+async function recordCopySources(
+  candidates: TreeEntry[],
+  sources: TreeEntry[],
+  sameContent: RecordCopyTree["sameContent"],
+): Promise<RecordCopies> {
+  const pairs = candidates.flatMap((copy) => sources.map((source) => ({ copy, source })))
+  const matches = await mapBounded(pairs, RECORD_COPY_CONCURRENCY, ({ copy, source }) =>
+    sameContent(copy, source),
+  )
+  const copies: RecordCopies = new Map()
+  pairs.forEach(({ copy, source }, index) => {
+    if (matches[index]) {
+      copies.set(copy.path, [...(copies.get(copy.path) ?? []), source.path])
+    }
+  })
+  return copies
+}
+
+/**
+ * Why the staged amendment leaves a tracked record copy out of step, or nothing
+ * when every copy still matches a source it copied: each copy of an amended
+ * record file, and each copy the architect changed, must match one of its
+ * sources in the staged tree and keep its file mode; a deleted source must
+ * take its copies with it.
+ */
+async function staleRecordCopies(
+  worktree: string,
+  planRelPath: string,
+  changedCopies: RecordCopies,
+): Promise<string | undefined> {
+  const head = await recordCopyTree(worktree, planRelPath)
+  const amendedSources = new Set(
+    await diffNameOnly(worktree, ["--cached", "--no-renames", "HEAD", "--", planRelPath]),
+  )
+  const copies = await recordCopySources(
+    head.outside.filter((entry) => !changedCopies.has(entry.path)),
+    head.record.filter((entry) => amendedSources.has(entry.path)),
+    head.sameContent,
+  )
+  for (const [path, sources] of changedCopies) {
+    copies.set(path, sources)
+  }
+  if (copies.size === 0) {
+    return undefined
+  }
+  const stagedTree = (await gitOk(worktree, ["write-tree"])).trim()
+  const staged = new Map(
+    (await treeEntries(worktree, stagedTree, { recursive: true, sizes: true })).map((entry) => [
+      entry.path,
+      entry,
+    ]),
+  )
+  const approvedModes = new Map(head.outside.map((entry) => [entry.path, entry.mode]))
+  const stale = await mapBounded([...copies], RECORD_COPY_CONCURRENCY, async ([path, sources]) => {
+    const copy = staged.get(path)
+    const matches = await Promise.all(
+      sources.map((source) => head.sameContent(copy, staged.get(source))),
+    )
+    if (matches.some(Boolean) && (copy === undefined || copy.mode === approvedModes.get(path))) {
+      return
+    }
+    return `${path} (a copy of ${sources.join(", ")})`
+  })
+  const listed = stale.filter((entry) => entry !== undefined)
+  if (listed.length === 0) {
+    return undefined
+  }
+  return `the amendment left tracked copies of plan-record files out of step with their sources: ${listed.join("; ")}; every copy must keep its mode and match an amended source byte for byte (or as the same JSON value for .json files), so the amendment was discarded uncommitted`
+}
+
+/**
+ * Stage the architect's plan-record change with its record copies and report
+ * whether the plan record itself changed.
+ */
+async function stagePlanAmendment(
+  worktree: string,
+  planRelPath: string,
+  copies: string[],
+): Promise<boolean> {
+  await gitOk(worktree, [LITERAL_PATHSPECS, "add", "-A", "--", planRelPath, ...copies])
   return await hasStagedChanges(worktree, planRelPath)
+}
+
+/** Restore tracked record copies, in the index and the working tree, to the approved revision. */
+async function restoreRecordCopies(worktree: string, copies: string[]): Promise<void> {
+  if (copies.length === 0) {
+    return
+  }
+  await gitOk(worktree, [LITERAL_PATHSPECS, "checkout", "--no-overlay", "HEAD", "--", ...copies])
 }
 
 /**
@@ -584,13 +825,22 @@ async function unrecordedAmendment(
   return `the architect left the authorization record ${authorization} blank or removed, so the amendment was discarded uncommitted`
 }
 
-/** Commit the staged, validated plan-record amendment. */
+/** Commit the staged, validated plan-record amendment and its record copies. */
 async function commitPlanAmendment(
   worktree: string,
-  planRelPath: string,
+  paths: string[],
   message: string,
 ): Promise<void> {
-  await gitOk(worktree, ["commit", "--only", "-m", message, "--", planRelPath])
+  await gitOk(worktree, [
+    ...WITHOUT_HOOKS,
+    LITERAL_PATHSPECS,
+    "commit",
+    "--only",
+    "-m",
+    message,
+    "--",
+    ...paths,
+  ])
 }
 
 /**

@@ -510,6 +510,59 @@ export async function showIfPresent(
   return gitOk(cwd, ["show", `${rev}:${path}`])
 }
 
+/** Tree entry modes of a tracked regular file, executable or not. */
+export const REGULAR_FILE_MODES: ReadonlySet<string> = new Set(["100644", "100755"])
+
+/** One `git ls-tree` entry; `size` is the blob's byte size when listed with sizes. */
+export interface TreeEntry {
+  mode: string
+  type: string
+  oid: string
+  path: string
+  size?: number
+}
+
+/** Separator of an `ls-tree` entry's metadata fields; `-l` pads the size column. */
+const TREE_ENTRY_FIELD_SEPARATOR = / +/u
+
+/**
+ * List `tree`'s entries under `paths` (all when empty), NUL-delimited so every
+ * path stays literal; `recursive` descends into subtrees and `sizes` adds each
+ * blob's byte size.
+ * @throws {Error} When Git fails or prints an entry that is not `mode type oid[ size]<TAB>path`.
+ */
+export async function treeEntries(
+  cwd: string,
+  tree: string,
+  options: { recursive?: boolean; sizes?: boolean; paths?: readonly string[] } = {},
+): Promise<TreeEntry[]> {
+  const args = ["ls-tree", "-z"]
+  if (options.recursive) {
+    args.push("-r")
+  }
+  if (options.sizes) {
+    args.push("-l")
+  }
+  const listing = await gitOk(cwd, [...args, tree, "--", ...(options.paths ?? [])])
+  return listing
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => {
+      const separator = entry.indexOf("\t")
+      const [mode, type, oid, size] = entry.slice(0, separator).split(TREE_ENTRY_FIELD_SEPARATOR)
+      const sized = options.sizes === true && type === "blob"
+      const bytes = Number(size)
+      if (separator < 0 || !mode || !type || !oid || (sized && !Number.isSafeInteger(bytes))) {
+        throw new Error(`unreadable tree entry in ${tree}: ${entry}`)
+      }
+      const listed: TreeEntry = { mode, type, oid, path: entry.slice(separator + 1) }
+      if (sized) {
+        listed.size = bytes
+      }
+      return listed
+    })
+}
+
 /** Porcelain v1 status codes whose `-z` record carries a second (source) path. */
 const RENAME_OR_COPY_PATTERN = /[RC]/u
 /** Width of the `XY` status code on a porcelain v1 status record. */

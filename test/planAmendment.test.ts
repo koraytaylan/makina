@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { commitAll, revParse } from "../src/git.ts"
+import { commitAll, gitOk, revParse } from "../src/git.ts"
 import {
   findingTouchesPlanRecord,
   protectedFindingsTitle,
@@ -19,6 +19,8 @@ const CHECKOUT = "/runs/01-x/wt/plan"
 const PRE_ESCALATION_EDIT = "pre-escalation.txt"
 /** The amendment architect's smuggled implementation edit outside the plan record. */
 const SMUGGLED_EDIT = "smuggled.ts"
+/** Permission bits of an executable regular file. */
+const EXECUTABLE_FILE_MODE = 0o755
 
 const scratch = scratchDirectories("makina-plan-amendment-")
 
@@ -138,4 +140,115 @@ test("an architect edit outside the record over a dirty pre-escalation checkout 
   expect(await revParse(root, "HEAD")).toBe(approved)
   expect(await readFile(join(root, PRE_ESCALATION_EDIT), "utf8")).toBe("user work\n")
   expect(await readFile(join(root, SMUGGLED_EDIT), "utf8")).toBe("export {}\n")
+})
+
+/** A plan-record JSON manifest and its tracked copy outside the record, in another layout. */
+const RECORD_MANIFEST = `${PLAN}/MANIFEST.json`
+const MANIFEST_COPY = "verification/checks.json"
+const APPROVED_MANIFEST = { tasks: [{ id: "a", touches: ["src/a.ts"] }] }
+const AMENDED_MANIFEST = { tasks: [{ id: "a", touches: ["src/a.ts", "src/b.ts"] }] }
+
+/** An authorized checkout whose approved revision also commits the manifest and its copy. */
+async function manifestCopyCheckout(): Promise<string> {
+  const root = await authorizedCheckout()
+  await writeFile(join(root, RECORD_MANIFEST), `${JSON.stringify(APPROVED_MANIFEST, null, 2)}\n`)
+  await mkdir(join(root, "verification"), { recursive: true })
+  await writeFile(join(root, MANIFEST_COPY), `${JSON.stringify(APPROVED_MANIFEST)}\n`)
+  await commitAll(root, "docs: manifest")
+  return root
+}
+
+/** Run one protected-record escalation whose architect turns each run `edit` in `root`. */
+async function escalate(root: string, edit: () => Promise<void>) {
+  const approved = await revParse(root, "HEAD")
+  const progress: IntegrationProgress = { rounds: 1, stalled: 0 }
+  const checkpoint = {
+    slug: "01-x",
+    base: approved,
+    planApproved: approved,
+    tasks: {},
+    integration: progress,
+  } as unknown as Checkpoint
+  const round = await protectedRecordBlock({
+    deps: architectScopeDeps({ api: architectApi(root, edit), root, slug: "01-x", relPath: PLAN }),
+    checkpoint,
+    integrationWorktree: root,
+    round: 1,
+    blocking: [{ title: "touches are wrong", severity: "blocker", file: RECORD_MANIFEST }],
+    progress,
+  })
+  if (round?.kind !== "blocked") {
+    throw new Error(`expected a blocked escalation, got ${round?.kind}`)
+  }
+  return { detail: round.detail, approved, checkpoint }
+}
+
+/** Amend the record manifest and record the amendment's authorization. */
+async function amendManifest(root: string): Promise<void> {
+  await writeFile(join(root, RECORD_MANIFEST), `${JSON.stringify(AMENDED_MANIFEST, null, 2)}\n`)
+  await writeFile(
+    join(root, PLAN, "AUTHORIZATION.md"),
+    "The owner authorizes amendments.\nAmended.\n",
+  )
+}
+
+test.each([
+  {
+    name: "left unchanged beside its amended source",
+    edit: (root: string) => amendManifest(root),
+  },
+  {
+    name: "changed to a value its source never holds",
+    edit: async (root: string) => {
+      await amendManifest(root)
+      await writeFile(join(root, MANIFEST_COPY), `${JSON.stringify({ tasks: [] })}\n`)
+    },
+  },
+  {
+    name: "made executable",
+    edit: async (root: string) => {
+      await amendManifest(root)
+      await writeFile(join(root, MANIFEST_COPY), `${JSON.stringify(AMENDED_MANIFEST)}\n`)
+      await chmod(join(root, MANIFEST_COPY), EXECUTABLE_FILE_MODE)
+    },
+  },
+  {
+    name: "kept after its source is deleted",
+    edit: async (root: string) => {
+      await rm(join(root, RECORD_MANIFEST), { force: true })
+      await writeFile(
+        join(root, PLAN, "AUTHORIZATION.md"),
+        "The owner authorizes amendments.\nAmended.\n",
+      )
+    },
+  },
+])(
+  "a tracked record copy $name blocks the amendment uncommitted and restored",
+  async ({ edit }) => {
+    const root = await manifestCopyCheckout()
+    const { detail, approved, checkpoint } = await escalate(root, () => edit(root))
+    expect(detail).toContain(
+      `the amendment left tracked copies of plan-record files out of step with their sources: ${MANIFEST_COPY} (a copy of ${RECORD_MANIFEST})`,
+    )
+    expect(detail).toContain("authorized stopped-run repair is required")
+    expect(await revParse(root, "HEAD")).toBe(approved)
+    expect(checkpoint.planApproved).toBe(approved)
+    expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+  },
+)
+
+test("an edit to a tracked file outside the record that copies no record file stays a boundary violation", async () => {
+  const root = await manifestCopyCheckout()
+  await writeFile(join(root, "notes.json"), `${JSON.stringify({ tasks: [] })}\n`)
+  await commitAll(root, "docs: notes")
+  const { detail, approved } = await escalate(root, async () => {
+    await amendManifest(root)
+    await writeFile(join(root, MANIFEST_COPY), `${JSON.stringify(AMENDED_MANIFEST)}\n`)
+    await writeFile(join(root, "notes.json"), `${JSON.stringify(AMENDED_MANIFEST)}\n`)
+  })
+  expect(detail).toContain(
+    "the architect changed paths outside the plan record: notes.json, so the amendment was discarded uncommitted",
+  )
+  expect(await revParse(root, "HEAD")).toBe(approved)
+  expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
 })

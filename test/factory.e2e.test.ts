@@ -4695,6 +4695,104 @@ test("an amendment architect that edits outside the plan record fails closed unc
   expect(await gitOk(h.root, ["log", "-1", "--format=%s"])).not.toStartWith("chore: land plan")
 })
 
+/** A plan-record JSON manifest whose tracked copy outside the record the project's gates read. */
+const RECORD_MANIFEST = `${PLAN_RECORD_PATH}/MANIFEST.json`
+/** The tracked copy of {@link RECORD_MANIFEST}, the same JSON value in another layout. */
+const MANIFEST_COPY = "verification/task-checks.json"
+/** The approved manifest value, and the value an amendment extends its touches to. */
+const APPROVED_MANIFEST = { tasks: [{ id: "add-math-functions", touches: ["src/mathmod.ts"] }] }
+const AMENDED_MANIFEST = {
+  tasks: [{ id: "add-math-functions", touches: ["src/mathmod.ts", "src/mathview.ts"] }],
+}
+
+/** Commit the record manifest and its compact tracked copy into the approved plan revision. */
+async function seedRecordManifestCopy(root: string): Promise<void> {
+  await writeFile(join(root, RECORD_MANIFEST), `${JSON.stringify(APPROVED_MANIFEST, null, 2)}\n`)
+  await mkdir(join(root, "verification"), { recursive: true })
+  await writeFile(join(root, MANIFEST_COPY), `${JSON.stringify(APPROVED_MANIFEST)}\n`)
+  await sh(root, `git add ${RECORD_MANIFEST} ${MANIFEST_COPY} && git commit -qm 'docs: manifest'`)
+}
+
+/** Amend the record manifest in the checkout an amendment packet names, and its copy when `copy`. */
+async function amendRecordManifest(prompt: string, copy: boolean): Promise<void> {
+  const checkout = join(criterionFileOf(prompt), "..", "..", "..", "..", "..")
+  await writeFile(join(checkout, RECORD_MANIFEST), `${JSON.stringify(AMENDED_MANIFEST, null, 2)}\n`)
+  if (copy) {
+    await writeFile(join(checkout, MANIFEST_COPY), `${JSON.stringify(AMENDED_MANIFEST)}\n`)
+  }
+}
+
+test("a task plan amendment updates the tracked copy of an amended record file in the same commit", async () => {
+  const h = await harness("record-copy-amendment", "git diff --check", {
+    develop: blockTask0101(() =>
+      planBlockerReport("The touches omit a required file", ["Read"], ["touches"]),
+    ),
+    takeover: ({ prompt, ordinal }) => {
+      if (ordinal === 1) {
+        return planBlockerReport("The approved touches omit src/mathview.ts", ["Read"], ["touches"])
+      }
+      return devWork(prompt)
+    },
+    amendment: async ({ prompt }) => {
+      expect(prompt).toContain("update that copy to match in the same amendment")
+      await amendRecordManifest(prompt, true)
+      await recordAmendmentAuthorization(prompt)
+      return "Extended the touches in the manifest and its copy."
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  await seedOwnerAuthorization(h.root)
+  await seedRecordManifestCopy(h.root)
+  expect(await h.run()).toStartWith("completed:")
+  expect(JSON.parse(await readFile(join(h.root, MANIFEST_COPY), "utf8"))).toEqual(AMENDED_MANIFEST)
+  // The host commits the copy with the record change it follows, never as a separate edit.
+  const amendment = (await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved
+  if (!amendment) {
+    throw new Error("the amendment was not recorded as the approved plan revision")
+  }
+  const changed = await gitOk(h.root, ["show", "--name-only", "--format=", amendment])
+  expect(changed.split("\n").filter(Boolean).toSorted(compareCodeUnits)).toEqual(
+    [`${PLAN_RECORD_PATH}/AUTHORIZATION.md`, RECORD_MANIFEST, MANIFEST_COPY].toSorted(
+      compareCodeUnits,
+    ),
+  )
+})
+
+test("an amendment that leaves a tracked record copy stale gets one corrective turn", async () => {
+  const corrections: string[] = []
+  const h = await harness("stale-record-copy-amendment", "git diff --check", {
+    develop: blockTask0101(() =>
+      planBlockerReport("The touches omit a required file", ["Read"], ["touches"]),
+    ),
+    takeover: ({ prompt, ordinal }) => {
+      if (ordinal === 1) {
+        return planBlockerReport("The approved touches omit src/mathview.ts", ["Read"], ["touches"])
+      }
+      return devWork(prompt)
+    },
+    amendment: async ({ prompt }) => {
+      const correcting = prompt.startsWith(AMENDMENT_CORRECTION_PREFIX)
+      if (correcting) {
+        corrections.push(prompt)
+      }
+      await amendRecordManifest(prompt, correcting)
+      await recordAmendmentAuthorization(prompt)
+      return "Extended the touches."
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  await seedOwnerAuthorization(h.root)
+  await seedRecordManifestCopy(h.root)
+  expect(await h.run()).toStartWith("completed:")
+  expect(corrections).toHaveLength(1)
+  expect(corrections[0]).toContain(
+    `the amendment left tracked copies of plan-record files out of step with their sources: ${MANIFEST_COPY} (a copy of ${RECORD_MANIFEST})`,
+  )
+  expect(JSON.parse(await readFile(join(h.root, MANIFEST_COPY), "utf8"))).toEqual(AMENDED_MANIFEST)
+})
+
 test("an amendment architect's staged move out of the implementation is judged by both paths", async () => {
   const h = await harness("amendment-staged-move", "true", {
     develop: DEVELOP,

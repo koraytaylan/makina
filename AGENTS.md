@@ -62,7 +62,7 @@ requires you to search and reuse.
 
 | Need | Use |
 | --- | --- |
-| Any Git process | `src/git.ts`: `git`/`gitOk`, typed wrappers (`revParse`, `resolveRevision`, `branchHead`, `isAncestor`, `showIfPresent`, `statusClean`, `commitAll`, `shortOid`, `repositoryRoot`), NUL-delimited `diffNameOnly`/`mergeTree`/`changedPathListing`, `withoutGitOverrides`, `WITHOUT_HOOKS` |
+| Any Git process | `src/git.ts`: `git`/`gitOk`, typed wrappers (`revParse`, `resolveRevision`, `branchHead`, `isAncestor`, `showIfPresent`, `statusClean`, `commitAll`, `shortOid`, `repositoryRoot`), NUL-delimited `diffNameOnly`/`mergeTree`/`changedPathListing`/`treeEntries`, `REGULAR_FILE_MODES`, `withoutGitOverrides`, `WITHOUT_HOOKS` |
 | Worktrees and fresh checkouts | `serializedWorktree`, `withDisposableWorktree`, `withDisposableScratchCheckout`, `parseWorktreeListing`, `acquireAll` (`src/git.ts`); `isolatedCheckout`/`logCheckoutCleanup` (`src/lifecycle.ts`) |
 | Any other subprocess, scratch or build directory | `runShell`/`isGateTimeout`/`executionPathVariables` (`src/runShell.ts`); `executionEnvironment`/`removeBuildDirectory` (`src/execution.ts`) |
 | Absent paths and host-state writes | `src/fsPath.ts`: `unlessMissing`, `unlessAbsent`/`lstatIfPresent`/`pathPresent`/`isAbsentPathError`; `writeFileAtomic`, `PRIVATE_FILE_MODE`/`PRIVATE_DIRECTORY_MODE` |

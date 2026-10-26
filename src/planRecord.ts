@@ -1,5 +1,5 @@
 /** Host-owned plan-record guard: restore and verify the plan documents a run must not rewrite. */
-import { gitOk, revParse } from "./git.ts"
+import { gitOk, revParse, treeEntries } from "./git.ts"
 import { frontmatterHeaderPattern, lineBreakPattern } from "./patterns.ts"
 import {
   type Frontmatter,
@@ -85,19 +85,14 @@ export async function planRecordEntries(
   ref: string,
   planRelPath: string,
 ): Promise<Map<string, PlanRecordEntry>> {
-  const out = await gitOk(repo, ["ls-tree", "-r", "-z", ref, "--", planRelPath])
+  const entries = await treeEntries(repo, ref, { recursive: true, paths: [planRelPath] })
   return new Map(
-    out
-      .split("\0")
-      .filter(Boolean)
-      .map((entry) => {
-        const separator = entry.indexOf("\t")
-        const [mode, type, oid] = entry.slice(0, separator).split(" ")
-        if (separator < 0 || !mode || type !== "blob" || !oid) {
-          throw new Error(`unreadable plan record entry at ${ref}: ${entry}`)
-        }
-        return [entry.slice(separator + 1), { mode, oid }]
-      }),
+    entries.map(({ mode, type, oid, path }) => {
+      if (type !== "blob") {
+        throw new Error(`unreadable plan record entry at ${ref}: ${path}`)
+      }
+      return [path, { mode, oid }]
+    }),
   )
 }
 

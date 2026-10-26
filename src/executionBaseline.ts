@@ -5,12 +5,11 @@ import {
   planRecordPrefix,
 } from "./executionContract.ts"
 import { lstatIfPresent } from "./fsPath.ts"
-import { git, resolveRevision } from "./git.ts"
+import { git, REGULAR_FILE_MODES, resolveRevision } from "./git.ts"
 import { pendingTasks } from "./planChecks.ts"
 import { mapBounded } from "./sequential.ts"
 import type { ExecutionCheck, Plan } from "./types.ts"
 
-const REGULAR_FILE_MODES = new Set(["100644", "100755"])
 const OUTPUT_SEPARATOR = /\s+/u
 /** Bounded Git fan-out: plans may cite dozens of sources on constrained hosts. */
 const INSPECTION_CONCURRENCY = 8

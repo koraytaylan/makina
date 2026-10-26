@@ -343,8 +343,15 @@ fresh gates and a fresh independent review judge the amended contract. The
 amendment may not rename the plan, add, remove or rename a task, or change which
 tasks are gated, since the running factory's records are keyed by that task set;
 the architect is told so up front, and an amendment the host refuses as
-unrecorded, unloadable or task-set changing (naming every affected task id) is
-discarded and gets one corrective turn in the same architect session. A second
+unrecorded, unloadable or task-set changing (naming every affected task id), or
+as leaving a tracked copy of an amended record file stale, is discarded and gets
+one corrective turn in the same architect session. The only edits allowed
+outside the plan record are to such copies: tracked files whose approved content
+equals a record file's, byte for byte or as the same JSON value for `.json`
+files (for example a check manifest the project's gates read). Each copy must
+still match one of its record files and keep its mode, and the host commits it
+with the amendment; any other edit outside the record is discarded without a
+corrective turn. A second
 plan blocker on the same task, a second protected-record finding, or an
 amendment still refused after that turn stops with evidence for authorized
 stopped-run repair. The plan owner may also authorize a broader correction through the repair
