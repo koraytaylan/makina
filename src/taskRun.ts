@@ -125,11 +125,13 @@ import { failureFingerprint } from "./verification.ts"
 const MAX_MERGE_ATTEMPTS = 9
 
 /**
- * Fix-and-re-review passes a takeover architect gets when review rejects it
- * with minor findings only, persisted as `architectMinorCorrections`; a blocking
- * finding, or exhausting this budget, fails the task.
+ * Fix-and-re-review passes a takeover architect gets when independent review
+ * rejects its work, whatever the findings' severity, persisted as
+ * `architectCorrections`; exhausting this budget fails the task. A takeover's
+ * failed report, gate failure or lost session still fails it at once: the
+ * architect holds shell authority to run every gate before it reports.
  */
-const MAX_TAKEOVER_MINOR_CORRECTIONS = 2
+const MAX_TAKEOVER_CORRECTIONS = 2
 
 /**
  * Git's opening and closing conflict-marker lines. A bare `=======` line is
@@ -473,7 +475,7 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   tstate.transientRetries = 0
   tstate.developerFailureCount = 0
   tstate.architectTakenOver = false
-  tstate.architectMinorCorrections = 0
+  tstate.architectCorrections = 0
   tstate.amendmentAttempts = 0
   tstate.implementation = undefined
   await writeTaskStatus(worktree, plan, task, { status: "in_progress" })
@@ -1126,7 +1128,6 @@ async function retryTaskImplementation(
   state: TaskDriveState,
   stage: DeveloperFailure["stage"],
   evidence: string,
-  rejection: { minorOnly: boolean } = { minorOnly: false },
 ): Promise<TaskProgress> {
   const { context } = state
   const { deps, tstate, checkpoint } = context
@@ -1144,15 +1145,12 @@ async function retryTaskImplementation(
     return retryAssignedArchitect(state, evidence)
   }
   if (tstate.architectTakenOver) {
-    if (
-      rejection.minorOnly &&
-      (tstate.architectMinorCorrections ?? 0) < MAX_TAKEOVER_MINOR_CORRECTIONS
-    ) {
-      tstate.architectMinorCorrections = (tstate.architectMinorCorrections ?? 0) + 1
+    if (stage === "review" && (tstate.architectCorrections ?? 0) < MAX_TAKEOVER_CORRECTIONS) {
+      tstate.architectCorrections = (tstate.architectCorrections ?? 0) + 1
       await enterTaskStage(state, "architect")
       return taskProgress(
         state,
-        `Architect takeover correction ${tstate.architectMinorCorrections}/${MAX_TAKEOVER_MINOR_CORRECTIONS} after minor-only review findings; retain architect implementation ownership.\n${failureHistoryPacket(tstate)}`,
+        `Architect takeover correction ${tstate.architectCorrections}/${MAX_TAKEOVER_CORRECTIONS} after the review findings; retain architect implementation ownership.\n${failureHistoryPacket(tstate)}`,
       )
     }
     await saveCheckpoint(deps.root, checkpoint)
@@ -1253,9 +1251,7 @@ async function advanceTaskReview(
     return taskProgress(state, JSON.stringify(verdict))
   }
   state.context.tstate.reviewAttempts += 1
-  return retryTaskImplementation(state, "review", rejectionChecklist(verdict), {
-    minorOnly: verdict.findings.every((finding) => finding.severity === "minor"),
-  })
+  return retryTaskImplementation(state, "review", rejectionChecklist(verdict))
 }
 
 /**
@@ -1893,4 +1889,4 @@ async function verifyReplayRounds(state: TaskDriveState): Promise<void> {
   return verifyReplayRounds(state)
 }
 
-export { MAX_TAKEOVER_MINOR_CORRECTIONS }
+export { MAX_TAKEOVER_CORRECTIONS }

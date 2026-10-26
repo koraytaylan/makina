@@ -219,8 +219,9 @@ Once exhausted, the task orchestrator advances to an editable architect child on
 or redelegate; gates and a fresh independent reviewer still must accept its work.
 An unsuccessful architect takeover fails the task with the full failure history,
 instead of starting another developer loop, except that a review rejecting the
-takeover with minor findings only returns it to the same architect for up to two
-fix-and-re-review passes (a blocker or major finding fails it at once);
+takeover, whatever its findings' severity, returns it to the same architect for
+up to two fix-and-re-review passes (a failed takeover report, gate failure or lost
+session still fails it at once);
 explicitly rerunning a failed task renews its budget while preserving the previous diagnostics.
 Task worktree registration shares the landing queue so Git never scans another
 task's half-written worktree registration; model execution remains concurrent.

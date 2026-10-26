@@ -274,8 +274,8 @@ test.each([
 test.each([
   { developerFailureCount: -1 },
   { developerFailureCount: "1" },
-  { architectMinorCorrections: -1 },
-  { architectMinorCorrections: "1" },
+  { architectCorrections: -1 },
+  { architectCorrections: "1" },
   { architectTakenOver: "yes" },
   { developerFailures: {} },
   { developerFailures: [null] },

@@ -480,7 +480,7 @@ function validDeveloperState(record: Record<string, unknown>): boolean {
     !(
       optionalCount(record.developerFailureCount) &&
       optionalCount(record.amendmentAttempts) &&
-      optionalCount(record.architectMinorCorrections)
+      optionalCount(record.architectCorrections)
     )
   )
     return false
