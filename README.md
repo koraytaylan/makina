@@ -219,9 +219,11 @@ Once exhausted, the task orchestrator advances to an editable architect child on
 or redelegate; gates and a fresh independent reviewer still must accept its work.
 An unsuccessful architect takeover returns to the same architect, never another
 developer loop, for up to two correction passes after any failed attempt (an
-invalid or failed report, a gate failure or a review rejection, whatever its
-findings' severity); once those are spent the task fails with the full failure
-history;
+invalid or failed report, a failed or provider-refused session, a gate failure,
+timeout or identical repeat, or a review rejection, whatever its findings'
+severity, or failed review delivery); an architect-owned task spends its
+developer retries the same way; once those are spent the task fails with the
+full failure history;
 explicitly rerunning a failed task renews its budget while preserving the previous diagnostics.
 Task worktree registration shares the landing queue so Git never scans another
 task's half-written worktree registration; model execution remains concurrent.
@@ -381,8 +383,8 @@ Host gates stop at the first failure and default to a
 one-hour execution deadline (override `timeout_ms` on a gate for longer proofs).
 A timeout is an explicit blocker, not an automatic rerun with a larger budget;
 an identical gate failure after one corrective pass escalates the task to its
-architect (or stops an unsuccessful takeover); integration still stops without
-waiving the required proof.
+architect (or spends a correction pass of an architect already implementing it);
+integration still stops without waiving the required proof.
 
 Progress milestones remain visible, but use `steer` delivery with `resume: false`
 to join the existing main-chat turn rather than queue separate model turns;

@@ -2589,12 +2589,13 @@ test("terminal provider review failures retain their real cause through architec
     expect(result).toContain("The prompt is too long")
     expect(result).not.toContain("no assistant reply")
     expect(result).not.toContain("transient retries")
+    // Each failed review delivery spends one architect correction before the task fails.
     expect(
       h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
-    ).toHaveLength(1)
+    ).toHaveLength(1 + MAX_TAKEOVER_CORRECTIONS)
     expect(
       h.api.created.filter((entry) => String(entry.title).startsWith("Reviewer: 0101")),
-    ).toHaveLength(2)
+    ).toHaveLength(2 + MAX_TAKEOVER_CORRECTIONS)
     expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
   } finally {
     stub.mockRestore()
@@ -3269,7 +3270,7 @@ test(
 )
 
 test(
-  "identical gate failure escalates after one corrective pass and stops if architect resolution also fails",
+  "identical gate failure escalates after one corrective pass and stops once architect corrections are spent",
   async () => {
     const h = await harness("repeated-baseline", "echo baseline-defect; exit 1", {
       develop: DEVELOP,
@@ -3281,7 +3282,10 @@ test(
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
     const task = checkpoint?.tasks["add-math-functions"]
     expect(task?.stage).toBe("failed")
-    expect(task?.gateAttempts).toBe(REPEATED_GATE_ATTEMPTS_WITH_ARCHITECT)
+    expect(task?.gateAttempts).toBe(
+      REPEATED_GATE_ATTEMPTS_WITH_ARCHITECT + MAX_TAKEOVER_CORRECTIONS,
+    )
+    expect(task?.architectCorrections).toBe(MAX_TAKEOVER_CORRECTIONS)
     expect(task?.gateFailureFingerprint).toBeDefined()
     expect(
       h.api.created.filter(
@@ -3290,14 +3294,14 @@ test(
     ).toHaveLength(2)
     expect(
       h.api.created.filter((entry) => String(entry.title).startsWith("Architect:")),
-    ).toHaveLength(1)
+    ).toHaveLength(1 + MAX_TAKEOVER_CORRECTIONS)
     expect(task?.landingOid).toBeUndefined()
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
 
 test(
-  "a gate deadline reports a blocker without spawning another developer",
+  "a gate deadline reaches the architect and its corrections without spawning another developer",
   async () => {
     const h = await harness("gate-deadline", "true", {
       develop: DEVELOP,
@@ -3314,10 +3318,14 @@ test(
     ).toHaveLength(1)
     expect(
       (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"],
-    ).toMatchObject({ stage: "failed", gateAttempts: 2 })
+    ).toMatchObject({
+      stage: "failed",
+      gateAttempts: 2 + MAX_TAKEOVER_CORRECTIONS,
+      architectCorrections: MAX_TAKEOVER_CORRECTIONS,
+    })
     expect(
       h.api.created.filter((entry) => String(entry.title).startsWith("Architect:")),
-    ).toHaveLength(1)
+    ).toHaveLength(1 + MAX_TAKEOVER_CORRECTIONS)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -5792,14 +5800,91 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+test(
+  "an architect takeover corrects a gate deadline instead of failing the task",
+  async () => {
+    const h = await harness("takeover-gate-deadline", "true", {
+      develop: async ({ task, prompt }) => {
+        if (task === "0101-add-math-functions") {
+          return failedReport("Existing API cannot represent the input", ["Tried it"], ["Fails"])
+        }
+        await writeFile(join(checkoutOf(prompt), ".gate-magic"), "ok")
+        return devWork(prompt)
+      },
+      takeover: async ({ prompt, ordinal }) => {
+        if (ordinal > 1) {
+          await writeFile(join(checkoutOf(prompt), ".gate-magic"), "ok")
+        }
+        return devWork(prompt)
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    h.config.developerRetries = 0
+    const deadlineMs = 500
+    h.config.gates = [
+      {
+        name: "hung-until-ready",
+        command: "test -f .gate-magic || sleep 60",
+        timeoutMs: deadlineMs,
+        scope: "task",
+      },
+    ]
+    expect(await h.run()).toStartWith("completed:")
+    const record = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
+    expect(record?.stage).toBe("done")
+    expect(record?.architectCorrections).toBe(1)
+    expect(record?.developerFailures?.at(-1)?.evidence).toContain("Gate execution deadline reached")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "an architect takeover corrects a permanent provider rejection instead of failing the task",
+  async () => {
+    const h = await harness("takeover-provider-rejection", "true", {
+      develop: ({ task, prompt }) => {
+        if (task === "0101-add-math-functions") {
+          return failedReport("Existing API cannot represent the input", ["Tried it"], ["Fails"])
+        }
+        return devWork(prompt)
+      },
+      takeover: ({ prompt }) => devWork(prompt),
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    h.config.developerRetries = 0
+    // Fake session ids number the created sessions from child-1; the rejection
+    // must follow the prompt, or the pre-prompt baseline already holds it.
+    const firstTakeover = (sessionId: string): boolean =>
+      h.api.promptsOf(sessionId).length > 0 &&
+      sessionId ===
+        `child-${h.api.created.findIndex((entry) => String(entry.title).includes("— takeover · ")) + 1}`
+    const stub = injectPermanentFailure(h.api, firstTakeover)
+    try {
+      expect(await h.run()).toStartWith("completed:")
+    } finally {
+      stub.mockRestore()
+    }
+    const record = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
+    expect(record?.stage).toBe("done")
+    expect(record?.architectCorrections).toBe(1)
+    expect(record?.developerFailures?.at(-1)?.evidence).toContain("provider.invalid-request")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 test.each([
-  // An identical gate failure after the first correction is an explicit gate blocker.
   {
     failureKind: "report",
     corrections: MAX_TAKEOVER_CORRECTIONS,
     cause: "Architect takeover failed",
   },
-  { failureKind: "gate", corrections: 1, cause: "Repeated identical gate failure" },
+  {
+    failureKind: "gate",
+    corrections: MAX_TAKEOVER_CORRECTIONS,
+    cause: "Repeated identical gate failure",
+  },
   {
     failureKind: "session",
     corrections: MAX_TAKEOVER_CORRECTIONS,

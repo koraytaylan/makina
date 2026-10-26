@@ -126,8 +126,9 @@ const MAX_MERGE_ATTEMPTS = 9
 
 /**
  * Correction passes a takeover architect gets after any failed attempt, whether
- * an invalid or failed report, a gate failure or a review rejection, persisted as
- * `architectCorrections`; exhausting this budget fails the task.
+ * an invalid or failed report, a failed or provider-refused session, a gate failure,
+ * timeout or repeat, or a review rejection or failed review delivery, persisted
+ * as `architectCorrections`; exhausting this budget fails the task.
  */
 const MAX_TAKEOVER_CORRECTIONS = 2
 
@@ -980,7 +981,8 @@ async function enterTaskStage(
 
 /**
  * Structural blockers get one editable architect owner, never another
- * developer; only that architect's own plan blocker escalates to a plan amendment.
+ * developer; that architect's own plan blocker escalates to a plan amendment,
+ * and any other blocker it meets spends its correction budget.
  */
 async function escalateTaskBlocker(
   state: TaskDriveState,
@@ -993,12 +995,7 @@ async function escalateTaskBlocker(
   recordDeveloperFailure(tstate, stage, evidence)
   if (implementationRole(context) === "architect") {
     if (planBlocker) return amendTaskPlan(state, evidence)
-    return terminalTaskProgress(
-      await failTask(
-        context,
-        `${evidence}\nArchitect resolution exhausted; authorized stopped-run repair is required if the approved contract must change.\n${failureHistoryPacket(tstate)}`,
-      ),
-    )
+    return retryArchitect(state, stage, evidence)
   }
   tstate.architectTakenOver = true
   state.accepted = false
@@ -1128,7 +1125,7 @@ async function retryTaskImplementation(
   evidence: string,
 ): Promise<TaskProgress> {
   const { context } = state
-  const { deps, tstate, checkpoint } = context
+  const { deps, tstate } = context
   if (stage !== "develop" && (await collectFailureDiagnosis(context, evidence))) {
     // A diagnosed plan blocker reaches the architect, and the architect's reaches an amendment.
     return escalateTaskBlocker(
@@ -1139,25 +1136,8 @@ async function retryTaskImplementation(
     )
   }
   recordDeveloperFailure(tstate, stage, evidence)
-  if (context.task.role === "architect") {
-    return retryAssignedArchitect(state, evidence)
-  }
-  if (tstate.architectTakenOver) {
-    if ((tstate.architectCorrections ?? 0) < MAX_TAKEOVER_CORRECTIONS) {
-      tstate.architectCorrections = (tstate.architectCorrections ?? 0) + 1
-      await enterTaskStage(state, "architect")
-      return taskProgress(
-        state,
-        `Architect takeover correction ${tstate.architectCorrections}/${MAX_TAKEOVER_CORRECTIONS} after the ${stage} failure; retain architect implementation ownership.\n${failureHistoryPacket(tstate)}`,
-      )
-    }
-    await saveCheckpoint(deps.root, checkpoint)
-    return terminalTaskProgress(
-      await failTask(
-        context,
-        `Architect takeover failed at ${stage}:\n${evidence}\n${failureHistoryPacket(tstate)}`,
-      ),
-    )
+  if (implementationRole(context) === "architect") {
+    return retryArchitect(state, stage, evidence)
   }
   tstate.developerFailureCount = (tstate.developerFailureCount ?? 0) + 1
   tstate.architectTakenOver = developerBudgetExhausted(context)
@@ -1172,6 +1152,40 @@ async function retryTaskImplementation(
 function developerBudgetExhausted(context: TaskRunContext): boolean {
   const { tstate, deps } = context
   return (tstate.developerFailureCount ?? 0) > deps.config.developerRetries
+}
+
+/**
+ * Return an architect's already recorded failed attempt to the architect: an
+ * assigned architect spends the shared retry budget, a takeover its correction
+ * passes; only an exhausted budget fails the task.
+ */
+async function retryArchitect(
+  state: TaskDriveState,
+  stage: DeveloperFailure["stage"],
+  evidence: string,
+): Promise<TaskProgress> {
+  const { context } = state
+  const { deps, tstate, checkpoint } = context
+  state.accepted = false
+  state.acceptedHead = undefined
+  if (context.task.role === "architect") {
+    return retryAssignedArchitect(state, evidence)
+  }
+  if ((tstate.architectCorrections ?? 0) < MAX_TAKEOVER_CORRECTIONS) {
+    tstate.architectCorrections = (tstate.architectCorrections ?? 0) + 1
+    await enterTaskStage(state, "architect")
+    return taskProgress(
+      state,
+      `Architect takeover correction ${tstate.architectCorrections}/${MAX_TAKEOVER_CORRECTIONS} after the ${stage} failure; retain architect implementation ownership.\n${failureHistoryPacket(tstate)}`,
+    )
+  }
+  await saveCheckpoint(deps.root, checkpoint)
+  return terminalTaskProgress(
+    await failTask(
+      context,
+      `Architect takeover failed at ${stage}:\n${evidence}\n${failureHistoryPacket(tstate)}`,
+    ),
+  )
 }
 
 /** Assigned architects retain bounded ownership across proof/review corrections, never spawning a developer. */
