@@ -38,7 +38,7 @@ Keep this table current per Change discipline.
 | Native session adapter, role lifecycle, model pinning, prompt delivery and structured-reply extraction | `src/sessions.ts`, `src/pluginSessions.ts`, `src/structuredReply.ts`, `src/jsonSpans.ts` |
 | Role packets and instruction discovery | `src/prompts.ts` |
 | Worker reports and independent review verdicts | `src/developerReport.ts`, `src/verdict.ts` |
-| Gate execution, role authority, proof caching and build/scratch directories | `src/gates.ts`, `src/verification.ts`, `src/runShell.ts`, `src/execution.ts` |
+| Gate execution, role authority, proof caching, build/scratch directories and the login-shell `PATH` | `src/gates.ts`, `src/verification.ts`, `src/runShell.ts`, `src/loginPath.ts`, `src/execution.ts` |
 | Git operations, disposable worktrees, review diff provenance, checkout fingerprints, checkpoints, locks and stop markers | `src/git.ts`, `src/reviewDiff.ts`, `src/checkoutSnapshot.ts` (read-only and shared-Git-state guards), `src/checkpoint.ts` |
 | Immediate stop control, background runs and auto-resume markers | `src/runControl.ts`, `src/backgroundRun.ts`, `src/tuiStop.ts`, `src/plugin.ts`; approval stops in `src/approvalControl.ts` |
 | Approved plan integrity and completion roll-up | `src/planRecord.ts`, `src/status.ts` |
@@ -64,7 +64,7 @@ requires you to search and reuse.
 | --- | --- |
 | Any Git process | `src/git.ts`: `git`/`gitOk`, typed wrappers (`revParse`, `resolveRevision`, `branchHead`, `isAncestor`, `showIfPresent`, `statusClean`, `commitAll`, `shortOid`, `repositoryRoot`), NUL-delimited `diffNameOnly`/`mergeTree`/`changedPathListing`, `withoutGitOverrides`, `WITHOUT_HOOKS` |
 | Worktrees and fresh checkouts | `serializedWorktree`, `withDisposableWorktree`, `withDisposableScratchCheckout`, `parseWorktreeListing`, `acquireAll` (`src/git.ts`); `isolatedCheckout`/`logCheckoutCleanup` (`src/lifecycle.ts`) |
-| Any other subprocess, scratch or build directory | `runShell`/`isGateTimeout` (`src/runShell.ts`); `executionEnvironment`/`removeBuildDirectory` (`src/execution.ts`) |
+| Any other subprocess, scratch or build directory | `runShell`/`isGateTimeout`/`executionPathVariables` (`src/runShell.ts`); `executionEnvironment`/`removeBuildDirectory` (`src/execution.ts`) |
 | Absent paths and host-state writes | `src/fsPath.ts`: `unlessMissing`, `unlessAbsent`/`lstatIfPresent`/`pathPresent`/`isAbsentPathError`; `writeFileAtomic`, `PRIVATE_FILE_MODE`/`PRIVATE_DIRECTORY_MODE` |
 | Ordered, bounded or serialized async work | `src/sequential.ts`: `forEachSequentially`, `mapSequentially`, `foldSequentially`, `findSequentially`, `repeatSequentially`, `mapBounded`, `createSerializer`, `createKeyedSerializer`; pools via `createTaskPool`/`PlanningPool` |
 | Teardown and multi-failure reporting | `disposeInOrder`, `failAfterCleanup`, `settleAll` (`src/dispose.ts`); `runCleanupSteps` (`src/git.ts`) |

@@ -22,6 +22,7 @@ import { configuredModelRefusal } from "./feasibility.ts"
 import { repositoryRoot } from "./git.ts"
 import { noop } from "./noop.ts"
 import { modelReferencePattern } from "./patterns.ts"
+import { executionPathVariables } from "./runShell.ts"
 import { newMessageTokens, type TokenTotals, totalTokens } from "./tokenUsage.ts"
 import type { Gate, ModelRef, PermissionRule } from "./types.ts"
 import { bindVerification, clearVerification } from "./verification.ts"
@@ -923,8 +924,10 @@ async function isolateRoleEnvironment(
   const environments = roleEnvironments.get(api) ?? new Map<string, () => Promise<void>>()
   roleEnvironments.set(api, environments)
   environments.set(sessionId, environment.dispose)
+  // Role shells search the same login-shell PATH as host gates, so a proof a role reruns finds the same tools.
+  const variables = { ...environment.variables, ...(await executionPathVariables()) }
   await boundedHostRequest(
-    (signal) => isolate({ sessionID: sessionId, variables: environment.variables }, { signal }),
+    (signal) => isolate({ sessionID: sessionId, variables }, { signal }),
     HOST_REQUEST_TIMEOUT_MS,
   )
 }

@@ -1,11 +1,12 @@
 import { ChildProcess, type ChildProcessByStdio, spawn } from "node:child_process"
-import { constants } from "node:os"
+import { constants, homedir } from "node:os"
 import process from "node:process"
 import type { Readable } from "node:stream"
 import { StringDecoder } from "node:string_decoder"
 import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"
 import { withoutGitOverrides } from "./git.ts"
+import { loginPathVariables } from "./loginPath.ts"
 
 const MAX_OUTPUT_BYTES = 67_108_864
 
@@ -83,9 +84,10 @@ export async function runShell(
   if (!isGateTimeout(timeoutMs)) throw new Error(`gate timeout ${GATE_TIMEOUT_RULE}`)
   const environment = await executionEnvironment(workdir)
   try {
+    const variables = { ...environment.variables, ...(await executionPathVariables()) }
     if (signal?.aborted) return { code: INTERRUPTED_EXIT_CODE, output: "gate interrupted" }
     return await executeShell(workdir, command, {
-      variables: environment.variables,
+      variables,
       signal,
       timeoutMs,
     })
@@ -93,6 +95,16 @@ export async function runShell(
     await environment.dispose()
   }
 }
+
+/** The `PATH` overlay for gates and role shells; see {@link loginPathVariables}. */
+export function executionPathVariables(): Promise<Record<string, string>> {
+  return loginPathVariables(hostEnvironment(), (command, timeoutMs) =>
+    executeShell(homedir(), command, { variables: {}, timeoutMs }).then(({ output }) => output),
+  )
+}
+
+/** This process's environment without inherited Git repository, index and pathspec overrides. */
+const hostEnvironment = (): NodeJS.ProcessEnv => withoutGitOverrides(process.env)
 
 /** Raw Bash exit status as Node reports it; both are null until Bash has exited. */
 interface ExitStatus {
@@ -178,7 +190,7 @@ function spawnGate(
     cwd: workdir,
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...withoutGitOverrides(process.env), ...variables },
+    env: { ...hostEnvironment(), ...variables },
   })
 }
 

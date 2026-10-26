@@ -348,6 +348,11 @@ Verification uses a stable, worktree-specific Cargo target cache under
 gates, never by sibling worktrees; every role and gate gets private `TMPDIR`
 scratch space removed after execution, while build artifacts remain warm for
 retries and reviews.
+Gates and role shells also search the user's interactive login-shell `PATH`
+(read once per host process, then followed by any host `PATH` entries it lacks),
+so a host started as a background service still finds the tools a shell profile
+adds, such as nvm's `npm`, Bun or Cargo; when that shell cannot be read, the host
+`PATH` applies unchanged.
 Native role shells receive these variables through OpenCode's supported tool
 transform and `shell.create.before` hook, scoped to the executing session;
 the plugin does not assume a native `session.environment` method exists, rewrite
