@@ -84,8 +84,19 @@ export function withoutGitOverrides(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return environment
 }
 
-/** The process environment minus {@link INHERITED_GIT_OVERRIDES}, read per call. */
-const gitEnvironment = (): NodeJS.ProcessEnv => withoutGitOverrides(process.env)
+/** Git's switch for optional locks, such as the index refresh a status takes. */
+const OPTIONAL_LOCKS_VARIABLE = "GIT_OPTIONAL_LOCKS"
+
+/**
+ * The environment of the host's own Git calls: the process environment minus
+ * {@link INHERITED_GIT_OVERRIDES}, read per call, with optional locks disabled,
+ * so a concurrent read such as `git status` never takes `index.lock` to refresh
+ * stat data and fails a host commit (or the user's) in the same checkout.
+ */
+const gitEnvironment = (): NodeJS.ProcessEnv => ({
+  ...withoutGitOverrides(process.env),
+  [OPTIONAL_LOCKS_VARIABLE]: "0",
+})
 
 /** Optional per-invocation Git process inputs. */
 export interface GitOptions {

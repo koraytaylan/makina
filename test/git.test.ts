@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { chmod, lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
+import { chmod, lstat, mkdir, realpath, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { compareCodeUnits } from "../src/compare.ts"
@@ -53,6 +53,8 @@ const SETTLE_BOUND_MS = 3000
 const SHA1_HEX_LENGTH = 40
 const MISSING_OBJECT = "0".repeat(SHA1_HEX_LENGTH)
 const scratchDirectory = scratchDirectories("makina-git-")
+/** How far into the future a touched file's stat data moves, so the index sees it as stale. */
+const STALE_STAT_OFFSET_MS = 60_000
 
 /** A committed repository whose post-checkout hook drops a marker into every new checkout. */
 async function repository(): Promise<{ root: string; scratch: string }> {
@@ -275,6 +277,22 @@ test("untracked root host run state is local, while tracked or look-alike state 
   expect(await statusClean(root)).toBe(true)
   await writeFile(lock, "changed\n")
   expect(await statusClean(root)).toBe(false)
+})
+
+test("a host status read never rewrites the index, so it cannot hold a concurrent commit's lock", async () => {
+  const { root } = await repository()
+  const tracked = join(root, "tracked.txt")
+  await writeFile(tracked, "content\n")
+  await gitOk(root, ["add", "tracked.txt"])
+  await gitOk(root, ["commit", "-qm", "test: track a file"])
+  // Newer stat data makes the index stale, which an optional-lock refresh would rewrite.
+  const later = new Date(Date.now() + STALE_STAT_OFFSET_MS)
+  await utimes(tracked, later, later)
+  const index = join(root, ".git", "index")
+  const before = await stat(index)
+  await statusClean(root)
+  const after = await stat(index)
+  expect([after.ino, after.mtimeMs]).toEqual([before.ino, before.mtimeMs])
 })
 
 test("resolveRevision names an existing object and leaves a missing one undefined", async () => {
