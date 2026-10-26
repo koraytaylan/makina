@@ -229,7 +229,7 @@ export interface TaskCheckpoint {
   implementation?: TaskImplementation
   /** Once true, no further developer is authorized until an explicit retry of the failed task. */
   architectTakenOver?: boolean
-  /** Fix-and-re-review passes a takeover architect spent after review rejections; reset only by an explicit retry of the failed task. */
+  /** Correction passes a takeover architect spent after failed attempts; reset only by an explicit retry of the failed task. */
   architectCorrections?: number
   /** Plan-amendment escalations this task spent; reset only by an explicit retry of the failed task. */
   amendmentAttempts?: number

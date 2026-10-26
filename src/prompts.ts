@@ -339,7 +339,7 @@ ${developerReportContract()}`
 /** Require actionable failure diagnostics rather than an unverified success summary. */
 function developerReportContract(): string {
   return `# Implementation report
-Reply with ONLY one fenced JSON object containing status (COMPLETE or FAILED), summary, attempted (a nonempty list of approaches and commands tried), reason, and failed (a list of specific failed commands, checks, or unresolved defects with actual output).
+Reply with ONLY one fenced JSON object containing status (COMPLETE or FAILED), summary, attempted (a nonempty list of approaches and commands tried), reason, and failed (a list of the commands, checks, or defects still failing when you report, with actual output; a failure you resolved, such as a check that passed on rerun, belongs in attempted).
 Include files changed and the Done when command with its actual host output (or explicitly pending host execution) in summary; COMPLETE is only a request for host verification, never acceptance; integration checks are deferred, not a developer failure.
 If blocked or unsuccessful, use FAILED, explain why in reason, and list exactly what failed; preserve partial work and do not hide failures or repeat an approach already disproved by the failure history.
 For COMPLETE, reason must be empty and failed must be empty.

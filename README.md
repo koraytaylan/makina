@@ -217,11 +217,11 @@ instructions, and host evidence, retained in the checkpoint across resumes.
 Once exhausted, the task orchestrator advances to an editable architect child on
 `models.architect`, which must implement the task itself rather than offer advice
 or redelegate; gates and a fresh independent reviewer still must accept its work.
-An unsuccessful architect takeover fails the task with the full failure history,
-instead of starting another developer loop, except that a review rejecting the
-takeover, whatever its findings' severity, returns it to the same architect for
-up to two fix-and-re-review passes (a failed takeover report, gate failure or lost
-session still fails it at once);
+An unsuccessful architect takeover returns to the same architect, never another
+developer loop, for up to two correction passes after any failed attempt (an
+invalid or failed report, a gate failure or a review rejection, whatever its
+findings' severity); once those are spent the task fails with the full failure
+history;
 explicitly rerunning a failed task renews its budget while preserving the previous diagnostics.
 Task worktree registration shares the landing queue so Git never scans another
 task's half-written worktree registration; model execution remains concurrent.

@@ -125,11 +125,9 @@ import { failureFingerprint } from "./verification.ts"
 const MAX_MERGE_ATTEMPTS = 9
 
 /**
- * Fix-and-re-review passes a takeover architect gets when independent review
- * rejects its work, whatever the findings' severity, persisted as
- * `architectCorrections`; exhausting this budget fails the task. A takeover's
- * failed report, gate failure or lost session still fails it at once: the
- * architect holds shell authority to run every gate before it reports.
+ * Correction passes a takeover architect gets after any failed attempt, whether
+ * an invalid or failed report, a gate failure or a review rejection, persisted as
+ * `architectCorrections`; exhausting this budget fails the task.
  */
 const MAX_TAKEOVER_CORRECTIONS = 2
 
@@ -1145,12 +1143,12 @@ async function retryTaskImplementation(
     return retryAssignedArchitect(state, evidence)
   }
   if (tstate.architectTakenOver) {
-    if (stage === "review" && (tstate.architectCorrections ?? 0) < MAX_TAKEOVER_CORRECTIONS) {
+    if ((tstate.architectCorrections ?? 0) < MAX_TAKEOVER_CORRECTIONS) {
       tstate.architectCorrections = (tstate.architectCorrections ?? 0) + 1
       await enterTaskStage(state, "architect")
       return taskProgress(
         state,
-        `Architect takeover correction ${tstate.architectCorrections}/${MAX_TAKEOVER_CORRECTIONS} after the review findings; retain architect implementation ownership.\n${failureHistoryPacket(tstate)}`,
+        `Architect takeover correction ${tstate.architectCorrections}/${MAX_TAKEOVER_CORRECTIONS} after the ${stage} failure; retain architect implementation ownership.\n${failureHistoryPacket(tstate)}`,
       )
     }
     await saveCheckpoint(deps.root, checkpoint)

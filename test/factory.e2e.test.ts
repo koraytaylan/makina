@@ -5756,9 +5756,58 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
-test.each(["report", "gate", "session"])(
-  "an unsuccessful architect %s stops without another developer loop",
-  async (failureKind) => {
+test(
+  "an architect takeover whose report is invalid is corrected instead of failing the task",
+  async () => {
+    const h = await harness("takeover-invalid-report", "true", {
+      develop: () =>
+        failedReport("Existing API cannot represent the input", ["Tried it"], ["Input fails"]),
+      takeover: async ({ prompt, ordinal }) => {
+        const summary = await devWork(prompt)
+        if (ordinal > 1) {
+          return summary
+        }
+        // A recovered flake listed under failed makes a COMPLETE report invalid.
+        return JSON.stringify({
+          status: "COMPLETE",
+          summary,
+          attempted: ["Ran every gate; the first run crashed, the rerun passed"],
+          reason: "",
+          failed: ["first gate run: SIGSEGV, passed on rerun"],
+        })
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    h.config.developerRetries = 0
+    expect(await h.run()).toStartWith("completed:")
+    const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
+    expect(task?.stage).toBe("done")
+    expect(task?.architectCorrections).toBe(1)
+    expect(task?.developerFailures?.at(-1)?.evidence).toContain(
+      "Implementation did not return a valid report",
+    )
+    expect(h.logs.some((entry) => entry.includes("Architect takeover failed"))).toBe(false)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test.each([
+  // An identical gate failure after the first correction is an explicit gate blocker.
+  {
+    failureKind: "report",
+    corrections: MAX_TAKEOVER_CORRECTIONS,
+    cause: "Architect takeover failed",
+  },
+  { failureKind: "gate", corrections: 1, cause: "Repeated identical gate failure" },
+  {
+    failureKind: "session",
+    corrections: MAX_TAKEOVER_CORRECTIONS,
+    cause: "Architect takeover failed",
+  },
+])(
+  "an unsuccessful architect $failureKind is corrected, then stops without another developer loop",
+  async ({ failureKind, corrections, cause }) => {
     const h = await harness(
       `architect-${failureKind}-failure`,
       "bun run checks/verify-mathmod.ts && test -f .architect-ready",
@@ -5795,13 +5844,16 @@ test.each(["report", "gate", "session"])(
     ).toHaveLength(2)
     expect(
       h.api.created.filter((entry) => String(entry.title).includes("— takeover · ")),
-    ).toHaveLength(1)
+    ).toHaveLength(1 + corrections)
     const taskCheckpoint = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks[
       "add-math-functions"
     ]
     expect(taskCheckpoint?.stage).toBe("failed")
-    expect(taskCheckpoint?.developerFailures).toHaveLength(h.config.developerRetries + 2)
-    expect(h.logs.some((entry) => entry.includes("Architect takeover failed"))).toBe(true)
+    expect(taskCheckpoint?.architectCorrections).toBe(corrections)
+    expect(taskCheckpoint?.developerFailures).toHaveLength(
+      h.config.developerRetries + 2 + corrections,
+    )
+    expect(taskCheckpoint?.failureReason).toContain(cause)
     expect(h.api.interrupted).toHaveLength(h.api.created.length)
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -8088,7 +8140,9 @@ test("failed developer sessions are stopped and retained while retry budgets res
     "add-math-functions"
   ]
   expect(taskCheckpoint?.developerFailureCount).toBe(0)
-  expect(taskCheckpoint?.developerFailures).toHaveLength(DEFAULT_DEVELOPER_ATTEMPTS + 1)
+  expect(taskCheckpoint?.developerFailures).toHaveLength(
+    DEFAULT_DEVELOPER_ATTEMPTS + 1 + MAX_TAKEOVER_CORRECTIONS,
+  )
   expect(taskCheckpoint?.architectTakenOver).toBe(false)
 })
 
