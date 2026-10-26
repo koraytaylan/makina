@@ -12,6 +12,7 @@ import {
   abortBackgroundRun,
   backgroundRunKey,
   backgroundRunOutcome,
+  clearAutoResumeMarker,
   readAutoResumeMarker,
   trackBackgroundRun,
   writeAutoResumeMarker,
@@ -1108,11 +1109,60 @@ test("a host opened in a checkout subdirectory auto-resumes the run saved at the
   const api = new CommandSessions()
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  // The invoking conversation lives in that subdirectory, so its location adopts the run.
+  api.locate("parent", join(root, "src"))
   await command(api, true, undefined, { directory: join(root, "src") })
   const resumed = await resumedOutcome(interruptedOutcome)
   expect(resumed).toBeDefined()
   expect(await resumed).toContain("completed: plan 0001-result")
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+})
+
+test("only the invoking conversation's location adopts an interrupted run, not a task worktree's", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  // A worktree location's instance would be evicted once its task lands, unloading the run again.
+  const worktree = join(root, ".makina/factory", RESULT_SLUG, "wt/result")
+  await mkdir(worktree, { recursive: true })
+  await command(api, true, undefined, { directory: worktree })
+  await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
+  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+  expect(resumeNotice(api)).toBeUndefined()
+  await command(api)
+  const resumed = await resumedOutcome(interruptedOutcome)
+  expect(await resumed).toContain("completed: plan 0001-result")
+})
+
+test("a plugin load ignores saved runs that no unload marked for resume", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  clearAutoResumeMarker(root, RESULT_SLUG)
+  const lines: string[] = []
+  await command(api, true, undefined, { setup: { log: (line) => lines.push(line) } })
+  await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
+  expect(lines.filter((line) => line.includes("auto-resume"))).toEqual([])
+  expect(resumeNotice(api)).toBeUndefined()
+})
+
+test("the checkout root's location adopts an interrupted run whose invoking session cannot be read", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  api.failParentLookup = true
+  await command(api, true, undefined, { directory: join(root, "src") })
+  await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
+  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+  expect(resumeNotice(api)).toBeUndefined()
+  // The root's instance takes the attempt; the unreadable session then fails its admission.
+  await command(api)
+  expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
+  expect(resumeNotice(api)).toContain("host session lookup unavailable")
 })
 
 /** Reload the plugin, let it auto-resume the run, and return that run's report and the next marker count. */

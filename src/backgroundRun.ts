@@ -41,6 +41,8 @@ interface BackgroundRun {
    * auto-resumed run carries its count here until the next unload records it.
    */
   priorAttempts: number
+  /** When this run was admitted; a run that outlived {@link STABLE_RUN_MS} restarts the reload budget. */
+  readonly admittedAt: number
 }
 
 /**
@@ -48,6 +50,16 @@ interface BackgroundRun {
  * checkpoint stop cause from it, so every unload abort must use this exact text.
  */
 export const UNLOAD_REASON = "plugin unloaded"
+
+/**
+ * Run time after which an unload no longer counts toward the previous reloads'
+ * budget. The budget stops a location that unloads every resumed run from
+ * looping forever; a run that worked this long before an unrelated host reload
+ * (an app restart, a plugin update) was not caught in such a loop, so that
+ * unload records its first attempt again rather than spending a long run's
+ * whole budget across hours of independent reloads.
+ */
+export const STABLE_RUN_MS = 600_000
 
 /** Persisted proof that a host unload interrupted an active run. */
 export interface AutoResumeMarker {
@@ -162,6 +174,7 @@ export function trackBackgroundRun(
     controller,
     outcome,
     priorAttempts: options.priorAttempts ?? 0,
+    admittedAt: Date.now(),
   }
   active.set(key, run)
   outcomes.set(key, run)
@@ -215,15 +228,19 @@ export function abortBackgroundRuns(owner: object): void {
 /**
  * Abort one active run for a host unload and leave its resume marker, exactly
  * as {@link abortBackgroundRuns} does for every run; used for a run admitted
- * after the unload began. Unknown keys and runs already aborted for an unload
- * are ignored, and the marker is written even when the run's controller was
+ * after the unload began. The marker adds one attempt to the run's prior
+ * attempts, or records the first one when the run outlived {@link STABLE_RUN_MS}.
+ * Unknown keys and runs already aborted for an unload are ignored, and the marker is written even when the run's controller was
  * already aborted, so its settlement keeps the marker. The reason is always
  * {@link UNLOAD_REASON}, which the next instance's auto-resume recognises.
  */
 export function abortBackgroundRun(key: string): void {
   const run = active.get(key)
   if (!run || run.reloadAborted) return
-  const attempts = run.priorAttempts + 1
+  let attempts = run.priorAttempts + 1
+  if (Date.now() - run.admittedAt >= STABLE_RUN_MS) {
+    attempts = 1
+  }
   // A marker failure is best effort; the in-process run must still stop.
   const marker = { at: Date.now(), attempts, reason: UNLOAD_REASON }
   if (writeAutoResumeMarker(run.root, run.slug, marker)) {

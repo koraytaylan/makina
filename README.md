@@ -414,10 +414,15 @@ gitignored auto-resume marker is written beside the checkpoint; landed work and
 the plan branch are preserved and no role or gate work is left orphaned. The
 interrupted run then sends the invoking session one informational notice naming
 the stop cause and progress, without manual-resume advice, instead of a final
-report. The next plugin instance for that location reads the marker and
-automatically resumes the saved run through the normal preflight and lock,
-delivering the final report to the original invoking session when it still
-exists. When the marker cannot be written or the reload cap is spent, the stop
+report. The next plugin instance for the invoking conversation's location
+reads the marker and automatically resumes the saved run through the normal
+preflight and lock, delivering the final report to the original invoking
+session when it still exists. OpenCode disposes an idle location's plugin
+instance after 60 minutes and the run's heartbeat keeps only the invoking
+conversation's location active, so instances loaded for other locations (such
+as a task worktree, removed once its task lands) never adopt the run; when the
+invoking session cannot be read, the checkout root's instance resumes it.
+Loads that find no marker leave saved runs alone without logging anything. When the marker cannot be written or the reload cap is spent, the stop
 is reported as final with the manual `/makina-implement` command. When the
 saved run is not resumed — its preflight refuses, resumption fails, or the
 reload cap is reached — the invoking session receives a report naming the
@@ -425,7 +430,9 @@ actual cause and the manual `/makina-implement` command; a malformed saved
 checkpoint clears its marker instead of being retried on every load. A user
 or dashboard stop never auto-resumes, even when an unload also leaves a marker:
 only a checkpoint whose stop cause is exactly `interrupted: plugin unloaded`, optionally followed by a `; concurrent failure: …` suffix, qualifies; repeated host reloads are capped at three
-attempts so a broken location cannot loop forever. Reload freely between runs
+attempts so a broken location cannot loop forever, but a run that kept working
+for ten minutes before the next unload starts that budget afresh, so
+independent reloads spread across a long run never exhaust it. Reload freely between runs
 or during one: the run resumes instead of being silently lost.
 
 `/makina-config` runs from the plugin's TUI entry (`src/tui.ts`, loaded via

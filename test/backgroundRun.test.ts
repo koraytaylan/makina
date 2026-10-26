@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, setSystemTime, test } from "bun:test"
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
@@ -11,6 +11,7 @@ import {
   clearAutoResumeMarker,
   drainBackgroundRuns,
   readAutoResumeMarker,
+  STABLE_RUN_MS,
   trackBackgroundRun,
   UNLOAD_REASON,
   writeAutoResumeMarker,
@@ -79,6 +80,21 @@ test("an auto-resumed run carries its prior attempts after the factory clears th
   })
   abortBackgroundRuns(OWNER)
   expect(readAutoResumeMarker(root, SLUG)?.attempts).toBe(PRIOR_RELOAD_ATTEMPTS + 1)
+})
+
+test("an unload after a stable stretch of running restarts the reload budget", async () => {
+  const root = await fixture()
+  trackBackgroundRun({ root, slug: SLUG }, new AbortController(), Promise.resolve("stopped"), {
+    owner: OWNER,
+    priorAttempts: PRIOR_RELOAD_ATTEMPTS,
+  })
+  setSystemTime(new Date(Date.now() + STABLE_RUN_MS))
+  try {
+    abortBackgroundRuns(OWNER)
+  } finally {
+    setSystemTime()
+  }
+  expect(readAutoResumeMarker(root, SLUG)?.attempts).toBe(1)
 })
 
 test("a manual start resets the reload budget", async () => {

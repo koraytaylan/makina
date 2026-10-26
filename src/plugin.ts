@@ -52,6 +52,7 @@ import {
 import { interruptedCause, STOP_CAUSE_SUFFIX_SEPARATOR } from "./factoryContext.ts"
 import { manualResumeAdvice, STOPPED_REPORT_SEPARATOR } from "./factoryFinalize.ts"
 import type { ReadinessModelLookup } from "./feasibility.ts"
+import { unlessAbsent } from "./fsPath.ts"
 import { owningCheckoutRoot, repositoryRoot, tryRepositoryRoot } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { initializeMakina } from "./init.ts"
@@ -316,6 +317,10 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
   })
   await Promise.allSettled(
     slugs.map(async (slug) => {
+      // Only a run an unload interrupted has a marker; every other saved run is not ours to judge.
+      if (!readAutoResumeMarker(root, slug)) {
+        return
+      }
       const key = backgroundRunKey(root, slug)
       const guard = autoResumeGuard()
       if (guard.has(key)) return
@@ -340,6 +345,9 @@ type ResumeInput = AutoResumeScope & { root: string; slug: string }
 async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
   const { log, root, slug } = input
   const loaded: LoadedResume = {}
+  if (!(await hostsResume(input))) {
+    return
+  }
   try {
     const result = await startWhenLockReleases(input, loaded)
     if (result.kind === "held") {
@@ -362,6 +370,42 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
     if (checkpoint) await noticeResumeNotStarted({ ...input, checkpoint }, cause)
     else log(`makina auto-resume for ${slug} ${cause}`)
   }
+}
+
+/**
+ * Whether this plugin instance adopts a marked run. OpenCode disposes a
+ * location's plugin instance once that location idles, and the run's heartbeat
+ * keeps only its invoking conversation's location active, so an instance for
+ * any other location (such as a task worktree, removed once its task lands)
+ * would host the run only until its own location is evicted and unload it
+ * again. Only the invoking session's location adopts the run; when that session
+ * cannot be read (deleted, or the lookup failed), the checkout root's location
+ * does, and an unreadable checkpoint is likewise judged there.
+ */
+async function hostsResume(input: ResumeInput): Promise<boolean> {
+  const { api, log, root, slug } = input
+  const directory = await canonicalDirectory(input.context.location.directory)
+  const invoking = await loadCheckpoint(root, slug).then(
+    (checkpoint) => checkpoint?.invokingSessionID,
+    () => undefined,
+  )
+  if (!invoking) {
+    return directory === root
+  }
+  try {
+    const location = await sessionLocation(api, invoking, input.lifetime.signal)
+    return directory === (await canonicalDirectory(location))
+  } catch (error) {
+    log(
+      `makina auto-resume for ${slug} could not read its invoking session: ${errorMessage(error)}`,
+    )
+    return directory === root
+  }
+}
+
+/** A directory's real path, or its resolved form when it no longer exists. */
+async function canonicalDirectory(directory: string): Promise<string> {
+  return (await unlessAbsent(realpath(directory))) ?? resolve(directory)
 }
 
 /**
