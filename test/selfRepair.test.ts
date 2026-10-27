@@ -1,0 +1,178 @@
+import { expect, test } from "bun:test"
+import { PLAN_AUTHORIZATION_RECORD } from "../src/planPaths.ts"
+import {
+  isFatalRunFault,
+  MAX_SELF_REPAIR_BACKOFF_MS,
+  repairUntilResumed,
+  SELF_REPAIR_BACKOFF_MS,
+  type SelfRepairAdmission,
+  type SelfRepairOptions,
+  selfRepairInstructions,
+} from "../src/selfRepair.ts"
+
+const PLAN = "docs/plans/0001-result"
+/** Earlier attempts the repair request quotes in full. */
+const QUOTED_ATTEMPTS = 5
+
+/** A loop whose repairs and admissions follow the scripted results, recording every call. */
+function scripted(script: {
+  repairs: Array<string | Error>
+  admissions: SelfRepairAdmission[]
+  signal?: AbortSignal
+}) {
+  const requests: string[] = []
+  const delays: number[] = []
+  const notices: string[] = []
+  const options: SelfRepairOptions = {
+    planPath: PLAN,
+    cause: "integration review did not close",
+    repair: (instructions) => {
+      requests.push(instructions)
+      const next = script.repairs.shift()
+      if (next === undefined) {
+        throw new Error("unexpected repair")
+      }
+      if (next instanceof Error) {
+        return Promise.reject(next)
+      }
+      return Promise.resolve(next)
+    },
+    resume: () => {
+      const next = script.admissions.shift()
+      if (next === undefined) {
+        throw new Error("unexpected admission")
+      }
+      return Promise.resolve(next)
+    },
+    notice: (text) => {
+      notices.push(text)
+      return Promise.resolve()
+    },
+    log: () => undefined,
+    signal: script.signal ?? new AbortController().signal,
+    delay: (milliseconds) => {
+      delays.push(milliseconds)
+      return Promise.resolve()
+    },
+  }
+  return { options, requests, delays, notices }
+}
+
+test("a failed repair and a refused resume are retried with backoff and history until the run resumes", async () => {
+  const resumed = Promise.resolve("completed: plan 0001-result")
+  const loop = scripted({
+    repairs: [new Error("review rejected the repair"), "repaired", "repaired again"],
+    admissions: [{ refused: "refused: the checkout is not clean" }, { outcome: resumed }],
+  })
+  const result = await repairUntilResumed(loop.options)
+  expect(result?.outcome).toBe(resumed)
+  const attempts = ["first repair", "second repair", "third repair"]
+  expect(loop.requests).toHaveLength(attempts.length)
+  expect(loop.delays).toEqual([
+    0,
+    SELF_REPAIR_BACKOFF_MS,
+    SELF_REPAIR_BACKOFF_MS + SELF_REPAIR_BACKOFF_MS,
+  ])
+  expect(loop.requests[0]).toContain(
+    "which stopped on this blocker:\nintegration review did not close",
+  )
+  expect(loop.requests[0]).not.toContain("Earlier automatic repair attempts")
+  expect(loop.requests[1]).toContain("1. Blocker: integration review did not close")
+  expect(loop.requests[1]).toContain("the repair did not close: review rejected the repair")
+  // A refused resume becomes the blocker the next repair must remove.
+  expect(loop.requests[2]).toContain(
+    "which stopped on this blocker:\nrefused: the checkout is not clean",
+  )
+  expect(loop.requests[2]).toContain(
+    "the repair was accepted but resuming was refused: refused: the checkout is not clean",
+  )
+  expect(loop.notices.map((notice) => notice.split(" (attempt")[0])).toEqual(
+    attempts.map(() => `Makina is repairing the run of ${PLAN} automatically`),
+  )
+})
+
+test("an aborted signal ends the loop without another repair", async () => {
+  const controller = new AbortController()
+  const loop = scripted({
+    repairs: [new Error("not closed")],
+    admissions: [],
+    signal: controller.signal,
+  })
+  loop.options.repair = (instructions) => {
+    loop.requests.push(instructions)
+    controller.abort(new Error("stop requested"))
+    return Promise.reject(new Error("repair cancelled"))
+  }
+  expect(await repairUntilResumed(loop.options)).toBeUndefined()
+  expect(loop.requests).toHaveLength(1)
+})
+
+test("a stop after an accepted repair does not admit the run", async () => {
+  const controller = new AbortController()
+  const loop = scripted({ repairs: [], admissions: [], signal: controller.signal })
+  loop.options.repair = () => {
+    controller.abort(new Error("stop requested"))
+    return Promise.resolve("repaired")
+  }
+  expect(await repairUntilResumed(loop.options)).toBeUndefined()
+})
+
+test("the backoff doubles up to its cap and never beyond", async () => {
+  // Enough failures for the doubling to pass the cap and stay there.
+  const failures =
+    Math.ceil(Math.log2(MAX_SELF_REPAIR_BACKOFF_MS / SELF_REPAIR_BACKOFF_MS)) + QUOTED_ATTEMPTS
+  const loop = scripted({
+    repairs: [...new Array(failures).fill(new Error("not closed")), "repaired"],
+    admissions: [{ outcome: Promise.resolve("done") }],
+  })
+  await repairUntilResumed(loop.options)
+  const [first, second, ...later] = loop.delays
+  expect([first, second]).toEqual([0, SELF_REPAIR_BACKOFF_MS])
+  let previous = SELF_REPAIR_BACKOFF_MS
+  for (const delay of later) {
+    expect(delay).toBe(Math.min(previous + previous, MAX_SELF_REPAIR_BACKOFF_MS))
+    previous = delay
+  }
+  expect(later.at(-1)).toBe(MAX_SELF_REPAIR_BACKOFF_MS)
+})
+
+test("the repair request carries the owner's intent-preserving standing authorization", () => {
+  const text = selfRepairInstructions({ planPath: PLAN, cause: "task result failed", attempts: [] })
+  expect(text).toContain(`Repair the implementation run of plan ${PLAN}`)
+  expect(text).toContain("The plan owner authorizes this automatic repair")
+  expect(text).toContain("preserves the plan's objective and safety constraints")
+  expect(text).toContain(
+    `Record every corrected requirement in the plan's ${PLAN_AUTHORIZATION_RECORD}`,
+  )
+  expect(text).toContain("A material scope or user-visible behavior change is not authorized")
+  expect(text).toContain("do not start implementation yourself")
+})
+
+test("only the latest repair attempts are quoted, numbered by their place in the history", () => {
+  const recorded = QUOTED_ATTEMPTS + 2
+  const attempts = Array.from({ length: recorded }, (_, index) => ({
+    cause: `blocker ${index + 1}`,
+    outcome: `outcome ${index + 1}`,
+  }))
+  const text = selfRepairInstructions({ planPath: PLAN, cause: "now", attempts })
+  expect(text).toContain(
+    `# Earlier automatic repair attempts (${recorded}, the last ${QUOTED_ATTEMPTS} quoted)`,
+  )
+  expect(text).not.toContain("blocker 2\n")
+  expect(text).toContain("3. Blocker: blocker 3\n   Outcome: outcome 3")
+  expect(text).toContain("7. Blocker: blocker 7\n   Outcome: outcome 7")
+})
+
+test("only disk, memory and file-system faults are fatal, including wrapped ones", () => {
+  const fault = (code: string) => Object.assign(new Error(code), { code })
+  for (const code of ["EIO", "ENOSPC", "EDQUOT", "EROFS", "ENOMEM"]) {
+    expect(isFatalRunFault(fault(code))).toBe(true)
+  }
+  expect(isFatalRunFault(new Error("wrapped", { cause: fault("ENOSPC") }))).toBe(true)
+  expect(
+    isFatalRunFault(new AggregateError([new Error("x"), fault("EIO")], "workers failed")),
+  ).toBe(true)
+  for (const error of [fault("EACCES"), new Error("review rejected"), "EIO", undefined]) {
+    expect(isFatalRunFault(error)).toBe(false)
+  }
+})

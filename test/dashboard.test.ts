@@ -679,6 +679,19 @@ test.each([
   expect((await loadDashboardPlans(root))[1]?.execution).toBe(execution)
 })
 
+test("labels a failed run whose automatic repair holds its lock as repairing, and its stop as requested", async () => {
+  const runDir = await useDashboardFixtures("repairing")
+  await rm(join(runDir, "run.lock"))
+  const path = join(runDir, "state.json")
+  const checkpoint = await Bun.file(path).json()
+  checkpoint.phase = "failed"
+  await writeFile(path, JSON.stringify(checkpoint))
+  await writeFile(join(runDir, "self-repair.lock"), JSON.stringify({ pid: process.pid }))
+  expect((await loadDashboardPlans(root))[1]?.execution).toBe("repairing")
+  await writeFile(join(runDir, "stop.requested"), "stop\n")
+  expect((await loadDashboardPlans(root))[1]?.execution).toBe("stop requested")
+})
+
 test("counts progress over runnable packets exactly like the footer", async () => {
   await useDashboardFixtures("gated")
   const tasks = join(root, "docs", "plans", "0001-add-widget", "tasks")

@@ -1,6 +1,13 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { liveApprovals, requestApprovalStop } from "./approvalControl.ts"
-import { factoryStateSlugs, loadCheckpoint, requestStop, runLockIsLive } from "./checkpoint.ts"
+import {
+  factoryStateSlugs,
+  loadCheckpoint,
+  requestStop,
+  runIsStoppable,
+  runLockIsLive,
+  selfRepairIsLive,
+} from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { tryRepositoryRoot } from "./git.ts"
 import { invokingLocation, registerMakinaCommands } from "./tuiCommand.ts"
@@ -304,7 +311,7 @@ function runMarker(
     label: plan.slug,
     detail: familyCauses.reduce(familyDetail, lockDetail(plan.slug, plan.lockError)),
     request: () => requestStop(root, plan.slug, "kill-switch"),
-    ended: async () => !(await runLockIsLive(root, plan.slug)),
+    ended: async () => !(await runIsStoppable(root, plan.slug)),
   }
 }
 
@@ -382,7 +389,7 @@ interface StopPlan {
 }
 
 /**
- * Runs whose lock is live or cannot be judged. Each lock is probed on its own,
+ * Runs whose lock, or whose automatic repair's lock, is live or cannot be judged. Each lock is probed on its own,
  * and a probe failure (corrupt, ownerless or unreadable lock) fails toward
  * stopping, so one bad lock can never keep the kill switch from interrupting
  * the remaining sessions and runs. A missing state directory means no runs; a
@@ -405,7 +412,8 @@ async function liveFactoryPlans(
   const probed = await Promise.all(
     slugs.map(async (slug): Promise<StopPlan | undefined> => {
       try {
-        return (await runLockIsLive(root, slug)) ? { slug } : undefined
+        const live = (await runLockIsLive(root, slug)) || (await selfRepairIsLive(root, slug))
+        return live ? { slug } : undefined
       } catch (error) {
         return { slug, lockError: errorMessage(error) }
       }

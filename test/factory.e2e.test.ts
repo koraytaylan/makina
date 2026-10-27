@@ -4680,12 +4680,12 @@ test("an amendment architect that edits outside the plan record fails closed unc
   // The refused edits are discarded, so the integration checkout is clean again.
   const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
   expect(await gitOk(integration, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
-  // A rerun's second escalation is refused the same way; smuggled edits never enter history.
+  // The failed run's rerun is a fresh campaign whose one escalation is refused the same way.
   const rerun = await h.run()
   expect(rerun).toContain("the architect changed paths outside the plan record")
   expect(
     (await loadCheckpoint(h.root, "0001-add-math-module"))?.integration?.amendmentAttempts,
-  ).toBe(2)
+  ).toBe(1)
   const subjects = await gitOk(h.root, ["log", "--all", "--format=%s"])
   expect(subjects).not.toContain("record architect-authorized amendment")
   expect(subjects).not.toContain("chore: preserve unaccepted interrupted integration edits")
@@ -7226,7 +7226,7 @@ test(
 )
 
 test(
-  "strictly converging rounds still stop at the hard integration ceiling, and a resume keeps it",
+  "strictly converging rounds stop at the hard integration ceiling, which a stopped run's resume keeps and a failed run's resets",
   async () => {
     // Every complete review reports one finding fewer and every fix commits, so
     // each round is productive and only the hard ceiling can end the loop.
@@ -7251,7 +7251,7 @@ test(
     })
     h.config.integrationReviewIterations = 1
     const ceiling = 4
-    const detail = `reached the ${ceiling}-round integration ceiling at ${ceiling} round(s) without ACCEPT; a fresh invocation does not reset this bound`
+    const detail = `reached the ${ceiling}-round integration ceiling at ${ceiling} round(s) without ACCEPT; resuming a stopped run keeps this bound, and only a failed run's resume starts a fresh campaign`
     const report = await h.run()
     expect(report).toStartWith("failed: integration review did not close")
     expect(report).toContain(detail)
@@ -7270,6 +7270,14 @@ test(
     expect(reviews).toBe(ceiling)
     expect(fixes).toBe(ceiling)
     expect(h.logs.some((line) => line.includes(`integration round ${ceiling + 1}`))).toBe(false)
+    // The rerun failed again; resuming that failed run starts a fresh campaign of the same ceiling.
+    expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("failed")
+    expect(await h.run()).toContain(detail)
+    expect(reviews).toBe(2 * ceiling)
+    expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.integration).toMatchObject({
+      rounds: ceiling,
+      amendmentAttempts: 0,
+    })
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

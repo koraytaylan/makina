@@ -27,9 +27,9 @@ model, never its work turns).
 | `/makina-plan <objective>` | Records the request and planning role in this chat, returning after admission; the main chat acknowledges and performs preflight itself, then calls `makina_plan` for discovery and authoring. Discovery proposes approach, plan count, boundaries, dependencies and material choices; only meaningful decisions pause for user input. Per-plan architects delegate every task packet to its own reviewer-role author; fresh independent architects resolve medium-or-higher findings in scoped plan reviews, then a separate high-level cross-plan review. One total `concurrency` cap covers all active workers, including nested packet authors; waiting architects release their slots. The host serializes scoped commits on each worker's behalf in a dedicated checkout on `plans/<one-to-three-word-slug>` (`-2`, `-3`, etc. on collisions), without switching or changing the user's checkout. Results return through the main chat's tool, never an idle child-only conversation. |
 | `/makina-approve <branch or N>` | Explicitly approves the entire reviewed batch: validates its exact reviewed commit, clean planning checkout, and all plan contracts, then prepares a squash commit in isolation and fast-forwards the configured `base_branch` checkout to it. Requires the invoking checkout to be clean and on that base branch; conflicts, changed review evidence, and numeric plan collisions refuse without modifying it. Retains the planning branch and worker commits; never implements or deletes an unapproved batch. With no argument, selects the only pending (unapproved) planning batch, since approved branches stay listed after approval; when none is pending, a lone retained approved batch reports its idempotent approval; otherwise the candidate branches are listed and the command is refused directly, without a background start. The proofs run as host-owned background work: the command returns once admitted, the report arrives in the invoking conversation when they settle, and `/makina-stop` or a plugin unload cancels them before anything lands. |
 | `/makina` | **TUI only**: opens the dashboard for published plans, pending planning batches, and legacy drafts; expand a plan to browse its documents and task packets. Pending plans show their planning branch and explicit approval command and cannot run before approval. |
-| `/makina-implement <plan-dir or N>` | Records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main coordinator acknowledges it and invokes the host-managed `makina_implement` tool, which starts the factory in the background and returns after admission; a role-and-task-ID-titled orchestrator runs each ready task, up to `concurrency`; titles show develop → gate → review → land → done (or failed), without plan slugs. Each task orchestrator delegates to nested developer/reviewer agents and can request read-only architect guidance; task results report upwards as they finish. The verified final report is delivered to the conversation when the run settles, so a tool-call or session interruption does not discard the run. Every review is independent; the host retains gates, retry caps, serialized landings, and integration review. The dashboard supports stopping and resuming. The plan must resolve to a published `docs/plans/NNNN-slug` record; any other directory in the checkout is refused before a lock, branch, or model turn. |
-| `/makina-stop` | **TUI only**: lists every relevant running session — the current conversation family plus the families that own live factory runs in this repository — asks for confirmation naming up to 20 of them and counting any others, then interrupts all of them immediately through the host cancellation API; it also writes stop markers for those runs so they record a stopped run instead of failing, and for any plan approval proving in the background so it lands nothing. Unrelated sessions and their subagents are excluded. No model turn is started. |
-| `/makina-stop-plan <plan>` | Requests an immediate stop for one specific Makina run without a dialog: the host writes the stop marker, interrupts active role turns and gates, and preserves landed work. Pass the plan explicitly; use `/makina-stop` for the interactive kill switch for relevant sessions. |
+| `/makina-implement <plan-dir or N>` | Records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main coordinator acknowledges it and invokes the host-managed `makina_implement` tool, which starts the factory in the background and returns after admission; a role-and-task-ID-titled orchestrator runs each ready task, up to `concurrency`; titles show develop → gate → review → land → done (or failed), without plan slugs. Each task orchestrator delegates to nested developer/reviewer agents and can request read-only architect guidance; task results report upwards as they finish. The verified final report is delivered to the conversation when the run settles, so a tool-call or session interruption does not discard the run; a run that fails is first repaired automatically and resumed (see "Automatic repair" below), so only a stop or a fatal disk, memory or file-system fault ends it unfinished. Every review is independent; the host retains gates, retry caps, serialized landings, and integration review. The dashboard supports stopping and resuming. The plan must resolve to a published `docs/plans/NNNN-slug` record; any other directory in the checkout is refused before a lock, branch, or model turn. |
+| `/makina-stop` | **TUI only**: lists every relevant running session — the current conversation family plus the families that own live factory runs in this repository — asks for confirmation naming up to 20 of them and counting any others, then interrupts all of them immediately through the host cancellation API; it also writes stop markers for those runs, including failed runs under automatic repair, so they record a stopped run instead of failing or being repaired again, and for any plan approval proving in the background so it lands nothing. Unrelated sessions and their subagents are excluded. No model turn is started. |
+| `/makina-stop-plan <plan>` | Requests an immediate stop for one specific Makina run, or the automatic repair of its failure, without a dialog: the host writes the stop marker, interrupts active role turns and gates, and preserves landed work. Pass the plan explicitly; use `/makina-stop` for the interactive kill switch for relevant sessions. |
 | `/makina-config` | **TUI only**: a short guided editor — base branch prompt, land strategy select, concurrency prompt — applied through the validated config editor. Zero model spend. In headless or non-TUI clients, ask the agent to change settings with the `makina_config` tool instead. |
 | `/makina-orchestrator-model` | **TUI only**: the same searchable model/variant selector, saving only `models.orchestrator`; this selects the model for task orchestrator subagents, and **Use main chat model** removes the override. |
 | `/makina-architect-model` | **TUI only**: a searchable, provider-grouped model selector, followed by a variant selector when applicable; saves only `models.architect` in `.makina/factory.toml`, without changing the main chat's model or making model calls. Choose **Use main chat model** to remove the override; Escape at either selector cancels without writing. Uses OpenCode's documented `ui.dialog.select()` and model catalog APIs, not its private `/models` picker. |
@@ -321,7 +321,9 @@ and a new independent review tree. A fix round counts as progress only when it
 commits and the fresh review's finding count strictly decreases with complete
 coverage; gate/record repairs and incomplete or invalid reviews do not count.
 Consecutive non-converging rounds are capped, and a hard total ceiling bounds all
-rounds across interruptions and resumes. A host-owned baseline recovery after
+rounds across interruptions and resumes after a stop; a failed run resumes after
+its repair with a fresh campaign, whose ceiling and amendment escalations restart
+while the reviewed head and open findings carry over. A host-owned baseline recovery after
 repair starts a fresh integration campaign because the approved contract changed;
 it does not carry the superseded campaign's rounds or findings forward.
 Reported plan/authority blockers, repeated/deadline task-gate failures and
@@ -358,7 +360,7 @@ with the amendment; any other edit outside the record is discarded without a
 corrective turn. A second
 plan blocker on the same task, a protected-record finding after the campaign's
 amendment escalations are spent, or an amendment still refused after that turn
-stops with evidence for authorized stopped-run repair. The plan owner may also authorize a broader correction through the repair
+fails the run with that evidence, and the run's automatic repair takes over. The plan owner may also authorize a broader correction through the repair
 workflow, where the host records the exact authorization and aligns the saved
 baseline. Implementation workers never edit a plan record directly: the host
 discards any such edit and treats the turn as a reported plan blocker, so it
@@ -475,6 +477,32 @@ attempts so a broken location cannot loop forever, but a run that kept working
 for ten minutes before the next unload starts that budget afresh, so
 independent reloads spread across a long run never exhaust it. Reload freely between runs
 or during one: the run resumes instead of being silently lost.
+
+**Automatic repair.** A run that settles failed — a task or integration budget
+spent, a refused or exhausted plan amendment, a gate or review the run could not
+close — is not reported as final. The host runs the same repair workflow as
+`/makina-repair` itself, without the main chat: a visible `Repair orchestrator`
+child of the invoking session drives a repair architect and a fresh independent
+review architect against the recorded blocker, under the plan owner's standing
+authorization to correct a contradictory, infeasible or erroneous requirement
+while preserving the plan's objective and safety constraints. Each correction is
+recorded in the plan's `AUTHORIZATION.md`; a material scope or user-visible
+behavior change is never authorized, so the repair picks the correction closest
+to the plan's objective. Once the review is accepted and the host's continuation
+proof passes, the run is admitted again with its plan and settings reloaded,
+failed tasks retry with fresh budgets and integration starts a fresh campaign.
+A repair that does not close, or a resume that is refused, is retried with the
+growing history of earlier attempts after a delay that doubles from one minute
+up to thirty minutes, and this repeats until the run settles any other way; only
+the final settlement is reported. The invoking conversation gets a notice for
+each attempt, and the location anchor stays held throughout. A fatal host fault
+(`EIO`, `ENOSPC`, `EDQUOT`, `EROFS` or `ENOMEM`) or an unreadable checkpoint
+ends the run as failed instead. `/makina-stop-plan`, the dashboard stop and the
+`/makina-stop` kill switch reach a run under repair through its self-repair lock
+and end the repair, reporting the failure and the stop. A plugin unload during a
+repair leaves an auto-resume marker, and the next plugin instance for the
+invoking conversation's location continues the repair rather than rerunning the
+failed run.
 
 `/makina-config` runs from the plugin's TUI entry (`src/tui.ts`, loaded via
 `tui.ts` beside `index.ts`): a base branch prompt, a land strategy select,

@@ -51,6 +51,9 @@ interface BackgroundRun {
  */
 export const UNLOAD_REASON = "plugin unloaded"
 
+/** Marker reason for a failed run whose automatic repair a host unload interrupted. */
+export const SELF_REPAIR_REASON = "automatic repair interrupted by a plugin unload"
+
 /**
  * Run time after which an unload no longer counts toward the previous reloads'
  * budget. The budget stops a location that unloads every resumed run from

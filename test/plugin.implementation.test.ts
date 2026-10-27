@@ -14,6 +14,7 @@ import {
   backgroundRunOutcome,
   clearAutoResumeMarker,
   readAutoResumeMarker,
+  SELF_REPAIR_REASON,
   trackBackgroundRun,
   writeAutoResumeMarker,
 } from "../src/backgroundRun.ts"
@@ -39,6 +40,7 @@ import type { SessionApi } from "../src/sessions.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
 import { bindVerification, clearVerification } from "../src/verification.ts"
+import { completeReport } from "./developerReport.ts"
 import { withEnv, withStateHome } from "./env.ts"
 import { initTestRepository, removeFixtures, scratchDirectories } from "./execution.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
@@ -46,6 +48,28 @@ import { runTaskModel } from "./taskModel.ts"
 import { pollUntil } from "./timing.ts"
 
 const scratch = scratchDirectories("makina-command-")
+
+/** Fast caps and a task proof no work can pass, so the run fails once its retries are spent. */
+const FAILING_PROOF_SETTINGS =
+  '[caps]\nagent_retries = 1\nagent_retry_backoff_ms = 1\ndeveloper_retries = 1\n[[gates]]\nname = "proof"\nscope = "task"\ncommand = "false"\n'
+/** The fixture's passable task proof. */
+const PASSING_PROOF_SETTINGS =
+  '[[gates]]\nname = "proof"\nscope = "task"\ncommand = "test -f src/result.ts"\n'
+/** An architecture record with the feasibility table an implementation-ready plan needs. */
+const READY_ARCHITECTURE =
+  "# Architecture\n\n## Invariants\n\nNone — no shared invariants.\n\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| result | One new module with no shared state | The baseline tree has no whitespace errors | baseline |\n\n## State\n\nNone — no state.\n\n## Untrusted inputs\n\nNone — no input.\n"
+/** An architecture record without a feasibility table, enough for every run except a repair. */
+const PLAIN_ARCHITECTURE =
+  "# Architecture\n\n## Invariants\n\nNone — no shared invariants.\n\n## State\n\nNone — no state.\n\n## Untrusted inputs\n\nNone — no input.\n"
+/** The baseline preflight an implementation-ready plan declares, matching {@link READY_ARCHITECTURE}. */
+const READY_PREFLIGHT = 'preflight_checks: [{name: baseline, command: "git diff --check"}]\n'
+/** Title of the coordinator every repair, automatic or requested, spawns. */
+const REPAIR_ORCHESTRATOR_TITLE = "Repair orchestrator: Makina repair"
+/** Title prefixes of the repair roles the coordinator drives; the host appends the model. */
+const REPAIR_ROLE_TITLES = [
+  ["Architect: Makina repair", "architect"],
+  ["Architect review: Makina repair", "reviewer"],
+] as const
 
 const EXPECTED_ROLE_CHILDREN = 4
 const RESULT_SLUG = "0001-result"
@@ -83,26 +107,23 @@ afterEach(async () => {
   if (root) await removeFixtures([root])
 })
 
-/** Real Git fixture with one approved packet and a host-run proof. */
-async function repository(): Promise<void> {
+/** Real Git fixture with one approved packet and a host-run proof, optionally with other factory settings. */
+async function repository(
+  settings = PASSING_PROOF_SETTINGS,
+  readiness = { preflight: "", architecture: PLAIN_ARCHITECTURE },
+): Promise<void> {
   root = await mkdtemp(join(tmpdir(), "makina-command-"))
   const plan = join(root, "docs/plans/0001-result")
   await mkdir(join(plan, "tasks"), { recursive: true })
   await mkdir(join(root, "src"))
   await mkdir(join(root, ".makina"))
   await writeFile(join(root, ".gitignore"), "/.makina/factory/\n")
-  await writeFile(
-    join(root, ".makina/factory.toml"),
-    'base_branch = "main"\n[[gates]]\nname = "proof"\nscope = "task"\ncommand = "test -f src/result.ts"\n',
-  )
+  await writeFile(join(root, ".makina/factory.toml"), `base_branch = "main"\n${settings}`)
   await writeFile(
     join(plan, "PLAN.md"),
-    '---\nobjective: Create the result module\ndepends_on: []\nstatus: todo\nchecks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [result], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Result\n',
+    `---\nobjective: Create the result module\ndepends_on: []\nstatus: todo\n${readiness.preflight}checks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [result], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Result\n`,
   )
-  await writeFile(
-    join(plan, "ARCHITECTURE.md"),
-    "# Architecture\n\n## Invariants\n\nNone — no shared invariants.\n\n## State\n\nNone — no state.\n\n## Untrusted inputs\n\nNone — no input.\n",
-  )
+  await writeFile(join(plan, "ARCHITECTURE.md"), readiness.architecture)
   await writeFile(join(plan, "STATUS.md"), "---\nstatus: todo\n---\nNot started\n")
   await writeFile(
     join(plan, "tasks/0101-result.md"),
@@ -147,6 +168,10 @@ class CommandSessions implements SessionApi {
   readonly removedAnchors: string[] = []
   /** When set, every anchor creation fails, as on a host refusing new sessions. */
   failAnchorCreation = false
+  /** Runs when a repair orchestrator is spawned, such as an automatic repair of a failed run. */
+  onRepair?: () => void | Promise<void>
+  /** Replies for repair architect and review architect turns; unset, they get the default reply. */
+  repairWorker?: (role: "architect" | "reviewer") => Promise<string>
   private readonly queuedNotices: string[] = []
   private readonly reportWaiters: Array<(text: string) => void> = []
   private readonly noticeWaiters: Array<() => void> = []
@@ -179,19 +204,22 @@ class CommandSessions implements SessionApi {
     return this.failAnchorCreation
   }
 
-  create(input?: Record<string, unknown>): Promise<{ id: string }> {
+  async create(input?: Record<string, unknown>): Promise<{ id: string }> {
     if (String(input?.title).endsWith(ANCHOR_TITLE_SUFFIX)) {
       this.anchors.push(input ?? {})
       if (this.anchorCreationUnavailable()) {
-        return Promise.reject(new Error("anchor creation unavailable"))
+        throw new Error("anchor creation unavailable")
       }
-      return Promise.resolve({ id: `anchor-${this.anchors.length}` })
+      return { id: `anchor-${this.anchors.length}` }
     }
     this.children.push(input ?? {})
+    if (String(input?.title).startsWith(REPAIR_ORCHESTRATOR_TITLE)) {
+      await this.onRepair?.()
+    }
     const id = `child-${this.children.length}`
     this.turns.set(id, [])
     this.directories.set(id, root)
-    return Promise.resolve({ id })
+    return { id }
   }
 
   get(
@@ -257,10 +285,13 @@ class CommandSessions implements SessionApi {
     if (!creation) throw new Error("missing child creation")
     const directory = this.directories.get(sessionId)
     if (!directory) throw new Error("missing effective child location")
-    let reply = '{"verdict":"ACCEPT","findings":[]}'
-    if (text.startsWith("You are the task orchestrator")) {
+    if (
+      text.startsWith("You are the task orchestrator") ||
+      String(creation.title).startsWith(REPAIR_ORCHESTRATOR_TITLE)
+    ) {
       return this.admitTaskActor(sessionId, text, String(input.id), messages)
     }
+    let reply = await this.repairReply(String(creation.title))
     if (text.startsWith("You are the factory developer")) {
       await this.onDevelop?.()
       await mkdir(join(directory, "src"), { recursive: true })
@@ -282,6 +313,15 @@ class CommandSessions implements SessionApi {
       content: [{ type: "text", text: reply }],
     })
     return { id }
+  }
+
+  /** A repair role's scripted reply, or the default acceptance for any other role. */
+  private repairReply(title: string): Promise<string> {
+    const role = REPAIR_ROLE_TITLES.find(([prefix]) => title.startsWith(prefix))?.[1]
+    if (role && this.repairWorker) {
+      return this.repairWorker(role)
+    }
+    return Promise.resolve('{"verdict":"ACCEPT","findings":[]}')
   }
 
   private admitTaskActor(
@@ -801,6 +841,119 @@ test("a run whose location cannot be anchored still completes and tells the conv
     ),
   )
   expect(api.anchors).toHaveLength(MAX_ANCHOR_STARTS)
+})
+
+test("a run that settles failed is repaired automatically in its conversation until a stop ends the repair", async () => {
+  // A proof no work can pass fails the run once its retries are spent.
+  await repository(FAILING_PROOF_SETTINGS)
+  const api = new CommandSessions()
+  const { tool } = await command(api)
+  let repairs = 0
+  api.onRepair = async () => {
+    repairs += 1
+    await requestStop(root, RESULT_SLUG, "dashboard")
+  }
+  expect(await executeFactory(tool)).toStartWith("failed:")
+  const notice = await api.waitForNoticeContaining("is repairing the run of docs/plans/0001-result")
+  expect(String(notice.description)).toContain("automatically (attempt 1)")
+  const report = await api.waitForReportContaining("Automatic repair stopped:")
+  expect(report).toContain("Makina factory report for docs/plans/0001-result:")
+  expect(report).toContain("failed:")
+  expect(repairs).toBe(1)
+  const repair = api.children.find((child) => String(child.title).startsWith("Repair orchestrator"))
+  expect(repair?.parentID).toBe("parent")
+  // The anchor held the location through the repair and was released only after it.
+  expect(api.removedAnchors).toEqual(["anchor-1"])
+})
+
+test("a manual start is refused while an automatic repair owns the failed run", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { tool } = await command(api)
+  const before = await gitOk(root, ["rev-parse", "HEAD"])
+  await mkdir(slugDir(root, RESULT_SLUG), { recursive: true })
+  await writeFile(
+    join(slugDir(root, RESULT_SLUG), "self-repair.lock"),
+    JSON.stringify({ pid: process.pid }),
+  )
+  expect(await executeFactory(tool)).toBe(
+    "Makina factory refused to start: makina is repairing the failed run of docs/plans/0001-result automatically and resumes it itself; stop the repair with /makina-stop-plan docs/plans/0001-result to take over",
+  )
+  expect(api.children).toEqual([])
+  expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)
+})
+
+test("a plugin reload during an automatic repair leaves a marker the next instance continues", async () => {
+  await repository(FAILING_PROOF_SETTINGS)
+  const api = new CommandSessions()
+  const { tool, dispose } = await command(api)
+  let repairs = 0
+  const unloaded = Promise.withResolvers<void>()
+  api.onRepair = () => {
+    repairs += 1
+    if (repairs === 1) {
+      // Unload asynchronously: the instance drains this very repair.
+      setTimeout(() => dispose().then(unloaded.resolve, unloaded.reject), 0)
+      return
+    }
+    return requestStop(root, RESULT_SLUG, "dashboard")
+  }
+  expect(await executeFactory(tool)).toStartWith("failed:")
+  await unloaded.promise
+  await api.waitForNoticeContaining("automatic repair of docs/plans/0001-result was interrupted")
+  expect(readAutoResumeMarker(root, RESULT_SLUG)?.reason).toBe(SELF_REPAIR_REASON)
+  expect(factoryReports(api)).toEqual([])
+  await command(api)
+  const report = await api.waitForReportContaining("Automatic repair stopped:")
+  // The next instance repaired the failed run instead of rerunning it.
+  expect(repairs).toBe(2)
+  expect(report).toContain("failed:")
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+})
+
+test("a failed run is repaired automatically, resumed, and reported once, when it completes", async () => {
+  await repository(FAILING_PROOF_SETTINGS, {
+    preflight: READY_PREFLIGHT,
+    architecture: READY_ARCHITECTURE,
+  })
+  const api = new CommandSessions()
+  const { tool, tools } = await command(api)
+  const recovery = tools.get("repair")
+  if (!recovery) {
+    throw new Error("repair tool missing")
+  }
+  api.repairWorker = async (role) => {
+    if (role === "reviewer") {
+      return JSON.stringify({
+        verdict: "ACCEPT",
+        findings: [],
+        targets: [RESULT_SLUG],
+        checks: [{ command: "git diff --check", exitCode: 0, output: "" }],
+      })
+    }
+    // The repair corrects the impossible proof in the local, ignored factory settings and
+    // preserves the failed task's work through the host's locked recovery.
+    await writeFile(
+      join(root, ".makina/factory.toml"),
+      `base_branch = "main"\n${PASSING_PROOF_SETTINGS}`,
+    )
+    await recovery.execute({ plan: "1" }, {
+      sessionID: "parent",
+      signal: new AbortController().signal,
+      progress: () => Promise.resolve(),
+    } as unknown as ToolContext)
+    return completeReport("Replaced the impossible task proof; the failed task's gate now passes.")
+  }
+  expect(await executeFactory(tool)).toStartWith("failed:")
+  const report = await api.waitForReportContaining("completed: plan 0001-result")
+  // The failure was repaired rather than reported; only the completed run is.
+  expect(factoryReports(api)).toEqual([report])
+  expect(
+    api.children.filter((child) => String(child.title).startsWith(REPAIR_ORCHESTRATOR_TITLE)),
+  ).toHaveLength(1)
+  expect(await Bun.file(join(root, "docs/plans/0001-result/STATUS.md")).text()).toContain(
+    "status: completed",
+  )
 })
 
 test("a dashboard stop request stops the background run and resume completes", async () => {
@@ -1910,15 +2063,9 @@ async function reviewedPlanningBranch(): Promise<void> {
   const plan = join(target, "PLAN.md")
   await writeFile(
     plan,
-    (await readFile(plan, "utf8")).replace(
-      "status: todo\n",
-      'status: todo\npreflight_checks: [{name: baseline, command: "git diff --check"}]\n',
-    ),
+    (await readFile(plan, "utf8")).replace("status: todo\n", `status: todo\n${READY_PREFLIGHT}`),
   )
-  await writeFile(
-    join(target, "ARCHITECTURE.md"),
-    "# Architecture\n\n## Invariants\n\nNone — no shared invariants.\n\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n|---|---|---|---|\n| result | One new module with no shared state | The baseline tree has no whitespace errors | baseline |\n\n## State\n\nNone — no state.\n\n## Untrusted inputs\n\nNone — no input.\n",
-  )
+  await writeFile(join(target, "ARCHITECTURE.md"), READY_ARCHITECTURE)
   const task = join(target, "tasks/0101-result.md")
   await writeFile(
     task,

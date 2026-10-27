@@ -204,6 +204,20 @@ test("writes a stop marker for a live factory run before interrupting sessions",
   expect(toast.message).toContain("stop requested for 0001-a")
 })
 
+test("writes a stop marker for a failed run under automatic repair, which holds no run lock", async () => {
+  const h = await fixture({ sessions: [], currentSessionID: "ses-a" })
+  const slugDir = join(h.root, ".makina", "factory", "0001-a")
+  await mkdir(slugDir, { recursive: true })
+  await writeFile(join(slugDir, "self-repair.lock"), `${JSON.stringify({ pid: process.pid })}\n`)
+  h.commands.get("makina.stop")?.run()
+  const toast = await within(h.completion, STOP_COMMAND)
+  expect(h.dialogs[0]?.message).toContain("Makina stop markers will be written for: 0001-a")
+  expect(await stopRequestReason(h.root, "0001-a")).toBe(
+    "stop requested from the /makina-stop kill switch",
+  )
+  expect(toast.message).toContain("stop requested for 0001-a")
+})
+
 test("names only the Makina runs when no relevant session is running", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],

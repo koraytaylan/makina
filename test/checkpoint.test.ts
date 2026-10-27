@@ -4,6 +4,7 @@ import { join } from "node:path"
 import process from "node:process"
 import {
   acquireLock,
+  acquireSelfRepairLock,
   CHECKPOINT_FILE,
   ensureGitignore,
   factoryDir,
@@ -21,6 +22,7 @@ import {
   STOP_SOURCES,
   type StopSource,
   saveCheckpoint,
+  selfRepairIsLive,
   slugDir,
   stopRequested,
   stopRequestPath,
@@ -466,6 +468,40 @@ test("a stop request needs a live run and refuses a crashed run's stale lock", a
   } finally {
     await release()
   }
+})
+
+test("a failed run's automatic repair is stoppable, and its stop survives the repair's recovery lock", async () => {
+  await fixture()
+  const releaseRepair = await acquireSelfRepairLock(root, "0001-a")
+  try {
+    await expect(acquireSelfRepairLock(root, "0001-a")).rejects.toThrow(
+      "an automatic repair appears active for plan '0001-a'",
+    )
+    await requestStop(root, "0001-a", "chat")
+    // The repair's own recovery takes the run lock; the stop meant for the repair is kept.
+    await (await acquireLock(root, "0001-a"))()
+    expect(await stopRequested(root, "0001-a")).toBe(true)
+  } finally {
+    await releaseRepair()
+  }
+  expect(await selfRepairIsLive(root, "0001-a")).toBe(false)
+  // Once the repair ended, a run lock clears the leftover marker as usual.
+  await (await acquireLock(root, "0001-a"))()
+  expect(await stopRequested(root, "0001-a")).toBe(false)
+  await expect(requestStop(root, "0001-a", "chat")).rejects.toThrow(
+    "no active Makina run for 0001-a",
+  )
+})
+
+test("releasing an automatic-repair lock never removes another holder's lock", async () => {
+  await fixture()
+  const stale = await acquireSelfRepairLock(root, "0001-a")
+  await stale()
+  const current = await acquireSelfRepairLock(root, "0001-a")
+  await stale()
+  expect(await selfRepairIsLive(root, "0001-a")).toBe(true)
+  await current()
+  expect(await selfRepairIsLive(root, "0001-a")).toBe(false)
 })
 
 test.each([

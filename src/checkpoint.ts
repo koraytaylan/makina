@@ -160,6 +160,11 @@ function runLockPath(root: string, slug: string): string {
   return join(slugDir(root, slug), "run.lock")
 }
 
+/** Lock a failed run's automatic repair holds, so stop routes can reach it without a run lock. */
+function selfRepairLockPath(root: string, slug: string): string {
+  return join(slugDir(root, slug), "self-repair.lock")
+}
+
 /**
  * Kill-switch marker for one run. The run-control stop monitor polls it and
  * immediately interrupts every role session through the host cancellation API;
@@ -197,20 +202,19 @@ const UNATTRIBUTED_STOP_SOURCE = "an unattributed stop marker"
 const STOP_REASON_PREFIX = "stop requested from "
 
 /**
- * Write the kill-switch marker for a live run so its stop monitor interrupts
- * every session at once; the marker records which route requested the stop.
+ * Write the kill-switch marker for a live run, or a failed run under automatic
+ * repair, so its stop monitor interrupts every session at once; the marker
+ * records which route requested the stop.
  * It is replaced atomically through a sibling temporary file, so a concurrent
  * poll sees either no marker or a complete one and never credits a stop to an
  * unattributed, half-written marker.
  * A lock whose liveness cannot be decided (corrupt or ownerless) fails toward
  * stopping: the marker is still written, which is safe because a fresh run
  * clears any leftover marker when it acquires the lock.
- * @throws {Error} When no live run owns the lock, including a crashed run's stale lock.
+ * @throws {Error} When no live run or automatic repair owns the plan, including a crashed run's stale lock.
  */
 export async function requestStop(root: string, slug: string, source: StopSource): Promise<void> {
-  // An indeterminate lock may still belong to a running factory, so it must stay stoppable.
-  const live = await runLockIsLive(root, slug).catch(() => true)
-  if (!live) {
+  if (!(await runIsStoppable(root, slug))) {
     const stale = await stat(runLockPath(root, slug)).then(
       () => ` (stale lock at ${runLockPath(root, slug)})`,
       () => "",
@@ -593,9 +597,13 @@ export async function acquireLock(root: string, slug: string): Promise<() => Pro
         `a makina run appears active for plan '${slug}'; if it crashed, remove ${lockPath}`,
       )
     }
-    // No live run owns the lock, so any marker is a leftover; clear it before the
-    // lock becomes visible so a stop requested against this run always survives.
-    await clearStopRequest(root, slug)
+    // No live run owns the lock, so any marker is a leftover unless an automatic
+    // repair, which takes this lock for its recovery, is the marker's target;
+    // clear it before the lock becomes visible so a stop requested against this
+    // run always survives.
+    if (!(await selfRepairIsLive(root, slug).catch(() => true))) {
+      await clearStopRequest(root, slug)
+    }
     await rm(lockPath, { force: true })
     await writeFile(lockPath, `${JSON.stringify({ pid: process.pid, at: Date.now(), token })}\n`, {
       flag: "wx",
@@ -646,8 +654,55 @@ export function parseLockOwner(text: string): LockOwner {
  * @throws {LockHeldError} Always for a lock at or past the stale age with no parsable owner
  *   pid, naming whether its JSON failed to parse or it names no valid pid, so callers fail closed.
  */
-export async function runLockIsLive(root: string, slug: string): Promise<boolean> {
-  const path = runLockPath(root, slug)
+export function runLockIsLive(root: string, slug: string): Promise<boolean> {
+  return lockIsLive(runLockPath(root, slug))
+}
+
+/** Whether a failed run's automatic repair holds its lock, judged as {@link runLockIsLive} judges a run lock. */
+export function selfRepairIsLive(root: string, slug: string): Promise<boolean> {
+  return lockIsLive(selfRepairLockPath(root, slug))
+}
+
+/**
+ * Whether a stop can reach the plan: its run or its automatic repair is live.
+ * A lock whose liveness cannot be decided may still belong to either, so it
+ * counts as stoppable.
+ */
+export async function runIsStoppable(root: string, slug: string): Promise<boolean> {
+  const live = await Promise.all([
+    runLockIsLive(root, slug).catch(() => true),
+    selfRepairIsLive(root, slug).catch(() => true),
+  ])
+  return live.includes(true)
+}
+
+/**
+ * Hold the automatic-repair lock of a failed run until the returned release;
+ * the release removes only this holder's lock.
+ * @throws {LockHeldError} When another automatic repair of the plan is live.
+ */
+export async function acquireSelfRepairLock(
+  root: string,
+  slug: string,
+): Promise<() => Promise<void>> {
+  const path = selfRepairLockPath(root, slug)
+  if (await selfRepairIsLive(root, slug)) {
+    throw new LockHeldError(
+      `an automatic repair appears active for plan '${slug}'; if it crashed, remove ${path}`,
+    )
+  }
+  const token = crypto.randomUUID()
+  await mkdir(slugDir(root, slug), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  await writeFileAtomic(path, `${JSON.stringify({ pid: process.pid, at: Date.now(), token })}\n`)
+  return async () => {
+    const owner = await readFile(path, "utf8").catch(() => "")
+    if (owner.includes(token)) {
+      await rm(path, { force: true })
+    }
+  }
+}
+
+async function lockIsLive(path: string): Promise<boolean> {
   const info = await unlessMissing(stat(path))
   if (!info) return false
   const text = await unlessMissing(readFile(path, "utf8"))

@@ -16,17 +16,20 @@ import {
   clearAutoResumeMarker,
   drainBackgroundRuns,
   readAutoResumeMarker,
+  SELF_REPAIR_REASON,
   trackBackgroundRun,
   UNLOAD_REASON,
   writeAutoResumeMarker,
 } from "./backgroundRun.ts"
 import {
+  acquireSelfRepairLock,
   factoryStateSlugs,
   INVALID_CHECKPOINT_REFUSAL,
   LockHeldError,
   loadCheckpoint,
   requestStop,
   runLockIsLive,
+  selfRepairIsLive,
   stopRequested,
 } from "./checkpoint.ts"
 import {
@@ -81,6 +84,9 @@ import { isPlainRecord } from "./record.ts"
 import { recoverFactoryRun } from "./recover.ts"
 import { RepairAgents } from "./repairAgent.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
+import { parentAbortCause, startStopMonitor } from "./runControl.ts"
+import { isFatalRunFault, repairUntilResumed, type SelfRepairAdmission } from "./selfRepair.ts"
+import { REPEAT, repeatSequentially } from "./sequential.ts"
 import {
   admitSessionPrompt,
   boundedHostRequest,
@@ -103,6 +109,9 @@ import {
 
 type ModelLookup = (ref: ModelRef, directory: string, signal?: AbortSignal) => Promise<boolean>
 type Log = (message: string) => void
+/** Leading word of a failed run's report. */
+const FAILED_REPORT_PREFIX = "failed: "
+
 /** Host-reload auto-resume attempts per run; at this count the next instance reports manual resume instead. */
 export const MAX_AUTO_RESUME_ATTEMPTS = 3
 /** Lock polls while an unloaded predecessor drains; about 100 s in total with the backoff below. */
@@ -282,6 +291,8 @@ interface AutoResumeScope {
   log: Log
   /** Plugin lifetime; ending it abandons waits and admissions but never clears a saved marker. */
   lifetime: PluginLifetime
+  /** Repairs a resumed run that settles failed, as for any background run. */
+  repairs: RepairAgents
   /** Backoff budget for a predecessor's still-held run lock. */
   lockWait: LockWaitBudget
 }
@@ -409,7 +420,7 @@ async function canonicalDirectory(directory: string): Promise<string> {
  * like a refusal the factory returns, and anything else is a failure.
  */
 function resumeFailureCause(message: string): string {
-  return isRefusal(message) ? asRefusal(message) : `failed: ${message}`
+  return isRefusal(message) ? asRefusal(message) : `${FAILED_REPORT_PREFIX}${message}`
 }
 
 /** The resumable checkpoint most recently loaded for one resume, kept for its failure notice. */
@@ -613,6 +624,12 @@ async function startResumedRun(
     { api, log, root, invokingSessionID },
     checkpoint.planDir,
   )
+  if (checkpoint.phase === "failed") {
+    // An unload interrupted this failed run's automatic repair: continue the repair, not the run.
+    clearAutoResumeMarker(root, slug)
+    deliverRunReport(dependencies, Promise.resolve(failedRunReport(checkpoint)), input)
+    return "started"
+  }
   const admission = await admitBackgroundRun({
     lifetime: input.lifetime,
     lookup: input.lookup,
@@ -625,7 +642,7 @@ async function startResumedRun(
     // marker; its interruption notice, or its final report when no resume is
     // pending, still reaches the conversation. Without an outcome nothing ran.
     if (admission.outcome) {
-      deliverRunReport(dependencies, admission.outcome)
+      deliverRunReport(dependencies, admission.outcome, input)
     }
     return "abandoned"
   }
@@ -646,13 +663,15 @@ async function startResumedRun(
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
-  deliverRunReport(dependencies, admission.outcome)
+  deliverRunReport(dependencies, admission.outcome, input)
   return "started"
 }
 
 /**
  * Deliver a background run's settled outcome to its invoking conversation as
- * the framed final report. A run a host unload stopped with a recorded resume
+ * the framed final report. A run that settles failed is not final: it is
+ * repaired automatically and admitted again (see `superviseRun`) until it
+ * settles any other way, and only that last settlement is reported. A run a host unload stopped with a recorded resume
  * marker, a remaining reload budget and an auto-resumable checkpoint is not
  * final: the conversation gets one informational interruption notice keeping
  * the stop cause and progress, and the auto-resumed run delivers the final
@@ -663,7 +682,11 @@ async function startResumedRun(
  * and with it this run, and a background run has no executing session of its own
  * there; the anchor is released at settlement.
  */
-function deliverRunReport(deps: RunDependencies, outcome: Promise<string>): void {
+function deliverRunReport(
+  deps: RunDependencies,
+  outcome: Promise<string>,
+  supervision: RunSupervision,
+): void {
   const { api, log, root } = deps
   const { relPath: planPath, slug } = deps.plan
   const notify = notifier(api, deps.invokingSessionID)
@@ -679,15 +702,28 @@ function deliverRunReport(deps: RunDependencies, outcome: Promise<string>): void
       ignoreRejection(notify.notice(anchorFailureNotice(planPath, message)))
     },
   })
-  const settled = async (text: string): Promise<void> => {
-    // Read before awaiting: the owning instance's drain forgets the run once it settles.
-    const attempts = backgroundRunResumeAttempts(backgroundRunKey(root, slug), outcome)
+  const settled = async (settlement: RunSettlement): Promise<void> => {
     await stopAnchor()
-    if (await awaitsAutoResume({ root, slug, attempts, log })) {
-      await notify.notice(autoResumePendingNotice(planPath, slug, text))
+    if (settlement.repair?.kind === "unloaded") {
+      await notify.notice(selfRepairUnloadedNotice(planPath))
       return
     }
-    await notify.report(`Makina factory report for ${planPath}:\n\n${text}`)
+    let stopped = ""
+    if (settlement.repair?.kind === "stopped") {
+      stopped = `\n\nAutomatic repair stopped: ${settlement.repair.reason}`
+    }
+    if ("error" in settlement) {
+      await notify.report(
+        `Makina factory failed for ${planPath}: ${errorMessage(settlement.error)}${stopped}`,
+      )
+      return
+    }
+    const { attempts } = settlement
+    if (await awaitsAutoResume({ root, slug, attempts, log })) {
+      await notify.notice(autoResumePendingNotice(planPath, slug, settlement.text))
+      return
+    }
+    await notify.report(`Makina factory report for ${planPath}:\n\n${settlement.text}${stopped}`)
     // This final report already carries the manual-resume advice, so the next
     // instance's exhausted-budget notice would repeat it; a failed delivery
     // above keeps the marker so that notice remains the fallback.
@@ -696,13 +732,195 @@ function deliverRunReport(deps: RunDependencies, outcome: Promise<string>): void
     }
   }
   ignoreRejection(
-    outcome
-      .then(settled, async (error) => {
+    superviseRun(deps, outcome, supervision)
+      .then(settled)
+      .catch(async (error: unknown) => {
         await stopAnchor()
-        return notify.report(`Makina factory failed for ${planPath}: ${errorMessage(error)}`)
-      })
-      .catch((error) => log(`makina background report delivery failed: ${errorMessage(error)}`)),
+        log(`makina background report delivery failed: ${errorMessage(error)}`)
+      }),
   )
+}
+
+/** Plugin capabilities that repair a failed run and admit it again. */
+type RunSupervision = Pick<PluginWorkflows, "lookup" | "lifetime" | "repairs">
+
+/** How the automatic repair of a failed run ended without resuming it. */
+type RepairEnd = { kind: "stopped"; reason: string } | { kind: "unloaded" }
+
+/**
+ * A run's settled outcome, with the reload attempts its unload marker recorded,
+ * read in the same tick as the settlement because the owning instance's drain
+ * forgets the run once it settles; `repair` names an automatic repair that a
+ * stop or unload ended before it could resume the run.
+ */
+type RunSettlement = ({ text: string } | { error: unknown }) & {
+  attempts: number | undefined
+  repair?: RepairEnd
+}
+
+/** Await one run's outcome, reading its reload attempts as it settles. */
+function settleRun(deps: RunDependencies, outcome: Promise<string>): Promise<RunSettlement> {
+  const key = backgroundRunKey(deps.root, deps.plan.slug)
+  const attempts = (): number | undefined => backgroundRunResumeAttempts(key, outcome)
+  return outcome.then(
+    (text) => ({ text, attempts: attempts() }),
+    (error: unknown) => ({ error, attempts: attempts() }),
+  )
+}
+
+/**
+ * Await the run and, whenever it settles failed, repair it automatically and
+ * admit it again, until a run settles any other way or a stop, unload or fatal
+ * host fault ends the repair; resolves with the settlement to report.
+ */
+function superviseRun(
+  deps: RunDependencies,
+  outcome: Promise<string>,
+  supervision: RunSupervision,
+): Promise<RunSettlement> {
+  let current = outcome
+  return repeatSequentially(async (): Promise<RunSettlement | typeof REPEAT> => {
+    const settlement = await settleRun(deps, current)
+    const cause = await selfRepairCause(deps, settlement)
+    if (cause === undefined) {
+      return settlement
+    }
+    const repaired = await repairFailedRun(deps, cause, supervision)
+    if ("kind" in repaired) {
+      return { ...settlement, repair: repaired }
+    }
+    current = repaired.outcome
+    return REPEAT
+  })
+}
+
+/**
+ * The blocker of a run that settled failed, which an automatic repair must
+ * remove; `undefined` for any other settlement, a fatal host fault, or a
+ * checkpoint that cannot be read, whose report is final.
+ */
+async function selfRepairCause(
+  deps: RunDependencies,
+  settlement: RunSettlement,
+): Promise<string | undefined> {
+  if ("error" in settlement && isFatalRunFault(settlement.error)) {
+    return undefined
+  }
+  try {
+    const checkpoint = await loadCheckpoint(deps.root, deps.plan.slug)
+    if (checkpoint?.phase !== "failed") {
+      return undefined
+    }
+    if (checkpoint.failureReason !== undefined) {
+      return checkpoint.failureReason
+    }
+    if ("error" in settlement) {
+      return errorMessage(settlement.error)
+    }
+    return settlement.text
+  } catch (error) {
+    deps.log(`makina could not read the failed run of ${deps.plan.slug}: ${errorMessage(error)}`)
+    return undefined
+  }
+}
+
+/**
+ * Repair a failed run until an admission resumes it, under the plan's
+ * kill-switch marker and the plugin lifetime, holding the plan's self-repair
+ * lock so stop routes reach the repair. An unload leaves a resume marker so the
+ * next makina load continues the repair.
+ */
+async function repairFailedRun(
+  deps: RunDependencies,
+  cause: string,
+  supervision: RunSupervision,
+): Promise<{ outcome: Promise<string> } | RepairEnd> {
+  const { api, log, root, invokingSessionID } = deps
+  const { slug, relPath: planPath } = deps.plan
+  const { lifetime, repairs } = supervision
+  let release: () => Promise<void>
+  try {
+    release = await acquireSelfRepairLock(root, slug)
+  } catch (error) {
+    return { kind: "stopped", reason: errorMessage(error) }
+  }
+  const monitor = startStopMonitor({
+    root,
+    slug,
+    api,
+    sessions: new Set(),
+    parentSignal: lifetime.signal,
+    log,
+  })
+  try {
+    const resumed = await repairUntilResumed({
+      planPath,
+      cause,
+      repair: (instructions, signal) =>
+        repairs.repairAutomatically(root, invokingSessionID, instructions, signal),
+      resume: () => resumeRepairedRun(deps, supervision),
+      notice: (text) => notifier(api, invokingSessionID).notice(text),
+      log,
+      signal: monitor.controller.signal,
+      delay: abortableDelay,
+    })
+    if (resumed) {
+      return resumed
+    }
+    if (lifetime.signal.aborted) {
+      const marker = { at: Date.now(), attempts: 1, reason: SELF_REPAIR_REASON }
+      if (!writeAutoResumeMarker(root, slug, marker)) {
+        log(`makina could not record the self-repair resume marker for ${slug}`)
+      }
+      return { kind: "unloaded" }
+    }
+    return { kind: "stopped", reason: parentAbortCause(monitor.controller.signal.reason) }
+  } finally {
+    monitor.dispose()
+    await release().catch((error: unknown) =>
+      log(`makina could not release the self-repair lock of ${slug}: ${errorMessage(error)}`),
+    )
+  }
+}
+
+/** Admit a repaired run again with its plan and settings reloaded, since the repair may have amended them. */
+async function resumeRepairedRun(
+  deps: RunDependencies,
+  supervision: RunSupervision,
+): Promise<SelfRepairAdmission> {
+  try {
+    const dependencies = await runDependencies(deps, deps.plan.relPath)
+    const admission = await admitBackgroundRun({ ...supervision, dependencies })
+    switch (admission.kind) {
+      case "started":
+        return { outcome: admission.outcome }
+      case "refused":
+        return { refused: admission.message }
+      case "failed":
+        return { refused: errorMessage(admission.error) }
+      default:
+        if (admission.outcome) {
+          return { outcome: admission.outcome }
+        }
+        return { refused: "the repaired run was cancelled before admission" }
+    }
+  } catch (error) {
+    return { refused: errorMessage(error) }
+  }
+}
+
+/** The report a failed run settled with, rebuilt from its checkpoint for a repair resumed after a reload. */
+function failedRunReport(checkpoint: Checkpoint): string {
+  const cause = checkpoint.failureReason ?? "the run failed"
+  if (cause.startsWith(FAILED_REPORT_PREFIX)) {
+    return cause
+  }
+  return `${FAILED_REPORT_PREFIX}${cause}`
+}
+
+/** The notice for a failed run whose automatic repair a host unload interrupted. */
+function selfRepairUnloadedNotice(planPath: string): string {
+  return `Makina's automatic repair of ${planPath} was interrupted by a host plugin reload; the next makina load of this repository continues repairing and resuming it.`
 }
 
 /**
@@ -838,18 +1056,22 @@ async function noticeResumeNotStarted(
     .catch((error) => log(`makina auto-resume notice failed: ${errorMessage(error)}`))
 }
 
-/** A saved run is resumable only when a host unload, not a user stop, interrupted it. */
+/**
+ * A saved run is resumable only when a host unload, not a user stop,
+ * interrupted it: the run itself, or the automatic repair of its failure.
+ */
 async function resumableCheckpoint(
   root: string,
   slug: string,
 ): Promise<ResumableCheckpoint | undefined> {
   const checkpoint = await loadCheckpoint(root, slug)
-  if (
-    !checkpoint?.invokingSessionID ||
-    checkpoint.phase === "landed" ||
-    !isUnloadStopCause(checkpoint.stopReason)
-  )
+  const interrupted =
+    isUnloadStopCause(checkpoint?.stopReason) ||
+    (checkpoint?.phase === "failed" &&
+      readAutoResumeMarker(root, slug)?.reason === SELF_REPAIR_REASON)
+  if (!checkpoint?.invokingSessionID || checkpoint.phase === "landed" || !interrupted) {
     return undefined
+  }
   return checkpoint as ResumableCheckpoint
 }
 
@@ -1404,7 +1626,10 @@ function addTaskTool(editor: ToolEditor, api: SessionApi): void {
 const UNFRAMED_INTERRUPTION = `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}`
 
 /** Host capabilities the implementation tool binds to each run. */
-type ImplementDependencies = Pick<PluginWorkflows, "lookup" | "log" | "api" | "lifetime">
+type ImplementDependencies = Pick<
+  PluginWorkflows,
+  "lookup" | "log" | "api" | "lifetime" | "repairs"
+>
 
 /**
  * Execute inside the host's model/tool lifecycle, not inside the command's HTTP
@@ -1439,6 +1664,14 @@ async function implementTool(
       content: `Makina factory report for ${planPath}:\n\n${text}`,
     })
     if (execution.signal.aborted) return framed(INTERRUPTED_BEFORE_START)
+    // An automatic repair resumes the run itself; a second start would race it.
+    if (await selfRepairIsLive(root, deps.plan.slug).catch(() => true)) {
+      return failedStart(
+        new Error(
+          `refused: makina is repairing the failed run of ${planPath} automatically and resumes it itself; stop the repair with /makina-stop-plan ${planPath} to take over`,
+        ),
+      )
+    }
     await execution.progress({ status: "running", plan: planPath })
     const admission = await admitBackgroundRun({
       lifetime,
@@ -1456,7 +1689,7 @@ async function implementTool(
       default:
         break
     }
-    deliverRunReport(deps, admission.outcome)
+    deliverRunReport(deps, admission.outcome, dependencies)
     return {
       content: `Makina implementation started in the background for ${planPath}; progress stays visible in the Makina dashboard, where the run can be stopped immediately. The verified final report will arrive in this conversation when the run settles.`,
     }

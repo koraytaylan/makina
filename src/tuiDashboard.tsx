@@ -1448,7 +1448,11 @@ async function requestDashboardRun(
 
 /** A stop marker is useful while a run is live or its lock owner cannot be verified. */
 function canRequestStop(plan: DashboardPlan | undefined): boolean {
-  return plan?.execution === "running" || plan?.execution === "lock unverified"
+  return (
+    plan?.execution === "running" ||
+    plan?.execution === "repairing" ||
+    plan?.execution === "lock unverified"
+  )
 }
 
 /** Why `plan` cannot be run from the dashboard, or undefined when a run may be requested. */

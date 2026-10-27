@@ -267,7 +267,10 @@ reviewers must check these manually:
   repair authorized by the user, preserving the objective and safety constraints
   and recording the original contradiction, source-backed correction and
   executable evidence; material scope or user-visible behavior changes still
-  require explicit approval.
+  require explicit approval. The automatic repair of a failed run carries the
+  plan owner's standing authorization for exactly such objective- and
+  safety-preserving corrections, stated in its request, and never for a
+  material scope or user-visible behavior change.
 - Readiness is an evidence-backed decision, never a claim that arbitrary future
   code or environments are infallible; fail closed when required evidence is
   absent or red.
@@ -444,8 +447,11 @@ reviewers must check these manually:
   reports strictly fewer blocking findings than any earlier complete review's
   best; a no-change fix, incomplete review, or gate or record repair round counts
   as stalled.
-- A resume continues at the next round; repeated non-converging rounds or the
-  ceiling fails closed.
+- A resume after a stop continues at the next round; repeated non-converging
+  rounds or the ceiling fails the run closed. A failed run resumes only as a
+  fresh integration campaign (after its repair, or a manual retry): its round
+  ceiling and amendment escalations restart, while the reviewed head and open
+  findings carry over.
 
 ## Safety: runs, stops and resume
 
@@ -457,13 +463,23 @@ reviewers must check these manually:
   or a plugin unload aborts active role work.
 - The dashboard and interactive `/makina-stop` kill switch confirm the relevant
   named running sessions (current family plus live run families, read after the
-  dialog), write their stop markers (`/makina-stop` also writes the stop markers
+  dialog), write their stop markers (a run is live while its run lock or its
+  automatic repair's self-repair lock is) (`/makina-stop` also writes the stop markers
   of every plan approval proving in the background, `requestApprovalStop`), then
   interrupt every session immediately through the host cancellation API.
 - On any stop marker the host aborts the run signal before awaiting any
   interrupt, interrupts every tracked session immediately through the host
   cancellation API, cancels gates and aborts prompts.
-- `/makina-stop-plan` targets only one run.
+- `/makina-stop-plan` targets only one run, or the automatic repair of its
+  failure.
+- A run that settles failed is not final: while holding the plan's self-repair
+  lock, the host repairs it through the repair workflow (fresh repair architect,
+  independent review, host continuation proof) and admits it again, retrying an
+  unclosed repair or refused resume with its attempt history and a doubling,
+  capped delay until the run settles any other way. Only its stop marker, a
+  plugin unload (whose resume marker makes the next instance continue the
+  repair) or a fatal host fault (`EIO`, `ENOSPC`, `EDQUOT`, `EROFS`, `ENOMEM`)
+  ends that loop, and a manual start is refused while the lock is held.
 - Never defer a stop to a scheduler boundary.
 - When a stop or abort route is added, update the stop-marker writers and
   kill-switch surfaces in the bullets beginning "An implementation run is

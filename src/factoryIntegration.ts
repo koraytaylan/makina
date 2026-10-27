@@ -29,7 +29,7 @@ function integrationBudgetFailure(
   if (progress.rounds >= ceiling) {
     return {
       ok: false,
-      detail: `reached the ${ceiling}-round integration ceiling at ${progress.rounds} round(s) without ACCEPT; a fresh invocation does not reset this bound`,
+      detail: `reached the ${ceiling}-round integration ceiling at ${progress.rounds} round(s) without ACCEPT; resuming a stopped run keeps this bound, and only a failed run's resume starts a fresh campaign`,
     }
   }
   if (progress.stalled >= noProgressCap) {

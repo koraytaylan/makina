@@ -105,6 +105,48 @@ export class RepairAgents {
     }
   }
 
+  /**
+   * Run one repair for a failed implementation run without the main chat: the
+   * coordinator is spawned under `parentId` and driven here exactly as
+   * `feedback` drives it, so only host-verified acceptance resolves. `signal`
+   * (a stop or unload) cancels the repair.
+   * @throws {Error} When a repair is already pending in that conversation, or the repair did not close.
+   */
+  async repairAutomatically(
+    root: string,
+    parentId: string,
+    instructions: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    this.shutdown.signal.throwIfAborted()
+    if (this.runs.has(parentId)) {
+      throw new Error("refused: a repair subagent is already pending in this conversation")
+    }
+    const run: RepairRun = {
+      root,
+      prompt: { text: instructions },
+      busy: false,
+      cancellation: new AbortController(),
+    }
+    this.runs.set(parentId, run)
+    const cancel = (): void => run.cancellation.abort()
+    signal.addEventListener("abort", cancel, { once: true })
+    try {
+      try {
+        if (signal.aborted) {
+          cancel()
+        }
+        run.cancellation.signal.throwIfAborted()
+        await this.spawn(parentId, run)
+      } catch (error) {
+        throw await this.cleanupFailure(parentId, run, error)
+      }
+      return await this.feedback(parentId, signal)
+    } finally {
+      signal.removeEventListener("abort", cancel)
+    }
+  }
+
   private async spawn(parentId: string, run: RepairRun): Promise<void> {
     const config = await loadFactoryConfig(run.root)
     // Review passes run on the architect model; the factory reviewer override does not apply.

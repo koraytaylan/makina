@@ -5,6 +5,7 @@ import {
   loadCheckpoint,
   PLANNING_BRANCH_PREFIX,
   runLockIsLive,
+  selfRepairIsLive,
   stopRequested,
 } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
@@ -68,6 +69,7 @@ export interface DashboardFile {
  * liveness, the checkpoint phase and the cooperative stop marker. `unverified`
  * means a run lock exists whose owner cannot be determined; like the host's
  * lock acquisition, displays treat it as possibly live (fail closed).
+ * `repairing` is a failed run whose automatic repair holds its self-repair lock.
  */
 export type RunState =
   | "running"
@@ -75,6 +77,7 @@ export type RunState =
   | "stopping"
   | "stopped"
   | "failed"
+  | "repairing"
   | "landed"
   | "interrupted"
   | "unverified"
@@ -86,6 +89,7 @@ export const RUN_STATE_LABELS = {
   stopping: "stop requested",
   stopped: "stopped",
   failed: "failed",
+  repairing: "repairing",
   landed: "complete",
   interrupted: "interrupted",
   unverified: "lock unverified",
@@ -382,6 +386,12 @@ export async function observeRunState(
     return { state: checkpoint?.phase === "integrating" ? "integrating" : "running" }
   }
   const phase = checkpoint?.phase
+  if (phase === "failed" && (await selfRepairIsLive(root, slug).catch(() => true))) {
+    if (await stopRequested(root, slug)) {
+      return { state: "stopping" }
+    }
+    return { state: "repairing" }
+  }
   if (phase === "stopped" || phase === "failed" || phase === "landed") {
     return { state: phase }
   }
@@ -391,7 +401,10 @@ export async function observeRunState(
 /** True when a run may still be active, so starting another is refused. */
 export function executionMayBeLive(execution: RunStateLabel): boolean {
   return (
-    execution === "running" || execution === "stop requested" || execution === "lock unverified"
+    execution === "running" ||
+    execution === "repairing" ||
+    execution === "stop requested" ||
+    execution === "lock unverified"
   )
 }
 
