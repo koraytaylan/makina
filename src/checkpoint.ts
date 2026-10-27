@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs"
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 import process from "node:process"
+import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
   isMissingFileError,
@@ -100,14 +101,17 @@ export function factoryDir(root: string): string {
 }
 
 /**
- * Directory names under the factory state directory, in listing order. Only a
+ * Directory names under the factory state directory, in code-unit order. Only a
  * missing state directory yields none; any other listing failure is rethrown so
  * repair scoping and record snapshots fail closed.
  * @throws {Error} When the state directory exists but cannot be listed.
  */
 export async function factoryStateSlugs(root: string): Promise<string[]> {
   const entries = await unlessMissing(readdir(factoryDir(root), { withFileTypes: true }), [])
-  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+  return entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort(compareCodeUnits)
 }
 
 /** State directory for a validated plan slug. */
