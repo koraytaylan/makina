@@ -21,7 +21,6 @@ import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"
 import { configuredModelRefusal } from "./feasibility.ts"
 import { repositoryRoot } from "./git.ts"
-import { noop } from "./noop.ts"
 import { modelReferencePattern } from "./patterns.ts"
 import { executionPathVariables } from "./runShell.ts"
 import { newMessageTokens, type TokenTotals, totalTokens } from "./tokenUsage.ts"
@@ -57,6 +56,12 @@ export interface SessionApi {
   ) => Promise<unknown>
   /** Remove the adapter's variables only after the role has stopped. */
   clearEnvironment?: (input: { sessionID: string }) => Promise<void>
+  /**
+   * Plugin-owned adapter capability: hold the session's next model step in the
+   * host's `context` hook, before any model request, until released; the hold
+   * then fails that step, so no request is ever sent.
+   */
+  holdExecution?: (input: { sessionID: string }) => ExecutionHold
   /**
    * Delete a child role session whose setup failed (see discardFailedRoleSession);
    * finished roles are retained for inspection (see finishRoleSession).
@@ -98,6 +103,12 @@ export interface SessionApi {
     input: { sessionID: string; resume: boolean },
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
+}
+
+/** A held session step: `engaged` settles once the host's step reaches the hold. */
+export interface ExecutionHold {
+  engaged: Promise<void>
+  release: () => void
 }
 
 /** Frame stamped on final reports the invoking agent relays to the user. */
@@ -313,7 +324,7 @@ const MOVE_UNAVAILABLE_REFUSAL = "refused: host cannot move role children into t
 /** Refusal raised when the host cannot give a role child an isolated build environment. */
 const ENVIRONMENT_UNAVAILABLE_REFUSAL = "refused: host cannot isolate role child build environments"
 /** Message of every {@link SessionInterruptedError} raised for a cancelled turn. */
-const TURN_INTERRUPTED_MESSAGE = "session turn interrupted"
+export const TURN_INTERRUPTED_MESSAGE = "session turn interrupted"
 /** Lowest HTTP status in the client-error (4xx) class. */
 const HTTP_CLIENT_ERROR_MIN = 400
 /** Lowest HTTP status in the server-error (5xx) class. */
@@ -451,17 +462,11 @@ const SECONDS_PER_MINUTE = 60
 const ACTIVITY_HEARTBEAT_MINUTES = 10
 const ACTIVITY_HEARTBEAT_MS =
   ACTIVITY_HEARTBEAT_MINUTES * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
-const ACTIVITY_TITLE_LIMIT = 120
-const ACTIVITY_TITLE_CLOCK_START = 11
-const ACTIVITY_TITLE_CLOCK_END = 16
-
 /**
- * Keep a long host-owned tool call observable and its invoking location active.
- * Progress is reported immediately; the visible milestone and clock-suffixed
- * title refresh start at the first interval tick. Title writes are serialized
- * on one bounded chain and the restore is appended by `stop`, so it always lands
- * after any refresh already in flight; a session whose original title cannot be
- * read is never renamed, because it could not be restored.
+ * Keep a long host-owned tool call observable. Progress is reported
+ * immediately; with `notify`, a visible milestone follows at each interval tick.
+ * Location liveness needs no help here: OpenCode keeps a location loaded while
+ * one of its sessions is executing, and a running tool call is execution.
  */
 export function startActivityHeartbeat(
   api: SessionApi,
@@ -471,29 +476,17 @@ export function startActivityHeartbeat(
     intervalMs?: number
     progress?: (update: Record<string, unknown>) => Promise<void>
     notify?: boolean
-    /** Told once per refresh failure, so a location that cannot be kept active is never silent. */
-    onRefreshFailure?: (message: string) => void
-    /** Told once per successful title refresh, the write that keeps the location active. */
-    onRefreshed?: () => void
   } = {},
 ): () => void {
   let stopped = false
   let reporting = false
-  let titles: ReturnType<typeof activityTitleWriter>
-  if (options.notify) {
-    titles = activityTitleWriter(api, sessionId, options.onRefreshFailure, options.onRefreshed)
-  }
   const progress = (): void => {
     options.progress?.({ status: "running", detail: text }).catch(() => undefined)
   }
   const tick = (): void => {
     if (stopped) return
     progress()
-    if (!options.notify) return
-    // A session title update is a durable event; synthetic inbox messages may stay
-    // queued behind the active tool turn and therefore do not refresh location TTL.
-    titles?.refresh()
-    if (reporting) return
+    if (!options.notify || reporting) return
     reporting = true
     roleMilestone(api, sessionId, text, { action: "activity-heartbeat" })
       .catch(() => undefined)
@@ -508,113 +501,7 @@ export function startActivityHeartbeat(
     if (stopped) return
     stopped = true
     clearInterval(timer)
-    titles?.restore()
   }
-}
-
-/** The session's original title, read once; a failed read reports why the session cannot be renamed. */
-function readOriginalTitle(
-  read: (signal: AbortSignal) => Promise<Record<string, unknown>>,
-  onFailure: (message: string) => void,
-): Promise<string | null> {
-  return boundedHostRequest(read, HOST_REQUEST_TIMEOUT_MS).then(
-    (info) => originalTitle(info, onFailure),
-    (error: unknown) => {
-      onFailure(`the session could not be read: ${errorMessage(error)}`)
-      return null
-    },
-  )
-}
-
-/** The session's title as read, or `undefined` after reporting why it cannot be renamed. */
-function originalTitle(
-  info: Record<string, unknown>,
-  onFailure: (message: string) => void,
-): string | null {
-  if (typeof info.title === "string") {
-    return info.title
-  }
-  onFailure("the session has no readable title")
-  return null
-}
-
-/**
- * Serialize one session's heartbeat title writes on a single bounded chain.
- * At most one refresh is pending at a time, `restore` is ordered after every
- * earlier write and ends further refreshes, and nothing is renamed when the
- * original title is unknown. The original title is read once, on the first
- * enqueued write, so a heartbeat that never renames never reads it.
- */
-function activityTitleWriter(
-  api: SessionApi,
-  sessionId: string,
-  onFailure: (message: string) => void = noop,
-  onRefreshed: () => void = noop,
-): { refresh: () => void; restore: () => void } | undefined {
-  const update = api.update?.bind(api)
-  if (!update) {
-    onFailure("the host offers no session title update")
-    return undefined
-  }
-  let refreshing = false
-  let refreshEnqueued = false
-  let renamed = false
-  let restored = false
-  // Read lazily: a heartbeat that stops before its first rename spends no host request.
-  let original: Promise<string | null> | undefined
-  const readOriginal = (): Promise<string | null> => {
-    original ??= readOriginalTitle(
-      (signal) => api.get({ sessionID: sessionId }, { signal }),
-      onFailure,
-    )
-    return original
-  }
-  let writes: Promise<void> = Promise.resolve()
-  const enqueue = (compose: (title: string) => string | undefined): Promise<void> => {
-    writes = writes
-      .then(async () => {
-        const known = await readOriginal()
-        const title = known === null ? undefined : compose(known)
-        if (title === undefined) return
-        await boundedHostRequest(
-          (signal) => update({ sessionID: sessionId, title }, { signal }),
-          HOST_REQUEST_TIMEOUT_MS,
-        )
-        onRefreshed()
-      })
-      .catch((error: unknown) =>
-        onFailure(`the session title could not be refreshed: ${errorMessage(error)}`),
-      )
-    return writes
-  }
-  return {
-    refresh: () => {
-      if (refreshing || restored) return
-      refreshing = true
-      refreshEnqueued = true
-      enqueue((title) => {
-        if (restored) return
-        // A timed-out write may still apply on the host, so restore regardless.
-        renamed = true
-        return clockedTitle(title)
-      }).finally(() => {
-        refreshing = false
-      })
-    },
-    restore: () => {
-      restored = true
-      // Without any enqueued refresh nothing was or will be renamed; otherwise
-      // restore after every earlier write, even one still waiting to compose.
-      if (!refreshEnqueued) return
-      enqueue((title) => (renamed ? title : undefined))
-    },
-  }
-}
-
-/** Suffix the session title with the current UTC clock, within the host's title limit. */
-function clockedTitle(original: string): string {
-  const suffix = ` · ${new Date().toISOString().slice(ACTIVITY_TITLE_CLOCK_START, ACTIVITY_TITLE_CLOCK_END)}`
-  return `${original.slice(0, ACTIVITY_TITLE_LIMIT - suffix.length)}${suffix}`
 }
 
 /** Role results return through the active task tool; self-queued synthetic inputs would break its loop. */

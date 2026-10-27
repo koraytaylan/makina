@@ -30,7 +30,7 @@ afterEach(async () => {
   if (root) await rm(root, { recursive: true, force: true })
 })
 
-type ConfigTool = (input: unknown, sessionID?: string) => Promise<{ content: string }>
+type ConfigTool = (input: unknown, sessionId?: string) => Promise<{ content: string }>
 
 /** A registered server tool as the fixture's editor captured it. */
 interface RegisteredTool {
@@ -68,8 +68,8 @@ async function fixture(): Promise<ConfigTool> {
   registeredNamespaces = namespaces
   unload = await setupMakina(withPluginHooks(context).context)
   const config = tools.get("config")!
-  return (input, sessionID = "config-session") =>
-    config.execute(input, { sessionID, signal: new AbortController().signal })
+  return (input, sessionId = "config-session") =>
+    config.execute(input, { sessionID: sessionId, signal: new AbortController().signal })
 }
 
 test("commands invoked from a subdirectory resolve the repository root", async () => {
@@ -174,11 +174,11 @@ test("the planning tool schema accepts every action the planning host implements
 test("the repair tool frames a missing plan and a failed session lookup as tool errors", async () => {
   await fixture()
   const repair = registeredTools.get("repair")!
-  const run = async (input: unknown, sessionID: string): Promise<unknown> =>
+  const run = async (input: unknown, sessionId: string): Promise<unknown> =>
     JSON.parse(
       (
         await repair.execute(input, {
-          sessionID,
+          sessionID: sessionId,
           signal: new AbortController().signal,
           progress: () => Promise.resolve(),
         })
@@ -584,7 +584,10 @@ function failingCommandContext(log: string[], toolFailure?: Error): PluginContex
   })
   let tools = 0
   return {
-    session: { hook: () => Promise.resolve(handle("admissions")) },
+    session: {
+      hook: (name: "context" | "prompt") =>
+        Promise.resolve(handle({ context: "holds", prompt: "admissions" }[name])),
+    },
     shell: { hook: () => Promise.resolve(handle("shell")) },
     tool: {
       transform: (callback: (editor: unknown) => void) => {
@@ -604,7 +607,7 @@ test("a failed command registration releases the tools and session hooks it alre
   await expect(setupMakina(failingCommandContext(log))).rejects.toThrow(
     "command registration failed",
   )
-  expect(log).toEqual(["makina tools", "verify tool", "admissions", "shell"])
+  expect(log).toEqual(["makina tools", "verify tool", "holds", "admissions", "shell"])
 })
 
 test("a failed setup cleanup keeps both the registration and the cleanup failure", async () => {
@@ -617,7 +620,7 @@ test("a failed setup cleanup keeps both the registration and the cleanup failure
   expect(aggregate.message).toBe("command registration failed")
   expect(String(aggregate.errors[1])).toContain("tool removal failed")
   // The remaining session hooks are still released after the tool removal failed.
-  expect(log).toEqual(["makina tools", "verify tool", "admissions", "shell"])
+  expect(log).toEqual(["makina tools", "verify tool", "holds", "admissions", "shell"])
 })
 
 test("an auto-resume notice drops the manual resume before trailing activity warnings and lock release notes", () => {

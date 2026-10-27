@@ -28,12 +28,13 @@ import {
 import { errorMessage } from "../src/errorMessage.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
+import { ANCHOR_TITLE_SUFFIX, MAX_ANCHOR_STARTS } from "../src/locationAnchor.ts"
 import {
   createPlanningBranch,
   listPlanningRecords,
   savePlanningRecord,
 } from "../src/planningBranch.ts"
-import { IMPLEMENTATION_ACTIVITY, MAX_AUTO_RESUME_ATTEMPTS, setupMakina } from "../src/plugin.ts"
+import { anchorFailureNotice, MAX_AUTO_RESUME_ATTEMPTS, setupMakina } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
@@ -60,10 +61,9 @@ const LONG_LOCK_WAIT = { retries: 2, baseDelayMs: 600_000, maxDelayMs: 600_000 }
 const LOCK_WAIT_ENTRY_MS = 250
 /** Longer than the plugin's first lock retry delays, so a held lock is observed while waiting. */
 const LOCK_HOLD_MS = 800
-/** Heartbeat interval the implementation activity test injects through the setup seam. */
-const ACTIVITY_TICK_MS = 5
-/** Longest the activity test holds a run waiting for a heartbeat before failing on the missing one. */
-const ACTIVITY_HOLD_LIMIT_MS = 5000
+/** Polls the anchor test spends waiting for the run's anchor to be admitted. */
+const ANCHOR_POLLS = 200
+const ANCHOR_POLL_MS = 10
 /** Width of the numeric prefix that names a plan's workstream. */
 const PLAN_NUMBER_LENGTH = 4
 /** Global planning owner registry shared by every plugin instance in this process. */
@@ -140,6 +140,13 @@ class CommandSessions implements SessionApi {
   /** Every role-session prompt input, including forwarded request attachments. */
   readonly childInputs: Record<string, unknown>[] = []
   readonly reports: string[] = []
+  /** Location anchor sessions, kept apart from role children. */
+  readonly anchors: Record<string, unknown>[] = []
+  readonly anchorPrompts: string[] = []
+  readonly anchorInterrupts: string[] = []
+  readonly removedAnchors: string[] = []
+  /** When set, every anchor creation fails, as on a host refusing new sessions. */
+  failAnchorCreation = false
   private readonly queuedNotices: string[] = []
   private readonly reportWaiters: Array<(text: string) => void> = []
   private readonly noticeWaiters: Array<() => void> = []
@@ -168,7 +175,18 @@ class CommandSessions implements SessionApi {
     return this.failAdmission
   }
 
+  private anchorCreationUnavailable(): boolean {
+    return this.failAnchorCreation
+  }
+
   create(input?: Record<string, unknown>): Promise<{ id: string }> {
+    if (String(input?.title).endsWith(ANCHOR_TITLE_SUFFIX)) {
+      this.anchors.push(input ?? {})
+      if (this.anchorCreationUnavailable()) {
+        return Promise.reject(new Error("anchor creation unavailable"))
+      }
+      return Promise.resolve({ id: `anchor-${this.anchors.length}` })
+    }
     this.children.push(input ?? {})
     const id = `child-${this.children.length}`
     this.turns.set(id, [])
@@ -206,13 +224,21 @@ class CommandSessions implements SessionApi {
     return Promise.resolve()
   }
 
-  remove(): Promise<void> {
-    return Promise.reject(new Error("completed evidence must be retained"))
+  remove({ sessionID }: { sessionID: string }): Promise<void> {
+    if (!sessionID.startsWith("anchor-")) {
+      return Promise.reject(new Error("completed evidence must be retained"))
+    }
+    this.removedAnchors.push(sessionID)
+    return Promise.resolve()
   }
 
   async prompt(input: Record<string, unknown>): Promise<unknown> {
     const sessionId = String(input.sessionID)
     const text = String(input.text)
+    if (sessionId.startsWith("anchor-")) {
+      this.anchorPrompts.push(text)
+      return {}
+    }
     if (sessionId === "parent") {
       this.parentPrompts.push(text)
       this.parentInputs.push(input)
@@ -383,6 +409,10 @@ class CommandSessions implements SessionApi {
   heldInterrupts?: Promise<void>
 
   async interrupt({ sessionID }: { sessionID: string }): Promise<unknown> {
+    if (sessionID.startsWith("anchor-")) {
+      this.anchorInterrupts.push(sessionID)
+      return undefined
+    }
     this.interrupted.push(sessionID)
     this.actorSignals.get(sessionID)?.abort()
     await this.heldInterrupts
@@ -729,25 +759,48 @@ test("a tool-call interruption does not abort the background run or discard its 
   expect(state.tasks.result.stage).toBe("done")
 })
 
-test("a background implementation run keeps its invoking location active until it settles", async () => {
+test("a background implementation run holds a location anchor in its invoking conversation until it settles", async () => {
   await repository()
   const api = new CommandSessions()
-  const { tool } = await command(api, true, undefined, {
-    setup: { activityIntervalMs: ACTIVITY_TICK_MS },
-  })
-  // Hold the run until a heartbeat reaches the conversation; the bound stops the test from hanging without one.
+  const { tool } = await command(api)
+  let heldWhileRunning = false
   api.onDevelop = async () => {
-    await Promise.race([
-      api.waitForNoticeContaining(IMPLEMENTATION_ACTIVITY),
-      Bun.sleep(ACTIVITY_HOLD_LIMIT_MS),
-    ])
+    await pollUntil(() => api.anchorPrompts.length === 1, {
+      attempts: ANCHOR_POLLS,
+      intervalMs: ANCHOR_POLL_MS,
+    })
+    heldWhileRunning = api.anchorInterrupts.length === 0 && api.removedAnchors.length === 0
   }
   expect(await executeFactory(tool)).toContain("completed: plan 0001-result")
-  expect(
-    api.notices.some(
-      (notice) => notice.sessionID === "parent" && notice.description === IMPLEMENTATION_ACTIVITY,
+  await api.waitForReportContaining("completed: plan 0001-result")
+  expect(heldWhileRunning).toBe(true)
+  // The anchor inherits the invoking session's location and model; it names no location of its own.
+  expect(api.anchors).toEqual([
+    {
+      parentID: "parent",
+      title: `Makina run ${RESULT_SLUG}${ANCHOR_TITLE_SUFFIX}`,
+      model: { providerID: "test", id: "chosen" },
+    },
+  ])
+  expect(api.anchorInterrupts).toEqual(["anchor-1"])
+  expect(api.removedAnchors).toEqual(["anchor-1"])
+  expect(api.lastNotice() ?? "").not.toContain("could not keep this location loaded")
+})
+
+test("a run whose location cannot be anchored still completes and tells the conversation why", async () => {
+  await repository()
+  const api = new CommandSessions()
+  api.failAnchorCreation = true
+  const { tool } = await command(api)
+  expect(await executeFactory(tool)).toContain("completed: plan 0001-result")
+  const notice = await api.waitForNoticeContaining("could not keep this location loaded")
+  expect(String(notice.description)).toBe(
+    anchorFailureNotice(
+      "docs/plans/0001-result",
+      `anchor creation unavailable; ${MAX_ANCHOR_STARTS} anchor sessions ended before the run settled`,
     ),
-  ).toBe(true)
+  )
+  expect(api.anchors).toHaveLength(MAX_ANCHOR_STARTS)
 })
 
 test("a dashboard stop request stops the background run and resume completes", async () => {

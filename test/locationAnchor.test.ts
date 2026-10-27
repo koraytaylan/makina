@@ -1,0 +1,193 @@
+import { expect, test } from "bun:test"
+import {
+  ANCHOR_FRAME,
+  isAnchorTranscript,
+  type LocationAnchorOptions,
+  MAX_ANCHOR_STARTS,
+  startLocationAnchor,
+} from "../src/locationAnchor.ts"
+import type { SessionApi } from "../src/sessions.ts"
+import { pollUntil, within } from "./timing.ts"
+
+const POLLS = 200
+const POLL_MS = 5
+const PARENT_MODEL = { providerID: "test", id: "chosen" }
+
+interface AnchorHost {
+  api: SessionApi
+  calls: string[]
+  created: Record<string, unknown>[]
+}
+
+/**
+ * A host whose anchor turns reach the hold once admitted and keep executing
+ * until interrupted; `endEarly` ends every turn at once, as a user stop would.
+ */
+function anchorHost(options: { endEarly?: boolean; promptFailure?: Error } = {}): AnchorHost {
+  const calls: string[] = []
+  const created: Record<string, unknown>[] = []
+  const engagements = new Map<string, () => void>()
+  const endings = new Map<string, () => void>()
+  const api = {
+    get: () => Promise.resolve({ model: PARENT_MODEL }),
+    create: (input: Record<string, unknown>) => {
+      created.push(input)
+      return Promise.resolve({ id: `anchor-${created.length}` })
+    },
+    prompt: (input: { sessionID: string; text: string }) => {
+      calls.push(`prompt ${input.sessionID}`)
+      if (options.promptFailure) {
+        return Promise.reject(options.promptFailure)
+      }
+      queueMicrotask(() => engagements.get(input.sessionID)?.())
+      return Promise.resolve({})
+    },
+    wait: (input: { sessionID: string }, waitOptions?: { signal?: AbortSignal }) => {
+      if (options.endEarly) {
+        return Promise.resolve()
+      }
+      return new Promise<void>((resolve) => {
+        endings.set(input.sessionID, resolve)
+        waitOptions?.signal?.addEventListener("abort", () => resolve(), { once: true })
+      })
+    },
+    interrupt: (input: { sessionID: string }) => {
+      calls.push(`interrupt ${input.sessionID}`)
+      endings.get(input.sessionID)?.()
+      return Promise.resolve()
+    },
+    remove: (input: { sessionID: string }) => {
+      calls.push(`remove ${input.sessionID}`)
+      return Promise.resolve()
+    },
+    holdExecution: (input: { sessionID: string }) => {
+      const engaged = Promise.withResolvers<void>()
+      engagements.set(input.sessionID, engaged.resolve)
+      return {
+        engaged: engaged.promise,
+        release: () => {
+          calls.push(`release ${input.sessionID}`)
+        },
+      }
+    },
+  } as unknown as SessionApi
+  return { api, calls, created }
+}
+
+function recorder() {
+  const held: string[] = []
+  const lost: string[] = []
+  const failures: string[] = []
+  const options: LocationAnchorOptions = {
+    parentID: "parent",
+    title: "Makina run 0001-result · keeps this location loaded",
+    onHeld: (sessionId) => held.push(sessionId),
+    onLost: (message) => lost.push(message),
+    onFailure: (message) => failures.push(message),
+  }
+  return { options, held, lost, failures }
+}
+
+test("an anchor holds its parent's location until stopped, then is interrupted, released and removed", async () => {
+  const host = anchorHost()
+  const events = recorder()
+  const stop = startLocationAnchor(host.api, events.options)
+  expect(
+    await pollUntil(() => events.held.length === 1, { attempts: POLLS, intervalMs: POLL_MS }),
+  ).toBe(true)
+  expect(host.created).toEqual([
+    { parentID: "parent", title: events.options.title, model: PARENT_MODEL },
+  ])
+  expect(host.calls).toEqual(["prompt anchor-1"])
+  await within(stop(), "the anchor to stop")
+  expect(host.calls).toEqual([
+    "prompt anchor-1",
+    "interrupt anchor-1",
+    "release anchor-1",
+    "remove anchor-1",
+  ])
+  expect(events.held).toEqual(["anchor-1"])
+  expect(events.lost).toEqual([])
+  expect(events.failures).toEqual([])
+})
+
+test("an anchor prompt carries the anchor frame its transcript is recognized by", async () => {
+  const host = anchorHost()
+  const texts: string[] = []
+  const prompt = host.api.prompt.bind(host.api)
+  host.api.prompt = (input, options) => {
+    texts.push(input.text)
+    return prompt(input, options)
+  }
+  const events = recorder()
+  const stop = startLocationAnchor(host.api, events.options)
+  await pollUntil(() => events.held.length === 1, { attempts: POLLS, intervalMs: POLL_MS })
+  await stop()
+  expect(texts).toEqual([`${ANCHOR_FRAME}\n${events.options.title}`])
+  expect(isAnchorTranscript([{ role: "user", content: [{ type: "text", text: texts[0] }] }])).toBe(
+    true,
+  )
+})
+
+test("anchors that stop executing early are replaced up to the start cap, then the failure is reported once", async () => {
+  const host = anchorHost({ endEarly: true })
+  const events = recorder()
+  const stop = startLocationAnchor(host.api, events.options)
+  expect(
+    await pollUntil(() => events.failures.length === 1, { attempts: POLLS, intervalMs: POLL_MS }),
+  ).toBe(true)
+  expect(host.created).toHaveLength(MAX_ANCHOR_STARTS)
+  expect(events.lost).toEqual(
+    new Array(MAX_ANCHOR_STARTS).fill("the anchor session stopped executing"),
+  )
+  expect(events.failures).toEqual([
+    `the anchor session stopped executing; ${MAX_ANCHOR_STARTS} anchor sessions ended before the run settled`,
+  ])
+  // Every early anchor was still released and removed rather than left behind.
+  for (let index = 1; index <= MAX_ANCHOR_STARTS; index += 1) {
+    expect(host.calls).toContain(`release anchor-${index}`)
+    expect(host.calls).toContain(`remove anchor-${index}`)
+  }
+  await stop()
+})
+
+test("an anchor whose prompt is refused is still released and removed, and names the refusal", async () => {
+  const host = anchorHost({ promptFailure: new Error("prompt admission refused") })
+  const events = recorder()
+  const stop = startLocationAnchor(host.api, events.options)
+  expect(
+    await pollUntil(() => events.failures.length === 1, { attempts: POLLS, intervalMs: POLL_MS }),
+  ).toBe(true)
+  expect(events.held).toEqual([])
+  expect(events.lost[0]).toBe("prompt admission refused")
+  const firstAnchor = [
+    "prompt anchor-1",
+    "interrupt anchor-1",
+    "release anchor-1",
+    "remove anchor-1",
+  ]
+  expect(host.calls.slice(0, firstAnchor.length)).toEqual(firstAnchor)
+  await stop()
+})
+
+test("a session adapter without execution holds reports the failure and creates no anchor", async () => {
+  const host = anchorHost()
+  const events = recorder()
+  await startLocationAnchor({ ...host.api, holdExecution: undefined }, events.options)()
+  expect(events.failures).toEqual(["the session adapter cannot hold a session's execution"])
+  expect(host.created).toEqual([])
+})
+
+test("only a transcript opening with an anchor prompt is an anchor transcript", () => {
+  const anchor = { role: "user", content: [{ type: "text", text: `${ANCHOR_FRAME}\nrun` }] }
+  expect(isAnchorTranscript([anchor])).toBe(true)
+  expect(isAnchorTranscript([anchor, { role: "assistant", content: [] }])).toBe(true)
+  expect(isAnchorTranscript([])).toBe(false)
+  expect(isAnchorTranscript([{ ...anchor, role: "assistant" }])).toBe(false)
+  expect(
+    isAnchorTranscript([
+      { role: "user", content: [{ type: "text", text: `quoted ${ANCHOR_FRAME}` }] },
+    ]),
+  ).toBe(false)
+  expect(isAnchorTranscript([{ role: "user", content: "text" }])).toBe(false)
+})

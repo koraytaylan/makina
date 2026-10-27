@@ -3,7 +3,6 @@ import { access, mkdir, mkdtemp, realpath } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { buildDirectory } from "../src/execution.ts"
-import { noop } from "../src/noop.ts"
 import {
   COMPACTED_REPORT_REQUEST,
   extractReplyAfter,
@@ -1185,16 +1184,10 @@ test("role milestones steer the existing turn without queuing follow-ups or waki
   })
 })
 
-test("long tool activity heartbeats keep the invoking location active until work settles", async () => {
+test("long tool activity heartbeats report progress and milestones, never renaming the session, until work settles", async () => {
   const messages: Record<string, unknown>[] = []
   const progress: Record<string, unknown>[] = []
-  const titles: string[] = []
   const api = {
-    get: () => Promise.resolve({ title: "Original title" }),
-    update: (input: { title: string }) => {
-      titles.push(input.title)
-      return Promise.resolve(undefined)
-    },
     synthetic: async (input: Record<string, unknown>) => {
       messages.push(input)
       await Bun.sleep(HEARTBEAT_QUEUE_MS)
@@ -1213,12 +1206,11 @@ test("long tool activity heartbeats keep the invoking location active until work
   } finally {
     stop()
   }
-  // The restore is ordered after any in-flight refresh, so let the title chain settle.
+  const delivered = messages.length
   await Bun.sleep(HEARTBEAT_QUEUE_MS)
+  expect(messages.length).toBe(delivered)
   expect(messages.length).toBeGreaterThanOrEqual(HEARTBEAT_MIN_CALLS)
   expect(progress.length).toBeGreaterThanOrEqual(HEARTBEAT_MIN_CALLS)
-  expect(titles.some((title) => title.startsWith("Original title ·"))).toBe(true)
-  expect(titles.at(-1)).toBe("Original title")
   expect(messages[0]).toMatchObject({
     sessionID: "main",
     description: "still working",
@@ -1877,21 +1869,11 @@ test("a clean cleanup rethrows the setup session loss unchanged", async () => {
 })
 
 const HEARTBEAT_LONG_INTERVAL_MS = 60_000
-const HEARTBEAT_SLOW_UPDATE_MS = 40
 
-test("starting only reports progress; milestones, renames and title reads wait for the first tick", async () => {
+test("starting a heartbeat only reports progress; milestones wait for the first tick", async () => {
   const calls: string[] = []
   const progress: Record<string, unknown>[] = []
   const api = {
-    get: () => {
-      // A heartbeat that settles before its first rename must not read the title.
-      calls.push("get")
-      return Promise.resolve({ title: "Original" })
-    },
-    update: () => {
-      calls.push("update")
-      return Promise.resolve()
-    },
     synthetic: () => {
       calls.push("synthetic")
       return Promise.resolve()
@@ -1907,64 +1889,8 @@ test("starting only reports progress; milestones, renames and title reads wait f
   })
   await Bun.sleep(HEARTBEAT_QUEUE_MS)
   stop()
-  await Bun.sleep(HEARTBEAT_QUEUE_MS)
   expect(progress).toEqual([{ status: "running", detail: "working" }])
   expect(calls).toEqual([])
-})
-
-test("an unreadable original title is never replaced by an unrestorable clock title", async () => {
-  const titles: string[] = []
-  const api = {
-    get: () => Promise.reject(new Error("get failed")),
-    update: (input: { title: string }) => {
-      titles.push(input.title)
-      return Promise.resolve()
-    },
-    synthetic: () => Promise.resolve(),
-  } as unknown as SessionApi
-  const stop = startActivityHeartbeat(api, "main", "working", {
-    intervalMs: HEARTBEAT_INTERVAL_MS,
-    notify: true,
-  })
-  await Bun.sleep(HEARTBEAT_QUEUE_MS)
-  stop()
-  await Bun.sleep(HEARTBEAT_QUEUE_MS)
-  expect(titles).toEqual([])
-})
-
-test("the restore lands after a refresh that is still in flight when work settles", async () => {
-  const applied: string[] = []
-  let refreshStarted: () => void = noop
-  const started = new Promise<void>((resolve) => {
-    refreshStarted = resolve
-  })
-  let reads = 0
-  const api = {
-    get: () => {
-      reads += 1
-      return Promise.resolve({ title: "Original" })
-    },
-    update: async (input: { title: string }) => {
-      if (input.title !== "Original") {
-        refreshStarted()
-        await Bun.sleep(HEARTBEAT_SLOW_UPDATE_MS)
-      }
-      applied.push(input.title)
-    },
-    synthetic: () => Promise.resolve(),
-  } as unknown as SessionApi
-  const stop = startActivityHeartbeat(api, "main", "working", {
-    intervalMs: HEARTBEAT_INTERVAL_MS,
-    notify: true,
-  })
-  await started
-  stop()
-  await Bun.sleep(HEARTBEAT_SLOW_UPDATE_MS * 2)
-  expect(applied).toHaveLength(2)
-  expect(applied[0]).toStartWith("Original ·")
-  expect(applied.at(-1)).toBe("Original")
-  // The refresh and its restore share one memoized title read.
-  expect(reads).toBe(1)
 })
 
 test("session locations resolve from the string and struct forms only", () => {
@@ -1995,56 +1921,6 @@ test("a session's checkout root is the Git top level above its location, and a n
   } finally {
     await removeFixtures([scratch])
   }
-})
-
-test("a keep-alive whose session title cannot be read reports the failure instead of staying silent", async () => {
-  const failures: string[] = []
-  const api = {
-    get: () => Promise.reject(new Error("session lookup refused")),
-    update: () => Promise.resolve(),
-    synthetic: () => Promise.resolve(),
-  } as unknown as SessionApi
-  const stop = startActivityHeartbeat(api, "main", "working", {
-    intervalMs: HEARTBEAT_INTERVAL_MS,
-    notify: true,
-    onRefreshFailure: (message) => failures.push(message),
-  })
-  await Bun.sleep(HEARTBEAT_QUEUE_MS)
-  stop()
-  expect(failures).toEqual(["the session could not be read: session lookup refused"])
-})
-
-test("a keep-alive on a host without title updates reports that it cannot refresh the location", () => {
-  const failures: string[] = []
-  const api = {
-    get: () => Promise.resolve({ title: "Original" }),
-    synthetic: () => Promise.resolve(),
-  } as unknown as SessionApi
-  const stop = startActivityHeartbeat(api, "main", "working", {
-    intervalMs: HEARTBEAT_INTERVAL_MS,
-    notify: true,
-    onRefreshFailure: (message) => failures.push(message),
-  })
-  stop()
-  expect(failures).toEqual(["the host offers no session title update"])
-})
-
-test("each applied title refresh reports success so the keep-alive is observable", async () => {
-  const refreshed: string[] = []
-  const api = {
-    get: () => Promise.resolve({ title: "Original" }),
-    update: () => Promise.resolve(),
-    synthetic: () => Promise.resolve(),
-  } as unknown as SessionApi
-  const stop = startActivityHeartbeat(api, "main", "working", {
-    intervalMs: HEARTBEAT_INTERVAL_MS,
-    notify: true,
-    onRefreshed: () => refreshed.push("refreshed"),
-  })
-  await Bun.sleep(HEARTBEAT_QUEUE_MS)
-  stop()
-  await Bun.sleep(HEARTBEAT_QUEUE_MS)
-  expect(refreshed.length).toBeGreaterThan(0)
 })
 
 class HungTurn extends Fake {

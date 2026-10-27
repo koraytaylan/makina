@@ -7,12 +7,14 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory } from "../src/execution.ts"
+import { ANCHOR_FRAME } from "../src/locationAnchor.ts"
 import { MAKINA_TOOL_NAMESPACE, pluginSessions } from "../src/pluginSessions.ts"
 import { finishRoleSession, promptAndExtract, spawnSession } from "../src/sessions.ts"
 import type { Gate } from "../src/types.ts"
 import { removeFixtures } from "./execution.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
+import { within } from "./timing.ts"
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -317,7 +319,8 @@ function disposalContext(log: string[], toolFailure?: Error): PluginContext {
   })
   return {
     session: {
-      hook: () => Promise.resolve(handle("admissions")),
+      hook: (name: "context" | "prompt") =>
+        Promise.resolve(handle({ context: "holds", prompt: "admissions" }[name])),
       prompt: () => Promise.resolve(),
     },
     shell: { hook: () => Promise.resolve(handle("shell")) },
@@ -352,7 +355,7 @@ test("a rejected tool disposal still releases every hook and purges only this ad
   )
   expect(failure).toBeInstanceOf(AggregateError)
   expect((failure as AggregateError).message).toContain("tool disposal failed")
-  expect(log).toEqual(["tools", "admissions", "shell"])
+  expect(log).toEqual(["tools", "holds", "admissions", "shell"])
   expect(registry.sessions.has("owned-role")).toBe(false)
   expect(registry.prompts.has("owned-role")).toBe(false)
   expect(registry.sessions.has("other-role")).toBe(true)
@@ -413,4 +416,120 @@ test("the verification tool registers under the shared makina namespace", async 
   })
   const options = tools.get("verify")?.options as { namespace?: string } | undefined
   expect(options?.namespace).toBe(MAKINA_TOOL_NAMESPACE.name)
+})
+
+test("failed hold-hook registration disposes the admission and shell hooks", async () => {
+  const log: string[] = []
+  const handle = (name: string) => ({
+    dispose: () => {
+      log.push(name)
+      return Promise.resolve()
+    },
+  })
+  const context = {
+    shell: { hook: () => Promise.resolve(handle("shell")) },
+    session: {
+      hook: (name: string) => {
+        if (name === "context") {
+          return Promise.reject(new Error("context hook unavailable"))
+        }
+        return Promise.resolve(handle("admissions"))
+      },
+    },
+  } as unknown as PluginContext
+  await expect(pluginSessions(context)).rejects.toThrow("context hook unavailable")
+  expect(log).toEqual(["admissions", "shell"])
+})
+
+type ContextCallback = (event: unknown) => Promise<void> | undefined
+
+/** An adapter over a host whose `context` hook callbacks the test invokes as the host's step would. */
+async function holdingAdapter() {
+  const contexts: ContextCallback[] = []
+  const context = {
+    session: {
+      hook: (name: string, callback: ContextCallback) => {
+        if (name === "context") {
+          contexts.push(callback)
+        }
+        return Promise.resolve({ dispose: () => Promise.resolve() })
+      },
+    },
+    shell: { hook: () => Promise.resolve({ dispose: () => Promise.resolve() }) },
+    tool: { transform: () => Promise.resolve({ dispose: () => Promise.resolve() }) },
+  } as unknown as PluginContext
+  const adapter = await pluginSessions(context)
+  const step = (sessionId: string, messages: unknown[] = []) =>
+    contexts.map((callback) => callback({ sessionID: sessionId, messages }))
+  return { adapter, step }
+}
+
+const SETTLE_MS = 20
+
+test("a held session step stays executing until released, and the release fails it before any model request", async () => {
+  const { adapter, step } = await holdingAdapter()
+  cleanups.push(adapter.dispose)
+  const hold = adapter.api.holdExecution?.({ sessionID: "anchor" })
+  if (!hold) {
+    throw new Error("the adapter offers no execution hold")
+  }
+  const [held] = step("anchor")
+  await within(hold.engaged, "the hold to engage")
+  let settled = false
+  const outcome = Promise.resolve(held).then(
+    () => "resolved",
+    (error: unknown) => errorMessage(error),
+  )
+  outcome.finally(() => {
+    settled = true
+  })
+  await Bun.sleep(SETTLE_MS)
+  expect(settled).toBe(false)
+  hold.release()
+  expect(await outcome).toBe("makina released this location anchor")
+  // A released hold is forgotten: the next step of that session runs unheld.
+  expect(step("anchor")).toEqual([undefined])
+})
+
+test("steps of sessions without a hold pass through the context hook untouched", async () => {
+  const { adapter, step } = await holdingAdapter()
+  cleanups.push(adapter.dispose)
+  expect(step("role", [{ role: "user", content: [{ type: "text", text: "work" }] }])).toEqual([
+    undefined,
+  ])
+})
+
+test("an anchor turn no live hold claims, such as one the host resumed after a restart, fails before any model request", async () => {
+  const { adapter, step } = await holdingAdapter()
+  cleanups.push(adapter.dispose)
+  const resumed = [{ role: "user", content: [{ type: "text", text: `${ANCHOR_FRAME}\nrun` }] }]
+  expect(() => step("anchor", resumed)).toThrow(
+    "refused: this location anchor's background run is no longer active",
+  )
+})
+
+test("disposing an adapter releases only its own holds", async () => {
+  const owned = await holdingAdapter()
+  const other = await holdingAdapter()
+  cleanups.push(other.adapter.dispose)
+  const ownedHold = owned.adapter.api.holdExecution?.({ sessionID: "owned-anchor" })
+  const otherHold = other.adapter.api.holdExecution?.({ sessionID: "other-anchor" })
+  if (!(ownedHold && otherHold)) {
+    throw new Error("the adapter offers no execution hold")
+  }
+  const ownedStep = Promise.resolve(owned.step("owned-anchor")[0]).then(
+    () => "resolved",
+    (error: unknown) => errorMessage(error),
+  )
+  let otherSettled = false
+  Promise.resolve(other.step("other-anchor")[0])
+    .catch(() => undefined)
+    .finally(() => {
+      otherSettled = true
+    })
+  await owned.adapter.dispose()
+  expect(await ownedStep).toBe("makina released this location anchor")
+  await Bun.sleep(SETTLE_MS)
+  expect(otherSettled).toBe(false)
+  otherHold.release()
 })

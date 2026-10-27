@@ -25,7 +25,7 @@ Keep this table current per Change discipline.
 
 | Concern | Start with |
 | --- | --- |
-| Entrypoints, plugin lifetime, command/tool/hook registration, admission, auto-resume, approval orchestration and unload teardown | `src/index.ts` (server entry), `src/plugin.ts`, `src/tui.ts` (TUI entry), `src/permissions.ts` (tool permission names) |
+| Entrypoints, plugin lifetime, command/tool/hook registration, admission, auto-resume, approval orchestration and unload teardown | `src/index.ts` (server entry), `src/plugin.ts`, `src/tui.ts` (TUI entry), `src/permissions.ts` (tool permission names), `src/locationAnchor.ts` (keeps a background run's location loaded) |
 | Main-chat planning, discovery, nested authors, the shared active-worker cap and planning review | `src/planning.ts`, `src/planningPrompts.ts`, `src/planningPool.ts`, `src/planningTypes.ts` |
 | Planning branches, plan approval landing and its kill switch | `src/author.ts` (plan/approve command entry), `src/planningBranch.ts` (branch records, exact squash landing), `src/approvalControl.ts` (approval locks and stop); `src/drafts.ts` retains only legacy external drafts |
 | Per-user state home, repository identity keys and canonical plan numbering | `src/stateHome.ts`, `src/planNumbers.ts` |

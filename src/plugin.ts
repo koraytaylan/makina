@@ -57,6 +57,7 @@ import { owningCheckoutRoot, repositoryRoot, tryRepositoryRoot } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { initializeMakina } from "./init.ts"
 import { moveInitializedSession } from "./initSession.ts"
+import { anchorTitle, startLocationAnchor } from "./locationAnchor.ts"
 import { ignoreRejection, noop } from "./noop.ts"
 import {
   approveCommandPrefixPattern,
@@ -169,7 +170,7 @@ export async function setupMakina(
 ): Promise<() => Promise<void>> {
   const sessions = await pluginSessions(context)
   const api = sessions.api
-  const { activityIntervalMs, autoResumeLockWait = DEFAULT_LOCK_WAIT } = options
+  const { autoResumeLockWait = DEFAULT_LOCK_WAIT } = options
   const log: Log = options.log ?? appendDiagnostic
   // One stateless catalog lookup shared by planning, repair and every factory admission.
   const lookup = modelLookup(context)
@@ -179,7 +180,7 @@ export async function setupMakina(
   const planning = new Planning(api, modelExists, log)
   // Unload aborts pending admissions and deferred auto-resume waits, then waits for them.
   const lifetime = new PluginLifetime()
-  const workflows = { api, log, lookup, repairs, planning, lifetime, activityIntervalMs }
+  const workflows = { api, log, lookup, repairs, planning, lifetime }
   try {
     await registerWorkflows(context, workflows)
   } catch (error) {
@@ -246,8 +247,6 @@ interface PluginWorkflows {
   planning: Planning
   /** Plugin lifetime; unloading aborts admissions, runs and approval proofs before anything lands. */
   lifetime: PluginLifetime
-  /** Heartbeat interval for background runs; the host default applies when omitted. */
-  activityIntervalMs?: number
 }
 
 /** Bounded backoff an auto-resume spends waiting for an unloaded predecessor's run lock. */
@@ -272,8 +271,6 @@ interface MakinaSetupOptions {
   autoResumeLockWait?: LockWaitBudget
   /** Test seam observing plugin log lines; the host offers plugins no log API, so it defaults to a no-op. */
   log?: Log
-  /** Test seam replacing the background run's activity heartbeat interval. */
-  activityIntervalMs?: number
 }
 
 interface AutoResumeScope {
@@ -287,8 +284,6 @@ interface AutoResumeScope {
   lifetime: PluginLifetime
   /** Backoff budget for a predecessor's still-held run lock. */
   lockWait: LockWaitBudget
-  /** Heartbeat interval for resumed runs; the host default applies when omitted. */
-  activityIntervalMs?: number
 }
 
 /**
@@ -374,7 +369,7 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
 
 /**
  * Whether this plugin instance adopts a marked run. OpenCode disposes a
- * location's plugin instance once that location idles, and the run's heartbeat
+ * location's plugin instance once that location idles, and the run's anchor
  * keeps only its invoking conversation's location active, so an instance for
  * any other location (such as a task worktree, removed once its task lands)
  * would host the run only until its own location is evicted and unload it
@@ -630,7 +625,7 @@ async function startResumedRun(
     // marker; its interruption notice, or its final report when no resume is
     // pending, still reaches the conversation. Without an outcome nothing ran.
     if (admission.outcome) {
-      deliverRunReport(dependencies, admission.outcome, input.activityIntervalMs)
+      deliverRunReport(dependencies, admission.outcome)
     }
     return "abandoned"
   }
@@ -651,7 +646,7 @@ async function startResumedRun(
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
-  deliverRunReport(dependencies, admission.outcome, input.activityIntervalMs)
+  deliverRunReport(dependencies, admission.outcome)
   return "started"
 }
 
@@ -663,46 +658,31 @@ async function startResumedRun(
  * the stop cause and progress, and the auto-resumed run delivers the final
  * report. A delivery failure goes to the plugin's no-op log sink, leaving no
  * trace because the host offers plugins no log API, and never escapes into the run.
- * While the run is unsettled its invoking location is kept active with activity
- * heartbeats, because OpenCode evicts an idle location after 60 minutes and a
- * background run has no tool call keeping it active; the heartbeat stops at settlement.
+ * While the run is unsettled a location anchor keeps its invoking location
+ * loaded (see `startLocationAnchor`), because OpenCode unloads an idle location,
+ * and with it this run, and a background run has no executing session of its own
+ * there; the anchor is released at settlement.
  */
-function deliverRunReport(
-  deps: RunDependencies,
-  outcome: Promise<string>,
-  activityIntervalMs?: number,
-): void {
+function deliverRunReport(deps: RunDependencies, outcome: Promise<string>): void {
   const { api, log, root } = deps
   const { relPath: planPath, slug } = deps.plan
   const notify = notifier(api, deps.invokingSessionID)
-  let refreshReported = false
-  const stopActivity = startActivityHeartbeat(
-    api,
-    deps.invokingSessionID,
-    IMPLEMENTATION_ACTIVITY,
-    {
-      notify: true,
-      intervalMs: activityIntervalMs,
-      onRefreshed: () => appendDiagnostic(`keep-alive refreshed the location of ${slug}`),
-      onRefreshFailure: (message) => {
-        appendDiagnostic(`keep-alive for ${slug} could not refresh its location: ${message}`)
-        log(`makina keep-alive for ${slug} failed: ${message}`)
-        // Reported once per run: without a refresh, OpenCode evicts this idle location.
-        if (refreshReported) {
-          return
-        }
-        refreshReported = true
-        ignoreRejection(
-          notify.notice(
-            `Makina keep-alive for ${planPath} could not refresh this location: ${message}. OpenCode evicts a location idle for 60 minutes, which interrupts the run; it then resumes automatically once the location reloads.`,
-          ),
-        )
-      },
+  const stopAnchor = startLocationAnchor(api, {
+    parentID: deps.invokingSessionID,
+    title: anchorTitle(slug),
+    onHeld: (sessionId) =>
+      appendDiagnostic(`location anchor ${sessionId} holds the location of ${slug}`),
+    onLost: (message) => appendDiagnostic(`location anchor for ${slug} lost: ${message}`),
+    onFailure: (message) => {
+      appendDiagnostic(`location anchor for ${slug} failed: ${message}`)
+      log(`makina location anchor for ${slug} failed: ${message}`)
+      ignoreRejection(notify.notice(anchorFailureNotice(planPath, message)))
     },
-  )
+  })
   const settled = async (text: string): Promise<void> => {
     // Read before awaiting: the owning instance's drain forgets the run once it settles.
     const attempts = backgroundRunResumeAttempts(backgroundRunKey(root, slug), outcome)
+    await stopAnchor()
     if (await awaitsAutoResume({ root, slug, attempts, log })) {
       await notify.notice(autoResumePendingNotice(planPath, slug, text))
       return
@@ -717,16 +697,10 @@ function deliverRunReport(
   }
   ignoreRejection(
     outcome
-      .then(
-        (text) => {
-          stopActivity()
-          return settled(text)
-        },
-        (error) => {
-          stopActivity()
-          return notify.report(`Makina factory failed for ${planPath}: ${errorMessage(error)}`)
-        },
-      )
+      .then(settled, async (error) => {
+        await stopAnchor()
+        return notify.report(`Makina factory failed for ${planPath}: ${errorMessage(error)}`)
+      })
       .catch((error) => log(`makina background report delivery failed: ${errorMessage(error)}`)),
   )
 }
@@ -1030,9 +1004,10 @@ function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning
   })
 }
 
-/** Heartbeat text for a background implementation run, shown while the host works on it. */
-export const IMPLEMENTATION_ACTIVITY =
-  "Implementation is still active; the host is running the plan's tasks in the background."
+/** Why a run's location may unload under it, and what then happens. */
+export function anchorFailureNotice(planPath: string, cause: string): string {
+  return `Makina could not keep this location loaded for ${planPath}: ${cause}. OpenCode unloads a location without executing sessions after its experimental.location_idle_timeout (60 minutes by default), which interrupts the run; it resumes automatically once the location reloads, or never unloads with experimental.location_idle_timeout set to false.`
+}
 
 /** Heartbeat text for each `makina_plan` action shown while the host works on it. */
 const PLANNING_ACTIVITY: Readonly<Record<PlanningAction, string>> = {
@@ -1429,10 +1404,7 @@ function addTaskTool(editor: ToolEditor, api: SessionApi): void {
 const UNFRAMED_INTERRUPTION = `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}`
 
 /** Host capabilities the implementation tool binds to each run. */
-type ImplementDependencies = Pick<
-  PluginWorkflows,
-  "lookup" | "log" | "api" | "lifetime" | "activityIntervalMs"
->
+type ImplementDependencies = Pick<PluginWorkflows, "lookup" | "log" | "api" | "lifetime">
 
 /**
  * Execute inside the host's model/tool lifecycle, not inside the command's HTTP
@@ -1446,7 +1418,7 @@ async function implementTool(
   rawInput: unknown,
   execution: ToolContext,
 ): Promise<{ content: string }> {
-  const { lookup, log, api, lifetime, activityIntervalMs } = dependencies
+  const { lookup, log, api, lifetime } = dependencies
   const input = (rawInput ?? {}) as { plan?: unknown }
   if (typeof input.plan !== "string" || input.plan.trim() === "") {
     return { content: "Makina factory refused to start: plan is required" }
@@ -1484,7 +1456,7 @@ async function implementTool(
       default:
         break
     }
-    deliverRunReport(deps, admission.outcome, activityIntervalMs)
+    deliverRunReport(deps, admission.outcome)
     return {
       content: `Makina implementation started in the background for ${planPath}; progress stays visible in the Makina dashboard, where the run can be stopped immediately. The verified final report will arrive in this conversation when the run settles.`,
     }

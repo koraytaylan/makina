@@ -144,10 +144,10 @@ when a proof fails.
   invocation: a repeated `discover` returns the host-cached decomposition without
   spending another architect, and the host publishes discovery and authoring
   outcomes as activity milestones so a dropped Code Mode return cannot be mistaken
-  for a failed factory. Long plan, task, repair and feedback calls, and background
-  implementation runs until they settle, also publish periodic progress
-  heartbeats, keeping the invoking location active beyond OpenCode's 60-minute
-  inactivity eviction instead of being reported interrupted.
+  for a failed factory. Long plan, task, repair and feedback calls also publish
+  periodic progress heartbeats; as running tool calls they already keep the
+  invoking location loaded. A background implementation run holds a location
+  anchor instead (see the auto-resume description below).
 - `models.architect` selects discovery, plan owners and independent architect reviews;
   `models.reviewer` selects task-packet authors; unset roles inherit the main chat's
   selected model and variant, while the main chat keeps its own model.
@@ -442,11 +442,20 @@ the stop cause and progress, without manual-resume advice, instead of a final
 report. The next plugin instance for the invoking conversation's location
 reads the marker and automatically resumes the saved run through the normal
 preflight and lock, delivering the final report to the original invoking
-session when it still exists. OpenCode disposes an idle location's plugin
-instance after 60 minutes and the run's heartbeat keeps only the invoking
-conversation's location active, so instances loaded for other locations (such
-as a task worktree, removed once its task lands) never adopt the run; when the
-invoking session cannot be read, the checkout root's instance resumes it.
+session when it still exists. OpenCode unloads a location, and with it the
+location's plugin instance and run, once it has gone
+`experimental.location_idle_timeout` (60 minutes by default) without located
+session activity, unless one of its sessions is executing; plugin title updates
+and synthetic messages do not count. While a run is unsettled it therefore keeps
+a visible `Makina run <plan> · keeps this location loaded` child of the invoking
+session executing: the host holds that child's single turn before any model
+request, so it never spends tokens, and interrupts and removes it when the run
+settles. An anchor that stops early is replaced up to four starts; when none can
+hold the location, the invoking conversation is told that the run may be
+interrupted and resumed. Only the invoking conversation's location is anchored,
+so instances loaded for other locations (such as a task worktree, removed once
+its task lands) never adopt the run; when the invoking session cannot be read,
+the checkout root's instance resumes it.
 Loads that find no marker leave saved runs alone without logging anything. When the marker cannot be written or the reload cap is spent, the stop
 is reported as final with the manual `/makina-implement` command. When the
 saved run is not resumed — its preflight refuses, resumption fails, or the

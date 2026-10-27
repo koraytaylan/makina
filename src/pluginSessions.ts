@@ -1,11 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import type { SessionContext } from "@opencode/plugin/promise/session"
 import { disposeInOrder, failAfterCleanup } from "./dispose.ts"
 import { runGates } from "./gates.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { isAnchorTranscript } from "./locationAnchor.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
-import type { SessionApi } from "./sessions.ts"
+import type { ExecutionHold, SessionApi } from "./sessions.ts"
 import { roleVerification, verificationShellRestricted } from "./verification.ts"
 
 /** The tool namespace shared by every Makina tool registration, so each registrar declares it identically. */
@@ -19,10 +21,18 @@ interface RoleEnvironment {
   variables: Record<string, string>
 }
 
+/** One held session step; `held` is what the host's `context` hook awaits. */
+interface HeldExecution {
+  owner: symbol
+  engage: () => void
+  held: Promise<never>
+}
+
 interface EnvironmentRegistry {
   sessions: Map<string, RoleEnvironment>
   execution: AsyncLocalStorage<Record<string, string> | undefined>
   prompts: Map<string, { requestID?: string; observed: Set<string> }>
+  holds: Map<string, HeldExecution & { release: () => void }>
 }
 
 /** Owner named in the aggregated failure of session adapter teardown. */
@@ -33,9 +43,11 @@ function environmentRegistry(): EnvironmentRegistry {
     sessions: new Map(),
     execution: new AsyncLocalStorage(),
     prompts: new Map(),
+    holds: new Map(),
   }))
-  // A registry created by an older module version may predate prompt tracking.
+  // A registry created by an older module version may predate prompt or hold tracking.
   registry.prompts ??= new Map()
+  registry.holds ??= new Map()
   return registry
 }
 
@@ -56,6 +68,16 @@ export async function pluginSessions(context: PluginContext): Promise<{
   } catch (error) {
     return failAfterCleanup(error, [() => shell.dispose()], ADAPTER_CLEANUP_LABEL)
   }
+  let holds: Awaited<ReturnType<typeof registerHolds>>
+  try {
+    holds = await registerHolds(context, registry)
+  } catch (error) {
+    return failAfterCleanup(
+      error,
+      [() => admissions.dispose(), () => shell.dispose()],
+      ADAPTER_CLEANUP_LABEL,
+    )
+  }
   try {
     const tools = await registerTools(context, registry)
     return {
@@ -64,6 +86,7 @@ export async function pluginSessions(context: PluginContext): Promise<{
         disposeInOrder(
           [
             () => tools.dispose(),
+            () => holds.dispose(),
             () => admissions.dispose(),
             () => shell.dispose(),
             () => purgeOwnedEnvironments(registry, owner),
@@ -74,7 +97,7 @@ export async function pluginSessions(context: PluginContext): Promise<{
   } catch (error) {
     return failAfterCleanup(
       error,
-      [() => admissions.dispose(), () => shell.dispose()],
+      [() => holds.dispose(), () => admissions.dispose(), () => shell.dispose()],
       ADAPTER_CLEANUP_LABEL,
     )
   }
@@ -121,10 +144,11 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
 }
 
 /**
- * Remove every environment and admission record this adapter owns from the
- * process-global registry; a reloaded instance cannot clear another owner's
+ * Remove every environment, admission and hold record this adapter owns from
+ * the process-global registry; a reloaded instance cannot clear another owner's
  * entries, so stale variables (such as a disposed TMPDIR) would otherwise
- * outlive the adapter. Other owners' entries stay untouched.
+ * outlive the adapter, and a released hold fails its step instead of letting it
+ * reach a model. Other owners' entries stay untouched.
  */
 function purgeOwnedEnvironments(registry: EnvironmentRegistry, owner: symbol): Promise<void> {
   for (const [sessionId, environment] of registry.sessions) {
@@ -132,7 +156,58 @@ function purgeOwnedEnvironments(registry: EnvironmentRegistry, owner: symbol): P
     registry.sessions.delete(sessionId)
     registry.prompts.delete(sessionId)
   }
+  for (const hold of registry.holds.values()) {
+    if (hold.owner === owner) {
+      hold.release()
+    }
+  }
   return Promise.resolve()
+}
+
+/**
+ * Hold registered sessions' steps in the host's `context` hook, which runs inside
+ * the session's execution before any model request. A location anchor no live
+ * hold claims (a turn the host resumed after a restart) fails at once, so it
+ * never reaches a model either.
+ */
+function registerHolds(context: PluginContext, registry: EnvironmentRegistry) {
+  return context.session.hook("context", (event: SessionContext) => {
+    const hold = registry.holds.get(event.sessionID)
+    if (hold) {
+      hold.engage()
+      return hold.held
+    }
+    if (isAnchorTranscript(event.messages)) {
+      throw new Error("refused: this location anchor's background run is no longer active")
+    }
+  })
+}
+
+/** Register a hold for `sessionID`; releasing it fails the held step and forgets it. */
+function holdExecution(
+  registry: EnvironmentRegistry,
+  owner: symbol,
+  sessionId: string,
+): ExecutionHold {
+  registry.holds.get(sessionId)?.release()
+  let engage: () => void = noop
+  const engaged = new Promise<void>((resolve) => {
+    engage = resolve
+  })
+  let fail: (error: Error) => void = noop
+  const held = new Promise<never>((_resolve, reject) => {
+    fail = reject
+  })
+  // The host may already have abandoned the step (interrupted), leaving no awaiter.
+  held.catch(noop)
+  const release = (): void => {
+    if (registry.holds.get(sessionId)?.held === held) {
+      registry.holds.delete(sessionId)
+    }
+    fail(new Error("makina released this location anchor"))
+  }
+  registry.holds.set(sessionId, { owner, engage, held, release })
+  return { engaged, release }
 }
 
 /** Record each admitted prompt message so delivery can prove host-observed admission. */
@@ -168,6 +243,9 @@ function sessionAdapter(
         }
       if (key === "foreignAdmission") {
         return foreignAdmission(registry)
+      }
+      if (key === "holdExecution") {
+        return (input: { sessionID: string }) => holdExecution(registry, owner, input.sessionID)
       }
       if (key === "prompt")
         return (input: Parameters<SessionApi["prompt"]>[0], options?: { signal?: AbortSignal }) => {

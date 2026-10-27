@@ -1,7 +1,7 @@
 /**
  * Durable diagnostics for plugin events the invoking conversation never sees:
  * resume scans that found nothing to do, abandoned waits, marker write failures
- * and keep-alive refreshes. The host offers plugins no log API, so without this
+ * and location anchor holds and losses. The host offers plugins no log API, so without this
  * file those events leave no trace at all.
  */
 import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs"

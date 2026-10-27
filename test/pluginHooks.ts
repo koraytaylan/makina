@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
-import type { SessionPrompt } from "@opencode/plugin/promise/session"
+import type { SessionContext, SessionPrompt } from "@opencode/plugin/promise/session"
 import type { ShellCreateBefore } from "@opencode/plugin/promise/shell"
 import type { Info, ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
 
@@ -38,8 +38,43 @@ function nativeShell(callbacks: Set<ShellCallback>, environments: ShellEnvironme
   }
 }
 
+type HookCallback = (event: never) => Promise<void> | void
+type ContextCallback = (event: SessionContext) => Promise<void> | void
+
+/**
+ * Host steps: each admitted prompt runs the `context` callbacks before its model
+ * request and stays executing until they settle or the session is interrupted.
+ */
+function nativeSteps(contexts: Set<ContextCallback>) {
+  const steps = new Map<string, { ended: Promise<void>; end: () => void }>()
+  const run = (sessionId: string, text: string): void => {
+    const { promise: ended, resolve: end } = Promise.withResolvers<void>()
+    const current = { ended, end }
+    steps.set(sessionId, current)
+    const event = {
+      sessionID: sessionId,
+      messages: [{ role: "user", content: [{ type: "text", text }] }],
+    } as unknown as SessionContext
+    Promise.allSettled([...contexts].map(async (callback) => callback(event))).then(() => {
+      end()
+      if (steps.get(sessionId) === current) steps.delete(sessionId)
+    })
+  }
+  return {
+    run,
+    ended: (sessionId: string) => steps.get(sessionId)?.ended,
+    interrupt: (sessionId: string) => steps.get(sessionId)?.end(),
+  }
+}
+
+/**
+ * Native-shaped session hooks: `prompt` admissions and the `context` hook of each
+ * admitted prompt's step; `wait` returns only after that step ends, as the host's would.
+ */
 function nativeAdmissions(native: PluginContext["session"]) {
   const admissions = new Set<(event: SessionPrompt) => Promise<void> | void>()
+  const contexts = new Set<ContextCallback>()
+  const steps = nativeSteps(contexts)
   const admit = async (sessionId: string, messageId: string) => {
     const event = {
       sessionID: sessionId,
@@ -49,29 +84,50 @@ function nativeAdmissions(native: PluginContext["session"]) {
     } as SessionPrompt
     await Promise.all([...admissions].map((callback) => callback(event)))
   }
+  const register = (name: string, callback: HookCallback) => {
+    let callbacks = admissions as Set<HookCallback>
+    if (name === "context") {
+      callbacks = contexts as Set<HookCallback>
+    }
+    callbacks.add(callback)
+    return Promise.resolve({
+      dispose: () => {
+        callbacks.delete(callback)
+        return Promise.resolve()
+      },
+    })
+  }
   const session = new Proxy(native, {
     get(target, key) {
-      if (key === "hook")
-        return (
-          target.hook?.bind(target) ??
-          ((_name: string, callback: (event: SessionPrompt) => Promise<void> | void) => {
-            admissions.add(callback)
-            return Promise.resolve({
-              dispose: () => {
-                admissions.delete(callback)
-                return Promise.resolve()
-              },
-            })
-          })
-        )
-      if (key === "prompt" && !target.hook)
+      if (key === "hook") {
+        return target.hook?.bind(target) ?? register
+      }
+      if (key === "prompt" && !target.hook) {
         return async (
           input: Parameters<PluginContext["session"]["prompt"]>[0],
           options?: { signal?: AbortSignal },
         ) => {
           await admit(input.sessionID, input.id ?? `msg_${crypto.randomUUID()}`)
-          return target.prompt(input, options)
+          const admitted = await target.prompt(input, options)
+          steps.run(input.sessionID, input.text ?? "")
+          return admitted
         }
+      }
+      if (key === "wait" && !target.hook) {
+        return async (input: { sessionID: string }, options?: { signal?: AbortSignal }) => {
+          await steps.ended(input.sessionID)
+          return target.wait(input as never, options)
+        }
+      }
+      if (key === "interrupt" && !target.hook) {
+        return (
+          input: { sessionID: string; resume: boolean },
+          options?: { signal?: AbortSignal },
+        ) => {
+          steps.interrupt(input.sessionID)
+          return target.interrupt(input as never, options)
+        }
+      }
       const value: unknown = Reflect.get(target, key, target)
       return typeof value === "function" ? value.bind(target) : value
     },
