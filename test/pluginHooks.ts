@@ -12,6 +12,8 @@ type MutableTool = { -readonly [Key in keyof Info]: Info[Key] }
 type ShellCallback = (event: ShellCreateBefore) => Promise<void> | void
 interface ShellEnvironment {
   variables: Record<string, string | undefined>
+  /** The tool input that reached the native shell, after any wrapper rewrote it. */
+  input: Record<string, unknown>
 }
 
 function nativeShell(callbacks: Set<ShellCallback>, environments: ShellEnvironment[]): MutableTool {
@@ -32,6 +34,7 @@ function nativeShell(callbacks: Set<ShellCallback>, environments: ShellEnvironme
       await Promise.all([...callbacks].map((callback) => callback(event)))
       environments.push({
         variables: { TMPDIR: event.env.TMPDIR, CARGO_TARGET_DIR: event.env.CARGO_TARGET_DIR },
+        input: { ...(raw as Record<string, unknown>) },
       })
       return { content: await executeShell(event) }
     },
@@ -165,6 +168,25 @@ export function pluginRegistry<T extends { name: string } = Info>(base: Record<s
   return { context, tools, commands, namespaces }
 }
 
+/** Execute `command` through the (possibly wrapped) native shell tool as session `sessionId`. */
+function nativeShellRunner(shellTool: MutableTool) {
+  return async (
+    sessionId: string,
+    command: string,
+    workdir?: string,
+    options: { background?: boolean; timeout?: number } = {},
+  ) => {
+    const result = await shellTool.execute({ command, workdir, ...options }, {
+      sessionID: sessionId,
+      signal: new AbortController().signal,
+    } as ToolContext)
+    if (typeof result.content !== "string") {
+      throw new Error("native shell returned non-text output")
+    }
+    return { ...result, content: result.content }
+  }
+}
+
 /** A native-shaped plugin host: environment changes must flow through public hooks and a real shell. */
 export function withPluginHooks(context: PluginContext) {
   const callbacks = new Set<ShellCallback>()
@@ -222,15 +244,7 @@ export function withPluginHooks(context: PluginContext) {
     context: nativeContext,
     environments,
     admit,
-    shell: async (sessionId: string, command: string, workdir?: string) => {
-      const result = await shellTool.execute({ command, workdir }, {
-        sessionID: sessionId,
-        signal: new AbortController().signal,
-      } as ToolContext)
-      if (typeof result.content !== "string")
-        throw new Error("native shell returned non-text output")
-      return { ...result, content: result.content }
-    },
+    shell: nativeShellRunner(shellTool),
   }
 }
 

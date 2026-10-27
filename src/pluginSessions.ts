@@ -7,6 +7,7 @@ import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { isAnchorTranscript } from "./locationAnchor.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
+import { isPlainRecord } from "./record.ts"
 import type { ExecutionHold, SessionApi } from "./sessions.ts"
 import { roleVerification, verificationShellRestricted } from "./verification.ts"
 
@@ -135,12 +136,27 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
           throw new Error(
             "factory workers cannot run raw shell; use makina_verify for an approved lightweight check",
           )
-        return registry.execution.run(registry.sessions.get(execution.sessionID)?.variables, () =>
-          execute(input, execution),
+        const role = registry.sessions.get(execution.sessionID)
+        return registry.execution.run(role?.variables, () =>
+          execute(role ? foregroundShell(input) : input, execution),
         )
       }
     })
   })
+}
+
+/**
+ * Run a role's shell command in the foreground. Interrupting a role cancels its
+ * foreground job, but a background job outlives the interrupt, and the host's
+ * completion notice then restarts the stopped role's turn, which may by then be
+ * acting in a checkout it no longer owns. A background request keeps its default
+ * of no command timeout; the role turn's own bound still applies.
+ */
+function foregroundShell(input: unknown): unknown {
+  if (!(isPlainRecord(input) && input.background === true)) {
+    return input
+  }
+  return { ...input, background: false, timeout: input.timeout ?? 0 }
 }
 
 /**

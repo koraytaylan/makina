@@ -379,7 +379,10 @@ the plugin does not assume a native `session.environment` method exists, rewrite
 commands or permission resources, or change unrelated sessions' environments.
 Workers preserve those variables, wait for command completion instead of polling
 with sleeps, and run required checks after their related edits rather than after
-each small edit; background commands must finish before a final report.
+each small edit. A role's request to run a shell command in the background runs
+it in the foreground instead (with no command timeout unless one was given), so
+interrupting or stopping the role also stops the command: a background job would
+outlive the interrupt and its completion notice would restart the stopped role.
 Task gates run with restored approved plan artifacts; changing those artifacts
 invalidates the proof, and task/integration reviewers cannot accept a checkout
 they changed without fresh verification and independent review.

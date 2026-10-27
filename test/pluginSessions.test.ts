@@ -465,6 +465,7 @@ async function holdingAdapter() {
 }
 
 const SETTLE_MS = 20
+const SHELL_TIMEOUT_MS = 5000
 
 test("a held session step stays executing until released, and the release fails it before any model request", async () => {
   const { adapter, step } = await holdingAdapter()
@@ -532,4 +533,17 @@ test("disposing an adapter releases only its own holds", async () => {
   await Bun.sleep(SETTLE_MS)
   expect(otherSettled).toBe(false)
   otherHold.release()
+})
+
+test("a role's background shell request runs in the foreground so interrupting the role stops it", async () => {
+  const h = await fixture()
+  const id = await h.spawn()
+  await h.hooks.shell(id, "true", undefined, { background: true })
+  await h.hooks.shell(id, "true", undefined, { background: true, timeout: SHELL_TIMEOUT_MS })
+  await h.hooks.shell("user-chat", "true", undefined, { background: true })
+  expect(h.hooks.environments.map((shell) => shell.input)).toEqual([
+    { command: "true", workdir: undefined, background: false, timeout: 0 },
+    { command: "true", workdir: undefined, background: false, timeout: SHELL_TIMEOUT_MS },
+    { command: "true", workdir: undefined, background: true },
+  ])
 })
