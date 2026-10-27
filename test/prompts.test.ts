@@ -254,7 +254,10 @@ test("integration review treats a recorded amendment as approved plan context", 
     "Amendments recorded in the plan's AUTHORIZATION.md are approved context",
   )
   expect(packets.integration).toContain("supersedes the earlier criterion")
-  expect(packets.integration).toContain("Do not report the amendment itself as a finding")
+  expect(packets.integration).toContain("Do not report the existence of an amendment as a finding")
+  expect(packets.integration).toContain(
+    'add "planRecord": true to that finding and name the record file in its file key',
+  )
 })
 
 test("repair agents keep local usernames out of document paths", () => {

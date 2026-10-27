@@ -217,7 +217,10 @@ test("integration review progress survives a snapshot round trip", async () => {
       sessionRecoveries: 1,
       reviewRecoveries: 1,
       reviewedHead: "a".repeat(COMMIT_OID_LENGTH),
-      openFindings: [{ title: "open finding", severity: "major", file: "src/a.ts" }],
+      openFindings: [
+        { title: "open finding", severity: "major", file: "src/a.ts" },
+        { title: "stale record", severity: "major", planRecord: true },
+      ],
       pendingFix: true,
     },
   })
@@ -230,7 +233,10 @@ test("integration review progress survives a snapshot round trip", async () => {
     sessionRecoveries: 1,
     reviewRecoveries: 1,
     reviewedHead: "a".repeat(COMMIT_OID_LENGTH),
-    openFindings: [{ title: "open finding", severity: "major", file: "src/a.ts" }],
+    openFindings: [
+      { title: "open finding", severity: "major", file: "src/a.ts" },
+      { title: "stale record", severity: "major", planRecord: true },
+    ],
     pendingFix: true,
   })
 })
@@ -263,6 +269,8 @@ test.each([
   { integration: { rounds: 1, stalled: 0, openFindings: [{ title: "x", severity: "high" }] } },
   { phase: "toString" },
   { integration: { rounds: 1, stalled: 0, openFindings: [{ severity: "major" }] } },
+  { integration: { rounds: 1, stalled: 0, openFindings: [{ title: "x", planRecord: false }] } },
+  { integration: { rounds: 1, stalled: 0, openFindings: [{ title: "x", planRecord: "true" }] } },
   { integration: [] },
 ])("malformed integration progress is refused: %j", async (invalid) => {
   await fixture()

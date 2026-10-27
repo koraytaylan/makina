@@ -44,15 +44,22 @@ import {
 } from "./prompts.ts"
 import { mapBounded } from "./sequential.ts"
 import { isSessionLostError, promptAndExtract, roleMilestone } from "./sessions.ts"
-import type { Checkpoint, Finding, IntegrationProgress, Plan, TaskCheckpoint } from "./types.ts"
+import type {
+  Checkpoint,
+  FactoryConfig,
+  Finding,
+  IntegrationProgress,
+  Plan,
+  TaskCheckpoint,
+} from "./types.ts"
 import { findingPath } from "./verdict.ts"
 
 /**
- * One architect-authorized amendment escalation per run's integration, and one
- * per task. The integration escalation carries every protected-record finding
- * of the review that triggered it, so a later review's protected-record finding
- * fails closed instead of escalating again; a task's escalation carries its
+ * One architect-authorized amendment escalation per task: it carries the task's
  * whole failure history, so a second plan blocker on the same task fails it.
+ * An integration campaign instead allows as many escalations as its
+ * non-converging round cap ({@link integrationAmendmentLimit}), because an
+ * amendment or a later fix can itself leave the record contradicting the code.
  */
 const MAX_PLAN_AMENDMENT_ATTEMPTS = 1
 
@@ -75,7 +82,16 @@ const NOT_JSON = Symbol("not JSON")
 const LITERAL_PATHSPECS = "--literal-pathspecs"
 
 /**
- * Escalate every protected-record finding of one review, together, once to an
+ * Plan amendment escalations one integration campaign may spend: the same cap
+ * as its consecutive non-converging rounds, so each amendment's own errors can
+ * still be corrected while the round ceiling bounds the campaign.
+ */
+function integrationAmendmentLimit(config: FactoryConfig): number {
+  return Math.max(1, config.integrationReviewIterations)
+}
+
+/**
+ * Escalate every protected-record finding of one review, together, to one
  * authorized plan amendment architect.
  */
 export async function protectedRecordBlock(options: {
@@ -92,12 +108,13 @@ export async function protectedRecordBlock(options: {
   )
   if (protectedFindings.length === 0) return undefined
   const title = protectedFindingsTitle(protectedFindings)
-  if ((progress.amendmentAttempts ?? 0) >= MAX_PLAN_AMENDMENT_ATTEMPTS) {
+  const limit = integrationAmendmentLimit(deps.config)
+  if ((progress.amendmentAttempts ?? 0) >= limit) {
     return blockedPlanAmendment(
       deps,
       round,
       title,
-      "the run already spent its one plan amendment escalation",
+      `the integration campaign already spent its ${limit} plan amendment escalation(s)`,
     )
   }
   const before = await checkoutState(integrationWorktree)
@@ -238,7 +255,7 @@ async function amendWithRefund(
 }
 
 /**
- * Spend the run's amendment escalation and announce it; the in-flight action
+ * Spend one of the campaign's amendment escalations and announce it; the in-flight action
  * is persisted first so a thrown amendment failure still names it.
  */
 async function recordAmendmentEscalation(
@@ -266,7 +283,7 @@ async function recordAmendmentEscalation(
 
 /**
  * A host boundary violation by the amendment architect that the host could not
- * undo; it always keeps the run's one escalation spent.
+ * undo; it always keeps the escalation spent.
  */
 class PlanAmendmentBoundaryError extends Error {
   constructor(message: string) {
@@ -276,12 +293,12 @@ class PlanAmendmentBoundaryError extends Error {
 }
 
 /**
- * Refund the run's escalation when the amendment was never judged: the
+ * Refund the escalation when the amendment was never judged: the
  * architect's session was lost after its in-call replacements were used up, or
  * a run stop interrupted it. The pre-escalation checkout is restored first, so
  * no partial amendment survives into the restarted round or a resumed run; the
  * refund is persisted only when that restore is verified. A boundary violation
- * or any other failure keeps the escalation spent, so one escalation per run
+ * or any other failure keeps the escalation spent, so the campaign's limit
  * still holds and a misbehaving architect cannot loop.
  */
 async function refundInterruptedEscalation(
@@ -844,19 +861,24 @@ async function commitPlanAmendment(
 }
 
 /**
- * A finding whose file lies in the protected plan record cannot be fixed by an
- * integration role. Only the finding's file is judged, with the same locator
- * stripping and normalization that groups fix batches, and with a path-segment
- * boundary: a note that merely cites a plan criterion, or a sibling plan whose
- * directory shares the prefix, is an ordinary finding for the fix pass, where
- * plan-record edits are still restored and a non-converging pass fails closed.
- * An absolute path inside the integration checkout is judged relative to it.
+ * A finding the reviewer flagged as requiring a protected plan-record change,
+ * or whose file lies in the protected plan record, cannot be fixed by an
+ * integration role. Without the flag only the finding's file is judged, with
+ * the same locator stripping and normalization that groups fix batches, and
+ * with a path-segment boundary: a note that merely cites a plan criterion, or a
+ * sibling plan whose directory shares the prefix, is an ordinary finding for
+ * the fix pass, where plan-record edits are still restored and a
+ * non-converging pass fails closed. An absolute path inside the integration
+ * checkout is judged relative to it.
  */
 export function findingTouchesPlanRecord(
   finding: Finding,
   planRelPath: string,
   integrationWorktree?: string,
 ): boolean {
+  if (finding.planRecord) {
+    return true
+  }
   const path = findingPath(finding)
   const checkout = integrationWorktree?.replace(TRAILING_SEPARATOR_PATTERN, "")
   const relative =

@@ -796,6 +796,7 @@ function verdictReply(
     file?: string
     note?: string
     fix?: string
+    planRecord?: boolean
   }> = [],
 ): string {
   return `\`\`\`json\n${JSON.stringify({ verdict, findings })}\n\`\`\``
@@ -4679,9 +4680,12 @@ test("an amendment architect that edits outside the plan record fails closed unc
   // The refused edits are discarded, so the integration checkout is clean again.
   const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
   expect(await gitOk(integration, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
-  // A rerun has nothing to preserve, so the smuggled edits never enter any history.
+  // A rerun's second escalation is refused the same way; smuggled edits never enter history.
   const rerun = await h.run()
-  expect(rerun).toContain("the run already spent its one plan amendment escalation")
+  expect(rerun).toContain("the architect changed paths outside the plan record")
+  expect(
+    (await loadCheckpoint(h.root, "0001-add-math-module"))?.integration?.amendmentAttempts,
+  ).toBe(2)
   const subjects = await gitOk(h.root, ["log", "--all", "--format=%s"])
   expect(subjects).not.toContain("record architect-authorized amendment")
   expect(subjects).not.toContain("chore: preserve unaccepted interrupted integration edits")
@@ -4867,7 +4871,7 @@ test("a finding whose note cites the plan record, or whose file is a sibling pla
   expect(amendments).toBe(0)
 })
 
-test("a repeated protected-record finding does not spend a second amendment", async () => {
+test("a repeated protected-record finding spends at most the campaign's amendment escalations", async () => {
   let amendments = 0
   const h = await harness("repeated-protected-amendment", "true", {
     develop: DEVELOP,
@@ -4891,8 +4895,37 @@ test("a repeated protected-record finding does not spend a second amendment", as
   await seedOwnerAuthorization(h.root)
   const report = await h.run()
   expect(report).toStartWith("failed: integration review did not close")
-  expect(report).toContain("already spent its one plan amendment escalation")
-  expect(amendments).toBe(1)
+  expect(report).toContain(
+    `the integration campaign already spent its ${DEFAULT_INTEGRATION_REVIEW_ROUNDS} plan amendment escalation(s)`,
+  )
+  expect(amendments).toBe(DEFAULT_INTEGRATION_REVIEW_ROUNDS)
+})
+
+test("a flagged finding without a plan-record file escalates to the amendment architect, not a fix pass", async () => {
+  const calls: string[] = []
+  const flagged = verdictReply("REJECT", [
+    { title: "the amendment left a false attribution", severity: "major", planRecord: true },
+  ])
+  const h = await harness("flagged-protected-amendment", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ({ ordinal }) => [flagged][ordinal - 1] ?? verdictReply("ACCEPT"),
+    integrationFix: () => {
+      calls.push("fix")
+      return "Fixed."
+    },
+    amendment: async ({ prompt }) => {
+      calls.push("amendment")
+      expect(prompt).toContain("the amendment left a false attribution")
+      const criterion = criterionFileOf(prompt)
+      await writeFile(criterion, `${await readFile(criterion, "utf8")}\nCorrected attribution.\n`)
+      await recordAmendmentAuthorization(prompt)
+      return "Corrected the record."
+    },
+  })
+  await seedOwnerAuthorization(h.root)
+  expect(await h.run()).toStartWith("completed:")
+  expect(calls).toEqual(["amendment"])
 })
 
 test("every protected-record finding of one review rides the single amendment escalation", async () => {
@@ -4932,7 +4965,7 @@ test("every protected-record finding of one review rides the single amendment es
   await seedOwnerAuthorization(h.root)
   const report = await h.run()
   expect(report).toStartWith("completed:")
-  expect(report).not.toContain("already spent its one plan amendment escalation")
+  expect(report).not.toContain("plan amendment escalation(s)")
   expect(packets).toHaveLength(1)
   const [packet] = packets
   expect(packet).toContain("2 protected plan-record findings")

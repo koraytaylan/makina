@@ -335,6 +335,8 @@ export interface Finding {
   file?: string
   note?: string
   fix?: string
+  /** The reviewer's flag that closing this finding requires a protected plan-record change. */
+  planRecord?: true
 }
 
 /** Validated review decision; ACCEPT must carry no findings. */

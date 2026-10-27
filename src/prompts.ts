@@ -507,7 +507,7 @@ ${input.diff}
 - ${planAuthorizationPath(input.worktree, input.plan.relPath)} (amendment authorization record; read when present)
 
 # Authorized plan amendments
-A protected plan record changes only through the plan owner's stopped-run repair or a host-escalated plan amendment architect; every amendment is recorded in ${PLAN_AUTHORIZATION_RECORD} and committed by the host. A recorded amendment is part of the approved plan for this review and supersedes the earlier criterion it replaces. Do not report the amendment itself as a finding or demand the superseded criterion; verify the implementation against the amended record. If a required plan change is not covered there, stop for repair instead of inventing or waiving a criterion.
+A protected plan record changes only through the plan owner's stopped-run repair or a host-escalated plan amendment architect; every amendment is recorded in ${PLAN_AUTHORIZATION_RECORD} and committed by the host. A recorded amendment is part of the approved plan for this review and supersedes the earlier criterion it replaces. Do not report the existence of an amendment as a finding or demand the superseded criterion; verify the implementation against the amended record. Never invent or waive a criterion: when closing a finding requires changing a protected plan record under ${input.plan.relPath} (including a record an earlier amendment left wrong), add "planRecord": true to that finding and name the record file in its file key, so the host routes it to a plan amendment architect instead of a fix worker, who may not edit plan records.
 
 # Every task's Done when (verify against host evidence; rerun or broaden proofs when the diagnosis requires it)
 ${doneWhens}

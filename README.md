@@ -330,7 +330,11 @@ spending more developer retries. The architect may resolve only within the
 approved contract. When that architect itself reports that the approved plan
 contract blocks the task, the factory escalates once per task to a
 plan-amendment architect in the plan checkout; when an integration review
-finding requires a protected plan-record change, it escalates once per run.
+finding requires a protected plan-record change (the reviewer flags it with
+`"planRecord": true`, or names a file inside the plan record), it escalates
+to that architect, up to `integration_review_iterations` times per integration
+campaign, so an amendment that itself leaves the record wrong, or a later fix
+that the record now contradicts, is corrected by another amendment.
 That architect judges whether the approved requirement is genuinely
 contradictory, infeasible or erroneous, amends the record minimally, and records
 each amendment's superseded requirement, contradiction, source-backed correction
@@ -352,9 +356,9 @@ files (for example a check manifest the project's gates read). Each copy must
 still match one of its record files and keep its mode, and the host commits it
 with the amendment; any other edit outside the record is discarded without a
 corrective turn. A second
-plan blocker on the same task, a second protected-record finding, or an
-amendment still refused after that turn stops with evidence for authorized
-stopped-run repair. The plan owner may also authorize a broader correction through the repair
+plan blocker on the same task, a protected-record finding after the campaign's
+amendment escalations are spent, or an amendment still refused after that turn
+stops with evidence for authorized stopped-run repair. The plan owner may also authorize a broader correction through the repair
 workflow, where the host records the exact authorization and aligns the saved
 baseline. Implementation workers never edit a plan record directly: the host
 discards any such edit and treats the turn as a reported plan blocker, so it

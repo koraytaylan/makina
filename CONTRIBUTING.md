@@ -332,8 +332,10 @@ reviewers must check these manually:
   later cleanup error is a warning, never a failed/stopped rewrite or a retry.
 - Approved plan requirements are immutable during execution except an amendment
   whose authorization is recorded in the plan's `AUTHORIZATION.md` and applied
-  either through a host-committed in-run amendment escalation (once per run for
-  protected-record integration review findings, once per task for an
+  either through a host-committed in-run amendment escalation (up to
+  `integration_review_iterations` per integration campaign for
+  protected-record integration review findings, which the reviewer flags
+  structurally or locates in the plan record, and once per task for an
   architect-owned plan blocker) or through host-owned stopped-run repair and
   baseline recovery.
 - The recorded amendment is approved context for independent review, which must

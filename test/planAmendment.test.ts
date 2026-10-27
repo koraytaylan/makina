@@ -9,6 +9,7 @@ import {
 } from "../src/planAmendment.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Checkpoint, IntegrationProgress } from "../src/types.ts"
+import { parseVerdict } from "../src/verdict.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { architectScopeDeps } from "./planFixture.ts"
 import { recordTurn, retainingSessionApi } from "./sessionApi.ts"
@@ -55,6 +56,32 @@ test("a note that cites a plan criterion never makes a source finding protected"
       PLAN,
     ),
   ).toBe(false)
+})
+
+test("only an explicit true flags a finding as requiring a plan-record change", () => {
+  const findings = [
+    { title: "flagged", planRecord: true },
+    { title: "string", planRecord: "true" },
+    { title: "false", planRecord: false },
+  ]
+  const reply = `\`\`\`json\n${JSON.stringify({ verdict: "REJECT", findings })}\n\`\`\``
+  expect(parseVerdict(reply)?.findings).toEqual([
+    { title: "flagged", planRecord: true },
+    { title: "string" },
+    { title: "false" },
+  ])
+})
+
+test("a flagged finding is protected whatever its file names, even none or several files", () => {
+  for (const file of [undefined, "src/x.ts:2", `${PLAN}/SCOPE.md; ${PLAN}/ARCHITECTURE.md:332`]) {
+    expect(
+      findingTouchesPlanRecord(
+        { title: "the amendment left a false claim", severity: "major", file, planRecord: true },
+        PLAN,
+        CHECKOUT,
+      ),
+    ).toBe(true)
+  }
 })
 
 test("a lone protected finding keeps its own title in host detail", () => {

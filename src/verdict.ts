@@ -51,6 +51,8 @@ function parseFinding(item: unknown): Finding | null {
     // keep it rather than silently dropping what the fixer must act on.
     note: firstString(finding, ["note", "evidence"]),
     fix: typeof finding.fix === "string" ? finding.fix : undefined,
+    // Only an explicit true routes to a plan amendment; any other value is an ordinary finding.
+    ...(finding.planRecord === true && { planRecord: true }),
   }
 }
 

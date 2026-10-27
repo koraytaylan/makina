@@ -449,7 +449,8 @@ function validFinding(value: unknown): boolean {
     typeof record.title === "string" &&
     record.title.trim() !== "" &&
     (record.severity === undefined || memberOf(SEVERITY_SET, record.severity)) &&
-    ["file", "note", "fix"].every((key) => isOptionalString(record[key]))
+    ["file", "note", "fix"].every((key) => isOptionalString(record[key])) &&
+    (record.planRecord === undefined || record.planRecord === true)
   )
 }
 
