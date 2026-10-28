@@ -29,7 +29,7 @@ const pollWith = (items: readonly HostRequest[]): Json =>
   toolResult({ ok: true, items, closed: false })
 
 /** Scripted MCP, clock, UI and file services for register's hooks, recording every call. */
-function hookContext(polls: readonly Json[]) {
+function hookContext(polls: readonly Json[], credentialFile = `${MOD_TEST_TOKEN}\n`) {
   const queue = [...polls]
   const calls: { readonly server: string; readonly tool: string; readonly args: Json }[] = []
   const replies: Json[] = []
@@ -68,7 +68,7 @@ function hookContext(polls: readonly Json[]) {
     fs: {
       read: (path: string) => {
         reads.push(path)
-        return Promise.resolve(`${MOD_TEST_TOKEN}\n`)
+        return Promise.resolve(credentialFile)
       },
     },
   }
@@ -99,6 +99,23 @@ test("session.start runs the bridge loop on the plugin server and shows each req
   expect(ctx.reads).toEqual([`/plugin/root/${BRIDGE_TOKEN_RELATIVE_PATH}`])
   expect(ctx.replies[0]).toEqual({ id: NOTICE.id, payload: EFFECT, token: MOD_TEST_TOKEN })
   expect(ctx.logs[0]).toBe(`makina notice: {"text":"first"}`)
+})
+
+test("an empty credential file is reported as a retry, and the loop sends no poll or reply", async () => {
+  const hooks = captureHooks()
+  const ctx = hookContext([pollWith([NOTICE])], "  \n")
+  await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
+  const reported = await pollUntil(() => ctx.logs.length > 0, {
+    attempts: POLL_ATTEMPTS,
+    intervalMs: POLL_INTERVAL_MS,
+  })
+  expect(reported).toBe(true)
+  expect(ctx.logs[0]).toBe(
+    `makina: bridge loop retrying in ${BRIDGE_RETRY_BACKOFF_MS} ms: Error: bridge credential file is empty`,
+  )
+  expect(ctx.calls).toEqual([])
+  expect(ctx.replies).toEqual([])
+  await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
 })
 
 test("model-origin calls to the bridge tools are denied, while the mod and other tools pass", async () => {
