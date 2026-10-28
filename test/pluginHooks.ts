@@ -178,8 +178,9 @@ export function makinaHost(api: SessionApi, directory: string) {
   const registrations: string[] = []
   const tools = new Map<string, MakinaTool>()
   const commands = new Map<string, MakinaCommand>()
+  const dispose = () => Promise.resolve()
   const host: MakinaHost = {
-    sessions: { api, dispose: () => Promise.resolve() },
+    sessions: { api, dispose },
     directory,
     modelExists: () => Promise.resolve(true),
     registerTools: (definitions) => {
@@ -187,7 +188,7 @@ export function makinaHost(api: SessionApi, directory: string) {
         registrations.push(`tool ${tool.name}`)
         tools.set(tool.name, tool)
       }
-      return Promise.resolve({ dispose: () => Promise.resolve() })
+      return Promise.resolve({ dispose })
     },
     registerCommands: (definitions) => {
       for (const command of definitions) {
