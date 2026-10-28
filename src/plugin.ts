@@ -228,7 +228,7 @@ export async function startMakina(
   const { autoResumeLockWait = DEFAULT_LOCK_WAIT } = options
   const log: Log = options.log ?? appendDiagnostic
   const repairs = new RepairAgents(api, modelExists)
-  const planning = new Planning(api, modelExists, log)
+  const planning = new Planning(api, modelExists, log, toolCallingOf(host))
   // Unload aborts pending admissions and deferred auto-resume waits, then waits for them.
   const lifetime = new PluginLifetime()
   const workflows: PluginWorkflows = {

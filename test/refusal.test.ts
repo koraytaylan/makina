@@ -110,6 +110,7 @@ describe("non-repository refusals", () => {
         api,
         root,
         invokingSessionID: "parent",
+        toolCalling: "code-mode",
         objective: "do a thing",
       }),
     ).rejects.toThrow(`refused: ${root} is not a git repository`)

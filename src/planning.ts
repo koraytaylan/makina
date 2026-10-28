@@ -59,7 +59,7 @@ import {
   taskRoleApi,
 } from "./sessions.ts"
 import { structuredReply } from "./structuredReply.ts"
-import type { PermissionRule, Plan } from "./types.ts"
+import type { PermissionRule, Plan, ToolCalling } from "./types.ts"
 
 /** The `makina_plan` actions, in schema order; the single source for the tool schema and dispatch. */
 export const PLANNING_ACTIONS = ["discover", "author", "packet", "retire", "checkpoint"] as const
@@ -425,6 +425,8 @@ export class Planning {
     private readonly modelExists: ReadinessModelLookup,
     /** Receives host diagnostics, such as a discovery checkout cleanup step that failed. */
     private readonly log: (message: string) => void,
+    /** How this host's model names the core tools in the prompts it sends. */
+    private readonly toolCalling: ToolCalling,
   ) {}
 
   /** A new explicit command replaces only an idle decomposition, never active work or its branch. */
@@ -765,7 +767,7 @@ export class Planning {
     })
     const reply = await this.role(parent, run, {
       title: `Architect: ${plan.slug}`,
-      prompt: planAuthorPrompt(run.record, plan, passFeedback(pass)),
+      prompt: planAuthorPrompt(run.record, plan, passFeedback(pass), this.toolCalling),
       plan,
       files: [...files, `${recordPrefix}${EXECUTION_FIXTURE_DIRECTORY}**`],
       forwardAttachments: true,
@@ -896,7 +898,7 @@ export class Planning {
     }
     const reply = await this.role(parent, run, {
       title: plan ? `Architect review: ${plan.slug}` : "Architect review: plan integration",
-      prompt: planningReviewPrompt(run.record, plan, feedback, evidence),
+      prompt: planningReviewPrompt(run.record, this.toolCalling, { plan, feedback, evidence }),
       review: { plans, assertUnchanged },
     })
     // Fail the whole run, not just this pass: a scope mutation observed after the role
@@ -1045,7 +1047,7 @@ export class Planning {
       const path = `${planRecordDir(plan.slug)}/${TASK_PACKETS_DIRECTORY}/${file}`
       const result = await this.role(parent, run, {
         title: `Reviewer packet author: ${plan.slug}/${file}`,
-        prompt: packetPrompt(plan.slug, file, input.instructions),
+        prompt: packetPrompt(plan.slug, file, input.instructions, this.toolCalling),
         files: [path],
         reviewerModel: true,
       })

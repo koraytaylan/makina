@@ -7,9 +7,10 @@ import {
   openClaudeHost,
   parseClaudeModelReference,
 } from "../src/claude/host.ts"
+import { toMcpTool } from "../src/claude/toolMapping.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { errorMessage, isRefusal } from "../src/errorMessage.ts"
-import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
+import { bareToolName, MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
 import { planningCoordinator } from "../src/planningPrompts.ts"
 import { type MakinaTool, startMakina } from "../src/plugin.ts"
 import { command } from "./claudeLifecycleFixtures.ts"
@@ -20,8 +21,8 @@ import { retainingSessionApi } from "./sessionApi.ts"
 
 const scratch = scratchDirectories("claude-host-")
 
-/** The MCP names of the eight tools the engine serves: the permission-keyed seven plus validate_plan, which has no permission. */
-const ENGINE_TOOL_NAMES = [...Object.values(MAKINA_PERMISSIONS), "makina_validate_plan"]
+/** The MCP names of the eight tools the engine serves: the permission-keyed seven, bare, plus validate_plan, which has no permission. */
+const ENGINE_TOOL_NAMES = [...Object.values(MAKINA_PERMISSIONS).map(bareToolName), "validate_plan"]
 
 /** The commands the core registers, in registration order. */
 const CORE_COMMAND_NAMES = [
@@ -203,9 +204,7 @@ test("the engine serves the core tools plus makina_verify and lists every core c
     startMakina(parts.host, { log: () => undefined }),
   )
   try {
-    const served = parts
-      .tools()
-      .map((definition) => `${MAKINA_TOOL_NAMESPACE.name}_${definition.name}`)
+    const served = parts.tools().map((definition) => toMcpTool(definition).name)
     expect([...served].sort(compareCodeUnits)).toEqual(
       [...ENGINE_TOOL_NAMES].sort(compareCodeUnits),
     )
@@ -274,4 +273,5 @@ test("the engine's plan tool and planning prompt name direct MCP calls, never th
   )
   expect(planningCoordinator("ship it", "direct")).not.toContain("Code Mode")
   expect(planningCoordinator("ship it", "code-mode")).toContain("Code Mode rule")
+  expect(planningCoordinator("ship it", "code-mode")).toContain("tools.makina.plan(")
 })

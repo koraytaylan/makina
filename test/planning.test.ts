@@ -517,7 +517,7 @@ test(
 
 function plannerFor(root: string): { api: PlanningApi; planner: Planning } {
   const api = new PlanningApi(root)
-  const planner = new Planning(api, () => Promise.resolve(true), noop)
+  const planner = new Planning(api, () => Promise.resolve(true), noop, "code-mode")
   api.planner = planner
   planners.push(planner)
   return { api, planner }
@@ -1072,7 +1072,12 @@ test("discovery rejection, cached duplicate and model unavailability create no b
   await expect(
     planner.execute("main", { action: "discover", objective: "" }, signal()),
   ).rejects.toThrow("objective")
-  const unavailable = new Planning(new PlanningApi(root), () => Promise.resolve(false), noop)
+  const unavailable = new Planning(
+    new PlanningApi(root),
+    () => Promise.resolve(false),
+    noop,
+    "code-mode",
+  )
   planners.push(unavailable)
   await expect(
     unavailable.execute("main", { action: "discover", objective: "math" }, signal()),
@@ -1122,7 +1127,7 @@ class LocationShapeApi extends PlanningApi {
 test("discovery accepts the string session location and refuses a missing one", async () => {
   const root = await fixture()
   const stringApi = new LocationShapeApi(root, "string-location", root)
-  const accepted = new Planning(stringApi, () => Promise.resolve(true), noop)
+  const accepted = new Planning(stringApi, () => Promise.resolve(true), noop, "code-mode")
   planners.push(accepted)
   await expect(
     accepted.execute("string-location", { action: "discover", objective: "math" }, signal()),
@@ -1132,6 +1137,7 @@ test("discovery accepts the string session location and refuses a missing one", 
     new LocationShapeApi(root, "missing-location", { directory: 1 }),
     () => Promise.resolve(true),
     noop,
+    "code-mode",
   )
   planners.push(missing)
   await expect(
@@ -1143,7 +1149,7 @@ test("discovery accepts the string session location and refuses a missing one", 
 test("discovery falls back to an older host's legacy session directory field", async () => {
   const root = await fixture()
   const legacyApi = new LocationShapeApi(root, "legacy-directory", undefined, { directory: root })
-  const planner = new Planning(legacyApi, () => Promise.resolve(true), noop)
+  const planner = new Planning(legacyApi, () => Promise.resolve(true), noop, "code-mode")
   planners.push(planner)
   await expect(
     planner.execute("legacy-directory", { action: "discover", objective: "math" }, signal()),
@@ -1444,7 +1450,7 @@ test(
   async () => {
     const root = await fixture()
     const { planner, api } = plannerFor(root)
-    const peer = new Planning(api, () => Promise.resolve(true), noop)
+    const peer = new Planning(api, () => Promise.resolve(true), noop, "code-mode")
     planners.push(peer)
     const started = Promise.withResolvers<void>()
     const hold = Promise.withResolvers<void>()
@@ -1458,7 +1464,7 @@ test(
       hold.resolve()
       await pending
       const role = [...api.sessions.values()][0]
-      const router = new Planning(api, () => Promise.resolve(true), noop)
+      const router = new Planning(api, () => Promise.resolve(true), noop, "code-mode")
       planners.push(router)
       await expect(router.execute(role.id, { action: "checkpoint" }, signal())).rejects.toThrow(
         "not authorized",
@@ -2156,7 +2162,7 @@ test("a discovery role's untracked file fails closed even when status hides untr
 test("a failed discovery keeps routing a begin-admitted retry to the instance holding its files", async () => {
   const root = await fixture()
   const { planner, api } = plannerFor(root)
-  const peer = new Planning(api, () => Promise.resolve(true), noop)
+  const peer = new Planning(api, () => Promise.resolve(true), noop, "code-mode")
   planners.push(peer)
   planner.begin("main", { files: [{ uri: "file:///source/goal.md" }] })
   api.controls.add("mutateDiscovery")
@@ -2787,6 +2793,7 @@ test("discovery hands the caller's signal to the self-bounded model lookup and k
       return Promise.reject(outage)
     },
     noop,
+    "code-mode",
   )
   planners.push(failing)
   // The injected lookup owns its host-request bound; planning adds no second timer
@@ -2823,6 +2830,7 @@ test("discovery looks up each distinct role model once before any branch exists"
       return Promise.resolve(true)
     },
     noop,
+    "code-mode",
   )
   planners.push(separate)
   await lookups(separate)
@@ -2840,6 +2848,7 @@ test("discovery looks up each distinct role model once before any branch exists"
       return Promise.resolve(true)
     },
     noop,
+    "code-mode",
   )
   planners.push(inherited)
   await lookups(inherited)

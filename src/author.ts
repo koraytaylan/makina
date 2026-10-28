@@ -38,8 +38,8 @@ export interface AuthorDeps {
   /** Delivery for the authoring handoff prompt — the command's own delivery. */
   delivery?: "steer" | "queue"
   attachments?: PromptAttachments
-  /** How the model calls plugin tools in the handoff prompt; undefined means Code Mode. */
-  toolCalling?: ToolCalling
+  /** How the model calls plugin tools in the handoff prompt. */
+  toolCalling: ToolCalling
 }
 
 /**
@@ -57,7 +57,7 @@ export async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
   await admitSessionPrompt(api, {
     ...planningAttachments(deps.attachments),
     sessionID: invokingSessionID,
-    text: planningCoordinator(objective, deps.toolCalling ?? "code-mode"),
+    text: planningCoordinator(objective, deps.toolCalling),
     delivery: deps.delivery ?? "steer",
   })
 }

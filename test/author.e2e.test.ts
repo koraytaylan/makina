@@ -229,6 +229,7 @@ test(
       api,
       root,
       invokingSessionID: "main-1",
+      toolCalling: "code-mode",
       objective: "add integer math functions with a unit suite",
     })
     expect(seen.sessionID).toBe("main-1")
@@ -264,6 +265,7 @@ test("authoring uses the built-in agent without stranding activity in the idle p
     api: observed,
     root,
     invokingSessionID: "main-1",
+    toolCalling: "code-mode",
     objective: "plan",
   })
   expect(events).toEqual(["admitted"])
@@ -290,6 +292,7 @@ test("rejected main-chat admission creates no child or startup notice", async ()
       api: observed,
       root,
       invokingSessionID: "main-1",
+      toolCalling: "code-mode",
       objective: "plan",
     }),
   ).rejects.toThrow("admission failed")
@@ -311,6 +314,7 @@ test(
       api,
       root,
       invokingSessionID: "main-1",
+      toolCalling: "code-mode",
       objective: "a second plan",
     })
     expect(await listDrafts(root)).toEqual(["0004-add-math-functions"])
@@ -328,6 +332,7 @@ test(
       api,
       root,
       invokingSessionID: "main-1",
+      toolCalling: "code-mode",
       objective: "a queued plan",
       delivery: "queue",
     })
