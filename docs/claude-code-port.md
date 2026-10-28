@@ -57,14 +57,20 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
 
 1. **One core with two host adapters (no fork).** Move the host-coupled modules
    to `src/opencode/` and add `src/claude/`. All other modules stay where they
-   are. Biome `noRestrictedImports` overrides (`biome.json`), the Biome plugin
-   `lint/coreRuntimeRequire.grit` (no reference to a runtime loader such as
-   `require`, `createRequire` or the `Function` constructor, and no computed
-   `import()` specifier in core) and a type-check of core with every host
+   are. Biome `noRestrictedImports` overrides (`biome.json`, which also refuse
+   relative paths into `node_modules`), the Biome plugin
+   `lint/coreRuntimeRequire.grit` and a type-check of core with every host
    package unresolvable (`tsconfig.core.json`, run by
-   `test/hostBoundary.test.ts`) fail if any core module imports from
-   `@opencode/*`, `@opentui/*`, `solid-js`, `src/opencode/` or `src/claude/`;
-   the adapters never import each other.
+   `test/hostBoundary.test.ts`, which also holds core to plain `.ts` modules)
+   fail if any core module imports from `@opencode/*`, `@opentui/*`,
+   `solid-js`, `src/opencode/` or `src/claude/`; the adapters never import each
+   other. The plugin refuses the runtime loaders it names (`require`,
+   `createRequire`, `Function`, `constructor`, `mainModule`, workers,
+   `Bun.plugin`, `node:module`, `node:vm`) as identifiers, members, binding
+   names or string literals, computed-key and `Reflect` reads of `globalThis`,
+   `module`, `process`, `Bun` and `import.meta`, and computed `import()`
+   specifiers. It is a deny-list, so a loader name assembled at runtime stays
+   with review.
 2. **Engine lifetime equals plugin-instance lifetime.** The MCP server starts
    with the session. Session exit or `/reload-plugins` is the existing *unload*:
    it aborts runs, saves checkpoints and leaves resume markers. Server start is

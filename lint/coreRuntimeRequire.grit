@@ -1,32 +1,39 @@
 language js
 
 pattern runtime_loader() {
+  r"^[\"'`]?(?:require|createRequire|Function|constructor|mainModule|Worker|SharedWorker)[\"'`]?$"
+}
+
+pattern loader_carrier() {
   or {
-    `require`,
-    `createRequire`,
-    `Function`,
-    `constructor`,
-    `mainModule`
+    `globalThis`,
+    `global`,
+    `self`,
+    `module`,
+    `process`,
+    `Bun`,
+    `import.meta`
   }
 }
 
 or {
   JsIdentifierExpression() as $span where { $span <: runtime_loader() },
   JsStaticMemberExpression(member=$span) where { $span <: runtime_loader() },
-  JsComputedMemberExpression(member=$span) where {
-    $span <: JsStringLiteralExpression(),
-    $span <: r"^[\"'](?:require|createRequire|Function|constructor|mainModule)[\"']$"
-  },
-  JsComputedMemberExpression(object=$global, member=$span) where {
-    $global <: or {
-      `globalThis`,
-      `global`,
-      `self`
-    },
+  JsStringLiteralExpression() as $span where { $span <: runtime_loader() },
+  JsTemplateExpression() as $span where { $span <: runtime_loader() },
+  JsObjectBindingPatternProperty(member=$span) where { $span <: runtime_loader() },
+  JsObjectBindingPatternShorthandProperty(identifier=$span) where { $span <: runtime_loader() },
+  JsObjectAssignmentPatternProperty(member=$span) where { $span <: runtime_loader() },
+  JsObjectAssignmentPatternShorthandProperty(identifier=$span) where { $span <: runtime_loader() },
+  JsShorthandPropertyObjectMember(name=$span) where { $span <: runtime_loader() },
+  JsComputedMemberExpression(object=$carrier, member=$span) where {
+    $carrier <: loader_carrier(),
     $span <: not JsStringLiteralExpression()
   },
+  `Reflect.$method($span, $...)` where { $span <: loader_carrier() },
+  `Bun.plugin` as $span,
   JsModuleSource() as $span where { $span <: r"^[\"'](?:node:)?(?:module|vm)[\"']$" },
   `import($span, $...)` where { $span <: not JsStringLiteralExpression() }
 } where {
-  register_diagnostic(span=$span, message="Core modules load nothing at runtime outside static imports of literal specifiers, so no host package or adapter can be reached around the import boundary.", severity="error")
+  register_diagnostic(span=$span, message="Core modules never name a runtime loader (require, createRequire, Function, constructor, mainModule, a worker, Bun.plugin, node:module or node:vm), read globalThis, module, process, Bun or import.meta by a computed key or through Reflect, or compute an import() specifier; they reach other code through static imports, which the import restrictions check.", severity="error")
 }

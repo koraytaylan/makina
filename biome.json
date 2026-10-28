@@ -64,6 +64,7 @@
                       "@opentui/**",
                       "solid-js",
                       "solid-js/**",
+                      "**/node_modules/**",
                       "**/opencode/**",
                       "**/claude/**"
                     ],
@@ -111,6 +112,7 @@
                       "@opentui/**",
                       "solid-js",
                       "solid-js/**",
+                      "**/node_modules/**",
                       "**/opencode/**"
                     ],
                     "message": "The second host's adapter never imports the OpenCode adapter or its packages."

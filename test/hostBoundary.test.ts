@@ -3,6 +3,7 @@ import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join, relative, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { ENTRY_MODULES } from "../scripts/plugin-snapshot.ts"
+import { compareCodeUnits } from "../src/compare.ts"
 import { scratchDirectories, sh } from "./execution.ts"
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url))
@@ -16,18 +17,25 @@ const CORE_LOADER_PLUGIN = "lint/coreRuntimeRequire.grit"
 const BIOME = join(ROOT, "node_modules", ".bin", "biome")
 /** Fewer core modules than this would mean the boundary checks almost nothing. */
 const MINIMUM_CORE_MODULES = 50
-/** File names of TypeScript modules, with or without JSX. */
-const MODULE_NAME_PATTERN = /\.tsx?$/u
+/** File names of every JavaScript or TypeScript module Bun can load, with or without JSX. */
+const MODULE_NAME_PATTERN = /\.[cm]?[jt]sx?$/u
+/** Core modules end in this: plain TypeScript, so the core type-check covers each and none compiles JSX. */
+const CORE_MODULE_EXTENSION = ".ts"
+/** Relative specifiers into installed packages, which the package-name globs never match. */
+const DEPENDENCY_GLOB = "**/node_modules/**"
 /** Bound on the core type-check, well above its few seconds. */
 const TYPE_CHECK_TIMEOUT_MS = 60_000
 /** A trailing `*` in a tsconfig `paths` key, which spans every subpath. */
 const PATHS_WILDCARD = /\*$/u
 /** A trailing `/*` subpath wildcard, leaving the package root. */
 const PATHS_SUBPATH = /\/\*$/u
-/** Loads a core module may make: imports of literal specifiers. */
+/** Loads a core module may make, and near-miss names that are no loader. */
 const LITERAL_LOADS = [
   'const specifier = "./noop.ts"',
   'export const literal = import("./noop.ts")',
+  'export const required = "requireX"',
+  "export class Built { constructor() { this.made = 1 } }",
+  "export const plain = { require: 1, constructorName: 2 }",
 ]
 /** Each way to reach a module at runtime around the import boundary, one per line. */
 const RUNTIME_LOADS = [
@@ -45,8 +53,24 @@ const RUNTIME_LOADS = [
   "export const looked = self[specifier]",
   'export { createRequire } from "node:module"',
   'export { runInThisContext } from "node:vm"',
+  "export const { require: bound } = import.meta",
+  "export const { mainModule } = process",
+  ";({ require: assigned } = module)",
+  ";({ createRequire } = module)",
+  "export const exposed = { Function }",
+  "export const metaKeyed = import.meta[specifier]",
+  "export const processKeyed = process[specifier]",
+  "export const reflected = Reflect.get(module, specifier)",
+  'export const spelled = Object.getOwnPropertyDescriptor(import.meta, "require")',
+  "export const templated = Object.getOwnPropertyDescriptor(import.meta, `constructor`)",
+  'export const worker = new Worker(new URL("./opencode/plugin.ts", import.meta.url))',
+  "export const shared = new SharedWorker(specifier)",
+  "export const plugged = Bun.plugin",
 ]
-const LOADER_PROBE = [...LITERAL_LOADS, ...RUNTIME_LOADS]
+/** A core module reaching a host package by a relative path into the installed packages. */
+const DEPENDENCY_PATH_LOAD = 'import "../node_modules/@opentui/solid/scripts/preload.js"'
+/** The scratch module each lint probe writes into core and into every adapter directory. */
+const PROBE_MODULE = "hostProbe.ts"
 
 const scratchDirectory = scratchDirectories("host-boundary-")
 
@@ -99,6 +123,20 @@ function adapterGlob(adapter: string): string {
   return `**/${adapter}/**`
 }
 
+/** The adapter whose Biome override also covers the entries, so it may import their host packages. */
+async function entryHostAdapters(boundary: CoreBoundary): Promise<string[]> {
+  const { overrides } = await readJson<{ overrides: BiomeOverride[] }>(BIOME_CONFIG)
+  return boundary.adapters.filter((adapter) =>
+    overrides.some(
+      (override) =>
+        override.includes.includes(`${SOURCE_DIRECTORY}/${adapter}/**`) &&
+        boundary.entries.every((entry) =>
+          override.includes.includes(`${SOURCE_DIRECTORY}/${entry}`),
+        ),
+    ),
+  )
+}
+
 function restrictedGroups(override: BiomeOverride | undefined): string[] {
   const patterns = override?.linter?.rules?.style?.noRestrictedImports?.options.patterns ?? []
   return patterns.flatMap((pattern) => pattern.group)
@@ -139,7 +177,7 @@ test(
   TYPE_CHECK_TIMEOUT_MS,
 )
 
-test("core contains no JSX modules and spans the shared modules", async () => {
+test("core holds only plain TypeScript modules, so none escapes the core type-check or compiles JSX, and spans the shared modules", async () => {
   const boundary = await coreBoundary()
   const modules = await sourceModules()
   expect(boundary.entries).toEqual([...ENTRY_MODULES])
@@ -150,7 +188,7 @@ test("core contains no JSX modules and spans the shared modules", async () => {
   expect(core).toContain("sessions.ts")
   expect(core).toContain("plugin.ts")
   expect(core.length).toBeGreaterThan(MINIMUM_CORE_MODULES)
-  expect(core.filter((module) => module.endsWith(".tsx"))).toEqual([])
+  expect(core.filter((module) => !module.endsWith(CORE_MODULE_EXTENSION))).toEqual([])
 })
 
 test("Biome restricts core and each adapter to exactly the split tsconfig.core.json declares", async () => {
@@ -164,31 +202,40 @@ test("Biome restricts core and each adapter to exactly the split tsconfig.core.j
   ])
   expect(restrictedGroups(core)).toEqual([
     ...boundary.hostPackages.map(biomeGlob),
+    DEPENDENCY_GLOB,
     ...boundary.adapters.map(adapterGlob),
   ])
-  const entryHosts: string[] = []
+  const entryHosts = await entryHostAdapters(boundary)
+  expect(entryHosts).toHaveLength(1)
   for (const adapter of boundary.adapters) {
     const own = overrides.find((override) =>
       override.includes.includes(`${SOURCE_DIRECTORY}/${adapter}/**`),
     )
     const forbidden = boundary.adapters.filter((other) => other !== adapter).map(adapterGlob)
     // Only the adapter owning the entries may import the host packages the entries load.
-    if (boundary.entries.every((entry) => own?.includes.includes(`${SOURCE_DIRECTORY}/${entry}`))) {
-      entryHosts.push(adapter)
-    } else {
-      forbidden.unshift(...boundary.hostPackages.map(biomeGlob))
+    if (!entryHosts.includes(adapter)) {
+      forbidden.unshift(...boundary.hostPackages.map(biomeGlob), DEPENDENCY_GLOB)
     }
     expect(restrictedGroups(own)).toEqual(forbidden)
   }
-  expect(entryHosts).toHaveLength(1)
 })
 
-test("each runtime loader in a core module fails lint once, while adapters may use them", async () => {
+interface ProbeDiagnostic {
+  path: string
+  line: number
+}
+
+/**
+ * Lint `lines` as one module in core and in every adapter directory of a scratch
+ * copy of the Biome configuration with only `rule` enabled, returning the exit
+ * code and each diagnostic's location ordered by path and line.
+ */
+async function lintProbe(rule: string, lines: string[]) {
   const boundary = await coreBoundary()
   const root = await scratchDirectory()
   const probes = [
-    join(SOURCE_DIRECTORY, "hostProbe.ts"),
-    ...boundary.adapters.map((adapter) => join(SOURCE_DIRECTORY, adapter, "hostProbe.ts")),
+    join(SOURCE_DIRECTORY, PROBE_MODULE),
+    ...boundary.adapters.map((adapter) => join(SOURCE_DIRECTORY, adapter, PROBE_MODULE)),
   ]
   await Promise.all([
     ...[BIOME_CONFIG, CORE_LOADER_PLUGIN].map(async (path) => {
@@ -197,32 +244,51 @@ test("each runtime loader in a core module fails lint once, while adapters may u
     }),
     ...probes.map(async (probe) => {
       await mkdir(dirname(join(root, probe)), { recursive: true })
-      await writeFile(join(root, probe), LOADER_PROBE.join("\n"))
+      await writeFile(join(root, probe), lines.join("\n"))
     }),
   ])
   const { code, output } = await sh(
     root,
-    `${BIOME} lint --only=plugin --vcs-enabled=false --reporter=json ${SOURCE_DIRECTORY}`,
+    `${BIOME} lint --only=${rule} --vcs-enabled=false --reporter=json ${SOURCE_DIRECTORY}`,
   )
   const report = output.split("\n").find((line) => line.startsWith("{"))
   const { diagnostics } = JSON.parse(report ?? "{}") as {
-    diagnostics?: { category: string; location: { path: string; start: { line: number } } }[]
+    diagnostics?: { location: { path: string; start: { line: number } } }[]
   }
-  expect({
-    code,
-    diagnostics: diagnostics
-      ?.map(({ category, location }) => ({
-        category,
-        path: location.path,
-        line: location.start.line,
-      }))
-      .sort((left, right) => left.line - right.line),
-  }).toEqual({
+  const located = (diagnostics ?? [])
+    .map(({ location }): ProbeDiagnostic => ({ path: location.path, line: location.start.line }))
+    .sort((left, right) => compareCodeUnits(left.path, right.path) || left.line - right.line)
+  return { boundary, code, diagnostics: located, probes }
+}
+
+test("each runtime loader in a core module fails lint once, while adapters may use them", async () => {
+  const { code, diagnostics, probes } = await lintProbe("plugin", [
+    ...LITERAL_LOADS,
+    ...RUNTIME_LOADS,
+  ])
+  expect({ code, diagnostics }).toEqual({
     code: 1,
     diagnostics: RUNTIME_LOADS.map((_, index) => ({
-      category: "plugin",
       path: probes[0],
       line: LITERAL_LOADS.length + index + 1,
     })),
+  })
+})
+
+test("a relative import into the installed packages fails lint in core and in every adapter but the entries' host", async () => {
+  const { boundary, code, diagnostics, probes } = await lintProbe("style/noRestrictedImports", [
+    DEPENDENCY_PATH_LOAD,
+  ])
+  const entryHosts = await entryHostAdapters(boundary)
+  const allowed = boundary.adapters
+    .filter((adapter) => entryHosts.includes(adapter))
+    .map((adapter) => join(SOURCE_DIRECTORY, adapter, PROBE_MODULE))
+  expect(allowed).toHaveLength(1)
+  expect({ code, diagnostics }).toEqual({
+    code: 1,
+    diagnostics: probes
+      .filter((probe) => !allowed.includes(probe))
+      .sort(compareCodeUnits)
+      .map((path) => ({ path, line: 1 })),
   })
 })
