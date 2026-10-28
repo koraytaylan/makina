@@ -149,3 +149,18 @@ test("an over-cap request on stdin is answered with its own id, and the next req
   ])
   expect(h.calls).toEqual([])
 })
+
+test("a request with a bad jsonrpc member or no method is refused under its own id", async () => {
+  const h = harness()
+  expect(await h.send('{"jsonrpc":"1.0","id":9,"method":"ping"}')).toEqual({
+    jsonrpc: "2.0",
+    id: 9,
+    error: { code: JSON_RPC_ERRORS.invalidRequest, message: 'jsonrpc must be "2.0"' },
+  })
+  expect(await h.send('{"jsonrpc":"2.0","id":"no-method"}')).toEqual({
+    jsonrpc: "2.0",
+    id: "no-method",
+    error: { code: JSON_RPC_ERRORS.invalidRequest, message: "method is required" },
+  })
+  expect(h.calls).toEqual([])
+})

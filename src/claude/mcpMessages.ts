@@ -165,14 +165,14 @@ function parseLine(text: string): ParsedLine {
     )
   }
   if (message.jsonrpc !== "2.0") {
-    return refusal(null, JSON_RPC_ERRORS.invalidRequest, 'jsonrpc must be "2.0"')
+    return refusal(messageId(message), JSON_RPC_ERRORS.invalidRequest, 'jsonrpc must be "2.0"')
   }
   if (!("method" in message)) {
     // Replies to requests this server never sends are ignored; anything else without a method is refused.
     if ("result" in message || "error" in message) {
       return { kind: "silent" }
     }
-    return refusal(null, JSON_RPC_ERRORS.invalidRequest, "method is required")
+    return refusal(messageId(message), JSON_RPC_ERRORS.invalidRequest, "method is required")
   }
   // Notifications, including notifications/initialized and cancellations, are acknowledged by silence.
   if (!("id" in message)) {
@@ -218,6 +218,14 @@ function serialize(response: JsonRpcResponse): string {
 
 function isJsonRpcId(value: unknown): value is JsonRpcId {
   return value === null || typeof value === "string" || typeof value === "number"
+}
+
+/** The message's own id when it is a valid JSON-RPC id, so its refusal reaches the caller waiting on it. */
+function messageId(message: Record<string, unknown>): JsonRpcId {
+  if (isJsonRpcId(message.id)) {
+    return message.id
+  }
+  return null
 }
 
 export {
