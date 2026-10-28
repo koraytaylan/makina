@@ -14,7 +14,7 @@ import type { MakinaHost, MakinaTool } from "../plugin.ts"
 import type { SessionApi } from "../sessions.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
 import { createCommandRegistry } from "./commandRegistry.ts"
-import type { ClaudeEngineConfig, ClaudeHostParts } from "./contract.ts"
+import { assertUniqueNames, type ClaudeEngineConfig, type ClaudeHostParts } from "./contract.ts"
 
 /** Effort levels a Claude Code `--effort` flag accepts. */
 const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
@@ -121,12 +121,12 @@ function validateTools(
   installed: ReadonlyMap<string, MakinaTool>,
 ): void {
   const permissions: ReadonlySet<string> = new Set(Object.values(MAKINA_PERMISSIONS))
-  const names = new Set<string>(installed.keys())
+  assertUniqueNames(
+    "tool",
+    new Set(installed.keys()),
+    tools.map((tool) => tool.name),
+  )
   for (const tool of tools) {
-    if (names.has(tool.name)) {
-      throw new Error(`tool ${tool.name} is already registered`)
-    }
-    names.add(tool.name)
     const keyed =
       tool.permission === undefined ||
       (permissions.has(tool.permission) &&

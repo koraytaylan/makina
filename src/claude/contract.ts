@@ -47,6 +47,24 @@ export interface McpToolCallResult {
   readonly isError: boolean
 }
 
+/**
+ * Refuses a batch that repeats a name, or whose name is already in `existing`, before any entry of
+ * the batch is stored; `kind` names the entries in the refusal.
+ */
+export function assertUniqueNames(
+  kind: string,
+  existing: ReadonlySet<string>,
+  incoming: readonly string[],
+): void {
+  const seen = new Set<string>()
+  for (const name of incoming) {
+    if (existing.has(name) || seen.has(name)) {
+      throw new Error(`${kind} ${name} is already registered`)
+    }
+    seen.add(name)
+  }
+}
+
 /** Builds the MCP text result every tool answer uses; isError marks a refusal or failure. */
 export function mcpTextResult(text: string, isError: boolean): McpToolCallResult {
   return { content: [{ type: "text", text }], isError }

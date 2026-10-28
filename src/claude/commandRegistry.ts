@@ -6,7 +6,7 @@
  */
 
 import type { MakinaCommand } from "../plugin.ts"
-import type { CommandRegistry } from "./contract.ts"
+import { assertUniqueNames, type CommandRegistry } from "./contract.ts"
 
 /** Longest command name the registry accepts. */
 const MAX_COMMAND_NAME_LENGTH = 64
@@ -27,7 +27,6 @@ function createCommandRegistry(): CommandRegistry {
   const stored = new Map<string, MakinaCommand>()
   return {
     register: (commands) => {
-      const batch = new Set<string>()
       for (const command of commands) {
         if (!isCommandName(command.name)) {
           throw new Error(
@@ -37,11 +36,12 @@ function createCommandRegistry(): CommandRegistry {
         if (typeof command.description !== "string") {
           throw new Error(`command ${command.name} has no description`)
         }
-        if (stored.has(command.name) || batch.has(command.name)) {
-          throw new Error(`command ${command.name} is already registered`)
-        }
-        batch.add(command.name)
       }
+      assertUniqueNames(
+        "command",
+        new Set(stored.keys()),
+        commands.map((command) => command.name),
+      )
       for (const command of commands) {
         stored.set(command.name, command)
       }
