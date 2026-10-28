@@ -239,7 +239,6 @@ export async function startMakina(
     planning,
     lifetime,
     keepRunLocationLoaded: host.keepRunLocationLoaded,
-    toolCalling: host.toolCalling ?? "code-mode",
   }
   try {
     await registerWorkflows(host, workflows)
@@ -288,7 +287,7 @@ export async function startMakina(
  * @throws {unknown} The registration failure, or it aggregated with a failed tool removal.
  */
 async function registerWorkflows(host: MakinaHost, workflows: PluginWorkflows): Promise<void> {
-  const tools = await host.registerTools(makinaTools(workflows))
+  const tools = await host.registerTools(makinaTools(workflows, toolCallingOf(host)))
   try {
     await host.registerCommands(makinaCommands(workflows, host))
   } catch (error) {
@@ -300,8 +299,6 @@ async function registerWorkflows(host: MakinaHost, workflows: PluginWorkflows): 
 interface PluginWorkflows {
   api: SessionApi
   log: Log
-  /** How the model calls plugin tools, which shapes the tool and prompt wording. */
-  toolCalling: ToolCalling
   /** Shared host catalog lookup for the run's role models. */
   modelExists: ReadinessModelLookup
   repairs: RepairAgents
@@ -1192,8 +1189,8 @@ async function loadRunTarget(
 }
 
 /** Every model-facing tool, in registration order. */
-function makinaTools(workflows: PluginWorkflows): MakinaTool[] {
-  const { api, log, planning, repairs, toolCalling } = workflows
+function makinaTools(workflows: PluginWorkflows, toolCalling: ToolCalling): MakinaTool[] {
+  const { api, log, planning, repairs } = workflows
   return [
     validatePlanToolDefinition(api),
     planningToolDefinition(api, planning, toolCalling),
@@ -1219,6 +1216,11 @@ function withActivity<T>(options: {
     notify,
   })
   return work().finally(stop)
+}
+
+/** How the model calls plugin tools on this host; undefined means OpenCode's Code Mode. */
+function toolCallingOf(host: MakinaHost): ToolCalling {
+  return host.toolCalling ?? "code-mode"
 }
 
 /** The model-facing sentence on how to call the planning tool, per host. */
@@ -1800,7 +1802,7 @@ function makinaCommands(workflows: PluginWorkflows, host: MakinaHost): MakinaCom
   return [
     initCommandDefinition(api, host.moveSession),
     implementCommandDefinition(api),
-    planCommandDefinition(workflows),
+    planCommandDefinition({ ...workflows, toolCalling: toolCallingOf(host) }),
     approvalCommandDefinition(workflows),
     repairCommandDefinition(api, repairs),
     stopPlanCommandDefinition(api),
@@ -1947,7 +1949,9 @@ function planCommandDefinition(dependencies: PlanDependencies): MakinaCommand {
 }
 
 /** Host capabilities the plan command binds to its authoring run. */
-type PlanDependencies = Pick<PluginWorkflows, "api" | "log" | "planning" | "toolCalling">
+type PlanDependencies = Pick<PluginWorkflows, "api" | "log" | "planning"> & {
+  readonly toolCalling: ToolCalling
+}
 
 /** Hand authoring to the invoking conversation without publishing or implementing its draft. */
 async function planCommand(dependencies: PlanDependencies, input: CommandRequest): Promise<void> {
