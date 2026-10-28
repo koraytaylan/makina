@@ -29,7 +29,7 @@ import {
 import { errorMessage } from "../src/errorMessage.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
-import { ANCHOR_TITLE_SUFFIX, MAX_ANCHOR_STARTS } from "../src/locationAnchor.ts"
+import { ANCHOR_TITLE_SUFFIX, MAX_ANCHOR_STARTS } from "../src/opencode/locationAnchor.ts"
 import {
   createPlanningBranch,
   listPlanningRecords,

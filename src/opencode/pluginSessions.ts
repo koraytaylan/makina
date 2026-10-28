@@ -1,15 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { SessionContext } from "@opencode/plugin/promise/session"
-import { disposeInOrder, failAfterCleanup } from "./dispose.ts"
-import { runGates } from "./gates.ts"
-import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
+import { runGates } from "../gates.ts"
+import { reloadSafeRegistry } from "../hostRegistry.ts"
+import { noop } from "../noop.ts"
+import { MAKINA_PERMISSIONS } from "../permissions.ts"
+import { isPlainRecord } from "../record.ts"
+import type { ExecutionHold, SessionApi } from "../sessions.ts"
+import { roleVerification, verificationShellRestricted } from "../verification.ts"
 import { isAnchorTranscript } from "./locationAnchor.ts"
-import { noop } from "./noop.ts"
-import { MAKINA_PERMISSIONS } from "./permissions.ts"
-import { isPlainRecord } from "./record.ts"
-import type { ExecutionHold, SessionApi } from "./sessions.ts"
-import { roleVerification, verificationShellRestricted } from "./verification.ts"
 
 /** The tool namespace shared by every Makina tool registration, so each registrar declares it identically. */
 export const MAKINA_TOOL_NAMESPACE = {

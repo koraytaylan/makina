@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { type InitHost, moveInitializedSession } from "../src/initSession.ts"
+import { type InitHost, moveInitializedSession } from "../src/opencode/initSession.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { moveEvents } from "./moveEvents.ts"
 

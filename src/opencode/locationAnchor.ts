@@ -12,9 +12,9 @@
  * the run settles.
  */
 
-import { errorMessage } from "./errorMessage.ts"
-import { isPlainRecord } from "./record.ts"
-import { REPEAT, repeatSequentially } from "./sequential.ts"
+import { errorMessage } from "../errorMessage.ts"
+import { isPlainRecord } from "../record.ts"
+import { REPEAT, repeatSequentially } from "../sequential.ts"
 import {
   boundedHostRequest,
   type ExecutionHold,
@@ -22,7 +22,7 @@ import {
   type SessionApi,
   SessionInterruptedError,
   TURN_INTERRUPTED_MESSAGE,
-} from "./sessions.ts"
+} from "../sessions.ts"
 
 /** Bound for an admitted anchor turn to reach the hold. */
 const ANCHOR_ENGAGE_TIMEOUT_MS = HOST_REQUEST_TIMEOUT_MS

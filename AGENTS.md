@@ -25,7 +25,7 @@ Keep this table current per Change discipline.
 
 | Concern | Start with |
 | --- | --- |
-| Entrypoints, plugin lifetime, command/tool/hook registration, admission, auto-resume, approval orchestration and unload teardown | `src/index.ts` (server entry), `src/plugin.ts`, `src/tui.ts` (TUI entry), `src/permissions.ts` (tool permission names), `src/locationAnchor.ts` (keeps a background run's location loaded), `src/selfRepair.ts` (repairs and resumes a failed run) |
+| Entrypoints, plugin lifetime, command/tool/hook registration, admission, auto-resume, approval orchestration and unload teardown | `src/index.ts` (server entry), `src/plugin.ts`, `src/tui.ts` (TUI entry), `src/permissions.ts` (tool permission names), `src/opencode/locationAnchor.ts` (keeps a background run's location loaded), `src/selfRepair.ts` (repairs and resumes a failed run) |
 | Main-chat planning, discovery, nested authors, the shared active-worker cap and planning review | `src/planning.ts`, `src/planningPrompts.ts`, `src/planningPool.ts`, `src/planningTypes.ts` |
 | Planning branches, plan approval landing and its kill switch | `src/author.ts` (plan/approve command entry), `src/planningBranch.ts` (branch records, exact squash landing), `src/approvalControl.ts` (approval locks and stop); `src/drafts.ts` retains only legacy external drafts |
 | Per-user state home, repository identity keys and canonical plan numbering | `src/stateHome.ts`, `src/planNumbers.ts` |
@@ -35,7 +35,7 @@ Keep this table current per Change discipline.
 | Role token usage: per-turn tallies, persisted totals and their formatting | `src/tokenUsage.ts` (fed by `PromptOptions.onUsage` in `src/sessions.ts` through `FactoryDeps.recordTokens`; per-task and run-level totals on the checkpoint, summed in `src/dashboard.ts`) |
 | Task scheduling, develop/gate/review/land retries, merge budget and conflict resolution | `src/taskPool.ts`, `src/taskRun.ts`, `src/taskOrchestrator.ts` (task-scoped coordinator, also driven by repair) |
 | Integration review rounds, convergence budget, bounded batch review, fixes and architect-recorded plan amendments (integration findings and task plan blockers) | `src/factoryIntegration.ts`, `src/integrationRound.ts`, `src/integrationReview.ts`, `src/integrationFix.ts`, `src/planAmendment.ts`, `src/factoryReporters.ts` |
-| Native session adapter, role lifecycle, model pinning, prompt delivery and structured-reply extraction | `src/sessions.ts`, `src/pluginSessions.ts`, `src/structuredReply.ts`, `src/jsonSpans.ts` |
+| Native session adapter, role lifecycle, model pinning, prompt delivery and structured-reply extraction | `src/sessions.ts`, `src/opencode/pluginSessions.ts`, `src/structuredReply.ts`, `src/jsonSpans.ts` |
 | Role packets and instruction discovery | `src/prompts.ts` |
 | Worker reports and independent review verdicts | `src/developerReport.ts`, `src/verdict.ts` |
 | Gate execution, role authority, proof caching, build/scratch directories and the login-shell `PATH` | `src/gates.ts`, `src/verification.ts`, `src/runShell.ts`, `src/loginPath.ts`, `src/execution.ts` |
@@ -44,7 +44,7 @@ Keep this table current per Change discipline.
 | Approved plan integrity and completion roll-up | `src/planRecord.ts`, `src/status.ts` |
 | In-run record repair and stopped-run baseline/edit recovery | `src/repair.ts`, `src/recover.ts`, `src/integrationEdits.ts` |
 | Model-led repair workflow, including unapproved planning-batch repairs, and durable repair attempt records | `src/repairAgent.ts`, `src/repairDriver.ts`, `src/draftRepair.ts`, `src/repairRecord.ts` |
-| Repository initialization (`/makina-init` scaffold, commit and session move) | `src/init.ts`, `src/initSession.ts` |
+| Repository initialization (`/makina-init` scaffold, commit and session move) | `src/init.ts`, `src/opencode/initSession.ts` |
 | Factory settings and narrowly scoped config edits | `src/config.ts`, `src/configEdit.ts`, `src/configModelEdit.ts` |
 | Dashboard data, layout and TUI commands | `src/dashboard.ts`, `src/dashboardLayout.ts`, `src/dashboardTree.ts`, `src/dashboardWaves.ts`, `src/dashboardTaskStatus.ts`, `src/tuiDashboard.tsx`, `src/tuiCommand.ts`, `src/tuiModel.ts` (role model pickers) |
 | Run activity and progress footer | `src/progress.ts`, `src/factoryProgress.ts`, `src/factoryProgressView.tsx`, `src/tuiProgress.ts` |

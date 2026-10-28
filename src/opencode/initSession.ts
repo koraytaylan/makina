@@ -1,11 +1,11 @@
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
-import { errorMessage } from "./errorMessage.ts"
+import { errorMessage } from "../errorMessage.ts"
 import {
   boundedHostRequest,
   HOST_REQUEST_TIMEOUT_MS,
   type SessionApi,
   sessionDirectoryOf,
-} from "./sessions.ts"
+} from "../sessions.ts"
 
 /** The host session API with its `move` capability, bound and known present. */
 export interface InitHost {

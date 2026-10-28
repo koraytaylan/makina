@@ -5,7 +5,7 @@ import {
   type LocationAnchorOptions,
   MAX_ANCHOR_STARTS,
   startLocationAnchor,
-} from "../src/locationAnchor.ts"
+} from "../src/opencode/locationAnchor.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { pollUntil, within } from "./timing.ts"
 

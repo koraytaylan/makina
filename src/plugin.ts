@@ -60,9 +60,10 @@ import { unlessAbsent } from "./fsPath.ts"
 import { owningCheckoutRoot, repositoryRoot, tryRepositoryRoot } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { initializeMakina } from "./init.ts"
-import { moveInitializedSession } from "./initSession.ts"
-import { anchorTitle, startLocationAnchor } from "./locationAnchor.ts"
 import { ignoreRejection, noop } from "./noop.ts"
+import { moveInitializedSession } from "./opencode/initSession.ts"
+import { anchorTitle, startLocationAnchor } from "./opencode/locationAnchor.ts"
+import { MAKINA_TOOL_NAMESPACE, pluginSessions } from "./opencode/pluginSessions.ts"
 import {
   approveCommandPrefixPattern,
   commandArgument,
@@ -80,7 +81,6 @@ import {
   selectPlanningRecord,
 } from "./planningBranch.ts"
 import { planRecordRelPath, requirePublishedPlan } from "./planPaths.ts"
-import { MAKINA_TOOL_NAMESPACE, pluginSessions } from "./pluginSessions.ts"
 import { isPlainRecord } from "./record.ts"
 import { recoverFactoryRun } from "./recover.ts"
 import { RepairAgents } from "./repairAgent.ts"
