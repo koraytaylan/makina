@@ -1,7 +1,8 @@
-import type { PlanBrief, PlanningAttachments, PlanningRecord } from "./planningTypes.ts"
+import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
+import type { PromptAttachments } from "./sessions.ts"
 
 /** Keep attachment identities, dropping mention offsets invalidated by role-prompt rewriting. */
-export function planningAttachments(input: PlanningAttachments = {}): PlanningAttachments {
+export function planningAttachments(input: PromptAttachments = {}): PromptAttachments {
   return {
     files: input.files?.map((file) => ({ ...file, mention: undefined })),
     skills: input.skills?.map((skill) => ({ ...skill, mention: undefined })),

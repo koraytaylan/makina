@@ -1,5 +1,5 @@
 import type { PlanningPool } from "./planningPool.ts"
-import type { PromptInput } from "./sessions.ts"
+import type { PromptAttachments } from "./sessions.ts"
 import type { FactoryConfig } from "./types.ts"
 
 /** Agreed scope and dependency names for one plan in a planning batch. */
@@ -27,12 +27,9 @@ export interface PlanningRecord {
   approvedOid?: string
 }
 
-/** Prompt attachments carried from the invoking chat into planning role prompts. */
-export type PlanningAttachments = Pick<PromptInput, "files" | "skills" | "agents">
-
 /** Live workflow state, kept separate from the durable review/approval record. */
 export interface PlanningRun {
-  attachments?: PlanningAttachments
+  attachments?: PromptAttachments
   repositoryKey: string
   record: PlanningRecord
   config: FactoryConfig

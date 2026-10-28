@@ -20,9 +20,8 @@ import {
   withApprovalCheckout,
 } from "./planningBranch.ts"
 import { planningAttachments, planningCoordinator } from "./planningPrompts.ts"
-import type { PlanningAttachments } from "./planningTypes.ts"
 import { planRecordDir, relativeInside } from "./planPaths.ts"
-import { admitSessionPrompt, type SessionApi } from "./sessions.ts"
+import { admitSessionPrompt, type PromptAttachments, type SessionApi } from "./sessions.ts"
 
 /** Characters before a plan's slug in its canonical `NNNN-slug` name. */
 const PLAN_SLUG_OFFSET = PLAN_NUMBER_WIDTH + "-".length
@@ -37,7 +36,7 @@ export interface AuthorDeps {
   objective: string
   /** Delivery for the authoring handoff prompt — the command's own delivery. */
   delivery?: "steer" | "queue"
-  attachments?: PlanningAttachments
+  attachments?: PromptAttachments
 }
 
 /**

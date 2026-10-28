@@ -37,7 +37,7 @@ import {
   planningAttachments,
   planningReviewPrompt,
 } from "./planningPrompts.ts"
-import type { PlanBrief, PlanningAttachments, PlanningRun } from "./planningTypes.ts"
+import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
 import {
   PLAN_DOCUMENTS,
   PLAN_RECORDS_ROOT,
@@ -49,6 +49,7 @@ import { isPlainRecord } from "./record.ts"
 import { createKeyedSerializer, foldSequentially, forEachSequentially } from "./sequential.ts"
 import {
   finishRoleSession,
+  type PromptAttachments,
   promptAndExtract,
   resolveRoleModels,
   roleMilestone,
@@ -417,7 +418,7 @@ export class Planning {
    */
   private readonly commits = createKeyedSerializer()
   private readonly lifetime = new AbortController()
-  private readonly requests = new Map<string, PlanningAttachments>()
+  private readonly requests = new Map<string, PromptAttachments>()
 
   constructor(
     private readonly api: SessionApi,
@@ -427,7 +428,7 @@ export class Planning {
   ) {}
 
   /** A new explicit command replaces only an idle decomposition, never active work or its branch. */
-  begin(sessionId: string, attachments?: PlanningAttachments): void {
+  begin(sessionId: string, attachments?: PromptAttachments): void {
     this.lifetime.signal.throwIfAborted()
     const owner = planningRegistry().owners.get(sessionId)
     if (owner && owner !== this) {

@@ -101,7 +101,9 @@ export interface SessionApi {
 }
 
 /** Host attachments core forwards from a command to the same host's prompt. */
-type PromptAttachments = Partial<Readonly<Record<"files" | "skills" | "agents", readonly object[]>>>
+export type PromptAttachments = Partial<
+  Readonly<Record<"files" | "skills" | "agents", readonly object[]>>
+>
 
 /** One prompt admission's input. */
 export type PromptInput = Parameters<SessionApi["prompt"]>[0]
