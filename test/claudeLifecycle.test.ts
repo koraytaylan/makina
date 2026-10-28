@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test"
-import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
-import { callCoreTool, recordingHost, startClaudeServer } from "../src/claude/lifecycle.ts"
-import type { MakinaHost, MakinaTool } from "../src/plugin.ts"
+import { callCoreTool, startClaudeServer } from "../src/claude/lifecycle.ts"
+import type { MakinaTool } from "../src/plugin.ts"
 import {
   coreHost,
   deferred,
@@ -182,10 +181,11 @@ test("a core tool call with a session id runs the tool with that id and its sign
     observed = calledSession
     observedSignal = calledSignal
   })
-  const tools = new Map([["makina_probe", probe]])
   const signal = liveSignal()
   const outcome = await within(
-    callCoreTool({ tools, sessionId: "session-7", signal }, "makina_probe", { x: 1 }),
+    callCoreTool({ tools: () => [probe], sessionId: "session-7", signal }, "makina_probe", {
+      x: 1,
+    }),
     "probe call",
   )
   expect(outcome).toEqual({ content: [{ type: "text", text: "probed" }], isError: false })
@@ -196,7 +196,7 @@ test("a core tool call with a session id runs the tool with that id and its sign
 test("a core tool that answers with a refusal is an isError result", async () => {
   const probe = probeTool("refused: plan is missing", () => undefined)
   const outcome = await callCoreTool(
-    { tools: new Map([["makina_probe", probe]]), sessionId: "session-7", signal: liveSignal() },
+    { tools: () => [probe], sessionId: "session-7", signal: liveSignal() },
     "makina_probe",
     {},
   )
@@ -214,7 +214,7 @@ test("a core tool that throws is reported as an isError result naming the tool",
     execute: () => Promise.reject(new Error("kaboom")),
   }
   const outcome = await callCoreTool(
-    { tools: new Map([["makina_probe", failing]]), sessionId: "session-7", signal: liveSignal() },
+    { tools: () => [failing], sessionId: "session-7", signal: liveSignal() },
     "makina_probe",
     {},
   )
@@ -230,36 +230,10 @@ test("a core tool call without a session id is refused before the tool runs", as
     ran = true
   })
   const outcome = await callCoreTool(
-    { tools: new Map([["makina_probe", probe]]), sessionId: undefined, signal: liveSignal() },
+    { tools: () => [probe], sessionId: undefined, signal: liveSignal() },
     "makina_probe",
     {},
   )
   expect(outcome.isError).toBe(true)
   expect(ran).toBe(false)
-})
-
-test("a tool name registered twice is refused without touching the host", async () => {
-  const tools = new Map<string, MakinaTool>()
-  let hostCalls = 0
-  const base = coreHost([])
-  const host: MakinaHost = {
-    ...base,
-    registerTools: (definitions) => {
-      hostCalls += 1
-      return base.registerTools(definitions)
-    },
-  }
-  const probe = probeTool("one", () => undefined)
-  const error = await within(
-    recordingHost(host, tools, createCommandRegistry())
-      .registerTools([probe, probe])
-      .then(
-        () => new Error("registration resolved"),
-        (caught: unknown) => caught,
-      ),
-    "duplicate registration",
-  )
-  expect((error as Error).message).toBe("tool makina_probe is already registered")
-  expect(hostCalls).toBe(0)
-  expect(tools.size).toBe(0)
 })

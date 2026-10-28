@@ -171,3 +171,16 @@ describe("coalesced ui.refresh", () => {
     expect(await Promise.all(pending)).toEqual(pending.map(() => CLOSED_OUTCOME))
   })
 })
+
+test("a queue created after its predecessor closed accepts polls and enqueues", async () => {
+  const predecessor = newQueue()
+  await predecessor.close()
+  const successor = newQueue()
+  expect(successor.status([])).toMatchObject({ ok: true, closed: false, queued: 0 })
+  const enqueued = successor.enqueue("notice", { text: "after the predecessor" })
+  const result = await successor.poll({ waitMs: 0, loopId: LOOP })
+  expect(result).toMatchObject({ ok: true, closed: false, items: [{ kind: "notice" }] })
+  const [item] = polled(result).items
+  expect(successor.reply({ id: item?.id ?? "", payload: null })).toMatchObject({ ok: true })
+  await expect(enqueued).resolves.toBeNull()
+})

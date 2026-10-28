@@ -1,9 +1,5 @@
-import type { McpToolDefinition } from "../src/claude/contract.ts"
-import {
-  createMcpProtocol,
-  type McpProtocol,
-  type McpProtocolOptions,
-} from "../src/claude/mcpProtocol.ts"
+import { type McpToolDefinition, mcpTextResult } from "../src/claude/contract.ts"
+import { createMcpProtocol, type McpProtocol } from "../src/claude/mcpProtocol.ts"
 
 export const SERVER_INFO = { name: "makina", version: "unversioned" } as const
 export const INITIALIZE = JSON.stringify({
@@ -25,6 +21,20 @@ export function fixtureTool(name: string): McpToolDefinition {
   return { name, description: `${name} tool`, inputSchema: { type: "object", properties: {} } }
 }
 
+/** What a test's fake tool body returns; the harness frames it as MCP text. */
+export interface HarnessToolOutput {
+  readonly content: string
+  readonly isError?: boolean
+}
+
+export interface HarnessOptions {
+  readonly tools: readonly McpToolDefinition[]
+  readonly callTool: (
+    name: string,
+    input: Readonly<Record<string, unknown>>,
+  ) => Promise<HarnessToolOutput>
+}
+
 export interface Harness {
   readonly protocol: McpProtocol
   readonly calls: Array<{ name: string; input: Readonly<Record<string, unknown>> }>
@@ -32,24 +42,25 @@ export interface Harness {
   readonly send: (text: string) => Promise<unknown>
 }
 
-export function harness(options: Partial<McpProtocolOptions> = {}): Harness {
+export function harness(options: Partial<HarnessOptions> = {}): Harness {
   const calls: Harness["calls"] = []
   const protocol = createMcpProtocol({
     serverInfo: SERVER_INFO,
     tools: options.tools ?? [fixtureTool("echo")],
-    callTool:
-      options.callTool ??
-      ((name, input) => {
-        calls.push({ name, input })
-        return Promise.resolve({ content: JSON.stringify({ name, input }) })
-      }),
+    callTool: async (name, input) => {
+      calls.push({ name, input })
+      let output: HarnessToolOutput = { content: JSON.stringify({ name, input }) }
+      if (options.callTool) {
+        output = await options.callTool(name, input)
+      }
+      return mcpTextResult(output.content, output.isError === true)
+    },
   })
-  const sig = signal()
   return {
     protocol,
     calls,
     send: async (text) => {
-      const reply = await protocol.handle({ kind: "line", text }, sig)
+      const reply = await protocol.handle({ kind: "line", text })
       if (reply === undefined) {
         return
       }

@@ -9,14 +9,14 @@ import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { HOST_REQUEST_TIMEOUT_MS } from "../sessions.ts"
 import {
   type BridgeJson,
-  HOST_REQUEST_ID_PATTERN,
+  bridgeRefusal,
   type HostReplyResult,
   type HostRequestKind,
   isBridgeJson,
   isHostRequestKind,
-  MAX_PAYLOAD_BYTES,
+  isQueueId,
+  isWithinPayloadBound,
   MAX_QUEUE_LENGTH,
-  payloadByteLength,
 } from "./bridgeProtocol.ts"
 import { type PollArgs, poll } from "./bridgeQueuePoll.ts"
 import {
@@ -25,8 +25,7 @@ import {
   type EnqueueTarget,
   type PendingItem,
   type QueueState,
-  refusal,
-  refused,
+  refusedError,
   snapshot,
   type Waiter,
 } from "./bridgeQueueState.ts"
@@ -104,7 +103,7 @@ function admit(
     return
   }
   if (state.unacked.size >= MAX_QUEUE_LENGTH) {
-    target.reject(refused("queue-full"))
+    target.reject(refusedError("queue-full"))
     return
   }
   state.sequence += 1
@@ -121,16 +120,16 @@ function admit(
 /** Enqueues one host request after refusing unknown kinds, invalid or oversize payloads, and a closed queue. */
 function enqueue(ctx: QueueContext, kind: HostRequestKind, payload: unknown): Promise<unknown> {
   if (!isHostRequestKind(kind)) {
-    return Promise.reject(refused("unknown-kind"))
+    return Promise.reject(refusedError("unknown-kind"))
   }
   if (!isBridgeJson(payload)) {
-    return Promise.reject(refused("invalid-arguments"))
+    return Promise.reject(refusedError("invalid-arguments"))
   }
-  if (payloadByteLength(payload) > MAX_PAYLOAD_BYTES) {
-    return Promise.reject(refused("payload-too-large"))
+  if (!isWithinPayloadBound(payload)) {
+    return Promise.reject(refusedError("payload-too-large"))
   }
   if (ctx.state.closed) {
-    return Promise.reject(refused("closed"))
+    return Promise.reject(refusedError("closed"))
   }
   return new Promise<unknown>((resolve, reject) => {
     admit(ctx, kind, payload, { resolve, reject })
@@ -151,24 +150,24 @@ function settleReply(state: QueueState, id: string, payload: BridgeJson): HostRe
     return { ok: true, id, status: "already-acked" }
   }
   if (outcome === "cancelled") {
-    return refusal("cancelled", "the request was cancelled")
+    return bridgeRefusal("cancelled", "the request was cancelled")
   }
-  return refusal("unknown-id", "no queued request has this id")
+  return bridgeRefusal("unknown-id", "no queued request has this id")
 }
 
 /** Answers one host_reply: refusals for bad arguments or a closed queue, otherwise the ack. */
 function reply(state: QueueState, args: ReplyArgs): HostReplyResult {
-  if (typeof args.id !== "string" || !HOST_REQUEST_ID_PATTERN.test(args.id)) {
-    return refusal("invalid-arguments", "id is not a queue id")
+  if (!isQueueId(args.id)) {
+    return bridgeRefusal("invalid-arguments", "id is not a queue id")
   }
   if (!isBridgeJson(args.payload)) {
-    return refusal("invalid-arguments", "payload is not a bridge JSON value")
+    return bridgeRefusal("invalid-arguments", "payload is not a bridge JSON value")
   }
-  if (payloadByteLength(args.payload) > MAX_PAYLOAD_BYTES) {
-    return refusal("payload-too-large", "reply payload exceeds the bridge bound")
+  if (!isWithinPayloadBound(args.payload)) {
+    return bridgeRefusal("payload-too-large", "reply payload exceeds the bridge bound")
   }
   if (state.closed) {
-    return refusal("closed", "the bridge is closed")
+    return bridgeRefusal("closed", "the bridge is closed")
   }
   return settleReply(state, args.id, args.payload)
 }
@@ -183,7 +182,7 @@ function closeState(state: QueueState): void {
   for (const pending of pendingItems) {
     for (const waiter of pending.waiters) {
       clearTimeout(waiter.timer)
-      waiter.reject(refused("closed"))
+      waiter.reject(refusedError("closed"))
     }
   }
 }
@@ -206,6 +205,10 @@ export function createBridgeQueue(
   options: BridgeQueueOptions = {},
 ): BridgeQueue {
   const state = reloadSafeRegistry(BRIDGE_QUEUE_REGISTRY_NAME, () => createState(random))
+  // A closed state belongs to an unloaded predecessor; a successor in this process starts fresh.
+  if (state.closed) {
+    Object.assign(state, createState(random))
+  }
   const ctx: QueueContext = { state, timeoutMs: options.timeoutMs ?? HOST_REQUEST_TIMEOUT_MS }
   return {
     enqueue: (kind, payload) => enqueue(ctx, kind, payload),

@@ -5,6 +5,8 @@
  */
 
 import { Buffer } from "node:buffer"
+import { codePointPrefix } from "../excerpt.ts"
+import { isPlainRecord } from "../record.ts"
 import type { JsonRpcId, JsonRpcResponse } from "./contract.ts"
 
 /** Longest UTF-8 line the transport accepts; a longer line is refused before it is parsed. */
@@ -18,8 +20,16 @@ const JSON_RPC_ERRORS = {
   invalidParams: -32_602,
 } as const
 
-/** One unit the framer hands the protocol: a complete line, or a marker for an over-cap line that was discarded. */
-type FramedLine = { readonly kind: "line"; readonly text: string } | { readonly kind: "oversize" }
+/** Longest prefix of an over-cap line kept so its request id can still be answered. */
+const MAX_OVERSIZE_PREFIX_CHARS = 4096
+
+/**
+ * One unit the framer hands the protocol: a complete line, or a marker for an over-cap line
+ * that was discarded, carrying the line's leading characters for id recovery.
+ */
+type FramedLine =
+  | { readonly kind: "line"; readonly text: string }
+  | { readonly kind: "oversize"; readonly prefix: string }
 
 /** Splits an input stream into framed lines, bounding any partial line so a flood cannot grow memory. */
 interface LineFramer {
@@ -49,7 +59,7 @@ function createLineFramer(): LineFramer {
   const framed = (text: string): FramedLine => {
     const trimmed = stripCarriageReturn(text)
     if (exceedsLineCap(trimmed)) {
-      return { kind: "oversize" }
+      return oversize(trimmed)
     }
     return { kind: "line", text: trimmed }
   }
@@ -73,7 +83,7 @@ function createLineFramer(): LineFramer {
         pending += rest
         // UTF-8 bytes are never fewer than UTF-16 units, so exceeding the cap in units is decisive.
         if (pending.length > MAX_MCP_LINE_BYTES) {
-          out.push({ kind: "oversize" })
+          out.push(oversize(pending))
           pending = ""
           discarding = true
         }
@@ -92,6 +102,49 @@ function createLineFramer(): LineFramer {
   }
 }
 
+/** The marker of an over-cap line, keeping only its leading characters. */
+function oversize(text: string): FramedLine {
+  return { kind: "oversize", prefix: codePointPrefix(text, MAX_OVERSIZE_PREFIX_CHARS) }
+}
+
+/**
+ * Frames a byte stream such as stdin into lines. UTF-8 is decoded incrementally, so a
+ * character split across chunks survives, and only `\n` ends a line.
+ */
+async function* frameChunks(chunks: AsyncIterable<Uint8Array>): AsyncGenerator<FramedLine> {
+  const framer = createLineFramer()
+  const decoder = new TextDecoder()
+  for await (const chunk of chunks) {
+    yield* framer.push(decoder.decode(chunk, { stream: true }))
+  }
+  yield* framer.push(decoder.decode())
+  yield* framer.end()
+}
+
+/** Matches the leading `"id"` member of an over-cap request: a bounded string, an integer or null. */
+const LEADING_ID_PATTERN = /"id"\s*:\s*("(?:[^"\\]|\\.){0,128}"|-?(?:0|[1-9][0-9]{0,15})|null)/u
+
+/**
+ * The request id of an over-cap line, read from its kept prefix for the error reply; null
+ * when no id token is present. Best effort: the reply id only routes the error to its caller.
+ */
+function recoverRequestId(prefix: string): JsonRpcId {
+  const match = LEADING_ID_PATTERN.exec(prefix)
+  if (match === null) {
+    return null
+  }
+  const [, token = "null"] = match
+  try {
+    return JSON.parse(token) as JsonRpcId
+  } catch (error) {
+    // A token the pattern admits but JSON rejects (a raw control character) has no usable id.
+    if (error instanceof SyntaxError) {
+      return null
+    }
+    throw error
+  }
+}
+
 /** Parses one line into a refusal reply, a request, or nothing owed; never throws. */
 function parseLine(text: string): ParsedLine {
   const trimmed = text.trim()
@@ -104,7 +157,7 @@ function parseLine(text: string): ParsedLine {
   } catch {
     return refusal(null, JSON_RPC_ERRORS.parse, "message is not valid JSON")
   }
-  if (!isPlainObject(message)) {
+  if (!isPlainRecord(message)) {
     return refusal(
       null,
       JSON_RPC_ERRORS.invalidRequest,
@@ -163,11 +216,6 @@ function serialize(response: JsonRpcResponse): string {
   return JSON.stringify(response)
 }
 
-/** Whether a value is a non-array object; the caller narrows its fields. */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
 function isJsonRpcId(value: unknown): value is JsonRpcId {
   return value === null || typeof value === "string" || typeof value === "number"
 }
@@ -177,12 +225,13 @@ export {
   errorLine,
   exceedsLineCap,
   type FramedLine,
-  isPlainObject,
+  frameChunks,
   JSON_RPC_ERRORS,
   type LineFramer,
   MAX_MCP_LINE_BYTES,
   type ParsedLine,
   type ParsedRequest,
   parseLine,
+  recoverRequestId,
   serialize,
 }

@@ -1,7 +1,9 @@
 import process from "node:process"
 import type { HostPollResult, HostStatusResult } from "../src/claude/bridgeProtocol.ts"
-import type { BridgeQueue, ClaudeEngineConfig } from "../src/claude/contract.ts"
-import type { McpToolRouter } from "../src/claude/lifecycle.ts"
+import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
+import type { BridgeQueue, ClaudeEngineConfig, ClaudeHostParts } from "../src/claude/contract.ts"
+import type { FramedLine } from "../src/claude/mcpMessages.ts"
+import type { McpRouter } from "../src/claude/mcpProtocol.ts"
 import type { MakinaHost, MakinaTool } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 
@@ -79,10 +81,41 @@ function fakeQueue(events: string[] = []): { queue: BridgeQueue; calls: string[]
 }
 
 /**
+ * Host parts around a test host: every tool it registers is recorded, as the engine's
+ * own host does, so the router serves exactly what the host installed.
+ */
+function partsOf(host: MakinaHost): ClaudeHostParts {
+  const installed = new Map<string, MakinaTool>()
+  const commands = createCommandRegistry()
+  return {
+    host: {
+      ...host,
+      registerTools: async (definitions) => {
+        const registered = await host.registerTools(definitions)
+        for (const tool of definitions) {
+          installed.set(tool.name, tool)
+        }
+        return registered
+      },
+      registerCommands: (definitions) => {
+        commands.register(definitions)
+        return host.registerCommands(definitions)
+      },
+    },
+    tools: () => [...installed.values()],
+    commands,
+  }
+}
+
+/**
  * A core host whose sessions.dispose records its start and end in `events`; `gate`
  * holds the dispose open until released. Its registrations are inert.
  */
-function coreHost(events: string[], gate?: Deferred): MakinaHost {
+function coreHost(events: string[], gate?: Deferred): ClaudeHostParts {
+  return partsOf(coreMakinaHost(events, gate))
+}
+
+function coreMakinaHost(events: string[], gate?: Deferred): MakinaHost {
   return {
     sessions: {
       api: inertSessionApi(),
@@ -102,9 +135,9 @@ function coreHost(events: string[], gate?: Deferred): MakinaHost {
 }
 
 /** A core host whose sessions.dispose rejects with `error` after recording its start. */
-function failingDisposeHost(events: string[], error: Error): MakinaHost {
-  const base = coreHost(events)
-  return {
+function failingDisposeHost(events: string[], error: Error): ClaudeHostParts {
+  const base = coreMakinaHost(events)
+  return partsOf({
     ...base,
     sessions: {
       api: base.sessions.api,
@@ -113,7 +146,7 @@ function failingDisposeHost(events: string[], error: Error): MakinaHost {
         return Promise.reject(error)
       },
     },
-  }
+  })
 }
 
 function engineConfig(projectDir: string, sessionId?: string): ClaudeEngineConfig {
@@ -122,10 +155,10 @@ function engineConfig(projectDir: string, sessionId?: string): ClaudeEngineConfi
 
 /** A serve loop that resolves once its signal aborts. */
 function serveUntilAborted(): (
-  input: AsyncIterable<string>,
+  input: AsyncIterable<FramedLine>,
   output: (line: string) => void,
   signal: AbortSignal,
-  router: McpToolRouter,
+  router: McpRouter,
 ) => Promise<void> {
   return (_input, _output, signal) =>
     new Promise<void>((resolve) => {
@@ -138,7 +171,7 @@ function serveUntilAborted(): (
 }
 
 /** An input stream that is already closed. */
-function emptyInput(): AsyncIterable<string> {
+function emptyInput(): AsyncIterable<FramedLine> {
   return {
     [Symbol.asyncIterator]: () => ({
       next: () => Promise.resolve({ done: true, value: undefined }),
@@ -176,12 +209,14 @@ export type { Deferred }
 export {
   BRIDGE_TEST_TOKEN,
   coreHost,
+  coreMakinaHost,
   deferred,
   emptyInput,
   engineConfig,
   failingDisposeHost,
   fakeQueue,
   liveSignal,
+  partsOf,
   probeTool,
   projectDirectory,
   serveUntilAborted,

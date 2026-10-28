@@ -8,7 +8,6 @@ import { asRefusal } from "../errorMessage.ts"
 import {
   type BridgeRefusalReason,
   HOST_REQUEST_ID_PATTERN,
-  type HostReplyResult,
   type HostRequest,
   MAX_POLL_ITEMS,
   MAX_SETTLED_IDS,
@@ -17,9 +16,6 @@ import type { HeldPoll } from "./bridgeQueuePoll.ts"
 
 /** How an id left the queue: acked by the mod, or cancelled because its enqueuers timed out. */
 type SettledOutcome = "acked" | "cancelled"
-
-/** The refusal arm of a host_reply result. */
-type Refusal = Extract<HostReplyResult, { readonly ok: false }>
 
 /** Resolve and reject callbacks of one enqueue promise. */
 interface EnqueueTarget {
@@ -49,13 +45,8 @@ interface QueueState {
 }
 
 /** A refusal rejection, classified by its `refused:` reason through the errorMessage helpers. */
-function refused(reason: BridgeRefusalReason): Error {
+function refusedError(reason: BridgeRefusalReason): Error {
   return new Error(asRefusal(reason))
-}
-
-/** A refusal reply for a host_reply or host_poll argument or state problem. */
-function refusal(reason: BridgeRefusalReason, message: string): Refusal {
-  return { ok: false, reason, message }
 }
 
 /** Builds an empty queue; the boot nonce must form a valid queue id. */
@@ -104,5 +95,5 @@ function detach(state: QueueState, id: string, outcome: SettledOutcome): Pending
   return pending
 }
 
-export type { EnqueueTarget, PendingItem, QueueState, Refusal, SettledOutcome, Waiter }
-export { createState, detach, refusal, refused, remember, snapshot }
+export type { EnqueueTarget, PendingItem, QueueState, SettledOutcome, Waiter }
+export { createState, detach, refusedError, snapshot }

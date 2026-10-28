@@ -9,22 +9,35 @@
  * supersedes it, or its signal aborts.
  */
 
+import { isPlainRecord } from "../record.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_REFUSAL_REASONS,
   BRIDGE_RETRY_BACKOFF_MAX_MS,
   BRIDGE_RETRY_BACKOFF_MS,
   type BridgeJson,
-  type BridgeRefusalReason,
-  HOST_REQUEST_KINDS,
+  type BridgeRefusal,
+  bridgeRefusal,
   type HostPollArguments,
+  type HostPollResult,
   type HostReplyArguments,
+  type HostReplyResult,
   type HostRequest,
+  isBridgeJson,
+  isHostRequestKind,
   MAX_SETTLED_IDS,
 } from "./bridgeProtocol.ts"
 
 /** Factor by which each consecutive poll failure grows the retry delay. */
 const BACKOFF_GROWTH_FACTOR = 2
+
+/** Delay before the next poll after `failures` consecutive failures, capped. */
+function retryDelayMs(failures: number): number {
+  return Math.min(
+    BRIDGE_RETRY_BACKOFF_MS * BACKOFF_GROWTH_FACTOR ** (failures - 1),
+    BRIDGE_RETRY_BACKOFF_MAX_MS,
+  )
+}
 
 /** Applied-but-unacked requests and acked ids, the mod's dedupe state for one loop. */
 interface DeliveryState {
@@ -54,6 +67,10 @@ async function pollCycle(
   if (!polled.ok) {
     if (polled.reason === "closed") {
       return "closed"
+    }
+    if (polled.reason === "unauthorized") {
+      // The credential changed under this loop; the next cycle reads the file again.
+      session.token = undefined
     }
     throw new Error(`host_poll refused (${polled.reason}): ${polled.message}`)
   }
@@ -119,44 +136,27 @@ function rememberAcked(acked: Set<string>, id: string): void {
 
 /** Validates one queued request as host_poll delivers it. */
 function parseRequest(value: unknown): HostRequest {
-  if (!isObjectRecord(value) || typeof value.id !== "string") {
+  if (!isPlainRecord(value) || typeof value.id !== "string") {
     throw new TypeError("malformed host request")
   }
-  const kind = HOST_REQUEST_KINDS.find((candidate) => candidate === value.kind)
-  if (kind === undefined || typeof value.enqueuedAt !== "number" || !isBridgeJson(value.payload)) {
+  const { kind } = value
+  if (
+    !isHostRequestKind(kind) ||
+    typeof value.enqueuedAt !== "number" ||
+    !isBridgeJson(value.payload)
+  ) {
     throw new TypeError("malformed host request")
   }
   return { id: value.id, kind, payload: value.payload, enqueuedAt: value.enqueuedAt }
 }
 
-function parseRefusal(value: Record<string, unknown>): {
-  readonly ok: false
-  readonly reason: BridgeRefusalReason
-  readonly message: string
-} {
+/** Validates the ok:false arm of a bridge result. */
+function parseRefusal(value: Record<string, unknown>): BridgeRefusal {
   const reason = BRIDGE_REFUSAL_REASONS.find((candidate) => candidate === value.reason)
   if (reason === undefined || typeof value.message !== "string") {
     throw new TypeError("malformed bridge refusal")
   }
-  return { ok: false, reason, message: value.message }
-}
-
-/** True for a JSON value the bridge may carry, the shape BridgeJson describes. */
-function isBridgeJson(value: unknown): value is BridgeJson {
-  if (value === null || typeof value === "string" || typeof value === "boolean") {
-    return true
-  }
-  if (typeof value === "number") {
-    return Number.isFinite(value)
-  }
-  if (Array.isArray(value)) {
-    return value.every(isBridgeJson)
-  }
-  return isObjectRecord(value) && Object.values(value).every(isBridgeJson)
-}
-
-function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
+  return bridgeRefusal(reason, value.message)
 }
 
 /** The bridge calls and the Claude surface the loop drives; each one is injected. */
@@ -186,14 +186,6 @@ export interface ModLoopOptions {
 
 /** Why runModLoop returned. */
 export type ModLoopExit = "closed" | "superseded" | "aborted"
-
-/** Delay before the next poll after `failures` consecutive failures, capped. */
-export function retryDelayMs(failures: number): number {
-  return Math.min(
-    BRIDGE_RETRY_BACKOFF_MS * BACKOFF_GROWTH_FACTOR ** (failures - 1),
-    BRIDGE_RETRY_BACKOFF_MAX_MS,
-  )
-}
 
 /**
  * Runs the poll loop until it closes, is superseded or aborts. Each cycle is a
@@ -233,19 +225,9 @@ export function runModLoop(options: ModLoopOptions): Promise<ModLoopExit> {
   })
 }
 
-/** Result of host_poll after validation: ok with its items, or a refusal. */
-export type ParsedPoll =
-  | {
-      readonly ok: true
-      readonly items: readonly HostRequest[]
-      readonly closed: boolean
-      readonly superseded: boolean
-    }
-  | { readonly ok: false; readonly reason: BridgeRefusalReason; readonly message: string }
-
 /** Validates host_poll's raw result; throws on any shape it does not recognize. */
-export function parseHostPollResult(value: unknown): ParsedPoll {
-  if (!isObjectRecord(value) || typeof value.ok !== "boolean") {
+export function parseHostPollResult(value: unknown): HostPollResult {
+  if (!isPlainRecord(value) || typeof value.ok !== "boolean") {
     throw new TypeError("malformed host_poll result")
   }
   if (!value.ok) {
@@ -258,16 +240,15 @@ export function parseHostPollResult(value: unknown): ParsedPoll {
     throw new TypeError("malformed host_poll result")
   }
   const items = value.items.map(parseRequest)
-  return { ok: true, items, closed: value.closed, superseded: value.superseded === true }
+  if (value.superseded === true) {
+    return { ok: true, items, closed: value.closed, superseded: true }
+  }
+  return { ok: true, items, closed: value.closed }
 }
 
-export type ParsedReply =
-  | { readonly ok: true; readonly id: string; readonly status: "acked" | "already-acked" }
-  | { readonly ok: false; readonly reason: BridgeRefusalReason; readonly message: string }
-
 /** Validates host_reply's raw result; throws on any shape it does not recognize. */
-export function parseHostReplyResult(value: unknown): ParsedReply {
-  if (!isObjectRecord(value) || typeof value.ok !== "boolean") {
+export function parseHostReplyResult(value: unknown): HostReplyResult {
+  if (!isPlainRecord(value) || typeof value.ok !== "boolean") {
     throw new TypeError("malformed host_reply result")
   }
   if (!value.ok) {
@@ -284,11 +265,11 @@ export function parseHostReplyResult(value: unknown): ParsedReply {
 
 /** Extracts the JSON payload from an MCP tool result's first text content block. */
 export function parseToolPayload(result: unknown): unknown {
-  if (!(isObjectRecord(result) && Array.isArray(result.content))) {
+  if (!(isPlainRecord(result) && Array.isArray(result.content))) {
     throw new TypeError("malformed MCP tool result")
   }
   const [first] = result.content
-  if (!isObjectRecord(first) || first.type !== "text" || typeof first.text !== "string") {
+  if (!isPlainRecord(first) || first.type !== "text" || typeof first.text !== "string") {
     throw new TypeError("malformed MCP tool result")
   }
   return JSON.parse(first.text)

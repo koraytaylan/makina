@@ -4,8 +4,13 @@
  * loop, the wait bound or close settles.
  */
 
-import { type HostPollResult, isValidPollWaitMs, MAX_LOOP_ID_LENGTH } from "./bridgeProtocol.ts"
-import { type QueueState, refusal, snapshot } from "./bridgeQueueState.ts"
+import {
+  bridgeRefusal,
+  type HostPollResult,
+  isValidLoopId,
+  isValidPollWaitMs,
+} from "./bridgeProtocol.ts"
+import { type QueueState, snapshot } from "./bridgeQueueState.ts"
 
 /** The arguments host_poll passes to the queue after parsing. */
 interface PollArgs {
@@ -42,14 +47,10 @@ function holdPoll(state: QueueState, waitMs: number): Promise<HostPollResult> {
 /** Answers one host_poll: refusals for bad arguments, the queued items now, or a held slice. */
 function poll(state: QueueState, args: PollArgs): Promise<HostPollResult> {
   if (!isValidPollWaitMs(args.waitMs)) {
-    return Promise.resolve(refusal("invalid-arguments", "waitMs is outside the poll range"))
+    return Promise.resolve(bridgeRefusal("invalid-arguments", "waitMs is outside the poll range"))
   }
-  if (
-    typeof args.loopId !== "string" ||
-    args.loopId.length === 0 ||
-    args.loopId.length > MAX_LOOP_ID_LENGTH
-  ) {
-    return Promise.resolve(refusal("invalid-arguments", "loopId is missing or too long"))
+  if (!isValidLoopId(args.loopId)) {
+    return Promise.resolve(bridgeRefusal("invalid-arguments", "loopId is missing or too long"))
   }
   if (state.closed) {
     return Promise.resolve({ ok: true, items: [], closed: true })

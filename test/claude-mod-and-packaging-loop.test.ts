@@ -54,6 +54,8 @@ interface Script {
   readonly replies?: readonly unknown[]
   readonly applyFailures?: number
   readonly tokenFailures?: number
+  /** Credentials the file holds on successive reads; past the list the bridge token is served. */
+  readonly tokens?: readonly string[]
 }
 
 /** Scripted ports; past the poll script the queue reports closed, so every loop ends. */
@@ -62,6 +64,7 @@ function harness(script: Script) {
   const replyScript = [...(script.replies ?? [])]
   let applyFailures = script.applyFailures ?? 0
   let tokenFailures = script.tokenFailures ?? 0
+  const tokens = [...(script.tokens ?? [])]
   const log = {
     polls: [] as HostPollArguments[],
     replies: [] as HostReplyArguments[],
@@ -97,7 +100,7 @@ function harness(script: Script) {
         tokenFailures -= 1
         return Promise.reject(new Error("credential missing"))
       }
-      return Promise.resolve(TOKEN)
+      return Promise.resolve(tokens.shift() ?? TOKEN)
     },
     report: (message) => {
       log.reports.push(message)
@@ -259,4 +262,16 @@ test("an abort during a backoff sleep ends the loop instead of polling again", a
   controller.abort()
   expect(await running).toBe("aborted")
   expect(h.log.polls).toHaveLength(1)
+})
+
+test("an unauthorized poll makes the loop read the credential file again before its next poll", async () => {
+  const refused = toolResult({
+    ok: false,
+    reason: "unauthorized",
+    message: "bridge token missing or wrong",
+  })
+  const h = harness({ polls: [refused, CLOSED], tokens: ["stale-token", "rotated-token"] })
+  expect(await run(h.ports)).toBe("closed")
+  expect(h.log.polls.map((args) => args.token)).toEqual(["stale-token", "rotated-token"])
+  expect(h.log.tokenReads).toBe(2)
 })

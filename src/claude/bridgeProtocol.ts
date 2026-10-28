@@ -77,6 +77,18 @@ export const BRIDGE_REFUSAL_REASONS = [
 ] as const
 export type BridgeRefusalReason = (typeof BRIDGE_REFUSAL_REASONS)[number]
 
+/** The ok:false arm every bridge result shares: a reason the caller can classify, and a message. */
+export interface BridgeRefusal {
+  readonly ok: false
+  readonly reason: BridgeRefusalReason
+  readonly message: string
+}
+
+/** Builds one bridge refusal; the only place that spells the ok:false arm. */
+export function bridgeRefusal(reason: BridgeRefusalReason, message: string): BridgeRefusal {
+  return { ok: false, reason, message }
+}
+
 /** Arguments of the host_poll MCP tool. */
 export interface HostPollArguments {
   /** Integer in [0, BRIDGE_POLL_WAIT_MS]; out-of-range values are refused, never clamped. */
@@ -95,7 +107,7 @@ export type HostPollResult =
       readonly closed: boolean
       readonly superseded?: true
     }
-  | { readonly ok: false; readonly reason: BridgeRefusalReason; readonly message: string }
+  | BridgeRefusal
 
 /** Arguments of the host_reply MCP tool. */
 export interface HostReplyArguments {
@@ -108,12 +120,7 @@ export interface HostReplyArguments {
 /** Result of host_reply. */
 export type HostReplyResult =
   | { readonly ok: true; readonly id: string; readonly status: "acked" | "already-acked" }
-  | { readonly ok: false; readonly reason: BridgeRefusalReason; readonly message: string }
-
-/** Arguments of the host_status MCP tool. */
-export interface HostStatusArguments {
-  readonly token: string
-}
+  | BridgeRefusal
 
 /** Command registered by the core and held for Phase 4; never silently dropped. */
 export interface HostCommandEntry {
@@ -129,7 +136,7 @@ export type HostStatusResult =
       readonly closed: boolean
       readonly commands: readonly HostCommandEntry[]
     }
-  | { readonly ok: false; readonly reason: BridgeRefusalReason; readonly message: string }
+  | BridgeRefusal
 
 /** Names of the bridge MCP tools, which the model must never call. */
 export const BRIDGE_TOOL_NAMES = ["host_poll", "host_reply", "host_status"] as const
@@ -143,6 +150,21 @@ export const MAX_BRIDGE_TOKEN_LENGTH = 256
 export const MAX_BRIDGE_JSON_DEPTH = 32
 /** Shape of a queue id: a boot nonce, a hyphen and a positive decimal sequence. */
 export const HOST_REQUEST_ID_PATTERN = /^[0-9A-Za-z]{1,64}-[1-9][0-9]{0,15}$/u
+
+/** Whether a value is a queue id the bridge can have issued. */
+export function isQueueId(value: unknown): value is string {
+  return typeof value === "string" && HOST_REQUEST_ID_PATTERN.test(value)
+}
+
+/** Whether a value is a loop identity within MAX_LOOP_ID_LENGTH. */
+export function isValidLoopId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= MAX_LOOP_ID_LENGTH
+}
+
+/** Whether a JSON value's UTF-8 encoding fits MAX_PAYLOAD_BYTES. */
+export function isWithinPayloadBound(payload: BridgeJson): boolean {
+  return payloadByteLength(payload) <= MAX_PAYLOAD_BYTES
+}
 
 /** Whether a value is an integer in [0, BRIDGE_POLL_WAIT_MS]; out-of-range values are refused, never clamped. */
 export function isValidPollWaitMs(value: unknown): value is number {
@@ -191,7 +213,7 @@ export function parseHostPollArguments(
   if (!isValidPollWaitMs(waitMs)) {
     return { refusal: "invalid-arguments" }
   }
-  if (typeof loopId !== "string" || loopId.length === 0 || loopId.length > MAX_LOOP_ID_LENGTH) {
+  if (!isValidLoopId(loopId)) {
     return { refusal: "invalid-arguments" }
   }
   if (!isBridgeToken(token)) {
@@ -208,7 +230,7 @@ export function parseHostReplyArguments(
     return { refusal: "invalid-arguments" }
   }
   const { id, payload, token } = input
-  if (typeof id !== "string" || !HOST_REQUEST_ID_PATTERN.test(id)) {
+  if (!isQueueId(id)) {
     return { refusal: "invalid-arguments" }
   }
   if (!isBridgeJson(payload)) {

@@ -151,7 +151,6 @@ test("host_poll results are validated, refusals keep their reason, and unknown s
     ok: true,
     items: [NOTICE],
     closed: false,
-    superseded: false,
   })
   expect(parseHostPollResult({ ok: false, reason: "unauthorized", message: "bad" })).toEqual({
     ok: false,

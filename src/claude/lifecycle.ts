@@ -1,38 +1,41 @@
 /**
  * Server lifecycle of the Claude Code engine: one startMakina load per MCP server
  * process, the token-checked bridge and core tool router, and one idempotent unload
- * shared by stdin close, SIGINT and transport close.
+ * shared by input end, SIGINT and transport close.
  */
 
 import { timingSafeEqual } from "node:crypto"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
-import { errorMessage, isRefusal } from "../errorMessage.ts"
+import { asRefusal, errorMessage, isRefusal } from "../errorMessage.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection, noop } from "../noop.ts"
-import { type MakinaHost, type MakinaTool, startMakina } from "../plugin.ts"
+import { type MakinaTool, startMakina } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_TOOL_NAMES,
-  type BridgeRefusalReason,
   type BridgeToolName,
+  bridgeRefusal,
   type HostPollResult,
   type HostReplyResult,
   type HostStatusResult,
   parseHostPollArguments,
   parseHostReplyArguments,
 } from "./bridgeProtocol.ts"
-import { createCommandRegistry } from "./commandRegistry.ts"
 import {
   type BridgeQueue,
   type ClaudeEngineConfig,
+  type ClaudeHostParts,
   type ClaudeServerLifecycle,
   type CommandRegistry,
   type CreateClaudeHost,
   type McpToolCallResult,
   type McpToolDefinition,
+  mcpTextResult,
   SESSION_ID_FIELD,
 } from "./contract.ts"
+import type { McpRouter, serveMcp } from "./mcpProtocol.ts"
+import { untilStopped } from "./stopInput.ts"
 import { toMcpTool } from "./toolMapping.ts"
 
 /** Owner named in the aggregated failure of server startup or unload cleanup. */
@@ -40,24 +43,13 @@ const SERVER_CLEANUP_LABEL = "claude server"
 /** Refusal text when a bridge call presents no token or a wrong one. */
 const UNAUTHORIZED_MESSAGE = "bridge token missing or wrong"
 /** Refusal text of a core tool call made before the host reported a session id. */
-const NO_SESSION_MESSAGE = "refused: no Claude Code session id for this tool call"
-
-/** One tools/list and tools/call router the JSON-RPC loop serves. */
-interface McpToolRouter {
-  readonly list: () => readonly McpToolDefinition[]
-  readonly call: (name: string, args: unknown) => Promise<McpToolCallResult>
-}
+const NO_SESSION_MESSAGE = "no Claude Code session id for this tool call"
 
 /** Everything a server lifecycle needs beyond the config and the bridge queue. */
 interface ClaudeServerDeps {
   readonly createHost: CreateClaudeHost
-  /** The MCP stdio loop: serves JSON-RPC lines through `router` until input ends or `signal` aborts. */
-  readonly serve: (
-    input: AsyncIterable<string>,
-    output: (line: string) => void,
-    signal: AbortSignal,
-    router: McpToolRouter,
-  ) => Promise<void>
+  /** The MCP stdio loop; it serves framed lines through the router until input ends or the signal aborts. */
+  readonly serve: typeof serveMcp
 }
 
 /** The state a bridge tool call reads: the credential, the queue and the command registry. */
@@ -69,7 +61,7 @@ interface BridgeContext {
 
 /** The state a core tool call reads: the installed tools and this session's id and signal. */
 interface CoreSession {
-  readonly tools: ReadonlyMap<string, MakinaTool>
+  readonly tools: () => readonly MakinaTool[]
   readonly sessionId: string | undefined
   readonly signal: AbortSignal
 }
@@ -117,11 +109,6 @@ function tokenMatches(args: unknown, expected: string): boolean {
   return given.length === want.length && timingSafeEqual(given, want)
 }
 
-/** An ok:false bridge result; no queue state is touched when a call is refused. */
-function refused(reason: BridgeRefusalReason, message: string) {
-  return { ok: false as const, reason, message }
-}
-
 /** Runs one bridge call; the token is checked before any argument is parsed or state read. */
 function bridgeResult(
   context: BridgeContext,
@@ -129,7 +116,7 @@ function bridgeResult(
   args: unknown,
 ): HostPollResult | HostReplyResult | HostStatusResult | Promise<HostPollResult> {
   if (!tokenMatches(args, context.token)) {
-    return refused("unauthorized", UNAUTHORIZED_MESSAGE)
+    return bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
   }
   if (name === "host_status") {
     return context.queue.status(context.commands.list())
@@ -137,20 +124,36 @@ function bridgeResult(
   if (name === "host_poll") {
     const parsed = parseHostPollArguments(args)
     if ("refusal" in parsed) {
-      return refused(parsed.refusal, `host_poll arguments refused: ${parsed.refusal}`)
+      return bridgeRefusal(parsed.refusal, asRefusal(`host_poll arguments ${parsed.refusal}`))
     }
     return context.queue.poll({ waitMs: parsed.waitMs, loopId: parsed.loopId })
   }
   const parsed = parseHostReplyArguments(args)
   if ("refusal" in parsed) {
-    return refused(parsed.refusal, `host_reply arguments refused: ${parsed.refusal}`)
+    return bridgeRefusal(parsed.refusal, asRefusal(`host_reply arguments ${parsed.refusal}`))
   }
   return context.queue.reply({ id: parsed.id, payload: parsed.payload })
 }
 
-/** An MCP error result that names the failure without throwing into the JSON-RPC loop. */
-function toolFailure(message: string): McpToolCallResult {
-  return { content: [{ type: "text", text: message }], isError: true }
+/** Parses a core tool's framed JSON result; plain text is not JSON and yields undefined. */
+function parseFramedResult(content: string): unknown {
+  try {
+    return JSON.parse(content)
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return undefined
+    }
+    throw error
+  }
+}
+
+/** Whether a core tool result is a refusal: a refused: text, or a framed result whose ok is false. */
+function isRefusedOutcome(content: string): boolean {
+  if (isRefusal(content)) {
+    return true
+  }
+  const framed = parseFramedResult(content)
+  return isPlainRecord(framed) && framed.ok === false
 }
 
 /** Runs one core tool with this session's id and signal; a thrown failure becomes an isError result. */
@@ -159,25 +162,25 @@ async function callCoreTool(
   name: string,
   args: unknown,
 ): Promise<McpToolCallResult> {
-  const tool = session.tools.get(name)
-  if (!tool) {
-    return toolFailure(`unknown tool ${name}`)
+  const tool = session.tools().find((candidate) => candidate.name === name)
+  if (tool === undefined) {
+    return mcpTextResult(`unknown tool ${name}`, true)
   }
   if (session.sessionId === undefined) {
-    return toolFailure(NO_SESSION_MESSAGE)
+    return mcpTextResult(asRefusal(NO_SESSION_MESSAGE), true)
   }
   try {
     const result = await tool.execute(args, {
       [SESSION_ID_FIELD]: session.sessionId,
       signal: session.signal,
     })
-    return { content: [{ type: "text", text: result.content }], isError: isRefusal(result.content) }
+    return mcpTextResult(result.content, isRefusedOutcome(result.content))
   } catch (error) {
-    return toolFailure(`${name} failed: ${errorMessage(error)}`)
+    return mcpTextResult(`${name} failed: ${errorMessage(error)}`, true)
   }
 }
 
-/** Routes one tools/call: a bridge tool answers as MCP text, a refusal as isError, never a throw. */
+/** Routes one tools/call: a bridge tool answers with its JSON result, a core tool with its framed result. */
 async function routeCall(
   bridge: BridgeContext,
   session: CoreSession,
@@ -188,38 +191,7 @@ async function routeCall(
     return callCoreTool(session, name, args)
   }
   const result = await bridgeResult(bridge, name as BridgeToolName, args)
-  return { content: [{ type: "text", text: JSON.stringify(result) }], isError: !result.ok }
-}
-
-/**
- * Host wrapper that records every tool and command the core registers before
- * forwarding it, so nothing the core installs is dropped or invisible to the router.
- * A duplicate tool name is refused before the host is called.
- */
-function recordingHost(
-  host: MakinaHost,
-  tools: Map<string, MakinaTool>,
-  commands: CommandRegistry,
-): MakinaHost {
-  return {
-    ...host,
-    registerTools: async (definitions) => {
-      const names = definitions.map((tool) => tool.name)
-      const repeated = names.find((name, index) => tools.has(name) || names.indexOf(name) !== index)
-      if (repeated !== undefined) {
-        throw new Error(`tool ${repeated} is already registered`)
-      }
-      const installed = await host.registerTools(definitions)
-      for (const tool of definitions) {
-        tools.set(tool.name, tool)
-      }
-      return installed
-    },
-    registerCommands: (definitions) => {
-      commands.register(definitions)
-      return host.registerCommands(definitions)
-    },
-  }
+  return mcpTextResult(JSON.stringify(result), !result.ok)
 }
 
 /**
@@ -235,22 +207,19 @@ async function startClaudeServer(
   // Drain promises of unloaded instances per project directory, shared across reloads.
   const drains = reloadSafeRegistry("claude-server-drains", () => new Map<string, Promise<void>>())
   await drains.get(config.projectDir)
-  const commands = createCommandRegistry()
-  const tools = new Map<string, MakinaTool>()
+  let parts: ClaudeHostParts
   let unloadMakina: () => Promise<void>
   try {
-    unloadMakina = await startMakina(
-      recordingHost(deps.createHost(config), tools, commands),
-      config.setup,
-    )
+    parts = deps.createHost(config)
+    unloadMakina = await startMakina(parts.host, config.setup)
   } catch (error) {
     return failAfterCleanup(error, [() => queue.close()], SERVER_CLEANUP_LABEL)
   }
-  const bridge: BridgeContext = { token: config.bridgeToken, queue, commands }
-  const routerFor = (signal: AbortSignal): McpToolRouter => {
-    const session: CoreSession = { tools, sessionId: config.sessionId, signal }
+  const bridge: BridgeContext = { token: config.bridgeToken, queue, commands: parts.commands }
+  const routerFor = (signal: AbortSignal): McpRouter => {
+    const session: CoreSession = { tools: parts.tools, sessionId: config.sessionId, signal }
     return {
-      list: () => [...BRIDGE_TOOL_DEFINITIONS, ...[...tools.values()].map(toMcpTool)],
+      list: () => [...BRIDGE_TOOL_DEFINITIONS, ...parts.tools().map(toMcpTool)],
       call: (name, args) => routeCall(bridge, session, name, args),
     }
   }
@@ -266,18 +235,28 @@ async function startClaudeServer(
   }
   return {
     run: async (input, output, signal) => {
-      const onAbort = (): void => ignoreRejection(unload())
+      // Input end and the signal both abort in-flight core calls, then unload.
+      const stop = new AbortController()
+      const endInput = (): void => {
+        stop.abort()
+        ignoreRejection(unload())
+      }
       if (signal.aborted) {
-        onAbort()
+        endInput()
       } else {
-        signal.addEventListener("abort", onAbort, { once: true })
+        signal.addEventListener("abort", endInput, { once: true })
       }
       try {
-        await deps.serve(input, output, signal, routerFor(signal))
+        await deps.serve(
+          untilStopped(input, stop.signal, endInput),
+          output,
+          stop.signal,
+          routerFor(stop.signal),
+        )
       } catch (error) {
         return failAfterCleanup(error, [unload], SERVER_CLEANUP_LABEL)
       } finally {
-        signal.removeEventListener("abort", onAbort)
+        signal.removeEventListener("abort", endInput)
       }
       await unload()
     },
@@ -285,5 +264,4 @@ async function startClaudeServer(
   }
 }
 
-export type { McpToolRouter }
-export { BRIDGE_TOOL_DEFINITIONS, callCoreTool, recordingHost, routeCall, startClaudeServer }
+export { BRIDGE_TOOL_DEFINITIONS, callCoreTool, routeCall, startClaudeServer }

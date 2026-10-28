@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test"
+import { callCoreTool } from "../src/claude/lifecycle.ts"
 import { JSON_RPC_ERRORS } from "../src/claude/mcpMessages.ts"
+import type { MakinaTool } from "../src/plugin.ts"
 import { harness, initialize, signal } from "./claudeMcpHarness.ts"
 
 test("tools/call runs a known tool with its object arguments and returns MCP text content", async () => {
@@ -27,7 +29,7 @@ test("tools/call treats absent arguments as an empty object", async () => {
   expect(h.calls).toEqual([{ name: "echo", input: {} }])
 })
 
-test("tools/call returns an isError result for an unknown tool without calling anything", async () => {
+test("tools/call refuses an unknown tool as invalid params, without calling anything", async () => {
   const h = harness()
   await initialize(h)
   expect(
@@ -35,7 +37,7 @@ test("tools/call returns an isError result for an unknown tool without calling a
   ).toEqual({
     jsonrpc: "2.0",
     id: 7,
-    result: { content: [{ type: "text", text: "unknown tool: makina_plan" }], isError: true },
+    error: { code: JSON_RPC_ERRORS.invalidParams, message: "unknown tool: makina_plan" },
   })
   expect(h.calls).toEqual([])
 })
@@ -95,22 +97,39 @@ test("a non-Error rejection becomes an isError result carrying its text", async 
   expect(reply.result.content[0]?.text).toBe("plain text")
 })
 
-test("the caller's abort signal is passed through to the tool", async () => {
-  let received: AbortSignal | undefined
-  const h = harness({
-    callTool: (_name, _input, callSignal) => {
-      received = callSignal
+test("a core tool call receives the router's abort signal and its session id", async () => {
+  let received: { signal: AbortSignal; session: string } | undefined
+  const tool: MakinaTool = {
+    name: "plan",
+    description: "plan tool",
+    input: { type: "object", properties: {} },
+    execute: (_args, execution) => {
+      received = { signal: execution.signal, session: execution.sessionID }
       return Promise.resolve({ content: "ok" })
     },
-  })
-  await initialize(h)
+  }
   const callerSignal = signal()
-  await h.protocol.handle(
-    {
-      kind: "line",
-      text: '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"echo"}}',
-    },
-    callerSignal,
+  const result = await callCoreTool(
+    { tools: () => [tool], sessionId: "session-1", signal: callerSignal },
+    "plan",
+    {},
   )
-  expect(received).toBe(callerSignal)
+  expect(received).toEqual({ signal: callerSignal, session: "session-1" })
+  expect(result).toEqual({ content: [{ type: "text", text: "ok" }], isError: false })
+})
+
+test("a core tool answer whose framed ok is false is an isError result", async () => {
+  const tool: MakinaTool = {
+    name: "plan",
+    description: "plan tool",
+    input: { type: "object", properties: {} },
+    execute: () =>
+      Promise.resolve({ content: JSON.stringify({ ok: false, error: "no objective" }) }),
+  }
+  const result = await callCoreTool(
+    { tools: () => [tool], sessionId: "session-1", signal: signal() },
+    "plan",
+    {},
+  )
+  expect(result.isError).toBe(true)
 })

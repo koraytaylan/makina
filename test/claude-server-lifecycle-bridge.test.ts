@@ -1,27 +1,42 @@
 import { expect, test } from "bun:test"
+import { Readable } from "node:stream"
 import type { HostCommandEntry } from "../src/claude/bridgeProtocol.ts"
+import { BRIDGE_POLL_WAIT_MS } from "../src/claude/bridgeProtocol.ts"
+import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
-import type { McpToolCallResult } from "../src/claude/contract.ts"
-import {
-  BRIDGE_TOOL_DEFINITIONS,
-  type McpToolRouter,
-  routeCall,
-  startClaudeServer,
-} from "../src/claude/lifecycle.ts"
-import type { MakinaHost } from "../src/plugin.ts"
+import type { ClaudeHostParts, McpToolCallResult } from "../src/claude/contract.ts"
+import { BRIDGE_TOOL_DEFINITIONS, routeCall, startClaudeServer } from "../src/claude/lifecycle.ts"
+import type { FramedLine } from "../src/claude/mcpMessages.ts"
+import { type McpRouter, serveMcp } from "../src/claude/mcpProtocol.ts"
 import {
   BRIDGE_TEST_TOKEN,
   coreHost,
+  coreMakinaHost,
   emptyInput,
   engineConfig,
   fakeQueue,
   liveSignal,
+  partsOf,
   projectDirectory,
   serveUntilAborted,
   textOf,
   WAIT_LABEL,
 } from "./claude-server-lifecycle-fixtures.ts"
 import { within } from "./timing.ts"
+
+/** Longest the input-end unload may take; a poll held for BRIDGE_POLL_WAIT_MS must not be waited out. */
+const INPUT_END_BUDGET_MS = 5000
+/** The initialize request the MCP client sends first. */
+const INITIALIZE = JSON.stringify({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "t", version: "0" },
+  },
+})
 
 /** The bridge context routeCall takes, as the lifecycle builds it. */
 type BridgeCallContext = Parameters<typeof routeCall>[0]
@@ -36,19 +51,19 @@ function bridgeCall(
   const context: BridgeCallContext = { token: BRIDGE_TEST_TOKEN, queue, commands }
   return routeCall(
     context,
-    { tools: new Map(), sessionId: undefined, signal: liveSignal() },
+    { tools: () => [], sessionId: undefined, signal: liveSignal() },
     name,
     args,
   )
 }
 
 /** Starts a lifecycle whose serve loop hands back its router, and runs it until `finish`. */
-async function routedLifecycle(host: MakinaHost, sessionId: string | undefined) {
+async function routedLifecycle(parts: ClaudeHostParts, sessionId: string | undefined) {
   const { queue } = fakeQueue()
-  let captured: McpToolRouter | undefined
+  let captured: McpRouter | undefined
   const lifecycle = await within(
     startClaudeServer(engineConfig(projectDirectory(), sessionId), queue, {
-      createHost: () => host,
+      createHost: () => parts,
       serve: (input, output, signal, router) => {
         captured = router
         return serveUntilAborted()(input, output, signal, router)
@@ -71,15 +86,15 @@ async function routedLifecycle(host: MakinaHost, sessionId: string | undefined) 
 }
 
 /** A core host that records every tool name the core registers, then installs them as usual. */
-function registrationRecorder(registered: string[]): MakinaHost {
-  const base = coreHost([])
-  return {
+function registrationRecorder(registered: string[]): ClaudeHostParts {
+  const base = coreMakinaHost([])
+  return partsOf({
     ...base,
     registerTools: (definitions) => {
       registered.push(...definitions.map((definition) => definition.name))
       return base.registerTools(definitions)
     },
-  }
+  })
 }
 
 test("host_status with a missing token is refused and never reads the queue", async () => {
@@ -188,4 +203,36 @@ test("host_poll with an out-of-range wait is refused by the parser, not clamped"
   expect(result.isError).toBe(true)
   expect(textOf(result)).toMatchObject({ ok: false, reason: "invalid-arguments" })
   expect(calls).toEqual([])
+})
+
+test("input end starts the unload, so a held host_poll is answered closed well inside its wait", async () => {
+  const queue = createBridgeQueue(() => "inputendnonce")
+  const replies: string[] = []
+  const lifecycle = await within(
+    startClaudeServer(engineConfig(projectDirectory(), "session-5"), queue, {
+      createHost: () => coreHost([]),
+      serve: serveMcp,
+    }),
+    WAIT_LABEL,
+  )
+  const poll = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/call",
+    params: {
+      name: "host_poll",
+      arguments: { waitMs: BRIDGE_POLL_WAIT_MS, loopId: "loop-1", token: BRIDGE_TEST_TOKEN },
+    },
+  })
+  const input: FramedLine[] = [
+    { kind: "line", text: INITIALIZE },
+    { kind: "line", text: poll },
+  ]
+  await within(
+    lifecycle.run(Readable.from(input), (line) => replies.push(line), new AbortController().signal),
+    "input end run",
+    INPUT_END_BUDGET_MS,
+  )
+  const answer = replies.map((line) => JSON.parse(line)).find((reply) => reply.id === 2)
+  expect(JSON.parse(answer.result.content[0].text)).toEqual({ ok: true, items: [], closed: true })
 })

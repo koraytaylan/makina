@@ -1,14 +1,17 @@
 import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
+import { compareCodeUnits } from "../src/compare.ts"
 
 const ROOT = join(import.meta.dir, "..")
 const PACKAGING_FILES = [".claude-plugin/plugin.json", ".mcp.json", "hooks/hooks.json"]
-/** Runtime imports of the mod, from register.ts outward; nothing else may be reached. */
-const RUNTIME_MOD_FILES = [
-  "src/claude/register.ts",
-  "src/claude/modLoop.ts",
+/** The mod's module graph, from its hooks entry: every file Bun reports as bundled into it. */
+const MOD_ENTRY = "src/claude/register.ts"
+const MOD_GRAPH_FILES = [
   "src/claude/bridgeProtocol.ts",
+  "src/claude/modLoop.ts",
+  "src/claude/register.ts",
+  "src/record.ts",
 ]
 const PLUGIN_ROOT_VARIABLE = ["$", "{CLAUDE_PLUGIN_ROOT}"].join("")
 
@@ -29,33 +32,31 @@ function keysDeep(value: unknown): string[] {
   return []
 }
 
-/** Runtime import specifiers of a module; type-only imports are erased before loading. */
-async function runtimeImports(file: string): Promise<string[]> {
-  const source = await readFile(join(ROOT, file), "utf8")
-  return new Bun.Transpiler({ loader: "ts" }).scanImports(source).map((entry) => entry.path)
-}
-
 /**
- * Breadth-first walk of runtime imports from `pending`. It records every reached file and every
- * specifier that is not relative, so the caller asserts on data rather than inside the walk.
+ * The module graph of the mod as Bun resolves it: the repository-relative input files and
+ * the import specifiers Bun could not resolve to a file (packages and built-ins).
  */
-async function walkModule(
-  pending: readonly string[],
-  reached: Set<string>,
-  bare: string[],
-): Promise<void> {
-  const [file, ...rest] = pending
-  if (file === undefined) {
-    return
+async function modGraph(): Promise<{ readonly files: string[]; readonly external: string[] }> {
+  const result = await Bun.build({
+    entrypoints: [join(ROOT, MOD_ENTRY)],
+    target: "bun",
+    write: false,
+    metafile: true,
+  })
+  if (!result.success || result.metafile === undefined) {
+    throw new Error("the mod module graph did not build")
   }
-  if (reached.has(file)) {
-    return walkModule(rest, reached, bare)
+  const files: string[] = []
+  const external: string[] = []
+  const modInputs = Object.entries(result.metafile.inputs).filter(([input]) =>
+    input.startsWith("src/"),
+  )
+  for (const [input, meta] of modInputs) {
+    files.push(input)
+    const packageImports = meta.imports.filter((imported) => imported.external === true)
+    external.push(...packageImports.map((imported) => imported.path))
   }
-  reached.add(file)
-  const specifiers = await runtimeImports(file)
-  bare.push(...specifiers.filter((specifier) => !specifier.startsWith("./")))
-  const next = specifiers.map((specifier) => join(dirname(file), specifier))
-  return walkModule([...rest, ...next], reached, bare)
+  return { files: files.sort(compareCodeUnits), external }
 }
 
 test("the plugin manifest names the plugin and carries no version", async () => {
@@ -70,13 +71,12 @@ test("the MCP server runs bun on the engine entry under CLAUDE_PLUGIN_ROOT", asy
   })
 })
 
-test("the hooks manifest points at the mod module, resolved from the hooks folder", async () => {
-  expect(await packagingJson("hooks/hooks.json")).toEqual({
-    modules: ["../src/claude/register.ts"],
-  })
-  expect(join(ROOT, "hooks", "../src/claude/register.ts")).toBe(
-    join(ROOT, "src/claude/register.ts"),
-  )
+test("the hooks manifest points at the mod module, which exists on disk", async () => {
+  const manifest = await packagingJson("hooks/hooks.json")
+  expect(manifest).toEqual({ modules: ["../src/claude/register.ts"] })
+  const [module] = manifest.modules as string[]
+  expect(await Bun.file(join(ROOT, "hooks", module ?? "")).exists()).toBe(true)
+  expect(await Bun.file(join(ROOT, MOD_ENTRY)).exists()).toBe(true)
 })
 
 test("no packaging JSON carries a version key at any depth", async () => {
@@ -84,10 +84,8 @@ test("no packaging JSON carries a version key at any depth", async () => {
   expect(documents.flatMap(keysDeep)).not.toContain("version")
 })
 
-test("the mod's runtime imports are relative and reach only the mod and the wire contract", async () => {
-  const reached = new Set<string>()
-  const bare: string[] = []
-  await walkModule(["src/claude/register.ts"], reached, bare)
-  expect(bare).toEqual([])
-  expect([...reached].sort()).toEqual([...RUNTIME_MOD_FILES].sort())
+test("the mod's module graph reaches only the mod and the wire contract, with no package imports", async () => {
+  const graph = await modGraph()
+  expect(graph.external).toEqual([])
+  expect(graph.files).toEqual([...MOD_GRAPH_FILES].sort(compareCodeUnits))
 })

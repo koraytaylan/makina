@@ -14,7 +14,7 @@ import type { MakinaHost, MakinaTool } from "../plugin.ts"
 import type { SessionApi } from "../sessions.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
 import { createCommandRegistry } from "./commandRegistry.ts"
-import type { ClaudeEngineConfig, CommandRegistry, CreateClaudeHost } from "./contract.ts"
+import type { ClaudeEngineConfig, ClaudeHostParts, CreateClaudeHost } from "./contract.ts"
 
 /** Effort levels a Claude Code `--effort` flag accepts. */
 const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
@@ -154,6 +154,8 @@ function openClaudeHost(config: ClaudeEngineConfig): ClaudeHostParts {
   const host: MakinaHost = {
     sessions: { api: claudeSessionApi(config, directory), dispose: () => Promise.resolve() },
     directory,
+    // The model calls plugin tools directly over MCP, with no Code Mode wrapper.
+    toolCalling: "direct",
     modelExists: claudeModelLookup,
     registerTools: (tools) =>
       new Promise((resolve) => {
@@ -183,19 +185,12 @@ function openClaudeHost(config: ClaudeEngineConfig): ClaudeHostParts {
   return { host, tools: () => [...installed.values()], commands }
 }
 
-/** The host plus the state the MCP server reads from it. */
-export interface ClaudeHostParts {
-  /** The core's view of this engine, passed to startMakina. */
-  readonly host: MakinaHost
-  /** Tools installed through registerTools, in registration order. */
-  readonly tools: () => readonly MakinaTool[]
-  /** Commands the core registered, held for Phase 4 and listed by host_status. */
-  readonly commands: CommandRegistry
-}
-
 export { openClaudeHost }
 
-/** Creates the MakinaHost that startMakina consumes for one Claude Code session. */
-export const createClaudeHost: CreateClaudeHost = (config) => openClaudeHost(config).host
+/**
+ * Creates the host parts that startMakina consumes for one Claude Code session. The MCP
+ * server serves exactly the tools this host installed, so the two share one registry.
+ */
+export const createClaudeHost: CreateClaudeHost = (config) => openClaudeHost(config)
 
 export { CLAUDE_MODEL_REFERENCE_MAX_CHARS, claudeModelRefusal, parseClaudeModelReference }

@@ -10,6 +10,7 @@ import {
 import { compareCodeUnits } from "../src/compare.ts"
 import { errorMessage, isRefusal } from "../src/errorMessage.ts"
 import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
+import { planningCoordinator } from "../src/planningPrompts.ts"
 import { type MakinaCommand, type MakinaTool, startMakina } from "../src/plugin.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -74,16 +75,16 @@ const PROMPT_ID_FIELD = "promptID"
 
 test("the engine host keeps the session's project directory and refuses a relative one", async () => {
   const root = await scratch()
-  expect(createClaudeHost(engineConfig(root)).directory).toBe(root)
-  expect(() => createClaudeHost(engineConfig("relative/dir"))).toThrow(
+  expect(createClaudeHost(engineConfig(root)).host.directory).toBe(root)
+  expect(() => createClaudeHost(engineConfig("relative/dir")).host).toThrow(
     "CLAUDE_PROJECT_DIR must be an absolute directory path",
   )
-  expect(() => createClaudeHost(engineConfig(""))).toThrow("absolute directory path")
+  expect(() => createClaudeHost(engineConfig("")).host).toThrow("absolute directory path")
 })
 
 test("the model check accepts only <model>#<effort> and refuses every other reference with a Claude refusal", async () => {
   const root = await scratch()
-  const host = createClaudeHost(engineConfig(root))
+  const { host } = createClaudeHost(engineConfig(root))
   const accepted = ["sonnet#high", "opus#max", "claude-sonnet-4-5#low", "haiku#medium"]
   const results = await Promise.all(accepted.map((value) => host.modelExists(value, root)))
   expect(results).toEqual([true, true, true, true])
@@ -265,4 +266,24 @@ test("the engine refuses commands before tools, and a tool set that is unkeyed o
   expect(tools().map((definition) => definition.name)).toEqual(["plan", "verify"])
   await installed.dispose()
   expect(tools()).toEqual([])
+})
+
+test("the engine's plan tool and planning prompt name direct MCP calls, never the Code Mode wrapper", async () => {
+  const root = await scratch()
+  const parts = openClaudeHost(engineConfig(root))
+  const unload = await withStateHome("claude-host-state-", () =>
+    startMakina(parts.host, { log: () => undefined }),
+  )
+  try {
+    const plan = parts.tools().find((definition) => definition.name === "plan")
+    expect(plan?.description).toContain("Call it directly with its arguments")
+    expect(plan?.description).not.toContain("Code Mode")
+  } finally {
+    await unload()
+  }
+  expect(planningCoordinator("ship it", "direct")).toContain(
+    "Call the planning tool directly with its arguments",
+  )
+  expect(planningCoordinator("ship it", "direct")).not.toContain("Code Mode")
+  expect(planningCoordinator("ship it", "code-mode")).toContain("Code Mode rule")
 })

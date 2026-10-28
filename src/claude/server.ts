@@ -2,14 +2,13 @@
 /**
  * Stdio entry of the Claude Code engine, the command `.mcp.json` runs for each
  * session. It issues this process's bridge token, then serves MCP over stdin and
- * stdout until stdin closes or SIGINT arrives; both end in the lifecycle's one unload.
+ * stdout until input ends or SIGINT arrives; both end in the lifecycle's one unload.
  */
 
 import { randomBytes } from "node:crypto"
 import { mkdir } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import process from "node:process"
-import { createInterface } from "node:readline"
 import { errorMessage } from "../errorMessage.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "../fsPath.ts"
 import { BRIDGE_BOOT_NONCE_BYTES, BRIDGE_TOKEN_RELATIVE_PATH } from "./bridgeProtocol.ts"
@@ -17,6 +16,7 @@ import { createBridgeQueue } from "./bridgeQueue.ts"
 import type { ClaudeEngineConfig } from "./contract.ts"
 import { createClaudeHost } from "./host.ts"
 import { startClaudeServer } from "./lifecycle.ts"
+import { frameChunks } from "./mcpMessages.ts"
 import { serveMcp } from "./mcpProtocol.ts"
 
 /** Length of the random bridge credential in bytes (256 bits as hex). */
@@ -55,14 +55,15 @@ async function main(): Promise<void> {
     serve: serveMcp,
   })
   const controller = new AbortController()
-  const lines = createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY })
-  // SIGINT aborts the lifecycle and closes stdin, so the stdio loop ends even while it waits for a line.
-  process.once("SIGINT", () => {
-    controller.abort()
-    lines.close()
-  })
-  await lifecycle.run(lines, (line) => process.stdout.write(`${line}\n`), controller.signal)
-  lines.close()
+  // SIGINT aborts the lifecycle; the lifecycle ends the framed input and runs the one unload.
+  process.once("SIGINT", () => controller.abort())
+  await lifecycle.run(
+    frameChunks(process.stdin),
+    (line) => process.stdout.write(`${line}\n`),
+    controller.signal,
+  )
+  // Release stdin so a pending read cannot keep the process alive after the unload.
+  process.stdin.destroy()
 }
 
 if (import.meta.main) {

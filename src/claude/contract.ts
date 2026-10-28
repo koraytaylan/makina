@@ -1,7 +1,6 @@
 /**
- * Shared interface of the Claude Code engine. Slices replace the
- * `not implemented` bodies; signatures here are the parallel-work contract and
- * must not change without updating every slice that codes against them.
+ * Shared interface of the Claude Code engine. Every slice codes against these
+ * signatures, so they change only together with their callers.
  */
 
 import type { MAKINA_PERMISSIONS } from "../permissions.ts"
@@ -13,18 +12,13 @@ import type {
   HostRequestKind,
   HostStatusResult,
 } from "./bridgeProtocol.ts"
+import type { FramedLine } from "./mcpMessages.ts"
 
 /** The execution field the core's tools and SessionApi read the session id from; the core names it so. */
 export const SESSION_ID_FIELD = "sessionID"
 
-/** JSON-RPC 2.0 message shapes the hand-rolled MCP stdio transport reads and writes. */
+/** JSON-RPC 2.0 response shape the hand-rolled MCP stdio transport writes. */
 export type JsonRpcId = string | number | null
-export interface JsonRpcRequest {
-  readonly jsonrpc: "2.0"
-  readonly id?: JsonRpcId
-  readonly method: string
-  readonly params?: unknown
-}
 export interface JsonRpcResponse {
   readonly jsonrpc: "2.0"
   readonly id: JsonRpcId
@@ -45,6 +39,11 @@ export interface McpToolCallResult {
   readonly isError: boolean
 }
 
+/** Builds the MCP text result every tool answer uses; isError marks a refusal or failure. */
+export function mcpTextResult(text: string, isError: boolean): McpToolCallResult {
+  return { content: [{ type: "text", text }], isError }
+}
+
 /** Permission key of a core tool mapped to the model-facing MCP name. */
 export type ClaudePermissionName = (typeof MAKINA_PERMISSIONS)[keyof typeof MAKINA_PERMISSIONS]
 
@@ -54,16 +53,29 @@ export interface ClaudeEngineConfig {
   readonly projectDir: string
   /** CLAUDE_CODE_SESSION_ID of the main session, or undefined when Claude did not provide one. */
   readonly sessionId: string | undefined
-  /** Bridge credential the mod reads from <plugin root>/BRIDGE_TOKEN_RELATIVE_PATH; never sent to the model. */
+  /**
+   * Bridge credential the engine wrote for the mod to read. The model runs as the same
+   * user and can read that file too, so the mod's tool.call deny on bridge tools is the gate.
+   */
   readonly bridgeToken: string
   /** Optional setup options forwarded to startMakina (autoResumeLockWait, log). */
   readonly setup?: MakinaSetupOptions
 }
 
-/** Factory signature: builds the MakinaHost that startMakina consumes for one Claude session. */
-export type CreateClaudeHost = (config: ClaudeEngineConfig) => MakinaHost
+/** Tools and commands one engine host installed, plus the host the core consumes. */
+export interface ClaudeHostParts {
+  /** The core's view of this engine, passed to startMakina. */
+  readonly host: MakinaHost
+  /** Tools installed through registerTools, in registration order; the router lists and calls these. */
+  readonly tools: () => readonly MakinaTool[]
+  /** Commands the core registered, held for Phase 4 and listed by host_status. */
+  readonly commands: CommandRegistry
+}
 
-/** Maps one core tool to its MCP definition (name prefix, schema and description carried over). */
+/** Factory signature: builds the host parts that startMakina consumes for one Claude session. */
+export type CreateClaudeHost = (config: ClaudeEngineConfig) => ClaudeHostParts
+
+/** Maps one core tool to its MCP definition (name, schema and description carried over). */
 export type ToMcpTool = (tool: MakinaTool) => McpToolDefinition
 
 /** Maps a core permission name to the model-facing MCP tool name. */
@@ -96,18 +108,15 @@ export interface CommandRegistry {
 
 /** Server lifecycle: MCP stdio loop plus startMakina load and unload. */
 export interface ClaudeServerLifecycle {
-  /** Serves JSON-RPC lines until stdin closes or a signal aborts; resolves after the unload drained. */
+  /**
+   * Serves framed input lines until the input ends or `signal` aborts; either one starts the
+   * unload, which closes held polls and aborts runs. Resolves after the unload drained.
+   */
   run: (
-    input: AsyncIterable<string>,
+    input: AsyncIterable<FramedLine>,
     output: (line: string) => void,
     signal: AbortSignal,
   ) => Promise<void>
-  /** Idempotent unload, shared by stdin close, SIGINT and transport close. */
+  /** Idempotent unload, shared by input end, SIGINT and transport close. */
   unload: () => Promise<void>
 }
-
-/** Starts the lifecycle: loads startMakina, registers tools then commands, and returns the unload owner. */
-export type StartClaudeServer = (
-  config: ClaudeEngineConfig,
-  queue: BridgeQueue,
-) => Promise<ClaudeServerLifecycle>
