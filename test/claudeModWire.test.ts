@@ -2,8 +2,6 @@ import { expect, test } from "bun:test"
 import {
   BRIDGE_RETRY_BACKOFF_MS,
   BRIDGE_TOKEN_RELATIVE_PATH,
-  type BridgeJson,
-  type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
 import {
   parseHostPollResult,
@@ -12,24 +10,21 @@ import {
 } from "../src/claude/modLoop.ts"
 import type { ModHookContext, ModOn } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
-import { type Json, MOD_TEST_TOKEN, POLL_ATTEMPTS, toolResult } from "./claudeMcpHarness.ts"
+import {
+  BRIDGE_TEST_TOKEN,
+  CLOSED,
+  EFFECT,
+  type Json,
+  NOTICE,
+  POLL_ATTEMPTS,
+  POLL_INTERVAL_MS,
+  pollResult,
+  toolResult,
+} from "./claudeMcpHarness.ts"
 import { pollUntil } from "./timing.ts"
 
-const POLL_INTERVAL_MS = 2
-const NOTICE: HostRequest = {
-  id: "boot-1",
-  kind: "notice",
-  payload: { text: "first" },
-  enqueuedAt: 1,
-}
-const EFFECT: BridgeJson = { handledBy: "makina-mod", kind: "notice" }
-
-const CLOSED = toolResult({ ok: true, items: [], closed: true })
-const pollWith = (items: readonly HostRequest[]): Json =>
-  toolResult({ ok: true, items, closed: false })
-
 /** Scripted MCP, clock, UI and file services for register's hooks, recording every call. */
-function hookContext(polls: readonly Json[], credentialFile = `${MOD_TEST_TOKEN}\n`) {
+function hookContext(polls: readonly Json[], credentialFile = `${BRIDGE_TEST_TOKEN}\n`) {
   const queue = [...polls]
   const calls: { readonly server: string; readonly tool: string; readonly args: Json }[] = []
   const replies: Json[] = []
@@ -87,7 +82,7 @@ function captureHooks(): Record<string, (...args: unknown[]) => unknown> {
 const passThrough = (event: unknown) => event
 
 test("session.start runs the bridge loop on the plugin server and shows each request", async () => {
-  const ctx = hookContext([pollWith([NOTICE]), CLOSED])
+  const ctx = hookContext([pollResult([NOTICE]), CLOSED])
   await captureHooks()["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
   const delivered = await pollUntil(() => ctx.replies.length === 1, {
     attempts: POLL_ATTEMPTS,
@@ -96,13 +91,13 @@ test("session.start runs the bridge loop on the plugin server and shows each req
   expect(delivered).toBe(true)
   expect(ctx.calls[0]).toMatchObject({ server: "plugin:makina:makina", tool: "host_poll" })
   expect(ctx.reads).toEqual([`/plugin/root/${BRIDGE_TOKEN_RELATIVE_PATH}`])
-  expect(ctx.replies[0]).toEqual({ id: NOTICE.id, payload: EFFECT, token: MOD_TEST_TOKEN })
+  expect(ctx.replies[0]).toEqual({ id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN })
   expect(ctx.logs[0]).toBe(`makina notice: {"text":"first"}`)
 })
 
 test("an empty credential file is reported as a retry, and the loop sends no poll or reply", async () => {
   const hooks = captureHooks()
-  const ctx = hookContext([pollWith([NOTICE])], "  \n")
+  const ctx = hookContext([pollResult([NOTICE])], "  \n")
   await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
   const reported = await pollUntil(() => ctx.logs.length > 0, {
     attempts: POLL_ATTEMPTS,
@@ -158,7 +153,7 @@ test("session.end cancels a pending backoff timer and stops the loop silently", 
 })
 
 test("host_poll results are validated, refusals keep their reason, and unknown shapes throw", () => {
-  expect(parseHostPollResult(parseToolPayload(pollWith([NOTICE])))).toEqual({
+  expect(parseHostPollResult(parseToolPayload(pollResult([NOTICE])))).toEqual({
     ok: true,
     items: [NOTICE],
     closed: false,

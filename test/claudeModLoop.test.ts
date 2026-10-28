@@ -3,25 +3,26 @@ import {
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_RETRY_BACKOFF_MAX_MS,
   BRIDGE_RETRY_BACKOFF_MS,
-  type BridgeJson,
   type HostPollArguments,
   type HostReplyArguments,
   type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
 import { type ModLoopExit, type ModLoopPorts, runModLoop } from "../src/claude/modLoop.ts"
-import { type Json, MOD_TEST_TOKEN, POLL_ATTEMPTS, toolResult } from "./claudeMcpHarness.ts"
+import {
+  BRIDGE_TEST_TOKEN,
+  CLOSED,
+  EFFECT,
+  type Json,
+  NOTICE,
+  POLL_ATTEMPTS,
+  POLL_INTERVAL_MS,
+  pollResult,
+  toolResult,
+} from "./claudeMcpHarness.ts"
 import { pollUntil, within } from "./timing.ts"
 
 const LOOP_TIMEOUT_MS = 5000
-const POLL_INTERVAL_MS = 2
 const LOOP_ID = "loop-under-test"
-const EFFECT: BridgeJson = { handledBy: "makina-mod", kind: "notice" }
-const NOTICE: HostRequest = {
-  id: "boot-1",
-  kind: "notice",
-  payload: { text: "first" },
-  enqueuedAt: 1,
-}
 const SECOND: HostRequest = { ...NOTICE, id: "boot-2", payload: { text: "second" } }
 const FAILURE_COUNT = 7
 const DOUBLING = 2
@@ -30,10 +31,7 @@ const BACKOFF_SERIES_MS = Array.from({ length: FAILURE_COUNT }, (_, index) =>
   Math.min(BRIDGE_RETRY_BACKOFF_MS * DOUBLING ** index, BRIDGE_RETRY_BACKOFF_MAX_MS),
 )
 
-const pollResult = (items: readonly HostRequest[], closed = false): Json =>
-  toolResult({ ok: true, items, closed })
 const replyResult = (id: string): Json => toolResult({ ok: true, id, status: "acked" })
-const CLOSED = pollResult([], true)
 
 /** A value resolves a scripted step; an Error rejects it. */
 function settle(step: unknown): Promise<unknown> {
@@ -53,7 +51,7 @@ interface Script {
 }
 
 /** Scripted ports; past the poll script the queue reports closed, so every loop ends. */
-function harness(script: Script) {
+function scriptedPorts(script: Script) {
   const polls = [...script.polls]
   const replyScript = [...(script.replies ?? [])]
   let applyFailures = script.applyFailures ?? 0
@@ -94,7 +92,7 @@ function harness(script: Script) {
         tokenFailures -= 1
         return Promise.reject(new Error("credential missing"))
       }
-      return Promise.resolve(tokens.shift() ?? MOD_TEST_TOKEN)
+      return Promise.resolve(tokens.shift() ?? BRIDGE_TEST_TOKEN)
     },
     report: (message) => {
       log.reports.push(message)
@@ -112,22 +110,22 @@ function run(ports: ModLoopPorts, controller = new AbortController()): Promise<M
 }
 
 test("each request is applied once, acked with the effect payload, and the closed queue ends the loop", async () => {
-  const h = harness({ polls: [pollResult([NOTICE, SECOND]), CLOSED] })
+  const h = scriptedPorts({ polls: [pollResult([NOTICE, SECOND]), CLOSED] })
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.applied).toEqual([NOTICE, SECOND])
   expect(h.log.replies).toEqual([
-    { id: NOTICE.id, payload: EFFECT, token: MOD_TEST_TOKEN },
-    { id: SECOND.id, payload: EFFECT, token: MOD_TEST_TOKEN },
+    { id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN },
+    { id: SECOND.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN },
   ])
   expect(h.log.polls[0]).toEqual({
     waitMs: BRIDGE_POLL_WAIT_MS,
     loopId: LOOP_ID,
-    token: MOD_TEST_TOKEN,
+    token: BRIDGE_TEST_TOKEN,
   })
 })
 
 test("a lost reply is redelivered and re-acked without applying the effect twice", async () => {
-  const h = harness({
+  const h = scriptedPorts({
     polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED],
     replies: [new Error("socket reset"), replyResult(NOTICE.id)],
   })
@@ -139,7 +137,7 @@ test("a lost reply is redelivered and re-acked without applying the effect twice
 })
 
 test("a failed effect is never acked and is retried on the next poll", async () => {
-  const h = harness({
+  const h = scriptedPorts({
     polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED],
     applyFailures: 1,
   })
@@ -150,7 +148,7 @@ test("a failed effect is never acked and is retried on the next poll", async () 
 })
 
 test("an id acked earlier is skipped when the server delivers it again", async () => {
-  const h = harness({ polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED] })
+  const h = scriptedPorts({ polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED] })
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.applied).toHaveLength(1)
   expect(h.log.replies).toHaveLength(1)
@@ -158,13 +156,13 @@ test("an id acked earlier is skipped when the server delivers it again", async (
 
 test("consecutive poll failures back off, doubling to the cap", async () => {
   const failures = BACKOFF_SERIES_MS.map(() => new Error("transport down"))
-  const h = harness({ polls: [...failures, CLOSED] })
+  const h = scriptedPorts({ polls: [...failures, CLOSED] })
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.sleeps).toEqual(BACKOFF_SERIES_MS)
 })
 
 test("a successful poll resets the failure count", async () => {
-  const h = harness({
+  const h = scriptedPorts({
     polls: [new Error("down"), new Error("down"), pollResult([]), new Error("down"), CLOSED],
   })
   expect(await run(h.ports)).toBe("closed")
@@ -177,23 +175,25 @@ test("a successful poll resets the failure count", async () => {
 
 test("a superseded poll ends the loop without delivering its items", async () => {
   const superseded = toolResult({ ok: true, items: [NOTICE], closed: false, superseded: true })
-  const h = harness({ polls: [superseded] })
+  const h = scriptedPorts({ polls: [superseded] })
   expect(await run(h.ports)).toBe("superseded")
   expect(h.log.applied).toEqual([])
   expect(h.log.replies).toEqual([])
 })
 
 test("a closed queue ends the loop, whether a closed flag or a closed refusal reports it", async () => {
-  const flagged = harness({ polls: [pollResult([], true)] })
+  const flagged = scriptedPorts({ polls: [pollResult([], true)] })
   expect(await run(flagged.ports)).toBe("closed")
-  const refused = harness({ polls: [toolResult({ ok: false, reason: "closed", message: "gone" })] })
+  const refused = scriptedPorts({
+    polls: [toolResult({ ok: false, reason: "closed", message: "gone" })],
+  })
   expect(await run(refused.ports)).toBe("closed")
   expect(refused.log.sleeps).toEqual([])
 })
 
 test("a refusal other than closed is retried and never delivers anything", async () => {
   const refusal = toolResult({ ok: false, reason: "unauthorized", message: "bad token" })
-  const h = harness({ polls: [refusal, CLOSED] })
+  const h = scriptedPorts({ polls: [refusal, CLOSED] })
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.applied).toEqual([])
   expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
@@ -201,7 +201,7 @@ test("a refusal other than closed is retried and never delivers anything", async
 })
 
 test("malformed poll results are retried, and an unknown request kind delivers nothing", async () => {
-  const h = harness({
+  const h = scriptedPorts({
     polls: [
       toolResult({ ok: true, items: "none", closed: false }),
       toolResult({ ok: true, items: [{ ...NOTICE, kind: "unknown-kind" }], closed: false }),
@@ -216,7 +216,7 @@ test("malformed poll results are retried, and an unknown request kind delivers n
 
 test("a refused reply is reported, and the item is not applied or acked again", async () => {
   const refused = toolResult({ ok: false, reason: "cancelled", message: "request was cancelled" })
-  const h = harness({ polls: [pollResult([NOTICE]), CLOSED], replies: [refused] })
+  const h = scriptedPorts({ polls: [pollResult([NOTICE]), CLOSED], replies: [refused] })
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.applied).toHaveLength(1)
   expect(h.log.replies).toHaveLength(1)
@@ -224,24 +224,24 @@ test("a refused reply is reported, and the item is not applied or acked again", 
 })
 
 test("a missing credential is retried until it can be read", async () => {
-  const h = harness({ polls: [pollResult([]), CLOSED], tokenFailures: 1 })
+  const h = scriptedPorts({ polls: [pollResult([]), CLOSED], tokenFailures: 1 })
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
   expect(h.log.tokenReads).toBe(2)
-  expect(h.log.polls.every((args) => args.token === MOD_TEST_TOKEN)).toBe(true)
+  expect(h.log.polls.every((args) => args.token === BRIDGE_TEST_TOKEN)).toBe(true)
 })
 
 test("an aborted loop returns before its first poll", async () => {
   const controller = new AbortController()
   controller.abort()
-  const h = harness({ polls: [CLOSED] })
+  const h = scriptedPorts({ polls: [CLOSED] })
   expect(await run(h.ports, controller)).toBe("aborted")
   expect(h.log.polls).toEqual([])
 })
 
 test("an abort during a backoff sleep ends the loop instead of polling again", async () => {
   const controller = new AbortController()
-  const h = harness({ polls: [new Error("down"), CLOSED] })
+  const h = scriptedPorts({ polls: [new Error("down"), CLOSED] })
   const ports: ModLoopPorts = {
     ...h.ports,
     sleep: (ms, signal) => {
@@ -268,7 +268,7 @@ test("an unauthorized poll makes the loop read the credential file again before 
     reason: "unauthorized",
     message: "bridge token missing or wrong",
   })
-  const h = harness({ polls: [refused, CLOSED], tokens: ["stale-token", "rotated-token"] })
+  const h = scriptedPorts({ polls: [refused, CLOSED], tokens: ["stale-token", "rotated-token"] })
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.polls.map((args) => args.token)).toEqual(["stale-token", "rotated-token"])
   expect(h.log.tokenReads).toBe(2)
@@ -280,7 +280,7 @@ test("an unauthorized reply is not an ack: the effect stays cached and is re-ack
     reason: "unauthorized",
     message: "bridge token missing or wrong",
   })
-  const h = harness({
+  const h = scriptedPorts({
     polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED],
     replies: [refused],
     tokens: ["stale-token", "rotated-token"],
@@ -299,7 +299,7 @@ test("an unauthorized reply is not an ack: the effect stays cached and is re-ack
 
 test("a refused reply that is not a credential refusal keeps the item for redelivery under the same credential", async () => {
   const cancelled = toolResult({ ok: false, reason: "cancelled", message: "request was cancelled" })
-  const h = harness({
+  const h = scriptedPorts({
     polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED],
     replies: [cancelled],
   })

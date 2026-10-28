@@ -20,7 +20,7 @@ import { within } from "./timing.ts"
 const SUCCESSOR_HOLD_MS = 20
 
 /** The rejection an awaited promise settles with, or a marker error when it resolves. */
-function rejectionOf(work: Promise<unknown>, label: string): Promise<unknown> {
+function labelledRejectionOf(work: Promise<unknown>, label: string): Promise<unknown> {
   return within(
     work.then(
       () => new Error(`${label} resolved`),
@@ -128,7 +128,7 @@ test("a failing run keeps its own error when the cleanup also fails", async () =
     }),
     WAIT_LABEL,
   )
-  const error = await rejectionOf(
+  const error = await labelledRejectionOf(
     lifecycle.run(emptyInput(), () => undefined, new AbortController().signal),
     "failing run",
   )
@@ -148,7 +148,7 @@ test("a cleanup failure after a clean serve is reported and the queue still clos
     }),
     WAIT_LABEL,
   )
-  const error = await rejectionOf(
+  const error = await labelledRejectionOf(
     lifecycle.run(emptyInput(), () => undefined, new AbortController().signal),
     "clean run with failing cleanup",
   )
@@ -161,7 +161,7 @@ test("a failed host startup releases the bridge queue and rethrows the startup f
   const events: string[] = []
   const { queue } = fakeQueue(events)
   const startup = new Error("host refused to start")
-  const error = await rejectionOf(
+  const error = await labelledRejectionOf(
     startClaudeServer(engineConfig(projectDirectory()), queue, {
       createHost: () => {
         throw startup

@@ -7,10 +7,9 @@ import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
 import type { ClaudeHostParts, McpToolCallResult } from "../src/claude/contract.ts"
 import { BRIDGE_TOOL_DEFINITIONS, routeCall, startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
-import { MCP_PROTOCOL_VERSIONS, type McpRouter } from "../src/claude/mcpProtocol.ts"
+import type { McpRouter } from "../src/claude/mcpProtocol.ts"
 import { serveMcp } from "../src/claude/mcpServe.ts"
 import {
-  BRIDGE_TEST_TOKEN,
   coreHost,
   coreMakinaHost,
   emptyInput,
@@ -22,22 +21,13 @@ import {
   textOf,
   WAIT_LABEL,
 } from "./claudeLifecycleFixtures.ts"
-import { signal } from "./claudeMcpHarness.ts"
+import { BRIDGE_TEST_TOKEN, initializeRequest, signal } from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
 
 /** Longest the input-end unload may take; a poll held for BRIDGE_POLL_WAIT_MS must not be waited out. */
 const INPUT_END_BUDGET_MS = 5000
 /** The initialize request the MCP client sends first. */
-const INITIALIZE = JSON.stringify({
-  jsonrpc: "2.0",
-  id: 1,
-  method: "initialize",
-  params: {
-    protocolVersion: MCP_PROTOCOL_VERSIONS[0],
-    capabilities: {},
-    clientInfo: { name: "t", version: "0" },
-  },
-})
+const INITIALIZE = initializeRequest(1)
 
 /** The bridge context routeCall takes, as the lifecycle builds it. */
 type BridgeCallContext = Parameters<typeof routeCall>[0]

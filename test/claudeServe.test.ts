@@ -3,8 +3,8 @@ import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
-import { MCP_PROTOCOL_VERSIONS } from "../src/claude/mcpProtocol.ts"
 import { serveMcp } from "../src/claude/mcpServe.ts"
+import { BRIDGE_TEST_TOKEN, initializeRequest } from "./claudeMcpHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 
@@ -17,16 +17,7 @@ const LIST_ID = 2
 const CALL_ID = 3
 
 /** The initialize request a served session opens with. */
-const INITIALIZE_REQUEST = JSON.stringify({
-  jsonrpc: "2.0",
-  id: 1,
-  method: "initialize",
-  params: {
-    protocolVersion: MCP_PROTOCOL_VERSIONS[0],
-    capabilities: {},
-    clientInfo: { name: "t", version: "0" },
-  },
-})
+const INITIALIZE_REQUEST = initializeRequest(1)
 
 test("a served MCP session lists makina_verify and answers its call through the production engine path", async () => {
   const root = await scratch()
@@ -47,7 +38,7 @@ test("a served MCP session lists makina_verify and answers its call through the 
   ]
   await withStateHome("claude-serve-state-", async () => {
     const lifecycle = await startClaudeServer(
-      { projectDir: root, sessionId: SESSION_ID, bridgeToken: "served-token" },
+      { projectDir: root, sessionId: SESSION_ID, bridgeToken: BRIDGE_TEST_TOKEN },
       queue,
       { createHost: createClaudeHost, serve: serveMcp },
     )

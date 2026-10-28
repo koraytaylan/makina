@@ -6,9 +6,7 @@ import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
 import type { MakinaCommand, MakinaHost, MakinaTool } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
-
-/** Credential every fixture config carries and every bridge call presents. */
-const BRIDGE_TEST_TOKEN = "bridge-token-for-tests"
+import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 
 /** A registrable command with a no-op body, named as its description defaults to. */
 function command(name: string, description = `${name} description`): MakinaCommand {
@@ -207,7 +205,6 @@ function probeTool(
 
 export type { Deferred }
 export {
-  BRIDGE_TEST_TOKEN,
   command,
   coreHost,
   coreMakinaHost,

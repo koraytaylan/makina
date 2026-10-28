@@ -1,3 +1,4 @@
+import type { BridgeJson, HostRequest } from "../src/claude/bridgeProtocol.ts"
 import { type McpToolDefinition, mcpTextResult } from "../src/claude/contract.ts"
 import {
   createMcpProtocol,
@@ -7,20 +8,43 @@ import {
 } from "../src/claude/mcpProtocol.ts"
 
 export const SERVER_INFO = ENGINE_SERVER_INFO
-export const INITIALIZE = JSON.stringify({
-  jsonrpc: "2.0",
-  id: 0,
-  method: "initialize",
-  params: {
-    protocolVersion: MCP_PROTOCOL_VERSIONS[0],
-    capabilities: {},
-    clientInfo: { name: "t", version: "0" },
-  },
-})
 
-/** The mod-side tests' bridge credential and their bounded wait, shared by the mod suites. */
-export const MOD_TEST_TOKEN = "bridge-token-value"
+/** The bridge credential every fixture config carries and every bridge call presents. */
+export const BRIDGE_TEST_TOKEN = "bridge-token-value"
 export const POLL_ATTEMPTS = 200
+/** Delay between the checks of a bounded poll on the suites' clocks. */
+export const POLL_INTERVAL_MS = 2
+
+/** The initialize request an MCP client opens with, carrying the given request id. */
+export function initializeRequest(id: number): string {
+  return JSON.stringify({
+    jsonrpc: "2.0",
+    id,
+    method: "initialize",
+    params: {
+      protocolVersion: MCP_PROTOCOL_VERSIONS[0],
+      capabilities: {},
+      clientInfo: { name: "t", version: "0" },
+    },
+  })
+}
+
+export const INITIALIZE = initializeRequest(0)
+
+/** The queued host request the mod suites deliver, and the effect the mod's apply reports for it. */
+export const NOTICE: HostRequest = {
+  id: "boot-1",
+  kind: "notice",
+  payload: { text: "first" },
+  enqueuedAt: 1,
+}
+export const EFFECT: BridgeJson = { handledBy: "makina-mod", kind: "notice" }
+
+/** A host_poll MCP tool result carrying the given items and closed flag. */
+export function pollResult(items: readonly HostRequest[], closed = false): Json {
+  return toolResult({ ok: true, items, closed })
+}
+export const CLOSED = pollResult([], true)
 
 /** An MCP text result whose payload is the JSON of `value`, as a tool answer carries it. */
 export type Json = Record<string, unknown>

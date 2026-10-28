@@ -12,7 +12,6 @@ export const QUEUE_KEY = registryKey(BRIDGE_QUEUE_REGISTRY_NAME)
 export const host = globalThis as typeof globalThis & Record<symbol, unknown>
 export const NONCE = "testnonce"
 export const LOOP = "loop"
-export const TOKEN = "t"
 export const FIRST_ID = `${NONCE}-1`
 export const SECOND_ID = `${NONCE}-2`
 export const UNISSUED_ID = `${NONCE}-999`

@@ -13,7 +13,7 @@ import { errorMessage, isRefusal } from "../src/errorMessage.ts"
 import { bareToolName, MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
 import { planningCoordinator } from "../src/planningPrompts.ts"
 import { type MakinaTool, startMakina } from "../src/plugin.ts"
-import { command } from "./claudeLifecycleFixtures.ts"
+import { command, engineConfig } from "./claudeLifecycleFixtures.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { makinaHost } from "./pluginHooks.ts"
@@ -37,10 +37,6 @@ const CORE_COMMAND_NAMES = [
 const SESSION_ID = "session-1"
 const NOT_THIS_SESSION = "refused: session is not this Claude Code session"
 
-function engineConfig(projectDir: string, sessionId: string | undefined = SESSION_ID) {
-  return { projectDir, sessionId, bridgeToken: "bridge-test-credential" }
-}
-
 function tool(name: string, permission?: MakinaTool["permission"]): MakinaTool {
   return {
     name,
@@ -52,7 +48,7 @@ function tool(name: string, permission?: MakinaTool["permission"]): MakinaTool {
 }
 
 /** The rejection message of `work`, or undefined when it resolves. */
-function rejectionOf(work: Promise<unknown>): Promise<string | undefined> {
+function rejectionMessageOf(work: Promise<unknown>): Promise<string | undefined> {
   return work.then(
     () => undefined,
     (error: unknown) => errorMessage(error),
@@ -64,16 +60,18 @@ const PROMPT_ID_FIELD = "promptID"
 
 test("the engine host keeps the session's project directory and refuses a relative one", async () => {
   const root = await scratch()
-  expect(createClaudeHost(engineConfig(root)).host.directory).toBe(root)
-  expect(() => createClaudeHost(engineConfig("relative/dir")).host).toThrow(
+  expect(createClaudeHost(engineConfig(root, SESSION_ID)).host.directory).toBe(root)
+  expect(() => createClaudeHost(engineConfig("relative/dir", SESSION_ID)).host).toThrow(
     "CLAUDE_PROJECT_DIR must be an absolute directory path",
   )
-  expect(() => createClaudeHost(engineConfig("")).host).toThrow("absolute directory path")
+  expect(() => createClaudeHost(engineConfig("", SESSION_ID)).host).toThrow(
+    "absolute directory path",
+  )
 })
 
 test("the model check accepts only <model>#<effort> and refuses every other reference with a Claude refusal", async () => {
   const root = await scratch()
-  const { host } = createClaudeHost(engineConfig(root))
+  const { host } = createClaudeHost(engineConfig(root, SESSION_ID))
   const accepted = ["sonnet#high", "opus#max", "claude-sonnet-4-5#low", "haiku#medium"]
   const results = await Promise.all(accepted.map((value) => host.modelExists(value, root)))
   expect(results).toEqual([true, true, true, true])
@@ -89,7 +87,7 @@ test("the model check accepts only <model>#<effort> and refuses every other refe
     `${"x".repeat(CLAUDE_MODEL_REFERENCE_MAX_CHARS)}#high`,
   ]
   const messages = await Promise.all(
-    refused.map((value) => rejectionOf(host.modelExists(value, root))),
+    refused.map((value) => rejectionMessageOf(host.modelExists(value, root))),
   )
   refused.forEach((value, index) => {
     expect(parseClaudeModelReference(value)).toBeUndefined()
@@ -101,24 +99,24 @@ test("the model check accepts only <model>#<effort> and refuses every other refe
 
 test("the session adapter answers only its own session's location", async () => {
   const root = await scratch()
-  const { api } = openClaudeHost(engineConfig(root)).host.sessions
+  const { api } = openClaudeHost(engineConfig(root, SESSION_ID)).host.sessions
   expect(await api.get({ [SESSION_ID_FIELD]: SESSION_ID })).toEqual({
     id: SESSION_ID,
     location: { directory: root },
   })
-  expect(await rejectionOf(api.get({ [SESSION_ID_FIELD]: "session-2" }))).toBe(NOT_THIS_SESSION)
+  expect(await rejectionMessageOf(api.get({ [SESSION_ID_FIELD]: "session-2" }))).toBe(
+    NOT_THIS_SESSION,
+  )
 
-  const unbound = openClaudeHost({
-    projectDir: root,
-    sessionId: undefined,
-    bridgeToken: "bridge-test-credential",
-  }).host.sessions.api
-  expect(await rejectionOf(unbound.get({ [SESSION_ID_FIELD]: SESSION_ID }))).toBe(NOT_THIS_SESSION)
+  const unbound = openClaudeHost(engineConfig(root)).host.sessions.api
+  expect(await rejectionMessageOf(unbound.get({ [SESSION_ID_FIELD]: SESSION_ID }))).toBe(
+    NOT_THIS_SESSION,
+  )
 })
 
 test("the session adapter refuses every role-session method by name, never resolving silently", async () => {
   const root = await scratch()
-  const { api } = openClaudeHost(engineConfig(root)).host.sessions
+  const { api } = openClaudeHost(engineConfig(root, SESSION_ID)).host.sessions
   const refusals: [string, () => Promise<unknown>][] = [
     ["create", () => api.create({})],
     ["remove", () => api.remove({ [SESSION_ID_FIELD]: SESSION_ID })],
@@ -151,7 +149,7 @@ test("the session adapter refuses every role-session method by name, never resol
       () => api.interrupt?.({ [SESSION_ID_FIELD]: SESSION_ID, resume: false }) ?? Promise.resolve(),
     ],
   ]
-  const messages = await Promise.all(refusals.map(([, work]) => rejectionOf(work())))
+  const messages = await Promise.all(refusals.map(([, work]) => rejectionMessageOf(work())))
   refusals.forEach(([method], index) => {
     expect(messages[index]).toBe(
       `refused: the Claude Code engine cannot ${method} sessions yet; role sessions are not available in this engine`,
@@ -199,7 +197,7 @@ test("the core registers every tool before every command, and each keyed tool is
 
 test("the engine serves the core tools plus makina_verify and lists every core command for host_status", async () => {
   const root = await scratch()
-  const parts = openClaudeHost(engineConfig(root))
+  const parts = openClaudeHost(engineConfig(root, SESSION_ID))
   const unload = await withStateHome("claude-host-state-", () =>
     startMakina(parts.host, { log: () => undefined }),
   )
@@ -226,19 +224,23 @@ test("the engine serves the core tools plus makina_verify and lists every core c
 
 test("the engine refuses commands before tools, and a tool set that is unkeyed or repeats a name", async () => {
   const root = await scratch()
-  const { host, tools, commands } = openClaudeHost(engineConfig(root))
-  expect(await rejectionOf(host.registerCommands([command("makina-plan")]))).toBe(
+  const { host, tools, commands } = openClaudeHost(engineConfig(root, SESSION_ID))
+  expect(await rejectionMessageOf(host.registerCommands([command("makina-plan")]))).toBe(
     "commands registered before tools; the core registers tools first",
   )
   expect(commands.list()).toEqual([])
 
-  const unkeyed = await rejectionOf(host.registerTools([tool("plan", "makina_bogus" as never)]))
+  const unkeyed = await rejectionMessageOf(
+    host.registerTools([tool("plan", "makina_bogus" as never)]),
+  )
   expect(unkeyed).toBe("tool plan is not keyed by its MAKINA_PERMISSIONS entry")
-  const misnamed = await rejectionOf(host.registerTools([tool("plan", MAKINA_PERMISSIONS.task)]))
+  const misnamed = await rejectionMessageOf(
+    host.registerTools([tool("plan", MAKINA_PERMISSIONS.task)]),
+  )
   expect(misnamed).toBe("tool plan is not keyed by its MAKINA_PERMISSIONS entry")
   expect(tools()).toEqual([])
 
-  const repeated = await rejectionOf(
+  const repeated = await rejectionMessageOf(
     host.registerTools([
       tool("plan", MAKINA_PERMISSIONS.plan),
       tool("plan", MAKINA_PERMISSIONS.plan),
@@ -249,7 +251,7 @@ test("the engine refuses commands before tools, and a tool set that is unkeyed o
 
   const installed = await host.registerTools([tool("plan", MAKINA_PERMISSIONS.plan)])
   expect(tools().map((definition) => definition.name)).toEqual(["plan", "verify"])
-  expect(await rejectionOf(host.registerTools([]))).toBe("tool verify is already registered")
+  expect(await rejectionMessageOf(host.registerTools([]))).toBe("tool verify is already registered")
   expect(tools().map((definition) => definition.name)).toEqual(["plan", "verify"])
   await installed.dispose()
   expect(tools()).toEqual([])
@@ -257,7 +259,7 @@ test("the engine refuses commands before tools, and a tool set that is unkeyed o
 
 test("the engine's plan tool and planning prompt name direct MCP calls, never the Code Mode wrapper", async () => {
   const root = await scratch()
-  const parts = openClaudeHost(engineConfig(root))
+  const parts = openClaudeHost(engineConfig(root, SESSION_ID))
   const unload = await withStateHome("claude-host-state-", () =>
     startMakina(parts.host, { log: () => undefined }),
   )

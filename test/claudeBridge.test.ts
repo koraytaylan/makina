@@ -29,8 +29,8 @@ import {
   polled,
   QUOTED_E_ACUTE_BYTES,
   statusOf,
-  TOKEN,
 } from "./claudeBridgeHarness.ts"
+import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
 
 afterEach(closeQueues)
@@ -61,7 +61,7 @@ describe("contract, constants and JSON guard", () => {
 
 describe("argument parsers fail closed", () => {
   test("host_poll accepts an exact in-range object and refuses out-of-range or non-numeric waitMs", () => {
-    const valid = { loopId: LOOP, token: TOKEN }
+    const valid = { loopId: LOOP, token: BRIDGE_TEST_TOKEN }
     expect(parseHostPollArguments({ ...valid, waitMs: 0 })).toEqual({ ...valid, waitMs: 0 })
     expect(parseHostPollArguments({ ...valid, waitMs: BRIDGE_POLL_WAIT_MS })).toMatchObject({
       waitMs: BRIDGE_POLL_WAIT_MS,
@@ -72,7 +72,7 @@ describe("argument parsers fail closed", () => {
   })
 
   test("host_poll refuses non-objects, extra or missing keys, a bad loopId and a bad credential", () => {
-    const valid = { waitMs: 0, loopId: LOOP, token: TOKEN }
+    const valid = { waitMs: 0, loopId: LOOP, token: BRIDGE_TEST_TOKEN }
     expect(parseHostPollArguments("poll")).toEqual({ refusal: "invalid-arguments" })
     expect(parseHostPollArguments({ ...valid, extra: 1 })).toEqual({ refusal: "invalid-arguments" })
     expect(parseHostPollArguments({ waitMs: 0, loopId: LOOP })).toEqual({
@@ -93,11 +93,11 @@ describe("argument parsers fail closed", () => {
   })
 
   test("host_reply accepts a well-formed id and JSON payload, and refuses malformed input", () => {
-    const valid = { id: "abc-1", payload: null, token: TOKEN }
+    const valid = { id: "abc-1", payload: null, token: BRIDGE_TEST_TOKEN }
     expect(parseHostReplyArguments({ ...valid, payload: { ok: true } })).toEqual({
       id: "abc-1",
       payload: { ok: true },
-      token: TOKEN,
+      token: BRIDGE_TEST_TOKEN,
     })
     const badIds = [
       "abc",
@@ -113,7 +113,7 @@ describe("argument parsers fail closed", () => {
     expect(parseHostReplyArguments({ ...valid, payload: undefined })).toEqual({
       refusal: "invalid-arguments",
     })
-    expect(parseHostReplyArguments({ id: "abc-1", token: TOKEN })).toEqual({
+    expect(parseHostReplyArguments({ id: "abc-1", token: BRIDGE_TEST_TOKEN })).toEqual({
       refusal: "invalid-arguments",
     })
     expect(parseHostReplyArguments({ ...valid, token: "" })).toEqual({ refusal: "unauthorized" })
