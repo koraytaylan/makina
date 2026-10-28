@@ -1568,7 +1568,7 @@ async function writeConfigTool(options: {
   }
 }
 
-function toolResult(value: unknown): { content: string } {
+export function toolResult(value: unknown): { content: string } {
   return { content: JSON.stringify(value) }
 }
 

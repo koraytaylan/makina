@@ -2,12 +2,8 @@ import { errorMessage } from "./errorMessage.ts"
 import { runGates } from "./gates.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
-import type { MakinaTool } from "./plugin.ts"
+import { type MakinaTool, toolResult } from "./plugin.ts"
 import { roleVerification, type VerificationPolicy } from "./verification.ts"
-
-function verifyRefusal(error: string): { content: string } {
-  return { content: JSON.stringify({ ok: false, error }) }
-}
 
 /**
  * The `makina_verify` tool: a factory role lists its approved checks, or runs
@@ -29,21 +25,21 @@ export function verifyToolDefinition(): MakinaTool {
     execute: async (raw, execution) => {
       const { name } = (raw ?? {}) as { name?: unknown }
       if (name !== undefined && typeof name !== "string") {
-        return verifyRefusal("name must be a string")
+        return toolResult({ ok: false, error: "name must be a string" })
       }
       let policy: VerificationPolicy
       try {
         policy = roleVerification(execution.sessionID, name)
       } catch (error) {
-        return verifyRefusal(errorMessage(error))
+        return toolResult({ ok: false, error: errorMessage(error) })
       }
       if (name === undefined) {
-        return { content: JSON.stringify(policy.gates) }
+        return toolResult(policy.gates)
       }
       const results = await runGates(policy.gates, policy.directory, noop, {
         signal: execution.signal,
       })
-      return { content: JSON.stringify(results) }
+      return toolResult(results)
     },
   }
 }
