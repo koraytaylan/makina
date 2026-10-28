@@ -33,6 +33,7 @@ import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory } from "../src/execution.ts"
 import { type FactoryDeps, LOCK_RELEASE_FAILED_PREFIX, runFactory } from "../src/factory.ts"
 import { migrateLocalSettings } from "../src/factoryFinalize.ts"
+import type { ReadinessModelLookup } from "../src/feasibility.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { commitAll, gitOk, revParse, shortOid } from "../src/git.ts"
 import { MAX_INTEGRATION_PACKET_BYTES } from "../src/integrationReview.ts"
@@ -5705,11 +5706,11 @@ function recordedLookups(configText: string) {
     signals,
     options: {
       configText,
-      modelExists: (model: string, _root: string, signal?: AbortSignal) => {
+      modelExists: ((model, _root, signal) => {
         lookups.push(model)
         signals.push(signal)
         return Promise.resolve(true)
-      },
+      }) satisfies ReadinessModelLookup,
     },
   }
 }
