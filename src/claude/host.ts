@@ -24,7 +24,7 @@ type ClaudeEffortLevel = (typeof CLAUDE_EFFORT_LEVELS)[number]
 const CLAUDE_MODEL_REFERENCE_MAX_CHARS = 96
 
 /** Claude model aliases and full ids, with the optional one-million-token context suffix. */
-const CLAUDE_MODEL_PATTERN = /^(?:claude-[a-z0-9.-]+|opus|sonnet|haiku)(?:\[1m\])?$/u
+const CLAUDE_MODEL_PATTERN = /^(?:claude-[a-z0-9.-]+|opus|sonnet|haiku|fable)(?:\[1m\])?$/u
 
 function isEffortLevel(value: string): value is ClaudeEffortLevel {
   return (CLAUDE_EFFORT_LEVELS as readonly string[]).includes(value)

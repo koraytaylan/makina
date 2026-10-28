@@ -72,9 +72,9 @@ test("the engine host keeps the session's project directory and refuses a relati
 test("the model check accepts only <model>#<effort> and refuses every other reference with a Claude refusal", async () => {
   const root = await scratch()
   const { host } = createClaudeHost(engineConfig(root, SESSION_ID))
-  const accepted = ["sonnet#high", "opus#max", "claude-sonnet-4-5#low", "haiku#medium"]
+  const accepted = ["sonnet#high", "opus#max", "claude-sonnet-4-5#low", "haiku#medium", "fable#high"]
   const results = await Promise.all(accepted.map((value) => host.modelExists(value, root)))
-  expect(results).toEqual([true, true, true, true])
+  expect(results).toEqual([true, true, true, true, true])
 
   const refused = [
     "sonnet",
