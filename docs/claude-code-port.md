@@ -273,3 +273,15 @@ Each phase is one verified, committed group. OpenCode stays green throughout.
 - Subagent model selection by alias is the documented path; a full model id in
   a registered agent type is accepted by the mod API's `AgentSpec.model`
   (**spike** for confirmation).
+- **Bridge credential scope (Phase 2 decision).** The engine writes one credential
+  to `<plugin root>/.makina/bridge-token`, and the mod reads it there. The model runs
+  as the same user and can read that file too, so the mod's `tool.call` deny on
+  bridge tools is the only gate on `host_*` calls. Two servers that share a plugin
+  root overwrite the file, so a second concurrent session in that root cannot poll
+  until its own server restarts. The mod API exposes no session id to key the file by,
+  so per-session keying waits for a mod-observable session id.
+- **Session id after `/clear` (Phase 2 decision).** The engine reads
+  `CLAUDE_CODE_SESSION_ID` once at server start. The spike recorded that the id goes
+  stale after `/clear` while the server keeps running, so session-bound core calls keep
+  the launch id. Refreshing it needs a session id the mod observes, which the Phase 3
+  session adapter must supply before role sessions depend on it.
