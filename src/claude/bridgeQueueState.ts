@@ -28,10 +28,14 @@ interface Waiter extends EnqueueTarget {
   readonly timer: ReturnType<typeof setTimeout>
 }
 
-/** One unacked item and every enqueuer that shares it (ui.refresh coalesces). */
+/**
+ * One unacked item and every enqueuer that shares it. A ui.refresh coalesces only while
+ * no poll has returned it: a mod that already holds the item's payload never sees a later one.
+ */
 interface PendingItem {
   request: HostRequest
   readonly waiters: Waiter[]
+  delivered: boolean
 }
 
 /** Process-wide queue state, registered once so a reloaded module reuses it. */
@@ -76,9 +80,12 @@ function remember(state: QueueState, id: string, outcome: SettledOutcome): void 
   }
 }
 
-/** The unacked requests one poll returns, bounded by MAX_POLL_ITEMS. */
-function snapshot(state: QueueState): readonly HostRequest[] {
-  return [...state.unacked.values()].slice(0, MAX_POLL_ITEMS).map((pending) => pending.request)
+/** The unacked requests one poll returns, bounded by MAX_POLL_ITEMS; each returned item is marked delivered. */
+function deliverQueued(state: QueueState): readonly HostRequest[] {
+  return [...state.unacked.values()].slice(0, MAX_POLL_ITEMS).map((pending) => {
+    pending.delivered = true
+    return pending.request
+  })
 }
 
 /** Removes an item, records its outcome and clears its waiters' timers. */
@@ -96,4 +103,4 @@ function detach(state: QueueState, id: string, outcome: SettledOutcome): Pending
 }
 
 export type { EnqueueTarget, PendingItem, QueueState, SettledOutcome, Waiter }
-export { createState, detach, refusedError, snapshot }
+export { createState, deliverQueued, detach, refusedError }

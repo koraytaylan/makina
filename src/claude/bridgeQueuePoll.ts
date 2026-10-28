@@ -10,7 +10,7 @@ import {
   isValidLoopId,
   isValidPollWaitMs,
 } from "./bridgeProtocol.ts"
-import { type QueueState, snapshot } from "./bridgeQueueState.ts"
+import { deliverQueued, type QueueState } from "./bridgeQueueState.ts"
 
 /** The arguments host_poll passes to the queue after parsing. */
 interface PollArgs {
@@ -37,7 +37,7 @@ function holdPoll(state: QueueState, waitMs: number): Promise<HostPollResult> {
       },
     }
     timer = setTimeout(
-      () => held.settle({ ok: true, items: snapshot(state), closed: false }),
+      () => held.settle({ ok: true, items: deliverQueued(state), closed: false }),
       waitMs,
     )
     state.held = held
@@ -56,7 +56,7 @@ function poll(state: QueueState, args: PollArgs): Promise<HostPollResult> {
     return Promise.resolve({ ok: true, items: [], closed: true })
   }
   state.held?.settle({ ok: true, items: [], closed: false, superseded: true })
-  const items = snapshot(state)
+  const items = deliverQueued(state)
   if (items.length > 0 || args.waitMs === 0) {
     return Promise.resolve({ ok: true, items, closed: false })
   }

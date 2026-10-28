@@ -21,12 +21,12 @@ import {
 import { type PollArgs, poll } from "./bridgeQueuePoll.ts"
 import {
   createState,
+  deliverQueued,
   detach,
   type EnqueueTarget,
   type PendingItem,
   type QueueState,
   refusedError,
-  snapshot,
   type Waiter,
 } from "./bridgeQueueState.ts"
 import type { BridgeQueue } from "./contract.ts"
@@ -74,7 +74,7 @@ function attachWaiter(
   pending.waiters.push(waiter)
 }
 
-/** The unacked item a ui.refresh coalesces into; every other kind never coalesces. */
+/** The undelivered unacked item a ui.refresh coalesces into; every other kind never coalesces. */
 function coalescedItem(
   state: QueueState,
   kind: HostRequestKind,
@@ -82,7 +82,9 @@ function coalescedItem(
   if (kind !== "ui.refresh") {
     return undefined
   }
-  return [...state.unacked].find((entry) => entry[1].request.kind === "ui.refresh")
+  return [...state.unacked].find(
+    (entry) => entry[1].request.kind === "ui.refresh" && !entry[1].delivered,
+  )
 }
 
 /** Adds a request or coalesces a ui.refresh; the caller has already checked kind and payload. */
@@ -109,10 +111,11 @@ function admit(
   const pending: PendingItem = {
     request: { id, kind, payload, enqueuedAt: Date.now() },
     waiters: [],
+    delivered: false,
   }
   state.unacked.set(id, pending)
   attachWaiter(ctx, id, pending, target)
-  state.held?.settle({ ok: true, items: snapshot(state), closed: false })
+  state.held?.settle({ ok: true, items: deliverQueued(state), closed: false })
 }
 
 /** Enqueues one host request after refusing unknown kinds, invalid or oversize payloads, and a closed queue. */

@@ -159,6 +159,21 @@ describe("coalesced ui.refresh", () => {
     expect([await first, await second]).toEqual(["refreshed", "refreshed"])
   })
 
+  test("a ui.refresh arriving after its item was delivered gets its own item, so its payload is delivered", async () => {
+    const queue = newQueue()
+    const first = queue.enqueue("ui.refresh", { n: 1 })
+    const firstPoll = polled(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"))
+    expect(firstPoll.items.map((item) => item.payload)).toEqual([{ n: 1 }])
+    const second = queue.enqueue("ui.refresh", { n: 2 })
+    expect(statusOf(queue.status([])).queued).toBe(2)
+    const { items } = polled(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"))
+    expect(items.map((item) => item.payload)).toEqual([{ n: 1 }, { n: 2 }])
+    const [, late] = items
+    expect(queue.reply({ id: FIRST_ID, payload: "one" })).toEqual(acked(FIRST_ID))
+    expect(queue.reply({ id: late?.id ?? "", payload: "two" })).toEqual(acked(late?.id ?? ""))
+    expect([await first, await second]).toEqual(["one", "two"])
+  })
+
   test("a coalesced ui.refresh does not consume a slot of a full queue", async () => {
     const queue = newQueue()
     const pending: Promise<string>[] = [outcomeOf(queue.enqueue("ui.refresh", null))]
