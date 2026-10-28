@@ -17,6 +17,9 @@ export const TASK_STATUSES = ["todo", "in_progress", "in_review", "done", "faile
 
 export type TaskStatus = (typeof TASK_STATUSES)[number]
 
+/** How the model reaches plugin tools: OpenCode's Code Mode wrapper, or a direct MCP call. */
+export type ToolCalling = "code-mode" | "direct"
+
 /** Every role that may own a task's implementation; the single source for {@link ImplementationRole}. */
 export const IMPLEMENTATION_ROLES = ["developer", "architect"] as const
 

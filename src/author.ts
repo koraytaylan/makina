@@ -22,6 +22,7 @@ import {
 import { planningAttachments, planningCoordinator } from "./planningPrompts.ts"
 import { planRecordDir, relativeInside } from "./planPaths.ts"
 import { admitSessionPrompt, type PromptAttachments, type SessionApi } from "./sessions.ts"
+import type { ToolCalling } from "./types.ts"
 
 /** Characters before a plan's slug in its canonical `NNNN-slug` name. */
 const PLAN_SLUG_OFFSET = PLAN_NUMBER_WIDTH + "-".length
@@ -37,6 +38,8 @@ export interface AuthorDeps {
   /** Delivery for the authoring handoff prompt — the command's own delivery. */
   delivery?: "steer" | "queue"
   attachments?: PromptAttachments
+  /** How the model calls plugin tools in the handoff prompt; undefined means Code Mode. */
+  toolCalling?: ToolCalling
 }
 
 /**
@@ -54,7 +57,7 @@ export async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
   await admitSessionPrompt(api, {
     ...planningAttachments(deps.attachments),
     sessionID: invokingSessionID,
-    text: planningCoordinator(objective),
+    text: planningCoordinator(objective, deps.toolCalling ?? "code-mode"),
     delivery: deps.delivery ?? "steer",
   })
 }

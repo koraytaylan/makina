@@ -1,5 +1,6 @@
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import type { PromptAttachments } from "./sessions.ts"
+import type { ToolCalling } from "./types.ts"
 
 /** Keep attachment identities, dropping mention offsets invalidated by role-prompt rewriting. */
 export function planningAttachments(input: PromptAttachments = {}): PromptAttachments {
@@ -10,8 +11,16 @@ export function planningAttachments(input: PromptAttachments = {}): PromptAttach
   }
 }
 
+/** The host-specific rule on calling the planning tool, given to the main-chat orchestrator. */
+function planCallingRule(toolCalling: ToolCalling): string {
+  if (toolCalling === "direct") {
+    return "Call the planning tool directly with its arguments; a failed tool result is a blocker, not success or a reason for blind retries."
+  }
+  return "Code Mode rule: call the planning tool as `return await tools.makina.plan({...})`. A `null` or empty outer result means the tool value was not returned, not that planning or the factory failed; re-issue the same call with an explicit return and use the host activity message as the authoritative outcome. Never report a missing tool result as a factory failure."
+}
+
 /** Persistent main-chat role contract, admitted with the original command and attachments. */
-export function planningCoordinator(objective: string): string {
+export function planningCoordinator(objective: string, toolCalling: ToolCalling): string {
   return `/makina-plan ${objective}
 
 You are now the planning orchestrator IN THIS MAIN CONVERSATION; do not spawn an orchestrator child or author plan/task details yourself.
@@ -20,7 +29,7 @@ You are now the planning orchestrator IN THIS MAIN CONVERSATION; do not spawn an
 3. Ask the user ONLY when alternatives, tradeoffs, or unresolved scope would materially change the plans; offer concrete choices with a recommendation, and wait for their answer; otherwise proceed automatically.
 4. Call makina_plan(action="author", slug=<one-to-three lowercase hyphen-separated words>, plans=[{slug, objective, dependsOn:[other proposed slug or existing numbered plan name]}]) with the agreed decomposition; include all relevant user constraints in each objective. This tool runs per-plan architects, nested task-packet reviewer-role authors, independent scoped architect review, and high-level integration review under ONE total concurrency budget; never spawn alternative workers or bypass it.
 5. Relay the verified branch, plan summaries, review outcome, and /makina dashboard and /makina-approve commands here. Do not approve or implement automatically; a failed tool result is a blocker, not success or a reason for blind retries.
-Code Mode rule: call the planning tool as \`return await tools.makina.plan({...})\`. A \`null\` or empty outer result means the tool value was not returned, not that planning or the factory failed; re-issue the same call with an explicit return and use the host activity message as the authoritative outcome. Never report a missing tool result as a factory failure.
+${planCallingRule(toolCalling)}
 All plans from this invocation are incrementally committed on one plans/<slug> branch in an isolated checkout; approval squash-merges the reviewed batch to the configured base branch and retains the planning branch. Existing external drafts remain untouched.`
 }
 

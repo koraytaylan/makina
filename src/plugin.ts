@@ -92,7 +92,13 @@ import {
   startActivityHeartbeat,
 } from "./sessions.ts"
 import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
-import { type Checkpoint, type FactoryConfig, LAND_STRATEGIES, type Plan } from "./types.ts"
+import {
+  type Checkpoint,
+  type FactoryConfig,
+  LAND_STRATEGIES,
+  type Plan,
+  type ToolCalling,
+} from "./types.ts"
 
 type Log = (message: string) => void
 
@@ -122,6 +128,8 @@ export interface MakinaCommand {
 
 /** What one host instance gives the core. */
 export interface MakinaHost {
+  /** How the model calls plugin tools, which shapes the tool and prompt wording; undefined means Code Mode. */
+  readonly toolCalling?: ToolCalling
   /** Session adapter, disposed last on unload, after every background run drained. */
   readonly sessions: { readonly api: SessionApi; readonly dispose: () => Promise<void> }
   /** Directory this instance loaded for, read when needed; undefined skips auto-resume. */
@@ -231,6 +239,7 @@ export async function startMakina(
     planning,
     lifetime,
     keepRunLocationLoaded: host.keepRunLocationLoaded,
+    toolCalling: host.toolCalling ?? "code-mode",
   }
   try {
     await registerWorkflows(host, workflows)
@@ -291,6 +300,8 @@ async function registerWorkflows(host: MakinaHost, workflows: PluginWorkflows): 
 interface PluginWorkflows {
   api: SessionApi
   log: Log
+  /** How the model calls plugin tools, which shapes the tool and prompt wording. */
+  toolCalling: ToolCalling
   /** Shared host catalog lookup for the run's role models. */
   modelExists: ReadinessModelLookup
   repairs: RepairAgents
@@ -1182,10 +1193,10 @@ async function loadRunTarget(
 
 /** Every model-facing tool, in registration order. */
 function makinaTools(workflows: PluginWorkflows): MakinaTool[] {
-  const { api, log, planning, repairs } = workflows
+  const { api, log, planning, repairs, toolCalling } = workflows
   return [
     validatePlanToolDefinition(api),
-    planningToolDefinition(api, planning),
+    planningToolDefinition(api, planning, toolCalling),
     configToolDefinition(api, log),
     implementToolDefinition(workflows),
     taskToolDefinition(api),
@@ -1210,11 +1221,22 @@ function withActivity<T>(options: {
   return work().finally(stop)
 }
 
-function planningToolDefinition(api: SessionApi, planning: Planning): MakinaTool {
+/** The model-facing sentence on how to call the planning tool, per host. */
+function planCallingNote(toolCalling: ToolCalling): string {
+  if (toolCalling === "direct") {
+    return "Call it directly with its arguments; a failed result is a planning failure."
+  }
+  return "Call it as `return await tools.makina.plan(...)` in Code Mode; an unreturned call yields null, which is not a planning failure."
+}
+
+function planningToolDefinition(
+  api: SessionApi,
+  planning: Planning,
+  toolCalling: ToolCalling,
+): MakinaTool {
   return {
     name: "plan",
-    description:
-      "Main-chat planning control: discover high-level decomposition, then author the agreed plans on one committed branch through nested, concurrency-limited packet authors and scoped independent architect reviews; bound plan architects alone may request packet authors, packet retirements or checkpoints; never approves or implements. Call it as `return await tools.makina.plan(...)` in Code Mode; an unreturned call yields null, which is not a planning failure.",
+    description: `Main-chat planning control: discover high-level decomposition, then author the agreed plans on one committed branch through nested, concurrency-limited packet authors and scoped independent architect reviews; bound plan architects alone may request packet authors, packet retirements or checkpoints; never approves or implements. ${planCallingNote(toolCalling)}`,
     input: {
       type: "object",
       properties: {
@@ -1925,11 +1947,11 @@ function planCommandDefinition(dependencies: PlanDependencies): MakinaCommand {
 }
 
 /** Host capabilities the plan command binds to its authoring run. */
-type PlanDependencies = Pick<PluginWorkflows, "api" | "log" | "planning">
+type PlanDependencies = Pick<PluginWorkflows, "api" | "log" | "planning" | "toolCalling">
 
 /** Hand authoring to the invoking conversation without publishing or implementing its draft. */
 async function planCommand(dependencies: PlanDependencies, input: CommandRequest): Promise<void> {
-  const { api, log, planning } = dependencies
+  const { api, log, planning, toolCalling } = dependencies
   const mode = input.delivery ?? "steer"
   const objective = commandArgument(input.prompt.text, planCommandPrefixPattern)
   if (objective === "") {
@@ -1953,6 +1975,7 @@ async function planCommand(dependencies: PlanDependencies, input: CommandRequest
       objective,
       delivery: mode,
       attachments: input.prompt,
+      toolCalling,
     })
   } catch (error) {
     // A start refused before begin (a failed host lookup or a location outside
