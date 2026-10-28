@@ -85,6 +85,7 @@ import {
   admitSessionPrompt,
   type CommandRequest,
   notifier,
+  type ProgressUpdate,
   type SessionApi,
   sessionCheckoutRoot,
   sessionLocation,
@@ -109,7 +110,7 @@ export interface MakinaTool {
 /** The calling session, its cancellation, and optional host progress for one tool call. */
 type ToolExecution = Pick<CommandRequest, "sessionID"> & {
   readonly signal: AbortSignal
-  readonly progress?: (update: Record<string, unknown>) => Promise<void>
+  readonly progress?: ProgressUpdate
 }
 
 /** One slash command. */

@@ -464,6 +464,8 @@ const SECONDS_PER_MINUTE = 60
 const ACTIVITY_HEARTBEAT_MINUTES = 10
 const ACTIVITY_HEARTBEAT_MS =
   ACTIVITY_HEARTBEAT_MINUTES * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
+/** Host progress for the tool call an activity belongs to. */
+export type ProgressUpdate = (update: Record<string, unknown>) => Promise<void>
 /**
  * Keep a long host-owned tool call observable. Progress is reported
  * immediately; with `notify`, a visible milestone follows at each interval tick.
@@ -476,7 +478,7 @@ export function startActivityHeartbeat(
   text: string,
   options: {
     intervalMs?: number
-    progress?: (update: Record<string, unknown>) => Promise<void>
+    progress?: ProgressUpdate
     notify?: boolean
   } = {},
 ): () => void {
