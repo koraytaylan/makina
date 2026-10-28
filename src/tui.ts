@@ -14,5 +14,5 @@ import { setupTui } from "./opencode/tui.ts"
 /** TUI entrypoint for guided settings and the plan/factory dashboard. */
 export default Plugin.define({
   id: "makina.cli",
-  setup: (context) => setupTui(context),
+  setup: setupTui,
 })

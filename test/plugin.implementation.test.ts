@@ -35,7 +35,12 @@ import {
   listPlanningRecords,
   savePlanningRecord,
 } from "../src/planningBranch.ts"
-import { MAX_AUTO_RESUME_ATTEMPTS, type MakinaTool, startMakina } from "../src/plugin.ts"
+import {
+  MAX_AUTO_RESUME_ATTEMPTS,
+  type MakinaSetupOptions,
+  type MakinaTool,
+  startMakina,
+} from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
@@ -75,8 +80,6 @@ const EXPECTED_ROLE_CHILDREN = 4
 const RESULT_SLUG = "0001-result"
 const AUTO_RESUME_POLLS = 200
 const AUTO_RESUME_POLL_MS = 25
-/** The plugin's internal setup options, reached only through its signature. */
-type MakinaSetupOptions = NonNullable<Parameters<typeof setupMakina>[1]>
 /** A lock-wait budget that a still-held lock exhausts within a few milliseconds. */
 const TINY_LOCK_WAIT = { retries: 2, baseDelayMs: 5, maxDelayMs: 10 }
 /** A lock-wait budget whose first retry delay far outlasts the test timeout unless an unload cuts it short. */

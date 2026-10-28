@@ -93,8 +93,7 @@ import {
 import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
 import { type Checkpoint, type FactoryConfig, LAND_STRATEGIES, type Plan } from "./types.ts"
 
-/** A plugin log sink. */
-export type Log = (message: string) => void
+type Log = (message: string) => void
 
 /** One model-facing tool; the host adds its namespace and permission wiring. */
 export interface MakinaTool {
@@ -114,7 +113,7 @@ type ToolExecution = Pick<CommandRequest, "sessionID"> & {
 }
 
 /** One slash command. */
-interface MakinaCommand {
+export interface MakinaCommand {
   readonly name: string
   readonly description: string
   readonly execute: (request: CommandRequest) => Promise<void>
@@ -373,7 +372,7 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
       if (guard.has(key)) return
       guard.add(key)
       try {
-        await resumeInterruptedRun({ ...scope, root, slug })
+        await resumeInterruptedRun({ ...scope, directory, root, slug })
       } finally {
         guard.delete(key)
       }
@@ -408,7 +407,8 @@ async function adoptFailedRun(root: string, slug: string, log: Log): Promise<boo
   }
 }
 
-type ResumeInput = AutoResumeScope & { root: string; slug: string }
+/** One marked run, with the directory this instance loaded for. */
+type ResumeInput = AutoResumeScope & { directory: string; root: string; slug: string }
 
 /**
  * Resume one marked run. The checkpoint is judged only after the predecessor's
@@ -457,11 +457,7 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
  */
 async function hostsResume(input: ResumeInput): Promise<boolean> {
   const { api, log, root, slug } = input
-  const current = input.host.directory
-  if (!current) {
-    return false
-  }
-  const directory = await canonicalDirectory(current)
+  const directory = await canonicalDirectory(input.directory)
   const invoking = await loadCheckpoint(root, slug).then(
     (checkpoint) => checkpoint?.invokingSessionID,
     () => undefined,

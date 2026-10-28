@@ -5,7 +5,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { SessionContext, SessionPrompt } from "@opencode/plugin/promise/session"
 import type { ShellCreateBefore } from "@opencode/plugin/promise/shell"
 import type { Info, ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
-import type { MakinaHost, MakinaTool } from "../src/plugin.ts"
+import type { MakinaCommand, MakinaHost, MakinaTool } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 
 const SHELL_TIMEOUT_MS = 10_000
@@ -169,9 +169,6 @@ export function pluginRegistry<T extends { name: string } = Info>(base: Record<s
   } as unknown as PluginContext
   return { context, tools, commands, namespaces }
 }
-
-/** A command as the core hands it to its host. */
-type MakinaCommand = Parameters<MakinaHost["registerCommands"]>[0][number]
 
 /**
  * A minimal core host over `api` that can neither move a session nor keep a
