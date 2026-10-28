@@ -7,8 +7,10 @@
 import {
   bridgeRefusal,
   type HostPollResult,
-  isValidLoopId,
+  isBoundedNonEmptyString,
   isValidPollWaitMs,
+  MAX_LOOP_ID_LENGTH,
+  pollAnswer,
 } from "./bridgeProtocol.ts"
 import { deliverQueued, type QueueState } from "./bridgeQueueState.ts"
 
@@ -36,10 +38,7 @@ function holdPoll(state: QueueState, waitMs: number): Promise<HostPollResult> {
         resolve(result)
       },
     }
-    timer = setTimeout(
-      () => held.settle({ ok: true, items: deliverQueued(state), closed: false }),
-      waitMs,
-    )
+    timer = setTimeout(() => held.settle(pollAnswer(deliverQueued(state), false)), waitMs)
     state.held = held
   })
 }
@@ -49,16 +48,16 @@ function poll(state: QueueState, args: PollArgs): Promise<HostPollResult> {
   if (!isValidPollWaitMs(args.waitMs)) {
     return Promise.resolve(bridgeRefusal("invalid-arguments", "waitMs is outside the poll range"))
   }
-  if (!isValidLoopId(args.loopId)) {
+  if (!isBoundedNonEmptyString(args.loopId, MAX_LOOP_ID_LENGTH)) {
     return Promise.resolve(bridgeRefusal("invalid-arguments", "loopId is missing or too long"))
   }
   if (state.closed) {
-    return Promise.resolve({ ok: true, items: [], closed: true })
+    return Promise.resolve(pollAnswer([], true))
   }
-  state.held?.settle({ ok: true, items: [], closed: false, superseded: true })
+  state.held?.settle(pollAnswer([], false, true))
   const items = deliverQueued(state)
   if (items.length > 0 || args.waitMs === 0) {
-    return Promise.resolve({ ok: true, items, closed: false })
+    return Promise.resolve(pollAnswer(items, false))
   }
   return holdPoll(state, args.waitMs)
 }

@@ -9,15 +9,16 @@
  * supersedes it, or its signal aborts.
  */
 
+import { doublingBackoffMs } from "../backoff.ts"
 import { isPlainRecord } from "../record.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_REFUSAL_REASONS,
-  BRIDGE_RETRY_BACKOFF_MAX_MS,
   BRIDGE_RETRY_BACKOFF_MS,
   type BridgeJson,
   type BridgeRefusal,
   bridgeRefusal,
+  forgetOldestSettled,
   type HostPollArguments,
   type HostPollResult,
   type HostReplyArguments,
@@ -25,18 +26,11 @@ import {
   type HostRequest,
   isBridgeJson,
   isHostRequestKind,
-  MAX_SETTLED_IDS,
 } from "./bridgeProtocol.ts"
-
-/** Factor by which each consecutive poll failure grows the retry delay. */
-const BACKOFF_GROWTH_FACTOR = 2
 
 /** Delay before the next poll after `failures` consecutive failures, capped. */
 function retryDelayMs(failures: number): number {
-  return Math.min(
-    BRIDGE_RETRY_BACKOFF_MS * BACKOFF_GROWTH_FACTOR ** (failures - 1),
-    BRIDGE_RETRY_BACKOFF_MAX_MS,
-  )
+  return doublingBackoffMs(BRIDGE_RETRY_BACKOFF_MS, failures)
 }
 
 /** Applied-but-unacked requests and acked ids, the mod's dedupe state for one loop. */
@@ -127,7 +121,8 @@ async function deliver(
   )
   if (reply.ok) {
     state.applied.delete(item.id)
-    rememberAcked(state.acked, item.id)
+    state.acked.add(item.id)
+    forgetOldestSettled(state.acked)
     return true
   }
   ports.report(`host_reply refused for ${item.id} (${reply.reason}): ${reply.message}`)
@@ -140,17 +135,6 @@ function pruneApplied(state: DeliveryState, items: readonly HostRequest[]): void
   for (const id of state.applied.keys()) {
     if (!listed.has(id)) {
       state.applied.delete(id)
-    }
-  }
-}
-
-/** Records an acked id, dropping the oldest past the bound. */
-function rememberAcked(acked: Set<string>, id: string): void {
-  acked.add(id)
-  if (acked.size > MAX_SETTLED_IDS) {
-    const [oldest] = acked
-    if (oldest !== undefined) {
-      acked.delete(oldest)
     }
   }
 }

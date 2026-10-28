@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { PLUGIN_ROOT } from "../src/claude/server.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 
-const ROOT = join(import.meta.dir, "..")
 const PACKAGING_FILES = [".claude-plugin/plugin.json", ".mcp.json", "hooks/hooks.json"]
 /** The mod's module graph, from its hooks entry: every file Bun reports as bundled into it. */
 const MOD_ENTRY = "src/claude/register.ts"
 const MOD_GRAPH_FILES = [
+  "src/backoff.ts",
   "src/claude/bridgeProtocol.ts",
   "src/claude/modLoop.ts",
   "src/claude/register.ts",
@@ -19,7 +20,7 @@ const PLUGIN_ROOT_VARIABLE = ["$", "{CLAUDE_PLUGIN_ROOT}"].join("")
 type Json = Record<string, unknown>
 
 async function packagingJson(file: string): Promise<Json> {
-  return JSON.parse(await readFile(join(ROOT, file), "utf8"))
+  return JSON.parse(await readFile(join(PLUGIN_ROOT, file), "utf8"))
 }
 
 /** Every key at every depth of a parsed JSON value. */
@@ -39,7 +40,7 @@ function keysDeep(value: unknown): string[] {
  */
 async function modGraph(): Promise<{ readonly files: string[]; readonly external: string[] }> {
   const result = await Bun.build({
-    entrypoints: [join(ROOT, MOD_ENTRY)],
+    entrypoints: [join(PLUGIN_ROOT, MOD_ENTRY)],
     target: "bun",
     metafile: true,
   })
@@ -75,8 +76,8 @@ test("the hooks manifest points at the mod module, which exists on disk", async 
   const manifest = await packagingJson("hooks/hooks.json")
   expect(manifest).toEqual({ modules: ["../src/claude/register.ts"] })
   const [module] = manifest.modules as string[]
-  expect(await Bun.file(join(ROOT, "hooks", module ?? "")).exists()).toBe(true)
-  expect(await Bun.file(join(ROOT, MOD_ENTRY)).exists()).toBe(true)
+  expect(await Bun.file(join(PLUGIN_ROOT, "hooks", module ?? "")).exists()).toBe(true)
+  expect(await Bun.file(join(PLUGIN_ROOT, MOD_ENTRY)).exists()).toBe(true)
 })
 
 test("no packaging JSON carries a version key at any depth", async () => {

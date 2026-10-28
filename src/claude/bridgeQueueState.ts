@@ -7,10 +7,10 @@
 import { asRefusal } from "../errorMessage.ts"
 import {
   type BridgeRefusalReason,
+  forgetOldestSettled,
   HOST_REQUEST_ID_PATTERN,
   type HostRequest,
   MAX_POLL_ITEMS,
-  MAX_SETTLED_IDS,
 } from "./bridgeProtocol.ts"
 import type { HeldPoll } from "./bridgeQueuePoll.ts"
 
@@ -72,12 +72,7 @@ function createState(random: () => string): QueueState {
 /** Records an id's outcome, forgetting the oldest record once MAX_SETTLED_IDS is exceeded. */
 function remember(state: QueueState, id: string, outcome: SettledOutcome): void {
   state.settled.set(id, outcome)
-  if (state.settled.size > MAX_SETTLED_IDS) {
-    const oldest = state.settled.keys().next()
-    if (oldest.done !== true) {
-      state.settled.delete(oldest.value)
-    }
-  }
+  forgetOldestSettled(state.settled)
 }
 
 /** The unacked requests one poll returns, bounded by MAX_POLL_ITEMS; each returned item is marked delivered. */

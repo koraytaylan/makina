@@ -17,6 +17,7 @@ import {
   isQueueId,
   isWithinPayloadBound,
   MAX_QUEUE_LENGTH,
+  pollAnswer,
 } from "./bridgeProtocol.ts"
 import { type PollArgs, poll } from "./bridgeQueuePoll.ts"
 import {
@@ -115,7 +116,7 @@ function admit(
   }
   state.unacked.set(id, pending)
   attachWaiter(ctx, id, pending, target)
-  state.held?.settle({ ok: true, items: deliverQueued(state), closed: false })
+  state.held?.settle(pollAnswer(deliverQueued(state), false))
 }
 
 /** Enqueues one host request after refusing unknown kinds, invalid or oversize payloads, and a closed queue. */
@@ -176,7 +177,7 @@ function reply(state: QueueState, args: ReplyArgs): HostReplyResult {
 /** Marks the state closed, resolves the held poll and rejects every unacked enqueuer. */
 function closeState(state: QueueState): void {
   state.closed = true
-  state.held?.settle({ ok: true, items: [], closed: true })
+  state.held?.settle(pollAnswer([], true))
   const pendingItems = [...state.unacked.values()]
   state.unacked.clear()
   state.settled.clear()

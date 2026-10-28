@@ -2,18 +2,17 @@ import { describe, expect, spyOn, test } from "bun:test"
 import { access, mkdir, mkdtemp, realpath } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { doublingBackoffMs, RETRY_BACKOFF_CEILING_MS } from "../src/backoff.ts"
 import { buildDirectory } from "../src/execution.ts"
 import {
   COMPACTED_REPORT_REQUEST,
   extractReplyAfter,
   finishRoleSession,
   isSessionLostError,
-  MAX_PROMPT_BACKOFF_MS,
   NOTICE_FRAME,
   notifier,
   parseModelRef,
   promptAndExtract,
-  promptBackoffMs,
   REPORT_FRAME,
   resolveRoleModels,
   roleMilestone,
@@ -975,13 +974,13 @@ test("cancellation during the retry backoff stops the turn without waiting or re
   const started = performance.now()
   const turn = promptAndExtract(api, "developer", "work", {
     retries: 1,
-    backoffMs: MAX_PROMPT_BACKOFF_MS,
+    backoffMs: RETRY_BACKOFF_CEILING_MS,
     signal: controller.signal,
   })
   await failed.promise
   controller.abort()
   await expect(turn).rejects.toThrow("session turn interrupted")
-  expect(performance.now() - started).toBeLessThan(MAX_PROMPT_BACKOFF_MS)
+  expect(performance.now() - started).toBeLessThan(RETRY_BACKOFF_CEILING_MS)
   expect(api.prompts).toHaveLength(1)
 })
 
@@ -1793,12 +1792,12 @@ describe("host error diagnostics", () => {
 describe("prompt retry backoff", () => {
   test("doubles per retry and stops growing at the cap", () => {
     const backoffMs = 1000
-    expect(promptBackoffMs(backoffMs, 1)).toBe(backoffMs)
-    expect(promptBackoffMs(backoffMs, 2)).toBe(backoffMs * 2)
+    expect(doublingBackoffMs(backoffMs, 1)).toBe(backoffMs)
+    expect(doublingBackoffMs(backoffMs, 2)).toBe(backoffMs * 2)
     const lastRetry = 10
-    expect(promptBackoffMs(backoffMs, lastRetry)).toBe(MAX_PROMPT_BACKOFF_MS)
+    expect(doublingBackoffMs(backoffMs, lastRetry)).toBe(RETRY_BACKOFF_CEILING_MS)
     const overflowingRetry = 40
-    expect(promptBackoffMs(backoffMs, overflowingRetry)).toBe(MAX_PROMPT_BACKOFF_MS)
+    expect(doublingBackoffMs(backoffMs, overflowingRetry)).toBe(RETRY_BACKOFF_CEILING_MS)
   })
 })
 

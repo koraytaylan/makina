@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
+import { RETRY_BACKOFF_CEILING_MS } from "../src/backoff.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
-  BRIDGE_RETRY_BACKOFF_MAX_MS,
   BRIDGE_RETRY_BACKOFF_MS,
   type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
@@ -24,7 +24,7 @@ const FAILURE_COUNT = 7
 const DOUBLING = 2
 /** Backoff sleeps after each consecutive poll failure: doubling from the base, then capped. */
 const BACKOFF_SERIES_MS = Array.from({ length: FAILURE_COUNT }, (_, index) =>
-  Math.min(BRIDGE_RETRY_BACKOFF_MS * DOUBLING ** index, BRIDGE_RETRY_BACKOFF_MAX_MS),
+  Math.min(BRIDGE_RETRY_BACKOFF_MS * DOUBLING ** index, RETRY_BACKOFF_CEILING_MS),
 )
 
 test("each request is applied once, acked with the effect payload, and the closed queue ends the loop", async () => {

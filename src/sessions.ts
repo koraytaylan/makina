@@ -14,6 +14,7 @@
  */
 
 import { setTimeout as delay } from "node:timers/promises"
+import { doublingBackoffMs } from "./backoff.ts"
 import type { ModelRole } from "./config.ts"
 import { appendDiagnostic } from "./diagnostics.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -959,7 +960,7 @@ export interface PromptOptions {
   attachments?: PromptAttachments
   /** Transient (model/network) retries; these never consume the developer retry or merge budget. */
   retries: number
-  /** Delay before the first retry; it doubles per retry up to `MAX_PROMPT_BACKOFF_MS`. */
+  /** Delay before the first retry; it doubles per retry up to `RETRY_BACKOFF_CEILING_MS`. */
   backoffMs: number
   /** Delivery stamped on the prompt — the command's own delivery. */
   delivery?: "steer" | "queue"
@@ -1278,7 +1279,7 @@ async function readTurnMessages(
   signal: AbortSignal,
 ): Promise<readonly unknown[]> {
   const { api, sessionId, text, options, state } = context
-  if (attempt > 0) await sleep(promptBackoffMs(options.backoffMs, attempt), signal)
+  if (attempt > 0) await sleep(doublingBackoffMs(options.backoffMs, attempt), signal)
   if (!state.baselineCaptured) {
     const before = await turnHostRequest(context, (requestSignal) =>
       api.context({ sessionID: sessionId }, { signal: requestSignal }),
@@ -1356,18 +1357,6 @@ function compactedTurnMessages(
   // The native admission hook observed this exact prompt and no subsequent prompt;
   // the fresh completed compaction therefore replaced its boundary, not another turn's.
   return [{ type: "user", id: promptId, text: context.text }, ...messages.slice(compacted)]
-}
-
-/**
- * Ceiling for one retry delay. Doubling stops here so a large configured retry
- * count neither stalls a task for minutes before re-observing a turn that may
- * already have finished nor overflows `setTimeout` into an immediate retry.
- */
-export const MAX_PROMPT_BACKOFF_MS = 30_000
-
-/** Doubling backoff before retry `attempt` (1-based), capped at `MAX_PROMPT_BACKOFF_MS`. */
-export function promptBackoffMs(backoffMs: number, attempt: number): number {
-  return Math.min(backoffMs * 2 ** (attempt - 1), MAX_PROMPT_BACKOFF_MS)
 }
 
 /**

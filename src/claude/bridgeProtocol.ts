@@ -1,26 +1,19 @@
 /**
  * Pure wire contract between the Claude Code mod and the MCP engine's bridge
- * queue: types, named caps, refusal reasons and argument parsers. This module
- * has no imports so the mod can load it inside Claude's hook loader.
+ * queue: types, named caps, refusal reasons and argument parsers. Its only
+ * import is the pure record guards, so the mod can load it inside Claude's hook loader.
  */
 
-/** Whether a value is a plain object, not an array, class instance or other exotic value. */
-function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return false
-  }
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
-}
+import { isPlainJsonObject } from "../record.ts"
 
 /** Whether an object's own keys are exactly the expected set. */
 function hasExactKeys(input: Record<string, unknown>, keys: readonly string[]): boolean {
   return Object.keys(input).length === keys.length && keys.every((key) => Object.hasOwn(input, key))
 }
 
-/** Whether a credential is a non-empty string within MAX_BRIDGE_TOKEN_LENGTH. */
-function isBridgeToken(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= MAX_BRIDGE_TOKEN_LENGTH
+/** Whether a value is a non-empty string of at most `max` characters: the bound every bridge text field names. */
+export function isBoundedNonEmptyString(value: unknown, max: number): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= max
 }
 
 /** Longest a held host_poll waits before returning empty; must stay below HOST_REQUEST_TIMEOUT_MS. */
@@ -33,10 +26,8 @@ export const MAX_POLL_ITEMS = MAX_QUEUE_LENGTH
 export const MAX_PAYLOAD_BYTES = 16_384
 /** Acked and cancelled ids remembered so a repeated reply is idempotent. */
 export const MAX_SETTLED_IDS = 256
-/** First retry delay after a mod poll error; doubles per consecutive failure. */
+/** First retry delay after a mod poll error; doubles per consecutive failure, up to RETRY_BACKOFF_CEILING_MS. */
 export const BRIDGE_RETRY_BACKOFF_MS = 1000
-/** Ceiling of the mod's poll-error backoff. */
-export const BRIDGE_RETRY_BACKOFF_MAX_MS = 30_000
 /** Length of the random boot nonce that prefixes every queue id (128 bits as hex). */
 export const BRIDGE_BOOT_NONCE_BYTES = 16
 /** Bridge credential path relative to the plugin root: the engine writes it, the mod reads it. */
@@ -156,9 +147,37 @@ export function isQueueId(value: unknown): value is string {
   return typeof value === "string" && HOST_REQUEST_ID_PATTERN.test(value)
 }
 
-/** Whether a value is a loop identity within MAX_LOOP_ID_LENGTH. */
-export function isValidLoopId(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= MAX_LOOP_ID_LENGTH
+/**
+ * The ok arm of a poll answer: the items delivered, whether the queue closed, and whether a newer
+ * poll superseded this one. `superseded` is set only when true, so the wire shape stays minimal.
+ */
+export function pollAnswer(
+  items: readonly HostRequest[],
+  closed: boolean,
+  superseded = false,
+): Extract<HostPollResult, { readonly ok: true }> {
+  if (superseded) {
+    return { ok: true, items, closed, superseded: true }
+  }
+  return { ok: true, items, closed }
+}
+
+/**
+ * Forgets the oldest record of a settled-id collection once it exceeds MAX_SETTLED_IDS. Insertion
+ * order is age, so the first key is the oldest; both the mod's acked set and the queue's outcomes use it.
+ */
+export function forgetOldestSettled(settled: {
+  readonly size: number
+  keys: () => Iterable<string>
+  delete: (key: string) => boolean
+}): void {
+  if (settled.size <= MAX_SETTLED_IDS) {
+    return
+  }
+  const [oldest] = settled.keys()
+  if (oldest !== undefined) {
+    settled.delete(oldest)
+  }
 }
 
 /** Whether a JSON value's UTF-8 encoding fits MAX_PAYLOAD_BYTES. */
@@ -213,10 +232,10 @@ export function parseHostPollArguments(
   if (!isValidPollWaitMs(waitMs)) {
     return { refusal: "invalid-arguments" }
   }
-  if (!isValidLoopId(loopId)) {
+  if (!isBoundedNonEmptyString(loopId, MAX_LOOP_ID_LENGTH)) {
     return { refusal: "invalid-arguments" }
   }
-  if (!isBridgeToken(token)) {
+  if (!isBoundedNonEmptyString(token, MAX_BRIDGE_TOKEN_LENGTH)) {
     return { refusal: "unauthorized" }
   }
   return { waitMs, loopId, token }
@@ -236,7 +255,7 @@ export function parseHostReplyArguments(
   if (!isBridgeJson(payload)) {
     return { refusal: "invalid-arguments" }
   }
-  if (!isBridgeToken(token)) {
+  if (!isBoundedNonEmptyString(token, MAX_BRIDGE_TOKEN_LENGTH)) {
     return { refusal: "unauthorized" }
   }
   return { id, payload, token }

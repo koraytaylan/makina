@@ -3,6 +3,15 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+/** Whether a value is a plain object literal: not an array, class instance or other exotic value. */
+export function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
+  if (!isPlainRecord(value)) {
+    return false
+  }
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
 /** Whether a value is a safe non-negative integer, as every persisted counter must be. */
 export function isNonNegativeSafeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
