@@ -273,3 +273,38 @@ test("an unauthorized poll makes the loop read the credential file again before 
   expect(h.log.polls.map((args) => args.token)).toEqual(["stale-token", "rotated-token"])
   expect(h.log.tokenReads).toBe(2)
 })
+
+test("an unauthorized reply is not an ack: the effect stays cached and is re-acked under the re-read credential", async () => {
+  const refused = toolResult({
+    ok: false,
+    reason: "unauthorized",
+    message: "bridge token missing or wrong",
+  })
+  const h = harness({
+    polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED],
+    replies: [refused],
+    tokens: ["stale-token", "rotated-token"],
+  })
+  expect(await run(h.ports)).toBe("closed")
+  expect(h.log.applied).toEqual([NOTICE])
+  expect(h.log.replies.map((reply) => reply.token)).toEqual(["stale-token", "rotated-token"])
+  expect(h.log.replies.map((reply) => reply.payload)).toEqual([EFFECT, EFFECT])
+  expect(h.log.polls.map((args) => args.token)).toEqual([
+    "stale-token",
+    "rotated-token",
+    "rotated-token",
+  ])
+  expect(h.log.reports[0]).toContain("unauthorized")
+})
+
+test("a refused reply that is not a credential refusal keeps the item for redelivery under the same credential", async () => {
+  const cancelled = toolResult({ ok: false, reason: "cancelled", message: "request was cancelled" })
+  const h = harness({
+    polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED],
+    replies: [cancelled],
+  })
+  expect(await run(h.ports)).toBe("closed")
+  expect(h.log.applied).toEqual([NOTICE])
+  expect(h.log.replies.map((reply) => reply.payload)).toEqual([EFFECT, EFFECT])
+  expect(h.log.tokenReads).toBe(1)
+})

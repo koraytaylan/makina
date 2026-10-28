@@ -80,13 +80,14 @@ async function pollCycle(
   if (polled.closed) {
     return "closed"
   }
-  return deliverFrom(options, session.delivery, polled.items, token)
+  pruneApplied(session.delivery, polled.items)
+  return deliverFrom(options, session, polled.items, token)
 }
 
-/** Delivers the items in order, stopping early once the loop is aborted. */
+/** Delivers the items in order, stopping early once the loop is aborted or the credential is refused. */
 async function deliverFrom(
   options: ModLoopOptions,
-  state: DeliveryState,
+  session: LoopSession,
   items: readonly HostRequest[],
   token: string,
 ): Promise<ModLoopExit | undefined> {
@@ -97,29 +98,49 @@ async function deliverFrom(
   if (options.signal.aborted) {
     return "aborted"
   }
-  await deliver(options.ports, state, item, token)
-  return deliverFrom(options, state, rest, token)
+  if (!(await deliver(options.ports, session.delivery, item, token))) {
+    // The next poll reads the credential again, so the rest of this batch waits for it.
+    session.token = undefined
+    return undefined
+  }
+  return deliverFrom(options, session, rest, token)
 }
 
-/** Applies one request once, then acks it; a redelivery only re-acks the cached payload. */
+/**
+ * Applies one request once and acks it only when the server accepts the reply. A refused reply
+ * keeps its effect cached for redelivery; an unauthorized refusal reports that the credential
+ * must be read again and resolves false.
+ */
 async function deliver(
   ports: ModLoopPorts,
   state: DeliveryState,
   item: HostRequest,
   token: string,
-): Promise<void> {
+): Promise<boolean> {
   if (state.acked.has(item.id)) {
-    return
+    return true
   }
   const effect = state.applied.get(item.id) ?? { payload: ports.apply(item) }
   state.applied.set(item.id, effect)
   const reply = parseHostReplyResult(
     parseToolPayload(await ports.reply({ id: item.id, payload: effect.payload, token })),
   )
-  state.applied.delete(item.id)
-  rememberAcked(state.acked, item.id)
-  if (!reply.ok) {
-    ports.report(`host_reply refused for ${item.id} (${reply.reason}): ${reply.message}`)
+  if (reply.ok) {
+    state.applied.delete(item.id)
+    rememberAcked(state.acked, item.id)
+    return true
+  }
+  ports.report(`host_reply refused for ${item.id} (${reply.reason}): ${reply.message}`)
+  return reply.reason !== "unauthorized"
+}
+
+/** Drops cached effects the poll no longer lists: acked or cancelled, so they are never redelivered. */
+function pruneApplied(state: DeliveryState, items: readonly HostRequest[]): void {
+  const listed = new Set(items.map((item) => item.id))
+  for (const id of state.applied.keys()) {
+    if (!listed.has(id)) {
+      state.applied.delete(id)
+    }
   }
 }
 
@@ -225,40 +246,55 @@ export function runModLoop(options: ModLoopOptions): Promise<ModLoopExit> {
   })
 }
 
-/** Validates host_poll's raw result; throws on any shape it does not recognize. */
-export function parseHostPollResult(value: unknown): HostPollResult {
+/**
+ * Checks the envelope every bridge result shares: an object whose ok is boolean. An ok:false
+ * arm is returned as a refusal; an ok:true arm is handed back for the tool's own checks.
+ */
+function parseBridgeEnvelope(
+  value: unknown,
+  tool: string,
+): { readonly refusal: BridgeRefusal } | { readonly success: Record<string, unknown> } {
   if (!isPlainRecord(value) || typeof value.ok !== "boolean") {
-    throw new TypeError("malformed host_poll result")
+    throw new TypeError(`malformed ${tool} result`)
   }
   if (!value.ok) {
-    return parseRefusal(value)
+    return { refusal: parseRefusal(value) }
   }
-  if (!Array.isArray(value.items) || typeof value.closed !== "boolean") {
+  return { success: value }
+}
+
+/** Validates host_poll's raw result; throws on any shape it does not recognize. */
+export function parseHostPollResult(value: unknown): HostPollResult {
+  const envelope = parseBridgeEnvelope(value, "host_poll")
+  if ("refusal" in envelope) {
+    return envelope.refusal
+  }
+  const { success } = envelope
+  if (!Array.isArray(success.items) || typeof success.closed !== "boolean") {
     throw new TypeError("malformed host_poll result")
   }
-  if (value.superseded !== undefined && value.superseded !== true) {
+  if (success.superseded !== undefined && success.superseded !== true) {
     throw new TypeError("malformed host_poll result")
   }
-  const items = value.items.map(parseRequest)
-  if (value.superseded === true) {
-    return { ok: true, items, closed: value.closed, superseded: true }
+  const items = success.items.map(parseRequest)
+  if (success.superseded === true) {
+    return { ok: true, items, closed: success.closed, superseded: true }
   }
-  return { ok: true, items, closed: value.closed }
+  return { ok: true, items, closed: success.closed }
 }
 
 /** Validates host_reply's raw result; throws on any shape it does not recognize. */
 export function parseHostReplyResult(value: unknown): HostReplyResult {
-  if (!isPlainRecord(value) || typeof value.ok !== "boolean") {
+  const envelope = parseBridgeEnvelope(value, "host_reply")
+  if ("refusal" in envelope) {
+    return envelope.refusal
+  }
+  const { success } = envelope
+  if (typeof success.id !== "string") {
     throw new TypeError("malformed host_reply result")
   }
-  if (!value.ok) {
-    return parseRefusal(value)
-  }
-  if (typeof value.id !== "string") {
-    throw new TypeError("malformed host_reply result")
-  }
-  if (value.status === "acked" || value.status === "already-acked") {
-    return { ok: true, id: value.id, status: value.status }
+  if (success.status === "acked" || success.status === "already-acked") {
+    return { ok: true, id: success.id, status: success.status }
   }
   throw new TypeError("malformed host_reply result")
 }
