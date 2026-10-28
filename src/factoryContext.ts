@@ -9,6 +9,7 @@ import {
 } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { codePointPrefix } from "./excerpt.ts"
+import type { ReadinessModelLookup } from "./feasibility.ts"
 import { currentBranch, isAncestor, revParse, shortOid } from "./git.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { withFrontmatter } from "./plan.ts"
@@ -317,7 +318,7 @@ export interface FactoryDeps {
    * against it at run start so a wrong id refuses the run instead of letting
    * the host silently substitute an arbitrary model from the catalog.
    */
-  modelExists?: (model: string, directory: string) => Promise<boolean>
+  modelExists?: ReadinessModelLookup
 }
 
 /** Task-level success or failure returned to the scheduler with a reportable explanation. */
