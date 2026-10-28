@@ -14,6 +14,7 @@ import {
   stopRequestPath,
   stopRequestReason,
 } from "../src/checkpoint.ts"
+import { RUN_ADMISSIONS_REGISTRY } from "../src/dashboard.ts"
 import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
@@ -22,6 +23,7 @@ import {
   detailContentWidth,
 } from "../src/dashboardLayout.ts"
 import { truncateLabel } from "../src/dashboardWaves.ts"
+import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { noop } from "../src/noop.ts"
 import { READABLE_TOAST_DURATION_MS } from "../src/opencode/tuiCommand.ts"
 import {
@@ -1340,6 +1342,26 @@ test("a UI failure after the run command was sent keeps the admission guard in p
   expect(services.created).toHaveBeenCalledTimes(1)
   expect(services.sent).toHaveLength(1)
   expect(services.toasts.at(-1)?.title).toBe("Makina run already requested")
+})
+
+test("a run request in flight lives in the reload-safe registry that every dashboard instance consults", async () => {
+  await fixture([packet("a", "Ash")])
+  const harness = await renderDashboard()
+  const admissions = reloadSafeRegistry(RUN_ADMISSIONS_REGISTRY, () => new Map<string, unknown>())
+  admissions.clear()
+  const pending = Promise.withResolvers<{ id: string }>()
+  const services = recordingRunServices(harness, () => pending.promise)
+  harness.run("run")
+  await settle()
+  expect(admissions.size).toBe(1)
+  // A reloaded plugin instance shares only this registry, so its contents alone decide a duplicate.
+  admissions.clear()
+  harness.run("run")
+  await settle()
+  expect(services.created).toHaveBeenCalledTimes(2)
+  expect(services.toasts).toEqual([])
+  pending.resolve({ id: "run-session" })
+  await settle()
 })
 
 test("a failed run request releases the admission guard at once", async () => {

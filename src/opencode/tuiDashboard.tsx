@@ -18,6 +18,7 @@ import {
   type DashboardTask,
   executionMayBeLive,
   loadDashboardPlans,
+  RUN_ADMISSIONS_REGISTRY,
   runReason,
   sameDashboardPlans,
 } from "../dashboard.ts"
@@ -58,6 +59,7 @@ import {
   type WaveStatus,
 } from "../dashboardWaves.ts"
 import { errorMessage } from "../errorMessage.ts"
+import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection } from "../noop.ts"
 import { formatTokenBreakdown } from "../tokenUsage.ts"
 import type { ModelRef } from "../types.ts"
@@ -1316,7 +1318,9 @@ function checkpointIdentity(plan: DashboardPlan): CheckpointIdentity | undefined
 }
 
 /** Run requests being admitted, keyed by checkout root and slug. */
-const runAdmissions = new Map<string, RunAdmission>()
+function runAdmissions(): Map<string, RunAdmission> {
+  return reloadSafeRegistry(RUN_ADMISSIONS_REGISTRY, () => new Map<string, RunAdmission>())
+}
 
 /**
  * Whether the dashboard now shows the run that `admission` requested: live
@@ -1365,9 +1369,10 @@ interface DashboardRunRequest {
 async function startDashboardRun(options: DashboardRunRequest): Promise<void> {
   const { props, plan } = options
   const key = JSON.stringify([props.root, plan.slug])
-  const admission = runAdmissions.get(key)
+  const admissions = runAdmissions()
+  const admission = admissions.get(key)
   if (admission && admissionObserved(plan, admission)) {
-    runAdmissions.delete(key)
+    admissions.delete(key)
   }
   const refusal = runRefusal(plan)
   if (refusal) {
@@ -1378,7 +1383,7 @@ async function startDashboardRun(options: DashboardRunRequest): Promise<void> {
     })
     return
   }
-  const pending = runAdmissions.get(key)
+  const pending = admissions.get(key)
   if (pending && Date.now() < pending.expiresAt) {
     props.context.ui.toast.show({
       title: "Makina run already requested",
@@ -1388,16 +1393,16 @@ async function startDashboardRun(options: DashboardRunRequest): Promise<void> {
     return
   }
   const baseline = checkpointIdentity(plan)
-  runAdmissions.set(key, { expiresAt: Number.POSITIVE_INFINITY })
+  admissions.set(key, { expiresAt: Number.POSITIVE_INFINITY })
   const sessionId = await requestDashboardRun(options, pending?.sessionId)
   if (sessionId) {
-    runAdmissions.set(key, {
+    admissions.set(key, {
       sessionId,
       baseline,
       expiresAt: Date.now() + RUN_ADMISSION_GRACE_MS,
     })
   } else {
-    runAdmissions.delete(key)
+    admissions.delete(key)
   }
 }
 
