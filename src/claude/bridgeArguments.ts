@@ -6,6 +6,8 @@
 import { isPlainJsonObject } from "../record.ts"
 import {
   type BridgeRefusalReason,
+  type HostPollArguments,
+  type HostReplyArguments,
   isBoundedNonEmptyString,
   isBridgeJson,
   isQueueId,
