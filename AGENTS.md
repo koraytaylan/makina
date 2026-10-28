@@ -49,6 +49,7 @@ Keep this table current per Change discipline.
 | Repository initialization (`/makina-init` scaffold, commit and session move) | `src/init.ts`, `src/opencode/initSession.ts` |
 | Factory settings and narrowly scoped config edits | `src/config.ts`, `src/configEdit.ts`, `src/configModelEdit.ts` |
 | Dashboard data, layout and TUI commands | `src/dashboard.ts`, `src/dashboardLayout.ts`, `src/dashboardTree.ts`, `src/dashboardWaves.ts`, `src/dashboardTaskStatus.ts`, `src/opencode/tuiDashboard.tsx`, `src/opencode/tuiCommand.ts`, `src/opencode/tuiModel.ts` (role model pickers) |
+| Claude Code engine (second host): stdio MCP server, bridge queue and wire protocol, mod hooks, packaging | `src/claude/contract.ts` (shared interface), `src/claude/bridgeProtocol.ts` (pure wire types, caps and parsers, no imports) |
 | Run activity and progress footer | `src/progress.ts`, `src/factoryProgress.ts`, `src/opencode/factoryProgressView.tsx`, `src/opencode/tuiProgress.ts` |
 
 - Most modules have a `test/<module>.test.ts`; others are covered through other
