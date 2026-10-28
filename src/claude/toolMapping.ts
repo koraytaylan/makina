@@ -4,21 +4,16 @@
  * and the permission a role rule names can never drift apart.
  */
 
-import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
+import { bareToolName, MAKINA_PERMISSIONS } from "../permissions.ts"
 import type { MakinaTool } from "../plugin.ts"
 import type { ClaudePermissionName, McpToolNameOf, ToMcpTool } from "./contract.ts"
 
-/** Prefix every permission name carries; MCP tool names are the bare remainder. */
-const NAMESPACE_PREFIX = `${MAKINA_TOOL_NAMESPACE.name}_`
-
 /** Bare MCP name of every permission, built once from the registry. */
 const BARE_NAMES: ReadonlyMap<ClaudePermissionName, string> = new Map(
-  (Object.values(MAKINA_PERMISSIONS) as ClaudePermissionName[]).map((permission) => {
-    if (!permission.startsWith(NAMESPACE_PREFIX)) {
-      throw new Error(`permission ${permission} lacks the ${NAMESPACE_PREFIX} namespace prefix`)
-    }
-    return [permission, permission.slice(NAMESPACE_PREFIX.length)]
-  }),
+  (Object.values(MAKINA_PERMISSIONS) as ClaudePermissionName[]).map((permission) => [
+    permission,
+    bareToolName(permission),
+  ]),
 )
 
 /** Model-facing MCP name of a core permission; a permission outside the registry is a configuration error. */

@@ -9,7 +9,7 @@ import { isAbsolute } from "node:path"
 import { asRefusal } from "../errorMessage.ts"
 import { excerpt } from "../excerpt.ts"
 import type { ReadinessModelLookup } from "../feasibility.ts"
-import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
+import { MAKINA_PERMISSION_PREFIX, MAKINA_PERMISSIONS } from "../permissions.ts"
 import type { MakinaHost, MakinaTool } from "../plugin.ts"
 import type { SessionApi } from "../sessions.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
@@ -127,7 +127,7 @@ function validateTools(
     const keyed =
       tool.permission === undefined ||
       (permissions.has(tool.permission) &&
-        tool.permission === `${MAKINA_TOOL_NAMESPACE.name}_${tool.name}`)
+        tool.permission === `${MAKINA_PERMISSION_PREFIX}${tool.name}`)
     if (!keyed) {
       throw new Error(`tool ${tool.name} is not keyed by its MAKINA_PERMISSIONS entry`)
     }

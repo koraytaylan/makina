@@ -5,6 +5,7 @@
  * Claude's own loader, so it imports only relative modules and type declarations.
  */
 
+import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import {
   BRIDGE_TOKEN_RELATIVE_PATH,
   BRIDGE_TOOL_NAMES,
@@ -14,8 +15,8 @@ import {
 import { type ModLoopPorts, runModLoop } from "./modLoop.ts"
 import type { ModHookContext, Register } from "./modTypes.js"
 
-/** MCP server key in .mcp.json; the mod calls it as `plugin:<plugin name>:<key>`. */
-const MAKINA_MCP_SERVER_KEY = "makina"
+/** MCP server key in .mcp.json, the tool namespace; the mod calls it as `plugin:<plugin name>:<key>`. */
+const MAKINA_MCP_SERVER_KEY = MAKINA_TOOL_NAMESPACE.name
 
 /** Refusal shown to the model when it calls a host-only bridge tool directly. */
 const BRIDGE_DENY_MESSAGE = "This is an internal makina bridge tool reserved for the makina mod."

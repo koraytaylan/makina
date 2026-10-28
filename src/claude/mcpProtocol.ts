@@ -6,6 +6,7 @@
  */
 
 import { errorMessage } from "../errorMessage.ts"
+import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import { isPlainRecord } from "../record.ts"
 import {
   type JsonRpcResponse,
@@ -29,7 +30,7 @@ import {
 const MCP_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const
 
 /** Server identity advertised in initialize; the version is a placeholder, so no version number is introduced. */
-const ENGINE_SERVER_INFO = { name: "makina", version: "unversioned" } as const
+const ENGINE_SERVER_INFO = { name: MAKINA_TOOL_NAMESPACE.name, version: "unversioned" } as const
 
 /** Server identity advertised in the initialize result. */
 interface McpServerInfo {

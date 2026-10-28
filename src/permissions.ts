@@ -19,6 +19,19 @@ export const MAKINA_TOOL_NAMESPACE = {
   description: "Makina plan factory tooling",
 } as const
 
+/** Prefix every permission name carries; a tool's model-facing MCP name is the bare remainder after it. */
+export const MAKINA_PERMISSION_PREFIX = `${MAKINA_TOOL_NAMESPACE.name}_`
+
+/** The bare name of a permission, which its tool is served under; a name outside the namespace is a configuration error. */
+export function bareToolName(permission: string): string {
+  if (!permission.startsWith(MAKINA_PERMISSION_PREFIX)) {
+    throw new Error(
+      `permission ${permission} lacks the ${MAKINA_PERMISSION_PREFIX} namespace prefix`,
+    )
+  }
+  return permission.slice(MAKINA_PERMISSION_PREFIX.length)
+}
+
 /** Frame a Makina tool's result value as the JSON text every host returns to the model. */
 export function toolResult(value: unknown): { content: string } {
   return { content: JSON.stringify(value) }
