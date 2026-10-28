@@ -28,7 +28,8 @@ export type JsonRpcId = string | number | null
 /** Whether a value is a JSON-RPC id: a string, a finite number or null. */
 export function isJsonRpcId(value: unknown): value is JsonRpcId {
   if (typeof value === "number") {
-    return Number.isFinite(value)
+    // JSON.parse rounds integers past 2^53, so such an id would be echoed as a different one.
+    return Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER
   }
   return value === null || typeof value === "string"
 }

@@ -168,6 +168,19 @@ test("an over-cap request on stdin is answered with its own id, and the next req
   expect(h.calls).toEqual([])
 })
 
+test("a numeric id past the safe integer range is refused under a null id, never echoed rounded", async () => {
+  const h = harness()
+  expect(await h.send('{"jsonrpc":"2.0","id":12345678901234567890,"method":"ping"}')).toEqual({
+    jsonrpc: "2.0",
+    id: null,
+    error: {
+      code: JSON_RPC_ERRORS.invalidRequest,
+      message: "id must be a string, a number or null",
+    },
+  })
+  expect(h.calls).toEqual([])
+})
+
 test("a request with a bad jsonrpc member or no method is refused under its own id", async () => {
   const h = harness()
   expect(await h.send('{"jsonrpc":"1.0","id":9,"method":"ping"}')).toEqual({
