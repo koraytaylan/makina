@@ -29,8 +29,10 @@ entries and the `src/opencode/` adapter touch OpenCode:
 
 Everything else, including the plugin lifetime (`src/plugin.ts`, `MakinaHost`
 and `startMakina`), the `SessionApi` contract (`src/sessions.ts`) and repair
-sessions (`src/repairAgent.ts`), reaches the host only through `MakinaHost`,
-`SessionApi`, `Notifier` and plain files, so it is the shared core.
+sessions (`src/repairAgent.ts`), imports no host package or adapter and calls
+the host only through `MakinaHost`, `SessionApi`, `Notifier` and plain files,
+so it is the shared core. Some of its text and shapes are still
+OpenCode-specific (see Known gaps).
 
 ## Architecture
 
@@ -244,6 +246,22 @@ Each phase is one verified, committed group. OpenCode stays green throughout.
   `create` input and `get(...).location` shape, and the transcript message
   schema. `ClaudeSessionApi` emulates them until decision 9's per-host grammar
   lands in Phase 3.
+- Core model-facing and user-facing text still names OpenCode: the
+  `makina_plan` tool description and the planning prompt's Code Mode rule
+  (`tools.makina.plan`, in `src/plugin.ts` and `src/planningPrompts.ts`), the
+  Code Mode transport notes in `src/planning.ts` and `src/repairDriver.ts`,
+  and the role-model refusal "is not an available model in this opencode"
+  (`src/feasibility.ts`). Phase 2 gives each host its own tool description
+  and prompt text, and Phase 3 rewords the refusal with the model grammar.
+- Host-neutral logic still lives in the OpenCode adapter until its second
+  consumer lands. Phase 4 lifts the kill-switch discovery, ordering and outcome
+  text from `src/opencode/tuiStop.ts` (`liveFactoryPlans`, `settleStop`,
+  `stopOutcome`). Phase 5 lifts the dashboard run refusal and stop re-probe
+  from `src/opencode/tuiDashboard.tsx` (`runRefusal`, `canRequestStop`,
+  `requestDashboardStop`), the `/makina-config` parsing and
+  summaries from `src/opencode/tui.ts` (`changedSettings`, `persistSettings`),
+  and the role-model picker data from `src/opencode/tuiModel.ts`
+  (`ROLE_LABELS`, `INHERIT_MODEL`, `searchModels`).
 - Mods do not draw in `-p` or the SDK, so the dashboard and pickers are
   interactive-only, like today's TUI-only commands. Headless use goes through
   `makina_config` and the tools, as it does today.
