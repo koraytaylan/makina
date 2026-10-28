@@ -73,7 +73,7 @@ import {
   listPlanningRecords,
   selectPlanningRecord,
 } from "./planningBranch.ts"
-import { planRecordRelPath, requirePublishedPlan } from "./planPaths.ts"
+import { planRecordRelPath, relativeInside, requirePublishedPlan } from "./planPaths.ts"
 import { isPlainRecord } from "./record.ts"
 import { recoverFactoryRun } from "./recover.ts"
 import { RepairAgents } from "./repairAgent.ts"
@@ -1396,7 +1396,7 @@ function validatePlanToolDefinition(api: SessionApi): MakinaTool {
         root: {
           type: "string",
           description:
-            "Absolute repository root used to resolve a relative path; defaults to this session's checkout root",
+            "Absolute directory inside this session's checkout used to resolve a relative path; defaults to the checkout root",
         },
       },
       required: ["path"],
@@ -1435,22 +1435,38 @@ async function validatePlanTool(
 }
 
 /**
- * Resolve the plan directory to validate. An absolute path needs no session; a
- * relative one resolves against an explicit absolute root, else the invoking
- * session's checkout root (or its raw folder before Git exists), never the
- * server process's working directory, which may belong to another checkout.
- * @throws {Error} When the session location cannot be determined.
+ * Resolve the plan directory to validate against the invoking session's checkout
+ * root, never the server's working directory or a model-supplied root. Both the
+ * plan path and an explicit `root` must canonicalize to the checkout or inside it;
+ * anything else is refused before any plan file is read.
+ * @throws {Error} When the session location is unknown or the path lies outside the checkout.
  */
 async function validationPath(
   api: SessionApi,
   input: { path: string; root?: string },
   execution: Pick<ToolExecution, "sessionID" | "signal">,
 ): Promise<string> {
-  if (isAbsolute(input.path)) return resolve(input.path)
-  if (input.root !== undefined) return resolve(input.root, input.path)
   const location = await sessionLocation(api, execution.sessionID, execution.signal)
-  const base = (await tryRepositoryRoot(location)) ?? location
-  return resolve(base, input.path)
+  const checkout = (await tryRepositoryRoot(location)) ?? location
+  const base = input.root === undefined ? checkout : await insideCheckout(checkout, input.root)
+  const path = isAbsolute(input.path) ? input.path : resolve(base, input.path)
+  return insideCheckout(checkout, path)
+}
+
+/**
+ * The canonical form of `path` when it is the checkout or lies strictly inside it.
+ * @throws {Error} When the path lies outside the checkout, with a refusal.
+ */
+async function insideCheckout(checkout: string, path: string): Promise<string> {
+  const canonicalCheckout = await canonicalDirectory(checkout)
+  const canonical = await canonicalDirectory(path)
+  if (
+    canonical === canonicalCheckout ||
+    relativeInside(canonicalCheckout, canonical) !== undefined
+  ) {
+    return canonical
+  }
+  throw new Error(asRefusal("plan path must be inside this session's checkout"))
 }
 
 /** Cheap pre-pass check: every witness source and fixture must exist at its baseline revision. */

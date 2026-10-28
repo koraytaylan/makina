@@ -137,7 +137,10 @@ execution_checks: ${JSON.stringify([
   await commitAll(root, "chore: plan fixture")
   await mkdir(join(planDir, "execution"), { recursive: true })
   await writeFile(join(planDir, "execution", "pending.ts"), "export {}\n")
-  const result = JSON.parse((await tool.execute({ path: planDir, root })).content) as {
+  sessionLocations["plan-author"] = root
+  const result = JSON.parse(
+    (await tool.execute({ path: planDir, root }, execution("plan-author"))).content,
+  ) as {
     ok: boolean
     readiness: { ok: boolean; issues: string[] }
   }
@@ -206,13 +209,44 @@ test("validate_plan resolves a relative path in the invoking session's checkout,
   expect(result.slug).toBe("0002-elsewhere")
 })
 
-test("validate_plan resolves a relative path against an explicit absolute root", async () => {
+test("validate_plan resolves a relative path against an explicit root inside the session checkout", async () => {
   const tool = await fixture()
   await writePlan(root, "0003-rooted")
+  sessionLocations["plan-author"] = root
   const result = JSON.parse(
-    (await tool.execute({ path: "docs/plans/0003-rooted", root }, execution("unknown"))).content,
+    (await tool.execute({ path: "docs/plans/0003-rooted", root }, execution("plan-author")))
+      .content,
   ) as { ok: boolean; slug: string }
   expect(result).toMatchObject({ ok: true, slug: "0003-rooted" })
+})
+
+test("validate_plan refuses an absolute path or a root outside the session checkout before reading it", async () => {
+  const tool = await fixture()
+  const outside = await scratch()
+  await writePlan(outside, "0004-foreign")
+  sessionLocations["plan-author"] = root
+  const absolute = JSON.parse(
+    (
+      await tool.execute(
+        { path: join(outside, "docs/plans/0004-foreign") },
+        execution("plan-author"),
+      )
+    ).content,
+  ) as { ok: boolean; issues: string[] }
+  expect(absolute).toEqual({
+    ok: false,
+    issues: ["refused: plan path must be inside this session's checkout"],
+  })
+  const foreignRoot = JSON.parse(
+    (
+      await tool.execute(
+        { path: "docs/plans/0004-foreign", root: outside },
+        execution("plan-author"),
+      )
+    ).content,
+  ) as { ok: boolean; issues: string[] }
+  expect(foreignRoot.ok).toBe(false)
+  expect(foreignRoot.issues).toEqual(["refused: plan path must be inside this session's checkout"])
 })
 
 test("validate_plan refuses a relative root and an unlocatable session instead of using the cwd", async () => {
@@ -256,8 +290,9 @@ test("validate_plan refuses an authored plan that mixes a gated task with normal
     .replace("src/a.ts", "src/b.ts")
     .replace("# A", "# B")
   await writeFile(join(root, "docs", "plans", slug, "tasks", "0102-b.md"), gated)
+  sessionLocations["plan-author"] = root
   const result = JSON.parse(
-    (await tool.execute({ path: `docs/plans/${slug}`, root }, execution("unknown"))).content,
+    (await tool.execute({ path: `docs/plans/${slug}`, root }, execution("plan-author"))).content,
   ) as { ok: boolean; issues: string[] }
   expect(result.ok).toBe(false)
   expect(result.issues.join("\n")).toContain("task 'b' sets gated: true")
