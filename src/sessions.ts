@@ -48,7 +48,7 @@ export interface SessionApi {
     input: { sessionID: string; directory: string; delivery?: "steer" | "queue" },
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
-  /** Plugin-owned adapter capability, not an OpenCode SessionDomain method. */
+  /** Adapter-provided capability; no host session API is assumed to have it. */
   environment?: (
     input: { sessionID: string; variables: Record<string, string> },
     options?: { signal?: AbortSignal },
@@ -77,7 +77,7 @@ export interface SessionApi {
     input: { sessionID: string },
     options?: { signal?: AbortSignal },
   ) => Promise<readonly unknown[]>
-  /** Adapter-owned admission evidence, not a model claim or native SessionDomain method. */
+  /** Adapter-observed admission evidence, never a model claim or a host session API method. */
   ownsCompactedTurn?: (input: { sessionID: string; promptID: string }) => boolean
   /** Whether the admission hook observed another request than the queried prompt for this session. */
   foreignAdmission?: SessionApi["ownsCompactedTurn"]
