@@ -38,7 +38,6 @@ import {
   type FactoryModels,
   type Finding,
   type IntegrationProgress,
-  type ModelRef,
   NON_BLOCKING_SEVERITY,
   type PermissionRule,
   type Plan,
@@ -313,12 +312,12 @@ export interface FactoryDeps {
   /** Tally the tokens role turns spend: the run's integration roles, or the task a task-scoped copy belongs to. */
   recordTokens?: (tokens: TokenTotals) => void
   /**
-   * Reports whether a model is available to this opencode instance in the
-   * given directory. When provided, every configured role model is checked
+   * Reports whether a model reference is available to this host instance in
+   * the given directory. When provided, every configured role model is checked
    * against it at run start so a wrong id refuses the run instead of letting
-   * opencode silently substitute an arbitrary model from the catalog.
+   * the host silently substitute an arbitrary model from the catalog.
    */
-  modelExists?: (ref: ModelRef, directory: string) => Promise<boolean>
+  modelExists?: (model: string, directory: string) => Promise<boolean>
 }
 
 /** Task-level success or failure returned to the scheduler with a reportable explanation. */

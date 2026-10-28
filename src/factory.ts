@@ -50,12 +50,7 @@ import { preserveIntegrationEdits } from "./recover.ts"
 import { committedTaskLanding } from "./repair.ts"
 import { parentAbortCause, type StopMonitor, startStopMonitor } from "./runControl.ts"
 import { createSerializer, forEachSequentially, mapSequentially } from "./sequential.ts"
-import {
-  parseModelRef,
-  resolveRoleModels,
-  roleMilestone,
-  takeActivityWarnings,
-} from "./sessions.ts"
+import { resolveRoleModels, roleMilestone, takeActivityWarnings } from "./sessions.ts"
 import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
 import { cleanUpLandedTask } from "./taskRun.ts"
 import { tokenRecorder } from "./tokenUsage.ts"
@@ -355,7 +350,7 @@ function catalogLookup(deps: FactoryDeps): (model: string) => Promise<boolean> {
     if (!lookup) return Promise.resolve(true)
     let result = results.get(model)
     if (!result) {
-      result = lookup(parseModelRef(model), deps.root)
+      result = lookup(model, deps.root)
       results.set(model, result)
     }
     return result

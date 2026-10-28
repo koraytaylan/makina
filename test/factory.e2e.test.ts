@@ -41,7 +41,7 @@ import { INTEGRATION_CHECKOUT_NAME, loadPlan, withFrontmatter } from "../src/pla
 import { architectTaskChecks, taskChecks } from "../src/planChecks.ts"
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import { recoverFactoryRun } from "../src/recover.ts"
-import { type SessionApi, SessionInterruptedError } from "../src/sessions.ts"
+import { parseModelRef, type SessionApi, SessionInterruptedError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRun.ts"
 import { emptyTokens, totalTokens } from "../src/tokenUsage.ts"
@@ -5417,7 +5417,10 @@ test(
       { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
       {
         configText: MODELS_REVIEWER_ONLY,
-        modelExists: async (ref) => ref.providerID !== "test" || ref.id !== "rev-model",
+        modelExists: (model) => {
+          const ref = parseModelRef(model)
+          return Promise.resolve(ref.providerID !== "test" || ref.id !== "rev-model")
+        },
       },
     )
     const report = await h.run()
@@ -5681,7 +5684,7 @@ test("an unavailable inherited model refuses before preflight, naming the inheri
     { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
     {
       configText: MODELS_REVIEWER_ONLY,
-      modelExists: async (ref) => ref.id !== "parent-model",
+      modelExists: async (model) => parseModelRef(model).id !== "parent-model",
     },
   )
   await expect(h.run()).rejects.toThrow(
@@ -5691,15 +5694,15 @@ test("an unavailable inherited model refuses before preflight, naming the inheri
   expect(h.api.created).toEqual([])
 })
 
-/** Harness options recording each catalog lookup as `provider/id[#variant]`. */
+/** Harness options recording each catalog lookup's model reference. */
 function recordedLookups(configText: string) {
   const lookups: string[] = []
   return {
     lookups,
     options: {
       configText,
-      modelExists: (ref: { providerID: string; id: string; variant?: string }) => {
-        lookups.push(`${ref.providerID}/${ref.id}${ref.variant ? `#${ref.variant}` : ""}`)
+      modelExists: (model: string) => {
+        lookups.push(model)
         return Promise.resolve(true)
       },
     },

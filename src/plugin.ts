@@ -108,7 +108,6 @@ import {
   type Plan,
 } from "./types.ts"
 
-type ModelLookup = (ref: ModelRef, directory: string, signal?: AbortSignal) => Promise<boolean>
 type Log = (message: string) => void
 /** Leading word of a failed run's report. */
 const FAILED_REPORT_PREFIX = "failed: "
@@ -190,7 +189,7 @@ export async function setupMakina(
   const planning = new Planning(api, modelExists, log)
   // Unload aborts pending admissions and deferred auto-resume waits, then waits for them.
   const lifetime = new PluginLifetime()
-  const workflows = { api, log, lookup, repairs, planning, lifetime }
+  const workflows = { api, log, modelExists, repairs, planning, lifetime }
   try {
     await registerWorkflows(context, workflows)
   } catch (error) {
@@ -252,7 +251,7 @@ interface PluginWorkflows {
   api: SessionApi
   log: Log
   /** Shared host catalog lookup for the run's role models. */
-  lookup: ModelLookup
+  modelExists: ReadinessModelLookup
   repairs: RepairAgents
   planning: Planning
   /** Plugin lifetime; unloading aborts admissions, runs and approval proofs before anything lands. */
@@ -288,7 +287,7 @@ interface AutoResumeScope {
   context: PluginContext
   api: SessionApi
   /** Shared host catalog lookup for the resumed runs' role models. */
-  lookup: ModelLookup
+  modelExists: ReadinessModelLookup
   log: Log
   /** Plugin lifetime; ending it abandons waits and admissions but never clears a saved marker. */
   lifetime: PluginLifetime
@@ -663,7 +662,7 @@ async function startResumedRun(
   }
   const admission = await admitBackgroundRun({
     lifetime: input.lifetime,
-    lookup: input.lookup,
+    modelExists: input.modelExists,
     priorAttempts,
     dependencies,
   })
@@ -776,7 +775,7 @@ function deliverRunReport(
 }
 
 /** Plugin capabilities that repair a failed run and admit it again. */
-type RunSupervision = Pick<PluginWorkflows, "lookup" | "lifetime" | "repairs">
+type RunSupervision = Pick<PluginWorkflows, "modelExists" | "lifetime" | "repairs">
 
 /**
  * How the automatic repair of a failed run ended without resuming it; `yielded`
@@ -1030,12 +1029,12 @@ type Admission =
  */
 function admitBackgroundRun(options: {
   lifetime: PluginLifetime
-  lookup: ModelLookup
+  modelExists: ReadinessModelLookup
   dependencies: RunDependencies
   caller?: AbortSignal
   priorAttempts?: number
 }): Promise<Admission> {
-  const { lifetime, lookup, dependencies, caller, priorAttempts } = options
+  const { lifetime, modelExists, dependencies, caller, priorAttempts } = options
   const key = backgroundRunKey(dependencies.root, dependencies.plan.slug)
   const controller = new AbortController()
   let cause: CancelCause | undefined
@@ -1056,7 +1055,7 @@ function admitBackgroundRun(options: {
       start = await startFactory({
         ...dependencies,
         signal: controller.signal,
-        modelExists: (ref, directory) => lookup(ref, directory, controller.signal),
+        modelExists: (model, directory) => modelExists(model, directory, controller.signal),
       })
     } catch (error) {
       return cause ? { kind: "cancelled", cause } : { kind: "failed", error }
@@ -1161,7 +1160,9 @@ async function loadRunTarget(
  * variant. A failed or timed-out catalog request rethrows naming the outage, so
  * callers fail closed without misreporting it as an unavailable model.
  */
-function modelLookup(context: PluginContext): ModelLookup {
+function modelLookup(
+  context: PluginContext,
+): (ref: ModelRef, directory: string, signal?: AbortSignal) => Promise<boolean> {
   return async (ref, directory, signal) => {
     let output: Awaited<ReturnType<PluginContext["model"]["list"]>>
     try {
@@ -1669,7 +1670,7 @@ const UNFRAMED_INTERRUPTION = `Makina factory report:\n\n${INTERRUPTED_BEFORE_ST
 /** Host capabilities the implementation tool binds to each run. */
 type ImplementDependencies = Pick<
   PluginWorkflows,
-  "lookup" | "log" | "api" | "lifetime" | "repairs"
+  "modelExists" | "log" | "api" | "lifetime" | "repairs"
 >
 
 /**
@@ -1684,7 +1685,7 @@ async function implementTool(
   rawInput: unknown,
   execution: ToolContext,
 ): Promise<{ content: string }> {
-  const { lookup, log, api, lifetime } = dependencies
+  const { modelExists, log, api, lifetime } = dependencies
   const input = (rawInput ?? {}) as { plan?: unknown }
   if (typeof input.plan !== "string" || input.plan.trim() === "") {
     return { content: "Makina factory refused to start: plan is required" }
@@ -1716,7 +1717,7 @@ async function implementTool(
     await execution.progress({ status: "running", plan: planPath })
     const admission = await admitBackgroundRun({
       lifetime,
-      lookup,
+      modelExists,
       dependencies: deps,
       caller: execution.signal,
     })
