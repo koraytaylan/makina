@@ -4,6 +4,25 @@
  * has no imports so the mod can load it inside Claude's hook loader.
  */
 
+/** Whether a value is a plain object, not an array, class instance or other exotic value. */
+function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false
+  }
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+/** Whether an object's own keys are exactly the expected set. */
+function hasExactKeys(input: Record<string, unknown>, keys: readonly string[]): boolean {
+  return Object.keys(input).length === keys.length && keys.every((key) => Object.hasOwn(input, key))
+}
+
+/** Whether a credential is a non-empty string within MAX_BRIDGE_TOKEN_LENGTH. */
+function isBridgeToken(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= MAX_BRIDGE_TOKEN_LENGTH
+}
+
 /** Longest a held host_poll waits before returning empty; must stay below HOST_REQUEST_TIMEOUT_MS. */
 export const BRIDGE_POLL_WAIT_MS = 25_000
 /** Unacked items the queue holds; enqueue into a full queue refuses with "queue-full". */
@@ -114,21 +133,97 @@ export type HostStatusResult =
 export const BRIDGE_TOOL_NAMES = ["host_poll", "host_reply", "host_status"] as const
 export type BridgeToolName = (typeof BRIDGE_TOOL_NAMES)[number]
 
+/** Longest loop identity the mod may send; a longer one is refused as invalid-arguments. */
+export const MAX_LOOP_ID_LENGTH = 128
+/** Longest bridge credential accepted; a longer or empty one is refused as unauthorized. */
+export const MAX_BRIDGE_TOKEN_LENGTH = 256
+/** Deepest nesting a bridge payload may have; deeper values are refused, never walked further. */
+export const MAX_BRIDGE_JSON_DEPTH = 32
+/** Shape of a queue id: a boot nonce, a hyphen and a positive decimal sequence. */
+export const HOST_REQUEST_ID_PATTERN = /^[0-9A-Za-z]{1,64}-[1-9][0-9]{0,15}$/u
+
+/** Whether a value is an integer in [0, BRIDGE_POLL_WAIT_MS]; out-of-range values are refused, never clamped. */
+export function isValidPollWaitMs(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= BRIDGE_POLL_WAIT_MS
+  )
+}
+
+/** Whether a value is a JSON value that crosses the bridge: plain objects and arrays, finite numbers, bounded depth. */
+export function isBridgeJson(value: unknown, depth = 0): value is BridgeJson {
+  if (depth > MAX_BRIDGE_JSON_DEPTH) {
+    return false
+  }
+  if (value === null || typeof value === "string" || typeof value === "boolean") {
+    return true
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value)
+  }
+  if (Array.isArray(value)) {
+    // A for-of loop visits holes as undefined; `every` would skip them and admit sparse arrays.
+    for (const item of value) {
+      if (!isBridgeJson(item, depth + 1)) {
+        return false
+      }
+    }
+    return true
+  }
+  if (!isPlainJsonObject(value)) {
+    return false
+  }
+  return Object.keys(value).every((key) => isBridgeJson(value[key], depth + 1))
+}
+
 /** Parses untrusted host_poll arguments; returns a refusal instead of throwing. */
 export function parseHostPollArguments(
-  _input: unknown,
+  input: unknown,
 ): HostPollArguments | { readonly refusal: BridgeRefusalReason } {
-  throw new Error("not implemented")
+  if (!(isPlainJsonObject(input) && hasExactKeys(input, ["waitMs", "loopId", "token"]))) {
+    return { refusal: "invalid-arguments" }
+  }
+  const { waitMs, loopId, token } = input
+  if (!isValidPollWaitMs(waitMs)) {
+    return { refusal: "invalid-arguments" }
+  }
+  if (typeof loopId !== "string" || loopId.length === 0 || loopId.length > MAX_LOOP_ID_LENGTH) {
+    return { refusal: "invalid-arguments" }
+  }
+  if (!isBridgeToken(token)) {
+    return { refusal: "unauthorized" }
+  }
+  return { waitMs, loopId, token }
 }
 
 /** Parses untrusted host_reply arguments; returns a refusal instead of throwing. */
 export function parseHostReplyArguments(
-  _input: unknown,
+  input: unknown,
 ): HostReplyArguments | { readonly refusal: BridgeRefusalReason } {
-  throw new Error("not implemented")
+  if (!(isPlainJsonObject(input) && hasExactKeys(input, ["id", "payload", "token"]))) {
+    return { refusal: "invalid-arguments" }
+  }
+  const { id, payload, token } = input
+  if (typeof id !== "string" || !HOST_REQUEST_ID_PATTERN.test(id)) {
+    return { refusal: "invalid-arguments" }
+  }
+  if (!isBridgeJson(payload)) {
+    return { refusal: "invalid-arguments" }
+  }
+  if (!isBridgeToken(token)) {
+    return { refusal: "unauthorized" }
+  }
+  return { id, payload, token }
 }
 
 /** UTF-8 byte length of a JSON payload, the quantity MAX_PAYLOAD_BYTES bounds. */
-export function payloadByteLength(_payload: BridgeJson): number {
-  throw new Error("not implemented")
+export function payloadByteLength(payload: BridgeJson): number {
+  return new TextEncoder().encode(JSON.stringify(payload)).byteLength
+}
+
+/** Whether a value names a host request kind the closed HOST_REQUEST_KINDS set admits. */
+export function isHostRequestKind(value: unknown): value is HostRequestKind {
+  return (HOST_REQUEST_KINDS as readonly unknown[]).includes(value)
 }
