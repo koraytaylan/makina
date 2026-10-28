@@ -22,7 +22,7 @@ import {
   dashboardSidebarWidth,
   detailContentWidth,
 } from "../src/dashboardLayout.ts"
-import { truncateLabel } from "../src/dashboardWaves.ts"
+import { TIMELINE_UNGROUPED_LABEL, truncateLabel } from "../src/dashboardWaves.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { noop } from "../src/noop.ts"
 import { READABLE_TOAST_DURATION_MS } from "../src/opencode/tuiCommand.ts"
@@ -694,6 +694,14 @@ test("compact panel at width 55 retains all four dependency rows once", async ()
     expect(occurrences(frame, row)).toBe(1)
   }
   expect(frame).not.toContain(SUBTITLE)
+})
+
+test("the ungrouped timeline header stays whole in a 55-column terminal", async () => {
+  await fixture([packet("a", "Ash", "todo", { workstream: "B" }), packet("b", "Bee")])
+  const harness = await renderDashboard(COMPACT_WIDTH)
+  selectTimeline(harness)
+  const frame = await waitFrame(`▾ ${TIMELINE_UNGROUPED_LABEL} · 1 task`)
+  expect(occurrences(frame, `▾ ${TIMELINE_UNGROUPED_LABEL} · 1 task`)).toBe(1)
 })
 
 test("terminal width 24 preserves sidebar clipping without a detail viewport or crash", async () => {

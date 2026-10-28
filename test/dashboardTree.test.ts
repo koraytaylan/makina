@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import type { DashboardPlan, DashboardTask } from "../src/dashboard.ts"
+import { dashboardLabelLimit } from "../src/dashboardLayout.ts"
 import {
   flattenTree,
   planChildTreeOption,
@@ -12,9 +13,11 @@ import {
   treeParentIndex,
   treeSelectionKey,
 } from "../src/dashboardTree.ts"
-import { TIMELINE_UNGROUPED_LABEL, timelineView } from "../src/dashboardWaves.ts"
+import { displayWidth, TIMELINE_UNGROUPED_LABEL, timelineView } from "../src/dashboardWaves.ts"
 
 const WIDTH = 80
+/** The narrowest terminal that still shows a timeline beside the minimum sidebar. */
+const MINIMUM_DETAIL_TERMINAL = 55
 /** Chart-mode fallback line of a gated packet: its title and status both say gated. */
 const GATED_ROW_LINE = /^W1 · gate: Gate \(gated\) *\[⊘ gated\]$/u
 
@@ -298,4 +301,24 @@ test("every row below a plan entry indents by its depth, and only the plan row i
     "      duplicate: Work",
     "  PLAN.md",
   ])
+})
+
+test("the minimum sidebar shows Timeline and fallback workstream rows whole and cuts a long workstream", () => {
+  const owner = plan("one", [task("Fallback"), task("Long", "W".repeat(WIDTH))])
+  const view = timelineView(owner.tasks, WIDTH)
+  const branches = [expand(owner, { kind: "tasks", planIndex: 0 })]
+  const budget = dashboardLabelLimit(MINIMUM_DETAIL_TERMINAL)
+  const name = (item: TreeItem, limit: number) =>
+    planChildTreeOption({ item, plan: owner, view, branches, limit })?.name ?? ""
+  const timeline: TreeItem = { kind: "timeline", planIndex: 0 }
+  const headers = tree([owner], branches).filter((item) => item.kind === "workstream")
+  const fallback = headers.find((item) => name(item, WIDTH).endsWith(TIMELINE_UNGROUPED_LABEL))
+  const long = headers.find((item) => item !== fallback)
+  if (!(fallback && long)) {
+    throw new Error("expected a fallback and a named workstream header")
+  }
+  expect(name(timeline, budget)).toBe(name(timeline, WIDTH))
+  expect(name(fallback, budget)).toBe(name(fallback, WIDTH))
+  expect(name(long, budget)).not.toBe(name(long, WIDTH))
+  expect(displayWidth(name(long, budget))).toBeLessThanOrEqual(budget)
 })
