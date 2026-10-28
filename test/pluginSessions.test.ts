@@ -12,7 +12,11 @@ import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
 import { finishRoleSession, promptAndExtract, spawnSession } from "../src/sessions.ts"
 import type { Gate } from "../src/types.ts"
-import { UNBOUND_VERIFICATION_ERROR, unapprovedGateError } from "../src/verification.ts"
+import {
+  NON_STRING_CHECK_NAME_ERROR,
+  UNBOUND_VERIFICATION_ERROR,
+  unapprovedGateError,
+} from "../src/verification.ts"
 import { removeFixtures } from "./execution.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
@@ -195,7 +199,7 @@ test("bound factory roles cannot launch shells and are refused heavyweight or in
     ok: false,
     error: unapprovedGateError("focused; bun run test"),
   })
-  expect(await refusal({ name: false })).toEqual({ ok: false, error: "name must be a string" })
+  expect(await refusal({ name: false })).toEqual({ ok: false, error: NON_STRING_CHECK_NAME_ERROR })
   expect(await refusal({ name: "heavy" }, "unrelated-session")).toEqual({
     ok: false,
     error: UNBOUND_VERIFICATION_ERROR,

@@ -3,7 +3,11 @@ import { runGates } from "./gates.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS, toolResult } from "./permissions.ts"
 import type { MakinaTool } from "./plugin.ts"
-import { roleVerification, type VerificationPolicy } from "./verification.ts"
+import {
+  NON_STRING_CHECK_NAME_ERROR,
+  roleVerification,
+  type VerificationPolicy,
+} from "./verification.ts"
 
 /**
  * The `makina_verify` tool: a factory role lists its approved checks, or runs
@@ -25,7 +29,7 @@ export function verifyToolDefinition(): MakinaTool {
     execute: async (raw, execution) => {
       const { name } = (raw ?? {}) as { name?: unknown }
       if (name !== undefined && typeof name !== "string") {
-        return toolResult({ ok: false, error: "name must be a string" })
+        return toolResult({ ok: false, error: NON_STRING_CHECK_NAME_ERROR })
       }
       let policy: VerificationPolicy
       try {

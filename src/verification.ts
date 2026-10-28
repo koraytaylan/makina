@@ -184,6 +184,9 @@ export function readOnlyArchitectRules(): PermissionRule[] {
 /** Why a session no factory role is bound to cannot verify. */
 export const UNBOUND_VERIFICATION_ERROR = "verification is available only to active factory roles"
 
+/** The `makina_verify` refusal for a check name that is not a string. */
+export const NON_STRING_CHECK_NAME_ERROR = "name must be a string"
+
 /** Why a role cannot run the named gate. */
 export function unapprovedGateError(name: string): string {
   return `gate '${name}' is not an approved check for this role`
