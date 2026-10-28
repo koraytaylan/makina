@@ -65,7 +65,7 @@ import {
   planCommandPrefixPattern,
   stopPlanCommandPrefixPattern,
 } from "./patterns.ts"
-import { MAKINA_PERMISSIONS } from "./permissions.ts"
+import { MAKINA_PERMISSIONS, toolResult } from "./permissions.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { PLANNING_ACTIONS, Planning, type PlanningAction } from "./planning.ts"
 import {
@@ -1570,10 +1570,6 @@ async function writeConfigTool(options: {
   } catch (error) {
     return toolResult({ ok: false, error: errorMessage(error) })
   }
-}
-
-export function toolResult(value: unknown): { content: string } {
-  return { content: JSON.stringify(value) }
 }
 
 /**

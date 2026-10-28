@@ -18,3 +18,8 @@ export const MAKINA_TOOL_NAMESPACE = {
   name: "makina",
   description: "Makina plan factory tooling",
 } as const
+
+/** Frame a Makina tool's result value as the JSON text every host returns to the model. */
+export function toolResult(value: unknown): { content: string } {
+  return { content: JSON.stringify(value) }
+}

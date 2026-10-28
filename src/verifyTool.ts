@@ -1,8 +1,8 @@
 import { errorMessage } from "./errorMessage.ts"
 import { runGates } from "./gates.ts"
 import { noop } from "./noop.ts"
-import { MAKINA_PERMISSIONS } from "./permissions.ts"
-import { type MakinaTool, toolResult } from "./plugin.ts"
+import { MAKINA_PERMISSIONS, toolResult } from "./permissions.ts"
+import type { MakinaTool } from "./plugin.ts"
 import { roleVerification, type VerificationPolicy } from "./verification.ts"
 
 /**
