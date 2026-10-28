@@ -1,11 +1,11 @@
 /**
  * Reads the top-level request id of a JSON-RPC line as its characters stream past, so an
- * over-cap line can be answered under its own id without buffering it. String and nesting
- * state follow the JSON grammar: an "id" inside a string, a nested object or an array never
- * counts, and only a top-level key spelled "id" with a bounded, valid id value does.
+ * over-cap line is answered under its own id without buffering it. Only a top-level "id"
+ * key with a bounded, valid id value counts; strings and nested values never do.
  */
 
 import type { JsonRpcId } from "./contract.ts"
+import { idOf, keyOf } from "./jsonToken.ts"
 
 /** Longest raw token kept for a top-level key or id value; a longer token is never an id. */
 const MAX_ID_TOKEN_CHARS = 128
@@ -296,44 +296,6 @@ function isLiteralEnd(char: string): boolean {
 /** JSON insignificant whitespace. */
 function isWhitespace(char: string): boolean {
   return char === " " || char === "\t" || char === "\r" || char === "\n"
-}
-
-/** The member key a captured key token spells, or undefined when it is not a JSON string. */
-function keyOf(raw: string): string | undefined {
-  const token = parseCapturedToken(raw)
-  if (token === undefined || typeof token.value !== "string") {
-    return undefined
-  }
-  return token.value
-}
-
-/** The id a captured value token spells, or null when it is not a valid JSON-RPC id. */
-function idOf(raw: string): JsonRpcId {
-  const token = parseCapturedToken(raw)
-  if (token === undefined || !isWireId(token.value)) {
-    return null
-  }
-  return token.value
-}
-
-/** Parses one captured token; undefined when it is not JSON (a SyntaxError), never for any other failure. */
-function parseCapturedToken(raw: string): { readonly value: unknown } | undefined {
-  try {
-    return { value: JSON.parse(raw) }
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      return undefined
-    }
-    throw error
-  }
-}
-
-/** Whether a parsed value is an id a reply can carry: a string, a finite number or null. */
-function isWireId(value: unknown): value is JsonRpcId {
-  if (typeof value === "number") {
-    return Number.isFinite(value)
-  }
-  return value === null || typeof value === "string"
 }
 
 export { createIdScanner, type IdScanner, scanTopLevelId }
