@@ -975,6 +975,51 @@ test("a plugin reload during an automatic repair leaves a marker the next instan
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
 })
 
+/** Bounded wait for the repair hook of each reloaded instance to fire and drain. */
+const REPAIR_INTERRUPT_POLL = { attempts: 400, intervalMs: 5 }
+
+test("each reload that interrupts an automatic repair adds one attempt to its marker", async () => {
+  await repository(FAILING_PROOF_SETTINGS)
+  const api = new CommandSessions()
+  let disposeInstance: () => Promise<void> = () => Promise.resolve()
+  let interruptions = 0
+  const disposals: Array<Promise<void>> = []
+  api.onRepair = () => {
+    interruptions += 1
+    const dispose = disposeInstance
+    setTimeout(() => disposals.push(dispose()), 0)
+  }
+  const first = await command(api)
+  disposeInstance = first.dispose
+  expect(await executeFactory(first.tool)).toStartWith("failed:")
+  expect(
+    await pollUntil(() => interruptions === 1 && disposals.length === 1, {
+      ...REPAIR_INTERRUPT_POLL,
+    }),
+  ).toBe(true)
+  await Promise.all(disposals)
+  expect(
+    await pollUntil(
+      () => readAutoResumeMarker(root, RESULT_SLUG)?.attempts === 1,
+      REPAIR_INTERRUPT_POLL,
+    ),
+  ).toBe(true)
+  const second = await command(api)
+  disposeInstance = second.dispose
+  expect(
+    await pollUntil(() => interruptions === 2 && disposals.length === 2, {
+      ...REPAIR_INTERRUPT_POLL,
+    }),
+  ).toBe(true)
+  await Promise.all(disposals)
+  expect(
+    await pollUntil(
+      () => readAutoResumeMarker(root, RESULT_SLUG)?.attempts === 2,
+      REPAIR_INTERRUPT_POLL,
+    ),
+  ).toBe(true)
+})
+
 test("a failed run no instance repairs is adopted on the next load unless its repair was stopped", async () => {
   await repository(FAILING_PROOF_SETTINGS)
   const api = new CommandSessions()

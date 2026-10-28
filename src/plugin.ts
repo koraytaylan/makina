@@ -704,7 +704,12 @@ async function startResumedRun(
   if (checkpoint.phase === "failed") {
     // An unload interrupted this failed run's automatic repair: continue the repair, not the run.
     clearAutoResumeMarker(root, slug)
-    deliverRunReport(dependencies, Promise.resolve(failedRunReport(checkpoint)), input)
+    deliverRunReport(
+      dependencies,
+      Promise.resolve(failedRunReport(checkpoint)),
+      input,
+      priorAttempts,
+    )
     return "started"
   }
   const admission = await admitBackgroundRun({
@@ -719,7 +724,7 @@ async function startResumedRun(
     // marker; its interruption notice, or its final report when no resume is
     // pending, still reaches the conversation. Without an outcome nothing ran.
     if (admission.outcome) {
-      deliverRunReport(dependencies, admission.outcome, input)
+      deliverRunReport(dependencies, admission.outcome, input, priorAttempts)
     }
     return "abandoned"
   }
@@ -740,7 +745,7 @@ async function startResumedRun(
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
-  deliverRunReport(dependencies, admission.outcome, input)
+  deliverRunReport(dependencies, admission.outcome, input, priorAttempts)
   return "started"
 }
 
@@ -762,6 +767,7 @@ function deliverRunReport(
   deps: RunDependencies,
   outcome: Promise<string>,
   supervision: RunSupervision,
+  priorAttempts: number,
 ): void {
   const { api, log, root } = deps
   const { relPath: planPath, slug } = deps.plan
@@ -800,7 +806,7 @@ function deliverRunReport(
     }
   }
   ignoreRejection(
-    superviseRun(deps, outcome, supervision)
+    superviseRun(deps, outcome, supervision, priorAttempts)
       .then(settled)
       .catch(async (error: unknown) => {
         await releaseLocation()
@@ -851,6 +857,7 @@ function superviseRun(
   deps: RunDependencies,
   outcome: Promise<string>,
   supervision: RunSupervision,
+  priorAttempts: number,
 ): Promise<RunSettlement> {
   let current = outcome
   return repeatSequentially(async (): Promise<RunSettlement | typeof REPEAT> => {
@@ -859,7 +866,7 @@ function superviseRun(
     if (cause === undefined) {
       return settlement
     }
-    const repaired = await repairFailedRun(deps, cause, supervision)
+    const repaired = await repairFailedRun(deps, cause, supervision, priorAttempts)
     if ("kind" in repaired) {
       return { ...settlement, repair: repaired }
     }
@@ -908,6 +915,7 @@ async function repairFailedRun(
   deps: RunDependencies,
   cause: string,
   supervision: RunSupervision,
+  priorAttempts: number,
 ): Promise<{ outcome: Promise<string> } | RepairEnd> {
   const { api, log, root, invokingSessionID } = deps
   const { slug, relPath: planPath } = deps.plan
@@ -946,7 +954,7 @@ async function repairFailedRun(
       return resumed
     }
     if (lifetime.signal.aborted) {
-      const marker = { at: Date.now(), attempts: 1, reason: SELF_REPAIR_REASON }
+      const marker = { at: Date.now(), attempts: priorAttempts + 1, reason: SELF_REPAIR_REASON }
       if (!writeAutoResumeMarker(root, slug, marker)) {
         log(`makina could not record the self-repair resume marker for ${slug}`)
       }
@@ -1731,7 +1739,7 @@ async function implementTool(
       default:
         break
     }
-    deliverRunReport(deps, admission.outcome, dependencies)
+    deliverRunReport(deps, admission.outcome, dependencies, 0)
     return {
       content: `Makina implementation started in the background for ${planPath}; progress stays visible in the Makina dashboard, where the run can be stopped immediately. The verified final report will arrive in this conversation when the run settles.`,
     }
