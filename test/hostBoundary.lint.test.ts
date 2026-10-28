@@ -20,6 +20,9 @@ const LITERAL_LOADS = [
   'export const required = "requireX"',
   "export class Built { constructor() { this.made = 1 } }",
   "export const plain = { require: 1, constructorName: 2 }",
+  'import { noop as renamed } from "./noop.ts"',
+  'export { readFile } from "node:fs"',
+  'export const builtin = import("node:fs")',
 ]
 /** Each way to reach a module at runtime around the import boundary, one per line. */
 const RUNTIME_LOADS = [
@@ -50,6 +53,20 @@ const RUNTIME_LOADS = [
   'export const worker = new Worker(new URL("./opencode/plugin.ts", import.meta.url))',
   "export const shared = new SharedWorker(specifier)",
   "export const plugged = Bun.plugin",
+  'import { require as loadRequire } from "./noop.ts"',
+  'import { createRequire as loadCreated } from "./noop.ts"',
+  'import { Function as LoadFunction } from "./noop.ts"',
+  'import { constructor as loadConstructor } from "./noop.ts"',
+  'import { mainModule as loadMain } from "./noop.ts"',
+  'import { Worker as Thread } from "./noop.ts"',
+  'import { SharedWorker as SharedThread } from "./noop.ts"',
+  'import { SharedWorker } from "./noop.ts"',
+  'import * as threads from "node:worker_threads"',
+  'export * from "worker_threads"',
+  'import "data:text/javascript,"',
+  'export { host } from "file:///checkout/src/%6Fpencode/tui.ts"',
+  'export const fetched = import("https://example.com/host.ts")',
+  'declare module "ambient" { export const typed: 1 }',
 ]
 /** A core module reaching a host package by a relative path into the installed packages. */
 const DEPENDENCY_PATH_LOAD = 'import "../node_modules/@opentui/solid/scripts/preload.js"'

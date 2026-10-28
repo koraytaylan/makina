@@ -70,10 +70,11 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    `solid-js`, `src/opencode/` or `src/claude/`; the adapters never import each
    other. The plugin refuses the runtime loaders it names (`require`,
    `createRequire`, `Function`, `constructor`, `mainModule`, workers,
-   `Bun.plugin`, `node:module`, `node:vm`) as identifiers, members, binding
-   names or string literals, computed-key and `Reflect` reads of `globalThis`,
-   `module`, `process`, `Bun` and `import.meta`, and computed `import()`
-   specifiers. It is a deny-list, so a loader name assembled at runtime stays
+   `Bun.plugin`, `node:module`, `node:vm`, `node:worker_threads`) as
+   identifiers, members, binding or imported names or string literals,
+   computed-key and `Reflect` reads of `globalThis`, `module`, `process`, `Bun`
+   and `import.meta`, URL-scheme specifiers other than `node:`, ambient module
+   declarations, and computed `import()` specifiers. It is a deny-list, so a loader name assembled at runtime stays
    with review.
 2. **Engine lifetime equals plugin-instance lifetime.** The MCP server starts
    with the session. Session exit or `/reload-plugins` is the existing *unload*:

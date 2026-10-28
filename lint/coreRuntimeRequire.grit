@@ -4,6 +4,12 @@ pattern runtime_loader() {
   r"^[\"'`]?(?:require|createRequire|Function|constructor|mainModule|Worker|SharedWorker)[\"'`]?$"
 }
 
+// A specifier naming a URL scheme, which Bun loads around the import restrictions; node: is checked by name.
+pattern url_specifier() {
+  and { r"^[\"'][A-Za-z][A-Za-z0-9+.-]*:[\s\S]*$",
+  not r"^[\"']node:[\s\S]*$" }
+}
+
 pattern loader_carrier() {
   or {
     `globalThis`,
@@ -26,14 +32,21 @@ or {
   JsObjectAssignmentPatternProperty(member=$span) where { $span <: runtime_loader() },
   JsObjectAssignmentPatternShorthandProperty(identifier=$span) where { $span <: runtime_loader() },
   JsShorthandPropertyObjectMember(name=$span) where { $span <: runtime_loader() },
+  JsNamedImportSpecifier(name=$span) where { $span <: runtime_loader() },
+  JsShorthandNamedImportSpecifier(local_name=$span) where { $span <: runtime_loader() },
   JsComputedMemberExpression(object=$carrier, member=$span) where {
     $carrier <: loader_carrier(),
     $span <: not JsStringLiteralExpression()
   },
   `Reflect.$method($span, $...)` where { $span <: loader_carrier() },
   `Bun.plugin` as $span,
-  JsModuleSource() as $span where { $span <: r"^[\"'](?:node:)?(?:module|vm)[\"']$" },
+  JsModuleSource() as $span where {
+    $span <: r"^[\"'](?:node:)?(?:module|vm|worker_threads)[\"']$"
+  },
+  JsModuleSource() as $span where { $span <: url_specifier() },
+  TsExternalModuleDeclaration() as $span,
+  `import($span, $...)` where { $span <: url_specifier() },
   `import($span, $...)` where { $span <: not JsStringLiteralExpression() }
 } where {
-  register_diagnostic(span=$span, message="Core modules never name a runtime loader (require, createRequire, Function, constructor, mainModule, a worker, Bun.plugin, node:module or node:vm), read globalThis, module, process, Bun or import.meta by a computed key or through Reflect, or compute an import() specifier; they reach other code through static imports, which the import restrictions check.", severity="error")
+  register_diagnostic(span=$span, message="Core modules never name or import a runtime loader (require, createRequire, Function, constructor, mainModule, a worker, Bun.plugin, node:module, node:vm or node:worker_threads), read globalThis, module, process, Bun or import.meta by a computed key or through Reflect, import a URL-scheme specifier other than node:, declare an ambient module, or compute an import() specifier; they reach other code through static imports, which the import restrictions check.", severity="error")
 }
