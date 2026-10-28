@@ -10,6 +10,7 @@ import { errorMessage } from "../errorMessage.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import { isPlainRecord } from "../record.ts"
 import {
+  assertUniqueNames,
   type JsonRpcId,
   type JsonRpcResponse,
   MAX_MCP_LINE_BYTES,
@@ -97,13 +98,14 @@ interface ProtocolSession {
 
 /** Creates the protocol for one server process; a duplicate tool name is a configuration error and throws. */
 function createMcpProtocol(options: McpProtocolOptions): McpProtocol {
-  const definitions = new Map<string, McpToolDefinition>()
-  for (const definition of options.tools) {
-    if (definitions.has(definition.name)) {
-      throw new Error(`duplicate MCP tool name: ${definition.name}`)
-    }
-    definitions.set(definition.name, definition)
-  }
+  assertUniqueNames(
+    "MCP tool",
+    new Set(),
+    options.tools.map((tool) => tool.name),
+  )
+  const definitions = new Map<string, McpToolDefinition>(
+    options.tools.map((tool) => [tool.name, tool]),
+  )
   const session: ProtocolSession = {
     serverInfo: options.serverInfo,
     definitions,

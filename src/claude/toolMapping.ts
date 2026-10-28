@@ -4,26 +4,12 @@
  * and the permission a role rule names can never drift apart.
  */
 
-import { bareToolName, MAKINA_PERMISSIONS } from "../permissions.ts"
+import { bareToolName } from "../permissions.ts"
 import type { MakinaTool } from "../plugin.ts"
-import type { ClaudePermissionName, McpToolNameOf, ToMcpTool } from "./contract.ts"
+import type { McpToolNameOf, ToMcpTool } from "./contract.ts"
 
-/** Bare MCP name of every permission, built once from the registry. */
-const BARE_NAMES: ReadonlyMap<ClaudePermissionName, string> = new Map(
-  (Object.values(MAKINA_PERMISSIONS) as ClaudePermissionName[]).map((permission) => [
-    permission,
-    bareToolName(permission),
-  ]),
-)
-
-/** Model-facing MCP name of a core permission; a permission outside the registry is a configuration error. */
-const mcpToolNameOf: McpToolNameOf = (permission) => {
-  const name = BARE_NAMES.get(permission)
-  if (name === undefined) {
-    throw new Error(`no MCP tool name for permission ${permission}`)
-  }
-  return name
-}
+/** Model-facing MCP name of a core permission, its bare name in the registry. */
+const mcpToolNameOf: McpToolNameOf = (permission) => bareToolName(permission)
 
 /** The MCP name of a tool: its permission's bare name, or its own name when it has no permission. */
 function bareNameOf(tool: MakinaTool): string {

@@ -65,7 +65,7 @@ import {
   planCommandPrefixPattern,
   stopPlanCommandPrefixPattern,
 } from "./patterns.ts"
-import { MAKINA_PERMISSIONS, toolResult } from "./permissions.ts"
+import { MAKINA_PERMISSIONS, type MakinaPermissionName, toolResult } from "./permissions.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { PLANNING_ACTIONS, Planning, type PlanningAction } from "./planning.ts"
 import {
@@ -73,6 +73,7 @@ import {
   listPlanningRecords,
   selectPlanningRecord,
 } from "./planningBranch.ts"
+import { planToolCallingNote } from "./planningPrompts.ts"
 import { planRecordRelPath, relativeInside, requirePublishedPlan } from "./planPaths.ts"
 import { isPlainRecord } from "./record.ts"
 import { recoverFactoryRun } from "./recover.ts"
@@ -106,7 +107,7 @@ type Log = (message: string) => void
  * A tool's answer to the model. `failed` marks a start that was refused or failed, so a host can
  * flag the answer as an error; a report or a successful admission never sets it.
  */
-export interface MakinaToolResult {
+interface MakinaToolResult {
   readonly content: string
   readonly failed?: true
 }
@@ -118,7 +119,7 @@ export interface MakinaTool {
   /** JSON Schema of the tool's input. */
   readonly input: Readonly<Record<string, unknown>>
   /** Absent for a tool every role may call. */
-  readonly permission?: (typeof MAKINA_PERMISSIONS)[keyof typeof MAKINA_PERMISSIONS]
+  readonly permission?: MakinaPermissionName
   readonly execute: (input: unknown, execution: ToolExecution) => Promise<MakinaToolResult>
 }
 
@@ -1250,14 +1251,6 @@ function toolCallingOf(host: MakinaHost): ToolCalling {
   return host.toolCalling ?? "code-mode"
 }
 
-/** The model-facing sentence on how to call the planning tool, per host. */
-function planCallingNote(toolCalling: ToolCalling): string {
-  if (toolCalling === "direct") {
-    return "Call it directly with its arguments; a failed result is a planning failure."
-  }
-  return "Call it as `return await tools.makina.plan(...)` in Code Mode; an unreturned call yields null, which is not a planning failure."
-}
-
 function planningToolDefinition(
   api: SessionApi,
   planning: Planning,
@@ -1265,7 +1258,7 @@ function planningToolDefinition(
 ): MakinaTool {
   return {
     name: "plan",
-    description: `Main-chat planning control: discover high-level decomposition, then author the agreed plans on one committed branch through nested, concurrency-limited packet authors and scoped independent architect reviews; bound plan architects alone may request packet authors, packet retirements or checkpoints; never approves or implements. ${planCallingNote(toolCalling)}`,
+    description: `Main-chat planning control: discover high-level decomposition, then author the agreed plans on one committed branch through nested, concurrency-limited packet authors and scoped independent architect reviews; bound plan architects alone may request packet authors, packet retirements or checkpoints; never approves or implements. ${planToolCallingNote(toolCalling)}`,
     input: {
       type: "object",
       properties: {

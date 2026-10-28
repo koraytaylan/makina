@@ -14,6 +14,9 @@ export const MAKINA_PERMISSIONS = {
   validatePlan: "makina_validate_plan",
 } as const
 
+/** The name of one core tool permission, keyed by MAKINA_PERMISSIONS. */
+export type MakinaPermissionName = (typeof MAKINA_PERMISSIONS)[keyof typeof MAKINA_PERMISSIONS]
+
 /** The tool namespace shared by every Makina tool registration, so each registrar declares it identically. */
 export const MAKINA_TOOL_NAMESPACE = {
   name: "makina",

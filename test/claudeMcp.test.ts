@@ -169,6 +169,6 @@ test("tools/list returns exactly the registered definitions with their input sch
 
 test("duplicate tool names are refused when the protocol is built", () => {
   expect(() => harness({ tools: [fixtureTool("same"), fixtureTool("same")] })).toThrow(
-    "duplicate MCP tool name: same",
+    "MCP tool same is already registered",
   )
 })

@@ -3,7 +3,7 @@
  * signatures, so they change only together with their callers.
  */
 
-import type { MAKINA_PERMISSIONS } from "../permissions.ts"
+import type { MakinaPermissionName } from "../permissions.ts"
 import type { MakinaCommand, MakinaHost, MakinaSetupOptions, MakinaTool } from "../plugin.ts"
 import type {
   HostCommandEntry,
@@ -77,9 +77,6 @@ export function mcpTextResult(text: string, isError: boolean): McpToolCallResult
   return { content: [{ type: "text", text }], isError }
 }
 
-/** Permission key of a core tool mapped to the model-facing MCP name. */
-export type ClaudePermissionName = (typeof MAKINA_PERMISSIONS)[keyof typeof MAKINA_PERMISSIONS]
-
 /** Engine configuration read from the launch environment and injected for tests. */
 export interface ClaudeEngineConfig {
   /** CLAUDE_PROJECT_DIR: the launch directory, not the git root. */
@@ -112,7 +109,7 @@ export type CreateClaudeHost = (config: ClaudeEngineConfig) => ClaudeHostParts
 export type ToMcpTool = (tool: MakinaTool) => McpToolDefinition
 
 /** Maps a core permission name to the model-facing MCP tool name. */
-export type McpToolNameOf = (permission: ClaudePermissionName) => string
+export type McpToolNameOf = (permission: MakinaPermissionName) => string
 
 /** Bridge queue owned by the engine; process-wide state lives in reloadSafeRegistry. */
 export interface BridgeQueue {

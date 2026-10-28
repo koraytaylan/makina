@@ -7,8 +7,8 @@ import type { ToolCalling } from "./types.ts"
 const PLAN_TOOL = bareToolName(MAKINA_PERMISSIONS.plan)
 /** Model-facing name of the verification tool, from the permission registry. */
 const VERIFY_TOOL = bareToolName(MAKINA_PERMISSIONS.verify)
-/** The plan validator carries no permission, so its core name is its model-facing name. */
-const VALIDATE_PLAN_TOOL = "validate_plan"
+/** Model-facing name of the plan validator, from the permission registry. */
+const VALIDATE_PLAN_TOOL = bareToolName(MAKINA_PERMISSIONS.validatePlan)
 
 /** How the model's prompt names one core tool: the bare MCP name on a direct host, the Code Mode member otherwise. */
 function toolCallName(toolCalling: ToolCalling, tool: string): string {
@@ -25,6 +25,14 @@ export function planningAttachments(input: PromptAttachments = {}): PromptAttach
     skills: input.skills?.map((skill) => ({ ...skill, mention: undefined })),
     agents: input.agents?.map((agent) => ({ ...agent, mention: undefined })),
   }
+}
+
+/** The host-specific sentence on how the model calls the planning tool, in its tool description. */
+export function planToolCallingNote(toolCalling: ToolCalling): string {
+  if (toolCalling === "direct") {
+    return "Call it directly with its arguments; a failed result is a planning failure."
+  }
+  return `Call it as \`return await ${toolCallName(toolCalling, PLAN_TOOL)}(...)\` in Code Mode; an unreturned call yields null, which is not a planning failure.`
 }
 
 /** The host-specific rule on calling the planning tool, given to the main-chat orchestrator. */
