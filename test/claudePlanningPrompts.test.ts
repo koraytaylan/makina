@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { PLANNING_BRANCH_PREFIX } from "../src/checkpoint.ts"
 import {
   packetPrompt,
   planAuthorPrompt,
@@ -17,7 +18,7 @@ const PROMPT_BRIEF = { slug: "one", objective: "x", dependsOn: [] }
 
 /** A planning record with the fields the prompts read; only prompt text is checked. */
 const PROMPT_RECORD: PlanningRecord = {
-  branch: "plans/fixture",
+  branch: `${PLANNING_BRANCH_PREFIX}fixture`,
   root: "/fixture",
   directory: "/fixture",
   baseBranch: "main",
