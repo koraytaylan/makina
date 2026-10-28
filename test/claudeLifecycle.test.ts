@@ -3,7 +3,6 @@ import { callCoreTool, startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { MakinaTool } from "../src/plugin.ts"
 import {
   coreHost,
-  deferred,
   emptyInput,
   engineConfig,
   failingDisposeHost,
@@ -15,9 +14,6 @@ import {
 } from "./claudeLifecycleFixtures.ts"
 import { signal } from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
-
-/** Time the successor is given to start while its predecessor still drains. */
-const SUCCESSOR_HOLD_MS = 20
 
 /** The rejection an awaited promise settles with, or a marker error when it resolves. */
 function labelledRejectionOf(work: Promise<unknown>, label: string): Promise<unknown> {
@@ -85,36 +81,33 @@ test("an unload called twice shares one teardown and runs it once", async () => 
   expect(events.filter((event) => event === "queue.close")).toHaveLength(1)
 })
 
-test("a successor for the same project waits until its draining predecessor finishes", async () => {
-  const directory = projectDirectory()
+test("a failed reply write unloads once, aborts the run and rethrows the write failure", async () => {
   const events: string[] = []
-  const gate = deferred()
-  const { queue: predecessorQueue } = fakeQueue(events)
-  const predecessor = await within(
-    startClaudeServer(engineConfig(directory), predecessorQueue, {
-      createHost: () => coreHost(events, gate),
-      serve: serveUntilAborted(),
+  const { queue } = fakeQueue(events)
+  const lifecycle = await within(
+    startClaudeServer(engineConfig(projectDirectory()), queue, {
+      createHost: () => coreHost(events),
+      serve: (_input, output, stop) =>
+        new Promise<void>((resolve) => {
+          stop.addEventListener("abort", () => resolve(), { once: true })
+          output("reply")
+        }),
     }),
     WAIT_LABEL,
   )
-  const predecessorUnload = predecessor.unload()
-  let successorBuilt = false
-  const { queue: successorQueue } = fakeQueue(events)
-  const successor = startClaudeServer(engineConfig(directory), successorQueue, {
-    createHost: () => {
-      successorBuilt = true
-      return coreHost(events)
-    },
-    serve: serveUntilAborted(),
-  })
-  // Bounded hold: the successor must still be waiting while the predecessor's sessions stay open.
-  await new Promise((resolve) => setTimeout(resolve, SUCCESSOR_HOLD_MS))
-  expect(successorBuilt).toBe(false)
-  gate.release()
-  await within(predecessorUnload, "predecessor unload")
-  const started = await within(successor, "successor start")
-  expect(successorBuilt).toBe(true)
-  await within(started.unload(), "successor unload")
+  const error = await labelledRejectionOf(
+    lifecycle.run(
+      emptyInput(),
+      () => {
+        throw new Error("EPIPE")
+      },
+      signal(),
+    ),
+    "run with a failed write",
+  )
+  expect((error as Error).message).toBe("claude server could not write a reply: EPIPE")
+  expect(events.filter((event) => event === "sessions.dispose:start")).toHaveLength(1)
+  expect(events).toContain("queue.close")
 })
 
 test("a failing run keeps its own error when the cleanup also fails", async () => {

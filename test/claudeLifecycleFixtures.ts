@@ -23,20 +23,6 @@ function projectDirectory(): string {
   return `/work/claude-lifecycle-${process.pid}-${projectCounter}`
 }
 
-/** A resolvable gate a test opens to release a held teardown. */
-interface Deferred {
-  readonly promise: Promise<void>
-  readonly release: () => void
-}
-
-function deferred(): Deferred {
-  let release: () => void = () => undefined
-  const promise = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  return { promise, release }
-}
-
 /** A session API whose every call rejects: the lifecycle suites never prompt a model. */
 function inertSessionApi(): SessionApi {
   const refuse = (): Promise<never> => Promise.reject(new Error("session API is not used here"))
@@ -110,24 +96,19 @@ function partsOf(host: MakinaHost): ClaudeHostParts {
   }
 }
 
-/**
- * A core host whose sessions.dispose records its start and end in `events`; `gate`
- * holds the dispose open until released. Its registrations are inert.
- */
-function coreHost(events: string[], gate?: Deferred): ClaudeHostParts {
-  return partsOf(coreMakinaHost(events, gate))
+/** A core host whose sessions.dispose records its start and end in `events`. Its registrations are inert. */
+function coreHost(events: string[]): ClaudeHostParts {
+  return partsOf(coreMakinaHost(events))
 }
 
-function coreMakinaHost(events: string[], gate?: Deferred): MakinaHost {
+function coreMakinaHost(events: string[]): MakinaHost {
   return {
     sessions: {
       api: inertSessionApi(),
-      dispose: async () => {
+      dispose: () => {
         events.push("sessions.dispose:start")
-        if (gate) {
-          await gate.promise
-        }
         events.push("sessions.dispose:end")
+        return Promise.resolve()
       },
     },
     directory: undefined,
@@ -203,12 +184,10 @@ function probeTool(
   }
 }
 
-export type { Deferred }
 export {
   command,
   coreHost,
   coreMakinaHost,
-  deferred,
   emptyInput,
   engineConfig,
   failingDisposeHost,

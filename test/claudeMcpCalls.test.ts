@@ -1,19 +1,8 @@
 import { expect, test } from "bun:test"
-import { mcpTextResult } from "../src/claude/contract.ts"
 import { callCoreTool } from "../src/claude/lifecycle.ts"
-import { type FramedLine, JSON_RPC_ERRORS } from "../src/claude/mcpMessages.ts"
-import type { McpRouter } from "../src/claude/mcpProtocol.ts"
-import { MAX_IN_FLIGHT_REQUESTS, serveMcp } from "../src/claude/mcpServe.ts"
+import { JSON_RPC_ERRORS } from "../src/claude/mcpMessages.ts"
 import type { MakinaTool } from "../src/plugin.ts"
-import {
-  fixtureTool,
-  type HarnessToolOutput,
-  harness,
-  INITIALIZE,
-  initialize,
-  POLL_ATTEMPTS,
-  signal,
-} from "./claudeMcpHarness.ts"
+import { harness, heldCalls, initialize, POLL_ATTEMPTS, signal } from "./claudeMcpHarness.ts"
 import { pollUntil, within } from "./timing.ts"
 
 const POLL_INTERVAL_MS = 2
@@ -148,19 +137,6 @@ test("a core tool answer whose framed ok is false is an isError result", async (
   expect(result.isError).toBe(true)
 })
 
-/** A tool body that holds its call until the test releases it, recording each call's signal. */
-function heldCalls() {
-  const releases: Array<() => void> = []
-  const signals: AbortSignal[] = []
-  const callTool = (_name: string, _input: unknown, callSignal: AbortSignal) => {
-    signals.push(callSignal)
-    return new Promise<HarnessToolOutput>((resolve) => {
-      releases.push(() => resolve({ content: "done" }))
-    })
-  }
-  return { callTool, releases, signals }
-}
-
 test("a cancelled tools/call is aborted and owes no response", async () => {
   const aborted: boolean[] = []
   const h = harness({
@@ -239,55 +215,4 @@ test("a request reusing the id of one still in flight is refused, and the first 
       result: { content: [{ type: "text", text: "done" }], isError: false },
     }),
   )
-})
-
-test("the serve loop reads a line only once a slot of the in-flight cap is free", async () => {
-  const held = heldCalls()
-  const router: McpRouter = {
-    list: () => [fixtureTool("echo")],
-    call: (name, args, callSignal) =>
-      held
-        .callTool(name, args, callSignal)
-        .then((output) => mcpTextResult(output.content, output.isError === true)),
-  }
-  let pulled = 0
-  const queue = [
-    INITIALIZE,
-    ...Array.from(
-      { length: MAX_IN_FLIGHT_REQUESTS + 1 },
-      (_, index) =>
-        `{"jsonrpc":"2.0","id":${index + 1},"method":"tools/call","params":{"name":"echo"}}`,
-    ),
-  ]
-  const lines: AsyncIterable<FramedLine> = {
-    [Symbol.asyncIterator]: () => ({
-      next: () => {
-        pulled += 1
-        const text = queue.shift()
-        if (text === undefined) {
-          return Promise.resolve({ done: true, value: undefined })
-        }
-        return Promise.resolve({ done: false, value: { kind: "line", text } })
-      },
-    }),
-  }
-  const replies: string[] = []
-  const serving = serveMcp(lines, (line) => replies.push(line), signal(), router)
-  const full = await pollUntil(() => held.signals.length === MAX_IN_FLIGHT_REQUESTS, {
-    attempts: POLL_ATTEMPTS,
-    intervalMs: POLL_INTERVAL_MS,
-  })
-  expect(full).toBe(true)
-  expect(pulled).toBe(MAX_IN_FLIGHT_REQUESTS + 1)
-  held.releases[0]?.()
-  const admitted = await pollUntil(() => held.signals.length === MAX_IN_FLIGHT_REQUESTS + 1, {
-    attempts: POLL_ATTEMPTS,
-    intervalMs: POLL_INTERVAL_MS,
-  })
-  expect(admitted).toBe(true)
-  for (const release of held.releases) {
-    release()
-  }
-  await within(serving, "serve loop")
-  expect(replies).toHaveLength(MAX_IN_FLIGHT_REQUESTS + 2)
 })

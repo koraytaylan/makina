@@ -1,28 +1,17 @@
 /**
- * The MCP stdio loop: reads framed lines, serves each through the protocol with a bounded
- * number of requests in flight, and writes every response as its request settles.
+ * The MCP stdio loop: reads framed lines without waiting on in-flight work, serves each
+ * through the protocol, and writes every response as its request settles. Admission of
+ * calls is the router's concern, so a cancellation or input end is applied as soon as read.
  */
 
 import { errorMessage } from "../errorMessage.ts"
 import type { FramedLine } from "./mcpMessages.ts"
 import { createMcpProtocol, ENGINE_SERVER_INFO, type McpRouter } from "./mcpProtocol.ts"
 
-/** Requests served at once; reading the next line waits for a slot, so core calls and memory stay bounded. */
-const MAX_IN_FLIGHT_REQUESTS = 16
-
-/** Resolves once fewer than MAX_IN_FLIGHT_REQUESTS requests are pending, at once when there is room. */
-function freeSlot(pending: ReadonlySet<Promise<void>>): Promise<unknown> {
-  if (pending.size < MAX_IN_FLIGHT_REQUESTS) {
-    return Promise.resolve()
-  }
-  return Promise.race(pending)
-}
-
 /**
- * Serves MCP over framed input until the input ends or `signal` aborts, writing each
- * response as soon as its request resolves. At most MAX_IN_FLIGHT_REQUESTS run at once:
- * the next line is read only once a slot is free. Responses still in flight when the loop
- * stops are awaited before it returns; the caller aborts the work it must not finish.
+ * Serves MCP over framed input until the input ends, `signal` aborts or a write fails, writing
+ * each response as soon as its request resolves. Responses still in flight when the loop stops
+ * are awaited before it returns; the caller aborts the work it must not finish.
  */
 function serveMcp(
   input: AsyncIterable<FramedLine>,
@@ -38,19 +27,24 @@ function serveMcp(
   const pending = new Set<Promise<void>>()
   const lines = input[Symbol.asyncIterator]()
   let failure: { readonly error: unknown } | undefined
+  const fail = (error: unknown): void => {
+    failure ??= { error }
+  }
+  const writeReply = (reply: string): void => {
+    try {
+      output(reply)
+    } catch (error) {
+      fail(error)
+    }
+  }
   const start = (line: FramedLine): void => {
     const task: Promise<void> = protocol
       .handle(line)
-      .then(
-        (reply) => {
-          if (reply !== undefined) {
-            output(reply)
-          }
-        },
-        (error: unknown) => {
-          failure ??= { error }
-        },
-      )
+      .then((reply) => {
+        if (reply !== undefined) {
+          writeReply(reply)
+        }
+      }, fail)
       .finally(() => pending.delete(task))
     pending.add(task)
   }
@@ -66,13 +60,12 @@ function serveMcp(
     }
     // Callback-driven rather than a loop, so no promise chain grows with the number of lines.
     const readNext = (): void => {
-      const slot = freeSlot(pending)
-      slot
-        .then(() => lines.next())
+      lines
+        .next()
         .then((step) => {
           if (step.done === true) {
             drain()
-          } else if (signal.aborted) {
+          } else if (signal.aborted || failure !== undefined) {
             drain()
             return lines.return?.()
           } else {
@@ -86,4 +79,4 @@ function serveMcp(
   })
 }
 
-export { MAX_IN_FLIGHT_REQUESTS, serveMcp }
+export { serveMcp }

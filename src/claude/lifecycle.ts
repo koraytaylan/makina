@@ -7,8 +7,7 @@
 import { timingSafeEqual } from "node:crypto"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
 import { asRefusal, errorMessage, isRefusal } from "../errorMessage.ts"
-import { reloadSafeRegistry } from "../hostRegistry.ts"
-import { ignoreRejection, noop } from "../noop.ts"
+import { ignoreRejection } from "../noop.ts"
 import { type MakinaTool, startMakina } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
 import {
@@ -22,6 +21,7 @@ import {
   parseHostPollArguments,
   parseHostReplyArguments,
 } from "./bridgeProtocol.ts"
+import { type CallAdmission, createCallAdmission } from "./callAdmission.ts"
 import {
   type BridgeQueue,
   type ClaudeEngineConfig,
@@ -45,6 +45,8 @@ const SERVER_CLEANUP_LABEL = "claude server"
 const UNAUTHORIZED_MESSAGE = "bridge token missing or wrong"
 /** Refusal text of a core tool call made before the host reported a session id. */
 const NO_SESSION_MESSAGE = "no Claude Code session id for this tool call"
+/** Refusal text of a call whose lane is at its in-flight limit; the caller retries once one settles. */
+const LANE_FULL_MESSAGE = "too many calls to this tool are in flight; retry once one settles"
 
 /** Everything a server lifecycle needs beyond the config and the bridge queue. */
 interface ClaudeServerDeps {
@@ -195,19 +197,52 @@ async function routeCall(
   return mcpTextResult(JSON.stringify(result), !result.ok)
 }
 
+/** The state a server's router reads: its config, host parts, bridge context and call admission. */
+interface RouterContext {
+  readonly config: ClaudeEngineConfig
+  readonly parts: ClaudeHostParts
+  readonly bridge: BridgeContext
+  readonly admission: CallAdmission
+}
+
 /**
- * Load Makina for one Claude Code session and return its lifecycle. A successor
- * for a project directory waits for that directory's unloaded predecessor to
- * finish draining before it builds its host. A failed startup releases the queue.
+ * The router one stdio loop serves through. A core call stops when the engine stops or the client
+ * cancels that call, whichever comes first; a call whose lane is full is refused at once, so
+ * reading the input never waits on it.
+ */
+function serverRouter(context: RouterContext, stop: AbortSignal): McpRouter {
+  const { config, parts, bridge, admission } = context
+  return {
+    list: () => [...BRIDGE_TOOL_DEFINITIONS, ...parts.tools().map(toMcpTool)],
+    call: async (name, args, cancel) => {
+      const release = admission.admit(name)
+      if (release === undefined) {
+        return mcpTextResult(asRefusal(LANE_FULL_MESSAGE), true)
+      }
+      const session: CoreSession = {
+        tools: parts.tools,
+        sessionId: config.sessionId,
+        signal: AbortSignal.any([stop, cancel]),
+      }
+      try {
+        return await routeCall(bridge, session, name, args)
+      } finally {
+        release()
+      }
+    },
+  }
+}
+
+/**
+ * Load Makina for one Claude Code session and return its lifecycle. Each session runs its own
+ * engine process, so a successor waits on the run lock, not on a predecessor's drain. A failed
+ * startup releases the queue.
  */
 async function startClaudeServer(
   config: ClaudeEngineConfig,
   queue: BridgeQueue,
   deps: ClaudeServerDeps,
 ): Promise<ClaudeServerLifecycle> {
-  // Drain promises of unloaded instances per project directory, shared across reloads.
-  const drains = reloadSafeRegistry("claude-server-drains", () => new Map<string, Promise<void>>())
-  await drains.get(config.projectDir)
   let parts: ClaudeHostParts
   let unloadMakina: () => Promise<void>
   try {
@@ -217,35 +252,32 @@ async function startClaudeServer(
     return failAfterCleanup(error, [() => queue.close()], SERVER_CLEANUP_LABEL)
   }
   const bridge: BridgeContext = { token: config.bridgeToken, queue, commands: parts.commands }
-  // A core call stops when the engine stops or the client cancels that call, whichever comes first.
-  const routerFor = (stop: AbortSignal): McpRouter => ({
-    list: () => [...BRIDGE_TOOL_DEFINITIONS, ...parts.tools().map(toMcpTool)],
-    call: (name, args, cancel) => {
-      const session: CoreSession = {
-        tools: parts.tools,
-        sessionId: config.sessionId,
-        signal: AbortSignal.any([stop, cancel]),
-      }
-      return routeCall(bridge, session, name, args)
-    },
-  })
+  const context: RouterContext = { config, parts, bridge, admission: createCallAdmission() }
   // Unload order mirrors plugin.ts: lifetime end, abort, settle, planning, repairs, drain and
   // sessions last (inside unloadMakina); the bridge queue closes last, after the drain's reports.
   let unloading: Promise<void> | undefined
   const unload = (): Promise<void> => {
     if (unloading === undefined) {
       unloading = disposeInOrder([() => unloadMakina(), () => queue.close()], SERVER_CLEANUP_LABEL)
-      drains.set(config.projectDir, unloading.then(noop, noop))
     }
     return unloading
   }
   return {
     run: async (input, output, signal) => {
-      // Input end and the signal both abort in-flight core calls, then unload.
+      // Input end, the signal and a failed write all abort in-flight core calls, then unload once.
       const stop = new AbortController()
       const endInput = (): void => {
         stop.abort()
         ignoreRejection(unload())
+      }
+      let writeFailure: { readonly error: unknown } | undefined
+      const guardedOutput = (line: string): void => {
+        try {
+          output(line)
+        } catch (error) {
+          writeFailure ??= { error }
+          endInput()
+        }
       }
       if (signal.aborted) {
         endInput()
@@ -255,9 +287,9 @@ async function startClaudeServer(
       try {
         await deps.serve(
           untilStopped(input, stop.signal, endInput),
-          output,
+          guardedOutput,
           stop.signal,
-          routerFor(stop.signal),
+          serverRouter(context, stop.signal),
         )
       } catch (error) {
         return failAfterCleanup(error, [unload], SERVER_CLEANUP_LABEL)
@@ -265,6 +297,11 @@ async function startClaudeServer(
         signal.removeEventListener("abort", endInput)
       }
       await unload()
+      if (writeFailure !== undefined) {
+        throw new Error(
+          `claude server could not write a reply: ${errorMessage(writeFailure.error)}`,
+        )
+      }
     },
     unload,
   }

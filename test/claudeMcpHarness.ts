@@ -113,3 +113,16 @@ export function harness(options: Partial<HarnessOptions> = {}): Harness {
 export async function initialize(h: Harness): Promise<void> {
   await h.send(INITIALIZE)
 }
+
+/** A tool body that holds its call until the test releases it, recording each call's signal. */
+export function heldCalls() {
+  const releases: Array<() => void> = []
+  const signals: AbortSignal[] = []
+  const callTool = (_name: string, _input: unknown, callSignal: AbortSignal) => {
+    signals.push(callSignal)
+    return new Promise<HarnessToolOutput>((resolve) => {
+      releases.push(() => resolve({ content: "done" }))
+    })
+  }
+  return { callTool, releases, signals }
+}
