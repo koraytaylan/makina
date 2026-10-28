@@ -12,13 +12,16 @@ const MAX_CORE_CALLS_IN_FLIGHT = 8
 /** host_poll calls held at once; each waits out its bounded poll window. */
 const MAX_POLL_CALLS_IN_FLIGHT = 4
 
-type CallLane = "core" | "poll" | "unbounded"
+/** host_reply and host_status calls at once; each settles at once, so this bounds only a runaway caller. */
+const MAX_BRIDGE_CALLS_IN_FLIGHT = 64
 
-/** The limit of each lane; the unbounded lane holds quick bridge replies and status reads. */
+type CallLane = "core" | "poll" | "bridge"
+
+/** The limit of each lane; the bridge lane keeps quick replies and status reads from queueing behind core work. */
 const LANE_LIMITS: Readonly<Record<CallLane, number>> = {
   core: MAX_CORE_CALLS_IN_FLIGHT,
   poll: MAX_POLL_CALLS_IN_FLIGHT,
-  unbounded: Number.POSITIVE_INFINITY,
+  bridge: MAX_BRIDGE_CALLS_IN_FLIGHT,
 }
 
 /** The lane a tool name is admitted through. */
@@ -27,7 +30,7 @@ function laneOf(name: string): CallLane {
     return "poll"
   }
   if ((BRIDGE_TOOL_NAMES as readonly string[]).includes(name)) {
-    return "unbounded"
+    return "bridge"
   }
   return "core"
 }
@@ -63,4 +66,9 @@ function createCallAdmission(): CallAdmission {
 }
 
 export type { CallAdmission }
-export { createCallAdmission }
+export {
+  createCallAdmission,
+  MAX_BRIDGE_CALLS_IN_FLIGHT,
+  MAX_CORE_CALLS_IN_FLIGHT,
+  MAX_POLL_CALLS_IN_FLIGHT,
+}
