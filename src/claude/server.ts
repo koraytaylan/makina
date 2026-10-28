@@ -2,7 +2,7 @@
 /**
  * Stdio entry of the Claude Code engine, the command `.mcp.json` runs for each
  * session. It issues this process's bridge token, then serves MCP over stdin and
- * stdout until input ends or SIGINT arrives; both end in the lifecycle's one unload.
+ * stdout until input ends or a stop signal (SIGINT, SIGTERM, SIGHUP) arrives; both end in the lifecycle's one unload.
  */
 
 import { randomBytes } from "node:crypto"
@@ -21,6 +21,9 @@ import { serveMcp } from "./mcpServe.ts"
 
 /** Length of the random bridge credential in bytes (256 bits as hex). */
 const BRIDGE_TOKEN_BYTES = 32
+
+/** Signals that end the session the way input end does: each one starts the same unload. */
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const
 
 /** Plugin root: this file lives at <root>/src/claude, and the mod reads the credential under the root. */
 const PLUGIN_ROOT = resolve(import.meta.dir, "..", "..")
@@ -48,15 +51,18 @@ async function main(): Promise<void> {
   if (!projectDir) {
     throw new Error("CLAUDE_PROJECT_DIR is not set")
   }
+  const controller = new AbortController()
+  // Installed before startup, so a signal during startup still reaches the one unload that run() starts.
+  // process.on keeps the handler, so a repeated signal joins the unload already in progress.
+  for (const name of STOP_SIGNALS) {
+    process.on(name, () => controller.abort())
+  }
   const bridgeToken = await issueBridgeToken()
   const queue = createBridgeQueue(() => randomBytes(BRIDGE_BOOT_NONCE_BYTES).toString("hex"))
   const lifecycle = await startClaudeServer(engineConfig(projectDir, bridgeToken), queue, {
     createHost: createClaudeHost,
     serve: serveMcp,
   })
-  const controller = new AbortController()
-  // SIGINT aborts the lifecycle; the lifecycle ends the framed input and runs the one unload.
-  process.once("SIGINT", () => controller.abort())
   await lifecycle.run(
     frameChunks(process.stdin),
     (line) => process.stdout.write(`${line}\n`),
