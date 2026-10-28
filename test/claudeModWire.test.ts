@@ -48,7 +48,6 @@ function hookContext(polls: readonly Json[], credentialFile = `${MOD_TEST_TOKEN}
           },
         }
       },
-      sleep: () => Promise.resolve(),
     },
     mcp: {
       call: (server: string, tool: string, args: Json) => {

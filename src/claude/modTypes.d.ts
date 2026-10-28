@@ -34,10 +34,9 @@ export interface ModTimer {
   cancel: () => void
 }
 
-/** Clock services: `after` schedules a callback, `sleep` resolves after a delay. */
+/** Clock services: `after` schedules a callback. */
 export interface ModClock {
   after: (ms: number, fn: () => void) => ModTimer
-  sleep: (ms: number) => Promise<void>
 }
 
 /** Plugin identity: the manifest name and the plugin's own folder. */
@@ -73,7 +72,6 @@ export interface ModHookContext {
 /** Who issued a tool call: the plugin that owns the tool, or the core engine for model calls. */
 export interface ModOrigin {
   readonly plugin: string
-  readonly tier?: string
 }
 
 /** Continues the hook chain; `origin` is present on tool.call only. */
