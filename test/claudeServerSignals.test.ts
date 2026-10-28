@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
+import type { Subprocess } from "bun"
 import { BRIDGE_POLL_WAIT_MS, BRIDGE_TOKEN_RELATIVE_PATH } from "../src/claude/bridgeProtocol.ts"
 import { MCP_PROTOCOL_VERSIONS } from "../src/claude/mcpProtocol.ts"
 import { PLUGIN_ROOT } from "../src/claude/server.ts"
@@ -53,7 +54,7 @@ async function replyWithId(
 }
 
 /** Writes one JSON-RPC message to the server's stdin. */
-function sender(server: ReturnType<typeof Bun.spawn>): (message: unknown) => void {
+function sender(server: Subprocess<"pipe", "pipe", "ignore">): (message: unknown) => void {
   return (message) => {
     server.stdin.write(`${JSON.stringify(message)}\n`)
     server.stdin.flush()
