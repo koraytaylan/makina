@@ -84,8 +84,8 @@ function refusedSessionMethod(method: string): Promise<never> {
 
 /**
  * The session adapter of this engine. Only the lookup of its own session's
- * location works: startup auto-resume reads it to decide whether this instance
- * hosts a saved run. Every other method refuses with its name.
+ * location works, which session-bound tool calls read. Every other method
+ * refuses with its name, so the engine cannot drive a role session yet.
  */
 function claudeSessionApi(config: ClaudeEngineConfig, directory: string): SessionApi {
   return {
@@ -158,6 +158,8 @@ function createClaudeHost(config: ClaudeEngineConfig): ClaudeHostParts {
   const host: MakinaHost = {
     sessions: { api: claudeSessionApi(config, directory), dispose: () => Promise.resolve() },
     directory,
+    // Until role sessions exist, startup must not adopt or resume a run it cannot drive.
+    resumesSavedRuns: false,
     // The model calls plugin tools directly over MCP, with no Code Mode wrapper.
     toolCalling: "direct",
     modelExists: claudeModelLookup,

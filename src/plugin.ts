@@ -152,6 +152,11 @@ export interface MakinaHost {
   readonly registerCommands: (commands: readonly MakinaCommand[]) => Promise<unknown>
   /** Move the invoking session into an initialized checkout; absent, `/makina-init` refuses first. */
   readonly moveSession?: (sessionId: string, directory: string) => Promise<void>
+  /**
+   * Whether startup may adopt and resume saved runs. A host whose session API cannot create or
+   * prompt role sessions sets this false, so it never takes over a run it cannot drive; undefined means true.
+   */
+  readonly resumesSavedRuns?: boolean
   /** Keep a background run's invoking location loaded until the returned release settles. */
   readonly keepRunLocationLoaded?: (
     run: Pick<RunDependencies, "invokingSessionID" | "log" | "plan">,
@@ -260,15 +265,9 @@ export async function startMakina(
       PLUGIN_CLEANUP_LABEL,
     )
   }
-  ignoreRejection(
-    lifetime.hold(
-      autoResumeInterruptedRuns({
-        ...workflows,
-        directory: host.directory,
-        lockWait: autoResumeLockWait,
-      }).catch((error) => log(`makina auto-resume failed: ${errorMessage(error)}`)),
-    ),
-  )
+  if (host.resumesSavedRuns !== false) {
+    holdAutoResume({ ...workflows, directory: host.directory, lockWait: autoResumeLockWait }, log)
+  }
   return async () => {
     lifetime.end()
     // Only this instance's runs; another location's instance keeps owning its own.
@@ -287,6 +286,17 @@ export async function startMakina(
       PLUGIN_CLEANUP_LABEL,
     )
   }
+}
+
+/** Hold one startup auto-resume pass for the instance's lifetime; its failure is logged, never rejected. */
+function holdAutoResume(scope: AutoResumeScope, log: Log): void {
+  ignoreRejection(
+    scope.lifetime.hold(
+      autoResumeInterruptedRuns(scope).catch((error) =>
+        log(`makina auto-resume failed: ${errorMessage(error)}`),
+      ),
+    ),
+  )
 }
 
 /**
