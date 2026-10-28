@@ -28,19 +28,10 @@ const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const
 /** Plugin root: this file lives at <root>/src/claude, and the mod reads the credential under the root. */
 const PLUGIN_ROOT = resolve(import.meta.dir, "..", "..")
 
-/**
- * Environment variable that moves where this process writes its bridge credential, for tests that
- * must not touch a live plugin root. Unset in production, where the credential lives under the root.
- */
-const BRIDGE_CREDENTIAL_ROOT_VARIABLE = "MAKINA_BRIDGE_CREDENTIAL_ROOT"
-
 /** Generate and persist this process's bridge token under the credential root, replacing any earlier one. */
-async function issueBridgeToken(): Promise<string> {
+async function issueBridgeToken(credentialRoot: string): Promise<string> {
   const token = randomBytes(BRIDGE_TOKEN_BYTES).toString("hex")
-  const path = join(
-    Bun.env[BRIDGE_CREDENTIAL_ROOT_VARIABLE] || PLUGIN_ROOT,
-    BRIDGE_TOKEN_RELATIVE_PATH,
-  )
+  const path = join(credentialRoot, BRIDGE_TOKEN_RELATIVE_PATH)
   await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   await writeFileAtomic(path, token, { mode: PRIVATE_FILE_MODE })
   return token
@@ -55,7 +46,11 @@ function engineConfig(projectDir: string, bridgeToken: string): ClaudeEngineConf
   }
 }
 
-async function main(): Promise<void> {
+/**
+ * Serves one session with the bridge credential written under `credentialRoot`. The production entry
+ * passes PLUGIN_ROOT; tests pass a scratch root through their own entry, never through the environment.
+ */
+async function serveSession(credentialRoot: string): Promise<void> {
   const projectDir = Bun.env.CLAUDE_PROJECT_DIR
   if (!projectDir) {
     throw new Error("CLAUDE_PROJECT_DIR is not set")
@@ -66,7 +61,7 @@ async function main(): Promise<void> {
   for (const name of STOP_SIGNALS) {
     process.on(name, () => controller.abort())
   }
-  const bridgeToken = await issueBridgeToken()
+  const bridgeToken = await issueBridgeToken(credentialRoot)
   const queue = createBridgeQueue(() => randomBytes(BRIDGE_BOOT_NONCE_BYTES).toString("hex"))
   const lifecycle = await startClaudeServer(engineConfig(projectDir, bridgeToken), queue, {
     createHost: createClaudeHost,
@@ -82,10 +77,15 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) {
-  main().catch((error: unknown) => {
+  runSession(PLUGIN_ROOT)
+}
+
+/** Runs serveSession and reports a startup failure on stderr with a non-zero exit. */
+export function runSession(credentialRoot: string): void {
+  serveSession(credentialRoot).catch((error: unknown) => {
     process.stderr.write(`makina claude server failed: ${errorMessage(error)}\n`)
     process.exitCode = 1
   })
 }
 
-export { BRIDGE_CREDENTIAL_ROOT_VARIABLE, PLUGIN_ROOT }
+export { PLUGIN_ROOT }

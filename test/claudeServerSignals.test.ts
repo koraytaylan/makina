@@ -4,22 +4,22 @@ import { join } from "node:path"
 import process from "node:process"
 import { BRIDGE_POLL_WAIT_MS, BRIDGE_TOKEN_RELATIVE_PATH } from "../src/claude/bridgeProtocol.ts"
 import { MCP_PROTOCOL_VERSIONS } from "../src/claude/mcpProtocol.ts"
-import { BRIDGE_CREDENTIAL_ROOT_VARIABLE, PLUGIN_ROOT } from "../src/claude/server.ts"
+import { PLUGIN_ROOT } from "../src/claude/server.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
-const SERVER_ENTRY = join(PLUGIN_ROOT, "src", "claude", "server.ts")
-const scratch = scratchDirectories("claude-signal-")
-
-/** Time the held host_poll is given to reach the server before the signal arrives. */
-const HOLD_SETTLE_MS = 300
-/** Bound on the first reply the probe waits for, so a hung server fails instead of stalling. */
+const SERVER_ENTRY = join(PLUGIN_ROOT, "test", "claudeServerEntry.ts")
+/** Environment variable the test entry reads for its scratch credential root. */
+const CREDENTIAL_ROOT_VARIABLE = "MAKINA_TEST_CREDENTIAL_ROOT"
+/** Bound on every reply and exit the probe waits for, so a hung server fails instead of stalling. */
 const REPLY_TIMEOUT_MS = 10_000
 const PROJECT_DIR_VARIABLE = "CLAUDE_PROJECT_DIR"
 const SESSION_VARIABLE = "CLAUDE_CODE_SESSION_ID"
 const STATE_HOME_VARIABLE = "XDG_STATE_HOME"
 const INITIALIZE_ID = 1
 const POLL_ID = 2
+const STATUS_ID = 3
+const scratch = scratchDirectories("claude-signal-")
 
 /** Splits a stream of bytes into its newline-terminated lines, as the MCP client reads them. */
 async function* linesOf(stream: ReadableStream<Uint8Array>): AsyncGenerator<string> {
@@ -36,6 +36,30 @@ async function* linesOf(stream: ReadableStream<Uint8Array>): AsyncGenerator<stri
   }
 }
 
+/** Reads replies until the one with `id` arrives, keeping every line read on the way. */
+async function replyWithId(
+  replies: AsyncGenerator<string>,
+  id: number,
+  seen: string[],
+): Promise<void> {
+  const step = await replies.next()
+  if (step.done === true) {
+    throw new Error(`server output ended before reply ${id}`)
+  }
+  seen.push(step.value)
+  if (JSON.parse(step.value).id !== id) {
+    await replyWithId(replies, id, seen)
+  }
+}
+
+/** Writes one JSON-RPC message to the server's stdin. */
+function sender(server: ReturnType<typeof Bun.spawn>): (message: unknown) => void {
+  return (message) => {
+    server.stdin.write(`${JSON.stringify(message)}\n`)
+    server.stdin.flush()
+  }
+}
+
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   test(`${signal} unloads a served session: a held host_poll is answered closed and the server exits 0`, async () => {
     const project = await scratch()
@@ -47,17 +71,14 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
         [PROJECT_DIR_VARIABLE]: project,
         [SESSION_VARIABLE]: "signal-session",
         [STATE_HOME_VARIABLE]: stateHome,
-        [BRIDGE_CREDENTIAL_ROOT_VARIABLE]: credentialRoot,
+        [CREDENTIAL_ROOT_VARIABLE]: credentialRoot,
       },
       stdin: "pipe",
       stdout: "pipe",
       stderr: "ignore",
     })
     const replies = linesOf(server.stdout)
-    const send = (message: unknown): void => {
-      server.stdin.write(`${JSON.stringify(message)}\n`)
-      server.stdin.flush()
-    }
+    const send = sender(server)
     send({
       jsonrpc: "2.0",
       id: INITIALIZE_ID,
@@ -76,14 +97,26 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
         arguments: { waitMs: BRIDGE_POLL_WAIT_MS, loopId: "signal-loop", token },
       },
     })
-    await Bun.sleep(HOLD_SETTLE_MS)
-    server.kill(signal)
+    // Stdin is read in order, so the status reply proves the poll line was read before the signal.
+    send({
+      jsonrpc: "2.0",
+      id: STATUS_ID,
+      method: "tools/call",
+      params: { name: "host_status", arguments: { token } },
+    })
     const answered: string[] = []
-    for await (const line of replies) {
-      answered.push(line)
-    }
-    expect(await server.exited).toBe(0)
+    await within(replyWithId(replies, STATUS_ID, answered), "status reply", REPLY_TIMEOUT_MS)
+    server.kill(signal)
+    await within(drain(replies, answered), "replies after the signal", REPLY_TIMEOUT_MS)
+    expect(await within(server.exited, "server exit", REPLY_TIMEOUT_MS)).toBe(0)
     const poll = answered.map((line) => JSON.parse(line)).find((reply) => reply.id === POLL_ID)
     expect(JSON.parse(poll.result.content[0].text)).toMatchObject({ ok: true, closed: true })
   })
+}
+
+/** Collects every remaining reply line until the server closes its output. */
+async function drain(replies: AsyncGenerator<string>, into: string[]): Promise<void> {
+  for await (const line of replies) {
+    into.push(line)
+  }
 }
