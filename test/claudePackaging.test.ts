@@ -40,7 +40,6 @@ async function modGraph(): Promise<{ readonly files: string[]; readonly external
   const result = await Bun.build({
     entrypoints: [join(ROOT, MOD_ENTRY)],
     target: "bun",
-    write: false,
     metafile: true,
   })
   if (!result.success || result.metafile === undefined) {
