@@ -24,8 +24,8 @@ import { PERMISSION_MODULUS, parseFactoryConfig } from "../src/config.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { commitAll, gitOk, gitOkWithInput, revParse } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
+import { setupMakina } from "../src/opencode/plugin.ts"
 import { loadPlan, withFrontmatter } from "../src/plan.ts"
-import { setupMakina } from "../src/plugin.ts"
 import {
   preserveIntegrationEdits,
   recoverFactoryRun,

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { commitAll, gitOk } from "../src/git.ts"
-import { setupMakina } from "../src/plugin.ts"
+import { setupMakina } from "../src/opencode/plugin.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 

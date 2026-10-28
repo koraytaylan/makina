@@ -5,6 +5,8 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { SessionContext, SessionPrompt } from "@opencode/plugin/promise/session"
 import type { ShellCreateBefore } from "@opencode/plugin/promise/shell"
 import type { Info, ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
+import type { MakinaHost, MakinaTool } from "../src/plugin.ts"
+import type { SessionApi } from "../src/sessions.ts"
 
 const SHELL_TIMEOUT_MS = 10_000
 type MutableTool = { -readonly [Key in keyof Info]: Info[Key] }
@@ -166,6 +168,39 @@ export function pluginRegistry<T extends { name: string } = Info>(base: Record<s
     },
   } as unknown as PluginContext
   return { context, tools, commands, namespaces }
+}
+
+/** A command as the core hands it to its host. */
+type MakinaCommand = Parameters<MakinaHost["registerCommands"]>[0][number]
+
+/**
+ * A minimal core host over `api` that can neither move a session nor keep a
+ * location loaded; it records every tool and command registration in order.
+ */
+export function makinaHost(api: SessionApi, directory: string) {
+  const registrations: string[] = []
+  const tools = new Map<string, MakinaTool>()
+  const commands = new Map<string, MakinaCommand>()
+  const host: MakinaHost = {
+    sessions: { api, dispose: () => Promise.resolve() },
+    directory,
+    modelExists: () => Promise.resolve(true),
+    registerTools: (definitions) => {
+      for (const tool of definitions) {
+        registrations.push(`tool ${tool.name}`)
+        tools.set(tool.name, tool)
+      }
+      return Promise.resolve({ dispose: () => Promise.resolve() })
+    },
+    registerCommands: (definitions) => {
+      for (const command of definitions) {
+        registrations.push(`command ${command.name}`)
+        commands.set(command.name, command)
+      }
+      return Promise.resolve()
+    },
+  }
+  return { host, registrations, tools, commands }
 }
 
 /** Execute `command` through the (possibly wrapped) native shell tool as session `sessionId`. */

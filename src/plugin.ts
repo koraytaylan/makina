@@ -1,10 +1,6 @@
 import { realpath } from "node:fs/promises"
 import { basename, isAbsolute, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import type { CommandEditor, CommandInvocation } from "@opencode/plugin/promise/command"
-import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
-import type { Registration } from "@opencode/plugin/promise/registration"
-import type { ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
 import { type ApprovalControl, startApprovalControl } from "./approvalControl.ts"
 import { approvePlan, preselectLegacyDraft, startPlanAuthor } from "./author.ts"
 import {
@@ -61,9 +57,6 @@ import { owningCheckoutRoot, repositoryRoot, tryRepositoryRoot } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { initializeMakina } from "./init.ts"
 import { ignoreRejection, noop } from "./noop.ts"
-import { moveInitializedSession } from "./opencode/initSession.ts"
-import { anchorTitle, startLocationAnchor } from "./opencode/locationAnchor.ts"
-import { MAKINA_TOOL_NAMESPACE, pluginSessions } from "./opencode/pluginSessions.ts"
 import {
   approveCommandPrefixPattern,
   commandArgument,
@@ -90,25 +83,64 @@ import { isFatalRunFault, repairUntilResumed, type SelfRepairAdmission } from ".
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import {
   admitSessionPrompt,
-  boundedHostRequest,
-  HOST_REQUEST_TIMEOUT_MS,
+  type CommandRequest,
   notifier,
-  parseModelRef,
   type SessionApi,
   sessionCheckoutRoot,
   sessionLocation,
   startActivityHeartbeat,
 } from "./sessions.ts"
 import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
-import {
-  type Checkpoint,
-  type FactoryConfig,
-  LAND_STRATEGIES,
-  type ModelRef,
-  type Plan,
-} from "./types.ts"
+import { type Checkpoint, type FactoryConfig, LAND_STRATEGIES, type Plan } from "./types.ts"
 
-type Log = (message: string) => void
+/** A plugin log sink. */
+export type Log = (message: string) => void
+
+/** One model-facing tool; the host adds its namespace and permission wiring. */
+export interface MakinaTool {
+  readonly name: string
+  readonly description: string
+  /** JSON Schema of the tool's input. */
+  readonly input: Readonly<Record<string, unknown>>
+  /** Absent for a tool every role may call. */
+  readonly permission?: (typeof MAKINA_PERMISSIONS)[keyof typeof MAKINA_PERMISSIONS]
+  readonly execute: (input: unknown, execution: ToolExecution) => Promise<{ content: string }>
+}
+
+/** The calling session, its cancellation, and optional host progress for one tool call. */
+type ToolExecution = Pick<CommandRequest, "sessionID"> & {
+  readonly signal: AbortSignal
+  readonly progress?: (update: Record<string, unknown>) => Promise<void>
+}
+
+/** One slash command. */
+interface MakinaCommand {
+  readonly name: string
+  readonly description: string
+  readonly execute: (request: CommandRequest) => Promise<void>
+}
+
+/** What one host instance gives the core. */
+export interface MakinaHost {
+  /** Session adapter, disposed last on unload, after every background run drained. */
+  readonly sessions: { readonly api: SessionApi; readonly dispose: () => Promise<void> }
+  /** Directory this instance loaded for, read when needed; undefined skips auto-resume. */
+  readonly directory: string | undefined
+  /** Bounded, fail-closed catalog check of one model reference. */
+  readonly modelExists: ReadinessModelLookup
+  /** Install the tools in order; the returned dispose removes them. */
+  readonly registerTools: (
+    tools: readonly MakinaTool[],
+  ) => Promise<{ dispose: () => Promise<void> }>
+  readonly registerCommands: (commands: readonly MakinaCommand[]) => Promise<unknown>
+  /** Move the invoking session into an initialized checkout; absent, `/makina-init` refuses first. */
+  readonly moveSession?: (sessionId: string, directory: string) => Promise<void>
+  /** Keep a background run's invoking location loaded until the returned release settles. */
+  readonly keepRunLocationLoaded?: (
+    run: Pick<RunDependencies, "invokingSessionID" | "log" | "plan">,
+  ) => () => Promise<void>
+}
+
 /** Leading word of a failed run's report. */
 const FAILED_REPORT_PREFIX = "failed: "
 
@@ -172,26 +204,33 @@ function autoResumeGuard(): Set<string> {
   return reloadSafeRegistry("auto-resumes", () => new Set<string>())
 }
 
-/** Install the server-side tools and commands exposed by the Makina plugin. */
-export async function setupMakina(
-  context: PluginContext,
+/**
+ * Install Makina's tools and commands on `host`, then auto-resume its
+ * interrupted runs; the returned unload aborts and drains this instance's work.
+ */
+export async function startMakina(
+  host: MakinaHost,
   options: MakinaSetupOptions = {},
 ): Promise<() => Promise<void>> {
-  const sessions = await pluginSessions(context)
+  const { sessions, modelExists } = host
   const api = sessions.api
   const { autoResumeLockWait = DEFAULT_LOCK_WAIT } = options
   const log: Log = options.log ?? appendDiagnostic
-  // One stateless catalog lookup shared by planning, repair and every factory admission.
-  const lookup = modelLookup(context)
-  const modelExists: ReadinessModelLookup = (model, root, signal) =>
-    lookup(parseModelRef(model), root, signal)
   const repairs = new RepairAgents(api, modelExists)
   const planning = new Planning(api, modelExists, log)
   // Unload aborts pending admissions and deferred auto-resume waits, then waits for them.
   const lifetime = new PluginLifetime()
-  const workflows = { api, log, modelExists, repairs, planning, lifetime }
+  const workflows: PluginWorkflows = {
+    api,
+    log,
+    modelExists,
+    repairs,
+    planning,
+    lifetime,
+    keepRunLocationLoaded: host.keepRunLocationLoaded,
+  }
   try {
-    await registerWorkflows(context, workflows)
+    await registerWorkflows(host, workflows)
   } catch (error) {
     // No disposer reaches the host on failure, so release everything built so far here.
     lifetime.end()
@@ -203,7 +242,7 @@ export async function setupMakina(
   }
   ignoreRejection(
     lifetime.hold(
-      autoResumeInterruptedRuns({ context, ...workflows, lockWait: autoResumeLockWait }).catch(
+      autoResumeInterruptedRuns({ host, ...workflows, lockWait: autoResumeLockWait }).catch(
         (error) => log(`makina auto-resume failed: ${errorMessage(error)}`),
       ),
     ),
@@ -234,13 +273,10 @@ export async function setupMakina(
  * failed setup leaves no Makina tool behind.
  * @throws {unknown} The registration failure, or it aggregated with a failed tool removal.
  */
-async function registerWorkflows(
-  context: PluginContext,
-  workflows: PluginWorkflows,
-): Promise<void> {
-  const tools = await registerServerTools(context, workflows)
+async function registerWorkflows(host: MakinaHost, workflows: PluginWorkflows): Promise<void> {
+  const tools = await host.registerTools(makinaTools(workflows))
   try {
-    await registerCommands(context, workflows)
+    await host.registerCommands(makinaCommands(workflows, host))
   } catch (error) {
     return failAfterCleanup(error, [() => tools.dispose()], PLUGIN_CLEANUP_LABEL)
   }
@@ -256,6 +292,8 @@ interface PluginWorkflows {
   planning: Planning
   /** Plugin lifetime; unloading aborts admissions, runs and approval proofs before anything lands. */
   lifetime: PluginLifetime
+  /** The host's location keeper for background runs, required so no supervision path drops it. */
+  keepRunLocationLoaded: MakinaHost["keepRunLocationLoaded"]
 }
 
 /** Bounded backoff an auto-resume spends waiting for an unloaded predecessor's run lock. */
@@ -275,7 +313,7 @@ const DEFAULT_LOCK_WAIT: LockWaitBudget = {
 }
 
 /** Internal setup options; the host entrypoint passes none, so production uses the defaults. */
-interface MakinaSetupOptions {
+export interface MakinaSetupOptions {
   /** Test seam replacing the auto-resume lock-wait budget. */
   autoResumeLockWait?: LockWaitBudget
   /** Test seam observing plugin log lines; the host offers plugins no log API, so it defaults to a no-op. */
@@ -283,8 +321,8 @@ interface MakinaSetupOptions {
 }
 
 interface AutoResumeScope {
-  /** Host context; its location names the checkout scanned for interrupted runs. */
-  context: PluginContext
+  /** The host; its directory names the checkout scanned for interrupted runs. */
+  host: Pick<MakinaHost, "directory">
   api: SessionApi
   /** Shared host catalog lookup for the resumed runs' role models. */
   modelExists: ReadinessModelLookup
@@ -293,6 +331,8 @@ interface AutoResumeScope {
   lifetime: PluginLifetime
   /** Repairs a resumed run that settles failed, as for any background run. */
   repairs: RepairAgents
+  /** Keeps a resumed run's invoking location loaded, as for any background run. */
+  keepRunLocationLoaded: MakinaHost["keepRunLocationLoaded"]
   /** Backoff budget for a predecessor's still-held run lock. */
   lockWait: LockWaitBudget
 }
@@ -307,9 +347,7 @@ interface AutoResumeScope {
  */
 async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> {
   const { log } = scope
-  // Older hosts and fixtures may omit the location even though the type requires it.
-  const location: PluginContext["location"] | undefined = scope.context.location
-  const directory = location?.directory
+  const { directory } = scope.host
   if (!directory) return
   // A folder outside Git cannot own a factory run.
   // A factory worktree location resolves to the checkout that owns its factory state.
@@ -409,18 +447,21 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
 }
 
 /**
- * Whether this plugin instance adopts a marked run. OpenCode disposes a
- * location's plugin instance once that location idles, and the run's anchor
- * keeps only its invoking conversation's location active, so an instance for
- * any other location (such as a task worktree, removed once its task lands)
- * would host the run only until its own location is evicted and unload it
- * again. Only the invoking session's location adopts the run; when that session
- * cannot be read (deleted, or the lookup failed), the checkout root's location
- * does, and an unreadable checkpoint is likewise judged there.
+ * Whether this plugin instance adopts a marked run. A host may unload an idle
+ * instance location, so an instance for any other location (such as a task
+ * worktree, removed once its task lands) would host the run only until its own
+ * location is unloaded and unload it again. Only the invoking session's
+ * location adopts the run; when that session cannot be read (deleted, or the
+ * lookup failed), the checkout root's location does, and an unreadable
+ * checkpoint is likewise judged there.
  */
 async function hostsResume(input: ResumeInput): Promise<boolean> {
   const { api, log, root, slug } = input
-  const directory = await canonicalDirectory(input.context.location.directory)
+  const current = input.host.directory
+  if (!current) {
+    return false
+  }
+  const directory = await canonicalDirectory(current)
   const invoking = await loadCheckpoint(root, slug).then(
     (checkpoint) => checkpoint?.invokingSessionID,
     () => undefined,
@@ -707,10 +748,9 @@ async function startResumedRun(
  * the stop cause and progress, and the auto-resumed run delivers the final
  * report. A delivery failure goes to the plugin's no-op log sink, leaving no
  * trace because the host offers plugins no log API, and never escapes into the run.
- * While the run is unsettled a location anchor keeps its invoking location
- * loaded (see `startLocationAnchor`), because OpenCode unloads an idle location,
- * and with it this run, and a background run has no executing session of its own
- * there; the anchor is released at settlement.
+ * While the run is unsettled the host may keep its invoking location loaded,
+ * since a host may unload an idle instance location and this run with it; that
+ * hold is released before the settlement is reported.
  */
 function deliverRunReport(
   deps: RunDependencies,
@@ -720,20 +760,9 @@ function deliverRunReport(
   const { api, log, root } = deps
   const { relPath: planPath, slug } = deps.plan
   const notify = notifier(api, deps.invokingSessionID)
-  const stopAnchor = startLocationAnchor(api, {
-    parentID: deps.invokingSessionID,
-    title: anchorTitle(slug),
-    onHeld: (sessionId) =>
-      appendDiagnostic(`location anchor ${sessionId} holds the location of ${slug}`),
-    onLost: (message) => appendDiagnostic(`location anchor for ${slug} lost: ${message}`),
-    onFailure: (message) => {
-      appendDiagnostic(`location anchor for ${slug} failed: ${message}`)
-      log(`makina location anchor for ${slug} failed: ${message}`)
-      ignoreRejection(notify.notice(anchorFailureNotice(planPath, message)))
-    },
-  })
+  const releaseLocation = supervision.keepRunLocationLoaded?.(deps) ?? (() => Promise.resolve())
   const settled = async (settlement: RunSettlement): Promise<void> => {
-    await stopAnchor()
+    await releaseLocation()
     if (settlement.repair?.kind === "yielded") {
       return
     }
@@ -768,14 +797,17 @@ function deliverRunReport(
     superviseRun(deps, outcome, supervision)
       .then(settled)
       .catch(async (error: unknown) => {
-        await stopAnchor()
+        await releaseLocation()
         log(`makina background report delivery failed: ${errorMessage(error)}`)
       }),
   )
 }
 
 /** Plugin capabilities that repair a failed run and admit it again. */
-type RunSupervision = Pick<PluginWorkflows, "modelExists" | "lifetime" | "repairs">
+type RunSupervision = Pick<
+  PluginWorkflows,
+  "modelExists" | "lifetime" | "repairs" | "keepRunLocationLoaded"
+>
 
 /**
  * How the automatic repair of a failed run ended without resuming it; `yielded`
@@ -1154,61 +1186,24 @@ async function loadRunTarget(
   }
 }
 
-/**
- * One bounded host catalog lookup shared by planning, repair and factory runs:
- * a model is available only when enabled with the exact provider, id and
- * variant. A failed or timed-out catalog request rethrows naming the outage, so
- * callers fail closed without misreporting it as an unavailable model.
- */
-function modelLookup(
-  context: PluginContext,
-): (ref: ModelRef, directory: string, signal?: AbortSignal) => Promise<boolean> {
-  return async (ref, directory, signal) => {
-    let output: Awaited<ReturnType<PluginContext["model"]["list"]>>
-    try {
-      output = await boundedHostRequest(
-        (requestSignal) =>
-          context.model.list({ location: { directory } }, { signal: requestSignal }),
-        HOST_REQUEST_TIMEOUT_MS,
-        "host model catalog request timed out",
-        signal,
-      )
-    } catch (error) {
-      // Caller cancellation keeps its own error; only host outages are relabelled.
-      if (signal?.aborted) throw error
-      throw new Error(`model catalog lookup failed: ${errorMessage(error)}`, { cause: error })
-    }
-    return output.data.some(
-      (entry) =>
-        entry.enabled &&
-        entry.providerID === ref.providerID &&
-        entry.id === ref.id &&
-        (!ref.variant || entry.variants.some((variant) => variant.id === ref.variant)),
-    )
-  }
-}
-
-function registerServerTools(
-  context: PluginContext,
-  workflows: PluginWorkflows,
-): Promise<Registration> {
+/** Every model-facing tool, in registration order. */
+function makinaTools(workflows: PluginWorkflows): MakinaTool[] {
   const { api, log, planning, repairs } = workflows
-  return context.tool.transform((editor) => {
-    editor.namespace(MAKINA_TOOL_NAMESPACE)
-    addValidatePlanTool(editor, api)
-    addPlanningTool(editor, api, planning)
-    addConfigTool(editor, api, log)
-    addImplementTool(editor, workflows)
-    addTaskTool(editor, api)
-    addRepairTool(editor, api)
-    addRepairFeedbackTool(editor, api, repairs)
-  })
+  return [
+    validatePlanToolDefinition(api),
+    planningToolDefinition(api, planning),
+    configToolDefinition(api, log),
+    implementToolDefinition(workflows),
+    taskToolDefinition(api),
+    repairToolDefinition(api),
+    repairFeedbackToolDefinition(api, repairs),
+  ]
 }
 
 /** Keep a long tool call observable without changing its result or host authority. */
 function withActivity<T>(options: {
   api: SessionApi
-  execution: ToolContext
+  execution: ToolExecution
   text: string
   notify: boolean
   work: () => Promise<T>
@@ -1221,8 +1216,8 @@ function withActivity<T>(options: {
   return work().finally(stop)
 }
 
-function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning): void {
-  editor.add({
+function planningToolDefinition(api: SessionApi, planning: Planning): MakinaTool {
+  return {
     name: "plan",
     description:
       "Main-chat planning control: discover high-level decomposition, then author the agreed plans on one committed branch through nested, concurrency-limited packet authors and scoped independent architect reviews; bound plan architects alone may request packet authors, packet retirements or checkpoints; never approves or implements. Call it as `return await tools.makina.plan(...)` in Code Mode; an unreturned call yields null, which is not a planning failure.",
@@ -1251,7 +1246,7 @@ function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning
       required: ["action"],
       additionalProperties: false,
     },
-    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: MAKINA_PERMISSIONS.plan },
+    permission: MAKINA_PERMISSIONS.plan,
     execute: (input, execution) => {
       const action = (input as { action?: unknown }).action
       const text = planningActivity(action)
@@ -1265,12 +1260,7 @@ function addPlanningTool(editor: ToolEditor, api: SessionApi, planning: Planning
         }),
       )
     },
-  })
-}
-
-/** Why a run's location may unload under it, and what then happens. */
-export function anchorFailureNotice(planPath: string, cause: string): string {
-  return `Makina could not keep this location loaded for ${planPath}: ${cause}. OpenCode unloads a location without executing sessions after its experimental.location_idle_timeout (60 minutes by default), which interrupts the run; it resumes automatically once the location reloads, or never unloads with experimental.location_idle_timeout set to false.`
+  }
 }
 
 /** Heartbeat text for each `makina_plan` action shown while the host works on it. */
@@ -1292,16 +1282,13 @@ function planningActivity(action: unknown): string {
     : PLANNING_ACTIVITY.discover
 }
 
-function addRepairFeedbackTool(editor: ToolEditor, api: SessionApi, repairs: RepairAgents): void {
-  editor.add({
+function repairFeedbackToolDefinition(api: SessionApi, repairs: RepairAgents): MakinaTool {
+  return {
     name: "repair_feedback",
     description:
       "Drive this conversation's repair orchestrator and its nested repair architect and independent review architect loop, returning success only after independent targeted-plan validation; cancels all roles on interruption and retains transcripts, without starting implementation.",
     input: { type: "object", properties: {}, additionalProperties: false },
-    options: {
-      namespace: MAKINA_TOOL_NAMESPACE.name,
-      permission: MAKINA_PERMISSIONS.repairFeedback,
-    },
+    permission: MAKINA_PERMISSIONS.repairFeedback,
     execute: (_input, execution) =>
       guardedToolResult("feedback", () =>
         withActivity({
@@ -1312,11 +1299,11 @@ function addRepairFeedbackTool(editor: ToolEditor, api: SessionApi, repairs: Rep
           work: () => repairs.feedback(execution.sessionID, execution.signal),
         }),
       ),
-  })
+  }
 }
 
-function addRepairTool(editor: ToolEditor, api: SessionApi): void {
-  editor.add({
+function repairToolDefinition(api: SessionApi): MakinaTool {
+  return {
     name: "repair",
     description:
       "Recover a failed or stopped plan's stale factory baseline from the current published plan without starting implementation; locks the run, verifies reachable completion and clean owned checkouts, preserves history and a checkpoint backup, and refuses to discard unlanded implementation.",
@@ -1326,7 +1313,7 @@ function addRepairTool(editor: ToolEditor, api: SessionApi): void {
       required: ["plan"],
       additionalProperties: false,
     },
-    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: MAKINA_PERMISSIONS.repair },
+    permission: MAKINA_PERMISSIONS.repair,
     execute: (rawInput, execution) =>
       // Validation and the session lookup run inside the guard, before the heartbeat starts.
       guardedToolResult("report", async () => {
@@ -1344,11 +1331,11 @@ function addRepairTool(editor: ToolEditor, api: SessionApi): void {
           work: () => recoverFactoryRun(root, plan),
         })
       }),
-  })
+  }
 }
 
-function addValidatePlanTool(editor: ToolEditor, api: SessionApi): void {
-  editor.add({
+function validatePlanToolDefinition(api: SessionApi): MakinaTool {
+  return {
     name: "validate_plan",
     description:
       "Validate plan structure (layout, parsed frontmatter, DAGs, architecture, invariants and grain), including older records needing repair, and report static baseline-source gaps in execution witnesses. This does not execute proofs or certify execution readiness or publication: planning/approval and repair independently validate permissions, saved progress and executable feasibility evidence.",
@@ -1369,16 +1356,15 @@ function addValidatePlanTool(editor: ToolEditor, api: SessionApi): void {
       required: ["path"],
       additionalProperties: false,
     },
-    options: { namespace: MAKINA_TOOL_NAMESPACE.name },
     execute: (input, execution) => validatePlanTool(api, input, execution),
-  })
+  }
 }
 
 /** Resolve a draft path and encode validation issues, including filesystem errors, as tool content. */
 async function validatePlanTool(
   api: SessionApi,
   rawInput: unknown,
-  execution: Pick<ToolContext, "sessionID" | "signal">,
+  execution: Pick<ToolExecution, "sessionID" | "signal">,
 ): Promise<{ content: string }> {
   const input = (rawInput ?? {}) as { path?: unknown; root?: unknown }
   if (typeof input.path !== "string" || input.path.trim() === "") {
@@ -1412,7 +1398,7 @@ async function validatePlanTool(
 async function validationPath(
   api: SessionApi,
   input: { path: string; root?: string },
-  execution: Pick<ToolContext, "sessionID" | "signal">,
+  execution: Pick<ToolExecution, "sessionID" | "signal">,
 ): Promise<string> {
   if (isAbsolute(input.path)) return resolve(input.path)
   if (input.root !== undefined) return resolve(input.root, input.path)
@@ -1438,8 +1424,8 @@ async function staticExecutionReadiness(
   }
 }
 
-function addConfigTool(editor: ToolEditor, api: SessionApi, log: Log): void {
-  editor.add({
+function configToolDefinition(api: SessionApi, log: Log): MakinaTool {
+  return {
     name: "config",
     description:
       "Read or change this session's repository makina factory settings (.makina/factory.toml at the checkout root). action=get returns the parsed config (or its validation error); action=set applies only the provided values — base_branch, land_strategy, and concurrency — validates the result fail-closed, and writes the file only when it parses.",
@@ -1465,9 +1451,9 @@ function addConfigTool(editor: ToolEditor, api: SessionApi, log: Log): void {
       required: ["action"],
       additionalProperties: false,
     },
-    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: MAKINA_PERMISSIONS.config },
+    permission: MAKINA_PERMISSIONS.config,
     execute: (input, execution) => configTool({ api, log }, input, execution),
-  })
+  }
 }
 
 /**
@@ -1479,7 +1465,7 @@ function addConfigTool(editor: ToolEditor, api: SessionApi, log: Log): void {
 async function configTool(
   dependencies: { api: SessionApi; log: Log },
   rawInput: unknown,
-  execution: Pick<ToolContext, "sessionID" | "signal">,
+  execution: Pick<ToolExecution, "sessionID" | "signal">,
 ): Promise<{ content: string }> {
   const input = (rawInput ?? {}) as {
     action?: unknown
@@ -1523,7 +1509,7 @@ async function configTool(
 async function configRoot(
   api: SessionApi,
   supplied: string | undefined,
-  execution: Pick<ToolContext, "sessionID" | "signal">,
+  execution: Pick<ToolExecution, "sessionID" | "signal">,
 ): Promise<string> {
   const root = await sessionCheckoutRoot(api, execution.sessionID, execution.signal)
   if (supplied === undefined) return root
@@ -1606,8 +1592,8 @@ async function guardedToolResult(
   }
 }
 
-function addImplementTool(editor: ToolEditor, dependencies: ImplementDependencies): void {
-  editor.add({
+function implementToolDefinition(dependencies: ImplementDependencies): MakinaTool {
+  return {
     name: "implement",
     description:
       "Execute or resume the requested Makina plan through the host-owned factory: isolated task orchestrators, nested role agents, gates, reviews, and safe landing. Returns after the background run is admitted; the verified final report is delivered to this conversation when the run settles, so a tool or session interruption does not discard landed work or require restarting the run.",
@@ -1623,13 +1609,13 @@ function addImplementTool(editor: ToolEditor, dependencies: ImplementDependencie
       required: ["plan"],
       additionalProperties: false,
     },
-    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: MAKINA_PERMISSIONS.implement },
+    permission: MAKINA_PERMISSIONS.implement,
     execute: (input, execution) => implementTool(dependencies, input, execution),
-  })
+  }
 }
 
-function addTaskTool(editor: ToolEditor, api: SessionApi): void {
-  editor.add({
+function taskToolDefinition(api: SessionApi): MakinaTool {
+  return {
     name: "task",
     description:
       "Task/repair-orchestrator control: advance this caller's bound workflow through its next host-authorized developer, architect, gate, reviewer, or landing stage, spawning and awaiting nested role children; failures guide retries and exhausted developer retries transfer actual work to the architect with full history; action=architect requests a task consultation or deadlocked repair takeover; done=true requires a verified terminal outcome; other sessions cannot use it.",
@@ -1647,7 +1633,7 @@ function addTaskTool(editor: ToolEditor, api: SessionApi): void {
       required: ["action"],
       additionalProperties: false,
     },
-    options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: MAKINA_PERMISSIONS.task },
+    permission: MAKINA_PERMISSIONS.task,
     execute: async (input, execution) =>
       toolResult(
         await withActivity({
@@ -1658,7 +1644,7 @@ function addTaskTool(editor: ToolEditor, api: SessionApi): void {
           work: () => executeTaskAction(execution.sessionID, input, execution.signal),
         }),
       ),
-  })
+  }
 }
 
 /**
@@ -1670,7 +1656,7 @@ const UNFRAMED_INTERRUPTION = `Makina factory report:\n\n${INTERRUPTED_BEFORE_ST
 /** Host capabilities the implementation tool binds to each run. */
 type ImplementDependencies = Pick<
   PluginWorkflows,
-  "modelExists" | "log" | "api" | "lifetime" | "repairs"
+  "modelExists" | "log" | "api" | "lifetime" | "repairs" | "keepRunLocationLoaded"
 >
 
 /**
@@ -1683,7 +1669,7 @@ type ImplementDependencies = Pick<
 async function implementTool(
   dependencies: ImplementDependencies,
   rawInput: unknown,
-  execution: ToolContext,
+  execution: ToolExecution,
 ): Promise<{ content: string }> {
   const { modelExists, log, api, lifetime } = dependencies
   const input = (rawInput ?? {}) as { plan?: unknown }
@@ -1714,7 +1700,7 @@ async function implementTool(
         ),
       )
     }
-    await execution.progress({ status: "running", plan: planPath })
+    await execution.progress?.({ status: "running", plan: planPath })
     const admission = await admitBackgroundRun({
       lifetime,
       modelExists,
@@ -1796,30 +1782,33 @@ function failedStart(error: unknown): { content: string } {
   return { content: `Makina factory failed: ${message}` }
 }
 
-async function registerCommands(context: PluginContext, workflows: PluginWorkflows): Promise<void> {
+/** Every slash command, in registration order. */
+function makinaCommands(workflows: PluginWorkflows, host: MakinaHost): MakinaCommand[] {
   const { api, repairs } = workflows
-  await context.command.transform((editor) => {
-    addInitCommand(editor, context, api)
-    addImplementCommand(editor, api)
-    addPlanCommand(editor, workflows)
-    addApprovalCommand(editor, workflows)
-    addRepairCommand(editor, api, repairs)
-    addStopPlanCommand(editor, api)
-  })
+  return [
+    initCommandDefinition(api, host.moveSession),
+    implementCommandDefinition(api),
+    planCommandDefinition(workflows),
+    approvalCommandDefinition(workflows),
+    repairCommandDefinition(api, repairs),
+    stopPlanCommandDefinition(api),
+  ]
 }
 
-function addInitCommand(editor: CommandEditor, context: PluginContext, api: SessionApi): void {
-  editor.add({
+function initCommandDefinition(
+  api: SessionApi,
+  moveSession: MakinaHost["moveSession"],
+): MakinaCommand {
+  return {
     name: "makina-init",
     description:
       "Initialize this folder or a relative/absolute path, commit the scaffold on develop, and move this session there.",
     execute: async (input) => {
       const folder = commandArgument(input.prompt.text, initCommandPrefixPattern)
       const notify = notifier(api, input.sessionID)
-      const move = api.move?.bind(api)
       let initialized: Awaited<ReturnType<typeof initializeMakina>>
       try {
-        if (!move)
+        if (!moveSession)
           throw new Error("refused: host cannot move this session to the initialized directory")
         initialized = await initializeMakina(await sessionLocation(api, input.sessionID), folder)
       } catch (error) {
@@ -1828,10 +1817,7 @@ function addInitCommand(editor: CommandEditor, context: PluginContext, api: Sess
       }
       // Notices spend no model turn: initialization is complete, or refused, on its own.
       try {
-        await moveInitializedSession({ api, move }, context.event, {
-          sessionId: input.sessionID,
-          directory: initialized.directory,
-        })
+        await moveSession(input.sessionID, initialized.directory)
       } catch (error) {
         // The commit stands: report it with the move blocker, which already names the retained directory.
         await notify.notice(`${initialized.report} Blocker: ${errorMessage(error)}`)
@@ -1841,23 +1827,23 @@ function addInitCommand(editor: CommandEditor, context: PluginContext, api: Sess
         `${initialized.report} Current session moved to ${initialized.directory}.`,
       )
     },
-  })
+  }
 }
 
-function addRepairCommand(editor: CommandEditor, api: SessionApi, repairs: RepairAgents): void {
-  editor.add({
+function repairCommandDefinition(api: SessionApi, repairs: RepairAgents): MakinaCommand {
+  return {
     name: "makina-repair",
     description:
       "Spawn a repair orchestrator that delegates repairs to an architect and independent read-only validation to another architect, then reports the verified outcome here without starting implementation.",
     execute: (input) => repairCommand(api, repairs, input),
-  })
+  }
 }
 
 /** Spawn repair work and hand the invoking conversation feedback coordination without waiting for completion. */
 async function repairCommand(
   api: SessionApi,
   repairs: RepairAgents,
-  input: CommandInvocation,
+  input: CommandRequest,
 ): Promise<void> {
   try {
     const root = await sessionCheckoutRoot(api, input.sessionID)
@@ -1869,17 +1855,17 @@ async function repairCommand(
   }
 }
 
-function addStopPlanCommand(editor: CommandEditor, api: SessionApi): void {
-  editor.add({
+function stopPlanCommandDefinition(api: SessionApi): MakinaCommand {
+  return {
     name: "makina-stop-plan",
     description:
       "Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; interactive /makina-stop without a plan is the TUI kill switch.",
     execute: (input) => stopPlanCommand(api, input),
-  })
+  }
 }
 
 /** Resolve the active plan and write the stop marker observed by the run's kill switch. */
-async function stopPlanCommand(api: SessionApi, input: CommandInvocation): Promise<void> {
+async function stopPlanCommand(api: SessionApi, input: CommandRequest): Promise<void> {
   const notify = notifier(api, input.sessionID)
   const raw = commandArgument(input.prompt.text, stopPlanCommandPrefixPattern)
   if (raw === "") {
@@ -1899,17 +1885,17 @@ async function stopPlanCommand(api: SessionApi, input: CommandInvocation): Promi
   }
 }
 
-function addImplementCommand(editor: CommandEditor, api: SessionApi): void {
-  editor.add({
+function implementCommandDefinition(api: SessionApi): MakinaCommand {
+  return {
     name: "makina-implement",
     description:
       "Coordinate a Makina plan in this chat: parallel task orchestrators delegate to nested developer, reviewer, and architect subagents, with role-and-task-ID titles, and report upwards.",
     execute: (input) => implementCommand(api, input),
-  })
+  }
 }
 
 /** Record the command in the main conversation and return as soon as its prompt is admitted. */
-async function implementCommand(api: SessionApi, input: CommandInvocation): Promise<void> {
+async function implementCommand(api: SessionApi, input: CommandRequest): Promise<void> {
   const mode = input.delivery ?? "steer"
   const raw = commandArgument(input.prompt.text, implementCommandPrefixPattern)
   const notify = notifier(api, input.sessionID)
@@ -1940,23 +1926,20 @@ async function implementCommand(api: SessionApi, input: CommandInvocation): Prom
   }
 }
 
-function addPlanCommand(editor: CommandEditor, dependencies: PlanDependencies): void {
-  editor.add({
+function planCommandDefinition(dependencies: PlanDependencies): MakinaCommand {
+  return {
     name: "makina-plan",
     description:
       "Make this chat the planning orchestrator: preflight, discover plan boundaries, and delegate branch-based authoring with scoped independent reviews.",
     execute: (input) => planCommand(dependencies, input),
-  })
+  }
 }
 
 /** Host capabilities the plan command binds to its authoring run. */
 type PlanDependencies = Pick<PluginWorkflows, "api" | "log" | "planning">
 
 /** Hand authoring to the invoking conversation without publishing or implementing its draft. */
-async function planCommand(
-  dependencies: PlanDependencies,
-  input: CommandInvocation,
-): Promise<void> {
+async function planCommand(dependencies: PlanDependencies, input: CommandRequest): Promise<void> {
   const { api, log, planning } = dependencies
   const mode = input.delivery ?? "steer"
   const objective = commandArgument(input.prompt.text, planCommandPrefixPattern)
@@ -2001,13 +1984,13 @@ async function planCommand(
 /** Host capabilities an approval binds to its background proof run. */
 type ApprovalDependencies = Pick<PluginWorkflows, "api" | "log" | "lifetime">
 
-function addApprovalCommand(editor: CommandEditor, dependencies: ApprovalDependencies): void {
-  editor.add({
+function approvalCommandDefinition(dependencies: ApprovalDependencies): MakinaCommand {
+  return {
     name: "makina-approve",
     description:
       "Approve a reviewed planning branch by squash-merging its entire plan batch into the configured base branch, retaining the planning branch; never starts implementation. Proofs run in the background and the report arrives when they settle; /makina-stop cancels them before anything lands.",
     execute: (input) => approvalCommand(dependencies, input),
-  })
+  }
 }
 
 /**
@@ -2023,7 +2006,7 @@ function addApprovalCommand(editor: CommandEditor, dependencies: ApprovalDepende
  */
 async function approvalCommand(
   dependencies: ApprovalDependencies,
-  input: CommandInvocation,
+  input: CommandRequest,
 ): Promise<void> {
   const { api, log, lifetime } = dependencies
   const arg = commandArgument(input.prompt.text, approveCommandPrefixPattern)

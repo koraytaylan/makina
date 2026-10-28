@@ -7,8 +7,9 @@ import { parseFactoryConfig } from "../src/config.ts"
 import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "../src/factory.ts"
 import { manualResumeAdvice } from "../src/factoryFinalize.ts"
 import { gitOk } from "../src/git.ts"
+import { setupMakina } from "../src/opencode/plugin.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/opencode/pluginSessions.ts"
-import { autoResumePendingNotice, setupMakina } from "../src/plugin.ts"
+import { autoResumePendingNotice } from "../src/plugin.ts"
 import { NOTICE_FRAME, sessionLocation } from "../src/sessions.ts"
 import { LAND_STRATEGIES } from "../src/types.ts"
 import { withEnv } from "./env.ts"
@@ -417,7 +418,9 @@ test.each(["failure", "stale", "missing"])(
       expect(prompts).toEqual([])
       expect(described(notices)[0]).not.toContain("Current session moved")
       if (mode === "missing") {
-        expect(described(notices)[0]).toContain("Makina initialization failed")
+        expect(described(notices)).toEqual([
+          "Makina initialization failed: refused: host cannot move this session to the initialized directory",
+        ])
         await expect(readFile(join(root, "project/docs/plans/README.md"))).rejects.toThrow()
       } else {
         // The committed scaffold stands, so the notice keeps its report and names the move blocker.

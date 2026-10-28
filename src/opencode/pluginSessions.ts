@@ -1,11 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { SessionContext } from "@opencode/plugin/promise/session"
+import type { ToolEditor } from "@opencode/plugin/promise/tool"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
 import { runGates } from "../gates.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { noop } from "../noop.ts"
 import { MAKINA_PERMISSIONS } from "../permissions.ts"
+import type { MakinaTool } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
 import type { ExecutionHold, SessionApi } from "../sessions.ts"
 import { roleVerification, verificationShellRestricted } from "../verification.ts"
@@ -16,6 +18,18 @@ export const MAKINA_TOOL_NAMESPACE = {
   name: "makina",
   description: "Makina plan factory tooling",
 } as const
+
+/** Add one core tool under the makina namespace, with its permission when it has one. */
+export function addMakinaTool(editor: ToolEditor, tool: MakinaTool): void {
+  const { name, description, input, permission, execute } = tool
+  const options: { namespace: string; permission?: string } = {
+    namespace: MAKINA_TOOL_NAMESPACE.name,
+  }
+  if (permission !== undefined) {
+    options.permission = permission
+  }
+  editor.add({ name, description, input, options, execute })
+}
 
 interface RoleEnvironment {
   owner: symbol

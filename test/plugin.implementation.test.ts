@@ -4,7 +4,6 @@ import { cp, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "no
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { ToolContext, Info as ToolInfo } from "@opencode/plugin/promise/tool"
 import { approvalControlDir, liveApprovals } from "../src/approvalControl.ts"
 import { attemptRecordDirectory } from "../src/attemptRecord.ts"
@@ -30,12 +29,13 @@ import { errorMessage } from "../src/errorMessage.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
 import { ANCHOR_TITLE_SUFFIX, MAX_ANCHOR_STARTS } from "../src/opencode/locationAnchor.ts"
+import { anchorFailureNotice, setupMakina } from "../src/opencode/plugin.ts"
 import {
   createPlanningBranch,
   listPlanningRecords,
   savePlanningRecord,
 } from "../src/planningBranch.ts"
-import { anchorFailureNotice, MAX_AUTO_RESUME_ATTEMPTS, setupMakina } from "../src/plugin.ts"
+import { MAX_AUTO_RESUME_ATTEMPTS, type MakinaTool, startMakina } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
@@ -43,7 +43,7 @@ import { bindVerification, clearVerification } from "../src/verification.ts"
 import { completeReport } from "./developerReport.ts"
 import { withEnv, withStateHome } from "./env.ts"
 import { initTestRepository, removeFixtures, scratchDirectories } from "./execution.ts"
-import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
+import { makinaHost, pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
 import { pollUntil } from "./timing.ts"
 
@@ -166,6 +166,8 @@ class CommandSessions implements SessionApi {
   readonly anchorPrompts: string[] = []
   readonly anchorInterrupts: string[] = []
   readonly removedAnchors: string[] = []
+  /** How many anchors were already removed when each framed final report arrived. */
+  readonly removedAnchorsAtReports: number[] = []
   /** When set, every anchor creation fails, as on a host refusing new sessions. */
   failAnchorCreation = false
   /** Runs when a repair orchestrator is spawned, such as an automatic repair of a failed run. */
@@ -185,7 +187,7 @@ class CommandSessions implements SessionApi {
   failActivity = false
   /** Runs once, when a preflight milestone is delivered: the admission is then in flight. */
   onPreflight?: () => void | Promise<void>
-  taskTool?: ToolInfo
+  taskTool?: ToolInfo | MakinaTool
   private readonly turns = new Map<string, unknown[]>([["parent", []]])
   private readonly directories = new Map<string, string>()
   private readonly actorTurns = new Map<string, Promise<void>>()
@@ -272,6 +274,7 @@ class CommandSessions implements SessionApi {
       this.parentInputs.push(input)
       if (text.includes("[makina final report")) {
         this.reports.push(text)
+        this.removedAnchorsAtReports.push(this.removedAnchors.length)
         for (const resolve of this.reportWaiters.splice(0)) resolve(text)
       }
       if (this.admissionUnavailable()) throw new Error("prompt admission unavailable")
@@ -497,7 +500,7 @@ async function command(
 }
 
 async function executeFactory(
-  tool: ToolInfo,
+  tool: ToolInfo | MakinaTool,
   options: { input?: unknown; signal?: AbortSignal } = {},
 ): Promise<string> {
   const result = await tool.execute(options.input ?? { plan: "1" }, {
@@ -825,6 +828,61 @@ test("a background implementation run holds a location anchor in its invoking co
   expect(api.anchorInterrupts).toEqual(["anchor-1"])
   expect(api.removedAnchors).toEqual(["anchor-1"])
   expect(api.lastNotice() ?? "").not.toContain("could not keep this location loaded")
+})
+
+test("an auto-resumed run holds a new location anchor and releases it before its final report", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  await command(api)
+  const resumed = await resumedOutcome(interruptedOutcome)
+  expect(await resumed).toContain("completed: plan 0001-result")
+  await api.waitForReportContaining("completed: plan 0001-result")
+  const title = `Makina run ${RESULT_SLUG}${ANCHOR_TITLE_SUFFIX}`
+  expect(api.anchors.map((anchor) => anchor.title)).toEqual([title, title])
+  expect(api.removedAnchors).toEqual(["anchor-1", "anchor-2"])
+  expect(api.removedAnchorsAtReports).toEqual([api.removedAnchors.length])
+})
+
+test("a host that can neither move a session nor anchor a location registers every tool before every command and still reports a run", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { host, registrations, tools, commands } = makinaHost(api, root)
+  disposers.add(await startMakina(host))
+  expect(registrations).toEqual([
+    "tool validate_plan",
+    "tool plan",
+    "tool config",
+    "tool implement",
+    "tool task",
+    "tool repair",
+    "tool repair_feedback",
+    "command makina-init",
+    "command makina-implement",
+    "command makina-plan",
+    "command makina-approve",
+    "command makina-repair",
+    "command makina-stop-plan",
+  ])
+  api.taskTool = tools.get("task")
+  const implement = tools.get("implement")
+  if (!implement) {
+    throw new Error("factory tool missing")
+  }
+  expect(await executeFactory(implement)).toContain("completed: plan 0001-result")
+  await api.waitForReportContaining("completed: plan 0001-result")
+  expect(api.anchors).toEqual([])
+  expect(api.notices.map((notice) => String(notice.description))).not.toContainEqual(
+    expect.stringContaining("could not keep this location loaded"),
+  )
+  const head = await revParse(root, "HEAD")
+  await runCommand(commands, "makina-init", { text: "/makina-init fresh" })
+  expect(api.lastNotice()).toBe(
+    "Makina initialization failed: refused: host cannot move this session to the initialized directory",
+  )
+  expect(existsSync(join(root, "fresh"))).toBe(false)
+  expect(await revParse(root, "HEAD")).toBe(head)
 })
 
 test("a run whose location cannot be anchored still completes and tells the conversation why", async () => {
@@ -2036,7 +2094,7 @@ test("the implementation command refuses a session outside Git before admitting 
 
 /** Run one registered command by name as the parent conversation. */
 async function runCommand(
-  commands: Map<string, CommandDefinition>,
+  commands: ReadonlyMap<string, { execute: (input: never) => Promise<void> }>,
   name: string,
   prompt: Record<string, unknown>,
 ): Promise<void> {

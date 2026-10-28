@@ -10,6 +10,7 @@ import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory, executionEnvironment } from "../src/execution.ts"
 import { currentBranch, gitOk, revParse, serializedWorktree, statusClean } from "../src/git.ts"
 import { ignoreRejection, noop } from "../src/noop.ts"
+import { setupMakina } from "../src/opencode/plugin.ts"
 import {
   assertReviewEvidence,
   Planning,
@@ -32,7 +33,6 @@ import {
 } from "../src/planningBranch.ts"
 import { PlanningPool } from "../src/planningPool.ts"
 import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
-import { setupMakina } from "../src/plugin.ts"
 import type { KeyedSerializer } from "../src/sequential.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { captureEnv } from "./env.ts"
