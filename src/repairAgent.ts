@@ -1,4 +1,3 @@
-import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { loadFactoryConfig } from "./config.ts"
 import { settleAll } from "./dispose.ts"
 import { draftRepairScope } from "./draftRepair.ts"
@@ -17,6 +16,7 @@ import {
 import { outcomePhase, recordOutcome, refusedRepairWithRecord, withNote } from "./repairRecord.ts"
 import {
   admitSessionPrompt,
+  type CommandRequest,
   finishRoleSession,
   resolveRoleModels,
   type SessionApi,
@@ -36,7 +36,7 @@ interface RepairRun {
   busy: boolean
   cancellation: AbortController
   root: string
-  prompt: CommandInvocation["prompt"]
+  prompt: CommandRequest["prompt"]
   config?: FactoryConfig
   models?: Record<RepairModelRole, string>
   /** Plans the host verifies after review regardless of reviewer targets, fixed at admission. */
@@ -76,7 +76,7 @@ export class RepairAgents {
    * coordinator remains and the conversation is never blocked until plugin unload.
    * @throws {Error} When feedback is already being awaited, or the coordinator cannot be admitted.
    */
-  async start(root: string, input: CommandInvocation): Promise<void> {
+  async start(root: string, input: CommandRequest): Promise<void> {
     this.shutdown.signal.throwIfAborted()
     const previous = this.runs.get(input.sessionID)
     if (previous?.busy)
@@ -98,7 +98,7 @@ export class RepairAgents {
         ...input.prompt,
         sessionID: input.sessionID,
         delivery: input.delivery ?? "steer",
-        text: `${input.prompt.text ?? ""}\n\nA Makina repair orchestrator has been spawned (${run.child}); it will delegate repairs to an architect and obtain independent read-only validation from another architect. Tell the user that you will update them based on this workflow's verified feedback, then call makina_repair_feedback exactly once. Do not investigate, repair, spawn alternative workers, or start implementation yourself. Relay the host-verified outcome and remaining blockers after the tool completes; an orchestrator or worker's unsupported success claim is not acceptance. Explain plainly whether implementation can continue; do not present partial fixes as success or make the user manage checkpoints, saved baselines, or recovery internals.`,
+        text: `${input.prompt.text}\n\nA Makina repair orchestrator has been spawned (${run.child}); it will delegate repairs to an architect and obtain independent read-only validation from another architect. Tell the user that you will update them based on this workflow's verified feedback, then call makina_repair_feedback exactly once. Do not investigate, repair, spawn alternative workers, or start implementation yourself. Relay the host-verified outcome and remaining blockers after the tool completes; an orchestrator or worker's unsupported success claim is not acceptance. Explain plainly whether implementation can continue; do not present partial fixes as success or make the user manage checkpoints, saved baselines, or recovery internals.`,
       })
     } catch (error) {
       throw await this.cleanupFailure(input.sessionID, run, error)

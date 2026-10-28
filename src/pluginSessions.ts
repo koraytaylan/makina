@@ -241,6 +241,11 @@ function foreignAdmission(
     [...(registry.prompts.get(input.sessionID)?.observed ?? [])].some((id) => id !== input.promptID)
 }
 
+/**
+ * The native session domain with the adapter's capabilities. Only `prompt` is
+ * asserted: core forwards attachments solely from this host's own command
+ * invocations, typed host-neutrally, while every other member stays checked.
+ */
 function sessionAdapter(
   context: PluginContext,
   registry: EnvironmentRegistry,
@@ -270,7 +275,7 @@ function sessionAdapter(
             registry.prompts.get(input.sessionID)?.requestID !== input.id
           )
             registry.prompts.set(input.sessionID, { requestID: input.id, observed: new Set() })
-          return target.prompt(input, options)
+          return target.prompt(input as Parameters<typeof target.prompt>[0], options)
         }
       if (key === "environment")
         return (
@@ -292,5 +297,5 @@ function sessionAdapter(
       const value: unknown = Reflect.get(target, key, target)
       return typeof value === "function" ? value.bind(target) : value
     },
-  })
+  }) satisfies Omit<SessionApi, "prompt"> as SessionApi
 }

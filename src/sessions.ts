@@ -14,7 +14,6 @@
  */
 
 import { setTimeout as delay } from "node:timers/promises"
-import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import type { ModelRole } from "./config.ts"
 import { appendDiagnostic } from "./diagnostics.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -69,10 +68,12 @@ export interface SessionApi {
   remove: (input: { sessionID: string }, options?: { signal?: AbortSignal }) => Promise<void>
   /** Admit a prompt; callers must wait separately for the assistant's completed turn. */
   prompt: (
-    input: { sessionID: string; text: string; id?: string; delivery?: "steer" | "queue" } & Pick<
-      CommandInvocation["prompt"],
-      "files" | "skills" | "agents"
-    >,
+    input: {
+      sessionID: string
+      text: string
+      id?: string
+      delivery?: "steer" | "queue"
+    } & PromptAttachments,
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
   /** Wait for the session's current turn to finish before extracting a reply. */
@@ -103,6 +104,17 @@ export interface SessionApi {
     input: { sessionID: string; resume: boolean },
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
+}
+
+/** Host attachments core forwards from a command to the same host's prompt. */
+type PromptAttachments = Partial<Readonly<Record<"files" | "skills" | "agents", readonly object[]>>>
+
+/** One prompt admission's input. */
+type PromptInput = Parameters<SessionApi["prompt"]>[0]
+
+/** A slash-command invocation as core reads it: its session, delivery and prompt. */
+export type CommandRequest = Readonly<Pick<PromptInput, "sessionID" | "delivery">> & {
+  readonly prompt: Readonly<Pick<PromptInput, "text">> & PromptAttachments
 }
 
 /** A held session step: `engaged` settles once the host's step reaches the hold. */
@@ -952,7 +964,7 @@ async function interruptRole(api: SessionApi, sessionId: string, timeoutMs: numb
 /** Retry and delivery policy for a prompt; retries count attempts after the initial submission. */
 export interface PromptOptions {
   /** Forward original request attachments without changing their text offsets. */
-  attachments?: Pick<CommandInvocation["prompt"], "files" | "skills" | "agents">
+  attachments?: PromptAttachments
   /** Transient (model/network) retries; these never consume the developer retry or merge budget. */
   retries: number
   /** Delay before the first retry; it doubles per retry up to `MAX_PROMPT_BACKOFF_MS`. */
