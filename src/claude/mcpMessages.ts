@@ -6,11 +6,14 @@
 
 import { Buffer } from "node:buffer"
 import { isPlainRecord } from "../record.ts"
-import type { JsonRpcId, JsonRpcResponse } from "./contract.ts"
+import { isJsonRpcId, type JsonRpcId, type JsonRpcResponse } from "./contract.ts"
 import { createIdScanner, type IdScanner, scanTopLevelId } from "./requestIdScanner.ts"
 
 /** Longest UTF-8 line the transport accepts; a longer line is refused before it is parsed. */
 const MAX_MCP_LINE_BYTES = 1_048_576
+
+/** Longest pending partial line kept before it is discarded: the cap plus the CR of a CRLF terminator. */
+const MAX_PENDING_UNITS = MAX_MCP_LINE_BYTES + 1
 
 /** Standard JSON-RPC 2.0 error codes the transport returns. */
 const JSON_RPC_ERRORS = {
@@ -22,11 +25,11 @@ const JSON_RPC_ERRORS = {
 
 /**
  * One unit the framer hands the protocol: a complete line, or an over-cap line that was
- * discarded, carrying the id its top-level "id" member held (null when it had none).
+ * discarded, carrying the id its top-level "id" member held (undefined when it had none).
  */
 type FramedLine =
   | { readonly kind: "line"; readonly text: string }
-  | { readonly kind: "oversize"; readonly id: JsonRpcId }
+  | { readonly kind: "oversize"; readonly id: JsonRpcId | undefined }
 
 /** Splits an input stream into framed lines, bounding any partial line so a flood cannot grow memory. */
 interface LineFramer {
@@ -86,7 +89,8 @@ function createLineFramer(): LineFramer {
       if (discarded === undefined) {
         pending += rest
         // UTF-8 bytes are never fewer than UTF-16 units, so exceeding the cap in units is decisive.
-        if (pending.length > MAX_MCP_LINE_BYTES) {
+        // The CR of a CRLF terminator may arrive later, so the decision waits for one more unit.
+        if (pending.length > MAX_PENDING_UNITS) {
           discarded = createIdScanner()
           discarded.feed(pending)
           pending = ""
@@ -209,10 +213,6 @@ function errorLine(id: JsonRpcId, code: number, message: string): string {
 /** Serializes one JSON-RPC response without its newline. */
 function serialize(response: JsonRpcResponse): string {
   return JSON.stringify(response)
-}
-
-function isJsonRpcId(value: unknown): value is JsonRpcId {
-  return value === null || typeof value === "string" || typeof value === "number"
 }
 
 /** The message's own id when it is a valid JSON-RPC id, so its refusal reaches the caller waiting on it. */

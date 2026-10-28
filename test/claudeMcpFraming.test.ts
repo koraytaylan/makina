@@ -48,7 +48,7 @@ test("framer holds an unterminated over-cap line until it ends, discards its res
   expect(framer.push("x".repeat(OVER_CAP_BY_ONE))).toEqual([])
   expect(framer.push("y".repeat(DISCARDED_TAIL_UNITS))).toEqual([])
   expect(framer.push('y\n{"next":1}\n')).toEqual([
-    { kind: "oversize", id: null },
+    { kind: "oversize", id: undefined },
     { kind: "line", text: '{"next":1}' },
   ])
   expect(framer.end()).toEqual([])
@@ -81,7 +81,12 @@ test("protocol answers an oversize request with the id its line carried", async 
   })
 })
 
-test("protocol answers an oversize line without a top-level id with a null id", async () => {
+test("protocol owes no reply to an oversize notification, which carries no top-level id", async () => {
+  const h = harness()
+  expect(await h.protocol.handle({ kind: "oversize", id: undefined })).toBeUndefined()
+})
+
+test("protocol answers an oversize line whose id member is invalid with a null id", async () => {
   const h = harness()
   const reply = await h.protocol.handle({ kind: "oversize", id: null })
   expect(JSON.parse(reply ?? "null").id).toBeNull()
@@ -226,5 +231,16 @@ test("an over-cap id token longer than its bound, or a non-object line, carries 
   const tooLong = overCapLine(`{"jsonrpc":"2.0","id":${longId},"pad":`, "}")
   expect(framedInSlices(tooLong, WIDE_SLICE_CHARS)).toEqual([{ kind: "oversize", id: null }])
   const array = overCapLine('[{"id":1},"pad":', "]")
-  expect(framedInSlices(array, WIDE_SLICE_CHARS)).toEqual([{ kind: "oversize", id: null }])
+  expect(framedInSlices(array, WIDE_SLICE_CHARS)).toEqual([{ kind: "oversize", id: undefined }])
+})
+
+test("framer frames a line at the cap the same whether its CRLF terminator arrives with it or after a split", () => {
+  const body = "x".repeat(MAX_MCP_LINE_BYTES)
+  const whole = createLineFramer().push(`${body}\r\n`)
+  expect(whole).toEqual([{ kind: "line", text: body }])
+  for (const split of [body.length, body.length + 1]) {
+    const framer = createLineFramer()
+    const first = framer.push(`${body}\r\n`.slice(0, split))
+    expect([...first, ...framer.push(`${body}\r\n`.slice(split))]).toEqual(whole)
+  }
 })

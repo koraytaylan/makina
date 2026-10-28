@@ -154,8 +154,14 @@ function requestKey(id: JsonRpcId): string {
   return JSON.stringify(id)
 }
 
-/** The error reply to an over-cap line, answering the top-level request id the line carried. */
-function oversizeReply(id: JsonRpcId): string {
+/**
+ * The error reply to an over-cap line, answering the top-level request id the line carried. A
+ * line with no id member is a notification, which owes no reply, so it gets none.
+ */
+function oversizeReply(id: JsonRpcId | undefined): string | undefined {
+  if (id === undefined) {
+    return undefined
+  }
   const message = `message exceeds ${MAX_MCP_LINE_BYTES} bytes`
   return errorLine(id, JSON_RPC_ERRORS.invalidRequest, message)
 }

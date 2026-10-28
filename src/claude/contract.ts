@@ -19,6 +19,14 @@ export const SESSION_ID_FIELD = "sessionID"
 
 /** JSON-RPC 2.0 response shape the hand-rolled MCP stdio transport writes. */
 export type JsonRpcId = string | number | null
+
+/** Whether a value is a JSON-RPC id: a string, a finite number or null. */
+export function isJsonRpcId(value: unknown): value is JsonRpcId {
+  if (typeof value === "number") {
+    return Number.isFinite(value)
+  }
+  return value === null || typeof value === "string"
+}
 export interface JsonRpcResponse {
   readonly jsonrpc: "2.0"
   readonly id: JsonRpcId

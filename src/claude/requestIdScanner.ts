@@ -36,8 +36,11 @@ interface ScanState {
 interface IdScanner {
   /** Consumes the next characters of the line; once the id is known the rest is skipped. */
   readonly feed: (chunk: string) => void
-  /** The first top-level "id" member when it is a valid JSON-RPC id, otherwise null. */
-  readonly id: () => JsonRpcId
+  /**
+   * The first top-level "id" member: a valid JSON-RPC id, null when the member is present but not
+   * a valid id, and undefined when the line has no top-level "id" member at all (a notification).
+   */
+  readonly id: () => JsonRpcId | undefined
 }
 
 /** Creates a scanner for one line. */
@@ -69,13 +72,12 @@ function createIdScanner(): IdScanner {
       if (state.idSeen) {
         return state.idValue
       }
-      return null
     },
   }
 }
 
-/** The top-level request id of a line, read without parsing the line; null when it has none. */
-function scanTopLevelId(text: string): JsonRpcId {
+/** The top-level request id of a line, read without parsing the line; undefined when it has no id member. */
+function scanTopLevelId(text: string): JsonRpcId | undefined {
   const scanner = createIdScanner()
   scanner.feed(text)
   return scanner.id()
