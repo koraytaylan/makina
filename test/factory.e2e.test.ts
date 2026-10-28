@@ -696,6 +696,7 @@ async function harness(
     fanout?: boolean
     packetProofs?: boolean
     modelExists?: FactoryDeps["modelExists"]
+    signal?: AbortSignal
     /** Adjust the loaded plan in memory before the run sees it. */
     editPlan?: (plan: Plan) => void
   } = {},
@@ -732,6 +733,7 @@ async function harness(
         invokingSessionID: "fake-parent",
         log: (text) => logs.push(text),
         modelExists: options.modelExists,
+        signal: options.signal,
       }),
   }
 }
@@ -5694,30 +5696,35 @@ test("an unavailable inherited model refuses before preflight, naming the inheri
   expect(h.api.created).toEqual([])
 })
 
-/** Harness options recording each catalog lookup's model reference. */
+/** Harness options recording each catalog lookup's model reference and signal. */
 function recordedLookups(configText: string) {
   const lookups: string[] = []
+  const signals: (AbortSignal | undefined)[] = []
   return {
     lookups,
+    signals,
     options: {
       configText,
-      modelExists: (model: string) => {
+      modelExists: (model: string, _root: string, signal?: AbortSignal) => {
         lookups.push(model)
+        signals.push(signal)
         return Promise.resolve(true)
       },
     },
   }
 }
 
-test("admission looks up each distinct role model once, before the preflight refusal", async () => {
+test("admission looks up each distinct role model once under the run signal, before the preflight refusal", async () => {
   // A witness without a Feasibility row passes the cheap structural checks but refuses in preflight.
-  const { lookups, options } = recordedLookups(MODELS_REVIEWER_ONLY)
+  const { lookups, signals, options } = recordedLookups(MODELS_REVIEWER_ONLY)
+  const run = new AbortController()
   const h = await harness(
     "model-lookups-once",
     "true",
     { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
     {
       ...options,
+      signal: run.signal,
       editPlan: (plan) => {
         plan.preflightChecks = [{ name: "budget", command: "test 24 -ge 31" }]
       },
@@ -5731,6 +5738,7 @@ test("admission looks up each distinct role model once, before the preflight ref
     "test/parent-model#high",
     "test/rev-model",
   ])
+  expect(signals).toEqual(lookups.map(() => run.signal))
   expect(h.api.created).toEqual([])
 })
 

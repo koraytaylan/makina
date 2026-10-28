@@ -1085,11 +1085,7 @@ function admitBackgroundRun(options: {
       if (caller?.aborted) onInterrupt()
       else caller?.addEventListener("abort", onInterrupt, { once: true })
       if (cause) return { kind: "cancelled", cause }
-      start = await startFactory({
-        ...dependencies,
-        signal: controller.signal,
-        modelExists: (model, directory) => modelExists(model, directory, controller.signal),
-      })
+      start = await startFactory({ ...dependencies, signal: controller.signal, modelExists })
     } catch (error) {
       return cause ? { kind: "cancelled", cause } : { kind: "failed", error }
     } finally {

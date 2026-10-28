@@ -350,7 +350,7 @@ function catalogLookup(deps: FactoryDeps): (model: string) => Promise<boolean> {
     if (!lookup) return Promise.resolve(true)
     let result = results.get(model)
     if (!result) {
-      result = lookup(model, deps.root)
+      result = lookup(model, deps.root, deps.signal)
       results.set(model, result)
     }
     return result
