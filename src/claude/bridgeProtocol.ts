@@ -86,7 +86,7 @@ export interface HostPollArguments {
   readonly waitMs: number
   /** Identity of the polling mod loop; a different loopId supersedes the held poll. */
   readonly loopId: string
-  /** Bridge credential held only by the mod. */
+  /** Bridge credential, which the model can also read; the mod's tool.call deny on host_* calls is the gate. */
   readonly token: string
 }
 
@@ -104,7 +104,7 @@ export type HostPollResult =
 export interface HostReplyArguments {
   readonly id: string
   readonly payload: BridgeJson
-  /** Bridge credential held only by the mod. */
+  /** Bridge credential, which the model can also read; the mod's tool.call deny on host_* calls is the gate. */
   readonly token: string
 }
 
