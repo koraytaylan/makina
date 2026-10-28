@@ -1,0 +1,226 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import { MAX_PAYLOAD_BYTES, MAX_SETTLED_IDS } from "../src/claude/bridgeProtocol.ts"
+import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
+import {
+  AWAIT_MS,
+  acked,
+  CLOSED_OUTCOME,
+  closeQueues,
+  created,
+  FIRST_ID,
+  HELD,
+  host,
+  LOOP,
+  NONCE,
+  NOTHING,
+  newQueue,
+  OUT_OF_RANGE_WAIT_MS,
+  outcomeOf,
+  polled,
+  QUEUE_KEY,
+  SECOND_ID,
+  SHORT_WAIT_MS,
+  TINY_TIMEOUT_MS,
+  UNISSUED_ID,
+} from "./claudeBridgeHarness.ts"
+import { within } from "./timing.ts"
+
+afterEach(closeQueues)
+
+describe("poll", () => {
+  test("refuses an out-of-range waitMs or an empty loopId with ok:false instead of clamping", async () => {
+    const queue = newQueue()
+    expect(await queue.poll({ waitMs: OUT_OF_RANGE_WAIT_MS, loopId: LOOP })).toMatchObject({
+      reason: "invalid-arguments",
+    })
+    expect(await queue.poll({ waitMs: -1, loopId: LOOP })).toMatchObject({
+      reason: "invalid-arguments",
+    })
+    expect(await queue.poll({ waitMs: 0, loopId: "" })).toMatchObject({
+      reason: "invalid-arguments",
+    })
+  })
+
+  test("returns empty at once for waitMs 0, and empty after a short hold when nothing is queued", async () => {
+    const queue = newQueue()
+    expect(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll")).toEqual(NOTHING)
+    expect(await within(queue.poll({ waitMs: SHORT_WAIT_MS, loopId: LOOP }), "held poll")).toEqual(
+      NOTHING,
+    )
+  })
+
+  test("a held poll wakes with the item when one is enqueued", async () => {
+    const queue = newQueue()
+    const held = queue.poll(HELD)
+    const reply = queue.enqueue("notice", { text: "hi" })
+    const { items } = polled(await within(held, "held poll"))
+    expect(items[0]).toMatchObject({ kind: "notice", payload: { text: "hi" } })
+    queue.reply({ id: FIRST_ID, payload: "seen" })
+    expect(await reply).toBe("seen")
+  })
+
+  test("a newer poll supersedes the held poll, whichever loop sent it", async () => {
+    const queue = newQueue()
+    const first = queue.poll({ ...HELD, loopId: "loop-a" })
+    const second = queue.poll({ ...HELD, loopId: "loop-b" })
+    expect(await within(first, "superseded poll")).toEqual({ ...NOTHING, superseded: true })
+    const reply = queue.enqueue("notice", null)
+    expect(await within(second, "superseding poll")).toMatchObject({ ok: true, closed: false })
+    queue.reply({ id: FIRST_ID, payload: null })
+    expect(await reply).toBeNull()
+    const repeat = queue.poll({ ...HELD, loopId: "loop-b" })
+    const repeated = queue.poll({ ...HELD, loopId: "loop-b" })
+    expect(await within(repeat, "repeat poll")).toMatchObject({ superseded: true })
+    await queue.close()
+    expect(await within(repeated, "repeated poll")).toEqual({ ok: true, items: [], closed: true })
+  })
+})
+
+describe("at-least-once delivery", () => {
+  test("an unacked item is redelivered after a lost poll until its reply arrives", async () => {
+    const queue = newQueue()
+    const reply = queue.enqueue("report", { phase: "done" })
+    const first = polled(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "first poll"))
+    const lost = polled(
+      await within(queue.poll({ waitMs: SHORT_WAIT_MS, loopId: LOOP }), "poll after loss"),
+    )
+    expect(lost.items.map((item) => item.id)).toEqual(first.items.map((item) => item.id))
+    expect(queue.reply({ id: FIRST_ID, payload: { acked: true } })).toEqual(acked(FIRST_ID))
+    expect(await reply).toEqual({ acked: true })
+    expect(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll")).toEqual(NOTHING)
+  })
+
+  test("every unacked item is returned together, in queue order", async () => {
+    const queue = newQueue()
+    queue.enqueue("report", "a").catch(() => undefined)
+    queue.enqueue("notice", "b").catch(() => undefined)
+    const { items } = polled(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"))
+    expect(items.map((item) => item.id)).toEqual([FIRST_ID, SECOND_ID])
+    expect(items.map((item) => item.payload)).toEqual(["a", "b"])
+  })
+})
+
+describe("reply acknowledgements", () => {
+  test("a repeat reply is already-acked", async () => {
+    const queue = newQueue()
+    const reply = queue.enqueue("notice", null)
+    await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll")
+    expect(queue.reply({ id: FIRST_ID, payload: 1 })).toEqual(acked(FIRST_ID))
+    expect(queue.reply({ id: FIRST_ID, payload: "again" })).toEqual({
+      ok: true,
+      id: FIRST_ID,
+      status: "already-acked",
+    })
+    expect(await reply).toBe(1)
+  })
+
+  test("settled ids are bounded: the oldest acked id falls back to unknown-id", () => {
+    const queue = newQueue()
+    const total = MAX_SETTLED_IDS + 1
+    for (let index = 1; index <= total; index += 1) {
+      queue.enqueue("notice", index).catch(() => undefined)
+      expect(queue.reply({ id: `${NONCE}-${index}`, payload: index })).toMatchObject({
+        status: "acked",
+      })
+    }
+    expect(queue.reply({ id: `${NONCE}-${total}`, payload: 0 })).toMatchObject({
+      status: "already-acked",
+    })
+    expect(queue.reply({ id: FIRST_ID, payload: 0 })).toMatchObject({ reason: "unknown-id" })
+  })
+})
+
+describe("reply refusals", () => {
+  test("an unissued id is unknown-id, and a malformed id is invalid-arguments", () => {
+    const queue = newQueue()
+    expect(queue.reply({ id: UNISSUED_ID, payload: null })).toMatchObject({ reason: "unknown-id" })
+    expect(queue.reply({ id: "not an id", payload: null })).toMatchObject({
+      reason: "invalid-arguments",
+    })
+  })
+
+  test("an oversize or non-JSON reply is refused and keeps the item queued", () => {
+    const queue = newQueue()
+    queue.enqueue("report", null).catch(() => undefined)
+    expect(queue.reply({ id: FIRST_ID, payload: "x".repeat(MAX_PAYLOAD_BYTES) })).toMatchObject({
+      reason: "payload-too-large",
+    })
+    expect(queue.reply({ id: FIRST_ID, payload: undefined })).toMatchObject({
+      reason: "invalid-arguments",
+    })
+    expect(queue.status([]).queued).toBe(1)
+  })
+
+  test("a timed-out request is cancelled, and its late reply is refused as cancelled", async () => {
+    const queue = newQueue({ timeoutMs: TINY_TIMEOUT_MS })
+    const enqueued = outcomeOf(queue.enqueue("report", null))
+    const { items } = polled(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"))
+    expect(items[0]?.id).toBe(FIRST_ID)
+    expect(await within(enqueued, "enqueue", AWAIT_MS)).toBe(
+      `Error: host request report timed out after ${TINY_TIMEOUT_MS} ms`,
+    )
+    expect(queue.reply({ id: FIRST_ID, payload: null })).toMatchObject({ reason: "cancelled" })
+    expect(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll")).toEqual(NOTHING)
+  })
+
+  test("a timed-out coalesced enqueuer leaves the item queued for the enqueuer still waiting", async () => {
+    // Both enqueuers share one item; the earlier deadline expires first. The handler runs in the
+    // microtask after that timer, before the later enqueuer's timer can fire.
+    const queue = newQueue({ timeoutMs: SHORT_WAIT_MS })
+    let queuedWhenEarlyExpired = -1
+    const early = outcomeOf(queue.enqueue("ui.refresh", null)).then((outcome) => {
+      queuedWhenEarlyExpired = queue.status([]).queued
+      return outcome
+    })
+    const late = outcomeOf(queue.enqueue("ui.refresh", null))
+    expect(await within(early, "early enqueue", AWAIT_MS)).toContain("timed out")
+    expect(queuedWhenEarlyExpired).toBe(1)
+    expect(await within(late, "late enqueue", AWAIT_MS)).toContain("timed out")
+    expect(queue.reply({ id: FIRST_ID, payload: null })).toMatchObject({ reason: "cancelled" })
+  })
+})
+
+describe("close", () => {
+  test("close resolves the held poll with closed:true", async () => {
+    const queue = newQueue()
+    const held = queue.poll(HELD)
+    await queue.close()
+    expect(await within(held, "held poll")).toEqual({ ok: true, items: [], closed: true })
+  })
+
+  test("close rejects unacked enqueues, and afterwards polls, replies and status show the closed state", async () => {
+    const queue = newQueue()
+    const pending = outcomeOf(queue.enqueue("report", null))
+    await queue.close()
+    expect(await within(pending, "pending enqueue", AWAIT_MS)).toBe(CLOSED_OUTCOME)
+    expect(await queue.poll({ waitMs: 0, loopId: LOOP })).toEqual({
+      ok: true,
+      items: [],
+      closed: true,
+    })
+    expect(queue.reply({ id: UNISSUED_ID, payload: null })).toMatchObject({ reason: "closed" })
+    expect(queue.status([{ name: "stop", description: "stops" }])).toEqual({
+      ok: true,
+      queued: 0,
+      closed: true,
+      commands: [{ name: "stop", description: "stops" }],
+    })
+    await queue.close()
+  })
+})
+
+describe("shared state and nonce", () => {
+  test("two queue handles share one registry state, and only the first nonce is used", async () => {
+    const writer = newQueue()
+    const reader = createBridgeQueue(() => "othernonce")
+    created.push(reader)
+    writer.enqueue("notice", "shared").catch(() => undefined)
+    const { items } = polled(await within(reader.poll({ waitMs: 0, loopId: LOOP }), "poll"))
+    expect(items.map((item) => item.id)).toEqual([FIRST_ID])
+  })
+
+  test("a boot nonce that cannot form a queue id is refused and nothing is stored", () => {
+    expect(() => createBridgeQueue(() => "bad nonce")).toThrow("bridge boot nonce")
+    expect(host[QUEUE_KEY]).toBeUndefined()
+  })
+})
