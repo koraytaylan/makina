@@ -722,7 +722,10 @@ function boundedJson(entry: TreeEntry): boolean {
 /** The JSON value of `text`, or {@link NOT_JSON} when it is not JSON. */
 function parsedJson(text: string): unknown {
   const value = parseJsonText(text)
-  return value === undefined ? NOT_JSON : value
+  if (value === undefined) {
+    return NOT_JSON
+  }
+  return value
 }
 
 /** Every candidate that copies at least one of `sources`, with all the sources it copies. */
