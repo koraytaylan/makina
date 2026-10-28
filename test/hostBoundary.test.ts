@@ -24,14 +24,29 @@ const TYPE_CHECK_TIMEOUT_MS = 60_000
 const PATHS_WILDCARD = /\*$/u
 /** A trailing `/*` subpath wildcard, leaving the package root. */
 const PATHS_SUBPATH = /\/\*$/u
-/** The import a core module may not make: one whose specifier is computed at runtime. */
-const COMPUTED_IMPORT = "export const computed = import(specifier)"
-/** A module importing one literal and one computed specifier; only the computed one may be refused. */
-const DYNAMIC_IMPORT_PROBE = [
+/** Loads a core module may make: imports of literal specifiers. */
+const LITERAL_LOADS = [
   'const specifier = "./noop.ts"',
   'export const literal = import("./noop.ts")',
-  COMPUTED_IMPORT,
 ]
+/** Each way to reach a module at runtime around the import boundary, one per line. */
+const RUNTIME_LOADS = [
+  "export const computed = import(specifier)",
+  'export const direct = require("./noop.ts")',
+  "export const aliased = require",
+  'export const called = require.call(undefined, "./noop.ts")',
+  'export const meta = import.meta.require("./noop.ts")',
+  'export const commonJs = module.require("./noop.ts")',
+  "export const main = process.mainModule",
+  "export const created = createRequire(import.meta.url)",
+  'export const constructed = new Function("return 1")',
+  "export const indirect = (() => undefined).constructor",
+  'export const named = module["require"]',
+  "export const looked = self[specifier]",
+  'export { createRequire } from "node:module"',
+  'export { runInThisContext } from "node:vm"',
+]
+const LOADER_PROBE = [...LITERAL_LOADS, ...RUNTIME_LOADS]
 
 const scratchDirectory = scratchDirectories("host-boundary-")
 
@@ -151,16 +166,24 @@ test("Biome restricts core and each adapter to exactly the split tsconfig.core.j
     ...boundary.hostPackages.map(biomeGlob),
     ...boundary.adapters.map(adapterGlob),
   ])
+  const entryHosts: string[] = []
   for (const adapter of boundary.adapters) {
     const own = overrides.find((override) =>
       override.includes.includes(`${SOURCE_DIRECTORY}/${adapter}/**`),
     )
-    const others = boundary.adapters.filter((other) => other !== adapter).map(adapterGlob)
-    expect(restrictedGroups(own)).toEqual(expect.arrayContaining(others))
+    const forbidden = boundary.adapters.filter((other) => other !== adapter).map(adapterGlob)
+    // Only the adapter owning the entries may import the host packages the entries load.
+    if (boundary.entries.every((entry) => own?.includes.includes(`${SOURCE_DIRECTORY}/${entry}`))) {
+      entryHosts.push(adapter)
+    } else {
+      forbidden.unshift(...boundary.hostPackages.map(biomeGlob))
+    }
+    expect(restrictedGroups(own)).toEqual(forbidden)
   }
+  expect(entryHosts).toHaveLength(1)
 })
 
-test("a core module importing a computed specifier fails lint, while adapters may", async () => {
+test("each runtime loader in a core module fails lint once, while adapters may use them", async () => {
   const boundary = await coreBoundary()
   const root = await scratchDirectory()
   const probes = [
@@ -174,7 +197,7 @@ test("a core module importing a computed specifier fails lint, while adapters ma
     }),
     ...probes.map(async (probe) => {
       await mkdir(dirname(join(root, probe)), { recursive: true })
-      await writeFile(join(root, probe), DYNAMIC_IMPORT_PROBE.join("\n"))
+      await writeFile(join(root, probe), LOADER_PROBE.join("\n"))
     }),
   ])
   const { code, output } = await sh(
@@ -187,19 +210,19 @@ test("a core module importing a computed specifier fails lint, while adapters ma
   }
   expect({
     code,
-    diagnostics: diagnostics?.map(({ category, location }) => ({
-      category,
-      path: location.path,
-      line: location.start.line,
-    })),
+    diagnostics: diagnostics
+      ?.map(({ category, location }) => ({
+        category,
+        path: location.path,
+        line: location.start.line,
+      }))
+      .sort((left, right) => left.line - right.line),
   }).toEqual({
     code: 1,
-    diagnostics: [
-      {
-        category: "plugin",
-        path: probes[0],
-        line: DYNAMIC_IMPORT_PROBE.indexOf(COMPUTED_IMPORT) + 1,
-      },
-    ],
+    diagnostics: RUNTIME_LOADS.map((_, index) => ({
+      category: "plugin",
+      path: probes[0],
+      line: LITERAL_LOADS.length + index + 1,
+    })),
   })
 })

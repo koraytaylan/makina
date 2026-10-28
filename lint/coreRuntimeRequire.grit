@@ -1,17 +1,32 @@
 language js
 
-or {
-  `$loader($...)` where {
-    $loader <: or {
-      `require`,
-      `import.meta.require`,
-      `createRequire`,
-      `module.require`
-    },
-    register_diagnostic(span=$loader, message="Core modules load nothing at runtime outside static imports, so no host package or adapter can be reached around the import boundary.", severity="error")
-  },
-  `import($specifier, $...)` where {
-    $specifier <: not JsStringLiteralExpression(),
-    register_diagnostic(span=$specifier, message="Core modules import only literal specifiers, so no host package or adapter can be reached around the import boundary.", severity="error")
+pattern runtime_loader() {
+  or {
+    `require`,
+    `createRequire`,
+    `Function`,
+    `constructor`,
+    `mainModule`
   }
+}
+
+or {
+  JsIdentifierExpression() as $span where { $span <: runtime_loader() },
+  JsStaticMemberExpression(member=$span) where { $span <: runtime_loader() },
+  JsComputedMemberExpression(member=$span) where {
+    $span <: JsStringLiteralExpression(),
+    $span <: r"^[\"'](?:require|createRequire|Function|constructor|mainModule)[\"']$"
+  },
+  JsComputedMemberExpression(object=$global, member=$span) where {
+    $global <: or {
+      `globalThis`,
+      `global`,
+      `self`
+    },
+    $span <: not JsStringLiteralExpression()
+  },
+  JsModuleSource() as $span where { $span <: r"^[\"'](?:node:)?(?:module|vm)[\"']$" },
+  `import($span, $...)` where { $span <: not JsStringLiteralExpression() }
+} where {
+  register_diagnostic(span=$span, message="Core modules load nothing at runtime outside static imports of literal specifiers, so no host package or adapter can be reached around the import boundary.", severity="error")
 }
