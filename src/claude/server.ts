@@ -67,9 +67,22 @@ async function serveSession(credentialRoot: string): Promise<void> {
     createHost: createClaudeHost,
     serve: serveMcp,
   })
+  // A closed reader makes stdout emit 'error' as well as failing the write callback. Both report to
+  // the latest write's failure callback, so neither escapes as an uncaught exception.
+  let reportWriteFailure: ((error: unknown) => void) | undefined
+  process.stdout.on("error", (error: unknown) => {
+    reportWriteFailure?.(error)
+  })
   await lifecycle.run(
     frameChunks(process.stdin),
-    (line) => process.stdout.write(`${line}\n`),
+    (line, onFailure) => {
+      reportWriteFailure = onFailure
+      process.stdout.write(`${line}\n`, (error) => {
+        if (error) {
+          onFailure(error)
+        }
+      })
+    },
     controller.signal,
   )
   // Release stdin so a pending read cannot keep the process alive after the unload.

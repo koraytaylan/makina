@@ -110,6 +110,35 @@ test("a failed reply write unloads once, aborts the run and rethrows the write f
   expect(events).toContain("queue.close")
 })
 
+test("an asynchronous write failure reported to the writer unloads once and rethrows it", async () => {
+  const events: string[] = []
+  const { queue } = fakeQueue(events)
+  const lifecycle = await within(
+    startClaudeServer(engineConfig(projectDirectory()), queue, {
+      createHost: () => coreHost(events),
+      serve: (_input, output, stop) =>
+        new Promise<void>((resolve) => {
+          stop.addEventListener("abort", () => resolve(), { once: true })
+          output("reply")
+        }),
+    }),
+    WAIT_LABEL,
+  )
+  const error = await labelledRejectionOf(
+    lifecycle.run(
+      emptyInput(),
+      (_line, onFailure) => {
+        queueMicrotask(() => onFailure(new Error("EPIPE")))
+      },
+      signal(),
+    ),
+    "run with an asynchronous write failure",
+  )
+  expect((error as Error).message).toBe("claude server could not write a reply: EPIPE")
+  expect(events.filter((event) => event === "sessions.dispose:start")).toHaveLength(1)
+  expect(events).toContain("queue.close")
+})
+
 test("a failing run keeps its own error when the cleanup also fails", async () => {
   const boom = new Error("run exploded")
   const events: string[] = []

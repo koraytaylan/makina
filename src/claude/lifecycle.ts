@@ -260,12 +260,15 @@ async function startClaudeServer(
         ignoreRejection(unload())
       }
       let writeFailure: { readonly error: unknown } | undefined
+      const failWrite = (error: unknown): void => {
+        writeFailure ??= { error }
+        endInput()
+      }
       const guardedOutput = (line: string): void => {
         try {
-          output(line)
+          output(line, failWrite)
         } catch (error) {
-          writeFailure ??= { error }
-          endInput()
+          failWrite(error)
         }
       }
       if (signal.aborted) {

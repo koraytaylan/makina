@@ -138,17 +138,19 @@ export interface CommandRegistry {
   list: () => readonly HostCommandEntry[]
 }
 
+/**
+ * Writes one framed reply line. A write that fails after this call returns reports through
+ * `onFailure`, since a closed client pipe raises its error asynchronously.
+ */
+export type LineWriter = (line: string, onFailure: (error: unknown) => void) => void
+
 /** Server lifecycle: MCP stdio loop plus startMakina load and unload. */
 export interface ClaudeServerLifecycle {
   /**
    * Serves framed input lines until the input ends or `signal` aborts; either one starts the
    * unload, which closes held polls and aborts runs. Resolves after the unload drained.
    */
-  run: (
-    input: AsyncIterable<FramedLine>,
-    output: (line: string) => void,
-    signal: AbortSignal,
-  ) => Promise<void>
+  run: (input: AsyncIterable<FramedLine>, output: LineWriter, signal: AbortSignal) => Promise<void>
   /** Idempotent unload, shared by input end, SIGINT and transport close. */
   unload: () => Promise<void>
 }
