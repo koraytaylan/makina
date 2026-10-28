@@ -285,3 +285,9 @@ Each phase is one verified, committed group. OpenCode stays green throughout.
   stale after `/clear` while the server keeps running, so session-bound core calls keep
   the launch id. Refreshing it needs a session id the mod observes, which the Phase 3
   session adapter must supply before role sessions depend on it.
+- **Saved-run resume is off on the Claude engine (Phase 2 decision, owner Phase 3).**
+  `src/claude/host.ts` sets `resumesSavedRuns: false` until role sessions exist, so
+  startup neither adopts nor auto-resumes a failed run. Unload still writes the
+  auto-resume marker for each run it aborts (`src/backgroundRun.ts`), and no Claude
+  code reads or clears it, so a run a Claude session stopped waits for a host that can
+  drive it. Phase 3 enables resume with role sessions and must settle those markers.
