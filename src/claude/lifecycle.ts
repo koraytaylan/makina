@@ -14,6 +14,7 @@ import { isPlainRecord } from "../record.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_TOOL_NAMES,
+  type BridgeRefusalReason,
   type BridgeToolName,
   bridgeRefusal,
   type HostPollResult,
@@ -113,6 +114,11 @@ function tokenMatches(args: unknown, expected: string): boolean {
   return given.length === want.length && timingSafeEqual(given, want)
 }
 
+/** The refusal of a bridge call whose arguments did not parse, named for the tool it reached. */
+function parsedRefusal(name: BridgeToolName, reason: BridgeRefusalReason): HostPollResult {
+  return bridgeRefusal(reason, asRefusal(`${name} arguments ${reason}`))
+}
+
 /** Runs one bridge call; the token is checked before any argument is parsed or state read. */
 function bridgeResult(
   context: BridgeContext,
@@ -128,13 +134,13 @@ function bridgeResult(
   if (name === "host_poll") {
     const parsed = parseHostPollArguments(args)
     if ("refusal" in parsed) {
-      return bridgeRefusal(parsed.refusal, asRefusal(`host_poll arguments ${parsed.refusal}`))
+      return parsedRefusal(name, parsed.refusal)
     }
     return context.queue.poll({ waitMs: parsed.waitMs, loopId: parsed.loopId })
   }
   const parsed = parseHostReplyArguments(args)
   if ("refusal" in parsed) {
-    return bridgeRefusal(parsed.refusal, asRefusal(`host_reply arguments ${parsed.refusal}`))
+    return parsedRefusal(name, parsed.refusal)
   }
   return context.queue.reply({ id: parsed.id, payload: parsed.payload })
 }

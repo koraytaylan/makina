@@ -116,5 +116,5 @@ function detach(state: QueueState, id: string, outcome: SettledOutcome): Pending
   return pending
 }
 
-export type { EnqueueTarget, PendingItem, QueueState, SettledOutcome, Waiter }
+export type { EnqueueTarget, PendingItem, QueueState, Waiter }
 export { createState, deliverQueued, detach, refusedError }

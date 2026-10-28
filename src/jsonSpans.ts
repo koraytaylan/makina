@@ -119,11 +119,7 @@ export function parseJsonText(text: string): unknown {
  * always starts with `{`, so a successful parse is never itself undefined.
  */
 export function parseJsonSpan(text: string, [start, end]: JsonSpan): unknown {
-  try {
-    return JSON.parse(text.slice(start, end))
-  } catch {
-    return undefined
-  }
+  return parseJsonText(text.slice(start, end))
 }
 
 /**
