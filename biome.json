@@ -66,9 +66,21 @@
                       "solid-js/**",
                       "**/node_modules/**",
                       "**/opencode/**",
-                      "**/claude/**"
+                      "**/claude/**",
+                      "..",
+                      "**/..",
+                      "**/../**",
+                      "/**",
+                      "opencode-makina",
+                      "opencode-makina/**",
+                      ".",
+                      "./",
+                      "**/index",
+                      "**/index.*",
+                      "**/tui",
+                      "**/tui.*"
                     ],
-                    "message": "Core modules reach a host only through MakinaHost and SessionApi; move host-specific code into its adapter directory."
+                    "message": "Core modules reach a host only through MakinaHost and SessionApi and import only core modules beside them in src, never a host package, an adapter, a parent or absolute path, the package's own name or an entrypoint; move host-specific code into its adapter directory."
                   }
                 ]
               }

@@ -1,6 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    "noUncheckedSideEffectImports": true,
     "paths": {
       "@opencode/*": ["./test/coreHostPackages.d.ts"],
       "@opentui/*": ["./test/coreHostPackages.d.ts"],
