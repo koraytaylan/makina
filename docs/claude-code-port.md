@@ -222,8 +222,11 @@ Each phase is one verified, committed group. OpenCode stays green throughout.
 1. **Split** host modules into `src/opencode/`, run the core through a
    `MakinaHost` (`startMakina` in `src/plugin.ts`), confine `holdExecution` to
    the OpenCode adapter, and enforce the core import boundary. The
-   `src/index.ts` and `src/tui.ts` entries stay in place. This is a pure
-   refactor, verified by the full suite.
+   `src/index.ts` and `src/tui.ts` entries stay in place. Besides refactoring
+   the host layer, it fixes two constitution conflicts: `makina_verify`
+   refuses untrusted arguments with `ok: false` instead of throwing, and
+   dashboard run admissions live in the reload-safe registry, so they survive
+   a TUI plugin reload. The full suite verifies it.
 2. **Engine:** `src/claude/server.ts` registers the existing tools, the bridge
    (`host_poll`/`host_reply`), and load/unload through a second `MakinaHost`
    passed to `startMakina`.
