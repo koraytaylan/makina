@@ -105,7 +105,7 @@ test("an empty credential file is reported as a retry, and the loop sends no pol
   })
   expect(reported).toBe(true)
   expect(ctx.logs[0]).toBe(
-    `makina: bridge loop retrying in ${BRIDGE_RETRY_BACKOFF_MS} ms: Error: bridge credential file is empty`,
+    `makina: bridge loop retrying in ${BRIDGE_RETRY_BACKOFF_MS} ms: bridge credential file is empty`,
   )
   expect(ctx.calls).toEqual([])
   expect(ctx.replies).toEqual([])

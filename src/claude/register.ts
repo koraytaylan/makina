@@ -5,6 +5,7 @@
  * Claude's own loader, so it imports only relative modules and type declarations.
  */
 
+import { errorMessage } from "../errorMessage.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import {
   BRIDGE_TOKEN_RELATIVE_PATH,
@@ -31,7 +32,7 @@ const MOD_LOG_PREFIX = "makina"
 /** Starts one bridge loop; a failure that escapes the loop is shown to the person. */
 function startLoop($: ModHookContext, signal: AbortSignal): void {
   runModLoop({ loopId: newLoopId(), ports: bridgePorts($), signal }).catch((error: unknown) => {
-    $.ui.log(`${MOD_LOG_PREFIX}: bridge loop stopped: ${String(error)}`, { to: "transcript" })
+    $.ui.log(`${MOD_LOG_PREFIX}: bridge loop stopped: ${errorMessage(error)}`, { to: "transcript" })
   })
 }
 

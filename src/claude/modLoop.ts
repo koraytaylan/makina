@@ -10,7 +10,9 @@
  */
 
 import { doublingBackoffMs } from "../backoff.ts"
+import { errorMessage } from "../errorMessage.ts"
 import { isPlainRecord } from "../record.ts"
+import { findSequentially, REPEAT, repeatSequentially } from "../sequential.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_REFUSAL_REASONS,
@@ -78,6 +80,9 @@ async function pollCycle(
   return deliverFrom(options, session, polled.items, token)
 }
 
+/** Why a batch of deliveries stopped before its last item: the loop ended, or the credential was refused. */
+type DeliveryStop = ModLoopExit | "credential-refused"
+
 /** Delivers the items in order, stopping early once the loop is aborted or the credential is refused. */
 async function deliverFrom(
   options: ModLoopOptions,
@@ -85,19 +90,21 @@ async function deliverFrom(
   items: readonly HostRequest[],
   token: string,
 ): Promise<ModLoopExit | undefined> {
-  const [item, ...rest] = items
-  if (item === undefined) {
-    return undefined
-  }
-  if (options.signal.aborted) {
-    return "aborted"
-  }
-  if (!(await deliver(options.ports, session.delivery, item, token))) {
+  const stop = await findSequentially<HostRequest, DeliveryStop>(items, async (item) => {
+    if (options.signal.aborted) {
+      return "aborted"
+    }
+    if (await deliver(options.ports, session.delivery, item, token)) {
+      return
+    }
+    return "credential-refused"
+  })
+  if (stop === "credential-refused") {
     // The next poll reads the credential again, so the rest of this batch waits for it.
     session.token = undefined
     return undefined
   }
-  return deliverFrom(options, session, rest, token)
+  return stop
 }
 
 /**
@@ -193,40 +200,33 @@ export interface ModLoopOptions {
 export type ModLoopExit = "closed" | "superseded" | "aborted"
 
 /**
- * Runs the poll loop until it closes, is superseded or aborts. Each cycle is a
- * callback step rather than an awaited loop, so no promise chain grows with the
- * number of polls.
+ * Runs the poll loop until it closes, is superseded or aborts. Each cycle is one
+ * repeatSequentially attempt, so no promise chain grows with the number of polls;
+ * consecutive failures lengthen the sleep before the next poll.
  */
 export function runModLoop(options: ModLoopOptions): Promise<ModLoopExit> {
   const session: LoopSession = {
     token: undefined,
     delivery: { applied: new Map(), acked: new Set() },
   }
-  return new Promise<ModLoopExit>((resolve, reject) => {
-    const cycle = (failures: number): void => {
-      if (options.signal.aborted) {
-        resolve("aborted")
-        return
+  let failures = 0
+  return repeatSequentially<ModLoopExit>(async () => {
+    if (options.signal.aborted) {
+      return "aborted"
+    }
+    try {
+      const exit = await pollCycle(options, session)
+      failures = 0
+      if (exit !== undefined) {
+        return exit
       }
-      pollCycle(options, session)
-        .then(
-          (exit) => {
-            if (exit === undefined) {
-              cycle(0)
-            } else {
-              resolve(exit)
-            }
-          },
-          (error: unknown) => retryAfterFailure(failures + 1, error),
-        )
-        .catch(reject)
-    }
-    const retryAfterFailure = (failures: number, error: unknown): Promise<void> => {
+    } catch (error) {
+      failures += 1
       const delay = retryDelayMs(failures)
-      options.ports.report(`bridge loop retrying in ${delay} ms: ${String(error)}`)
-      return options.ports.sleep(delay, options.signal).then(() => cycle(failures))
+      options.ports.report(`bridge loop retrying in ${delay} ms: ${errorMessage(error)}`)
+      await options.ports.sleep(delay, options.signal)
     }
-    cycle(0)
+    return REPEAT
   })
 }
 
