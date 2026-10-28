@@ -1,6 +1,11 @@
 /** Namespace prefix of every process-wide registry key this plugin owns. */
 const REGISTRY_NAMESPACE = "opencode-makina"
 
+/** The global symbol a registry entry lives under; tests address state through it, never by re-spelling the key. */
+export function registryKey(name: string): symbol {
+  return Symbol.for(`${REGISTRY_NAMESPACE}.${name}`)
+}
+
 /**
  * One process-wide value shared by every plugin instance, reloaded modules
  * included: it lives on `globalThis` under the registered symbol
@@ -12,10 +17,12 @@ const REGISTRY_NAMESPACE = "opencode-makina"
  * @returns The existing value, or the newly created and stored one.
  */
 export function reloadSafeRegistry<T>(name: string, create: () => T): T {
-  const key = Symbol.for(`${REGISTRY_NAMESPACE}.${name}`)
+  const key = registryKey(name)
   const host = globalThis as typeof globalThis & Record<symbol, T | undefined>
   const existing = host[key]
-  if (existing !== undefined) return existing
+  if (existing !== undefined) {
+    return existing
+  }
   const value = create()
   host[key] = value
   return value

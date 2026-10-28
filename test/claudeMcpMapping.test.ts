@@ -9,15 +9,9 @@ import { harness, initialize } from "./claudeMcpHarness.ts"
 
 /** Model-facing names of the core tools, in code-unit order. */
 const CORE_TOOL_NAMES = [
-  "config",
-  "implement",
-  "plan",
-  "repair",
-  "repair_feedback",
-  "task",
+  ...Object.values(MAKINA_PERMISSIONS).map(mcpToolNameOf),
   "validate_plan",
-  "verify",
-] as const
+].sort(compareCodeUnits)
 
 test("every permission maps to its bare name with no makina prefix", () => {
   const names = Object.values(MAKINA_PERMISSIONS).map((permission) => mcpToolNameOf(permission))

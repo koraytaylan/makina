@@ -15,13 +15,13 @@ import {
   emptyInput,
   engineConfig,
   fakeQueue,
-  liveSignal,
   partsOf,
   projectDirectory,
   serveUntilAborted,
   textOf,
   WAIT_LABEL,
-} from "./claude-server-lifecycle-fixtures.ts"
+} from "./claudeLifecycleFixtures.ts"
+import { signal } from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
 
 /** Longest the input-end unload may take; a poll held for BRIDGE_POLL_WAIT_MS must not be waited out. */
@@ -49,12 +49,7 @@ function bridgeCall(
   commands = createCommandRegistry(),
 ): Promise<McpToolCallResult> {
   const context: BridgeCallContext = { token: BRIDGE_TEST_TOKEN, queue, commands }
-  return routeCall(
-    context,
-    { tools: () => [], sessionId: undefined, signal: liveSignal() },
-    name,
-    args,
-  )
+  return routeCall(context, { tools: () => [], sessionId: undefined, signal: signal() }, name, args)
 }
 
 /** Starts a lifecycle whose serve loop hands back its router, and runs it until `finish`. */
@@ -64,9 +59,9 @@ async function routedLifecycle(parts: ClaudeHostParts, sessionId: string | undef
   const lifecycle = await within(
     startClaudeServer(engineConfig(projectDirectory(), sessionId), queue, {
       createHost: () => parts,
-      serve: (input, output, signal, router) => {
+      serve: (input, output, stopSignal, router) => {
         captured = router
-        return serveUntilAborted()(input, output, signal, router)
+        return serveUntilAborted()(input, output, stopSignal, router)
       },
     }),
     WAIT_LABEL,

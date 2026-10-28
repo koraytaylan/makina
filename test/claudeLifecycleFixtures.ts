@@ -4,11 +4,16 @@ import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
 import type { BridgeQueue, ClaudeEngineConfig, ClaudeHostParts } from "../src/claude/contract.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
-import type { MakinaHost, MakinaTool } from "../src/plugin.ts"
+import type { MakinaCommand, MakinaHost, MakinaTool } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 
 /** Credential every fixture config carries and every bridge call presents. */
 const BRIDGE_TEST_TOKEN = "bridge-token-for-tests"
+
+/** A registrable command with a no-op body, named as its description defaults to. */
+function command(name: string, description = `${name} description`): MakinaCommand {
+  return { name, description, execute: () => Promise.resolve() }
+}
 
 /** Label of every bounded wait in the lifecycle suites. */
 const WAIT_LABEL = "claude lifecycle step"
@@ -184,11 +189,6 @@ function textOf(result: { content: readonly { text: string }[] }): unknown {
   return JSON.parse(result.content[0]?.text ?? "null")
 }
 
-/** A signal that never aborts, for calls that do not depend on unload. */
-function liveSignal(): AbortSignal {
-  return new AbortController().signal
-}
-
 /** A probe tool that reports its call's session id and signal to `observe`, then answers `content`. */
 function probeTool(
   content: string,
@@ -208,6 +208,7 @@ function probeTool(
 export type { Deferred }
 export {
   BRIDGE_TEST_TOKEN,
+  command,
   coreHost,
   coreMakinaHost,
   deferred,
@@ -215,7 +216,6 @@ export {
   engineConfig,
   failingDisposeHost,
   fakeQueue,
-  liveSignal,
   partsOf,
   probeTool,
   projectDirectory,

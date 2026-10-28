@@ -1,10 +1,6 @@
 import { expect, test } from "bun:test"
 import { createCommandRegistry, MAX_COMMAND_NAME_LENGTH } from "../src/claude/commandRegistry.ts"
-import type { MakinaCommand } from "../src/plugin.ts"
-
-function command(name: string, description = `${name} description`): MakinaCommand {
-  return { name, description, execute: () => Promise.resolve() }
-}
+import { command } from "./claudeLifecycleFixtures.ts"
 
 test("the command registry stores each batch whole, refuses duplicates, and lists name and description only", () => {
   const registry = createCommandRegistry()

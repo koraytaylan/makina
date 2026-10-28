@@ -31,8 +31,6 @@ import {
 } from "./bridgeQueueState.ts"
 import type { BridgeQueue } from "./contract.ts"
 
-const BRIDGE_QUEUE_REGISTRY_NAME = "claude-bridge-queue"
-
 /** The arguments host_reply passes to the queue after parsing. */
 interface ReplyArgs {
   readonly id: string
@@ -228,3 +226,6 @@ export function createBridgeQueue(
     },
   }
 }
+
+/** Registry name of the bridge queue state; tests reach it through registryKey, never a re-spelled symbol. */
+export const BRIDGE_QUEUE_REGISTRY_NAME = "claude-bridge-queue"

@@ -9,13 +9,12 @@ import {
   type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
 import { type ModLoopExit, type ModLoopPorts, runModLoop } from "../src/claude/modLoop.ts"
+import { type Json, MOD_TEST_TOKEN, POLL_ATTEMPTS, toolResult } from "./claudeMcpHarness.ts"
 import { pollUntil, within } from "./timing.ts"
 
 const LOOP_TIMEOUT_MS = 5000
-const POLL_ATTEMPTS = 200
 const POLL_INTERVAL_MS = 2
 const LOOP_ID = "loop-under-test"
-const TOKEN = "bridge-token-value"
 const EFFECT: BridgeJson = { handledBy: "makina-mod", kind: "notice" }
 const NOTICE: HostRequest = {
   id: "boot-1",
@@ -31,11 +30,6 @@ const BACKOFF_SERIES_MS = Array.from({ length: FAILURE_COUNT }, (_, index) =>
   Math.min(BRIDGE_RETRY_BACKOFF_MS * DOUBLING ** index, BRIDGE_RETRY_BACKOFF_MAX_MS),
 )
 
-type Json = Record<string, unknown>
-const toolResult = (value: Json): Json => ({
-  content: [{ type: "text", text: JSON.stringify(value) }],
-  isError: false,
-})
 const pollResult = (items: readonly HostRequest[], closed = false): Json =>
   toolResult({ ok: true, items, closed })
 const replyResult = (id: string): Json => toolResult({ ok: true, id, status: "acked" })
@@ -100,7 +94,7 @@ function harness(script: Script) {
         tokenFailures -= 1
         return Promise.reject(new Error("credential missing"))
       }
-      return Promise.resolve(tokens.shift() ?? TOKEN)
+      return Promise.resolve(tokens.shift() ?? MOD_TEST_TOKEN)
     },
     report: (message) => {
       log.reports.push(message)
@@ -122,10 +116,14 @@ test("each request is applied once, acked with the effect payload, and the close
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.applied).toEqual([NOTICE, SECOND])
   expect(h.log.replies).toEqual([
-    { id: NOTICE.id, payload: EFFECT, token: TOKEN },
-    { id: SECOND.id, payload: EFFECT, token: TOKEN },
+    { id: NOTICE.id, payload: EFFECT, token: MOD_TEST_TOKEN },
+    { id: SECOND.id, payload: EFFECT, token: MOD_TEST_TOKEN },
   ])
-  expect(h.log.polls[0]).toEqual({ waitMs: BRIDGE_POLL_WAIT_MS, loopId: LOOP_ID, token: TOKEN })
+  expect(h.log.polls[0]).toEqual({
+    waitMs: BRIDGE_POLL_WAIT_MS,
+    loopId: LOOP_ID,
+    token: MOD_TEST_TOKEN,
+  })
 })
 
 test("a lost reply is redelivered and re-acked without applying the effect twice", async () => {
@@ -230,7 +228,7 @@ test("a missing credential is retried until it can be read", async () => {
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
   expect(h.log.tokenReads).toBe(2)
-  expect(h.log.polls.every((args) => args.token === TOKEN)).toBe(true)
+  expect(h.log.polls.every((args) => args.token === MOD_TEST_TOKEN)).toBe(true)
 })
 
 test("an aborted loop returns before its first poll", async () => {

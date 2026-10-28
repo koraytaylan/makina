@@ -4,10 +4,11 @@ import {
   MAX_BRIDGE_TOKEN_LENGTH,
   MAX_LOOP_ID_LENGTH,
 } from "../src/claude/bridgeProtocol.ts"
-import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
+import { BRIDGE_QUEUE_REGISTRY_NAME, createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import type { BridgeQueue } from "../src/claude/contract.ts"
+import { registryKey } from "../src/hostRegistry.ts"
 
-export const QUEUE_KEY = Symbol.for("opencode-makina.claude-bridge-queue")
+export const QUEUE_KEY = registryKey(BRIDGE_QUEUE_REGISTRY_NAME)
 export const host = globalThis as typeof globalThis & Record<symbol, unknown>
 export const NONCE = "testnonce"
 export const LOOP = "loop"

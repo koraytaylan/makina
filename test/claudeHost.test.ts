@@ -11,7 +11,8 @@ import { compareCodeUnits } from "../src/compare.ts"
 import { errorMessage, isRefusal } from "../src/errorMessage.ts"
 import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
 import { planningCoordinator } from "../src/planningPrompts.ts"
-import { type MakinaCommand, type MakinaTool, startMakina } from "../src/plugin.ts"
+import { type MakinaTool, startMakina } from "../src/plugin.ts"
+import { command } from "./claudeLifecycleFixtures.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { makinaHost } from "./pluginHooks.ts"
@@ -19,17 +20,8 @@ import { retainingSessionApi } from "./sessionApi.ts"
 
 const scratch = scratchDirectories("claude-host-")
 
-/** The MCP names of the eight tools the engine serves: the core's seven plus makina_verify. */
-const ENGINE_TOOL_NAMES = [
-  "makina_plan",
-  "makina_implement",
-  "makina_repair",
-  "makina_repair_feedback",
-  "makina_config",
-  "makina_validate_plan",
-  "makina_task",
-  "makina_verify",
-]
+/** The MCP names of the eight tools the engine serves: the permission-keyed seven plus validate_plan, which has no permission. */
+const ENGINE_TOOL_NAMES = [...Object.values(MAKINA_PERMISSIONS), "makina_validate_plan"]
 
 /** The commands the core registers, in registration order. */
 const CORE_COMMAND_NAMES = [
@@ -46,10 +38,6 @@ const NOT_THIS_SESSION = "refused: session is not this Claude Code session"
 
 function engineConfig(projectDir: string, sessionId: string | undefined = SESSION_ID) {
   return { projectDir, sessionId, bridgeToken: "bridge-test-credential" }
-}
-
-function command(name: string, description = `${name} description`): MakinaCommand {
-  return { name, description, execute: () => Promise.resolve() }
 }
 
 function tool(name: string, permission?: MakinaTool["permission"]): MakinaTool {

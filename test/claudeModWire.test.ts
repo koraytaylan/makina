@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import {
   BRIDGE_RETRY_BACKOFF_MS,
+  BRIDGE_TOKEN_RELATIVE_PATH,
   type BridgeJson,
   type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
@@ -11,10 +12,9 @@ import {
 } from "../src/claude/modLoop.ts"
 import type { ModHookContext, ModOn } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
+import { type Json, MOD_TEST_TOKEN, POLL_ATTEMPTS, toolResult } from "./claudeMcpHarness.ts"
 import { pollUntil } from "./timing.ts"
 
-const TOKEN = "bridge-token-value"
-const POLL_ATTEMPTS = 200
 const POLL_INTERVAL_MS = 2
 const NOTICE: HostRequest = {
   id: "boot-1",
@@ -24,11 +24,6 @@ const NOTICE: HostRequest = {
 }
 const EFFECT: BridgeJson = { handledBy: "makina-mod", kind: "notice" }
 
-type Json = Record<string, unknown>
-const toolResult = (value: Json): Json => ({
-  content: [{ type: "text", text: JSON.stringify(value) }],
-  isError: false,
-})
 const CLOSED = toolResult({ ok: true, items: [], closed: true })
 const pollWith = (items: readonly HostRequest[]): Json =>
   toolResult({ ok: true, items, closed: false })
@@ -73,7 +68,7 @@ function hookContext(polls: readonly Json[]) {
     fs: {
       read: (path: string) => {
         reads.push(path)
-        return Promise.resolve(`${TOKEN}\n`)
+        return Promise.resolve(`${MOD_TEST_TOKEN}\n`)
       },
     },
   }
@@ -101,8 +96,8 @@ test("session.start runs the bridge loop on the plugin server and shows each req
   })
   expect(delivered).toBe(true)
   expect(ctx.calls[0]).toMatchObject({ server: "plugin:makina:makina", tool: "host_poll" })
-  expect(ctx.reads).toEqual(["/plugin/root/.makina/bridge-token"])
-  expect(ctx.replies[0]).toEqual({ id: NOTICE.id, payload: EFFECT, token: TOKEN })
+  expect(ctx.reads).toEqual([`/plugin/root/${BRIDGE_TOKEN_RELATIVE_PATH}`])
+  expect(ctx.replies[0]).toEqual({ id: NOTICE.id, payload: EFFECT, token: MOD_TEST_TOKEN })
   expect(ctx.logs[0]).toBe(`makina notice: {"text":"first"}`)
 })
 

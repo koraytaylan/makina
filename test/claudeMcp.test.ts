@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { JSON_RPC_ERRORS } from "../src/claude/mcpMessages.ts"
+import { MCP_PROTOCOL_VERSIONS } from "../src/claude/mcpProtocol.ts"
 import { fixtureTool, harness, initialize, SERVER_INFO } from "./claudeMcpHarness.ts"
 
 test("ping is answered before initialize with an empty result", async () => {
@@ -32,7 +33,7 @@ test("initialize answers an unknown client revision with the newest revision the
   const reply = (await h.send(
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}',
   )) as { result: { protocolVersion: string } }
-  expect(reply.result.protocolVersion).toBe("2025-06-18")
+  expect(reply.result.protocolVersion).toBe(MCP_PROTOCOL_VERSIONS[0])
 })
 
 test("initialize without a string protocolVersion is refused as invalid params", async () => {

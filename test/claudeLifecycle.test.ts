@@ -8,12 +8,12 @@ import {
   engineConfig,
   failingDisposeHost,
   fakeQueue,
-  liveSignal,
   probeTool,
   projectDirectory,
   serveUntilAborted,
   WAIT_LABEL,
-} from "./claude-server-lifecycle-fixtures.ts"
+} from "./claudeLifecycleFixtures.ts"
+import { signal } from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
 
 /** Time the successor is given to start while its predecessor still drains. */
@@ -181,22 +181,26 @@ test("a core tool call with a session id runs the tool with that id and its sign
     observed = calledSession
     observedSignal = calledSignal
   })
-  const signal = liveSignal()
+  const callerSignal = signal()
   const outcome = await within(
-    callCoreTool({ tools: () => [probe], sessionId: "session-7", signal }, "makina_probe", {
-      x: 1,
-    }),
+    callCoreTool(
+      { tools: () => [probe], sessionId: "session-7", signal: callerSignal },
+      "makina_probe",
+      {
+        x: 1,
+      },
+    ),
     "probe call",
   )
   expect(outcome).toEqual({ content: [{ type: "text", text: "probed" }], isError: false })
   expect(observed).toBe("session-7")
-  expect(observedSignal).toBe(signal)
+  expect(observedSignal).toBe(callerSignal)
 })
 
 test("a core tool that answers with a refusal is an isError result", async () => {
   const probe = probeTool("refused: plan is missing", () => undefined)
   const outcome = await callCoreTool(
-    { tools: () => [probe], sessionId: "session-7", signal: liveSignal() },
+    { tools: () => [probe], sessionId: "session-7", signal: signal() },
     "makina_probe",
     {},
   )
@@ -214,7 +218,7 @@ test("a core tool that throws is reported as an isError result naming the tool",
     execute: () => Promise.reject(new Error("kaboom")),
   }
   const outcome = await callCoreTool(
-    { tools: () => [failing], sessionId: "session-7", signal: liveSignal() },
+    { tools: () => [failing], sessionId: "session-7", signal: signal() },
     "makina_probe",
     {},
   )
@@ -230,7 +234,7 @@ test("a core tool call without a session id is refused before the tool runs", as
     ran = true
   })
   const outcome = await callCoreTool(
-    { tools: () => [probe], sessionId: undefined, signal: liveSignal() },
+    { tools: () => [probe], sessionId: undefined, signal: signal() },
     "makina_probe",
     {},
   )
